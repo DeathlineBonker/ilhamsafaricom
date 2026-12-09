@@ -4,6 +4,7 @@
 	"main": "./src/worker.ts",
 	"compatibility_date": "2026-02-24",
 	"compatibility_flags": ["nodejs_compat"],
+	// Top level = staging defaults. Production overrides name + bindings in env.production.
 	"d1_databases": [
 		{
 			"binding": "DB",
@@ -28,5 +29,37 @@
 	// General maintenance cron trigger
 	"triggers": {
 		"crons": ["* * * * *"],
+	},
+	"env": {
+		"staging": {
+			"name": "ilhamsafaricom-staging",
+			"d1_databases": [
+				{
+					"binding": "DB",
+					"database_name": "ilhamsafaricom-staging",
+				},
+			],
+			"r2_buckets": [
+				{
+					"binding": "MEDIA",
+					"bucket_name": "ilhamsafaricom-staging-media",
+				},
+			],
+		},
+		"production": {
+			"name": "ilhamsafaricom-production",
+			"d1_databases": [
+				{
+					"binding": "DB",
+					"database_name": "ilhamsafaricom-production",
+				},
+			],
+			"r2_buckets": [
+				{
+					"binding": "MEDIA",
+					"bucket_name": "ilhamsafaricom-production-media",
+				},
+			],
+		},
 	},
 }
