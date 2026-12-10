@@ -7,7 +7,7 @@ import { heroSeoDefaults } from "../../utils/page";
 import { resolveSiteIdentity } from "../../utils/site";
 
 const [{ entry: page, error, cacheHint }, settings] = await Promise.all([
-	getEmDashEntry("pages", "home"),
+	getEmDashEntry("pages", "home", { locale: Astro.currentLocale }),
 	getSiteSettings(),
 ]);
 if (error) throw error;
