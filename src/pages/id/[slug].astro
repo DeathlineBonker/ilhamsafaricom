@@ -8,7 +8,7 @@ import { heroSeoDefaults } from "../../utils/page";
 const slug = decodeSlug(Astro.params.slug);
 if (!slug) return Astro.rewrite("/404");
 
-const { entry: page, error, cacheHint } = await getEmDashEntry("pages", slug);
+const { entry: page, error, cacheHint } = await getEmDashEntry("pages", slug, { locale: Astro.currentLocale });
 if (error) throw error;
 if (Astro.cache?.enabled) Astro.cache.set(cacheHint);
 
