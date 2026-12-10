@@ -854,7 +854,8 @@
           "label": "Excerpt",
           "type": "text"
         }
-      ]
+      ],
+      "commentsEnabled": true
     }
   ],
   "bylines": [
@@ -869,11 +870,6 @@
       "name": "primary",
       "label": "Primary Navigation",
       "items": [
-        {
-          "type": "custom",
-          "label": "Home",
-          "url": "/"
-        },
         {
           "type": "custom",
           "label": "Services",
