@@ -29,7 +29,7 @@ export async function sendViaMailketing(
 ): Promise<MailketingResult> {
   const token = options.apiToken?.trim();
   if (!token) {
-    throw new Error("Mailketing API token is required. Set MAILKETING_API_TOKEN in environment.");
+    throw new Error("Mailketing API token is required. Set it in the Mailketing dashboard in the admin.");
   }
 
   const recipient = Array.isArray(message.to) ? message.to[0]?.trim() : message.to?.trim();

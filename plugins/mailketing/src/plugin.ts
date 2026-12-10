@@ -1,5 +1,5 @@
 import { definePlugin } from "emdash";
-import { PLUGIN_ID, PLUGIN_VERSION } from "./constants";
+import { ADMIN_PAGES, PLUGIN_ID, PLUGIN_VERSION, SETTINGS_KEYS, SETTINGS_SCHEMA } from "./constants";
 import { sendViaMailketing } from "./mailer";
 
 export function createPlugin() {
@@ -8,25 +8,22 @@ export function createPlugin() {
     version: PLUGIN_VERSION,
     capabilities: ["hooks.email-transport:register", "network:request"],
     allowedHosts: ["api.mailketing.co.id"],
+    admin: {
+      pages: [...ADMIN_PAGES],
+      settingsSchema: SETTINGS_SCHEMA,
+    },
     hooks: {
       "email:deliver": {
         exclusive: true,
         handler: async (event: any, ctx: any) => {
-          const env = (typeof process !== "undefined" ? process.env : {}) as Record<string, string | undefined>;
+          // Credentials come from the Mailketing dashboard in the admin
+          // (plugin settings in the options table). No env secrets.
           const token =
-            env.MAILKETING_API_TOKEN ||
-            ctx.env?.MAILKETING_API_TOKEN ||
-            (await ctx.kv?.get?.("mailketing:api_token")) ||
-            "";
-
+            (await ctx.settings?.get?.(SETTINGS_KEYS.apiToken)) || "";
           const defaultFrom =
-            env.MAILKETING_FROM_EMAIL ||
-            ctx.env?.MAILKETING_FROM_EMAIL ||
-            "";
-
+            (await ctx.settings?.get?.(SETTINGS_KEYS.fromEmail)) || "";
           const defaultName =
-            env.MAILKETING_FROM_NAME ||
-            ctx.env?.MAILKETING_FROM_NAME ||
+            (await ctx.settings?.get?.(SETTINGS_KEYS.fromName)) ||
             "Ilham Safari";
 
           const fetchFn = ctx.http ? (url: string | URL | Request, init?: RequestInit) => ctx.http.fetch(url, init) : fetch;

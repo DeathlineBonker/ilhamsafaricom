@@ -43,14 +43,10 @@ jobs:
           EMDASH_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.EMDASH_OAUTH_GOOGLE_CLIENT_ID }}
           EMDASH_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.EMDASH_OAUTH_GOOGLE_CLIENT_SECRET }}
           EMDASH_TURNSTILE_SECRET_KEY: ${{ secrets.EMDASH_TURNSTILE_SECRET_KEY }}
-          MAILKETING_API_TOKEN: ${{ secrets.MAILKETING_API_TOKEN }}
-          MAILKETING_FROM_EMAIL: ${{ secrets.MAILKETING_FROM_EMAIL }}
-          MAILKETING_FROM_NAME: ${{ secrets.MAILKETING_FROM_NAME }}
         run: |
           node -e '
             const keys = ["EMDASH_AUTH_SECRET","EMDASH_ENCRYPTION_KEY","EMDASH_PREVIEW_SECRET",
-              "EMDASH_OAUTH_GOOGLE_CLIENT_ID","EMDASH_OAUTH_GOOGLE_CLIENT_SECRET","EMDASH_TURNSTILE_SECRET_KEY",
-              "MAILKETING_API_TOKEN","MAILKETING_FROM_EMAIL","MAILKETING_FROM_NAME"];
+              "EMDASH_OAUTH_GOOGLE_CLIENT_ID","EMDASH_OAUTH_GOOGLE_CLIENT_SECRET","EMDASH_TURNSTILE_SECRET_KEY"];
             const out = {};
             for (const k of keys) if (process.env[k]) out[k] = process.env[k];
             require("fs").writeFileSync("/tmp/secrets.json", JSON.stringify(out));
