@@ -4,6 +4,7 @@ import { d1, r2 } from "@emdash-cms/cloudflare";
 import icon from "astro-iconset";
 import { defineConfig, fontProviders } from "astro/config";
 import emdash from "emdash/astro";
+import { google } from "emdash/auth/providers/google";
 import { Features } from "lightningcss";
 import { connectedAppsDescriptor } from "./plugins/connected-apps/src/index.ts";
 import { mailketingDescriptor } from "./plugins/mailketing/src/index.ts";
@@ -85,6 +86,7 @@ export default defineConfig({
 			database: d1({ binding: "DB", session: "auto", coalesce: true }),
 			storage: r2({ binding: "MEDIA" }),
 			plugins: [connectedAppsDescriptor, mailketingDescriptor, emailInboxDescriptor],
+			authProviders: [google()],
 		}),
 	],
 	fonts: [
