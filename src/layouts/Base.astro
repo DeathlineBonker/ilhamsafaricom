@@ -37,10 +37,10 @@ const [
 	alternates,
 ] = await Promise.all([
 	getSiteSettingsWithCacheHint(),
-	getMenuWithCacheHint("primary"),
-	getMenuWithCacheHint("footer_product"),
-	getMenuWithCacheHint("footer_company"),
-	getMenuWithCacheHint("footer_support"),
+	getMenuWithCacheHint("primary", { locale: currentLocale }),
+	getMenuWithCacheHint("footer_product", { locale: currentLocale }),
+	getMenuWithCacheHint("footer_company", { locale: currentLocale }),
+	getMenuWithCacheHint("footer_support", { locale: currentLocale }),
 	// hreflang alternates for this content entry (empty on custom pages).
 	// Also feeds the locale switcher: each alternate is the same page in
 	// the other locale, resolved by translation group.
