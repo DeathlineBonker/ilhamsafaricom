@@ -55,6 +55,25 @@ jobs:
           fi
           rm -f /tmp/secrets.json
 
+      - name: Apply seed to production D1
+        run: |
+          npx wrangler d1 export ilhamsafaricom-production --output=/tmp/production.sql --env production
+          rm -f /tmp/local.db
+          sqlite3 /tmp/local.db < /tmp/production.sql
+          npx emdash seed seed/seed.json --database /tmp/local.db
+          : > /tmp/new-rows.sql
+          sqlite3 -cmd ".mode insert ec_pages" /tmp/local.db "SELECT * FROM ec_pages WHERE locale='id';" >> /tmp/new-rows.sql
+          sqlite3 -cmd ".mode insert ec_posts" /tmp/local.db "SELECT * FROM ec_posts WHERE locale='id';" >> /tmp/new-rows.sql
+          sqlite3 -cmd ".mode insert _emdash_menus" /tmp/local.db "SELECT * FROM _emdash_menus WHERE locale='id';" >> /tmp/new-rows.sql
+          sqlite3 -cmd ".mode insert _emdash_menu_items" /tmp/local.db "SELECT * FROM _emdash_menu_items WHERE locale='id' ORDER BY CASE WHEN parent_id IS NULL THEN 0 ELSE 1 END, sort_order;" >> /tmp/new-rows.sql
+          sqlite3 -cmd ".mode insert revisions" /tmp/local.db "SELECT r.* FROM revisions r JOIN ec_pages p ON r.entry_id = p.id WHERE p.locale='id' AND r.collection='pages';" >> /tmp/new-rows.sql
+          sqlite3 -cmd ".mode insert revisions" /tmp/local.db "SELECT r.* FROM revisions r JOIN ec_posts p ON r.entry_id = p.id WHERE p.locale='id' AND r.collection='posts';" >> /tmp/new-rows.sql
+          if [ ! -s /tmp/new-rows.sql ]; then
+            echo "No new Indonesian rows to apply (seed already applied)."
+            exit 0
+          fi
+          npx wrangler d1 execute ilhamsafaricom-production --file=/tmp/new-rows.sql --env production
+
       - name: Deploy Worker
         run: |
           for attempt in 1 2 3; do
