@@ -13,6 +13,7 @@ const {
 	cacheHint,
 	nextCursor,
 } = await getEmDashCollection("posts", {
+	locale: Astro.currentLocale,
 	orderBy: { published_at: "desc" },
 	limit: 20,
 	cursor,
