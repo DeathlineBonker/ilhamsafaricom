@@ -15,22 +15,20 @@ const linkRel =
 {
 	hasChildren ? (
 		<li class="panel__item panel__item--parent">
-			<div class="panel__parent-row">
-				<a class="panel__link" href={item.url} target={item.target} rel={linkRel}>
-					{item.label}
-				</a>
-				<button
-					type="button"
-					class="panel__toggle"
-					data-submenu-toggle
-					data-submenu-label={item.label}
-					aria-expanded="false"
-					aria-controls={submenuId}
-					aria-label={`Show ${item.label} submenu`}
-				>
-					<span class="panel__chevron" aria-hidden="true" />
-				</button>
-			</div>
+			{/* The parent is a toggle, not a link: clicking it only opens
+				the submenu and never navigates away. */}
+			<button
+				type="button"
+				class="panel__toggle"
+				data-submenu-toggle
+				data-submenu-label={item.label}
+				aria-expanded="false"
+				aria-controls={submenuId}
+				aria-label={`Show ${item.label} submenu`}
+			>
+				<span>{item.label}</span>
+				<span class="panel__chevron" aria-hidden="true" />
+			</button>
 			<ul class="panel__submenu" id={submenuId} hidden>
 				{item.children.map((child) => (
 					<Astro.self item={child} />

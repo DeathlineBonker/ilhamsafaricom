@@ -1,0 +1,20 @@
+---
+import { Icon } from "astro-iconset/components";
+import { SOCIAL_LINKS } from "../utils/social";
+---
+
+<ul class="social-links">
+	{SOCIAL_LINKS.map((social) => (
+		<li>
+			<a
+				href={social.url}
+				target="_blank"
+				rel="noopener noreferrer"
+				class="social-links__link"
+				aria-label={social.label}
+			>
+				<Icon name={social.icon} aria-hidden="true" />
+			</a>
+		</li>
+	))}
+</ul>

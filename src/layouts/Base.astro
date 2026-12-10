@@ -6,6 +6,7 @@ import { createPublicPageContext } from "emdash/page";
 import { Font } from "astro:assets";
 import { resolveSiteIdentity } from "../utils/site";
 import NavMenuItem from "../components/NavMenuItem.astro";
+import SocialLinks from "../components/SocialLinks.astro";
 import "../styles/tokens.css";
 import "../styles/theme.css";
 
@@ -224,7 +225,15 @@ const wordmarkLength = [...siteTitle].length;
 												))}
 											</ul>
 										</section>
-									)}								</div>
+									)}
+									<section
+										class="panel__section"
+										aria-label="Social media"
+									>
+										<h2 class="panel__heading">Social media</h2>
+										<SocialLinks />
+									</section>
+								</div>
 							</div>
 						</div>
 					)
@@ -304,6 +313,7 @@ const wordmarkLength = [...siteTitle].length;
 							aria-label="System theme">System</button
 						>
 					</div>
+					<SocialLinks />
 					<p class="footer__powered">
 						Powered by <a href="https://emdashcms.com">EmDash</a>
 					</p>
@@ -1095,28 +1105,23 @@ const wordmarkLength = [...siteTitle].length;
 				color: var(--color-muted);
 			}
 
-			.panel__parent-row {
+			/* The parent row IS the toggle: clicking it expands the submenu
+			 * without navigating anywhere. */
+			.panel__toggle {
 				display: flex;
 				align-items: center;
-				gap: 4px;
-			}
-
-			.panel__parent-row .panel__link {
-				flex: 1;
-				min-width: 0;
-			}
-
-			.panel__toggle {
-				display: grid;
-				flex: none;
-				place-items: center;
-				width: 40px;
-				height: 40px;
-				padding: 0;
+				justify-content: space-between;
+				gap: 8px;
+				width: 100%;
+				min-height: 44px;
+				padding-inline: 14px;
 				border: 0;
-				border-radius: 50%;
+				border-radius: 14px;
 				background: none;
 				color: inherit;
+				font: inherit;
+				font-size: 15.5px;
+				text-align: start;
 				cursor: pointer;
 				transition: background-color var(--transition-fast);
 			}
@@ -1126,6 +1131,7 @@ const wordmarkLength = [...siteTitle].length;
 			}
 
 			.panel__chevron {
+				flex: none;
 				width: 10px;
 				height: 10px;
 				border-inline-end: 2px solid currentColor;
@@ -1153,6 +1159,38 @@ const wordmarkLength = [...siteTitle].length;
 
 			.panel__section + .panel__section {
 				margin-top: 20px;
+			}
+
+			/* Social icon row, shared by the burger panel and the footer.
+			 * Rendered by SocialLinks.astro, so the rules must be global. */
+			.social-links {
+				display: flex;
+				flex-wrap: wrap;
+				gap: 8px;
+				list-style: none;
+			}
+
+			.social-links__link {
+				display: grid;
+				place-items: center;
+				width: 40px;
+				height: 40px;
+				border-radius: 50%;
+				background: var(--color-sunken);
+				color: var(--color-text-secondary);
+				transition:
+					background-color var(--transition-fast),
+					color var(--transition-fast);
+			}
+
+			.social-links__link:hover {
+				background: var(--color-border-strong);
+				color: var(--color-text);
+			}
+
+			.social-links__link svg {
+				width: 20px;
+				height: 20px;
 			}
 
 
