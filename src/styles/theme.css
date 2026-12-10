@@ -32,4 +32,80 @@
 */
 
 :root {
+	/*
+	 * Blog article tokens (ported from the official EmDash blog template).
+	 * The marketing tokens in tokens.css use a t-shirt spacing scale and
+	 * have no numeric --spacing-N scale, mono font, or article layout
+	 * widths; these fill those gaps so the ported blog components render
+	 * as designed. Colors follow the warm marketing palette.
+	 */
+	--content-width: 680px; /* article body column */
+	--meta-col-width: 180px; /* left meta rail on article pages */
+	--gutter-width: 200px; /* right rail (TOC, widgets) on article pages */
+	--nav-height: 72px; /* floating header: 60px nav + 12px top padding */
+
+	/* JetBrains Mono is not loaded as a webfont (astro.config.mjs is out
+	   of scope for this change), so this stack falls back to a system
+	   monospace for the small mono labels. */
+	--font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas,
+		"Liberation Mono", monospace;
+
+	--font-size-label: 0.75rem; /* mono uppercase labels */
+	--tracking-wider: 0.08em; /* mono uppercase labels */
+
+	/* Numeric spacing scale (blog components use --spacing-N, the
+	   marketing tokens use --spacing-xs/sm/md/lg/xl). Values match the
+	   blog template. */
+	--spacing-1: 0.25rem;
+	--spacing-2: 0.5rem;
+	--spacing-3: 0.75rem;
+	--spacing-4: 1rem;
+	--spacing-5: 1.25rem;
+	--spacing-6: 1.5rem;
+	--spacing-8: 2rem;
+	--spacing-10: 2.5rem;
+	--spacing-16: 4rem;
+
+	--color-fill: var(--color-sunken); /* chips, code, hover fills */
+	--color-fill-strong: light-dark(#e9e7e2, #262522); /* hovered chips */
+	--color-ring: light-dark(rgb(20 19 18 / 0.07), rgb(255 255 255 / 0.09)); /* card hairline */
+	--color-border-subtle: light-dark(#eceae6, #211f1d); /* dividers inside cards */
+	--color-media-outline: light-dark(rgb(20 19 18 / 0.1), rgb(255 255 255 / 0.1));
+	--color-brand-hover: var(--color-brand-strong);
+
+	--card-padding: 6px; /* inset between a post card's edge and its media */
+
+	/* Byline avatar sizes */
+	--avatar-size-xs: 20px;
+	--avatar-size-sm: 24px;
+	--avatar-size-md: 32px;
+	--avatar-size-lg: 40px;
+}
+
+/*
+ * .btn--ghost -- a transparent button used by the blog pagination and the
+ * posts index empty state. The marketing Base defines .btn variants but
+ * no ghost; this matches its visual language (border ring, sunken hover).
+ */
+.btn--ghost {
+	background: transparent;
+	color: var(--color-text);
+	box-shadow: inset 0 0 0 1px var(--color-border);
+}
+
+.btn--ghost:hover {
+	background: var(--color-sunken);
+	box-shadow: inset 0 0 0 1px var(--color-border-strong);
+}
+
+/* Screen-reader-only text (used by Byline and the article page). */
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
 }
