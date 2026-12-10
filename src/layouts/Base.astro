@@ -224,26 +224,7 @@ const wordmarkLength = [...siteTitle].length;
 												))}
 											</ul>
 										</section>
-									)}
-									{navButtons.length > 0 && (
-										<section class="panel__section panel__section--cta" aria-label="Get started">
-											{navButtons.map((item) => (
-												<a
-													href={item.url}
-													target={item.target}
-													rel={
-														item.target === "_blank"
-															? "noopener noreferrer"
-															: undefined
-													}
-													class="btn panel__cta"
-												>
-													{item.label}
-												</a>
-											))}
-										</section>
-									)}
-								</div>
+									)}								</div>
 							</div>
 						</div>
 					)
@@ -1071,6 +1052,111 @@ const wordmarkLength = [...siteTitle].length;
 				max-height: none;
 				object-fit: cover;
 			}
+			/* Menu panel styles live here (global) rather than in the scoped
+			 * <style> below: the panel items are rendered by NavMenuItem.astro,
+			 * so scoped selectors (data-astro-cid) would never match them and
+			 * the submenu toggle chevron stayed invisible. */
+			.panel__grid {
+				display: grid;
+				grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+				gap: 16px 48px;
+				margin-top: 16px;
+			}
+
+			.panel__heading {
+				margin-bottom: 8px;
+				font-size: 13px;
+				font-weight: 500;
+				line-height: 1.4;
+				color: var(--color-muted);
+			}
+
+			.panel__list {
+				display: grid;
+				gap: 2px;
+				list-style: none;
+			}
+
+			.panel__link {
+				display: flex;
+				align-items: center;
+				min-height: 44px;
+				padding-inline: 14px;
+				border-radius: 14px;
+				font-size: 15.5px;
+				transition: background-color var(--transition-fast);
+			}
+
+			.panel__link:hover {
+				background: var(--color-sunken);
+			}
+
+			.panel__link--muted {
+				color: var(--color-muted);
+			}
+
+			.panel__parent-row {
+				display: flex;
+				align-items: center;
+				gap: 4px;
+			}
+
+			.panel__parent-row .panel__link {
+				flex: 1;
+				min-width: 0;
+			}
+
+			.panel__toggle {
+				display: grid;
+				flex: none;
+				place-items: center;
+				width: 40px;
+				height: 40px;
+				padding: 0;
+				border: 0;
+				border-radius: 50%;
+				background: none;
+				color: inherit;
+				cursor: pointer;
+				transition: background-color var(--transition-fast);
+			}
+
+			.panel__toggle:hover {
+				background: var(--color-sunken);
+			}
+
+			.panel__chevron {
+				width: 10px;
+				height: 10px;
+				border-inline-end: 2px solid currentColor;
+				border-block-end: 2px solid currentColor;
+				transform: rotate(45deg) translateY(-2px);
+				transition: transform var(--transition-fast);
+			}
+
+			.panel__toggle[aria-expanded="true"] .panel__chevron {
+				transform: rotate(-135deg) translateY(-2px);
+			}
+
+			.panel__submenu {
+				display: none;
+				margin-inline-start: 14px;
+				padding-inline-start: 12px;
+				border-inline-start: 1px solid var(--color-border);
+			}
+
+			.panel__submenu:not([hidden]) {
+				display: grid;
+				gap: 2px;
+				list-style: none;
+			}
+
+			.panel__section + .panel__section {
+				margin-top: 20px;
+			}
+
+
+
 		</style>
 
 		<style>
@@ -1228,113 +1314,6 @@ const wordmarkLength = [...siteTitle].length;
 
 			.panel-search__button:hover {
 				background: var(--color-brand-strong);
-			}
-
-			.panel__grid {
-				display: grid;
-				grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-				gap: 16px 48px;
-				margin-top: 16px;
-			}
-
-			.panel__heading {
-				margin-bottom: 8px;
-				font-size: 13px;
-				font-weight: 500;
-				line-height: 1.4;
-				color: var(--color-muted);
-			}
-
-			.panel__list {
-				display: grid;
-				gap: 2px;
-				list-style: none;
-			}
-
-			.panel__link {
-				display: flex;
-				align-items: center;
-				min-height: 44px;
-				padding-inline: 14px;
-				border-radius: 14px;
-				font-size: 15.5px;
-				transition: background-color var(--transition-fast);
-			}
-
-			.panel__link:hover {
-				background: var(--color-sunken);
-			}
-
-			.panel__link--muted {
-				color: var(--color-muted);
-			}
-
-			.panel__parent-row {
-				display: flex;
-				align-items: center;
-				gap: 4px;
-			}
-
-			.panel__parent-row .panel__link {
-				flex: 1;
-				min-width: 0;
-			}
-
-			.panel__toggle {
-				display: grid;
-				flex: none;
-				place-items: center;
-				width: 40px;
-				height: 40px;
-				padding: 0;
-				border: 0;
-				border-radius: 50%;
-				background: none;
-				color: inherit;
-				cursor: pointer;
-				transition: background-color var(--transition-fast);
-			}
-
-			.panel__toggle:hover {
-				background: var(--color-sunken);
-			}
-
-			.panel__chevron {
-				width: 9px;
-				height: 9px;
-				border-inline-end: 2px solid currentColor;
-				border-block-end: 2px solid currentColor;
-				transform: rotate(45deg) translateY(-2px);
-				transition: transform var(--transition-fast);
-			}
-
-			.panel__toggle[aria-expanded="true"] .panel__chevron {
-				transform: rotate(-135deg) translateY(-2px);
-			}
-
-			.panel__submenu {
-				display: none;
-				margin-inline-start: 14px;
-				padding-inline-start: 12px;
-				border-inline-start: 1px solid var(--color-border);
-			}
-
-			.panel__submenu:not([hidden]) {
-				display: grid;
-				gap: 2px;
-				list-style: none;
-			}
-
-			.panel__section + .panel__section {
-				margin-top: 20px;
-			}
-
-			.panel__section--cta {
-				display: grid;
-			}
-
-			.panel__cta {
-				justify-content: center;
 			}
 
 			.site-footer {
