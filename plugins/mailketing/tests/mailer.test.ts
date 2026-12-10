@@ -1,3 +1,4 @@
+// @ts-ignore - bun:test types are not available under npm; this test runs with bun (bun test).
 import { describe, expect, it } from "bun:test";
 import { sendViaMailketing } from "../src/mailer";
 
