@@ -870,6 +870,7 @@
   ],
   "menus": [
     {
+      "id": "menu:primary:en",
       "name": "primary",
       "label": "Primary Navigation",
       "items": [
@@ -939,6 +940,7 @@
       ]
     },
     {
+      "id": "menu:footer_product:en",
       "name": "footer_product",
       "label": "Services",
       "items": [
@@ -970,6 +972,7 @@
       ]
     },
     {
+      "id": "menu:footer_company:en",
       "name": "footer_company",
       "label": "Site",
       "items": [
@@ -1011,12 +1014,177 @@
       ]
     },
     {
+      "id": "menu:footer_support:en",
       "name": "footer_support",
       "label": "Support",
       "items": [
         {
           "type": "custom",
           "label": "Sign In",
+          "url": "/_emdash/admin/login"
+        }
+      ]
+    },
+    {
+      "id": "menu:primary:id",
+      "name": "primary",
+      "label": "Navigasi Utama",
+      "locale": "id",
+      "translationOf": "menu:primary:en",
+      "items": [
+        {
+          "type": "custom",
+          "label": "Layanan",
+          "url": "/id#services",
+          "children": [
+            {
+              "type": "custom",
+              "label": "Website bisnis & publikasi",
+              "url": "/id#service-business-websites"
+            },
+            {
+              "type": "custom",
+              "label": "Perkakas internal & otomatisasi",
+              "url": "/id#service-internal-tools"
+            },
+            {
+              "type": "custom",
+              "label": "Pengembangan MVP",
+              "url": "/id#service-mvp-development"
+            },
+            {
+              "type": "custom",
+              "label": "Google & pencarian AI",
+              "url": "/id#service-search-ai-optimization"
+            },
+            {
+              "type": "custom",
+              "label": "Ruang kerja AI & orkestrasi",
+              "url": "/id#service-ai-orchestration"
+            }
+          ]
+        },
+        {
+          "type": "custom",
+          "label": "Studi Kasus",
+          "url": "/id/studi-kasus"
+        },
+        {
+          "type": "custom",
+          "label": "Self Dev Quest",
+          "url": "/id/self-dev-quest"
+        },
+        {
+          "type": "custom",
+          "label": "Blog",
+          "url": "/id/posts"
+        },
+        {
+          "type": "custom",
+          "label": "Cara Kerja",
+          "url": "/id/cara-kerja"
+        },
+        {
+          "type": "custom",
+          "label": "Kontak",
+          "url": "/id/kontak"
+        },
+        {
+          "type": "custom",
+          "label": "Mulai Proyek",
+          "url": "/id/kontak",
+          "cssClasses": "button"
+        }
+      ]
+    },
+    {
+      "id": "menu:footer_product:id",
+      "name": "footer_product",
+      "label": "Layanan",
+      "locale": "id",
+      "translationOf": "menu:footer_product:en",
+      "items": [
+        {
+          "type": "custom",
+          "label": "Website bisnis & publikasi",
+          "url": "/id#service-business-websites"
+        },
+        {
+          "type": "custom",
+          "label": "Perkakas internal & otomatisasi",
+          "url": "/id#service-internal-tools"
+        },
+        {
+          "type": "custom",
+          "label": "Pengembangan MVP",
+          "url": "/id#service-mvp-development"
+        },
+        {
+          "type": "custom",
+          "label": "Google & pencarian AI",
+          "url": "/id#service-search-ai-optimization"
+        },
+        {
+          "type": "custom",
+          "label": "Ruang kerja AI & orkestrasi",
+          "url": "/id#service-ai-orchestration"
+        }
+      ]
+    },
+    {
+      "id": "menu:footer_company:id",
+      "name": "footer_company",
+      "label": "Situs",
+      "locale": "id",
+      "translationOf": "menu:footer_company:en",
+      "items": [
+        {
+          "type": "custom",
+          "label": "Beranda",
+          "url": "/id"
+        },
+        {
+          "type": "custom",
+          "label": "Studi Kasus",
+          "url": "/id/studi-kasus"
+        },
+        {
+          "type": "custom",
+          "label": "Self Dev Quest",
+          "url": "/id/self-dev-quest"
+        },
+        {
+          "type": "custom",
+          "label": "Blog",
+          "url": "/id/posts"
+        },
+        {
+          "type": "custom",
+          "label": "Cara Kerja",
+          "url": "/id/cara-kerja"
+        },
+        {
+          "type": "custom",
+          "label": "Kontak",
+          "url": "/id/kontak"
+        },
+        {
+          "type": "custom",
+          "label": "AI & MCP Studio",
+          "url": "https://mcp.ilhamsafari.com"
+        }
+      ]
+    },
+    {
+      "id": "menu:footer_support:id",
+      "name": "footer_support",
+      "label": "Dukungan",
+      "locale": "id",
+      "translationOf": "menu:footer_support:en",
+      "items": [
+        {
+          "type": "custom",
+          "label": "Masuk",
           "url": "/_emdash/admin/login"
         }
       ]
@@ -1514,6 +1682,510 @@
                 }
               ],
               "headline": "What would you like to work on?"
+            }
+          ]
+        }
+      },
+      {
+        "id": "home-id",
+        "slug": "home",
+        "status": "published",
+        "locale": "id",
+        "translationOf": "home",
+        "data": {
+          "title": "Beranda",
+          "content": [
+            {
+              "_type": "marketing_hero",
+              "_version": 1,
+              "_key": "hero",
+              "headline": "Website dan sistem digital yang dibangun untuk kolaborasi manusia dan AI",
+              "subheadline": "Website berperforma tinggi dan sistem otomatis yang terhubung langsung ke operasional harian. Menangkap prospek berkualitas, menghapus tugas manual yang berulang, dan tetap mudah ditemukan di Google dan pencarian AI.",
+              "primary_cta_label": "Mulai Proyek",
+              "primary_cta_url": "/id/kontak",
+              "secondary_cta_label": "Lihat cara kerjanya",
+              "secondary_cta_url": "/id/cara-kerja"
+            },
+            {
+              "_type": "marketing_features",
+              "_version": 1,
+              "_key": "principles",
+              "headline": "Dibangun untuk operasional bisnis yang nyata.",
+              "features": [
+                {
+                  "icon": "users",
+                  "title": "Kolaborasi Manusia & AI",
+                  "description": "Memperkuat tim, bukan menggantikan mereka. Sistem yang dirancang untuk melipatgandakan kemampuan tim Anda, dengan AI yang menghapus pekerjaan berulang dari rutinitas harian."
+                },
+                {
+                  "icon": "zap",
+                  "title": "Cepat & berorientasi konversi",
+                  "description": "Kredibilitas yang bisa dirasakan pengunjung. Website cepat tanpa beban teknis, dibangun untuk meraih kepercayaan dan mengubah pengunjung menjadi calon klien."
+                },
+                {
+                  "icon": "shield",
+                  "title": "Mandiri tanpa beban",
+                  "description": "Aset yang sepenuhnya milik Anda. Arsitektur mandiri yang sepenuhnya dimiliki bisnis Anda, tanpa ketergantungan vendor atau langganan yang membelit."
+                }
+              ],
+              "subheadline": "Prinsip di balik semua yang dibangun"
+            },
+            {
+              "_type": "marketing_features",
+              "_version": 1,
+              "_key": "services-overview",
+              "headline": "Apa yang dibangun",
+              "features": [
+                {
+                  "icon": "globe",
+                  "title": "Website bisnis dan publikasi",
+                  "description": "Website yang langsung tampil dengan arsitektur bersih, publikasi konten langsung, dan dukungan multi-bahasa."
+                },
+                {
+                  "icon": "gauge",
+                  "title": "Perkakas internal dan otomatisasi alur kerja",
+                  "description": "Dasbor kustom dan aplikasi internal yang menggantikan spreadsheet yang tersebar."
+                },
+                {
+                  "icon": "code",
+                  "title": "Pengembangan MVP yang terfokus",
+                  "description": "Rilis pertama yang berfungsi dari ide produk Anda, selesai dalam hitungan minggu."
+                },
+                {
+                  "icon": "chart",
+                  "title": "Optimasi pencarian dan mesin jawab AI",
+                  "description": "Data terstruktur yang bersih dan hierarki konten yang jelas, agar bisnis Anda muncul di Google dan dikutip oleh AI."
+                },
+                {
+                  "icon": "cloud",
+                  "title": "Penyiapan dan orkestrasi ruang kerja AI",
+                  "description": "Menghubungkan AI langsung ke database dan perkakas harian Anda."
+                }
+              ],
+              "anchor_id": "services"
+            },
+            {
+              "_type": "marketing_split",
+              "_version": 1,
+              "_key": "service-business-websites",
+              "headline": "Website bisnis dan publikasi",
+              "body": "Website yang langsung tampil dengan arsitektur bersih, publikasi konten langsung, dan dukungan multi-bahasa. Dibangun untuk meraih kredibilitas dan mengubah pengunjung menjadi calon klien.",
+              "points": "Website bisnis\nCMS mandiri\nMulti-bahasa",
+              "cta_label": "Diskusikan kebutuhan ini",
+              "cta_url": "/id/kontak",
+              "image": {
+                "$media": {
+                  "url": "https://ilhamsafari.com/_astro/service-publishing.CQ_3nQn2.webp",
+                  "alt": "Website bisnis dan publikasi",
+                  "filename": "service-publishing.webp"
+                }
+              },
+              "anchor_id": "service-business-websites"
+            },
+            {
+              "_type": "marketing_split",
+              "_version": 1,
+              "_key": "service-internal-tools",
+              "headline": "Perkakas internal dan otomatisasi alur kerja",
+              "body": "Dasbor kustom dan aplikasi internal yang menggantikan spreadsheet yang tersebar. Dibentuk mengikuti rutinitas tim Anda untuk menghapus hambatan koordinasi harian.",
+              "points": "Dasbor kustom\nAlur kerja berbasis SOP\nOtomatisasi tugas",
+              "cta_label": "Diskusikan kebutuhan ini",
+              "cta_url": "/id/kontak",
+              "image": {
+                "$media": {
+                  "url": "https://ilhamsafari.com/_astro/service-workflow.Dc9zv88i.webp",
+                  "alt": "Perkakas internal dan otomatisasi alur kerja",
+                  "filename": "service-workflow.webp"
+                }
+              },
+              "image_first": true,
+              "anchor_id": "service-internal-tools"
+            },
+            {
+              "_type": "marketing_split",
+              "_version": 1,
+              "_key": "service-mvp-development",
+              "headline": "Pengembangan MVP yang terfokus",
+              "body": "Rilis pertama yang berfungsi dari ide produk Anda, selesai dalam hitungan minggu. Cukup stabil untuk pengguna nyata dan umpan balik pasar awal sebelum investasi yang lebih besar.",
+              "points": "Rilis pertama yang berfungsi\nAlur produk inti\nUmpan balik pengguna",
+              "cta_label": "Diskusikan kebutuhan ini",
+              "cta_url": "/id/kontak",
+              "image": {
+                "$media": {
+                  "url": "https://ilhamsafari.com/_astro/service-prototype.DzS39RgJ.webp",
+                  "alt": "Pengembangan MVP yang terfokus",
+                  "filename": "service-prototype.webp"
+                }
+              },
+              "anchor_id": "service-mvp-development"
+            },
+            {
+              "_type": "marketing_split",
+              "_version": 1,
+              "_key": "service-search-ai-optimization",
+              "headline": "Optimasi pencarian dan mesin jawab AI",
+              "body": "Data terstruktur yang bersih dan hierarki konten yang jelas, agar bisnis Anda muncul di Google dan dikutip secara akurat saat klien bertanya ke ChatGPT atau Perplexity.",
+              "points": "Data terstruktur\nHierarki konten\nPencarian + AI",
+              "cta_label": "Diskusikan kebutuhan ini",
+              "cta_url": "/id/kontak",
+              "image": {
+                "$media": {
+                  "url": "https://ilhamsafari.com/_astro/service-search.CqJjYXgw.webp",
+                  "alt": "Optimasi pencarian dan mesin jawab AI",
+                  "filename": "service-search.webp"
+                }
+              },
+              "image_first": true,
+              "anchor_id": "service-search-ai-optimization"
+            },
+            {
+              "_type": "marketing_split",
+              "_version": 1,
+              "_key": "service-ai-orchestration",
+              "headline": "Penyiapan dan orkestrasi ruang kerja AI",
+              "body": "Menghubungkan AI langsung ke database dan perkakas harian Anda. Penyusunan draf, pembersihan data, dan tugas back-office yang berulang berjalan sendiri.",
+              "points": "Ruang kerja AI\nPerkakas terhubung\nAlur kerja back-office",
+              "cta_label": "Diskusikan kebutuhan ini",
+              "cta_url": "/id/kontak",
+              "image": {
+                "$media": {
+                  "url": "https://ilhamsafari.com/_astro/service-workspace.BTEUxiJr.webp",
+                  "alt": "Ruang kerja dengan sistem terhubung",
+                  "filename": "service-workspace.webp"
+                }
+              },
+              "anchor_id": "service-ai-orchestration"
+            },
+            {
+              "_type": "marketing_split",
+              "_version": 1,
+              "_key": "case-studies-teaser",
+              "headline": "Studi Kasus",
+              "body": "Studi kasus sedang disiapkan.",
+              "cta_label": "Semua studi kasus",
+              "cta_url": "/id/studi-kasus",
+              "anchor_id": "case-studies"
+            },
+            {
+              "_type": "marketing_features",
+              "_version": 1,
+              "_key": "how-it-works-teaser",
+              "headline": "Cara kerja sama berjalan",
+              "features": [
+                {
+                  "icon": "chart",
+                  "title": "Audit alur kerja dan pemetaan hambatan",
+                  "description": "Meninjau alur kerja saat ini untuk menemukan di mana waktu terbuang atau di mana calon klien berhenti."
+                },
+                {
+                  "icon": "zap",
+                  "title": "Implementasi berdampak tinggi",
+                  "description": "Membangun perbaikan yang paling kritis terlebih dahulu, agar nilainya langsung terasa."
+                },
+                {
+                  "icon": "trend",
+                  "title": "Perluasan bertahap",
+                  "description": "Menghubungkan perkakas pendukung dan menambah otomatisasi selangkah demi selangkah setelah penyiapan inti berjalan dengan andal."
+                }
+              ],
+              "anchor_id": "how-it-works"
+            },
+            {
+              "_type": "marketing_split",
+              "_version": 1,
+              "_key": "essay-teaser",
+              "headline": "Manusia Itu Seperti Senjata. Butuh Perawatan dan Medan Pertempuran untuk Bekerja.",
+              "body": "Jam 11 malam, dan saya masih menggulir layar. Saya membuka ponsel untuk mencari satu informasi untuk pekerjaan. Satu jam kemudian saya masih di tempat yang sama, di kasur yang sama, memegang ponsel yang sama.",
+              "cta_label": "Baca esainya",
+              "cta_url": "/id/posts/manusia-itu-seperti-senjata-butuh-perawatan-dan-medan-pertempuran-untuk-bekerja",
+              "anchor_id": "writing"
+            },
+            {
+              "_type": "marketing_cta",
+              "_version": 1,
+              "_key": "final-cta",
+              "headline": "Siap merapikan website dan alur kerja Anda?",
+              "body": "Ceritakan hambatan yang ingin Anda hilangkan atau produk yang ingin Anda bangun. Dapatkan pilihan yang praktis dan langkah selanjutnya yang masuk akal.",
+              "primary_cta_label": "Ceritakan proyek Anda",
+              "primary_cta_url": "/id/kontak",
+              "secondary_cta_label": "Lihat cara kerjanya",
+              "secondary_cta_url": "/id/cara-kerja"
+            }
+          ]
+        }
+      },
+      {
+        "id": "cara-kerja",
+        "slug": "cara-kerja",
+        "status": "published",
+        "locale": "id",
+        "translationOf": "how-it-works",
+        "data": {
+          "title": "Cara Kerja",
+          "content": [
+            {
+              "_type": "marketing_hero",
+              "_version": 1,
+              "_key": "how-hero",
+              "headline": "Ketentuan yang jelas. Pelaksanaan yang praktis.",
+              "subheadline": "Anda bekerja langsung dengan saya, dari mendiagnosis masalah hingga peluncuran.",
+              "primary_cta_label": "Ceritakan proyek Anda",
+              "primary_cta_url": "/id/kontak"
+            },
+            {
+              "_type": "marketing_features",
+              "_version": 1,
+              "_key": "how-steps",
+              "headline": "Dari masalah ke produksi",
+              "features": [
+                {
+                  "icon": "bell",
+                  "title": "Panggilan penemuan 30 menit",
+                  "description": "Kami melihat hambatan atau masalah website Anda. Jika perubahan alur kerja yang sederhana menyelesaikan masalah tanpa perangkat lunak baru, saya sampaikan di awal."
+                },
+                {
+                  "icon": "file",
+                  "title": "Penguncian lingkup & arsitektur",
+                  "description": "Spesifikasi satu halaman mencakup hasil kerja, teknologi yang dipakai, jadwal sprint, dan harga tetap. Tanpa biaya tersembunyi."
+                },
+                {
+                  "icon": "zap",
+                  "title": "Pembangunan & staging privat",
+                  "description": "Sistem dibangun mengikuti kebutuhan yang kita sepakati. Anda bisa menguji perkembangan yang berjalan di staging privat sejak minggu pertama."
+                },
+                {
+                  "icon": "check",
+                  "title": "QA & serah terima ke tim",
+                  "description": "Pemeriksaan performa dengan target Lighthouse 90+, aksesibilitas, dan tampilan seluler. Video Loom singkat dan sesi peninjauan 30 menit membantu tim Anda menjalankan sistem."
+                },
+                {
+                  "icon": "star",
+                  "title": "Peluncuran & dukungan perbaikan bug",
+                  "description": "Penyiapan domain dan DNS, serah terima repositori GitHub dan akses akun. Masa perbaikan bug 14 hari setelah peluncuran."
+                }
+              ],
+              "subheadline": "Kita sepakati lingkupnya, lalu membangun dan menguji perkembangan nyata bersama."
+            },
+            {
+              "_type": "marketing_text",
+              "_version": 1,
+              "_key": "how-tools",
+              "body": [
+                {
+                  "_type": "block",
+                  "_key": "pt-88",
+                  "style": "normal",
+                  "children": [
+                    {
+                      "_type": "span",
+                      "_key": "pt-88s",
+                      "text": "Sudah punya teknologi atau standar arsitektur? Saya cepat beradaptasi dengan codebase dan penyiapan Anda yang sudah ada, entah berjalan di Postgres, Cloudflare, Vercel, atau infrastruktur kustom. Memulai dari nol? Kita bahas pilihan terbaik bersama sebelum menulis kode apa pun. Tujuannya tetap sama: pengiriman cepat, perawatan yang tidak merepotkan, dan biaya berjalan yang masuk akal, dengan atau tanpa CMS.",
+                      "marks": []
+                    }
+                  ],
+                  "markDefs": []
+                }
+              ],
+              "headline": "Perkakas fleksibel, disesuaikan dengan alur kerja Anda"
+            },
+            {
+              "_type": "marketing_features",
+              "_version": 1,
+              "_key": "how-payments",
+              "headline": "Pembayaran mengikuti perkembangan",
+              "features": [
+                {
+                  "icon": "lock",
+                  "title": "50% — Di awal",
+                  "description": "Mengamankan jadwal dan mencakup riset arsitektur, struktur tulisan, dan peta situs."
+                },
+                {
+                  "icon": "chart",
+                  "title": "30% — Persetujuan staging",
+                  "description": "Hanya setelah fitur inti dan integrasi data berjalan di staging privat."
+                },
+                {
+                  "icon": "sun",
+                  "title": "20% — Sebelum peluncuran",
+                  "description": "Setelah persetujuan akhir, sebelum domain aktif dan repositori diserahkan."
+                }
+              ]
+            },
+            {
+              "_type": "marketing_faq",
+              "_version": 1,
+              "_key": "how-faq",
+              "headline": "Pertanyaan sebelum kita mulai",
+              "items": [
+                {
+                  "question": "Apakah saya harus paham teknis?",
+                  "answer": "Tidak. Ceritakan masalah bisnis yang ingin Anda selesaikan. Saya menjelaskan pilihan teknis dan konsekuensinya dengan bahasa yang sederhana."
+                },
+                {
+                  "question": "Siapa yang menulis kodenya?",
+                  "answer": "Anda bekerja langsung dengan saya. Tanpa junior, tanpa outsourcing, tanpa serah terima yang mengejutkan."
+                },
+                {
+                  "question": "Bagaimana jika kami ingin fitur baru?",
+                  "answer": "Perubahan kecil bisa masuk dalam sprint. Permintaan yang lebih besar diestimasi terpisah atau direncanakan untuk fase berikutnya agar peluncuran utama tetap sesuai jadwal."
+                },
+                {
+                  "question": "Bagaimana kita tetap berkomunikasi?",
+                  "answer": "Utamanya asinkron melalui Slack atau email, dengan pembaruan staging berkala. Balasan dalam 24 jam pada hari kerja."
+                },
+                {
+                  "question": "Apa yang terjadi setelah peluncuran?",
+                  "answer": "Garansi perbaikan bug 14 hari dan kepemilikan penuh atas kode, domain, dan data Anda. Perawatan berkelanjutan atau fitur baru bisa diatur melalui retainer dan sprint lanjutan."
+                }
+              ]
+            },
+            {
+              "_type": "marketing_cta",
+              "_version": 1,
+              "_key": "how-cta",
+              "headline": "Mulai dari masalah yang Anda miliki.",
+              "body": "Ceritakan apa yang terjadi sekarang dan apa yang ingin Anda ubah. Kita akan menentukan langkah selanjutnya.",
+              "primary_cta_label": "Ceritakan proyek Anda",
+              "primary_cta_url": "/id/kontak"
+            }
+          ]
+        }
+      },
+      {
+        "id": "studi-kasus",
+        "slug": "studi-kasus",
+        "status": "published",
+        "locale": "id",
+        "translationOf": "case-studies",
+        "data": {
+          "title": "Studi Kasus",
+          "content": [
+            {
+              "_type": "marketing_hero",
+              "_version": 1,
+              "_key": "cs-hero",
+              "headline": "Studi Kasus",
+              "subheadline": "Catatan proyek, keputusan teknis, dan pelajaran dari implementasi nyata.",
+              "primary_cta_label": "Ceritakan proyek Anda",
+              "primary_cta_url": "/id/kontak"
+            },
+            {
+              "_type": "marketing_text",
+              "_version": 1,
+              "_key": "cs-body",
+              "body": [
+                {
+                  "_type": "block",
+                  "_key": "pt-89",
+                  "style": "normal",
+                  "children": [
+                    {
+                      "_type": "span",
+                      "_key": "pt-89s",
+                      "text": "Studi kasus sedang disiapkan.",
+                      "marks": []
+                    }
+                  ],
+                  "markDefs": []
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "self-dev-quest-id",
+        "slug": "self-dev-quest",
+        "status": "published",
+        "locale": "id",
+        "translationOf": "self-dev-quest",
+        "data": {
+          "title": "Self Dev Quest",
+          "content": [
+            {
+              "_type": "marketing_hero",
+              "_version": 1,
+              "_key": "sdq-hero",
+              "headline": "Self Dev Quest",
+              "subheadline": "Menjelajahi potensi manusia, transformasi, dan kolaborasi dengan AI."
+            },
+            {
+              "_type": "marketing_split",
+              "_version": 1,
+              "_key": "sdq-essay",
+              "headline": "Manusia Itu Seperti Senjata. Butuh Perawatan dan Medan Pertempuran untuk Bekerja.",
+              "body": "8 Desember 2026. Jam 11 malam, dan saya masih menggulir layar. Saya membuka ponsel untuk mencari satu informasi untuk pekerjaan. Satu jam kemudian saya masih di tempat yang sama, di kasur yang sama, memegang ponsel yang sama.",
+              "cta_label": "Baca esainya",
+              "cta_url": "/id/posts/manusia-itu-seperti-senjata-butuh-perawatan-dan-medan-pertempuran-untuk-bekerja"
+            }
+          ]
+        }
+      },
+      {
+        "id": "kontak",
+        "slug": "kontak",
+        "status": "published",
+        "locale": "id",
+        "translationOf": "contact",
+        "data": {
+          "title": "Kontak",
+          "content": [
+            {
+              "_type": "marketing_hero",
+              "_version": 1,
+              "_key": "contact-hero",
+              "headline": "Bicara proyek dengan Ilham Safari",
+              "subheadline": "Ceritakan kebutuhan Anda, dari website dan otomatisasi hingga MVP."
+            },
+            {
+              "_type": "marketing_text",
+              "_version": 1,
+              "_key": "contact-body",
+              "body": [
+                {
+                  "_type": "block",
+                  "_key": "pt-90",
+                  "style": "normal",
+                  "children": [
+                    {
+                      "_type": "span",
+                      "_key": "pt-90s",
+                      "text": "Ceritakan proyek Anda — sampaikan kebutuhan Anda, dari website dan otomatisasi hingga MVP.",
+                      "marks": []
+                    }
+                  ],
+                  "markDefs": []
+                },
+                {
+                  "_type": "block",
+                  "_key": "pt-91",
+                  "style": "normal",
+                  "children": [
+                    {
+                      "_type": "span",
+                      "_key": "pt-91s",
+                      "text": "Mohon jangan sertakan informasi sensitif dan kredensial akun.",
+                      "marks": []
+                    }
+                  ],
+                  "markDefs": []
+                },
+                {
+                  "_type": "block",
+                  "_key": "pt-92",
+                  "style": "normal",
+                  "children": [
+                    {
+                      "_type": "span",
+                      "_key": "pt-92s",
+                      "text": "Nama, email, dan detail proyek Anda digunakan untuk menjawab pertanyaan ini. Anda tidak akan ditambahkan ke milis.",
+                      "marks": []
+                    }
+                  ],
+                  "markDefs": []
+                }
+              ],
+              "headline": "Apa yang ingin Anda kerjakan?"
             }
           ]
         }
@@ -2977,6 +3649,1461 @@
             "byline": "byline-ilham"
           }
         ]
+      },
+      {
+        "id": "manusia-itu-seperti-senjata-butuh-perawatan-dan-medan-pertempuran-untuk-bekerja",
+        "slug": "manusia-itu-seperti-senjata-butuh-perawatan-dan-medan-pertempuran-untuk-bekerja",
+        "status": "published",
+        "locale": "id",
+        "translationOf": "human-are-like-a-weapons-it-need-maintenance-and-a-battlefield-to-work",
+        "data": {
+          "title": "Manusia Itu Seperti Senjata. Butuh Perawatan dan Medan Pertempuran untuk Bekerja.",
+          "excerpt": "Jam 11 malam, dan saya masih menggulir layar. Saya membuka ponsel untuk mencari satu informasi untuk pekerjaan. Satu jam kemudian saya masih di tempat yang sama, di kasur yang sama, memegang ponsel yang sama.",
+          "content": [
+            {
+              "_type": "block",
+              "_key": "pt-1",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-1s",
+                  "text": "Jam 11 malam, dan saya masih menggulir layar.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-2",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-2s",
+                  "text": "Saya membuka ponsel untuk mencari satu informasi untuk pekerjaan. Satu jam kemudian saya masih di tempat yang sama, di kasur yang sama, memegang ponsel yang sama. Informasi yang saya cari masih belum ketemu. Yang saya temukan justru berita orang lain, kabar terbaru yang tidak ada hubungannya dengan tugas saya, dan kekhawatiran samar yang tidak bisa saya lacak sumbernya.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-3",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-3s",
+                  "text": "Hari itu tidak menghasilkan apa-apa. Seperti senjata, pelurunya ditembakkan ke arah angin.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "essay-1-h2",
+              "style": "h2",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "essay-1-h2s",
+                  "text": "Ke mana perginya waktumu?",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-4",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-4s",
+                  "text": "Waktu adalah jatah yang tetap. Kalau fokus bocor, waktu ikut bocor bersamanya, meski jumlah jamnya sama. Kamu bisa bekerja delapan jam dan tidak menghasilkan apa-apa, karena delapan jam itu terpotong-potong oleh distraksi.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-5",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-5s",
+                  "text": "Kita bukan orang yang lemah dan bukan orang yang bodoh. Dua sumber daya itu bocor setiap hari, sebagian besar lewat ponsel.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-6",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-6s",
+                  "text": "Ponsel, atau layar kaca apa pun, adalah pintu terbesar bagi distraksi, dan ia menyabotase waktu dan fokus dengan cara yang senyap. Internet, media sosial, dan AI membuat segalanya terasa cepat. Semua orang berlomba menjadi yang pertama dan tercepat. AI seharusnya membantu, tetapi justru membuat kita semakin kewalahan.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-7",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-7s",
+                  "text": "Saya heran dengan orang yang terlalu sibuk memperbarui dan mengikuti berita yang tidak berdampak pada kemajuan hidupnya. Informasi itu hanya menjadi beban pikiran. Ia membuatmu kesal dan khawatir, tanpa ada tindakan nyata sebagai hasil. Kadang saya pun terjebak dengan cara yang sama, menunda tindakan karena sibuk mencari informasi.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-8",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-8s",
+                  "text": "Tidak setiap kebenaran perlu kita ketahui. Informasi yang benar pun belum tentu berguna. Apalagi hoaks dan informasi yang menyesatkan.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "essay-2-h2",
+              "style": "h2",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "essay-2-h2s",
+                  "text": "Mengapa masalah ini masih ada, padahal semua orang sudah tahu?",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-9",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-9s",
+                  "text": "Karena yang kebanyakan orang coba adalah menambah perkakas baru. Aplikasi produktivitas baru, AI baru, sistem baru. Perkakas baru terasa seperti kemajuan, tetapi masalahnya ada pada niat dan pada sistem yang menjaga waktu dan fokus itu sendiri.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-10",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-10s",
+                  "text": "Niat yang tidak jelas membuat setiap informasi terasa penting. Kalau kamu tidak tahu apa yang sedang kamu kerjakan hari ini, setiap notifikasi terasa seperti panggilan. Kalau kamu tahu apa tugas utama hari ini, notifikasi itu mudah diabaikan.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-11",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-11s",
+                  "text": "Kalau masalah ini dibiarkan, kamu membayar harga yang mahal untuk sisa waktumu di dunia ini. Minggu ini, kamu kehilangan jam-jam yang seharusnya menjadi hasil. Tahun ini, kamu kehilangan kemajuan yang seharusnya sudah terlihat. Lima tahun dari sekarang, kamu masih di tempat yang sama, hanya lebih lelah dan tahu lebih banyak hal yang tidak mengubah apa-apa.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "essay-3-h2",
+              "style": "h2",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "essay-3-h2s",
+                  "text": "Satu hari yang fokus",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-12",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-12s",
+                  "text": "Kamu tetap membuka media sosial. Kamu tetap memakai AI. Bedanya, kamu tahu apa yang sedang kamu lakukan dan mengapa kamu melakukannya.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-13",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-13s",
+                  "text": "Tujuan ini milikmu. Kamu tidak mau hanya menjadi konsumen. Kamu juga ingin memengaruhi dan memberi dampak. Kalau tujuan ini datang dari orang lain, dari ekspektasi yang kamu rasa harus kamu penuhi, tujuan itu tidak akan bertahan.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "essay-4-h2",
+              "style": "h2",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "essay-4-h2s",
+                  "text": "Bangun di pagi hari, sudah tahu apa yang harus dilakukan.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-14",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-14s",
+                  "text": "Kamu bangun di pagi hari dengan pikiran yang segar, karena semalam kamu tidur sebelum jam 10 malam. Kamu sudah tahu apa tugas utama hari ini, karena semalam setelah Magrib kamu sudah merencanakannya. Kamu tidak membuka ponsel terlebih dahulu. Kamu salat, kamu berzikir, lalu kamu mengerjakan satu tugas utama sampai selesai. Di sore hari kamu meninjau apa yang sudah selesai, apa yang belum, dan apa yang perlu disesuaikan besok. Di malam hari kamu makan malam tepat waktu, lalu kamu tidur dengan tenang setiap malam.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-15",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-15s",
+                  "text": "Hari itu tidak spektakuler. Tidak ada pencapaian besar untuk dipamerkan. Yang ada hanyalah satu hari penuh, dari pagi hingga malam, dengan satu tugas utama yang selesai.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-16",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-16s",
+                  "text": "Ada tiga tanda yang jelas bahwa kamu sudah sampai di titik ini, dan kamu bisa memeriksa ketiganya setiap malam.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-17",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-17s",
+                  "text": "Pertama, kamu tidak lagi menunda tindakan karena sibuk mencari informasi. Kamu mencari informasi dengan niat yang jelas, lalu kamu mengeksekusinya di hari yang sama.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-18",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-18s",
+                  "text": "Kedua, kamu bisa menyelesaikan satu tugas utama setiap hari.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-19",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-19s",
+                  "text": "Ketiga, kamu tahu ke mana perginya waktumu. Kalau seseorang bertanya kamu menghabiskan waktumu untuk apa hari ini, kamu bisa menjawab dengan jujur dan spesifik.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-20",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-20s",
+                  "text": "Kalau ketiga tanda itu ada, tujuan tercapai untuk hari itu. Kalau satu saja tidak ada, kamu tahu bagian mana yang perlu diperbaiki besok.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "essay-5-h2",
+              "style": "h2",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "essay-5-h2s",
+                  "text": "Minggu pertama sudah terasa berbeda.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-21",
+              "style": "h3",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-21s",
+                  "text": "Waktumu kembali",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-22",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-22s",
+                  "text": "Manfaat yang paling terasa dalam 7 hari pertama adalah waktu yang kembali. Waktu terasa lebih panjang, karena kamu tahu untuk apa ia digunakan. Kamu tidak lagi menghabiskan dua jam menggulir layar tanpa hasil, lalu menyesal di akhir hari. Di akhir minggu pertama, kamu bisa melihat daftar tugas yang selesai, dan daftar itu adalah bukti pertama bahwa sistem ini bekerja.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-23",
+              "style": "h3",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-23s",
+                  "text": "Energimu terjaga",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-24",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-24s",
+                  "text": "Setelah berminggu-minggu, manfaat berikutnya muncul: energimu terjaga. Kamu tidak lagi pulang dengan kepala yang penuh tetapi tangan yang kosong.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-25",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-25s",
+                  "text": "Pikiranmu juga lebih tenang. Kamu tidak lagi terlalu sibuk memikirkan masa depan atau tidak bisa move on dan menyesali masa lalu. Tidak ada lagi doom scrolling dan membuang waktu. Pikiranmu sebagian besar terfokus pada waktu saat ini, waktu saat ini.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-26",
+              "style": "h3",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-26s",
+                  "text": "Kamu punya karya untuk ditunjukkan",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-27",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-27s",
+                  "text": "Kamu mulai punya karya, kemajuan, dan kepercayaan diri karena kamu menepati janjimu sendiri setiap hari. Kepercayaan diri itu tidak datang dari afirmasi. Kepercayaan diri itu datang dari bukti, dari tugas utama yang selesai hari demi hari.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-28",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-28s",
+                  "text": "Keluargamu dan orang-orang terdekatmu pun merasakannya. Kamu benar-benar hadir, bukan hanya badanmu di sini sementara pikiranmu ada di ponsel.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "essay-9-h2",
+              "style": "h2",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "essay-9-h2s",
+                  "text": "Manusia itu seperti senjata.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-29",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-29s",
+                  "text": "Kebanyakan orang membicarakan produktivitas sebagai soal perkakas yang lebih canggih, aplikasi yang lebih baru, atau AI yang lebih cepat. Saya membicarakannya sebagai soal penjagaan dan perawatan. Senjata yang paling bisa diandalkan di dunia adalah yang paling sederhana dan paling terawat. Kalau manusia itu seperti AK-47, maka ada 7 komponen internal yang harus dikendalikan dan 1 faktor eksternal yang harus dipilih.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "essay-10-h2",
+              "style": "h2",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "essay-10-h2s",
+                  "text": "Receiver / Pikiran",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-30",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-30s",
+                  "text": "Dalam sebuah senjata, receiver adalah tempat semua suku cadang AK-47 menempel menjadi satu kesatuan. Tanpa receiver, semua komponen lainnya tidak berguna, karena tidak ada tempat untuk menempel.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-31",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-31s",
+                  "text": "Dalam diri manusia, receiver adalah pikiran, tempat kesadaran kita tinggal. Tanpa pikiran, manusia hanyalah segumpal daging yang sebentar lagi membusuk menjadi tanah. Cara pikiran bekerja bergantung pada informasi apa yang kita konsumsi, lihat, ucapkan, dan tulis.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-32",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-32s",
+                  "text": "Kalau receiver rusak, dampaknya terlihat di semua komponen lainnya. Kalau asupan untuk pikiranmu adalah berita buruk, kemungkinan besar kamu akan menjadi orang yang suasana hatinya buruk, pesimis, negatif. Meski beritanya faktual, sebuah kebenaran, dampaknya buruk. Itulah mengapa receiver adalah komponen pertama yang harus dirawat, sebelum yang lain.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "essay-11-h2",
+              "style": "h2",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "essay-11-h2s",
+                  "text": "Recoil Spring / Istirahat dan Tidur",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-33",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-33s",
+                  "text": "Dalam sebuah senjata, recoil spring menyerap dan meredam hentakan saat peluru ditembakkan, dan mengembalikan komponen AK-47 ke posisinya sehingga siap menembak lagi.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-34",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-34s",
+                  "text": "Dalam diri manusia, recoil spring adalah tidur, atau istirahat yang cukup. Tidur adalah yang mengembalikanmu ke posisi sehingga kamu siap bekerja lagi besok pagi.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-35",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-35s",
+                  "text": "Kalau recoil spring rusak, senjata hanya bisa menembak sekali, lalu macet. Kalau pola tidurmu rusak, kamu juga hanya bisa bekerja dengan baik sekali, lalu menghabiskan sepanjang hari untuk membayar utang tidur.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "essay-12-h2",
+              "style": "h2",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "essay-12-h2s",
+                  "text": "Magazine / Waktu",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-36",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-36s",
+                  "text": "Dalam sebuah senjata, AK-47 memiliki magazine dengan kapasitas 30 peluru. Magazine adalah tempat peluru disimpan sebelum ditembakkan.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-37",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-37s",
+                  "text": "Dalam diri manusia, magazine adalah waktu. Kamu bisa membayangkan manusia memiliki satu bulan yang terdiri dari 30 hari. Kalau rata-rata usia hidup orang Indonesia mencapai 72 tahun, maka kita hanya punya 864 magazine, atau hidup selama 864 bulan. Angka 864 memakai asumsi 72 tahun. Kalau asumsinya berubah, angkanya berubah. Yang tidak berubah adalah prinsipnya: jumlah magazine kita terbatas, dan sebagian sudah kosong, sudah terpakai.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-38",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-38s",
+                  "text": "Kalau magazine terbuang, kerugiannya tidak bisa diperbaiki. Karena waktu, atau magazine yang sudah terpakai, tidak akan pernah kembali, kita harus menggunakannya dengan niat yang jelas. Setiap tembakan, setiap hari yang berlalu, harus sudah punya sasaran agar tidak terbuang.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-39",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-39s",
+                  "text": "Kalau niat dan tujuanmu belum jelas, waktumu atau magazinemu akan terbuang, seperti prajurit yang menembak membabi buta tanpa arah yang jelas. Bukannya menembak musuh, ia menembak angin. Lebih buruk lagi, pelurunya mengenai temannya sendiri.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "essay-13-h2",
+              "style": "h2",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "essay-13-h2s",
+                  "text": "Mesiu / Energi",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-40",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-40s",
+                  "text": "Dalam sebuah senjata, agar peluru bisa terbang jauh dan mengenai sasaran, dibutuhkan mesiu. Kalau mesiunya berkualitas rendah, tidak murni, kekuatan tembakannya pasti lemah.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-41",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-41s",
+                  "text": "Dalam diri manusia, mesiu adalah energi, dan energi berasal dari asupan yang kita konsumsi. Manusia butuh asupan energi yang bersih, makanan sehat dalam porsi yang tepat. Kalau kebiasaannya junk food dan fast food, dengan gizi yang tidak jelas, tubuh kekurangan energi.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-42",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-42s",
+                  "text": "Kalau mesiunya jelek, peluru masih bisa ditembakkan, tetapi tidak akan sampai ke sasaran. Sama seperti manusia yang makan sembarangan: kamu masih bisa bekerja, tetapi energimu habis di tengah hari, dan fokusmu hilang sebelum tugas selesai.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "essay-14-h2",
+              "style": "h2",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "essay-14-h2s",
+                  "text": "Barrel / Tubuh",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-43",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-43s",
+                  "text": "Dalam sebuah senjata, barrel adalah jalur dan tempat terjadinya ledakan energi dari mesiu, yang membuat peluru terbang jauh. Kalau barrel bengkok, peluru macet, sebagus apa pun mesiunya.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-44",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-44s",
+                  "text": "Dalam diri manusia, barrel adalah tubuh, yang menyalurkan energi untuk bertindak. Kalau tubuhmu tidak dirawat, tubuh dan organ-organnya akan kehilangan fungsinya.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "essay-15-h2",
+              "style": "h2",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "essay-15-h2s",
+                  "text": "Peluru / Kekuatan yang Terfokus",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-45",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-45s",
+                  "text": "Dalam sebuah senjata, peluru adalah yang membungkus mesiu menjadi satu titik. Kamu bisa membakar sedikit mesiu, kamu akan melihat api atau ledakan, tetapi kerusakannya tidak seberapa, tidak bisa membuat musuh berdarah, hanya menjadi kembang api. Dengan jumlah mesiu yang sama, dibungkus di dalam peluru, energi mesiu itu bisa melukai musuh, bisa membuat musuh berdarah.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-46",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-46s",
+                  "text": "Dalam diri manusia, peluru adalah fokus, yaitu mengarahkan energi ke satu titik, sampai titik itu mengalami perubahan kondisi yang diinginkan. Ke mana fokus diarahkan, energi mengalir ke sana. Dalam satu hari, kamu harus punya satu tugas untuk difokuskan dan diselesaikan. Dengan fokus, kamu bisa menyelesaikan banyak hal, karena semuanya diselesaikan satu per satu berdasarkan prioritas.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "essay-16-h2",
+              "style": "h2",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "essay-16-h2s",
+                  "text": "Iron Sight / Tujuan Hidup",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-47",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-47s",
+                  "text": "Dalam sebuah senjata, AK-47 memiliki iron sight untuk mengarahkan tembakan agar mengenai sasaran. Tanpa iron sight, peluru cenderung terbang tetapi meleset, tidak mengenai sasaran.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-48",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-48s",
+                  "text": "Dalam diri manusia, iron sight adalah tujuan hidup. Sama seperti kamu, tanpa sasaran dan tujuan dalam hidup, sebanyak apa pun sumber daya yang kamu miliki, semuanya akan cepat habis atau terbuang. Kalau kamu diberi modal atau kekayaan, kekayaan itu akan hilang dalam waktu kurang dari setahun. Karena kamu akan berputar-putar, tanpa arah.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-49",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-49s",
+                  "text": "Kamu butuh sesuatu yang kamu perjuangkan, berjuang untuk mendapatkan apa yang penting bagimu. Karena kalau tidak, kamu tidak akan bertumbuh.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "essay-17-h2",
+              "style": "h2",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "essay-17-h2s",
+                  "text": "Faktor eksternal: Medan Pertempuran",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-50",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-50s",
+                  "text": "Medan pertempuran bukanlah komponen atau bagian dari AK-47. Ia adalah faktor eksternal yang harus ada. Kalau tidak ada medan pertempuran, maka AK-47 atau senjata apa pun hanya disimpan di museum sebagai pajangan. Hanya beban yang mungkin dihancurkan. AK-47 diciptakan karena ada perang. Kalau dunia selalu damai sepanjang sejarah, mungkin tidak akan ada AK-47, bahkan pistol sekalipun.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-51",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-51s",
+                  "text": "Manusia pun begitu. Kita harus punya pertempuran, sesuatu yang kita perjuangkan. Itulah yang membuat hidup kita bermakna. Pertanyaannya adalah, medan pertempuran mana yang kamu pilih?",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-52",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-52s",
+                  "text": "Jadi pilihlah dengan bijak, di mana kamu ingin berjuang. Singkatnya, kalau kamu tidak punya sesuatu untuk diperjuangkan, kamu sama saja seperti mayat berjalan.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "essay-18-h2",
+              "style": "h2",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "essay-18-h2s",
+                  "text": "Cara melakukannya dalam praktik.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-53",
+              "style": "h3",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-53s",
+                  "text": "Menyaring informasi",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-54",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-54s",
+                  "text": "Kamu harus membangun sistem penyaring untuk informasi atau berita yang menjadi asupan bagi pikiranmu. Tidak semua informasi atau kebenaran layak berada di dalam pikiranmu.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-55",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-55s",
+                  "text": "Ustadz Maududi Abdullah berkata,",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-56",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-56s",
+                  "text": "kalau kamu ingin hidupmu lebih tenang, jangan suka mengetahui atau mencari-cari urusan orang lain.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-57",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-57s",
+                  "text": "Kita harus menjaga silaturahmi dan bersosialisasi, tetap berhubungan, terutama dengan keluarga dan kerabat dekat. Yang dimaksud Ustadz Maududi Abdullah adalah kita tidak boleh terlalu sibuk dengan informasi yang, kalau kita mengetahuinya, dampaknya hanya membuat kita sakit hati, iri, kesal, suasana hati buruk, merasa rendah diri.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-58",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-58s",
+                  "text": "Dalam praktik, seperti ini. Kalau pikiran kita dipenuhi dengan doa, zikir, ilmu atau materi yang sudah disaring sehingga bisa langsung diamalkan di hari yang sama, itulah ilmu yang bermanfaat.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-59",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-59s",
+                  "text": "Cara saya berbeda dari cara yang umum dalam satu hal. Saya tidak bertanya apakah ini benar. Saya bertanya apakah ini berguna kalau saya mengetahuinya hari ini, dan saya mengamalkannya langsung hari ini. Kalau jawabannya tidak, saya tidak memasukkannya ke dalam pikiran saya.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-60",
+              "style": "h3",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-60s",
+                  "text": "Tidur sebelum jam 10 malam",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-61",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-61s",
+                  "text": "Tidur yang cukup menentukan bagaimana harimu berjalan.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-62",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-62s",
+                  "text": "Misalnya, tidur siang 15 sampai 20 menit setelah salat Zuhur. Tidur setelah salat Isya atau sebelum jam 10 malam, agar pagi hari segar dan kamu bisa berpikir jernih. Zikir sebelum tidur dan setelah bangun, ada banyak Sunnah Nabi terkait tidur yang bisa kita pelajari.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-63",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-63s",
+                  "text": "Tidur malam tidak bisa digantikan oleh tidur siang. Sesekali begadang tidak apa-apa, kalau memang ada keperluan. Masalahnya adalah begadang yang menjadi pola karena menggulir layar sampai larut.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-64",
+              "style": "h3",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-64s",
+                  "text": "Membuat target yang terikat waktu",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-65",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-65s",
+                  "text": "Agar waktu bisa digunakan secara efektif, pertama kamu harus punya target jangka panjang, target jangka menengah, dan target jangka pendek. Target tahunan, per 3 bulan, per minggu, lalu diuraikan menjadi rencana harian.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-66",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-66s",
+                  "text": "Kedua, kamu perlu meninjau dan menyesuaikan perencanaanmu secara berkala. Perencanaan dan perkembangan harian ditinjau dan disesuaikan setiap sore hari, atau setelah salat Magrib. Dalam Islam, hari dimulai setelah Magrib dan berakhir di Magrib. Dengan ini, ketika kamu bangun di pagi hari, kamu punya tenaga penuh, pikiran segar, dan sudah tahu tugas utama yang harus diselesaikan di pagi hari.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-67",
+              "style": "h3",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-67s",
+                  "text": "Makanan untuk energi, bukan untuk rasa kantuk",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-68",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-68s",
+                  "text": "Makan malam sebelum Isya atau 2 jam sebelum tidur, saya biasanya bahkan makan malam sebelum Magrib. Menu makanan yang beragam dan proporsional. Jangan mengonsumsi alkohol dan minuman bersoda, cukup air putih. Hindari mengonsumsi produk pabrik. Lebih baik mengonsumsi hasil alam dari ladang atau kebun yang dimasak langsung.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-69",
+              "style": "h3",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-69s",
+                  "text": "Aktivitas fisik yang cukup",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-70",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-70s",
+                  "text": "Saya biasanya lebih sering berjalan kaki, saya tidak berlari, tetapi saya suka berjalan tanpa alas kaki. Kamu bisa berolahraga di rumah seperti push-up, sit-up, pull-up. Yang penting tubuh tetap digunakan untuk aktivitas fisik, bukan hanya duduk diam di depan layar. Kecuali kamu seorang petani atau pekerjaanmu bersifat fisik, kamu seharusnya tidak perlu lagi berolahraga atau pergi ke gym. Sejujurnya, aktivitas fisik adalah nasihat untuk diri saya sendiri.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-71",
+              "style": "h3",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-71s",
+                  "text": "Satu hari, satu tugas utama",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-72",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-72s",
+                  "text": "Ke mana fokus diarahkan, energi mengalir ke sana. Artinya dalam satu hari, kamu harus punya satu tugas yang difokuskan untuk diselesaikan. Dengan fokus, kamu bisa menyelesaikan banyak hal, karena semuanya diselesaikan satu per satu berdasarkan prioritas.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-73",
+              "style": "h3",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-73s",
+                  "text": "Menulis tugas untuk besok",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-74",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-74s",
+                  "text": "Kamu perlu menghaluskan alam bawah sadar dan kesadaran dengan melatih niat, bisa diucapkan, ditulis, atau di dalam hati. Yang paling sederhana adalah ditulis atau journalling. Seiring waktu ia masuk ke alam bawah sadar dan menjadi otomatis, sebuah kebiasaan.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-75",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-75s",
+                  "text": "Pada langkah ini orang biasanya gagal karena niatnya hanya ada di kepala, tidak ditulis. Kalau hanya ada di kepala, niat itu mudah kalah oleh notifikasi. Tulislah. Satu kalimat niat per hari sudah cukup.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "essay-26-h2",
+              "style": "h2",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "essay-26-h2s",
+                  "text": "Apakah cara ini benar-benar berhasil? Belum tentu. Kamu harus mencobanya sendiri.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-76",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-76s",
+                  "text": "Saya pernah terjebak menunda tindakan karena sibuk mencari informasi. Saya membuka ponsel dengan niat mencari satu informasi untuk pekerjaan, lalu satu jam kemudian saya masih menggulir layar. Informasi yang saya cari masih belum ketemu, tetapi kepala saya sudah penuh dengan berita orang lain, kabar terbaru yang tidak ada hubungannya dengan tugas saya, dan kekhawatiran yang tidak bisa saya lacak.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-77",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-77s",
+                  "text": "Yang mengubahnya adalah satu pertanyaan yang sekarang selalu saya tanyakan sebelum membuka ponsel: apakah saya ingin mengamalkan informasi ini langsung hari ini, atau saya hanya ingin mengetahuinya? Kalau jawabannya hanya ingin mengetahuinya, saya tidak membukanya.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-78",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-78s",
+                  "text": "Saya sudah merasakan kedua sisinya. Pada hari-hari ketika saya tidur setelah Isya atau sebelum jam 10 malam, lalu bangun di pagi hari dengan pikiran segar, saya bisa berpikir jernih dan menyelesaikan tugas utama sebelum tengah hari. Pada hari-hari ketika saya begadang karena menggulir layar, di pagi hari saya bangun dengan kepala berat, dan sepanjang hari saya hanya membayar utang tidur.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-79",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-79s",
+                  "text": "Tidur siang 15 sampai 20 menit setelah salat Zuhur juga sama. Di sore hari saya masih punya energi untuk meninjau perencanaan dan salat Magrib dengan tenang.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-80",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-80s",
+                  "text": "Ini adalah recoil spring saya. Kalau pernya rusak, senjata hanya bisa menembak sekali, lalu macet.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-81",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-81s",
+                  "text": "Saya pernah punya satu bulan yang berlalu begitu saja. Tidak ada target tahunan yang diuraikan, tidak ada rencana mingguan, tidak ada eksekusi harian. Setiap hari saya sibuk, tetapi di akhir bulan saya tidak bisa menunjukkan apa yang selesai. Magazine itu kosong, dan tidak bisa kembali.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-82",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-82s",
+                  "text": "Bulan berikutnya saya mencoba cara yang berbeda. Saya menguraikan target tahunan menjadi per 3 bulan, per minggu, lalu per hari. Setiap sore setelah Magrib saya meninjau: apa yang selesai hari ini, apa yang belum, apa yang harus disesuaikan besok. Di pagi hari saya sudah tahu apa tugas utamanya.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-83",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-83s",
+                  "text": "Jumlah jamnya sama. Bedanya adalah arah. Satu bulan menembak membabi buta, satu bulan menembak dengan sasaran. Hasilnya sangat berbeda, meski pelurunya sama: 30 hari.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-84",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-84s",
+                  "text": "Kalau kamu skeptis dengan semua yang saya tulis di atas, jangan percaya kata-kata saya. Coba saja satu magazine, satu bulan, dengan cara di atas. Satu niat tertulis setiap pagi, satu tugas utama setiap hari, satu peninjauan setiap sore setelah Magrib. Lalu lihat sendiri perbedaannya.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-85",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-85s",
+                  "text": "Kamu tidak perlu melakukan ketujuh langkah itu sekaligus. Cukup satu langkah: tulis satu kalimat niat sebelum kamu membuka ponsel, dan tentukan satu tugas utama untuk hari itu. Kalau satu langkah itu selesai, langkah berikutnya akan lebih mudah besok.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-86",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-86s",
+                  "text": "Satu magazine, 30 hari, 30 peluru. Tembakkan dengan niat yang jelas.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            },
+            {
+              "_type": "block",
+              "_key": "pt-87",
+              "style": "normal",
+              "children": [
+                {
+                  "_type": "span",
+                  "_key": "pt-87s",
+                  "text": "Terima kasih sudah membaca sampai akhir.",
+                  "marks": []
+                }
+              ],
+              "markDefs": []
+            }
+          ]
+        }
       }
     ]
   }
