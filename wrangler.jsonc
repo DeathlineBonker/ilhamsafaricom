@@ -9,6 +9,7 @@
 		{
 			"binding": "DB",
 			"database_name": "ilhamsafaricom-staging",
+			"database_id": "11a093fc-891f-4f8a-b842-b7384021dd2e",
 		},
 	],
 	"r2_buckets": [
@@ -37,6 +38,7 @@
 				{
 					"binding": "DB",
 					"database_name": "ilhamsafaricom-staging",
+					"database_id": "11a093fc-891f-4f8a-b842-b7384021dd2e",
 				},
 			],
 			"r2_buckets": [
