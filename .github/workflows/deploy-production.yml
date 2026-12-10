@@ -72,7 +72,7 @@ jobs:
             echo "No new Indonesian rows to apply (seed already applied)."
             exit 0
           fi
-          npx wrangler d1 execute ilhamsafaricom-production --file=/tmp/new-rows.sql --env production
+          npx wrangler d1 execute ilhamsafaricom-production --file=/tmp/new-rows.sql --env production --remote
 
       - name: Deploy Worker
         run: |
