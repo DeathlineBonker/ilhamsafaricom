@@ -786,6 +786,7 @@
         "drafts",
         "revisions",
         "preview",
+        "search",
         "seo"
       ],
       "fields": [
@@ -793,12 +794,14 @@
           "slug": "title",
           "label": "Title",
           "type": "string",
-          "required": true
+          "required": true,
+          "searchable": true
         },
         {
           "slug": "content",
           "label": "Content",
           "type": "blocks",
+          "searchable": true,
           "validation": {
             "allowedTypes": [
               "marketing_hero",
@@ -873,7 +876,34 @@
         {
           "type": "custom",
           "label": "Services",
-          "url": "/#services"
+          "url": "/#services",
+          "children": [
+            {
+              "type": "custom",
+              "label": "Business websites & publishing",
+              "url": "/#service-business-websites"
+            },
+            {
+              "type": "custom",
+              "label": "Internal tools & automation",
+              "url": "/#service-internal-tools"
+            },
+            {
+              "type": "custom",
+              "label": "MVP development",
+              "url": "/#service-mvp-development"
+            },
+            {
+              "type": "custom",
+              "label": "Google & AI search",
+              "url": "/#service-search-ai-optimization"
+            },
+            {
+              "type": "custom",
+              "label": "AI workspace & orchestration",
+              "url": "/#service-ai-orchestration"
+            }
+          ]
         },
         {
           "type": "custom",
@@ -960,6 +990,11 @@
         },
         {
           "type": "custom",
+          "label": "Blog",
+          "url": "/posts"
+        },
+        {
+          "type": "custom",
           "label": "How It Works",
           "url": "/how-it-works"
         },
@@ -982,12 +1017,7 @@
         {
           "type": "custom",
           "label": "Sign In",
-          "url": "/login"
-        },
-        {
-          "type": "custom",
-          "label": "AI & MCP Studio",
-          "url": "https://mcp.ilhamsafari.com"
+          "url": "/_emdash/admin/login"
         }
       ]
     }
