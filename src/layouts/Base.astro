@@ -1,9 +1,14 @@
 ---
 import { Icon } from "astro-iconset/components";
-import { getMenuWithCacheHint, getSiteSettingsWithCacheHint } from "emdash";
+import {
+	getHreflangAlternates,
+	getMenuWithCacheHint,
+	getSiteSettingsWithCacheHint,
+} from "emdash";
 import { EmDashBodyEnd, EmDashBodyStart, EmDashHead } from "emdash/ui";
 import { createPublicPageContext } from "emdash/page";
 import { Font } from "astro:assets";
+import { localizePath } from "../utils/locale";
 import { resolveSiteIdentity } from "../utils/site";
 import NavMenuItem from "../components/NavMenuItem.astro";
 import SocialLinks from "../components/SocialLinks.astro";
@@ -21,14 +26,29 @@ interface Props {
 }
 
 const { title, pageTitle, description, image, canonical, robots, content } = Astro.props;
-const [settingsResult, menuResult, footerProductResult, footerCompanyResult, footerSupportResult] =
-	await Promise.all([
-		getSiteSettingsWithCacheHint(),
-		getMenuWithCacheHint("primary"),
-		getMenuWithCacheHint("footer_product"),
-		getMenuWithCacheHint("footer_company"),
-		getMenuWithCacheHint("footer_support"),
-	]);
+const currentLocale = Astro.currentLocale ?? "en";
+const [
+	settingsResult,
+	menuResult,
+	footerProductResult,
+	footerCompanyResult,
+	footerSupportResult,
+	alternates,
+] = await Promise.all([
+	getSiteSettingsWithCacheHint(),
+	getMenuWithCacheHint("primary"),
+	getMenuWithCacheHint("footer_product"),
+	getMenuWithCacheHint("footer_company"),
+	getMenuWithCacheHint("footer_support"),
+	// hreflang alternates for this content entry (empty on custom pages).
+	// Also feeds the locale switcher: each alternate is the same page in
+	// the other locale, resolved by translation group.
+	content
+		? getHreflangAlternates(content.collection, content.id, {
+				siteUrl: Astro.url.origin,
+			})
+		: Promise.resolve([]),
+]);
 
 if (Astro.cache?.enabled) {
 	for (const result of [
@@ -94,11 +114,16 @@ const wordmarkLength = [...siteTitle].length;
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang={currentLocale}>
 	<head>
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 		<title>{fullTitle}</title>
+		{
+			alternates.map((a) => (
+				<link rel="alternate" hreflang={a.hreflang} href={a.href} />
+			))
+		}
 		<EmDashHead page={pageCtx} />
 		<Font cssVariable="--font-body" preload />
 		<Font cssVariable="--font-display" preload={[{ style: "normal" }]} />
@@ -120,7 +145,7 @@ const wordmarkLength = [...siteTitle].length;
 		<a href="#main" class="skip-link">Skip to content</a>
 		<header class="site-header">
 			<div class="nav">
-				<a href="/" class="nav__logo">
+				<a href={localizePath("/", currentLocale)} class="nav__logo">
 					{
 						siteLogo ? (
 							<img
@@ -164,7 +189,12 @@ const wordmarkLength = [...siteTitle].length;
 				{
 					hasMenuPanel && (
 						<div id="menu-panel" class="nav__panel" hidden>
-							<form class="panel-search" action="/search" method="get" role="search">
+							<form
+								class="panel-search"
+								action={localizePath("/search", currentLocale)}
+								method="get"
+								role="search"
+							>
 								<input
 									id="panel-search-input"
 									class="panel-search__input"
@@ -249,7 +279,7 @@ const wordmarkLength = [...siteTitle].length;
 			<div class="container">
 				<div class="footer__grid">
 					<div class="footer__brand">
-						<a href="/" class="footer__logo">
+						<a href={localizePath("/", currentLocale)} class="footer__logo">
 							{
 								siteLogo ? (
 									<img

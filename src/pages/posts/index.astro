@@ -3,6 +3,7 @@ import { getEmDashCollection } from "emdash";
 import Base from "../../layouts/Base.astro";
 import PostCard from "../../components/PostCard.astro";
 import Pagination from "../../components/Pagination.astro";
+import { localizePath } from "../../utils/locale";
 
 // Sort in the database rather than in JS — lets the DB use its index on
 // published_at and avoids a full-table scan on the client.
@@ -44,7 +45,10 @@ if (Astro.cache?.enabled) Astro.cache.set(cacheHint);
 						</p>
 						{cursor && (
 							<div class="actions">
-								<a href="/posts" class="btn btn--ghost">
+								<a
+									href={localizePath("/posts", Astro.currentLocale)}
+									class="btn btn--ghost"
+								>
 									First page
 								</a>
 							</div>
@@ -55,12 +59,16 @@ if (Astro.cache?.enabled) Astro.cache.set(cacheHint);
 						<ol class="archive__list">
 							{posts.map((post) => (
 								<li>
-									<PostCard post={post} variant="row" />
+									<PostCard
+										post={post}
+										variant="row"
+										locale={Astro.currentLocale}
+									/>
 								</li>
 							))}
 						</ol>
 						<Pagination
-							basePath="/posts"
+							basePath={localizePath("/posts", Astro.currentLocale)}
 							cursor={cursor}
 							nextCursor={nextCursor}
 						/>

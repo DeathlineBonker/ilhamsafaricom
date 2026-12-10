@@ -15,7 +15,7 @@ if (!page) return Astro.rewrite("/404");
 
 const seo = getSeoMeta(page, {
 	siteUrl: Astro.url.origin,
-	path: `/${page.id}`,
+	path: Astro.url.pathname,
 	...heroSeoDefaults(page.data.content, Astro.url.origin),
 });
 ---

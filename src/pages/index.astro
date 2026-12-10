@@ -17,7 +17,7 @@ const { siteTitle, siteTagline } = resolveSiteIdentity(settings);
 const seo = page
 	? getSeoMeta(page, {
 			siteUrl: Astro.url.origin,
-			path: "/",
+			path: Astro.url.pathname,
 			...heroSeoDefaults(page.data.content, Astro.url.origin),
 		})
 	: null;
