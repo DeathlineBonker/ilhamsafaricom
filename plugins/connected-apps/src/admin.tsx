@@ -8,7 +8,7 @@
  * browser — never a token hash.
  */
 
-import { Banner, Button, Input, Loader } from "@cloudflare/kumo";
+import { Banner, Button, ClipboardText, Input, Loader } from "@cloudflare/kumo";
 import type { PluginAdminExports } from "emdash";
 import { apiFetch, parseApiResponse } from "emdash/plugin-utils";
 import * as React from "react";
@@ -78,6 +78,13 @@ function ConnectedAppsPage() {
     (AppGroup & { userEmail: string }) | null
   >(null);
   const [revokeAllBusy, setRevokeAllBusy] = React.useState(false);
+
+  // MCP Streamable HTTP endpoint for this site. Built from the current
+  // origin (never hard-coded) so the URL is right on staging and production.
+  const mcpUrl =
+    typeof window !== "undefined"
+      ? `${window.location.origin}/_emdash/api/mcp`
+      : "/_emdash/api/mcp";
 
   React.useEffect(() => {
     let cancelled = false;
@@ -173,6 +180,14 @@ function ConnectedAppsPage() {
         OAuth and MCP connections to this site. Inspect, rename, or revoke each connection;
         revoking signs that app out — content, users, and settings are untouched.
       </p>
+
+      <div className="rounded-lg border bg-kumo-base p-6">
+        <h2 className="mb-1 text-lg font-semibold">MCP server</h2>
+        <p className="text-muted-foreground mb-4 text-sm">
+          Streamable HTTP MCP endpoint. Requires a bearer API token.
+        </p>
+        <ClipboardText text={mcpUrl} />
+      </div>
 
       {isLoading && (
         <div className="flex items-center gap-2">
