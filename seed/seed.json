@@ -801,7 +801,7 @@
           "slug": "content",
           "label": "Content",
           "type": "blocks",
-          "searchable": true,
+          "searchable": false,
           "validation": {
             "allowedTypes": [
               "marketing_hero",
