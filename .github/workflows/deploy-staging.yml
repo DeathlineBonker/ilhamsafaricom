@@ -75,7 +75,7 @@ jobs:
             echo "No new Indonesian rows to apply (seed already applied)."
             exit 0
           fi
-          npx wrangler d1 execute ilhamsafaricom-staging --file=/tmp/new-rows.sql --env staging
+          npx wrangler d1 execute ilhamsafaricom-staging --file=/tmp/new-rows.sql --env staging --remote
 
       - name: Deploy Worker
         # Cloudflare 10021 ("binding failed to generate, try again later") is transient: retry with backoff.
