@@ -1,0 +1,61 @@
+---
+import type { HreflangAlternate } from "emdash";
+import { localizePath } from "../utils/locale";
+
+interface Props {
+	/** hreflang alternates for the current page (from getHreflangAlternates). */
+	alternates: HreflangAlternate[];
+	/** Current locale ("en" | "id"). */
+	currentLocale: string;
+}
+
+const { alternates, currentLocale } = Astro.props;
+// The button shows the OTHER locale: "ID" on English pages, "EN" on Indonesian.
+const targetLocale = currentLocale === "id" ? "en" : "id";
+const alternate = alternates.find((a) => a.hreflang === targetLocale);
+// Same page in the other locale when a translation exists, otherwise that
+// locale's homepage.
+const href = alternate?.href ?? localizePath("/", targetLocale);
+const label = targetLocale.toUpperCase();
+const ariaLabel =
+	targetLocale === "id" ? "Baca dalam Bahasa Indonesia" : "Read in English";
+---
+
+<a
+	href={href}
+	hreflang={targetLocale}
+	lang={targetLocale}
+	aria-label={ariaLabel}
+	class="nav__locale"
+>
+	{label}
+</a>
+
+<style>
+	/* Scoped here, not in Base.astro: this element is rendered by this
+	 * component, so Base.astro's scoped selectors would never match it. */
+	.nav__locale {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		min-width: 44px;
+		height: 40px;
+		padding-inline: 12px;
+		border-radius: var(--radius-full);
+		background: var(--color-sunken);
+		color: var(--color-text-secondary);
+		font-size: 13px;
+		font-weight: 500;
+		letter-spacing: 0.08em;
+		white-space: nowrap;
+		transition:
+			background-color var(--transition-fast),
+			color var(--transition-fast);
+	}
+
+	.nav__locale:hover {
+		background: var(--color-border-strong);
+		color: var(--color-text);
+	}
+</style>

@@ -10,6 +10,7 @@ import { createPublicPageContext } from "emdash/page";
 import { Font } from "astro:assets";
 import { localizePath } from "../utils/locale";
 import { resolveSiteIdentity } from "../utils/site";
+import LocaleSwitch from "../components/LocaleSwitch.astro";
 import NavMenuItem from "../components/NavMenuItem.astro";
 import SocialLinks from "../components/SocialLinks.astro";
 import "../styles/tokens.css";
@@ -161,6 +162,7 @@ const wordmarkLength = [...siteTitle].length;
 					}
 				</a>
 				<div class="nav__actions">
+					<LocaleSwitch alternates={alternates} currentLocale={currentLocale} />
 					{navButtons.map((item) => (
 						<a
 							href={item.url}
