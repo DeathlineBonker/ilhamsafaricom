@@ -1,0 +1,100 @@
+---
+import { getEmDashCollection } from "emdash";
+import Base from "../../layouts/Base.astro";
+import PostCard from "../../components/PostCard.astro";
+import Pagination from "../../components/Pagination.astro";
+
+// Sort in the database rather than in JS — lets the DB use its index on
+// published_at and avoids a full-table scan on the client.
+const cursor = Astro.url.searchParams.get("cursor") || undefined;
+const {
+	entries: posts,
+	cacheHint,
+	nextCursor,
+} = await getEmDashCollection("posts", {
+	orderBy: { published_at: "desc" },
+	limit: 20,
+	cursor,
+});
+
+if (Astro.cache?.enabled) Astro.cache.set(cacheHint);
+---
+
+<Base title="All Posts" description="Browse all blog posts">
+	<header class="posts-intro">
+		<div class="container">
+			<p class="eyebrow">Archive</p>
+			<h1 class="section-headline">All Posts</h1>
+			<p class="lead">Every post, newest first.</p>
+		</div>
+	</header>
+
+	<section class="section archive-band">
+		<div class="container">
+			{
+				posts.length === 0 ? (
+					<div class="empty-state">
+						<h2 class="empty-state__title">
+							{cursor ? "No more posts" : "No posts yet"}
+						</h2>
+						<p>
+							{cursor
+								? "You have reached the end of the archive."
+								: "Published posts will show up here."}
+						</p>
+						{cursor && (
+							<div class="actions">
+								<a href="/posts" class="btn btn--ghost">
+									First page
+								</a>
+							</div>
+						)}
+					</div>
+				) : (
+					<>
+						<ol class="archive__list">
+							{posts.map((post) => (
+								<li>
+									<PostCard post={post} variant="row" />
+								</li>
+							))}
+						</ol>
+						<Pagination
+							basePath="/posts"
+							cursor={cursor}
+							nextCursor={nextCursor}
+						/>
+					</>
+				)
+			}
+		</div>
+	</section>
+</Base>
+
+<style>
+	.posts-intro {
+		padding-block: clamp(2rem, 1.25rem + 3vw, 4rem)
+			clamp(1rem, 0.5rem + 2vw, 2rem);
+	}
+
+	.posts-intro .section-headline {
+		margin-top: 18px;
+	}
+
+	.posts-intro .lead {
+		margin-top: 16px;
+	}
+
+	/* The section's top padding doubles as the first row divider */
+	.archive-band {
+		padding-block-start: 0;
+	}
+
+	.archive__list {
+		list-style: none;
+	}
+
+	.archive__list > li + li {
+		border-block-start: 1px solid var(--color-border);
+	}
+</style>
