@@ -1,18 +1,26 @@
 ---
 import { search } from "emdash";
 import Base from "../layouts/Base.astro";
+import { localizePath } from "../utils/locale";
 
+const currentLocale = Astro.currentLocale ?? "en";
 const query = Astro.url.searchParams.get("q")?.trim() ?? "";
 const results = query
-	? (await search(query, { collections: ["pages", "posts"], limit: 20 })).items
+	? (
+			await search(query, {
+				collections: ["pages", "posts"],
+				locale: currentLocale,
+				limit: 20,
+			})
+		).items
 	: [];
 
 const resultHref = (result: (typeof results)[number]) =>
 	result.url ??
 	(result.slug
 		? result.collection === "posts"
-			? `/posts/${result.slug}`
-			: `/${result.slug}`
+			? localizePath(`/posts/${result.slug}`, result.locale)
+			: localizePath(`/${result.slug}`, result.locale)
 		: "#");
 
 const collectionLabel = (collection: string) =>
@@ -27,7 +35,12 @@ const collectionLabel = (collection: string) =>
 		<div class="container">
 			<p class="eyebrow">Search</p>
 			<h1 class="section-headline">Search</h1>
-			<form class="search-form" action="/search" method="get" role="search">
+			<form
+				class="search-form"
+				action={localizePath("/search", currentLocale)}
+				method="get"
+				role="search"
+			>
 				<input
 					class="search-form__input"
 					type="search"

@@ -2,7 +2,7 @@
 import type { ContentEntry, InferCollectionData } from "emdash";
 import { Image } from "emdash/ui";
 import Byline from "./Byline.astro";
-import { formatDate } from "../utils/locale";
+import { formatDate, localizePath } from "../utils/locale";
 import { formatReadingTime, getReadingTime } from "../utils/reading-time";
 
 interface Props {
@@ -12,6 +12,8 @@ interface Props {
 	headingLevel?: 2 | 3;
 	/** Load the image eagerly; use for the largest image above the fold. */
 	priority?: boolean;
+	/** Locale of the page rendering the card ("en" default, "id" for /id). */
+	locale?: string;
 }
 
 const {
@@ -19,10 +21,11 @@ const {
 	variant = "card",
 	headingLevel = 2,
 	priority = false,
+	locale,
 } = Astro.props;
 
 const Heading = `h${headingLevel}` as const;
-const href = `/posts/${post.id}`;
+const href = localizePath(`/posts/${post.id}`, locale);
 const titleId = `post-${variant}-${post.id}`;
 const title = post.data.title || "Untitled";
 const publishedAt = post.data.publishedAt ?? null;
@@ -58,7 +61,7 @@ const sizes = {
 				{
 					publishedAt && (
 						<time datetime={publishedAt.toISOString()}>
-							{formatDate(publishedAt, "short")}
+							{formatDate(publishedAt, "short", locale)}
 						</time>
 					)
 				}

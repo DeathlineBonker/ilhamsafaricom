@@ -12,6 +12,17 @@ import { emailInboxDescriptor } from "./plugins/email-inbox/src/index.ts";
 
 export default defineConfig({
 	output: "server",
+	// Bilingual site: English is the default (no URL prefix), Indonesian
+	// lives under /id/. EmDash reads this Astro i18n config and resolves
+	// content, menus, and search per locale (Astro.currentLocale).
+	i18n: {
+		defaultLocale: "en",
+		locales: ["en", "id"],
+		// Astro 7: routing is "manual" or { prefixDefaultLocale }.
+		// prefixDefaultLocale: false = default locale (en) unprefixed,
+		// other locales prefixed (/id/).
+		routing: { prefixDefaultLocale: false },
+	},
 	adapter: cloudflare(),
 	image: {
 		layout: "constrained",

@@ -13,6 +13,7 @@ import Byline from "../../components/Byline.astro";
 import PostCard from "../../components/PostCard.astro";
 import { formatDate } from "../../utils/locale";
 import { getReadingTime } from "../../utils/reading-time";
+import { localizePath } from "../../utils/locale";
 import { resolveSiteIdentity } from "../../utils/site";
 import "../../styles/prose.css";
 
@@ -78,7 +79,9 @@ if (Astro.cache?.enabled) Astro.cache.set(recentPostsCacheHint);
 const otherPosts = recentPosts.filter((p) => p.id !== post.id).slice(0, 3);
 
 const publishedAt = post.data.publishedAt ?? null;
-const publishDate = publishedAt ? formatDate(publishedAt, "long") : null;
+const publishDate = publishedAt
+	? formatDate(publishedAt, "long", Astro.currentLocale)
+	: null;
 
 // The script below builds the table of contents and has the final say; this
 // guess keeps the sidebar from shifting when the page loads.
@@ -103,7 +106,10 @@ const hasHeadings = (post.data.content ?? []).some(
 		<header class="post-header">
 			<div class="container">
 				<div class="post-header__inner">
-					<a href="/posts" class="arrow-link back-link">
+					<a
+						href={localizePath("/posts", Astro.currentLocale)}
+						class="arrow-link back-link"
+					>
 						<svg
 							viewBox="0 0 24 24"
 							fill="none"
@@ -236,7 +242,10 @@ const hasHeadings = (post.data.content ?? []).some(
 						<h2 id="continue-reading" class="section-head__title">
 							Continue reading
 						</h2>
-						<a href="/posts" class="arrow-link">
+						<a
+							href={localizePath("/posts", Astro.currentLocale)}
+							class="arrow-link"
+						>
 							All posts
 							<svg
 								viewBox="0 0 24 24"
@@ -254,7 +263,12 @@ const hasHeadings = (post.data.content ?? []).some(
 					</div>
 					<div class="post-grid">
 						{otherPosts.map((p) => (
-							<PostCard post={p} variant="card" headingLevel={3} />
+							<PostCard
+								post={p}
+								variant="card"
+								headingLevel={3}
+								locale={Astro.currentLocale}
+							/>
 						))}
 					</div>
 				</div>
