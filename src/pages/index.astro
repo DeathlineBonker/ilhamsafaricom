@@ -2,6 +2,7 @@
 import { getContentSeo, getEmDashEntry, getSeoMeta, getSiteSettings } from "emdash";
 import Base from "../layouts/Base.astro";
 import PageView from "../components/PageView.astro";
+import { entrySlug } from "../utils/locale";
 import { heroSeoDefaults } from "../utils/page";
 import { resolveSiteIdentity } from "../utils/site";
 
@@ -32,7 +33,9 @@ const seoTitle = page ? getContentSeo(page)?.title || undefined : undefined;
 	image={seo?.ogImage}
 	canonical={seo?.canonical}
 	robots={seo?.robots}
-	content={page ? { collection: "pages", id: page.data.id, slug: page.id } : undefined}
+	content={
+		page ? { collection: "pages", id: page.data.id, slug: entrySlug(page) } : undefined
+	}
 >
 	{
 		page ? (

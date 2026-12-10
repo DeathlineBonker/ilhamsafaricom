@@ -28,6 +28,19 @@ export function localizePath(path: string, locale: string | undefined): string {
 	return path === "/" ? prefix : `${prefix}${path}`;
 }
 
+/**
+ * The bare slug of a content entry. `entry.id` is the slug for the default
+ * locale but "locale/slug" for other locales (EmDash prefixes the route id
+ * with the locale whenever i18n routing would prefix the URL), so build
+ * URLs from `data.slug` — the raw slug — never from `entry.id`.
+ */
+export function entrySlug(entry: {
+	id: string;
+	data?: { slug?: string | null };
+}): string {
+	return entry.data?.slug ?? entry.id;
+}
+
 /** BCP 47 tag for Intl formatting ("id" -> "id-ID", anything else -> "en-US"). */
 export function localeTag(locale: string | undefined): string {
 	return locale === "id" ? "id-ID" : "en-US";

@@ -2,7 +2,7 @@
 import type { ContentEntry, InferCollectionData } from "emdash";
 import { Image } from "emdash/ui";
 import Byline from "./Byline.astro";
-import { formatDate, localizePath } from "../utils/locale";
+import { entrySlug, formatDate, localizePath } from "../utils/locale";
 import { formatReadingTime, getReadingTime } from "../utils/reading-time";
 
 interface Props {
@@ -25,8 +25,10 @@ const {
 } = Astro.props;
 
 const Heading = `h${headingLevel}` as const;
-const href = localizePath(`/posts/${post.id}`, locale);
-const titleId = `post-${variant}-${post.id}`;
+// Build from data.slug (the raw slug): entry.id is "id/<slug>" for
+// non-default locales, so /posts/${post.id} would double-prefix.
+const href = localizePath(`/posts/${entrySlug(post)}`, locale);
+const titleId = `post-${variant}-${entrySlug(post)}`;
 const title = post.data.title || "Untitled";
 const publishedAt = post.data.publishedAt ?? null;
 const readingTime = formatReadingTime(getReadingTime(post.data.content));
