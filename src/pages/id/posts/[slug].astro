@@ -40,6 +40,7 @@ const seo = getSeoMeta(post, {
 // Fetch a few extra recent posts in case the current post is among them.
 const { entries: recentPosts, cacheHint: recentPostsCacheHint } =
 	await getEmDashCollection("posts", {
+		locale: Astro.currentLocale,
 		orderBy: { published_at: "desc" },
 		limit: 4,
 	});
