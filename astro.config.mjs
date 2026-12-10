@@ -5,6 +5,7 @@ import icon from "astro-iconset";
 import { defineConfig, fontProviders } from "astro/config";
 import emdash from "emdash/astro";
 import { Features } from "lightningcss";
+import { connectedAppsDescriptor } from "./plugins/connected-apps/src/index.ts";
 import { mailketingDescriptor } from "./plugins/mailketing/src/index.ts";
 
 export default defineConfig({
@@ -82,7 +83,7 @@ export default defineConfig({
 		emdash({
 			database: d1({ binding: "DB", session: "auto", coalesce: true }),
 			storage: r2({ binding: "MEDIA" }),
-			plugins: [mailketingDescriptor],
+			plugins: [connectedAppsDescriptor, mailketingDescriptor],
 		}),
 	],
 	fonts: [
