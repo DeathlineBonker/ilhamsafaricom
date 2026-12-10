@@ -1,0 +1,187 @@
+---
+import { search } from "emdash";
+import Base from "../layouts/Base.astro";
+
+const query = Astro.url.searchParams.get("q")?.trim() ?? "";
+const results = query
+	? (await search(query, { collections: ["pages", "posts"], limit: 20 })).items
+	: [];
+
+const resultHref = (result: (typeof results)[number]) =>
+	result.url ??
+	(result.slug
+		? result.collection === "posts"
+			? `/posts/${result.slug}`
+			: `/${result.slug}`
+		: "#");
+
+const collectionLabel = (collection: string) =>
+	collection === "posts" ? "Post" : collection === "pages" ? "Page" : collection;
+---
+
+<Base
+	title={query ? `Search: ${query}` : "Search"}
+	description="Search pages and posts on this site"
+>
+	<header class="search-intro">
+		<div class="container">
+			<p class="eyebrow">Search</p>
+			<h1 class="section-headline">Search</h1>
+			<form class="search-form" action="/search" method="get" role="search">
+				<input
+					class="search-form__input"
+					type="search"
+					name="q"
+					value={query}
+					placeholder="Search pages and posts..."
+					aria-label="Search the site"
+					autocomplete="off"
+				/>
+				<button type="submit" class="btn search-form__button">Search</button>
+			</form>
+		</div>
+	</header>
+
+	<section class="section search-results">
+		<div class="container">
+			{
+				query === "" ? (
+					<div class="empty-state">
+						<h2 class="empty-state__title">What are you looking for?</h2>
+						<p>Enter a word or phrase above to search pages and posts.</p>
+					</div>
+				) : results.length === 0 ? (
+					<div class="empty-state">
+						<h2 class="empty-state__title">No results for &ldquo;{query}&rdquo;</h2>
+						<p>Try a different word or phrase.</p>
+					</div>
+				) : (
+					<>
+						<p class="search-results__count">
+							{results.length} result{results.length === 1 ? "" : "s"} for
+							&ldquo;{query}&rdquo;
+						</p>
+						<ol class="search__list">
+							{results.map((result) => (
+								<li class="search__item">
+									<a class="search__link" href={resultHref(result)}>
+										<span class="search__title">
+											{result.title ?? result.slug ?? result.id}
+										</span>
+										{result.snippet && (
+											<span class="search__snippet" set:html={result.snippet} />
+										)}
+										<span class="search__meta">
+											{collectionLabel(result.collection)}
+										</span>
+									</a>
+								</li>
+							))}
+						</ol>
+					</>
+				)
+			}
+		</div>
+	</section>
+</Base>
+
+<style>
+	.search-intro {
+		padding-block: clamp(2rem, 1.25rem + 3vw, 4rem)
+			clamp(1rem, 0.5rem + 2vw, 2rem);
+	}
+
+	.search-intro .section-headline {
+		margin-top: 18px;
+	}
+
+	.search-form {
+		display: flex;
+		gap: 8px;
+		max-width: 560px;
+		margin-top: 24px;
+	}
+
+	.search-form__input {
+		flex: 1;
+		min-width: 0;
+		height: 48px;
+		padding-block: 0;
+		padding-inline: 18px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-full);
+		background: var(--color-surface);
+		color: var(--color-text);
+		font: inherit;
+		appearance: none;
+		transition: border-color var(--transition-fast);
+	}
+
+	.search-form__input::placeholder {
+		color: var(--color-muted);
+	}
+
+	.search-form__input:hover {
+		border-color: var(--color-border-strong);
+	}
+
+	.search-form__input:focus {
+		outline: 2px solid transparent;
+		border-color: var(--color-muted);
+		box-shadow: 0 0 0 3px var(--color-brand-ring);
+	}
+
+	.search-form__button {
+		flex: none;
+		height: 48px;
+	}
+
+	.search-results {
+		padding-block-start: 0;
+	}
+
+	.search-results__count {
+		margin-bottom: 8px;
+		color: var(--color-muted);
+	}
+
+	.search__list {
+		list-style: none;
+	}
+
+	.search__item + .search__item {
+		border-block-start: 1px solid var(--color-border);
+	}
+
+	.search__link {
+		display: grid;
+		gap: 6px;
+		padding-block: 20px;
+	}
+
+	.search__title {
+		font-family: var(--font-heading);
+		font-size: 20px;
+		font-weight: 500;
+		line-height: 1.35;
+	}
+
+	.search__link:hover .search__title {
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
+
+	.search__snippet {
+		color: var(--color-text-secondary);
+	}
+
+	.search__snippet :global(mark) {
+		background: var(--color-brand-soft);
+		color: inherit;
+	}
+
+	.search__meta {
+		font-size: 13px;
+		color: var(--color-muted);
+	}
+</style>

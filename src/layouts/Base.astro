@@ -5,6 +5,7 @@ import { EmDashBodyEnd, EmDashBodyStart, EmDashHead } from "emdash/ui";
 import { createPublicPageContext } from "emdash/page";
 import { Font } from "astro:assets";
 import { resolveSiteIdentity } from "../utils/site";
+import NavMenuItem from "../components/NavMenuItem.astro";
 import "../styles/tokens.css";
 import "../styles/theme.css";
 
@@ -52,9 +53,15 @@ const WHITESPACE = /\s+/;
 const menuItems = menuResult.data?.items ?? [];
 const isButtonItem = (item: (typeof menuItems)[number]) =>
 	item.cssClasses?.split(WHITESPACE).includes("button") ?? false;
-const navLinks = menuItems.filter((item) => !isButtonItem(item));
+// The header shows only the CTA buttons; every other link lives in the
+// burger panel, grouped by context (Site / Support / Tools).
+const siteLinks = menuItems.filter((item) => !isButtonItem(item));
 const navButtons = menuItems.filter(isButtonItem);
-const panelButtons = navButtons.slice(1);
+const supportLinks = footerSupportResult.data?.items ?? [];
+// External links from the Site footer column are the site's tools.
+const toolsLinks = (footerCompanyResult.data?.items ?? []).filter((item) =>
+	item.url.startsWith("http"),
+);
 
 const footerColumns = [footerProductResult, footerCompanyResult, footerSupportResult]
 	.map((result) => ({ heading: result.data?.label, items: result.data?.items ?? [] }))
@@ -75,7 +82,12 @@ const pageCtx = createPublicPageContext({
 });
 
 const isLoggedIn = !!Astro.locals.user;
-const hasMenuPanel = navLinks.length > 0 || panelButtons.length > 0 || isLoggedIn;
+const hasMenuPanel =
+	siteLinks.length > 0 ||
+	navButtons.length > 0 ||
+	supportLinks.length > 0 ||
+	toolsLinks.length > 0 ||
+	isLoggedIn;
 const year = new Date().getFullYear();
 const wordmarkLength = [...siteTitle].length;
 ---
@@ -122,23 +134,7 @@ const wordmarkLength = [...siteTitle].length;
 						)
 					}
 				</a>
-				{
-					navLinks.length > 0 && (
-						<nav class="nav__links" aria-label="Primary">
-							{navLinks.map((item) => (
-								<a
-									href={item.url}
-									target={item.target}
-									rel={item.target === "_blank" ? "noopener noreferrer" : undefined}
-								>
-									{item.label}
-								</a>
-							))}
-						</nav>
-					)
-				}
 				<div class="nav__actions">
-					{isLoggedIn && <a href="/_emdash/admin" class="nav__admin">Admin</a>}
 					{navButtons.map((item) => (
 						<a
 							href={item.url}
@@ -155,7 +151,7 @@ const wordmarkLength = [...siteTitle].length;
 								type="button"
 								class="nav__menu-btn"
 								aria-expanded="false"
-								aria-controls="mobile-menu"
+								aria-controls="menu-panel"
 								aria-label="Menu"
 							>
 								<Icon name="ph:list" class="nav__menu-open" aria-hidden="true" />
@@ -166,22 +162,90 @@ const wordmarkLength = [...siteTitle].length;
 				</div>
 				{
 					hasMenuPanel && (
-						<nav id="mobile-menu" class="nav__panel" aria-label="Primary" hidden>
-							{[...navLinks, ...panelButtons].map((item) => (
-								<a
-									href={item.url}
-									target={item.target}
-									rel={item.target === "_blank" ? "noopener noreferrer" : undefined}
-								>
-									{item.label}
-								</a>
-							))}
-							{isLoggedIn && (
-								<a href="/_emdash/admin" class="nav__panel-admin">
-									Admin
-								</a>
-							)}
-						</nav>
+						<div id="menu-panel" class="nav__panel" hidden>
+							<form class="panel-search" action="/search" method="get" role="search">
+								<input
+									id="panel-search-input"
+									class="panel-search__input"
+									type="search"
+									name="q"
+									placeholder="Search..."
+									aria-label="Search the site"
+									autocomplete="off"
+								/>
+								<button type="submit" class="panel-search__button">
+									Search
+								</button>
+							</form>
+							<div class="panel__grid">
+								<nav class="panel__main" aria-label="Site">
+									<h2 class="panel__heading">Site</h2>
+									<ul class="panel__list">
+										{siteLinks.map((item) => (
+											<NavMenuItem item={item} />
+										))}
+									</ul>
+								</nav>
+								<div class="panel__side">
+									<section
+										class="panel__section"
+										aria-labelledby="panel-support-heading"
+									>
+										<h2 id="panel-support-heading" class="panel__heading">
+											Support
+										</h2>
+										<ul class="panel__list">
+											{supportLinks.map((item) => (
+												<NavMenuItem item={item} />
+											))}
+											{isLoggedIn && (
+												<li class="panel__item">
+													<a
+														class="panel__link panel__link--muted"
+														href="/_emdash/admin"
+													>
+														Admin
+													</a>
+												</li>
+											)}
+										</ul>
+									</section>
+									{toolsLinks.length > 0 && (
+										<section
+											class="panel__section"
+											aria-labelledby="panel-tools-heading"
+										>
+											<h2 id="panel-tools-heading" class="panel__heading">
+												Tools
+											</h2>
+											<ul class="panel__list">
+												{toolsLinks.map((item) => (
+													<NavMenuItem item={item} />
+												))}
+											</ul>
+										</section>
+									)}
+									{navButtons.length > 0 && (
+										<section class="panel__section panel__section--cta" aria-label="Get started">
+											{navButtons.map((item) => (
+												<a
+													href={item.url}
+													target={item.target}
+													rel={
+														item.target === "_blank"
+															? "noopener noreferrer"
+															: undefined
+													}
+													class="btn panel__cta"
+												>
+													{item.label}
+												</a>
+											))}
+										</section>
+									)}
+								</div>
+							</div>
+						</div>
 					)
 				}
 			</div>
@@ -324,11 +388,23 @@ const wordmarkLength = [...siteTitle].length;
 			const menuButton =
 				header?.querySelector<HTMLButtonElement>(".nav__menu-btn");
 			const menuPanel = header?.querySelector<HTMLElement>(".nav__panel");
+			const searchInput =
+				menuPanel?.querySelector<HTMLInputElement>(".panel-search__input");
 
 			if (header && menuButton && menuPanel) {
 				const setOpen = (open: boolean) => {
 					menuButton.setAttribute("aria-expanded", String(open));
 					menuPanel.hidden = !open;
+					// Put the keyboard where the search is, but only on devices
+					// with a fine pointer — on touch screens focusing would
+					// pop the on-screen keyboard over the panel.
+					if (
+						open &&
+						searchInput &&
+						window.matchMedia("(pointer: fine)").matches
+					) {
+						searchInput.focus();
+					}
 				};
 
 				menuButton.addEventListener("click", () =>
@@ -339,6 +415,25 @@ const wordmarkLength = [...siteTitle].length;
 					if (event.target instanceof Element && event.target.closest("a")) {
 						setOpen(false);
 					}
+				});
+
+				// Submenu toggles: expand/collapse without navigating.
+				menuPanel.addEventListener("click", (event) => {
+					const toggle =
+						event.target instanceof Element &&
+						event.target.closest<HTMLButtonElement>("[data-submenu-toggle]");
+					if (!toggle) return;
+					const submenu = document.getElementById(
+						toggle.getAttribute("aria-controls") || "",
+					);
+					if (!submenu) return;
+					const expanded = toggle.getAttribute("aria-expanded") !== "true";
+					toggle.setAttribute("aria-expanded", String(expanded));
+					submenu.hidden = !expanded;
+					toggle.setAttribute(
+						"aria-label",
+						`${expanded ? "Hide" : "Show"} ${toggle.dataset.submenuLabel ?? "submenu"} submenu`,
+					);
 				});
 
 				document.addEventListener("click", (event) => {
@@ -365,12 +460,30 @@ const wordmarkLength = [...siteTitle].length;
 						setOpen(false);
 					}
 				});
+			}
 
-				window
-					.matchMedia("(max-width: 960px)")
-					.addEventListener("change", (event) => {
-						if (!event.matches) setOpen(false);
-					});
+			// Smart header: slide away on scroll down, back on scroll up.
+			// A small threshold keeps it from flickering on tiny scrolls, and
+			// it never hides while the menu panel is open.
+			if (header) {
+				const HIDE_THRESHOLD_PX = 10;
+				let lastScrollY = window.scrollY;
+				const onScroll = () => {
+					const currentY = window.scrollY;
+					const panelOpen = menuPanel ? !menuPanel.hidden : false;
+					if (panelOpen) {
+						header.classList.remove("site-header--hidden");
+					} else if (
+						currentY > lastScrollY &&
+						currentY > HIDE_THRESHOLD_PX
+					) {
+						header.classList.add("site-header--hidden");
+					} else if (currentY < lastScrollY) {
+						header.classList.remove("site-header--hidden");
+					}
+					lastScrollY = currentY;
+				};
+				window.addEventListener("scroll", onScroll, { passive: true });
 			}
 		</script>
 
@@ -968,6 +1081,11 @@ const wordmarkLength = [...siteTitle].length;
 				padding-block-start: 12px;
 				padding-inline: var(--sheet-inset);
 				pointer-events: none;
+				transition: transform var(--transition-base);
+			}
+
+			.site-header--hidden {
+				transform: translateY(-120%);
 			}
 
 			.nav {
@@ -1005,22 +1123,6 @@ const wordmarkLength = [...siteTitle].length;
 				object-fit: contain;
 			}
 
-			.nav__links {
-				display: flex;
-				gap: 28px;
-				font-size: 14.5px;
-				color: var(--color-text-secondary);
-			}
-
-			.nav__links a {
-				white-space: nowrap;
-				transition: color var(--transition-fast);
-			}
-
-			.nav__links a:hover {
-				color: var(--color-text);
-			}
-
 			.nav__actions {
 				display: flex;
 				flex: none;
@@ -1029,23 +1131,12 @@ const wordmarkLength = [...siteTitle].length;
 				margin-inline-start: auto;
 			}
 
-			.nav__admin {
-				padding-inline: 10px;
-				font-size: 14px;
-				color: var(--color-muted);
-				transition: color var(--transition-fast);
-			}
-
-			.nav__admin:hover {
-				color: var(--color-text);
-			}
-
 			.nav__cta {
 				white-space: nowrap;
 			}
 
 			.nav__menu-btn {
-				display: none;
+				display: grid;
 				place-items: center;
 				width: 40px;
 				height: 40px;
@@ -1076,28 +1167,174 @@ const wordmarkLength = [...siteTitle].length;
 				display: none;
 				max-height: calc(100dvh - 96px);
 				overflow-y: auto;
-				padding: 8px;
+				padding: 16px;
 				border-radius: 26px;
 				background: var(--color-surface);
 				box-shadow: var(--shadow-glass);
 			}
 
-			.nav__panel a {
+			.nav__panel:not([hidden]) {
+				display: block;
+			}
+
+			.panel-search {
 				display: flex;
-				align-items: center;
-				min-height: 48px;
+				gap: 8px;
+			}
+
+			.panel-search__input {
+				flex: 1;
+				min-width: 0;
+				height: 44px;
+				padding-block: 0;
+				padding-inline: 16px;
+				border: 1px solid var(--color-border);
+				border-radius: var(--radius-full);
+				background: var(--color-bg);
+				color: var(--color-text);
+				font: inherit;
+				appearance: none;
+				transition: border-color var(--transition-fast);
+			}
+
+			.panel-search__input::placeholder {
+				color: var(--color-muted);
+			}
+
+			.panel-search__input:hover {
+				border-color: var(--color-border-strong);
+			}
+
+			.panel-search__input:focus {
+				outline: 2px solid transparent;
+				border-color: var(--color-muted);
+				box-shadow: 0 0 0 3px var(--color-brand-ring);
+			}
+
+			.panel-search__button {
+				flex: none;
+				height: 44px;
 				padding-inline: 18px;
-				border-radius: 18px;
-				font-size: 16px;
+				border: 0;
+				border-radius: var(--radius-full);
+				background: var(--color-brand);
+				color: var(--color-on-brand);
+				font: inherit;
+				font-size: 14.5px;
+				font-weight: 500;
+				cursor: pointer;
 				transition: background-color var(--transition-fast);
 			}
 
-			.nav__panel a:hover {
+			.panel-search__button:hover {
+				background: var(--color-brand-strong);
+			}
+
+			.panel__grid {
+				display: grid;
+				grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+				gap: 16px 48px;
+				margin-top: 16px;
+			}
+
+			.panel__heading {
+				margin-bottom: 8px;
+				font-size: 13px;
+				font-weight: 500;
+				line-height: 1.4;
+				color: var(--color-muted);
+			}
+
+			.panel__list {
+				display: grid;
+				gap: 2px;
+				list-style: none;
+			}
+
+			.panel__link {
+				display: flex;
+				align-items: center;
+				min-height: 44px;
+				padding-inline: 14px;
+				border-radius: 14px;
+				font-size: 15.5px;
+				transition: background-color var(--transition-fast);
+			}
+
+			.panel__link:hover {
 				background: var(--color-sunken);
 			}
 
-			.nav__panel .nav__panel-admin {
+			.panel__link--muted {
 				color: var(--color-muted);
+			}
+
+			.panel__parent-row {
+				display: flex;
+				align-items: center;
+				gap: 4px;
+			}
+
+			.panel__parent-row .panel__link {
+				flex: 1;
+				min-width: 0;
+			}
+
+			.panel__toggle {
+				display: grid;
+				flex: none;
+				place-items: center;
+				width: 40px;
+				height: 40px;
+				padding: 0;
+				border: 0;
+				border-radius: 50%;
+				background: none;
+				color: inherit;
+				cursor: pointer;
+				transition: background-color var(--transition-fast);
+			}
+
+			.panel__toggle:hover {
+				background: var(--color-sunken);
+			}
+
+			.panel__chevron {
+				width: 9px;
+				height: 9px;
+				border-inline-end: 2px solid currentColor;
+				border-block-end: 2px solid currentColor;
+				transform: rotate(45deg) translateY(-2px);
+				transition: transform var(--transition-fast);
+			}
+
+			.panel__toggle[aria-expanded="true"] .panel__chevron {
+				transform: rotate(-135deg) translateY(-2px);
+			}
+
+			.panel__submenu {
+				display: none;
+				margin-inline-start: 14px;
+				padding-inline-start: 12px;
+				border-inline-start: 1px solid var(--color-border);
+			}
+
+			.panel__submenu:not([hidden]) {
+				display: grid;
+				gap: 2px;
+				list-style: none;
+			}
+
+			.panel__section + .panel__section {
+				margin-top: 20px;
+			}
+
+			.panel__section--cta {
+				display: grid;
+			}
+
+			.panel__cta {
+				justify-content: center;
 			}
 
 			.site-footer {
@@ -1246,18 +1483,12 @@ const wordmarkLength = [...siteTitle].length;
 					padding-inline-start: 20px;
 				}
 
-				.nav__links,
-				.nav__admin,
 				.nav__cta ~ .nav__cta {
 					display: none;
 				}
 
-				.nav__menu-btn {
-					display: grid;
-				}
-
-				.nav__panel:not([hidden]) {
-					display: grid;
+				.panel__grid {
+					grid-template-columns: minmax(0, 1fr);
 				}
 
 				.footer__grid {

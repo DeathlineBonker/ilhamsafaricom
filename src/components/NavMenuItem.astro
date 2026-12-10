@@ -1,0 +1,47 @@
+---
+import type { MenuItem } from "emdash";
+
+interface Props {
+	item: MenuItem;
+}
+
+const { item } = Astro.props;
+const hasChildren = item.children.length > 0;
+const submenuId = `submenu-${item.id}`;
+const linkRel =
+	item.target === "_blank" ? "noopener noreferrer" : undefined;
+---
+
+{
+	hasChildren ? (
+		<li class="panel__item panel__item--parent">
+			<div class="panel__parent-row">
+				<a class="panel__link" href={item.url} target={item.target} rel={linkRel}>
+					{item.label}
+				</a>
+				<button
+					type="button"
+					class="panel__toggle"
+					data-submenu-toggle
+					data-submenu-label={item.label}
+					aria-expanded="false"
+					aria-controls={submenuId}
+					aria-label={`Show ${item.label} submenu`}
+				>
+					<span class="panel__chevron" aria-hidden="true" />
+				</button>
+			</div>
+			<ul class="panel__submenu" id={submenuId} hidden>
+				{item.children.map((child) => (
+					<Astro.self item={child} />
+				))}
+			</ul>
+		</li>
+	) : (
+		<li class="panel__item">
+			<a class="panel__link" href={item.url} target={item.target} rel={linkRel}>
+				{item.label}
+			</a>
+		</li>
+	)
+}
