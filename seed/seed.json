@@ -1002,22 +1002,22 @@
          "description": "Instant-loading websites with clean architecture, direct content publishing, and multi-language support."
         },
         {
-         "icon": "squares-four",
+         "icon": "gauge",
          "title": "Internal tools and workflow automation",
          "description": "Custom dashboards and internal apps that replace scattered spreadsheets."
         },
         {
-         "icon": "rocket",
+         "icon": "code",
          "title": "Focused MVP development",
          "description": "A working first release of your product idea, delivered in weeks."
         },
         {
-         "icon": "magnifying-glass",
+         "icon": "chart",
          "title": "Search and AI answer engine optimization",
          "description": "Clean structured data and clear content hierarchy, so your business ranks on Google and gets cited by AI."
         },
         {
-         "icon": "cpu",
+         "icon": "cloud",
          "title": "AI workspace setup and orchestration",
          "description": "Connect AI directly to your existing databases and daily tools."
         }
@@ -1133,17 +1133,17 @@
        "headline": "How collaboration works",
        "features": [
         {
-         "icon": "magnifying-glass",
+         "icon": "chart",
          "title": "Workflow audit and bottleneck mapping",
          "description": "Review current workflows to find where time is lost or where prospective clients drop off."
         },
         {
-         "icon": "hammer",
+         "icon": "zap",
          "title": "High-impact implementation",
          "description": "Build the most critical improvement first, so the value shows up right away."
         },
         {
-         "icon": "trend-up",
+         "icon": "trend",
          "title": "Gradual expansion",
          "description": "Connect supporting tools and add automation step by step once the core setup runs reliably."
         }
@@ -1197,27 +1197,27 @@
        "headline": "From the problem to production",
        "features": [
         {
-         "icon": "phone",
+         "icon": "bell",
          "title": "30-minute discovery call",
          "description": "We look at your bottlenecks or website issues. If a simple workflow change solves the problem without new software, I tell you up front."
         },
         {
-         "icon": "file-text",
+         "icon": "file",
          "title": "Scope & architecture lock",
          "description": "A one-page spec covers deliverables, the tech stack, sprint timelines, and a fixed price. No hidden fees."
         },
         {
-         "icon": "hammer",
+         "icon": "zap",
          "title": "Build & private staging",
          "description": "The system is built around the needs we agreed on. You can test working progress on private staging from week one."
         },
         {
-         "icon": "check-circle",
+         "icon": "check",
          "title": "QA & team handover",
          "description": "Performance checks targeting Lighthouse 90+, accessibility, and mobile layouts. Short Loom videos and a 30-minute walkthrough help your team run the system."
         },
         {
-         "icon": "rocket",
+         "icon": "star",
          "title": "Launch & bug-fix support",
          "description": "Domain and DNS setup, GitHub repository and account access handover. A 14-day bug-fix window follows launch."
         }
@@ -1253,17 +1253,17 @@
        "headline": "Payments tied to progress",
        "features": [
         {
-         "icon": "wallet",
+         "icon": "lock",
          "title": "50% — At the start",
          "description": "Reserves the schedule and covers architecture research, copy structure, and the sitemap."
         },
         {
-         "icon": "magnifying-glass",
+         "icon": "chart",
          "title": "30% — Staging approval",
          "description": "Only after core features and data integrations are working on private staging."
         },
         {
-         "icon": "flag",
+         "icon": "sun",
          "title": "20% — Before launch",
          "description": "After final sign-off, before the domain goes live and the repository is handed over."
         }
