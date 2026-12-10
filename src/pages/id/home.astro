@@ -1,0 +1,10 @@
+---
+import { localizePath } from "../../utils/locale";
+
+// The pages collection's "/{slug}" pattern gives the Home page this URL, but it
+// renders at "/". Keep the query string so signed preview links still work.
+return Astro.redirect(
+	`${localizePath("/", Astro.currentLocale)}${Astro.url.search}`,
+	301,
+);
+---

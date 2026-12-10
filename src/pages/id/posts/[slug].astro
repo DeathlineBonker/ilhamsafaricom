@@ -1,0 +1,64 @@
+---
+import {
+	decodeSlug,
+	getEmDashCollection,
+	getEmDashEntry,
+	getSeoMeta,
+	getSiteSettings,
+} from "emdash";
+import Base from "../../../layouts/Base.astro";
+import PostArticle from "../../../components/PostArticle.astro";
+import { getImageUrl } from "../../../utils/media";
+import { resolveSiteIdentity } from "../../../utils/site";
+
+const slug = decodeSlug(Astro.params.slug);
+
+if (!slug) {
+	return Astro.rewrite("/404");
+}
+
+const { entry: post, error, cacheHint } = await getEmDashEntry("posts", slug);
+if (error) throw error;
+if (Astro.cache?.enabled) Astro.cache.set(cacheHint);
+
+if (!post) {
+	return Astro.rewrite("/404");
+}
+
+// Get featured image URL for OG fallback.
+const featuredImageUrl = getImageUrl(post.data.featured_image, Astro.url.origin);
+const { siteTitle } = resolveSiteIdentity(await getSiteSettings());
+
+// Generate SEO meta from content.
+const seo = getSeoMeta(post, {
+	siteTitle,
+	siteUrl: Astro.url.origin,
+	path: Astro.url.pathname.replace(/\/$/, ""),
+	defaultOgImage: featuredImageUrl,
+});
+
+// Fetch a few extra recent posts in case the current post is among them.
+const { entries: recentPosts, cacheHint: recentPostsCacheHint } =
+	await getEmDashCollection("posts", {
+		orderBy: { published_at: "desc" },
+		limit: 4,
+	});
+if (Astro.cache?.enabled) Astro.cache.set(recentPostsCacheHint);
+// Compare by database id (ULID): entry.id is locale-prefixed ("id/<slug>")
+// for non-default locales, so it can't identify the same row across locales.
+const otherPosts = recentPosts
+	.filter((p) => p.data.id !== post.data.id)
+	.slice(0, 3);
+---
+
+<Base
+	title={seo.title}
+	pageTitle={seo.ogTitle}
+	description={seo.description}
+	image={seo.ogImage}
+	canonical={seo.canonical}
+	robots={seo.robots}
+	content={{ collection: "posts", id: post.data.id, slug }}
+>
+	<PostArticle post={post} otherPosts={otherPosts} />
+</Base>
