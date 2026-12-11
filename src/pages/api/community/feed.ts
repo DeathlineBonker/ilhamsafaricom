@@ -7,6 +7,7 @@ import {
   createComment,
   createPost,
   toggleLike,
+  deletePost,
 } from "../../../../plugins/community/src/feed";
 import {
   createCommentSchema,
@@ -51,6 +52,12 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const lessonId = (body as { lesson_id?: string }).lesson_id;
       if (!lessonId) return json({ error: "Missing lesson_id" }, 400);
       return json({ done: await toggleProgress(user.id, lessonId) });
+    }
+    if (body.action === "delete-post") {
+      const postId = (body as { post_id?: string }).post_id;
+      if (!postId) return json({ error: "Missing post_id" }, 400);
+      const ok = await deletePost(user.id, user.role ?? 10, postId);
+      return json({ ok }, ok ? 200 : 403);
     }
     return json({ error: "Unknown action" }, 400);
   } catch (e) {

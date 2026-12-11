@@ -1,5 +1,6 @@
 ---
 import StarterKit from "@tiptap/starter-kit";
+import { communityNotFound } from "../../../../../plugins/community/src/notfound";
 import Image from "@tiptap/extension-image";
 import { renderToHTMLString } from "@tiptap/static-renderer";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
@@ -10,13 +11,13 @@ import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../p
 import { checkAccess } from "../../../../../plugins/community/src/tiers";
 
 const { slug, course: courseId } = Astro.params;
-if (slug !== COMMUNITY_SLUG || !courseId) return new Response("Not found", { status: 404 });
+if (slug !== COMMUNITY_SLUG || !courseId) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 const user = Astro.locals.user;
 if (user && community) await ensureMember(community.id, user);
 const course = await getCourse(courseId, user?.id ?? null);
-if (!community || !course) return new Response("Not found", { status: 404 });
-const unlocked = user ? await checkAccess(user.id, course.required_tier, "course", course.id) : false;
+if (!community || !course) return communityNotFound();
+const unlocked = user ? (user.role ?? 0) >= 20 || await checkAccess(user.id, course.required_tier, "course", course.id) : false;
 const [memberCount, lessons, modules] = await Promise.all([
   countMembers(community.id),
   unlocked ? listLessons(course.id, user?.id ?? null) : Promise.resolve([]),
@@ -127,6 +128,9 @@ const groups = [
   .lesson iframe { width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 12px; margin-bottom: 16px; }
   .body { line-height: 1.7; max-width: 68ch; }
   .body img { max-width: 100%; border-radius: 10px; }
+  .body ul { list-style: disc; padding-left: 1.4em; }
+  .body ol { list-style: decimal; padding-left: 1.4em; }
+  .body blockquote { border-left: 3px solid color-mix(in srgb, currentColor 30%, transparent); margin-left: 0; padding-left: 1em; opacity: 0.85; }
   .plain { white-space: pre-wrap; }
   .empty { opacity: 0.65; }
 </style>

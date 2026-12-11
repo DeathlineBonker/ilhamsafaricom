@@ -1,5 +1,6 @@
 ---
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
+import { communityNotFound } from "../../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { listCourses } from "../../../../../plugins/community/src/classroom";
 import { TIER_LABELS, canAccess } from "../../../../../plugins/community/src/rules";
@@ -7,9 +8,9 @@ import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../p
 import { checkAccess, memberTier } from "../../../../../plugins/community/src/tiers";
 
 const { slug } = Astro.params;
-if (slug !== COMMUNITY_SLUG) return new Response("Not found", { status: 404 });
+if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return new Response("Not found", { status: 404 });
+if (!community) return communityNotFound();
 const user = Astro.locals.user;
 if (user) await ensureMember(community.id, user);
 const [memberCount, courses, tier] = await Promise.all([

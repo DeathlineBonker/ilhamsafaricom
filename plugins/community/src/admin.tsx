@@ -1,7 +1,7 @@
 // Community dashboard, Slice 1: member count, editable name/description,
 // locked slug, member list. English only, like every community surface.
 import { useCallback, useEffect, useState } from "react";
-import type { Category, CommunitySummary, PostRow, CommentRow, TierRow, InviteRow, CourseRow, ModuleRow } from "./rules";
+import type { Category, CommunitySummary, PostRow, CommentRow, TierRow, InviteRow, CourseRow, ModuleRow, LessonRow } from "./rules";
 import { TIER_LABELS, TIER_SLOTS } from "./rules";
 import { LessonEditor } from "./LessonEditor";
 
@@ -44,6 +44,26 @@ const css = `
 .cm-stats{display:flex;gap:28px;margin-top:14px;flex-wrap:wrap}
 .cm-stats strong{font-size:20px;display:block}
 .cm-stats span{font-size:12px;opacity:.65}
+.cm-root button:disabled{opacity:.35;cursor:not-allowed}
+.cm-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-top:18px;border-bottom:1px solid rgba(127,127,127,.3);padding-bottom:10px}
+.cm-tabs button{margin-top:0;background:transparent;color:inherit;border:1px solid rgba(127,127,127,.35)}
+.cm-tabs button.cm-tab--on{background:#1c1a18;color:#fbf9f5}
+.tab-overview .sec-members,.tab-overview .sec-plans,.tab-overview .sec-invites,.tab-overview .sec-classroom,.tab-overview .sec-categories,.tab-overview .sec-settings{display:none}
+.tab-members .sec-overview,.tab-members .sec-moderation,.tab-members .sec-plans,.tab-members .sec-invites,.tab-members .sec-classroom,.tab-members .sec-settings{display:none}
+.tab-classroom .sec-overview,.tab-classroom .sec-moderation,.tab-classroom .sec-members,.tab-classroom .sec-plans,.tab-classroom .sec-invites,.tab-classroom .sec-categories,.tab-classroom .sec-settings{display:none}
+.tab-plans .sec-overview,.tab-plans .sec-moderation,.tab-plans .sec-members,.tab-plans .sec-classroom,.tab-plans .sec-categories,.tab-plans .sec-settings{display:none}
+.tab-settings .sec-overview,.tab-settings .sec-moderation,.tab-settings .sec-members,.tab-settings .sec-plans,.tab-settings .sec-invites,.tab-settings .sec-classroom,.tab-settings .sec-categories{display:none}
+.cm-toast{position:sticky;top:12px;background:#1c1a18;color:#fbf9f5;padding:10px 16px;border-radius:10px;font-size:13.5px;z-index:5}
+.cm-editor{border:1px solid rgba(127,127,127,.3);border-radius:12px;margin:6px 0 12px;overflow:hidden}
+.cm-toolbar{display:flex;flex-wrap:wrap;gap:2px;padding:6px;background:rgba(127,127,127,.08);border-bottom:1px solid rgba(127,127,127,.2)}
+.cm-root button.cm-tool{margin-top:0;padding:5px 11px;background:transparent;color:inherit;border:0;border-radius:7px;font-size:13px}
+.cm-root button.cm-tool--on{background:rgba(127,127,127,.25)}
+.cm-editor .tiptap{padding:20px 22px;min-height:260px;outline:none;line-height:1.75;font-size:16.5px}
+.cm-editor .tiptap p.is-editor-empty:first-child::before{content:attr(data-placeholder);opacity:.4;float:left;height:0;pointer-events:none}
+.cm-editor .tiptap ul{list-style:disc;padding-left:1.4em}
+.cm-editor .tiptap ol{list-style:decimal;padding-left:1.4em}
+.cm-editor .tiptap blockquote{border-left:3px solid rgba(127,127,127,.4);margin-left:0;padding-left:1em;opacity:.85}
+.cm-editor .tiptap img{max-width:100%;border-radius:8px}
 `;
 
 interface Queue {
@@ -78,6 +98,10 @@ function CommunityAdmin() {
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState("overview");
+  const [toast, setToast] = useState("");
+  const [lessons, setLessons] = useState<LessonRow[]>([]);
+  const notify = (msg: string) => { setToast(msg); window.setTimeout(() => setToast(""), 3200); };
 
   const load = useCallback(async () => {
     try {
@@ -106,7 +130,7 @@ function CommunityAdmin() {
     try {
       const data = await call<CommunitySummary>("update", { name, description });
       setSummary(data);
-      setSaved(true);
+      setSaved(true); notify("Settings saved.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save.");
     } finally {
@@ -128,21 +152,26 @@ function CommunityAdmin() {
         action: "update", slot: tier.slot,
         price_label: tier.price_label, benefits: tier.benefits, active: tier.active === 1,
       }));
+      notify("Plan saved.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Save failed.");
     }
   };
   const createInvite = async (byEmail: boolean) => {
+    if (busy) return;
+    setBusy(true);
     try {
       setInvites(await call<InviteRow[]>("invites", byEmail
         ? { action: "email", tier: inviteTier, email: inviteEmail }
         : { action: "create", tier: inviteTier, max_uses: 1 }));
       if (byEmail) setInviteEmail("");
+      notify(byEmail ? "Email invite sent." : "Invite link created.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Invite failed.");
-    }
+    } finally { setBusy(false); }
   };
   const revokeInvite = async (id: string) => {
+    if (!window.confirm("Revoke this invite?")) return;
     try {
       setInvites(await call<InviteRow[]>("invites", { action: "revoke", id }));
     } catch (e) {
@@ -178,6 +207,7 @@ function CommunityAdmin() {
     }
   };
   const removeCategory = async (id: string) => {
+    if (!window.confirm("Delete this category?")) return;
     try {
       setCategories(await call<Category[]>("categories", { action: "delete", id }));
     } catch (e) {
@@ -186,7 +216,7 @@ function CommunityAdmin() {
   };
 
   return (
-    <div className="cm-root">
+    <div className={`cm-root tab-${tab}`}>
       <style>{css}</style>
       <h1>Community</h1>
       <p className="cm-muted">
@@ -194,13 +224,31 @@ function CommunityAdmin() {
           ? `${summary.member_count} member${summary.member_count === 1 ? "" : "s"} · /community/${summary.community.slug} (slug locked at setup)`
           : "Loading…"}
       </p>
+      {toast && <p className="cm-toast">{toast}</p>}
       {error && <p className="cm-error">{error}</p>}
-      <div className="cm-card">
+      <div className="cm-tabs">
+        {[["overview", "Overview"], ["members", "Members"], ["classroom", "Classroom"], ["plans", "Plans & Invites"], ["settings", "Settings"]].map(([id, label]) => (
+          <button key={id} type="button" className={tab === id ? "cm-tab--on" : ""}
+            onClick={() => setTab(id)}>{label}</button>
+        ))}
+      </div>
+      <div className="cm-card sec-overview">
+        <strong>{summary ? summary.community.name : "Loading…"}</strong>
+        <div className="cm-stats">
+          <div><strong>{summary?.member_count ?? "—"}</strong><span>Members</span></div>
+          <div><strong>{queue.posts.length + queue.comments.length}</strong><span>Waiting for moderation</span></div>
+          <div><strong>{courses.length}</strong><span>Courses</span></div>
+          <div><strong>{invites.filter((i) => i.status === "active").length}</strong><span>Active invites</span></div>
+        </div>
+        <p><a href="/community/sdq" target="_blank" rel="noreferrer">View community ↗</a></p>
+      </div>
+      <div className="cm-card sec-settings">
         <label htmlFor="cm-name">Community name</label>
-        <input id="cm-name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
+        <input id="cm-name" disabled={!summary} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
         <label htmlFor="cm-desc">Description</label>
         <textarea
           id="cm-desc"
+          disabled={!summary}
           value={description}
           maxLength={500}
           rows={3}
@@ -211,7 +259,7 @@ function CommunityAdmin() {
         </button>
         {saved && <p className="cm-ok">Saved.</p>}
       </div>
-      <div className="cm-card">
+      <div className="cm-card sec-members">
         <strong>Members</strong>
         {summary && summary.members.length === 0 && (
           <p className="cm-muted">No members yet. Members appear here after they join.</p>
@@ -249,7 +297,7 @@ function CommunityAdmin() {
           </table>
         )}
       </div>
-      <div className="cm-card">
+      <div className="cm-card sec-moderation">
         <strong>Moderation queue</strong>
         {queue.posts.length === 0 && queue.comments.length === 0 && (
           <p className="cm-muted">Nothing waiting.</p>
@@ -272,7 +320,7 @@ function CommunityAdmin() {
           </div>
         ))}
       </div>
-      <div className="cm-card">
+      <div className="cm-card sec-plans">
         <strong>Plans</strong>
         {tiers.map((tier) => (
           <div key={tier.slot} className="cm-tier">
@@ -301,7 +349,7 @@ function CommunityAdmin() {
           </div>
         ))}
       </div>
-      <div className="cm-card">
+      <div className="cm-card sec-invites">
         <strong>Invites</strong>
         <label>Tier</label>
         <select value={inviteTier} onChange={(e) => setInviteTier(e.target.value)}>
@@ -326,13 +374,13 @@ function CommunityAdmin() {
           </p>
         ))}
       </div>
-      <div className="cm-card">
+      <div className="cm-card sec-classroom">
         <strong>Classroom</strong>
         {courses.map((c) => (
           <p key={c.id}>
             <strong>{c.title}</strong> · {TIER_LABELS[c.required_tier]} · {c.lesson_count} lessons{" "}
             <button type="button" className="cm-danger"
-              onClick={() => void classroomAction({ action: "delete-course", course_id: c.id })}>
+              onClick={() => { if (window.confirm(`Delete course "${c.title}" and all its lessons?`)) void classroomAction({ action: "delete-course", course_id: c.id }); }}>
               Delete
             </button>
           </p>
@@ -352,6 +400,24 @@ function CommunityAdmin() {
           onClick={() => { void classroomAction({ action: "create-course", title: courseTitle, required_tier: courseTier, cover_url: courseCover }); setCourseTitle(""); setCourseCover(""); }}>
           Create course
         </button>
+        {lessons.length > 0 && (
+          <>
+            <label>Lessons in selected course</label>
+            {lessons.map((l) => (
+              <p key={l.id}>
+                {l.title}{" "}
+                <button type="button" className="cm-danger"
+                  onClick={() => {
+                    if (!window.confirm(`Delete lesson "${l.title}"?`)) return;
+                    void classroomAction({ action: "delete-lesson", lesson_id: l.id })
+                      .then(() => setLessons(lessons.filter((x) => x.id !== l.id)));
+                  }}>
+                  Delete
+                </button>
+              </p>
+            ))}
+          </>
+        )}
         <label>Add lesson to</label>
         <select value={lessonCourse} onChange={(e) => {
             setLessonCourse(e.target.value);
@@ -359,6 +425,8 @@ function CommunityAdmin() {
             if (e.target.value) {
               void call<ModuleRow[]>("classroom", { action: "list-modules", course_id: e.target.value })
                 .then(setModules).catch(() => setModules([]));
+              void call<LessonRow[]>("classroom", { action: "list-lessons", course_id: e.target.value })
+                .then(setLessons).catch(() => setLessons([]));
             }
           }}>
           <option value="">Choose course</option>
@@ -393,7 +461,7 @@ function CommunityAdmin() {
           Add lesson
         </button>
       </div>
-      <div className="cm-card">
+      <div className="cm-card sec-categories">
         <strong>Feed categories</strong>
         {categories.map((c) => (
           <p key={c.id}>

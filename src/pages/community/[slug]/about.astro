@@ -1,14 +1,15 @@
 ---
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS } from "../../../../plugins/community/src/rules";
 import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { listTiers } from "../../../../plugins/community/src/tiers";
 
 const { slug } = Astro.params;
-if (slug !== COMMUNITY_SLUG) return new Response("Not found", { status: 404 });
+if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return new Response("Not found", { status: 404 });
+if (!community) return communityNotFound();
 const user = Astro.locals.user;
 const [memberCount, tiers] = await Promise.all([countMembers(community.id), listTiers()]);
 const visible = tiers.filter((t) => t.active === 1);
