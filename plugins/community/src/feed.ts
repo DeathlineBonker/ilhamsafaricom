@@ -1,0 +1,274 @@
+// Feed data door (Slice 2). All feed SQL lives here; pages, the member API
+// route, and plugin moderation routes call these functions only.
+import { COMMUNITY_ID } from "./constants";
+import {
+  initialStatus,
+  slugifyCategory,
+  type Category,
+  type CommentRow,
+  type PostRow,
+} from "./rules";
+import { getDb } from "./store";
+
+const now = () => new Date().toISOString();
+const uid = () => crypto.randomUUID();
+
+export async function listCategories(): Promise<Category[]> {
+  const db = await getDb();
+  const rows = await db
+    .prepare(
+      "SELECT id, slug, label, sort_order FROM community_categories WHERE community_id = ? ORDER BY sort_order, label",
+    )
+    .bind(COMMUNITY_ID)
+    .all<Category>();
+  return rows.results ?? [];
+}
+
+export async function createCategory(label: string): Promise<Category[]> {
+  const db = await getDb();
+  const slug = slugifyCategory(label);
+  if (!slug) throw new Error("Category label needs letters or numbers");
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO community_categories (id, community_id, slug, label, sort_order)
+       VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM community_categories WHERE community_id = ?))`,
+    )
+    .bind(uid(), COMMUNITY_ID, slug, label, COMMUNITY_ID)
+    .run();
+  return listCategories();
+}
+
+export async function deleteCategory(id: string): Promise<Category[]> {
+  const db = await getDb();
+  await db
+    .prepare("UPDATE community_posts SET category_id = NULL WHERE category_id = ?")
+    .bind(id)
+    .run();
+  await db.prepare("DELETE FROM community_categories WHERE id = ?").bind(id).run();
+  return listCategories();
+}
+
+const POST_SELECT = `
+  SELECT p.id, p.author_id, COALESCE(pr.display_name, '') AS author_name,
+         c.slug AS category_slug, c.label AS category_label,
+         p.title, p.body, p.status, p.pinned, p.created_at,
+         (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'post' AND l.target_id = p.id) AS like_count,
+         (SELECT COUNT(*) FROM community_comments cm WHERE cm.post_id = p.id AND cm.status = 'published' AND cm.deleted_at IS NULL) AS comment_count
+  FROM community_posts p
+  LEFT JOIN community_profiles pr ON pr.user_id = p.author_id
+  LEFT JOIN community_categories c ON c.id = p.category_id`;
+
+export async function listPosts(
+  categorySlug: string | null,
+  page: number,
+  perPage = 30,
+): Promise<{ posts: PostRow[]; total: number }> {
+  const db = await getDb();
+  const where = categorySlug
+    ? "p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL AND c.slug = ?"
+    : "p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL";
+  const binds = categorySlug ? [COMMUNITY_ID, categorySlug] : [COMMUNITY_ID];
+  const count = await db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id WHERE ${where}`,
+    )
+    .bind(...binds)
+    .first<{ n: number }>();
+  const rows = await db
+    .prepare(
+      `${POST_SELECT} WHERE ${where} ORDER BY p.pinned DESC, p.created_at DESC LIMIT ? OFFSET ?`,
+    )
+    .bind(...binds, perPage, (page - 1) * perPage)
+    .all<PostRow>();
+  return { posts: rows.results ?? [], total: count?.n ?? 0 };
+}
+
+export async function getPost(id: string): Promise<PostRow | null> {
+  const db = await getDb();
+  return db
+    .prepare(`${POST_SELECT} WHERE p.id = ? AND p.deleted_at IS NULL`)
+    .bind(id)
+    .first<PostRow>();
+}
+
+export async function listComments(postId: string): Promise<CommentRow[]> {
+  const db = await getDb();
+  const rows = await db
+    .prepare(
+      `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
+              cm.body, cm.status, cm.created_at,
+              (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'comment' AND l.target_id = cm.id) AS like_count
+       FROM community_comments cm
+       LEFT JOIN community_profiles pr ON pr.user_id = cm.author_id
+       WHERE cm.post_id = ? AND cm.status = 'published' AND cm.deleted_at IS NULL
+       ORDER BY cm.created_at ASC`,
+    )
+    .bind(postId)
+    .all<CommentRow>();
+  return rows.results ?? [];
+}
+
+async function memberTrust(userId: string): Promise<boolean> {
+  const db = await getDb();
+  const row = await db
+    .prepare(
+      "SELECT trusted FROM community_memberships WHERE community_id = ? AND user_id = ?",
+    )
+    .bind(COMMUNITY_ID, userId)
+    .first<{ trusted: number }>();
+  return row?.trusted === 1;
+}
+
+export async function createPost(
+  author: { id: string; role: number },
+  input: { title: string; body: string; category_slug?: string },
+): Promise<{ id: string; status: string }> {
+  const db = await getDb();
+  let categoryId: string | null = null;
+  if (input.category_slug) {
+    const cat = await db
+      .prepare("SELECT id FROM community_categories WHERE community_id = ? AND slug = ?")
+      .bind(COMMUNITY_ID, input.category_slug)
+      .first<{ id: string }>();
+    categoryId = cat?.id ?? null;
+  }
+  const id = uid();
+  const status = initialStatus(await memberTrust(author.id), author.role);
+  await db
+    .prepare(
+      `INSERT INTO community_posts (id, community_id, author_id, category_id, title, body, status, pinned, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+    )
+    .bind(id, COMMUNITY_ID, author.id, categoryId, input.title, input.body, status, now(), now())
+    .run();
+  return { id, status };
+}
+
+export async function createComment(
+  author: { id: string; role: number },
+  input: { post_id: string; parent_id?: string; body: string },
+): Promise<{ id: string; status: string }> {
+  const db = await getDb();
+  const post = await getPost(input.post_id);
+  if (!post || post.status !== "published") throw new Error("Post not found");
+  // One reply level: a reply to a reply attaches to the top-level parent.
+  let parentId: string | null = null;
+  if (input.parent_id) {
+    const parent = await db
+      .prepare("SELECT id, parent_id FROM community_comments WHERE id = ? AND post_id = ?")
+      .bind(input.parent_id, input.post_id)
+      .first<{ id: string; parent_id: string | null }>();
+    if (!parent) throw new Error("Parent comment not found");
+    parentId = parent.parent_id ?? parent.id;
+  }
+  const id = uid();
+  const status = initialStatus(await memberTrust(author.id), author.role);
+  await db
+    .prepare(
+      `INSERT INTO community_comments (id, community_id, post_id, parent_id, author_id, body, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(id, COMMUNITY_ID, input.post_id, parentId, author.id, input.body, status, now())
+    .run();
+  return { id, status };
+}
+
+export async function toggleLike(
+  userId: string,
+  targetType: "post" | "comment",
+  targetId: string,
+): Promise<{ liked: boolean; like_count: number }> {
+  const db = await getDb();
+  const existing = await db
+    .prepare(
+      "SELECT 1 AS x FROM community_likes WHERE user_id = ? AND target_type = ? AND target_id = ?",
+    )
+    .bind(userId, targetType, targetId)
+    .first<{ x: number }>();
+  if (existing) {
+    await db
+      .prepare(
+        "DELETE FROM community_likes WHERE user_id = ? AND target_type = ? AND target_id = ?",
+      )
+      .bind(userId, targetType, targetId)
+      .run();
+  } else {
+    await db
+      .prepare(
+        "INSERT INTO community_likes (community_id, user_id, target_type, target_id, created_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .bind(COMMUNITY_ID, userId, targetType, targetId, now())
+      .run();
+  }
+  const count = await db
+    .prepare(
+      "SELECT COUNT(*) AS n FROM community_likes WHERE target_type = ? AND target_id = ?",
+    )
+    .bind(targetType, targetId)
+    .first<{ n: number }>();
+  return { liked: !existing, like_count: count?.n ?? 0 };
+}
+
+// ---------- Moderation ----------
+
+export interface ModerationQueue {
+  posts: PostRow[];
+  comments: (CommentRow & { post_title: string })[];
+}
+
+export async function moderationQueue(): Promise<ModerationQueue> {
+  const db = await getDb();
+  const posts = await db
+    .prepare(
+      `${POST_SELECT} WHERE p.community_id = ? AND p.status = 'pending' AND p.deleted_at IS NULL ORDER BY p.created_at ASC`,
+    )
+    .bind(COMMUNITY_ID)
+    .all<PostRow>();
+  const comments = await db
+    .prepare(
+      `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
+              cm.body, cm.status, cm.created_at, 0 AS like_count, p.title AS post_title
+       FROM community_comments cm
+       JOIN community_posts p ON p.id = cm.post_id
+       LEFT JOIN community_profiles pr ON pr.user_id = cm.author_id
+       WHERE cm.community_id = ? AND cm.status = 'pending' AND cm.deleted_at IS NULL
+       ORDER BY cm.created_at ASC`,
+    )
+    .bind(COMMUNITY_ID)
+    .all<CommentRow & { post_title: string }>();
+  return { posts: posts.results ?? [], comments: comments.results ?? [] };
+}
+
+export async function moderate(
+  action: "approve" | "hide" | "pin" | "unpin" | "trust",
+  targetType: "post" | "comment" | "member",
+  targetId: string,
+): Promise<ModerationQueue> {
+  const db = await getDb();
+  if (action === "trust" && targetType === "member") {
+    await db
+      .prepare(
+        "UPDATE community_memberships SET trusted = 1 WHERE community_id = ? AND user_id = ?",
+      )
+      .bind(COMMUNITY_ID, targetId)
+      .run();
+  } else if (targetType === "post") {
+    const sql =
+      action === "approve"
+        ? "UPDATE community_posts SET status = 'published', updated_at = ? WHERE id = ?"
+        : action === "hide"
+          ? "UPDATE community_posts SET status = 'hidden', updated_at = ? WHERE id = ?"
+          : action === "pin"
+            ? "UPDATE community_posts SET pinned = 1, updated_at = ? WHERE id = ?"
+            : "UPDATE community_posts SET pinned = 0, updated_at = ? WHERE id = ?";
+    await db.prepare(sql).bind(now(), targetId).run();
+  } else if (targetType === "comment" && (action === "approve" || action === "hide")) {
+    await db
+      .prepare(
+        `UPDATE community_comments SET status = ? WHERE id = ?`,
+      )
+      .bind(action === "approve" ? "published" : "hidden", targetId)
+      .run();
+  }
+  return moderationQueue();
+}

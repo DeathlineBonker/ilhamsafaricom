@@ -1,7 +1,7 @@
 // Community dashboard, Slice 1: member count, editable name/description,
 // locked slug, member list. English only, like every community surface.
 import { useCallback, useEffect, useState } from "react";
-import type { CommunitySummary } from "./rules";
+import type { Category, CommunitySummary, PostRow, CommentRow } from "./rules";
 
 const BASE = "/_emdash/api/plugins/community";
 const HEADERS = { "Content-Type": "application/json", "X-EmDash-Request": "1" };
@@ -36,7 +36,15 @@ const css = `
 .cm-ok{color:#1e8449;font-size:13px;margin-top:10px}
 `;
 
+interface Queue {
+  posts: PostRow[];
+  comments: (CommentRow & { post_title: string })[];
+}
+
 function CommunityAdmin() {
+  const [queue, setQueue] = useState<Queue>({ posts: [], comments: [] });
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [newCategory, setNewCategory] = useState("");
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -48,6 +56,8 @@ function CommunityAdmin() {
     try {
       const data = await call<CommunitySummary>("summary", {});
       setSummary(data);
+      setQueue(await call<Queue>("moderation", {}));
+      setCategories(await call<Category[]>("categories", { action: "create" }));
       setName(data.community.name);
       setDescription(data.community.description);
     } catch (e) {
@@ -71,6 +81,30 @@ function CommunityAdmin() {
       setError(e instanceof Error ? e.message : "Could not save.");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const moderate = async (action: string, target_type: string, target_id: string) => {
+    try {
+      setQueue(await call<Queue>("moderate", { action, target_type, target_id }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Moderation failed.");
+    }
+  };
+  const addCategory = async () => {
+    if (!newCategory.trim()) return;
+    try {
+      setCategories(await call<Category[]>("categories", { action: "create", label: newCategory }));
+      setNewCategory("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not add category.");
+    }
+  };
+  const removeCategory = async (id: string) => {
+    try {
+      setCategories(await call<Category[]>("categories", { action: "delete", id }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not delete category.");
     }
   };
 
@@ -127,6 +161,41 @@ function CommunityAdmin() {
             </tbody>
           </table>
         )}
+      </div>
+      <div className="cm-card">
+        <strong>Moderation queue</strong>
+        {queue.posts.length === 0 && queue.comments.length === 0 && (
+          <p className="cm-muted">Nothing waiting.</p>
+        )}
+        {queue.posts.map((post) => (
+          <div key={post.id}>
+            <p><strong>{post.title}</strong> — {post.author_name || "Member"}</p>
+            <p className="cm-muted">{post.body}</p>
+            <button type="button" onClick={() => void moderate("approve", "post", post.id)}>Approve</button>{" "}
+            <button type="button" onClick={() => void moderate("hide", "post", post.id)}>Hide</button>{" "}
+            <button type="button" onClick={() => void moderate("trust", "member", post.author_id)}>Trust author</button>
+          </div>
+        ))}
+        {queue.comments.map((c) => (
+          <div key={c.id}>
+            <p>{c.body} — {c.author_name || "Member"} on “{c.post_title}”</p>
+            <button type="button" onClick={() => void moderate("approve", "comment", c.id)}>Approve</button>{" "}
+            <button type="button" onClick={() => void moderate("hide", "comment", c.id)}>Hide</button>{" "}
+            <button type="button" onClick={() => void moderate("trust", "member", c.author_id)}>Trust author</button>
+          </div>
+        ))}
+      </div>
+      <div className="cm-card">
+        <strong>Feed categories</strong>
+        {categories.map((c) => (
+          <p key={c.id}>
+            {c.label}{" "}
+            <button type="button" onClick={() => void removeCategory(c.id)}>Delete</button>
+          </p>
+        ))}
+        <label htmlFor="cm-cat">New category</label>
+        <input id="cm-cat" value={newCategory} maxLength={60} onChange={(e) => setNewCategory(e.target.value)} />
+        <button type="button" onClick={() => void addCategory()}>Add category</button>
       </div>
     </div>
   );

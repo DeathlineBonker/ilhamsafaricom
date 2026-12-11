@@ -4,7 +4,7 @@ import { COMMUNITY_ID } from "./constants";
 import type { Community, CommunitySummary, CommunityUpdate, MemberRow } from "./rules";
 import { ensureSchema, type D1DatabaseLike } from "./schema";
 
-const getDb = async (): Promise<D1DatabaseLike> => {
+export const getDb = async (): Promise<D1DatabaseLike> => {
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
   const db = env.DB as D1DatabaseLike | undefined;
   if (!db) throw new Error("Community storage binding (DB) is unavailable");

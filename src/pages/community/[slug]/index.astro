@@ -1,8 +1,9 @@
 ---
-// Community home. Visitor sees the about/join surface; a signed-in user is a
-// member (team accounts included) and sees their member home.
+// Community root = feed (Skool pattern). Visitor reads; member writes.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import PostCard from "../../../components/community/PostCard.astro";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { listCategories, listPosts } from "../../../../plugins/community/src/feed";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 
 const { slug } = Astro.params;
@@ -13,6 +14,15 @@ if (!community) return new Response("Not found", { status: 404 });
 const user = Astro.locals.user;
 if (user) await ensureMember(community.id, user);
 const memberCount = await countMembers(community.id);
+const category = Astro.url.searchParams.get("category");
+const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
+const [categories, feed] = await Promise.all([
+  listCategories(),
+  listPosts(category, page),
+]);
+const pages = Math.max(1, Math.ceil(feed.total / 30));
+const pageHref = (p: number) =>
+  `${COMMUNITY_PATH}?page=${p}${category ? `&category=${category}` : ""}`;
 ---
 
 <CommunityLayout
@@ -20,16 +30,82 @@ const memberCount = await countMembers(community.id);
   community={community}
   memberCount={memberCount}
   isMember={!!user}
+  role={user?.role ?? 0}
+  activeTab="community"
 >
-  {user ? (
-    <p class="lead">
-      Welcome in{user.name ? `, ${user.name}` : ""}. The feed, classroom, and
-      calendar open here slice by slice.
-    </p>
-  ) : (
-    <p class="lead">
-      Join free with your Google account. Members get the feed, classroom,
-      calendar, and member directory as each opens.
-    </p>
+  {user && (
+    <form id="composer">
+      <input name="title" placeholder="Write something" maxlength="200" required />
+      <textarea name="body" rows="4" placeholder="Details (optional)"></textarea>
+      <div class="composer__row">
+        <select name="category_slug">
+          <option value="">No category</option>
+          {categories.map((c) => <option value={c.slug}>{c.label}</option>)}
+        </select>
+        <button type="submit">Post</button>
+      </div>
+      <span class="form-note" hidden></span>
+    </form>
+  )}
+  <nav class="pills" aria-label="Categories">
+    <a href={COMMUNITY_PATH} class:list={["pill", { "pill--active": !category }]}>All</a>
+    {categories.map((c) => (
+      <a href={`${COMMUNITY_PATH}?category=${c.slug}`} class:list={["pill", { "pill--active": category === c.slug }]}>
+        {c.label}
+      </a>
+    ))}
+  </nav>
+  {feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} />)}
+  {feed.posts.length === 0 && <p class="empty">No posts yet.</p>}
+  {pages > 1 && (
+    <nav class="pager">
+      {page > 1 && <a href={pageHref(page - 1)}>Previous</a>}
+      <span>{page} / {pages}</span>
+      {page < pages && <a href={pageHref(page + 1)}>Next</a>}
+    </nav>
   )}
 </CommunityLayout>
+
+<script>
+  const form = document.getElementById("composer") as HTMLFormElement | null;
+  form?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const data = new FormData(form);
+    const note = form.querySelector(".form-note") as HTMLElement;
+    const res = await fetch("/api/community/feed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({
+        action: "create-post",
+        title: data.get("title"),
+        body: data.get("body") ?? "",
+        category_slug: data.get("category_slug") || undefined,
+      }),
+    });
+    const out = (await res.json().catch(() => ({}))) as { status?: string; error?: string };
+    if (res.ok && out.status === "published") location.reload();
+    else {
+      note.hidden = false;
+      note.textContent = res.ok ? "Waiting for approval." : (out.error ?? "Failed.");
+      if (res.ok) form.reset();
+    }
+  });
+</script>
+
+<style>
+  #composer { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
+  #composer input, #composer textarea, #composer select {
+    padding: 11px 14px; border-radius: 10px; font: inherit; color: inherit;
+    border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent;
+  }
+  .composer__row { display: flex; justify-content: space-between; gap: 12px; }
+  .composer__row button { padding: 8px 20px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; }
+  .form-note { font-size: 13px; opacity: 0.75; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+  .pill { padding: 6px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 550; color: inherit; text-decoration: none; background: color-mix(in srgb, currentColor 7%, transparent); }
+  .pill--active { background: currentColor; }
+  a.pill--active { color: var(--color-bg, #fff); }
+  .empty { opacity: 0.65; }
+  .pager { display: flex; gap: 16px; align-items: center; margin-top: 20px; font-size: 14px; }
+  .pager a { color: inherit; font-weight: 600; }
+</style>

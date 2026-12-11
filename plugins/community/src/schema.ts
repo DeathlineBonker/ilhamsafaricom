@@ -41,12 +41,66 @@ const DDL = [
    )`,
 ];
 
+const FEED_DDL = [
+  `CREATE TABLE IF NOT EXISTS community_categories (
+     id TEXT PRIMARY KEY,
+     community_id TEXT NOT NULL REFERENCES community(id),
+     slug TEXT NOT NULL,
+     label TEXT NOT NULL,
+     sort_order INTEGER NOT NULL DEFAULT 0,
+     UNIQUE (community_id, slug)
+   )`,
+  `CREATE TABLE IF NOT EXISTS community_posts (
+     id TEXT PRIMARY KEY,
+     community_id TEXT NOT NULL REFERENCES community(id),
+     author_id TEXT NOT NULL,
+     category_id TEXT,
+     title TEXT NOT NULL,
+     body TEXT NOT NULL DEFAULT '',
+     status TEXT NOT NULL DEFAULT 'pending',
+     pinned INTEGER NOT NULL DEFAULT 0,
+     created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL,
+     deleted_at TEXT
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_community_posts_feed
+     ON community_posts (community_id, status, pinned, created_at)`,
+  `CREATE TABLE IF NOT EXISTS community_comments (
+     id TEXT PRIMARY KEY,
+     community_id TEXT NOT NULL REFERENCES community(id),
+     post_id TEXT NOT NULL REFERENCES community_posts(id),
+     parent_id TEXT,
+     author_id TEXT NOT NULL,
+     body TEXT NOT NULL,
+     status TEXT NOT NULL DEFAULT 'pending',
+     created_at TEXT NOT NULL,
+     deleted_at TEXT
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_community_comments_post
+     ON community_comments (post_id, status, created_at)`,
+  `CREATE TABLE IF NOT EXISTS community_likes (
+     community_id TEXT NOT NULL,
+     user_id TEXT NOT NULL,
+     target_type TEXT NOT NULL,
+     target_id TEXT NOT NULL,
+     created_at TEXT NOT NULL,
+     PRIMARY KEY (user_id, target_type, target_id)
+   )`,
+];
+
 let ready: Promise<void> | null = null;
 
 // Idempotent: safe on every request, runs the DDL once per Worker isolate.
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
-    for (const statement of DDL) await db.prepare(statement).run();
+    for (const statement of [...DDL, ...FEED_DDL]) await db.prepare(statement).run();
+    // Slice 2 migration: trusted flag on memberships (guarded, idempotent).
+    const cols = await db.prepare("PRAGMA table_info(community_memberships)").all<{ name: string }>();
+    if (!(cols.results ?? []).some((c) => c.name === "trusted")) {
+      await db
+        .prepare("ALTER TABLE community_memberships ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0")
+        .run();
+    }
     const now = new Date().toISOString();
     await db
       .prepare(

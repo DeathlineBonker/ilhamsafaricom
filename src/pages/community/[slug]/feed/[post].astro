@@ -1,0 +1,60 @@
+---
+import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
+import CommentThread from "../../../../components/community/CommentThread.astro";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
+import { getPost, listComments } from "../../../../../plugins/community/src/feed";
+import { countMembers, getCommunityBySlug } from "../../../../../plugins/community/src/store";
+
+const { slug, post: postId } = Astro.params;
+if (slug !== COMMUNITY_SLUG || !postId) return new Response("Not found", { status: 404 });
+const community = await getCommunityBySlug(slug);
+const post = await getPost(postId);
+if (!community || !post || post.status !== "published") return new Response("Not found", { status: 404 });
+const user = Astro.locals.user;
+const [memberCount, comments] = await Promise.all([
+  countMembers(community.id),
+  listComments(post.id),
+]);
+const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+---
+
+<CommunityLayout
+  title={post.title}
+  community={community}
+  memberCount={memberCount}
+  isMember={!!user}
+  role={user?.role ?? 0}
+  activeTab="community"
+>
+  <a class="back" href={COMMUNITY_PATH}>← Community</a>
+  <h2 class="title">{post.title}</h2>
+  <p class="meta">{post.author_name || "Member"} · {date}{post.category_label ? ` · ${post.category_label}` : ""}</p>
+  {post.body && <div class="body">{post.body}</div>}
+  {user ? (
+    <button id="like" data-post={post.id} type="button">👍 <span>{post.like_count}</span></button>
+  ) : (
+    <p class="meta">👍 {post.like_count}</p>
+  )}
+  <CommentThread comments={comments} canComment={!!user} postId={post.id} />
+</CommunityLayout>
+
+<script>
+  const btn = document.getElementById("like") as HTMLButtonElement | null;
+  btn?.addEventListener("click", async () => {
+    const res = await fetch("/api/community/feed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "toggle-like", target_type: "post", target_id: btn.dataset.post }),
+    });
+    const out = (await res.json().catch(() => null)) as { like_count?: number } | null;
+    if (res.ok && out) (btn.querySelector("span") as HTMLElement).textContent = String(out.like_count);
+  });
+</script>
+
+<style>
+  .back { font-size: 13.5px; font-weight: 600; color: inherit; opacity: 0.65; text-decoration: none; }
+  .title { margin: 14px 0 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
+  .meta { margin: 8px 0 0; font-size: 13px; opacity: 0.6; }
+  .body { margin-top: 18px; font-size: 16px; line-height: 1.7; white-space: pre-wrap; max-width: 68ch; }
+  #like { margin-top: 20px; padding: 7px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; font: inherit; cursor: pointer; }
+</style>

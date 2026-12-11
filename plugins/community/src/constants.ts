@@ -5,6 +5,9 @@ export const PLUGIN_VERSION = "0.1.0";
 export const ADMIN_PAGES = [{ path: "/community", label: "Community", icon: "users" }] as const;
 export const SUMMARY_ROUTE = "summary";
 export const UPDATE_ROUTE = "update";
+export const MODERATION_ROUTE = "moderation";
+export const MODERATE_ROUTE = "moderate";
+export const CATEGORIES_ROUTE = "categories";
 // Setup once (Skool pattern): the slug is fixed here and seeded once. No rename UI,
 // no old-slug redirects. Name and description stay editable in the dashboard.
 export const COMMUNITY_ID = "sdq";

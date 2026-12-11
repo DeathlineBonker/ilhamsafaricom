@@ -1,0 +1,29 @@
+---
+import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
+
+const { slug } = Astro.params;
+if (slug !== COMMUNITY_SLUG) return new Response("Not found", { status: 404 });
+const community = await getCommunityBySlug(slug);
+if (!community) return new Response("Not found", { status: 404 });
+const user = Astro.locals.user;
+const memberCount = await countMembers(community.id);
+---
+
+<CommunityLayout
+  title="About"
+  community={community}
+  memberCount={memberCount}
+  isMember={!!user}
+  role={user?.role ?? 0}
+  activeTab="about"
+>
+  <p class="about">{community.description}</p>
+  {!user && <a class="join" href={`${COMMUNITY_PATH}/join`}>Join</a>}
+</CommunityLayout>
+
+<style>
+  .about { font-size: 16px; line-height: 1.65; max-width: 56ch; }
+  .join { display: inline-block; margin-top: 14px; padding: 9px 22px; border-radius: 8px; background: currentColor; color: var(--color-bg, #fff); text-decoration: none; font-weight: 650; }
+</style>
