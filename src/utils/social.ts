@@ -15,7 +15,7 @@ export const SOCIAL_LINKS: SocialLink[] = [
 	{
 		platform: "facebook",
 		label: "Facebook",
-		url: "https://www.facebook.com/profile.php?id=61584476853200",
+		url: "https://www.facebook.com/ilhamsafaricom/",
 		icon: "ph:facebook-logo",
 	},
 	{
