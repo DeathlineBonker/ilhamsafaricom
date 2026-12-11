@@ -1,246 +1,176 @@
 /**
- * Mailketing Plugin — Admin page.
- *
- * Settings form (API token + sender) backed by EmDash's built-in plugin
- * settings API, plus a test-email sender. The API token is a `secret`
- * setting: encrypted at rest, never returned to the browser. This page only
- * learns whether one is set (`secretsSet.apiToken`) and sends a new value
- * when the admin types one in.
+ * Mailketing dashboard: credentials + test email.
+ * Token is a `secret` setting: encrypted at rest, never returned here.
+ * Self-contained styling, same language as the Community dashboard.
  */
-
-import { Banner, Button, Input, Loader, SensitiveInput } from "@cloudflare/kumo";
 import type { PluginAdminExports } from "emdash";
 import { apiFetch, parseApiResponse } from "emdash/plugin-utils";
 import * as React from "react";
 
-// Built-in EmDash plugin settings API (GET/PUT). Handles secret encryption
-// and masking; see `plugins/mailketing/src/constants.ts` SETTINGS_SCHEMA.
 const SETTINGS_API = "/_emdash/api/admin/plugins/mailketing/settings";
-// Same-origin test-email endpoint (src/pages/api/mailketing-settings.ts).
 const TEST_API = "/api/mailketing-settings";
 
-interface PluginSettingsData {
-  values: {
-    fromEmail?: string | null;
-    fromName?: string | null;
-  };
-  secretsSet: {
-    apiToken?: boolean;
-  };
+interface SettingsData {
+  values: { fromEmail?: string | null; fromName?: string | null };
+  secretsSet: { apiToken?: boolean };
 }
 
-interface TestEmailData {
-  messageId?: string | null;
-}
+const css = `
+.mk-root{max-width:720px;margin:0 auto;padding:24px}
+.mk-root h1{font-size:22px;margin:0 0 4px}
+.mk-muted{opacity:.65;font-size:13px}
+.mk-card{border:1px solid rgba(127,127,127,.3);border-radius:12px;padding:20px;margin-top:16px}
+.mk-card h2{font-size:16px;margin:0 0 4px}
+.mk-status{display:inline-block;font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px;margin-left:8px;vertical-align:middle}
+.mk-status--ok{background:rgba(30,132,73,.15);color:#1e8449}
+.mk-status--off{background:rgba(192,57,43,.12);color:#c0392b}
+.mk-root label{display:block;font-size:13px;font-weight:600;margin:16px 0 4px}
+.mk-root input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid rgba(127,127,127,.45);background:transparent;color:inherit;font:inherit}
+.mk-row{display:flex;gap:10px;align-items:center;margin-top:18px;flex-wrap:wrap}
+.mk-btn{padding:9px 20px;border-radius:8px;border:0;cursor:pointer;font-weight:700;font:inherit;background:#1c1a18;color:#fbf9f5}
+.mk-btn:disabled{opacity:.45;cursor:default}
+.mk-btn--ghost{background:transparent;color:inherit;border:1px solid rgba(127,127,127,.45)}
+.mk-ok{color:#1e8449;font-size:13px;font-weight:600}
+.mk-error{color:#c0392b;font-size:13px;margin-top:12px}
+.mk-token{display:flex;gap:8px}
+.mk-token input{flex:1}
+`;
 
 function MailketingSettingsPage() {
-  const [isLoading, setIsLoading] = React.useState(true);
-  const [loadError, setLoadError] = React.useState<string | null>(null);
-
+  const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState("");
   const [apiToken, setApiToken] = React.useState("");
+  const [showToken, setShowToken] = React.useState(false);
   const [tokenSet, setTokenSet] = React.useState(false);
   const [fromEmail, setFromEmail] = React.useState("");
   const [fromName, setFromName] = React.useState("");
-
-  const [isSaving, setIsSaving] = React.useState(false);
+  const [saving, setSaving] = React.useState(false);
   const [saved, setSaved] = React.useState(false);
-  const [saveError, setSaveError] = React.useState<string | null>(null);
-
+  const [saveError, setSaveError] = React.useState("");
   const [testTo, setTestTo] = React.useState("");
-  const [isTesting, setIsTesting] = React.useState(false);
-  const [testMessageId, setTestMessageId] = React.useState<string | null>(null);
-  const [testError, setTestError] = React.useState<string | null>(null);
+  const [testing, setTesting] = React.useState(false);
+  const [testResult, setTestResult] = React.useState("");
+  const [testError, setTestError] = React.useState("");
 
   React.useEffect(() => {
-    let cancelled = false;
     void (async () => {
       try {
-        const response = await apiFetch(SETTINGS_API);
-        const data = await parseApiResponse<PluginSettingsData>(response);
-        if (cancelled) return;
+        const data = await parseApiResponse<SettingsData>(await apiFetch(SETTINGS_API));
         setFromEmail(data.values.fromEmail ?? "");
         setFromName(data.values.fromName ?? "");
         setTokenSet(data.secretsSet.apiToken ?? false);
-      } catch (err) {
-        if (!cancelled) {
-          setLoadError(err instanceof Error ? err.message : "Failed to load settings");
-        }
+      } catch (e) {
+        setLoadError(e instanceof Error ? e.message : "Could not load settings.");
       } finally {
-        if (!cancelled) setIsLoading(false);
+        setLoading(false);
       }
     })();
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
-  const handleSave = async () => {
-    setIsSaving(true);
-    setSaved(false);
-    setSaveError(null);
-    // Only send a token when the admin typed a new one; omitting it keeps
-    // the stored token untouched.
-    const values: Record<string, string> = { fromEmail: fromEmail.trim(), fromName: fromName.trim() };
-    const newToken = apiToken.trim();
-    if (newToken) values.apiToken = newToken;
+  const save = async () => {
+    setSaving(true); setSaved(false); setSaveError("");
+    const values: Record<string, string> = {
+      fromEmail: fromEmail.trim(),
+      fromName: fromName.trim(),
+    };
+    if (apiToken.trim()) values.apiToken = apiToken.trim();
     try {
-      const response = await apiFetch(SETTINGS_API, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ values }),
-      });
-      const data = await parseApiResponse<PluginSettingsData>(response);
-      setFromEmail(data.values.fromEmail ?? "");
-      setFromName(data.values.fromName ?? "");
+      const data = await parseApiResponse<SettingsData>(
+        await apiFetch(SETTINGS_API, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ values }),
+        }),
+      );
       setTokenSet(data.secretsSet.apiToken ?? false);
       setApiToken("");
       setSaved(true);
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Failed to save settings");
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : "Could not save. Try again.");
     } finally {
-      setIsSaving(false);
+      setSaving(false);
     }
   };
 
-  const handleTestEmail = async () => {
-    setIsTesting(true);
-    setTestMessageId(null);
-    setTestError(null);
+  const sendTest = async () => {
+    setTesting(true); setTestResult(""); setTestError("");
     try {
-      const response = await apiFetch(TEST_API, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ to: testTo.trim() }),
-      });
-      const data = await parseApiResponse<TestEmailData>(response);
-      setTestMessageId(data.messageId ?? null);
-    } catch (err) {
-      setTestError(err instanceof Error ? err.message : "Failed to send test email");
+      const data = await parseApiResponse<{ messageId?: string | null }>(
+        await apiFetch(TEST_API, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ to: testTo.trim() }),
+        }),
+      );
+      setTestResult(`Sent to ${testTo.trim()}${data.messageId ? ` (ID: ${data.messageId})` : ""}`);
+    } catch (e) {
+      setTestError(e instanceof Error ? e.message : "Could not send. Check the token and sender.");
     } finally {
-      setIsTesting(false);
+      setTesting(false);
     }
   };
 
   return (
-    <div className="space-y-6">
-      <h1 className="text-3xl font-bold">Mailketing</h1>
-      <p className="text-muted-foreground text-sm">
-        Send transactional email through the Mailketing API. Paste your credentials once here;
-        they are stored in the site settings, not in environment secrets.
-      </p>
+    <div className="mk-root">
+      <style>{css}</style>
+      <h1>
+        Mailketing
+        <span className={`mk-status ${tokenSet ? "mk-status--ok" : "mk-status--off"}`}>
+          {tokenSet ? "Connected" : "Not connected"}
+        </span>
+      </h1>
+      <p className="mk-muted">Transactional email through Mailketing. Paste credentials once.</p>
 
-      {isLoading && (
-        <div className="flex items-center gap-2">
-          <Loader size="sm" />
-          <span className="text-muted-foreground text-sm">Loading settings…</span>
-        </div>
-      )}
+      {loading && <p className="mk-muted">Loading…</p>}
+      {loadError && <p className="mk-error">{loadError}</p>}
 
-      {loadError && (
-        <Banner variant="error" title="Could not load settings" description={loadError} />
-      )}
-
-      {!isLoading && !loadError && (
-        <div className="rounded-lg border bg-kumo-base p-6">
-          <h2 className="mb-1 text-lg font-semibold">Credentials</h2>
-          <p className="text-muted-foreground mb-4 text-sm">
-            From Mailketing Dashboard → Settings → API Email. The sender domain must be verified
-            in Mailketing.
-          </p>
-
-          <div className="space-y-4">
-            <SensitiveInput
-              label="API token"
-              description={
-                tokenSet
-                  ? "A token is saved. Leave this empty to keep it, or paste a new one to replace it."
-                  : "No token saved yet. Paste your Mailketing API token."
-              }
+      {!loading && !loadError && (
+        <div className="mk-card">
+          <h2>Credentials</h2>
+          <p className="mk-muted">Mailketing dashboard → Settings → API Email. Sender domain must be verified there.</p>
+          <label htmlFor="mk-token">API token</label>
+          <div className="mk-token">
+            <input
+              id="mk-token"
+              type={showToken ? "text" : "password"}
               value={apiToken}
-              onValueChange={(value) => {
-                setApiToken(value);
-                setSaved(false);
-              }}
-              placeholder="Paste API token"
-              className="max-w-md"
+              placeholder={tokenSet ? "Token saved — paste a new one to replace it" : "Paste API token"}
+              autoComplete="off"
+              onChange={(e) => { setApiToken(e.target.value); setSaved(false); }}
             />
-
-            <Input
-              label="From email"
-              description="Default sender email address."
-              type="email"
-              value={fromEmail}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                setFromEmail(e.target.value);
-                setSaved(false);
-              }}
-              placeholder="noreply@ilhamsafari.com"
-              className="max-w-md"
-            />
-
-            <Input
-              label="From name"
-              description="Default sender display name."
-              value={fromName}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                setFromName(e.target.value);
-                setSaved(false);
-              }}
-              placeholder="Ilham Safari"
-              className="max-w-md"
-            />
-
-            <div className="flex items-center gap-3">
-              <Button onClick={() => void handleSave()} loading={isSaving} disabled={isSaving}>
-                {isSaving ? "Saving…" : "Save settings"}
-              </Button>
-              {saved && <span className="text-muted-foreground text-sm">Saved</span>}
-            </div>
-
-            {saveError && (
-              <Banner variant="error" title="Could not save settings" description={saveError} />
-            )}
+            <button type="button" className="mk-btn mk-btn--ghost" onClick={() => setShowToken(!showToken)}>
+              {showToken ? "Hide" : "Show"}
+            </button>
           </div>
+          <label htmlFor="mk-from">From email</label>
+          <input id="mk-from" type="email" value={fromEmail} placeholder="noreply@ilhamsafari.com"
+            onChange={(e) => { setFromEmail(e.target.value); setSaved(false); }} />
+          <label htmlFor="mk-name">From name</label>
+          <input id="mk-name" value={fromName} placeholder="Ilham Safari"
+            onChange={(e) => { setFromName(e.target.value); setSaved(false); }} />
+          <div className="mk-row">
+            <button type="button" className="mk-btn" disabled={saving} onClick={() => void save()}>
+              {saving ? "Saving…" : "Save"}
+            </button>
+            {saved && <span className="mk-ok">Saved ✓</span>}
+          </div>
+          {saveError && <p className="mk-error">{saveError}</p>}
         </div>
       )}
 
-      <div className="rounded-lg border bg-kumo-base p-6">
-        <h2 className="mb-1 text-lg font-semibold">Test email</h2>
-        <p className="text-muted-foreground mb-4 text-sm">
-          Send one test email through Mailketing using the saved credentials.
-        </p>
-
-        <div className="space-y-4">
-          <Input
-            label="Recipient"
-            description="The test email is sent to this address."
-            type="email"
-            value={testTo}
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setTestTo(e.target.value)}
-            placeholder="you@example.com"
-            className="max-w-md"
-          />
-
-          <div className="flex items-center gap-3">
-            <Button
-              variant="secondary"
-              onClick={() => void handleTestEmail()}
-              loading={isTesting}
-              disabled={isTesting || !testTo.trim()}
-            >
-              {isTesting ? "Sending…" : "Send test email"}
-            </Button>
-            {testMessageId && (
-              <span className="text-muted-foreground text-sm">
-                Sent{testMessageId ? ` (ID: ${testMessageId})` : ""}
-              </span>
-            )}
-          </div>
-
-          {testError && (
-            <Banner variant="error" title="Could not send test email" description={testError} />
-          )}
+      <div className="mk-card">
+        <h2>Test email</h2>
+        <p className="mk-muted">Send one email with the saved credentials.</p>
+        <label htmlFor="mk-to">Recipient</label>
+        <input id="mk-to" type="email" value={testTo} placeholder="you@example.com"
+          onChange={(e) => setTestTo(e.target.value)} />
+        <div className="mk-row">
+          <button type="button" className="mk-btn" disabled={testing || !testTo.trim()} onClick={() => void sendTest()}>
+            {testing ? "Sending…" : "Send test email"}
+          </button>
+          {testResult && <span className="mk-ok">{testResult}</span>}
         </div>
+        {testError && <p className="mk-error">{testError}</p>}
       </div>
     </div>
   );
