@@ -7,18 +7,21 @@ import {
   PLUGIN_ID,
   PLUGIN_VERSION,
   SUMMARY_ROUTE,
+  TIERS_ROUTE,
   UPDATE_ROUTE,
 } from "./constants";
 import {
   categoryInputSchema,
   moderationInputSchema,
   summaryInputSchema,
+  tierInputSchema,
   updateInputSchema,
   validateCommunityUpdate,
 } from "./rules";
 
 const store = () => import("./store");
 const feed = () => import("./feed");
+const tiers = () => import("./tiers");
 
 export function createPlugin() {
   return definePlugin({
@@ -56,6 +59,22 @@ export function createPlugin() {
         handler: async (ctx: { input: unknown }) => {
           const i = moderationInputSchema.parse(ctx.input);
           return (await feed()).moderate(i.action, i.target_type, i.target_id);
+        },
+      },
+      [TIERS_ROUTE]: {
+        input: tierInputSchema,
+        permission: "plugins:manage",
+        request: { body: "json" },
+        handler: async (ctx: { input: unknown }) => {
+          const i = tierInputSchema.parse(ctx.input);
+          const t = await tiers();
+          if (i.action === "update" && i.slot)
+            return t.updateTier(i.slot, i);
+          if (i.action === "assign" && i.slot && i.user_id)
+            return t.assignTier(i.user_id, i.slot);
+          if ((i.action === "override" || i.action === "revoke") && i.user_id && i.resource_type && i.resource_id)
+            return t.setOverride(i.user_id, i.resource_type, i.resource_id, i.action === "override");
+          return t.listTiers();
         },
       },
       [CATEGORIES_ROUTE]: {

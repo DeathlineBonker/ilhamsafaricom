@@ -1,7 +1,8 @@
 // Community dashboard, Slice 1: member count, editable name/description,
 // locked slug, member list. English only, like every community surface.
 import { useCallback, useEffect, useState } from "react";
-import type { Category, CommunitySummary, PostRow, CommentRow } from "./rules";
+import type { Category, CommunitySummary, PostRow, CommentRow, TierRow } from "./rules";
+import { TIER_LABELS, TIER_SLOTS } from "./rules";
 
 const BASE = "/_emdash/api/plugins/community";
 const HEADERS = { "Content-Type": "application/json", "X-EmDash-Request": "1" };
@@ -45,6 +46,7 @@ function CommunityAdmin() {
   const [queue, setQueue] = useState<Queue>({ posts: [], comments: [] });
   const [categories, setCategories] = useState<Category[]>([]);
   const [newCategory, setNewCategory] = useState("");
+  const [tiers, setTiers] = useState<TierRow[]>([]);
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -58,6 +60,7 @@ function CommunityAdmin() {
       setSummary(data);
       setQueue(await call<Queue>("moderation", {}));
       setCategories(await call<Category[]>("categories", { action: "create" }));
+      setTiers(await call<TierRow[]>("tiers", { action: "list" }));
       setName(data.community.name);
       setDescription(data.community.description);
     } catch (e) {
@@ -84,6 +87,24 @@ function CommunityAdmin() {
     }
   };
 
+  const assignTier = async (user_id: string, slot: string) => {
+    try {
+      await call("tiers", { action: "assign", user_id, slot });
+      setSummary(await call<CommunitySummary>("summary", {}));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Assign failed.");
+    }
+  };
+  const saveTier = async (tier: TierRow) => {
+    try {
+      setTiers(await call<TierRow[]>("tiers", {
+        action: "update", slot: tier.slot,
+        price_label: tier.price_label, benefits: tier.benefits, active: tier.active === 1,
+      }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Save failed.");
+    }
+  };
   const moderate = async (action: string, target_type: string, target_id: string) => {
     try {
       setQueue(await call<Queue>("moderate", { action, target_type, target_id }));
@@ -155,6 +176,16 @@ function CommunityAdmin() {
                   <td>{m.display_name || "—"}</td>
                   <td>{m.email || "—"}</td>
                   <td>{m.status}</td>
+                  <td>
+                    <select
+                      value={m.tier}
+                      onChange={(e) => void assignTier(m.user_id, e.target.value)}
+                    >
+                      {TIER_SLOTS.map((slot) => (
+                        <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
+                      ))}
+                    </select>
+                  </td>
                   <td>{m.joined_at.slice(0, 10)}</td>
                 </tr>
               ))}
@@ -182,6 +213,35 @@ function CommunityAdmin() {
             <button type="button" onClick={() => void moderate("approve", "comment", c.id)}>Approve</button>{" "}
             <button type="button" onClick={() => void moderate("hide", "comment", c.id)}>Hide</button>{" "}
             <button type="button" onClick={() => void moderate("trust", "member", c.author_id)}>Trust author</button>
+          </div>
+        ))}
+      </div>
+      <div className="cm-card">
+        <strong>Plans</strong>
+        {tiers.map((tier) => (
+          <div key={tier.slot}>
+            <p><strong>{TIER_LABELS[tier.slot]}</strong></p>
+            <label>Price label</label>
+            <input
+              value={tier.price_label}
+              maxLength={40}
+              placeholder="$19/month"
+              onChange={(e) => setTiers(tiers.map((t) => t.slot === tier.slot ? { ...t, price_label: e.target.value } : t))}
+            />
+            <label>Benefits (one per line)</label>
+            <textarea
+              value={tier.benefits}
+              rows={4}
+              onChange={(e) => setTiers(tiers.map((t) => t.slot === tier.slot ? { ...t, benefits: e.target.value } : t))}
+            />
+            <label>
+              <input
+                type="checkbox"
+                checked={tier.active === 1}
+                onChange={(e) => setTiers(tiers.map((t) => t.slot === tier.slot ? { ...t, active: e.target.checked ? 1 : 0 } : t))}
+              />{" "}Active
+            </label>
+            <button type="button" onClick={() => void saveTier(tier)}>Save {TIER_LABELS[tier.slot]}</button>
           </div>
         ))}
       </div>

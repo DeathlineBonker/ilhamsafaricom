@@ -16,6 +16,7 @@ export interface MemberRow {
   display_name: string;
   status: string;
   joined_at: string;
+  tier: string;
 }
 
 export interface CommunitySummary {
@@ -117,3 +118,42 @@ export function slugifyCategory(label: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 60);
 }
+
+// ---------- Tiers (Slice 3): fixed Skool slots, never renamed ----------
+
+export const TIER_SLOTS = ["standard", "premium", "vip"] as const;
+export type TierSlot = (typeof TIER_SLOTS)[number];
+export const TIER_LABELS: Record<TierSlot, string> = {
+  standard: "Standard",
+  premium: "Premium",
+  vip: "VIP",
+};
+export const tierRank = (slot: string): number =>
+  Math.max(0, TIER_SLOTS.indexOf(slot as TierSlot));
+
+// One access door: tier rank sufficient, or a per-member override exists.
+export function canAccess(
+  memberTier: string,
+  requiredTier: string,
+  hasOverride: boolean,
+): boolean {
+  return hasOverride || tierRank(memberTier) >= tierRank(requiredTier);
+}
+
+export interface TierRow {
+  slot: TierSlot;
+  price_label: string;
+  benefits: string;
+  active: number;
+}
+
+export const tierInputSchema = z.object({
+  action: z.enum(["list", "update", "assign", "override", "revoke"]),
+  slot: z.enum(TIER_SLOTS).optional(),
+  price_label: z.string().trim().max(40).optional(),
+  benefits: z.string().trim().max(2000).optional(),
+  active: z.boolean().optional(),
+  user_id: z.string().max(80).optional(),
+  resource_type: z.string().trim().max(40).optional(),
+  resource_id: z.string().trim().max(80).optional(),
+});

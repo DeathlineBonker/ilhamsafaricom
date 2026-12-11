@@ -48,6 +48,7 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
           {memberCount !== undefined && (
             <p class="cm__card-stats"><strong>{memberCount}</strong> member{memberCount === 1 ? "" : "s"}</p>
           )}
+          <a class="cm__upgrade" href={`${base}/plans`}>UPGRADE</a>
         </div>
       </aside>
     </div>
@@ -74,4 +75,5 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
   .cm__card-name { margin: 0; font-weight: 700; font-size: 17px; }
   .cm__card-desc { margin: 8px 0 0; font-size: 14px; opacity: 0.75; line-height: 1.5; }
   .cm__card-stats { margin: 14px 0 0; font-size: 14px; }
+  .cm__upgrade { display: block; margin-top: 16px; text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; letter-spacing: 0.04em; text-decoration: none; background: #f5c518; color: #1c1a18; }
 </style>
