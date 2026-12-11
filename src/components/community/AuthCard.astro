@@ -1,0 +1,100 @@
+---
+// Minimal auth card, adapted from 21st.dev "Login Minimal" (scrollxui):
+// one heading, one Google button, one switch link. No explanatory text,
+// no marketing theme. Google is the only credential; there is no password.
+import Base from "../../layouts/Base.astro";
+import type { Community } from "../../../plugins/community/src/rules";
+
+interface Props {
+  community: Community;
+  heading: string;
+  switchLabel: string;
+  switchHref: string;
+}
+const { community, heading, switchLabel, switchHref } = Astro.props;
+---
+
+<Base title={`${heading} | ${community.name}`}>
+  <section class="auth">
+    <div class="auth__card">
+      <p class="auth__brand">{community.name}</p>
+      <h1 class="auth__heading">{heading}</h1>
+      <a class="auth__google" href="/_emdash/api/auth/oauth/google">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.66-.22-2.45H12v4.64h6.45a5.52 5.52 0 0 1-2.4 3.58v2.97h3.88c2.27-2.09 3.57-5.16 3.57-8.74z"/>
+          <path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.94-2.91l-3.88-2.97c-1.08.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.96H1.29v3.07A12 12 0 0 0 12 24z"/>
+          <path fill="#FBBC05" d="M5.29 14.31a7.2 7.2 0 0 1 0-4.62V6.62H1.29a12 12 0 0 0 0 10.76l4-3.07z"/>
+          <path fill="#EA4335" d="M12 4.73c1.76 0 3.35.61 4.6 1.8l3.42-3.42A11.98 11.98 0 0 0 1.29 6.62l4 3.07C6.23 6.84 8.88 4.73 12 4.73z"/>
+        </svg>
+        Continue with Google
+      </a>
+      <a class="auth__switch" href={switchHref}>{switchLabel}</a>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .auth {
+    display: grid;
+    place-items: start center;
+    padding: 72px 20px 96px;
+  }
+  .auth__card {
+    width: 100%;
+    max-width: 360px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    animation: auth-in 0.45s ease-out;
+  }
+  @keyframes auth-in {
+    from { opacity: 0; transform: translateY(16px); }
+    to { opacity: 1; transform: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .auth__card { animation: none; }
+  }
+  .auth__brand {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    opacity: 0.55;
+  }
+  .auth__heading {
+    margin: 0;
+    font-size: 28px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+  }
+  .auth__google {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    height: 44px;
+    border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+    border-radius: 8px;
+    font-size: 15px;
+    font-weight: 550;
+    color: inherit;
+    text-decoration: none;
+    transition: background 0.15s ease;
+  }
+  .auth__google:hover {
+    background: color-mix(in srgb, currentColor 5%, transparent);
+  }
+  .auth__switch {
+    font-size: 14px;
+    color: inherit;
+    opacity: 0.65;
+    text-decoration: none;
+  }
+  .auth__switch:hover {
+    opacity: 1;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+</style>

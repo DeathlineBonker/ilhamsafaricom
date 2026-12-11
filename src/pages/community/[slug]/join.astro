@@ -1,7 +1,5 @@
 ---
-// Join = native EmDash Google signup for allowlisted domains (Subscriber role).
-// No password, no separate account. Other domains join by invitation (later slice).
-import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import AuthCard from "../../../components/community/AuthCard.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { getCommunityBySlug } from "../../../../plugins/community/src/store";
 
@@ -12,18 +10,9 @@ if (!community) return new Response("Not found", { status: 404 });
 if (Astro.locals.user) return Astro.redirect(COMMUNITY_PATH);
 ---
 
-<CommunityLayout title="Join" community={community}>
-  <h2 class="section-headline">Join {community.name}</h2>
-  <p class="lead">
-    One account for the whole site, no password to remember. Continue with
-    Google and you land back here as a member.
-  </p>
-  <p>
-    <a class="btn btn-primary btn-lg" href="/_emdash/api/auth/oauth/google">
-      Continue with Google
-    </a>
-  </p>
-  <p>
-    Already a member? <a class="text-link" href={`${COMMUNITY_PATH}/sign-in`}>Sign in</a>
-  </p>
-</CommunityLayout>
+<AuthCard
+  community={community}
+  heading="Join"
+  switchLabel="Sign in"
+  switchHref={`${COMMUNITY_PATH}/sign-in`}
+/>
