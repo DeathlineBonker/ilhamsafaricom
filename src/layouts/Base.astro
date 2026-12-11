@@ -259,7 +259,7 @@ const wordmarkLength = [...siteTitle].length;
 											)}
 										{isLoggedIn && (
 											<li class="panel__item">
-												<form method="POST" action="/_emdash/api/auth/logout?redirect=/">
+												<form id="panel-signout">
 													<button type="submit" class="panel__link panel__link--muted panel__signout">
 														Sign out
 													</button>
@@ -1609,5 +1609,16 @@ const wordmarkLength = [...siteTitle].length;
 				}
 			}
 		</style>
-	</body>
+	
+<script>
+  document.getElementById("panel-signout")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await fetch("/_emdash/api/auth/logout?redirect=/", {
+      method: "POST",
+      headers: { "X-EmDash-Request": "1" },
+    }).catch(() => null);
+    location.href = "/";
+  });
+</script>
+</body>
 </html>
