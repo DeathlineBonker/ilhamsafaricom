@@ -180,6 +180,16 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
         .prepare("ALTER TABLE community_memberships ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0")
         .run();
     }
+    // Slice 5.5 columns (guarded, idempotent).
+    const addColumn = async (table: string, column: string, ddl: string) => {
+      const info = await db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
+      if (!(info.results ?? []).some((c) => c.name === column)) {
+        await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${ddl}`).run();
+      }
+    };
+    await addColumn("community_courses", "cover_url", "cover_url TEXT NOT NULL DEFAULT ''");
+    await addColumn("community_lessons", "module_id", "module_id TEXT");
+    await addColumn("community_lessons", "body_json", "body_json TEXT NOT NULL DEFAULT ''");
     const now = new Date().toISOString();
     await db
       .prepare(
