@@ -1,0 +1,45 @@
+---
+// Community shell (Slice 1: header band only; tabs arrive with the feed slice).
+// English only on every community surface, on both site locales.
+import Base from "./Base.astro";
+import type { Community } from "../../plugins/community/src/rules";
+
+interface Props {
+  title: string;
+  community: Community;
+  memberCount?: number;
+  isMember?: boolean;
+}
+const { title, community, memberCount, isMember } = Astro.props;
+const base = `/community/${community.slug}`;
+---
+
+<Base title={`${title} | ${community.name}`} description={community.description}>
+  <section class="community-shell">
+    <div class="container">
+      <p class="eyebrow">Community</p>
+      <h1 class="section-headline">{community.name}</h1>
+      <p class="lead">{community.description}</p>
+      <p class="community-meta">
+        {memberCount !== undefined && (
+          <span>{memberCount} member{memberCount === 1 ? "" : "s"}</span>
+        )}
+        {isMember ? (
+          <span class="community-badge">You are a member</span>
+        ) : (
+          <>
+            <a class="btn btn-primary" href={`${base}/join`}>Join the community</a>
+            <a class="text-link" href={`${base}/sign-in`}>Sign in</a>
+          </>
+        )}
+      </p>
+      <slot />
+    </div>
+  </section>
+</Base>
+
+<style>
+  .community-shell { padding-block: var(--section-space); }
+  .community-meta { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 20px; }
+  .community-badge { font-weight: 600; }
+</style>

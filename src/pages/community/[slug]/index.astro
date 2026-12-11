@@ -1,0 +1,35 @@
+---
+// Community home. Visitor sees the about/join surface; a signed-in user is a
+// member (team accounts included) and sees their member home.
+import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+
+const { slug } = Astro.params;
+if (slug !== COMMUNITY_SLUG) return new Response("Not found", { status: 404 });
+const community = await getCommunityBySlug(slug);
+if (!community) return new Response("Not found", { status: 404 });
+
+const user = Astro.locals.user;
+if (user) await ensureMember(community.id, user);
+const memberCount = await countMembers(community.id);
+---
+
+<CommunityLayout
+  title={community.name}
+  community={community}
+  memberCount={memberCount}
+  isMember={!!user}
+>
+  {user ? (
+    <p class="lead">
+      Welcome in{user.name ? `, ${user.name}` : ""}. The feed, classroom, and
+      calendar open here slice by slice.
+    </p>
+  ) : (
+    <p class="lead">
+      Join free with your Google account. Members get the feed, classroom,
+      calendar, and member directory as each opens.
+    </p>
+  )}
+</CommunityLayout>

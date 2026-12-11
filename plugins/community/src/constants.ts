@@ -1,0 +1,17 @@
+// Plain shared values only; plugin.ts runs in the Worker and never imports index.ts.
+// Slice 1 (entry & identity): one community, slug locked at setup, English only.
+export const PLUGIN_ID = "community";
+export const PLUGIN_VERSION = "0.1.0";
+export const ADMIN_PAGES = [{ path: "/community", label: "Community", icon: "users" }] as const;
+export const SUMMARY_ROUTE = "summary";
+export const UPDATE_ROUTE = "update";
+// Setup once (Skool pattern): the slug is fixed here and seeded once. No rename UI,
+// no old-slug redirects. Name and description stay editable in the dashboard.
+export const COMMUNITY_ID = "sdq";
+export const COMMUNITY_SLUG = "sdq";
+export const COMMUNITY_NAME = "Self Dev Quest";
+export const COMMUNITY_DESCRIPTION =
+  "A community for people building a normal, capable life: clear mind, honest work, steady growth.";
+export const COMMUNITY_PATH = `/community/${COMMUNITY_SLUG}`;
+export const SUBSCRIBER_ROLE = 10;
+export const STAFF_ROLE = 20;
