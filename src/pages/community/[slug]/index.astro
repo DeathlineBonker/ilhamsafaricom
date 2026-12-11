@@ -5,6 +5,7 @@ import PostCard from "../../../components/community/PostCard.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts } from "../../../../plugins/community/src/feed";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { redeemInvite } from "../../../../plugins/community/src/invites";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return new Response("Not found", { status: 404 });
@@ -12,7 +13,14 @@ const community = await getCommunityBySlug(slug);
 if (!community) return new Response("Not found", { status: 404 });
 
 const user = Astro.locals.user;
-if (user) await ensureMember(community.id, user);
+if (user) {
+  await ensureMember(community.id, user);
+  const pendingInvite = Astro.cookies.get("sdq_invite")?.value;
+  if (pendingInvite) {
+    await redeemInvite(pendingInvite, user);
+    Astro.cookies.delete("sdq_invite", { path: "/" });
+  }
+}
 const memberCount = await countMembers(community.id);
 const category = Astro.url.searchParams.get("category");
 const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
@@ -36,8 +44,8 @@ const pageHref = (p: number) =>
   {user && (
     <form id="composer">
       <input name="title" placeholder="Write something" maxlength="200" required />
-      <textarea name="body" rows="4" placeholder="Details (optional)"></textarea>
-      <div class="composer__row">
+      <textarea name="body" rows="4" placeholder="Details (optional)" hidden></textarea>
+      <div class="composer__row" hidden>
         <select name="category_slug">
           <option value="">No category</option>
           {categories.map((c) => <option value={c.slug}>{c.label}</option>)}
@@ -68,6 +76,9 @@ const pageHref = (p: number) =>
 
 <script>
   const form = document.getElementById("composer") as HTMLFormElement | null;
+  form?.querySelector("input")?.addEventListener("focus", () => {
+    form.querySelectorAll("[hidden]").forEach((el) => ((el as HTMLElement).hidden = false));
+  });
   form?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const data = new FormData(form);

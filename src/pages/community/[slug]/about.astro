@@ -1,14 +1,17 @@
 ---
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { TIER_LABELS } from "../../../../plugins/community/src/rules";
 import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { listTiers } from "../../../../plugins/community/src/tiers";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return new Response("Not found", { status: 404 });
 const community = await getCommunityBySlug(slug);
 if (!community) return new Response("Not found", { status: 404 });
 const user = Astro.locals.user;
-const memberCount = await countMembers(community.id);
+const [memberCount, tiers] = await Promise.all([countMembers(community.id), listTiers()]);
+const visible = tiers.filter((t) => t.active === 1);
 ---
 
 <CommunityLayout
@@ -20,10 +23,23 @@ const memberCount = await countMembers(community.id);
   activeTab="about"
 >
   <p class="about">{community.description}</p>
+  <div class="tiers">
+    {visible.map((tier) => (
+      <div class="tier">
+        <strong>{TIER_LABELS[tier.slot]}</strong>
+        <span>{tier.price_label || (tier.slot === "standard" ? "Free" : "")}</span>
+        <ul>{tier.benefits.split("\n").filter(Boolean).map((b) => <li>✓ {b}</li>)}</ul>
+      </div>
+    ))}
+  </div>
   {!user && <a class="join" href={`${COMMUNITY_PATH}/join`}>Join</a>}
 </CommunityLayout>
 
 <style>
   .about { font-size: 16px; line-height: 1.65; max-width: 56ch; }
-  .join { display: inline-block; margin-top: 14px; padding: 9px 22px; border-radius: 8px; background: currentColor; color: var(--color-bg, #fff); text-decoration: none; font-weight: 650; }
+  .tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-top: 22px; }
+  .tier { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; padding: 16px; }
+  .tier span { display: block; margin-top: 4px; font-weight: 700; }
+  .tier ul { margin: 10px 0 0; padding: 0; list-style: none; font-size: 13.5px; line-height: 1.9; opacity: 0.85; }
+  .join { display: inline-block; margin-top: 22px; padding: 9px 22px; border-radius: 8px; background: #1c1a18; color: #fbf9f5; text-decoration: none; font-weight: 650; }
 </style>

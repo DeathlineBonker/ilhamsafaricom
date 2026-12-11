@@ -2,6 +2,7 @@ import { definePlugin } from "emdash";
 import {
   ADMIN_PAGES,
   CATEGORIES_ROUTE,
+  INVITES_ROUTE,
   MODERATE_ROUTE,
   MODERATION_ROUTE,
   PLUGIN_ID,
@@ -12,6 +13,7 @@ import {
 } from "./constants";
 import {
   categoryInputSchema,
+  inviteInputSchema,
   moderationInputSchema,
   summaryInputSchema,
   tierInputSchema,
@@ -22,11 +24,13 @@ import {
 const store = () => import("./store");
 const feed = () => import("./feed");
 const tiers = () => import("./tiers");
+const invites = () => import("./invites");
 
 export function createPlugin() {
   return definePlugin({
     id: PLUGIN_ID,
     version: PLUGIN_VERSION,
+    capabilities: ["email:send"],
     admin: { pages: [...ADMIN_PAGES] },
     routes: {
       [SUMMARY_ROUTE]: {
@@ -75,6 +79,35 @@ export function createPlugin() {
           if ((i.action === "override" || i.action === "revoke") && i.user_id && i.resource_type && i.resource_id)
             return t.setOverride(i.user_id, i.resource_type, i.resource_id, i.action === "override");
           return t.listTiers();
+        },
+      },
+      [INVITES_ROUTE]: {
+        input: inviteInputSchema,
+        permission: "plugins:manage",
+        request: { body: "json" },
+        handler: async (ctx: any) => {
+          const i = inviteInputSchema.parse(ctx.input);
+          const inv = await invites();
+          if (i.action === "revoke" && i.id) return inv.revokeInvite(i.id);
+          if (i.action === "create" || i.action === "email") {
+            const created = await inv.createInvite({
+              tier: i.tier ?? "standard",
+              email: i.action === "email" ? i.email : undefined,
+              max_uses: i.max_uses,
+            });
+            if (i.action === "email" && i.email) {
+              if (!ctx.email) throw new Error("Email is not configured yet. Set up Mailketing first.");
+              const link = ctx.url(`/community/sdq/join?invite=${created.code}`);
+              await ctx.email.send({
+                to: i.email,
+                subject: "You're invited to Self Dev Quest",
+                text: `Join Self Dev Quest: ${link}`,
+                html: `<p>You're invited to <strong>Self Dev Quest</strong>.</p><p><a href="${link}">JOIN NOW</a></p>`,
+              });
+            }
+            return inv.listInvites();
+          }
+          return inv.listInvites();
         },
       },
       [CATEGORIES_ROUTE]: {

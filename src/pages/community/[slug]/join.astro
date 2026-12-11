@@ -1,13 +1,26 @@
 ---
 import AuthCard from "../../../components/community/AuthCard.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { redeemInvite } from "../../../../plugins/community/src/invites";
+import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return new Response("Not found", { status: 404 });
 const community = await getCommunityBySlug(slug);
 if (!community) return new Response("Not found", { status: 404 });
-if (Astro.locals.user) return Astro.redirect(COMMUNITY_PATH);
+const invite = Astro.url.searchParams.get("invite");
+const user = Astro.locals.user;
+if (user) {
+  await ensureMember(community.id, user);
+  if (invite) await redeemInvite(invite, user);
+  return Astro.redirect(COMMUNITY_PATH);
+}
+// Remember the invite across the Google sign-in round trip.
+if (invite) {
+  Astro.cookies.set("sdq_invite", invite, {
+    path: "/", maxAge: 60 * 60, httpOnly: true, sameSite: "lax",
+  });
+}
 ---
 
 <AuthCard
