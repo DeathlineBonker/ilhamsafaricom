@@ -414,6 +414,25 @@ const wordmarkLength = [...siteTitle].length;
 			const searchInput =
 				menuPanel?.querySelector<HTMLInputElement>(".panel-search__input");
 
+			// Show the header CTA only when it fits: if the site name is
+			// cut off, the CTA is taking the room — hide it. Re-check on
+			// resize and once fonts load, since the name width depends on
+			// the font.
+			const navLogo = header?.querySelector<HTMLElement>(".nav__logo");
+			const navCtas = header
+				? Array.from(header.querySelectorAll<HTMLElement>(".nav__cta"))
+				: [];
+			const fitHeaderCta = () => {
+				if (!navLogo || navCtas.length === 0) return;
+				navCtas.forEach((cta) => cta.classList.remove("nav__cta--hidden"));
+				if (navLogo.scrollWidth > navLogo.clientWidth) {
+					navCtas.forEach((cta) => cta.classList.add("nav__cta--hidden"));
+				}
+			};
+			fitHeaderCta();
+			window.addEventListener("resize", fitHeaderCta);
+			document.fonts?.ready.then(fitHeaderCta);
+
 			if (header && menuButton && menuPanel) {
 				const setOpen = (open: boolean) => {
 					menuButton.setAttribute("aria-expanded", String(open));
