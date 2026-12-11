@@ -1,9 +1,8 @@
 // Community dashboard, Slice 1: member count, editable name/description,
 // locked slug, member list. English only, like every community surface.
 import { useCallback, useEffect, useState } from "react";
-import type { Category, CommunitySummary, PostRow, CommentRow, TierRow, InviteRow, CourseRow, ModuleRow } from "./rules";
+import type { Category, CommunitySummary, PostRow, CommentRow, TierRow, InviteRow, CourseRow } from "./rules";
 import { TIER_LABELS, TIER_SLOTS } from "./rules";
-import { LessonEditor } from "./LessonEditor";
 
 const BASE = "/_emdash/api/plugins/community";
 const HEADERS = { "Content-Type": "application/json", "X-EmDash-Request": "1" };
@@ -66,12 +65,6 @@ function CommunityAdmin() {
   const [lessonTitle, setLessonTitle] = useState("");
   const [lessonBody, setLessonBody] = useState("");
   const [lessonVideo, setLessonVideo] = useState("");
-  const [courseCover, setCourseCover] = useState("");
-  const [modules, setModules] = useState<ModuleRow[]>([]);
-  const [moduleTitle, setModuleTitle] = useState("");
-  const [lessonModule, setLessonModule] = useState("");
-  const [lessonJson, setLessonJson] = useState("");
-  const [editorReset, setEditorReset] = useState(0);
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -340,8 +333,6 @@ function CommunityAdmin() {
         <label>New course</label>
         <input value={courseTitle} placeholder="Course title" maxLength={200}
           onChange={(e) => setCourseTitle(e.target.value)} />
-        <label>Cover image URL</label>
-        <input value={courseCover} onChange={(e) => setCourseCover(e.target.value)} />
         <label>Required tier</label>
         <select value={courseTier} onChange={(e) => setCourseTier(e.target.value)}>
           {TIER_SLOTS.map((slot) => (
@@ -349,46 +340,24 @@ function CommunityAdmin() {
           ))}
         </select>
         <button type="button" disabled={!courseTitle.trim()}
-          onClick={() => { void classroomAction({ action: "create-course", title: courseTitle, required_tier: courseTier, cover_url: courseCover }); setCourseTitle(""); setCourseCover(""); }}>
+          onClick={() => { void classroomAction({ action: "create-course", title: courseTitle, required_tier: courseTier }); setCourseTitle(""); }}>
           Create course
         </button>
         <label>Add lesson to</label>
-        <select value={lessonCourse} onChange={(e) => {
-            setLessonCourse(e.target.value);
-            setLessonModule("");
-            if (e.target.value) {
-              void call<ModuleRow[]>("classroom", { action: "list-modules", course_id: e.target.value })
-                .then(setModules).catch(() => setModules([]));
-            }
-          }}>
+        <select value={lessonCourse} onChange={(e) => setLessonCourse(e.target.value)}>
           <option value="">Choose course</option>
           {courses.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
         </select>
-        <label>Module</label>
-        <select value={lessonModule} onChange={(e) => setLessonModule(e.target.value)}>
-          <option value="">No module</option>
-          {modules.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
-        </select>
-        <input value={moduleTitle} placeholder="New module title"
-          onChange={(e) => setModuleTitle(e.target.value)} />
-        <button type="button" disabled={!lessonCourse || !moduleTitle.trim()}
-          onClick={() => {
-            void call<ModuleRow[]>("classroom", { action: "create-module", course_id: lessonCourse, title: moduleTitle })
-              .then(setModules).catch(() => undefined);
-            setModuleTitle("");
-          }}>
-          Create module
-        </button>
         <label>Lesson title</label>
         <input value={lessonTitle} maxLength={200} onChange={(e) => setLessonTitle(e.target.value)} />
         <label>Video URL (YouTube/Vimeo, optional)</label>
         <input value={lessonVideo} onChange={(e) => setLessonVideo(e.target.value)} />
-        <label>Lesson content</label>
-        <LessonEditor resetKey={editorReset} onChange={setLessonJson} />
+        <label>Lesson text</label>
+        <textarea value={lessonBody} rows={5} onChange={(e) => setLessonBody(e.target.value)} />
         <button type="button" disabled={!lessonCourse || !lessonTitle.trim()}
           onClick={() => {
-            void classroomAction({ action: "create-lesson", course_id: lessonCourse, module_id: lessonModule || undefined, title: lessonTitle, body_json: lessonJson, video_url: lessonVideo });
-            setLessonTitle(""); setLessonVideo(""); setLessonJson(""); setEditorReset((n) => n + 1);
+            void classroomAction({ action: "create-lesson", course_id: lessonCourse, title: lessonTitle, body: lessonBody, video_url: lessonVideo });
+            setLessonTitle(""); setLessonBody(""); setLessonVideo("");
           }}>
           Add lesson
         </button>
