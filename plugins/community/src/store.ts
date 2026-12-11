@@ -66,7 +66,7 @@ export async function getSummary(): Promise<CommunitySummary> {
   if (!community) throw new Error("Community is not set up yet");
   const members = await db
     .prepare(
-      `SELECT m.user_id, m.email, COALESCE(p.display_name, '') AS display_name, m.status, m.joined_at
+      `SELECT m.user_id, m.email, COALESCE(p.display_name, '') AS display_name, m.status, m.joined_at, m.tier
        FROM community_memberships m
        LEFT JOIN community_profiles p ON p.user_id = m.user_id
        WHERE m.community_id = ?

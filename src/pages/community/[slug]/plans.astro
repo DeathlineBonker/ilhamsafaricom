@@ -1,0 +1,59 @@
+---
+// Plans page, Skool pattern: tier cards, CURRENT PLAN, JOIN <TIER>.
+import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { TIER_LABELS } from "../../../../plugins/community/src/rules";
+import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { listTiers, memberTier } from "../../../../plugins/community/src/tiers";
+
+const { slug } = Astro.params;
+if (slug !== COMMUNITY_SLUG) return new Response("Not found", { status: 404 });
+const community = await getCommunityBySlug(slug);
+if (!community) return new Response("Not found", { status: 404 });
+const user = Astro.locals.user;
+if (user) await ensureMember(community.id, user);
+const [memberCount, tiers, current] = await Promise.all([
+  countMembers(community.id),
+  listTiers(),
+  user ? memberTier(user.id) : Promise.resolve("standard" as const),
+]);
+const visible = tiers.filter((t) => t.active === 1);
+---
+
+<CommunityLayout
+  title="Plans"
+  community={community}
+  memberCount={memberCount}
+  isMember={!!user}
+  role={user?.role ?? 0}
+  activeTab="community"
+>
+  <h2 class="plans-title">Change your plan</h2>
+  <div class="plans">
+    {visible.map((tier) => (
+      <div class="plan">
+        <p class="plan__name">{TIER_LABELS[tier.slot]}</p>
+        <p class="plan__price">{tier.price_label || (tier.slot === "standard" ? "$0/month" : "")}</p>
+        <ul class="plan__benefits">
+          {tier.benefits.split("\n").filter(Boolean).map((b) => <li>✓ {b}</li>)}
+        </ul>
+        {user && current === tier.slot ? (
+          <span class="plan__current">CURRENT PLAN</span>
+        ) : (
+          <a class="plan__join" href="/contact">JOIN {TIER_LABELS[tier.slot].toUpperCase()}</a>
+        )}
+      </div>
+    ))}
+  </div>
+</CommunityLayout>
+
+<style>
+  .plans-title { margin: 0 0 20px; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+  .plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+  .plan { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; }
+  .plan__name { margin: 0; font-weight: 700; font-size: 17px; }
+  .plan__price { margin: 6px 0 0; font-size: 22px; font-weight: 700; }
+  .plan__benefits { margin: 14px 0 20px; padding: 0; list-style: none; font-size: 14px; line-height: 1.9; opacity: 0.85; flex: 1; }
+  .plan__current { text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); opacity: 0.7; }
+  .plan__join { text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; text-decoration: none; background: #f5c518; color: #1c1a18; }
+</style>

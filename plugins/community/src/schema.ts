@@ -88,14 +88,38 @@ const FEED_DDL = [
    )`,
 ];
 
+const TIER_DDL = [
+  `CREATE TABLE IF NOT EXISTS community_tiers (
+     community_id TEXT NOT NULL REFERENCES community(id),
+     slot TEXT NOT NULL,
+     price_label TEXT NOT NULL DEFAULT '',
+     benefits TEXT NOT NULL DEFAULT '',
+     active INTEGER NOT NULL DEFAULT 1,
+     PRIMARY KEY (community_id, slot)
+   )`,
+  `CREATE TABLE IF NOT EXISTS community_overrides (
+     community_id TEXT NOT NULL,
+     user_id TEXT NOT NULL,
+     resource_type TEXT NOT NULL,
+     resource_id TEXT NOT NULL,
+     created_at TEXT NOT NULL,
+     PRIMARY KEY (user_id, resource_type, resource_id)
+   )`,
+];
+
 let ready: Promise<void> | null = null;
 
 // Idempotent: safe on every request, runs the DDL once per Worker isolate.
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
-    for (const statement of [...DDL, ...FEED_DDL]) await db.prepare(statement).run();
+    for (const statement of [...DDL, ...FEED_DDL, ...TIER_DDL]) await db.prepare(statement).run();
     // Slice 2 migration: trusted flag on memberships (guarded, idempotent).
     const cols = await db.prepare("PRAGMA table_info(community_memberships)").all<{ name: string }>();
+    if (!(cols.results ?? []).some((c) => c.name === "tier")) {
+      await db
+        .prepare("ALTER TABLE community_memberships ADD COLUMN tier TEXT NOT NULL DEFAULT 'standard'")
+        .run();
+    }
     if (!(cols.results ?? []).some((c) => c.name === "trusted")) {
       await db
         .prepare("ALTER TABLE community_memberships ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0")
