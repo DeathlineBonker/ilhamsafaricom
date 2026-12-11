@@ -1,0 +1,41 @@
+---
+import CommunityLayout from "../../layouts/CommunityLayout.astro";
+import {
+  getCommunityContext,
+  tabAccessState,
+} from "../../../plugins/community/src/auth";
+
+const ctx = await getCommunityContext({
+  locals: Astro.locals,
+  cookies: Astro.cookies,
+  url: Astro.url,
+});
+const state = tabAccessState(ctx, "feed");
+if (state === "login") {
+  return Astro.redirect("/masuk");
+}
+const tab = ctx.tabs.find((candidate) => candidate.slug === "feed");
+const robots = ctx.settings.visibility === "public" ? null : "noindex";
+---
+
+<CommunityLayout title={tab?.label ?? "Feed"} activeTab="feed" robots={robots} ctx={ctx}>
+  {
+    state === "missing" ? (
+      <p>Tab ini sedang tidak aktif.</p>
+    ) : state === "locked" ? (
+      <>
+        <h2>Tab ini terkunci untuk tier kamu</h2>
+        <p>
+          {tab?.label} butuh tier rank {tab?.minTierRank} ke atas. Tier kamu saat ini
+          {ctx.member?.tier ? ` ${ctx.member.tier.name} (rank ${ctx.member.tier.rank})` : ""}.
+          Hubungi admin kalau kamu merasa seharusnya punya akses.
+        </p>
+      </>
+    ) : (
+      <>
+        <h2>{tab?.label ?? "Feed"}</h2>
+        <p>Post, komentar, dan like member akan tampil di sini. Fitur ini dibangun di Fase 3; fondasi komunitasnya sudah jalan.</p>
+      </>
+    )
+  }
+</CommunityLayout>
