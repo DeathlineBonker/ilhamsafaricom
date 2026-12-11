@@ -1,7 +1,10 @@
 ---
+import StarterKit from "@tiptap/starter-kit";
+import Image from "@tiptap/extension-image";
+import { renderToHTMLString } from "@tiptap/static-renderer";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
-import { getCourse, listLessons } from "../../../../../plugins/community/src/classroom";
+import { getCourse, listLessons, listModules } from "../../../../../plugins/community/src/classroom";
 import { TIER_LABELS, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { checkAccess } from "../../../../../plugins/community/src/tiers";
@@ -14,35 +17,77 @@ if (user && community) await ensureMember(community.id, user);
 const course = await getCourse(courseId, user?.id ?? null);
 if (!community || !course) return new Response("Not found", { status: 404 });
 const unlocked = user ? await checkAccess(user.id, course.required_tier, "course", course.id) : false;
-const [memberCount, lessons] = await Promise.all([
+const [memberCount, lessons, modules] = await Promise.all([
   countMembers(community.id),
   unlocked ? listLessons(course.id, user?.id ?? null) : Promise.resolve([]),
+  unlocked ? listModules(course.id) : Promise.resolve([]),
 ]);
+const wanted = Astro.url.searchParams.get("lesson");
+const current = lessons.find((l) => l.id === wanted) ?? lessons[0] ?? null;
+const pct = course.lesson_count ? Math.round((course.done_count / course.lesson_count) * 100) : 0;
+let lessonHtml = "";
+if (current?.body_json) {
+  try {
+    lessonHtml = renderToHTMLString({
+      extensions: [StarterKit, Image],
+      content: JSON.parse(current.body_json),
+    });
+  } catch { lessonHtml = ""; }
+}
+const groups = [
+  { id: null as string | null, title: "", items: lessons.filter((l) => !l.module_id) },
+  ...modules.map((m) => ({ id: m.id as string | null, title: m.title, items: lessons.filter((l) => l.module_id === m.id) })),
+].filter((g) => g.items.length > 0);
 ---
 
 <CommunityLayout title={course.title} community={community} memberCount={memberCount}
   isMember={!!user} role={user?.role ?? 0} activeTab="classroom">
-  <a class="back" href={`${COMMUNITY_PATH}/classroom`}>← Classroom</a>
-  <h2 class="title">{course.title}</h2>
-  <p class="desc">{course.description}</p>
   {!unlocked && (
     <div class="locked">
+      {course.cover_url && <img src={course.cover_url} alt="" />}
       <p>🔒 Unlock with {TIER_LABELS[course.required_tier]}</p>
+      <h2>{course.title}</h2>
+      <p class="desc">{course.description}</p>
       <a href={`${COMMUNITY_PATH}/plans`}>UNLOCK WITH {TIER_LABELS[course.required_tier].toUpperCase()}</a>
     </div>
   )}
-  {lessons.map((lesson) => (
-    <section class="lesson">
-      <h3>{lesson.done ? "✓ " : ""}{lesson.title}</h3>
-      {videoEmbedUrl(lesson.video_url) && (
-        <iframe src={videoEmbedUrl(lesson.video_url)!} allowfullscreen loading="lazy" title={lesson.title}></iframe>
-      )}
-      {lesson.body && <div class="body">{lesson.body}</div>}
-      <button type="button" class="done" data-lesson={lesson.id}>
-        {lesson.done ? "Completed ✓" : "Mark complete"}
-      </button>
-    </section>
-  ))}
+  {unlocked && (
+    <div class="layout">
+      <aside class="side">
+        <a class="back" href={`${COMMUNITY_PATH}/classroom`}>← Classroom</a>
+        <h2>{course.title}</h2>
+        <div class="bar"><span style={`width:${pct}%`}></span><em>{pct}%</em></div>
+        {groups.map((group) => (
+          <div class="group">
+            {group.title && <p class="group__title">{group.title}</p>}
+            {group.items.map((lesson) => (
+              <a class:list={["side__lesson", { active: current?.id === lesson.id }]}
+                 href={`${COMMUNITY_PATH}/classroom/${course.id}?lesson=${lesson.id}`}>
+                {lesson.done ? "✓ " : ""}{lesson.title}
+              </a>
+            ))}
+          </div>
+        ))}
+      </aside>
+      <section class="lesson">
+        {current ? (
+          <>
+            <div class="lesson__head">
+              <h3>{current.title}</h3>
+              <button type="button" class:list={["done", { on: !!current.done }]} data-lesson={current.id}
+                title={current.done ? "Completed" : "Mark as done"}>✓</button>
+            </div>
+            {videoEmbedUrl(current.video_url) && (
+              <iframe src={videoEmbedUrl(current.video_url)!} allowfullscreen loading="lazy" title={current.title}></iframe>
+            )}
+            {lessonHtml
+              ? <div class="body" set:html={lessonHtml} />
+              : current.body && <div class="body plain">{current.body}</div>}
+          </>
+        ) : <p class="empty">No lessons yet.</p>}
+      </section>
+    </div>
+  )}
 </CommunityLayout>
 
 <script>
@@ -59,14 +104,29 @@ const [memberCount, lessons] = await Promise.all([
 </script>
 
 <style>
-  .back { font-size: 13.5px; font-weight: 600; color: inherit; opacity: 0.65; text-decoration: none; }
-  .title { margin: 14px 0 0; font-size: 27px; font-weight: 700; letter-spacing: -0.02em; }
-  .desc { opacity: 0.8; line-height: 1.6; }
-  .locked { text-align: center; padding: 36px 16px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; }
+  .locked { text-align: center; padding: 28px 16px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; }
+  .locked img { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 10px; filter: brightness(0.5); }
   .locked a { display: inline-block; margin-top: 12px; padding: 10px 22px; border-radius: 8px; background: #f5c518; color: #1c1a18; font-weight: 750; font-size: 13px; text-decoration: none; }
-  .lesson { margin-top: 26px; padding-top: 22px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
-  .lesson h3 { margin: 0 0 12px; font-size: 18px; }
-  .lesson iframe { width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 12px; }
-  .body { margin-top: 12px; line-height: 1.7; white-space: pre-wrap; max-width: 68ch; }
-  .done { margin-top: 14px; padding: 8px 18px; border-radius: 8px; border: 0; background: #1c1a18; color: #fbf9f5; font-weight: 650; cursor: pointer; font: inherit; }
+  .layout { display: grid; grid-template-columns: 240px 1fr; gap: 28px; align-items: start; }
+  @media (max-width: 760px) { .layout { grid-template-columns: 1fr; } }
+  .back { font-size: 13px; font-weight: 600; color: inherit; opacity: 0.6; text-decoration: none; }
+  .side h2 { font-size: 19px; margin: 10px 0; }
+  .bar { position: relative; height: 20px; border-radius: 999px; background: color-mix(in srgb, currentColor 10%, transparent); overflow: hidden; margin-bottom: 16px; }
+  .bar span { position: absolute; inset: 0 auto 0 0; background: #3f5244; }
+  .bar em { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-size: 11.5px; font-style: normal; font-weight: 650; mix-blend-mode: difference; color: #fff; }
+  .group__title { font-weight: 700; font-size: 14px; margin: 16px 0 6px; }
+  .side__lesson { display: block; padding: 7px 10px; border-radius: 8px; color: inherit; text-decoration: none; font-size: 14px; }
+  .side__lesson:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+  .side__lesson.active { background: #f7ecc8; color: #1c1a18; font-weight: 600; }
+  .lesson { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 24px; min-height: 300px; }
+  .lesson__head { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
+  .lesson h3 { margin: 0 0 16px; font-size: 23px; }
+  .done { flex: none; width: 34px; height: 34px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 35%, transparent); background: transparent; color: transparent; cursor: pointer; font-size: 16px; }
+  .done:hover { color: color-mix(in srgb, currentColor 50%, transparent); }
+  .done.on { background: #3f5244; border-color: #3f5244; color: #fff; }
+  .lesson iframe { width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 12px; margin-bottom: 16px; }
+  .body { line-height: 1.7; max-width: 68ch; }
+  .body img { max-width: 100%; border-radius: 10px; }
+  .plain { white-space: pre-wrap; }
+  .empty { opacity: 0.65; }
 </style>

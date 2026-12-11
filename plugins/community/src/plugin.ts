@@ -121,11 +121,13 @@ export function createPlugin() {
           const i = classroomInputSchema.parse(ctx.input);
           const c = await classroom();
           if (i.action === "create-course" && i.title)
-            return c.createCourse({ title: i.title, description: i.description, required_tier: i.required_tier ?? "standard" });
+            return c.createCourse({ title: i.title, description: i.description, required_tier: i.required_tier ?? "standard", cover_url: i.cover_url });
           if (i.action === "delete-course" && i.course_id) return c.deleteCourse(i.course_id);
           if (i.action === "create-lesson" && i.course_id && i.title)
-            return c.createLesson({ course_id: i.course_id, title: i.title, body: i.body, video_url: i.video_url });
+            return c.createLesson({ course_id: i.course_id, module_id: i.module_id, title: i.title, body: i.body, body_json: i.body_json, video_url: i.video_url });
           if (i.action === "delete-lesson" && i.lesson_id) { await c.deleteLesson(i.lesson_id); return c.listCourses(null); }
+          if (i.action === "create-module" && i.course_id && i.title) return c.createModule(i.course_id, i.title);
+          if (i.action === "list-modules" && i.course_id) return c.listModules(i.course_id);
           return c.listCourses(null);
         },
       },
