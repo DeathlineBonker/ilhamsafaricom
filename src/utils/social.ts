@@ -13,6 +13,12 @@ export interface SocialLink {
 
 export const SOCIAL_LINKS: SocialLink[] = [
 	{
+		platform: "facebook",
+		label: "Facebook",
+		url: "https://www.facebook.com/profile.php?id=61584476853200",
+		icon: "ph:facebook-logo",
+	},
+	{
 		platform: "instagram",
 		label: "Instagram",
 		url: "https://www.instagram.com/sdq.is",
