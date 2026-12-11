@@ -65,7 +65,7 @@ export async function memberTier(userId: string): Promise<TierSlot> {
   const db = await getDb();
   const row = await db
     .prepare(
-      "SELECT tier FROM community_memberships WHERE community_id = ? AND user_id = ?",
+      "SELECT tier FROM community_memberships WHERE community_id = ? AND user_id = ? AND status = 'active'",
     )
     .bind(COMMUNITY_ID, userId)
     .first<{ tier: string }>();

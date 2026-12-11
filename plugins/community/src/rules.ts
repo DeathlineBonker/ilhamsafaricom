@@ -17,12 +17,38 @@ export interface MemberRow {
   status: string;
   joined_at: string;
   tier: string;
+  trusted: number;
 }
+
+export interface MemberListResult {
+  members: MemberRow[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface MemberDetail extends MemberRow {
+  post_count: number;
+  comment_count: number;
+  lessons_done: number;
+  overrides: { resource_type: string; resource_id: string }[];
+}
+
+export const membersInputSchema = z.object({
+  action: z.enum(["list", "detail", "trusted", "status", "export"]),
+  search: z.string().trim().max(120).optional(),
+  tier: z.enum(["standard", "premium", "vip"]).optional(),
+  status: z.enum(["active", "banned", "removed"]).optional(),
+  trusted: z.boolean().optional(),
+  sort: z.enum(["newest", "oldest", "name"]).optional(),
+  page: z.number().int().min(1).max(100000).optional(),
+  page_size: z.number().int().min(1).max(100).optional(),
+  user_id: z.string().max(80).optional(),
+});
 
 export interface CommunitySummary {
   community: Community;
   member_count: number;
-  members: MemberRow[];
 }
 
 export const summaryInputSchema = z.object({}).passthrough();
@@ -100,7 +126,7 @@ export const moderationInputSchema = z.object({
 });
 
 export const categoryInputSchema = z.object({
-  action: z.enum(["create", "delete"]),
+  action: z.enum(["list", "create", "delete"]),
   label: z.string().trim().min(1).max(60).optional(),
   id: z.string().max(80).optional(),
 });
