@@ -196,22 +196,31 @@ export interface CourseRow {
   id: string;
   title: string;
   description: string;
+  cover_url: string;
   required_tier: TierSlot;
   lesson_count: number;
   done_count: number;
 }
 
-export interface LessonRow {
+export interface ModuleRow {
   id: string;
   course_id: string;
   title: string;
+}
+
+export interface LessonRow {
+  id: string;
+  course_id: string;
+  module_id: string | null;
+  title: string;
   body: string;
+  body_json: string;
   video_url: string;
   done: number;
 }
 
 export const classroomInputSchema = z.object({
-  action: z.enum(["list", "create-course", "delete-course", "create-lesson", "delete-lesson"]),
+  action: z.enum(["list", "create-course", "delete-course", "create-lesson", "delete-lesson", "create-module", "list-modules"]),
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(2000).optional(),
   required_tier: z.enum(TIER_SLOTS).optional(),
@@ -219,6 +228,9 @@ export const classroomInputSchema = z.object({
   lesson_id: z.string().max(80).optional(),
   body: z.string().trim().max(20000).optional(),
   video_url: z.string().trim().max(500).optional(),
+  cover_url: z.string().trim().max(500).optional(),
+  module_id: z.string().max(80).optional(),
+  body_json: z.string().max(200000).optional(),
 });
 
 // YouTube/Vimeo watch URLs become embed URLs; anything else is rejected.

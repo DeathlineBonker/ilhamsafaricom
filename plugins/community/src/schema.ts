@@ -151,12 +151,23 @@ const CLASSROOM_DDL = [
    )`,
 ];
 
+const CLASSROOM_V2_DDL = [
+  `CREATE TABLE IF NOT EXISTS community_modules (
+     id TEXT PRIMARY KEY,
+     community_id TEXT NOT NULL,
+     course_id TEXT NOT NULL,
+     title TEXT NOT NULL,
+     sort_order INTEGER NOT NULL DEFAULT 0,
+     created_at TEXT NOT NULL
+   )`,
+];
+
 let ready: Promise<void> | null = null;
 
 // Idempotent: safe on every request, runs the DDL once per Worker isolate.
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
-    for (const statement of [...DDL, ...FEED_DDL, ...TIER_DDL, ...INVITE_DDL, ...CLASSROOM_DDL]) await db.prepare(statement).run();
+    for (const statement of [...DDL, ...FEED_DDL, ...TIER_DDL, ...INVITE_DDL, ...CLASSROOM_DDL, ...CLASSROOM_V2_DDL]) await db.prepare(statement).run();
     // Slice 2 migration: trusted flag on memberships (guarded, idempotent).
     const cols = await db.prepare("PRAGMA table_info(community_memberships)").all<{ name: string }>();
     if (!(cols.results ?? []).some((c) => c.name === "tier")) {
