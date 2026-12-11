@@ -67,6 +67,7 @@ export default defineConfig({
 					"code",
 					"currency-dollar",
 					"envelope",
+					"facebook-logo",
 					"file-text",
 					"gauge",
 					"globe",
