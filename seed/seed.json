@@ -914,7 +914,7 @@
         {
           "type": "custom",
           "label": "Self Dev Quest",
-          "url": "/self-dev-quest"
+          "url": "/community/sdq"
         },
         {
           "type": "custom",
@@ -989,7 +989,7 @@
         {
           "type": "custom",
           "label": "Self Dev Quest",
-          "url": "/self-dev-quest"
+          "url": "/community/sdq"
         },
         {
           "type": "custom",
@@ -1072,7 +1072,7 @@
         {
           "type": "custom",
           "label": "Self Dev Quest",
-          "url": "/id/self-dev-quest"
+          "url": "/community/sdq"
         },
         {
           "type": "custom",
@@ -1151,7 +1151,7 @@
         {
           "type": "custom",
           "label": "Self Dev Quest",
-          "url": "/id/self-dev-quest"
+          "url": "/community/sdq"
         },
         {
           "type": "custom",
@@ -1589,32 +1589,6 @@
                   "markDefs": []
                 }
               ]
-            }
-          ]
-        }
-      },
-      {
-        "id": "self-dev-quest",
-        "slug": "self-dev-quest",
-        "status": "published",
-        "data": {
-          "title": "Self Dev Quest",
-          "content": [
-            {
-              "_type": "marketing_hero",
-              "_version": 1,
-              "_key": "sdq-hero",
-              "headline": "Self Dev Quest",
-              "subheadline": "Exploring human potential, transformation, and collaboration with AI."
-            },
-            {
-              "_type": "marketing_split",
-              "_version": 1,
-              "_key": "sdq-essay",
-              "headline": "Humans Are Like Weapons. It Needs Maintenance and a Battlefield to Work.",
-              "body": "8 December 2026. It's 11pm, and I'm still scrolling. I opened my phone to find one piece of information for work. One hour later I'm still in the same place, on the same bed, holding the same phone.",
-              "cta_label": "Read the essay",
-              "cta_url": "/posts/human-are-like-a-weapons-it-need-maintenance-and-a-battlefield-to-work"
             }
           ]
         }
@@ -2089,34 +2063,6 @@
                   "markDefs": []
                 }
               ]
-            }
-          ]
-        }
-      },
-      {
-        "id": "self-dev-quest-id",
-        "slug": "self-dev-quest",
-        "status": "published",
-        "locale": "id",
-        "translationOf": "self-dev-quest",
-        "data": {
-          "title": "Self Dev Quest",
-          "content": [
-            {
-              "_type": "marketing_hero",
-              "_version": 1,
-              "_key": "sdq-hero",
-              "headline": "Self Dev Quest",
-              "subheadline": "Menjelajahi potensi manusia, transformasi, dan kolaborasi dengan AI."
-            },
-            {
-              "_type": "marketing_split",
-              "_version": 1,
-              "_key": "sdq-essay",
-              "headline": "Manusia Itu Seperti Senjata. Butuh Perawatan dan Medan Pertempuran untuk Bekerja.",
-              "body": "8 Desember 2026. Jam 11 malam, dan saya masih menggulir layar. Saya membuka ponsel untuk mencari satu informasi untuk pekerjaan. Satu jam kemudian saya masih di tempat yang sama, di kasur yang sama, memegang ponsel yang sama.",
-              "cta_label": "Baca esainya",
-              "cta_url": "/id/posts/manusia-itu-seperti-senjata-butuh-perawatan-dan-medan-pertempuran-untuk-bekerja"
             }
           ]
         }
