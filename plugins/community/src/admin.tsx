@@ -1,7 +1,7 @@
 // Community dashboard, Slice 1: member count, editable name/description,
 // locked slug, member list. English only, like every community surface.
 import { useCallback, useEffect, useState } from "react";
-import type { Category, CommunitySummary, PostRow, CommentRow, TierRow } from "./rules";
+import type { Category, CommunitySummary, PostRow, CommentRow, TierRow, InviteRow } from "./rules";
 import { TIER_LABELS, TIER_SLOTS } from "./rules";
 
 const BASE = "/_emdash/api/plugins/community";
@@ -24,17 +24,25 @@ async function call<T>(route: string, body: unknown): Promise<T> {
 }
 
 const css = `
-.cm-root{max-width:880px;margin:0 auto;padding:24px;font-family:inherit}
+.cm-root{max-width:880px;margin:0 auto;padding:24px}
 .cm-root h1{font-size:22px;margin:0 0 4px}
 .cm-muted{opacity:.65;font-size:13px}
-.cm-card{border:1px solid rgba(127,127,127,.3);border-radius:12px;padding:16px;margin-top:16px}
-.cm-root label{display:block;font-size:13px;font-weight:600;margin:12px 0 4px}
-.cm-root input,.cm-root textarea{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid rgba(127,127,127,.4);background:transparent;color:inherit}
-.cm-root button{margin-top:14px;padding:8px 16px;border-radius:8px;border:0;cursor:pointer;font-weight:600}
-.cm-root table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
-.cm-root th,.cm-root td{text-align:left;padding:6px 8px;border-bottom:1px solid rgba(127,127,127,.2)}
+.cm-card{border:1px solid rgba(127,127,127,.3);border-radius:12px;padding:20px;margin-top:16px}
+.cm-card>strong{font-size:16px}
+.cm-root label{display:block;font-size:13px;font-weight:600;margin:14px 0 4px}
+.cm-root input:not([type=checkbox]),.cm-root textarea,.cm-root select{width:100%;box-sizing:border-box;padding:9px 11px;border-radius:8px;border:1px solid rgba(127,127,127,.45);background:transparent;color:inherit;font:inherit}
+.cm-root button{margin-top:14px;padding:8px 18px;border-radius:8px;border:0;cursor:pointer;font-weight:700;font:inherit;background:#1c1a18;color:#fbf9f5}
+.cm-root button.cm-danger{background:transparent;color:#c0392b;border:1px solid rgba(192,57,43,.5);padding:5px 12px;margin-top:0}
+.cm-root table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
+.cm-root th,.cm-root td{text-align:left;padding:7px 8px;border-bottom:1px solid rgba(127,127,127,.2);vertical-align:middle}
 .cm-error{color:#c0392b;font-size:13px;margin-top:10px}
 .cm-ok{color:#1e8449;font-size:13px;margin-top:10px}
+.cm-tier{border:1px solid rgba(127,127,127,.25);border-radius:10px;padding:16px;margin-top:14px}
+.cm-tier h3{margin:0;font-size:15px}
+.cm-check{display:flex;gap:8px;align-items:center;margin-top:14px;font-size:13px;font-weight:600}
+.cm-stats{display:flex;gap:28px;margin-top:14px;flex-wrap:wrap}
+.cm-stats strong{font-size:20px;display:block}
+.cm-stats span{font-size:12px;opacity:.65}
 `;
 
 interface Queue {
@@ -47,6 +55,9 @@ function CommunityAdmin() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [newCategory, setNewCategory] = useState("");
   const [tiers, setTiers] = useState<TierRow[]>([]);
+  const [invites, setInvites] = useState<InviteRow[]>([]);
+  const [inviteTier, setInviteTier] = useState("premium");
+  const [inviteEmail, setInviteEmail] = useState("");
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -61,6 +72,7 @@ function CommunityAdmin() {
       setQueue(await call<Queue>("moderation", {}));
       setCategories(await call<Category[]>("categories", { action: "create" }));
       setTiers(await call<TierRow[]>("tiers", { action: "list" }));
+      setInvites(await call<InviteRow[]>("invites", { action: "list" }));
       setName(data.community.name);
       setDescription(data.community.description);
     } catch (e) {
@@ -103,6 +115,23 @@ function CommunityAdmin() {
       }));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Save failed.");
+    }
+  };
+  const createInvite = async (byEmail: boolean) => {
+    try {
+      setInvites(await call<InviteRow[]>("invites", byEmail
+        ? { action: "email", tier: inviteTier, email: inviteEmail }
+        : { action: "create", tier: inviteTier, max_uses: 1 }));
+      if (byEmail) setInviteEmail("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Invite failed.");
+    }
+  };
+  const revokeInvite = async (id: string) => {
+    try {
+      setInvites(await call<InviteRow[]>("invites", { action: "revoke", id }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Revoke failed.");
     }
   };
   const moderate = async (action: string, target_type: string, target_id: string) => {
@@ -167,7 +196,7 @@ function CommunityAdmin() {
                 <th>Name</th>
                 <th>Email</th>
                 <th>Status</th>
-                <th>Joined</th>
+                <th>Tier</th><th>Joined</th>
               </tr>
             </thead>
             <tbody>
@@ -219,8 +248,8 @@ function CommunityAdmin() {
       <div className="cm-card">
         <strong>Plans</strong>
         {tiers.map((tier) => (
-          <div key={tier.slot}>
-            <p><strong>{TIER_LABELS[tier.slot]}</strong></p>
+          <div key={tier.slot} className="cm-tier">
+            <h3>{TIER_LABELS[tier.slot]}</h3>
             <label>Price label</label>
             <input
               value={tier.price_label}
@@ -234,7 +263,7 @@ function CommunityAdmin() {
               rows={4}
               onChange={(e) => setTiers(tiers.map((t) => t.slot === tier.slot ? { ...t, benefits: e.target.value } : t))}
             />
-            <label>
+            <label className="cm-check">
               <input
                 type="checkbox"
                 checked={tier.active === 1}
@@ -246,11 +275,36 @@ function CommunityAdmin() {
         ))}
       </div>
       <div className="cm-card">
+        <strong>Invites</strong>
+        <label>Tier</label>
+        <select value={inviteTier} onChange={(e) => setInviteTier(e.target.value)}>
+          {TIER_SLOTS.map((slot) => (
+            <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
+          ))}
+        </select>
+        <button type="button" onClick={() => void createInvite(false)}>Create invite link</button>
+        <label>Email invite</label>
+        <input type="email" value={inviteEmail} placeholder="person@example.com"
+          onChange={(e) => setInviteEmail(e.target.value)} />
+        <button type="button" disabled={!inviteEmail.trim()} onClick={() => void createInvite(true)}>
+          Send email invite
+        </button>
+        {invites.map((inv) => (
+          <p key={inv.id}>
+            {TIER_LABELS[inv.tier]} · {inv.email ?? "link"} · {inv.uses}/{inv.max_uses} used · {inv.status}
+            {inv.status === "active" && (
+              <> · <code>{`${window.location.origin}/community/sdq/join?invite=${inv.code}`}</code>{" "}
+              <button type="button" className="cm-danger" onClick={() => void revokeInvite(inv.id)}>Revoke</button></>
+            )}
+          </p>
+        ))}
+      </div>
+      <div className="cm-card">
         <strong>Feed categories</strong>
         {categories.map((c) => (
           <p key={c.id}>
             {c.label}{" "}
-            <button type="button" onClick={() => void removeCategory(c.id)}>Delete</button>
+            <button type="button" className="cm-danger" onClick={() => void removeCategory(c.id)}>Delete</button>
           </p>
         ))}
         <label htmlFor="cm-cat">New category</label>

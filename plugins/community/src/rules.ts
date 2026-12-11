@@ -157,3 +157,35 @@ export const tierInputSchema = z.object({
   resource_type: z.string().trim().max(40).optional(),
   resource_id: z.string().trim().max(80).optional(),
 });
+
+// ---------- Invites (Slice 4) ----------
+
+export interface InviteRow {
+  id: string;
+  code: string;
+  tier: TierSlot;
+  email: string | null;
+  max_uses: number;
+  uses: number;
+  status: string;
+  created_at: string;
+}
+
+export const inviteInputSchema = z.object({
+  action: z.enum(["list", "create", "revoke", "email"]),
+  tier: z.enum(TIER_SLOTS).optional(),
+  email: z.string().trim().email().max(254).optional(),
+  max_uses: z.number().int().min(1).max(1000).optional(),
+  id: z.string().max(80).optional(),
+});
+
+// Pure invite validity: active, uses left, email match when bound.
+export function inviteUsable(
+  invite: { status: string; uses: number; max_uses: number; email: string | null },
+  userEmail: string,
+): boolean {
+  if (invite.status !== "active") return false;
+  if (invite.uses >= invite.max_uses) return false;
+  if (invite.email && invite.email.toLowerCase() !== userEmail.toLowerCase()) return false;
+  return true;
+}
