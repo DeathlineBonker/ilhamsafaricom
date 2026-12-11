@@ -1,0 +1,92 @@
+---
+import CommunityLayout from "../../layouts/CommunityLayout.astro";
+import { getCommunityContext } from "../../../plugins/community/src/auth";
+import { listTiers } from "../../../plugins/community/src/store";
+
+const ctx = await getCommunityContext({
+  locals: Astro.locals,
+  cookies: Astro.cookies,
+  url: Astro.url,
+});
+const isPublic = ctx.settings.visibility === "public";
+const showFull = isPublic || ctx.user !== null;
+const tiers = showFull ? (await listTiers()).filter((tier) => tier.active) : [];
+const robots = isPublic ? null : "noindex";
+
+const jsonLd = isPublic
+  ? {
+      "@context": "https://schema.org",
+      "@type": "Organization",
+      name: ctx.settings.communityName,
+      description: ctx.settings.communityDescription || undefined,
+      url: new URL("/community/about", Astro.url.origin).toString(),
+    }
+  : null;
+---
+
+<CommunityLayout
+  title={`Tentang ${ctx.settings.communityName}`}
+  activeTab="about"
+  robots={robots}
+  description={ctx.settings.communityDescription || null}
+  ctx={ctx}
+>
+  {jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />}
+  <p class="lead">
+    {ctx.memberCount} member
+    {isPublic ? " · Komunitas publik" : " · Komunitas privat"}
+  </p>
+  {
+    showFull ? (
+      <>
+        {ctx.settings.communityDescription && <p>{ctx.settings.communityDescription}</p>}
+        {tiers.length > 0 && (
+          <>
+            <h2>Tier membership</h2>
+            <ul class="tier-list">
+              {tiers.map((tier) => (
+                <li class="card">
+                  <h3>{tier.name}</h3>
+                  {tier.priceLabel && <p class="tier-price">{tier.priceLabel}</p>}
+                  {tier.description && <p>{tier.description}</p>}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {!ctx.user && (
+          <p class="actions">
+            <a class="btn btn-primary btn-lg" href="/daftar">
+              Gabung komunitas
+            </a>
+          </p>
+        )}
+      </>
+    ) : (
+      <>
+        <p>Komunitas ini privat. Isinya hanya untuk member.</p>
+        <p class="actions">
+          <a class="btn btn-primary" href="/masuk">
+            Masuk
+          </a>
+          <a class="btn btn-secondary" href="/daftar">
+            Daftar
+          </a>
+        </p>
+      </>
+    )
+  }
+</CommunityLayout>
+
+<style>
+  .tier-list {
+    list-style: none;
+    padding: 0;
+    display: grid;
+    gap: 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  }
+  .tier-price {
+    font-weight: 600;
+  }
+</style>
