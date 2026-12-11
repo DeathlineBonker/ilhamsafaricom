@@ -79,7 +79,12 @@ const isButtonItem = (item: (typeof menuItems)[number]) =>
 // burger panel, grouped by context (Site / Support / Tools).
 const siteLinks = menuItems.filter((item) => !isButtonItem(item));
 const navButtons = menuItems.filter(isButtonItem);
-const supportLinks = footerSupportResult.data?.items ?? [];
+// CMS items pointing at the admin gate never appear as an audience entry;
+// the panel has exactly one door, owned by the community plugin (Slice 1).
+const supportLinks = (footerSupportResult.data?.items ?? []).filter(
+	(item) => !item.url.includes("/_emdash/"),
+);
+const userRole = (Astro.locals.user as { role?: number } | undefined)?.role ?? 0;
 // External links from the Site footer column are the site's tools.
 const toolsLinks = (footerCompanyResult.data?.items ?? []).filter((item) =>
 	item.url.startsWith("http"),
@@ -231,7 +236,15 @@ const wordmarkLength = [...siteTitle].length;
 											{supportLinks.map((item) => (
 												<NavMenuItem item={item} />
 											))}
-											{isLoggedIn && (
+											<li class="panel__item">
+												<a
+													class="panel__link"
+													href={isLoggedIn ? "/community/sdq" : "/community/sdq/sign-in"}
+												>
+													{isLoggedIn ? "Community" : "Sign In"}
+												</a>
+											</li>
+											{userRole >= 20 && (
 												<li class="panel__item">
 													<a
 														class="panel__link panel__link--muted"
