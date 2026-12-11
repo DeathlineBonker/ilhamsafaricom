@@ -1,0 +1,228 @@
+// Members tab (Admin Depth A): search, filter, sort, pagination, detail,
+// tier/trusted/status actions, CSV export. Loads only when the tab opens.
+import { useCallback, useEffect, useState } from "react";
+import { call } from "./api";
+import { TIER_LABELS, TIER_SLOTS } from "../rules";
+import type { MemberDetail, MemberListResult } from "../rules";
+
+export function MembersTab({ notify }: { notify: (msg: string) => void }) {
+  const [search, setSearch] = useState("");
+  const [tier, setTier] = useState("");
+  const [status, setStatus] = useState("");
+  const [sort, setSort] = useState("newest");
+  const [page, setPage] = useState(1);
+  const [result, setResult] = useState<MemberListResult | null>(null);
+  const [detail, setDetail] = useState<MemberDetail | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const query = useCallback(
+    () => ({
+      action: "list",
+      search: search.trim() || undefined,
+      tier: tier || undefined,
+      status: status || undefined,
+      sort,
+      page,
+      page_size: 25,
+    }),
+    [search, tier, status, sort, page],
+  );
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      setResult(await call<MemberListResult>("members", query()));
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load members.");
+    } finally {
+      setLoading(false);
+    }
+  }, [query]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => void load(), search ? 300 : 0);
+    return () => window.clearTimeout(t);
+  }, [load, search]);
+
+  const act = async (body: Record<string, unknown>, msg: string) => {
+    try {
+      const updated = await call<MemberDetail | null>("members", body);
+      if (updated) setDetail(updated);
+      notify(msg);
+      void load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Action failed.");
+    }
+  };
+
+  const assignTier = async (userId: string, slot: string) => {
+    try {
+      await call("tiers", { action: "assign", user_id: userId, slot });
+      notify(`Tier set to ${TIER_LABELS[slot as keyof typeof TIER_LABELS]}.`);
+      if (detail?.user_id === userId) {
+        setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: userId }));
+      }
+      void load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Assign failed.");
+    }
+  };
+
+  const exportCsv = async () => {
+    try {
+      const { csv, count } = await call<{ csv: string; count: number }>("members", {
+        ...query(),
+        action: "export",
+      });
+      const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "members.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+      notify(`Exported ${count} members.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Export failed.");
+    }
+  };
+
+  const totalPages = result ? Math.max(1, Math.ceil(result.total / result.page_size)) : 1;
+
+  return (
+    <div className="cm-card sec-members">
+      <strong>Members{result ? ` (${result.total})` : ""}</strong>
+      <div className="cm-filters">
+        <input
+          placeholder="Search name or email"
+          value={search}
+          onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+        />
+        <select value={tier} onChange={(e) => { setTier(e.target.value); setPage(1); }}>
+          <option value="">All tiers</option>
+          {TIER_SLOTS.map((slot) => (
+            <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
+          ))}
+        </select>
+        <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+          <option value="">All statuses</option>
+          <option value="active">Active</option>
+          <option value="banned">Banned</option>
+          <option value="removed">Removed</option>
+        </select>
+        <select value={sort} onChange={(e) => setSort(e.target.value)}>
+          <option value="newest">Newest first</option>
+          <option value="oldest">Oldest first</option>
+          <option value="name">Name</option>
+        </select>
+        <button type="button" onClick={() => void exportCsv()}>Export CSV</button>
+      </div>
+      {error && <p className="cm-error">{error}</p>}
+      {loading && !result && <p className="cm-muted">Loading members…</p>}
+      {result && result.members.length === 0 && (
+        <p className="cm-muted">No members match.</p>
+      )}
+      {result && result.members.length > 0 && (
+        <table>
+          <thead>
+            <tr><th>Name</th><th>Email</th><th>Status</th><th>Tier</th><th>Trusted</th><th>Joined</th><th /></tr>
+          </thead>
+          <tbody>
+            {result.members.map((m) => (
+              <tr key={m.user_id}>
+                <td>{m.display_name || "—"}</td>
+                <td>{m.email || "—"}</td>
+                <td>{m.status}</td>
+                <td>
+                  <select value={m.tier} onChange={(e) => void assignTier(m.user_id, e.target.value)}>
+                    {TIER_SLOTS.map((slot) => (
+                      <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
+                    ))}
+                  </select>
+                </td>
+                <td>{m.trusted ? "Yes" : "—"}</td>
+                <td>{m.joined_at.slice(0, 10)}</td>
+                <td>
+                  <button
+                    type="button"
+                    className="cm-ghost"
+                    onClick={() =>
+                      void call<MemberDetail | null>("members", { action: "detail", user_id: m.user_id })
+                        .then(setDetail)
+                        .catch(() => setError("Could not load member."))
+                    }
+                  >
+                    Manage
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {result && totalPages > 1 && (
+        <p className="cm-pager">
+          <button type="button" className="cm-ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>← Prev</button>
+          <span> Page {page} of {totalPages} </span>
+          <button type="button" className="cm-ghost" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>Next →</button>
+        </p>
+      )}
+      {detail && (
+        <div className="cm-tier">
+          <h3>{detail.display_name || detail.email || "Member"}</h3>
+          <p className="cm-muted">
+            {detail.email} · {TIER_LABELS[detail.tier as keyof typeof TIER_LABELS] ?? detail.tier} · {detail.status}
+            {" · "}joined {detail.joined_at.slice(0, 10)}
+            {" · "}{detail.post_count} posts · {detail.comment_count} comments · {detail.lessons_done} lessons done
+            {detail.overrides.length > 0 &&
+              ` · overrides: ${detail.overrides.map((o) => `${o.resource_type}:${o.resource_id}`).join(", ")}`}
+          </p>
+          <button
+            type="button"
+            onClick={() =>
+              void act(
+                { action: "trusted", user_id: detail.user_id, trusted: !detail.trusted },
+                detail.trusted ? "Trust removed." : "Member trusted.",
+              )
+            }
+          >
+            {detail.trusted ? "Remove trust" : "Trust member"}
+          </button>{" "}
+          {detail.status !== "banned" ? (
+            <button
+              type="button"
+              className="cm-danger"
+              onClick={() => {
+                if (window.confirm("Ban this member? They cannot post, comment, or use tier access."))
+                  void act({ action: "status", user_id: detail.user_id, status: "banned" }, "Member banned.");
+              }}
+            >
+              Ban
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void act({ action: "status", user_id: detail.user_id, status: "active" }, "Member unbanned.")}
+            >
+              Unban
+            </button>
+          )}{" "}
+          {detail.status !== "removed" && (
+            <button
+              type="button"
+              className="cm-danger"
+              onClick={() => {
+                if (window.confirm("Remove this member from the community?"))
+                  void act({ action: "status", user_id: detail.user_id, status: "removed" }, "Member removed.");
+              }}
+            >
+              Remove
+            </button>
+          )}{" "}
+          <button type="button" className="cm-ghost" onClick={() => setDetail(null)}>Close</button>
+        </div>
+      )}
+    </div>
+  );
+}

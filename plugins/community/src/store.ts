@@ -1,7 +1,7 @@
 // The one door to community data (data layer B: plugin-owned D1 tables).
 // Astro pages and plugin routes both go through here; no SQL anywhere else.
 import { COMMUNITY_ID } from "./constants";
-import type { Community, CommunitySummary, CommunityUpdate, MemberRow } from "./rules";
+import type { Community, CommunitySummary, CommunityUpdate } from "./rules";
 import { ensureSchema, type D1DatabaseLike } from "./schema";
 
 export const getDb = async (): Promise<D1DatabaseLike> => {
@@ -64,22 +64,9 @@ export async function getSummary(): Promise<CommunitySummary> {
     .bind(COMMUNITY_ID)
     .first<Community>();
   if (!community) throw new Error("Community is not set up yet");
-  const members = await db
-    .prepare(
-      `SELECT m.user_id, m.email, COALESCE(p.display_name, '') AS display_name, m.status, m.joined_at, m.tier
-       FROM community_memberships m
-       LEFT JOIN community_profiles p ON p.user_id = m.user_id
-       WHERE m.community_id = ?
-       ORDER BY m.joined_at ASC
-       LIMIT 200`,
-    )
-    .bind(COMMUNITY_ID)
-    .all<MemberRow>();
-  return {
-    community,
-    member_count: await countMembers(COMMUNITY_ID),
-    members: members.results ?? [],
-  };
+  // Members are listed through members.ts (search/filter/pagination);
+  // the summary only carries counts so it stays light at any scale.
+  return { community, member_count: await countMembers(COMMUNITY_ID) };
 }
 
 export async function updateCommunity(update: CommunityUpdate): Promise<CommunitySummary> {

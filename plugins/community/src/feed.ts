@@ -108,6 +108,17 @@ export async function listComments(postId: string): Promise<CommentRow[]> {
   return rows.results ?? [];
 }
 
+// Banned/removed members lose write access; staff are never blocked here.
+async function assertCanWrite(author: { id: string; role: number }): Promise<void> {
+  if (author.role >= 20) return;
+  const db = await getDb();
+  const row = await db
+    .prepare("SELECT status FROM community_memberships WHERE community_id = ? AND user_id = ?")
+    .bind(COMMUNITY_ID, author.id)
+    .first<{ status: string }>();
+  if (row && row.status !== "active") throw new Error("Your membership is not active.");
+}
+
 async function memberTrust(userId: string): Promise<boolean> {
   const db = await getDb();
   const row = await db
@@ -123,6 +134,7 @@ export async function createPost(
   author: { id: string; role: number },
   input: { title: string; body: string; category_slug?: string },
 ): Promise<{ id: string; status: string }> {
+  await assertCanWrite(author);
   const db = await getDb();
   let categoryId: string | null = null;
   if (input.category_slug) {
@@ -148,6 +160,7 @@ export async function createComment(
   author: { id: string; role: number },
   input: { post_id: string; parent_id?: string; body: string },
 ): Promise<{ id: string; status: string }> {
+  await assertCanWrite(author);
   const db = await getDb();
   const post = await getPost(input.post_id);
   if (!post || post.status !== "published") throw new Error("Post not found");

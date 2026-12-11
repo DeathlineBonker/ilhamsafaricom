@@ -4,25 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { Category, CommunitySummary, PostRow, CommentRow, TierRow, InviteRow, CourseRow, ModuleRow, LessonRow } from "./rules";
 import { TIER_LABELS, TIER_SLOTS } from "./rules";
 import { LessonEditor } from "./LessonEditor";
-
-const BASE = "/_emdash/api/plugins/community";
-const HEADERS = { "Content-Type": "application/json", "X-EmDash-Request": "1" };
-
-async function call<T>(route: string, body: unknown): Promise<T> {
-  const response = await fetch(`${BASE}/${route}`, {
-    credentials: "same-origin",
-    method: "POST",
-    headers: HEADERS,
-    body: JSON.stringify(body ?? {}),
-  });
-  const doc = (await response.json().catch(() => null)) as
-    | { success?: boolean; data?: T; error?: { message?: string } }
-    | null;
-  if (!response.ok || !doc?.success) {
-    throw new Error(doc?.error?.message || `Request failed (${response.status})`);
-  }
-  return doc.data as T;
-}
+import { call } from "./admin/api";
+import { MembersTab } from "./admin/MembersTab";
 
 const css = `
 .cm-root{max-width:880px;margin:0 auto;padding:24px}
@@ -49,10 +32,10 @@ const css = `
 .cm-tabs button{margin-top:0;background:transparent;color:inherit;border:1px solid rgba(127,127,127,.35)}
 .cm-tabs button.cm-tab--on{background:#1c1a18;color:#fbf9f5}
 .tab-overview .sec-members,.tab-overview .sec-plans,.tab-overview .sec-invites,.tab-overview .sec-classroom,.tab-overview .sec-categories,.tab-overview .sec-settings{display:none}
-.tab-members .sec-overview,.tab-members .sec-moderation,.tab-members .sec-plans,.tab-members .sec-invites,.tab-members .sec-classroom,.tab-members .sec-settings{display:none}
+.tab-members .sec-overview,.tab-members .sec-moderation,.tab-members .sec-plans,.tab-members .sec-invites,.tab-members .sec-classroom,.tab-members .sec-settings,.tab-members .sec-categories{display:none}
 .tab-classroom .sec-overview,.tab-classroom .sec-moderation,.tab-classroom .sec-members,.tab-classroom .sec-plans,.tab-classroom .sec-invites,.tab-classroom .sec-categories,.tab-classroom .sec-settings{display:none}
 .tab-plans .sec-overview,.tab-plans .sec-moderation,.tab-plans .sec-members,.tab-plans .sec-classroom,.tab-plans .sec-categories,.tab-plans .sec-settings{display:none}
-.tab-settings .sec-overview,.tab-settings .sec-moderation,.tab-settings .sec-members,.tab-settings .sec-plans,.tab-settings .sec-invites,.tab-settings .sec-classroom,.tab-settings .sec-categories{display:none}
+.tab-settings .sec-overview,.tab-settings .sec-moderation,.tab-settings .sec-members,.tab-settings .sec-plans,.tab-settings .sec-invites,.tab-settings .sec-classroom{display:none}
 .cm-toast{position:sticky;top:12px;background:#1c1a18;color:#fbf9f5;padding:10px 16px;border-radius:10px;font-size:13.5px;z-index:5}
 .cm-editor{border:1px solid rgba(127,127,127,.3);border-radius:12px;margin:6px 0 12px;overflow:hidden}
 .cm-toolbar{display:flex;flex-wrap:wrap;gap:2px;padding:6px;background:rgba(127,127,127,.08);border-bottom:1px solid rgba(127,127,127,.2)}
@@ -64,6 +47,12 @@ const css = `
 .cm-editor .tiptap ol{list-style:decimal;padding-left:1.4em}
 .cm-editor .tiptap blockquote{border-left:3px solid rgba(127,127,127,.4);margin-left:0;padding-left:1em;opacity:.85}
 .cm-editor .tiptap img{max-width:100%;border-radius:8px}
+.cm-filters{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.cm-filters input{flex:2;min-width:180px}
+.cm-filters select{flex:1;min-width:120px;width:auto}
+.cm-filters button{margin-top:0}
+.cm-root button.cm-ghost{background:transparent;color:inherit;border:1px solid rgba(127,127,127,.4);padding:5px 12px;margin-top:0}
+.cm-pager{display:flex;gap:10px;align-items:center;margin-top:12px;font-size:13px}
 `;
 
 interface Queue {
@@ -105,13 +94,20 @@ function CommunityAdmin() {
 
   const load = useCallback(async () => {
     try {
-      const data = await call<CommunitySummary>("summary", {});
+      const [data, queue, cats, tierRows, inviteRows, courseRows] = await Promise.all([
+        call<CommunitySummary>("summary", {}),
+        call<Queue>("moderation", {}),
+        call<Category[]>("categories", { action: "list" }),
+        call<TierRow[]>("tiers", { action: "list" }),
+        call<InviteRow[]>("invites", { action: "list" }),
+        call<CourseRow[]>("classroom", { action: "list" }),
+      ]);
       setSummary(data);
-      setQueue(await call<Queue>("moderation", {}));
-      setCategories(await call<Category[]>("categories", { action: "create" }));
-      setTiers(await call<TierRow[]>("tiers", { action: "list" }));
-      setInvites(await call<InviteRow[]>("invites", { action: "list" }));
-      setCourses(await call<CourseRow[]>("classroom", { action: "list" }));
+      setQueue(queue);
+      setCategories(cats);
+      setTiers(tierRows);
+      setInvites(inviteRows);
+      setCourses(courseRows);
       setName(data.community.name);
       setDescription(data.community.description);
     } catch (e) {
@@ -138,14 +134,6 @@ function CommunityAdmin() {
     }
   };
 
-  const assignTier = async (user_id: string, slot: string) => {
-    try {
-      await call("tiers", { action: "assign", user_id, slot });
-      setSummary(await call<CommunitySummary>("summary", {}));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Assign failed.");
-    }
-  };
   const saveTier = async (tier: TierRow) => {
     try {
       setTiers(await call<TierRow[]>("tiers", {
@@ -259,44 +247,7 @@ function CommunityAdmin() {
         </button>
         {saved && <p className="cm-ok">Saved.</p>}
       </div>
-      <div className="cm-card sec-members">
-        <strong>Members</strong>
-        {summary && summary.members.length === 0 && (
-          <p className="cm-muted">No members yet. Members appear here after they join.</p>
-        )}
-        {summary && summary.members.length > 0 && (
-          <table>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Email</th>
-                <th>Status</th>
-                <th>Tier</th><th>Joined</th>
-              </tr>
-            </thead>
-            <tbody>
-              {summary.members.map((m) => (
-                <tr key={m.user_id}>
-                  <td>{m.display_name || "—"}</td>
-                  <td>{m.email || "—"}</td>
-                  <td>{m.status}</td>
-                  <td>
-                    <select
-                      value={m.tier}
-                      onChange={(e) => void assignTier(m.user_id, e.target.value)}
-                    >
-                      {TIER_SLOTS.map((slot) => (
-                        <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
-                      ))}
-                    </select>
-                  </td>
-                  <td>{m.joined_at.slice(0, 10)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+      {tab === "members" && <MembersTab notify={notify} />}
       <div className="cm-card sec-moderation">
         <strong>Moderation queue</strong>
         {queue.posts.length === 0 && queue.comments.length === 0 && (

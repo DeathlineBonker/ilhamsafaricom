@@ -188,6 +188,19 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       }
     };
     await addColumn("community_courses", "cover_url", "cover_url TEXT NOT NULL DEFAULT ''");
+    // Admin Depth A: indexes for member management at scale + admin action log.
+    // Runs after the tier/trusted column migrations above.
+    for (const statement of [
+      "CREATE INDEX IF NOT EXISTS idx_community_memberships_email ON community_memberships (community_id, email)",
+      "CREATE INDEX IF NOT EXISTS idx_community_memberships_tier ON community_memberships (community_id, tier, status)",
+      "CREATE INDEX IF NOT EXISTS idx_community_invites_status ON community_invites (community_id, status, created_at)",
+      "CREATE INDEX IF NOT EXISTS idx_community_lessons_course ON community_lessons (course_id, sort_order)",
+      "CREATE INDEX IF NOT EXISTS idx_community_progress_lesson ON community_progress (lesson_id)",
+      `CREATE TABLE IF NOT EXISTS community_admin_log (
+         id TEXT PRIMARY KEY, community_id TEXT NOT NULL, actor TEXT NOT NULL,
+         action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+         created_at TEXT NOT NULL)`,
+    ]) await db.prepare(statement).run();
     await addColumn("community_lessons", "module_id", "module_id TEXT");
     await addColumn("community_lessons", "body_json", "body_json TEXT NOT NULL DEFAULT ''");
     const now = new Date().toISOString();

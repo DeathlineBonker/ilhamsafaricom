@@ -4,6 +4,7 @@ import {
   CATEGORIES_ROUTE,
   CLASSROOM_ROUTE,
   INVITES_ROUTE,
+  MEMBERS_ROUTE,
   MODERATE_ROUTE,
   MODERATION_ROUTE,
   PLUGIN_ID,
@@ -16,6 +17,7 @@ import {
   categoryInputSchema,
   classroomInputSchema,
   inviteInputSchema,
+  membersInputSchema,
   moderationInputSchema,
   summaryInputSchema,
   tierInputSchema,
@@ -28,6 +30,7 @@ const feed = () => import("./feed");
 const tiers = () => import("./tiers");
 const invites = () => import("./invites");
 const classroom = () => import("./classroom");
+const members = () => import("./members");
 
 export function createPlugin() {
   return definePlugin({
@@ -134,6 +137,21 @@ export function createPlugin() {
             return c.listCourses(null);
           }
           return c.listCourses(null);
+        },
+      },
+      [MEMBERS_ROUTE]: {
+        input: membersInputSchema,
+        permission: "plugins:manage",
+        request: { body: "json" },
+        handler: async (ctx: any) => {
+          const i = membersInputSchema.parse(ctx.input);
+          const m = await members();
+          const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
+          if (i.action === "detail" && i.user_id) return m.memberDetail(i.user_id);
+          if (i.action === "trusted" && i.user_id) return m.setTrusted(actor, i.user_id, i.trusted === true);
+          if (i.action === "status" && i.user_id && i.status) return m.setStatus(actor, i.user_id, i.status);
+          if (i.action === "export") return m.exportMembers(i);
+          return m.listMembers(i);
         },
       },
       [CATEGORIES_ROUTE]: {
