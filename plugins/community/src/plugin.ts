@@ -128,6 +128,11 @@ export function createPlugin() {
           if (i.action === "delete-lesson" && i.lesson_id) { await c.deleteLesson(i.lesson_id); return c.listCourses(null); }
           if (i.action === "create-module" && i.course_id && i.title) return c.createModule(i.course_id, i.title);
           if (i.action === "list-modules" && i.course_id) return c.listModules(i.course_id);
+          if (i.action === "list-lessons" && i.course_id) return c.listLessons(i.course_id, null);
+          if (i.action === "update-lesson" && i.lesson_id && i.title) {
+            await c.updateLesson(i.lesson_id, { title: i.title, body_json: i.body_json, video_url: i.video_url });
+            return c.listCourses(null);
+          }
           return c.listCourses(null);
         },
       },

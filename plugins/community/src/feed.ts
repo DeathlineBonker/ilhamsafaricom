@@ -272,3 +272,14 @@ export async function moderate(
   }
   return moderationQueue();
 }
+
+export async function deletePost(userId: string, role: number, postId: string): Promise<boolean> {
+  const db = await getDb();
+  const post = await db.prepare("SELECT author_id FROM community_posts WHERE id = ?")
+    .bind(postId).first<{ author_id: string }>();
+  if (!post) return false;
+  if (post.author_id !== userId && role < 20) return false;
+  await db.prepare("UPDATE community_posts SET status = 'hidden', deleted_at = ? WHERE id = ?")
+    .bind(new Date().toISOString(), postId).run();
+  return true;
+}

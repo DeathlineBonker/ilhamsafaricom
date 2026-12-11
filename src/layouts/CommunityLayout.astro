@@ -4,6 +4,7 @@
 // explanatory text.
 import Base from "./Base.astro";
 import type { Community } from "../../plugins/community/src/rules";
+import { memberTier } from "../../plugins/community/src/tiers";
 
 interface Props {
   title: string;
@@ -15,6 +16,8 @@ interface Props {
 }
 const { title, community, memberCount, isMember, role = 0, activeTab = "community" } = Astro.props;
 const base = `/community/${community.slug}`;
+const viewerTier = Astro.locals.user ? await memberTier(Astro.locals.user.id) : "standard";
+const showUpgrade = role < 20 && viewerTier === "standard";
 const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member";
 ---
 
@@ -28,6 +31,9 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
           <a class="cm__manage" href="/_emdash/admin/plugins/community/community">Manage community</a>
         )}
       </div>
+      {isMember && (
+        <button type="button" class="cm__signin" id="cm-signout">Sign out</button>
+      )}
       {!isMember && (
         <div class="cm__entry">
           <a class="cm__join" href={`${base}/join`}>Join</a>
@@ -49,12 +55,20 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
           {memberCount !== undefined && (
             <p class="cm__card-stats"><strong>{memberCount}</strong> member{memberCount === 1 ? "" : "s"}</p>
           )}
-          {role < 20 && <a class="cm__upgrade" href={`${base}/plans`}>UPGRADE</a>}
+          {showUpgrade && <a class="cm__upgrade" href={`${base}/plans`}>UPGRADE</a>}
         </div>
       </aside>
     </div>
   </section>
 </Base>
+<script>
+  document.getElementById("cm-signout")?.addEventListener("click", async () => {
+    await fetch("/_emdash/api/auth/logout?redirect=/", {
+      method: "POST", headers: { "X-EmDash-Request": "1" },
+    });
+    location.href = "/";
+  });
+</script>
 
 <style>
   .cm { max-width: 1080px; margin: 0 auto; padding: 32px 20px 96px; }

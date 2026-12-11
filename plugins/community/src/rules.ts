@@ -220,7 +220,7 @@ export interface LessonRow {
 }
 
 export const classroomInputSchema = z.object({
-  action: z.enum(["list", "create-course", "delete-course", "create-lesson", "delete-lesson", "create-module", "list-modules"]),
+  action: z.enum(["list", "create-course", "delete-course", "create-lesson", "delete-lesson", "create-module", "list-modules", "list-lessons", "update-lesson"]),
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(2000).optional(),
   required_tier: z.enum(TIER_SLOTS).optional(),

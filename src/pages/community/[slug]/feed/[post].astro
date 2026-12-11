@@ -1,4 +1,5 @@
 ---
+import { communityNotFound } from "../../../../../plugins/community/src/notfound";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import CommentThread from "../../../../components/community/CommentThread.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
@@ -6,10 +7,10 @@ import { getPost, listComments } from "../../../../../plugins/community/src/feed
 import { countMembers, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 
 const { slug, post: postId } = Astro.params;
-if (slug !== COMMUNITY_SLUG || !postId) return new Response("Not found", { status: 404 });
+if (slug !== COMMUNITY_SLUG || !postId) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 const post = await getPost(postId);
-if (!community || !post || post.status !== "published") return new Response("Not found", { status: 404 });
+if (!community || !post || post.status !== "published") return communityNotFound();
 const user = Astro.locals.user;
 const [memberCount, comments] = await Promise.all([
   countMembers(community.id),
@@ -33,7 +34,10 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   {user ? (
     <button id="like" data-post={post.id} type="button">👍 <span>{post.like_count}</span></button>
   ) : (
-    <p class="meta">👍 {post.like_count}</p>
+    <p class="meta">👍 {post.like_count} · <a href={`${COMMUNITY_PATH}/sign-in`}>Sign in to join the discussion</a></p>
+  )}
+  {user && (user.id === post.author_id || (user.role ?? 0) >= 20) && (
+    <button id="delete-post" data-post={post.id} type="button">Delete post</button>
   )}
   <CommentThread comments={comments} canComment={!!user} postId={post.id} />
 </CommunityLayout>
@@ -49,6 +53,16 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
     const out = (await res.json().catch(() => null)) as { like_count?: number } | null;
     if (res.ok && out) (btn.querySelector("span") as HTMLElement).textContent = String(out.like_count);
   });
+  const del = document.getElementById("delete-post") as HTMLButtonElement | null;
+  del?.addEventListener("click", async () => {
+    if (!confirm("Delete this post?")) return;
+    const res = await fetch("/api/community/feed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "delete-post", post_id: del.dataset.post }),
+    });
+    if (res.ok) location.href = "/community/sdq";
+  });
 </script>
 
 <style>
@@ -56,5 +70,6 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   .title { margin: 14px 0 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
   .meta { margin: 8px 0 0; font-size: 13px; opacity: 0.6; }
   .body { margin-top: 18px; font-size: 16px; line-height: 1.7; white-space: pre-wrap; max-width: 68ch; }
+  #delete-post { margin: 20px 0 0 10px; padding: 7px 16px; border-radius: 999px; border: 1px solid rgba(192,57,43,.5); background: none; color: #c0392b; font: inherit; cursor: pointer; }
   #like { margin-top: 20px; padding: 7px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; font: inherit; cursor: pointer; }
 </style>

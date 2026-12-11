@@ -1,6 +1,6 @@
 // Invite data door (Slice 4). Link invites and email-bound invites grant a tier.
 import { COMMUNITY_ID } from "./constants";
-import { inviteUsable, type InviteRow, type TierSlot } from "./rules";
+import { inviteUsable, tierRank, type InviteRow, type TierSlot } from "./rules";
 import { getDb } from "./store";
 
 const code = () =>
@@ -65,6 +65,11 @@ export async function redeemInvite(
     .bind(inviteCode)
     .first<InviteRow>();
   if (!invite || !inviteUsable(invite, user.email)) return null;
+  const member = await db
+    .prepare("SELECT tier FROM community_memberships WHERE community_id = ? AND user_id = ?")
+    .bind(COMMUNITY_ID, user.id)
+    .first<{ tier: TierSlot }>();
+  if (member && tierRank(member.tier) >= tierRank(invite.tier)) return member.tier;
   await db
     .prepare("UPDATE community_invites SET uses = uses + 1 WHERE id = ?")
     .bind(invite.id)

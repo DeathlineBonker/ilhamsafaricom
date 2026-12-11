@@ -1,13 +1,14 @@
 ---
 import AuthCard from "../../../components/community/AuthCard.astro";
+import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { redeemInvite } from "../../../../plugins/community/src/invites";
 import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 
 const { slug } = Astro.params;
-if (slug !== COMMUNITY_SLUG) return new Response("Not found", { status: 404 });
+if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return new Response("Not found", { status: 404 });
+if (!community) return communityNotFound();
 const invite = Astro.url.searchParams.get("invite");
 const user = Astro.locals.user;
 if (user) {

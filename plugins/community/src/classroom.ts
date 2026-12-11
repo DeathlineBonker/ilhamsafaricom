@@ -116,3 +116,9 @@ export async function createModule(courseId: string, title: string): Promise<Mod
     .run();
   return listModules(courseId);
 }
+
+export async function updateLesson(id: string, input: { title: string; body_json?: string; video_url?: string }): Promise<void> {
+  const db = await getDb();
+  await db.prepare("UPDATE community_lessons SET title = ?, body_json = ?, video_url = ? WHERE id = ?")
+    .bind(input.title, input.body_json ?? "", input.video_url ?? "", id).run();
+}

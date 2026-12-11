@@ -1,6 +1,7 @@
 ---
 // Community root = feed (Skool pattern). Visitor reads; member writes.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import PostCard from "../../../components/community/PostCard.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts } from "../../../../plugins/community/src/feed";
@@ -8,9 +9,9 @@ import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plug
 import { redeemInvite } from "../../../../plugins/community/src/invites";
 
 const { slug } = Astro.params;
-if (slug !== COMMUNITY_SLUG) return new Response("Not found", { status: 404 });
+if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return new Response("Not found", { status: 404 });
+if (!community) return communityNotFound();
 
 const user = Astro.locals.user;
 if (user) {
@@ -79,8 +80,13 @@ const pageHref = (p: number) =>
   form?.querySelector("input")?.addEventListener("focus", () => {
     form.querySelectorAll("[hidden]").forEach((el) => ((el as HTMLElement).hidden = false));
   });
+  let sending = false;
   form?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (sending) return;
+    sending = true;
+    const submitBtn = form.querySelector("button[type=submit]") as HTMLButtonElement;
+    submitBtn.disabled = true;
     const data = new FormData(form);
     const note = form.querySelector(".form-note") as HTMLElement;
     const res = await fetch("/api/community/feed", {
@@ -100,6 +106,8 @@ const pageHref = (p: number) =>
       note.textContent = res.ok ? "Waiting for approval." : (out.error ?? "Failed.");
       if (res.ok) form.reset();
     }
+    sending = false;
+    submitBtn.disabled = false;
   });
 </script>
 
