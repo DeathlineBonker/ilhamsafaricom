@@ -1,9 +1,8 @@
 // The site's social profiles, in one place so the burger panel and the
 // footer always show the same links. URLs verified against the Tebar
 // connection (list_accounts, 10 Dec 2026); LinkedIn's URL was given by
-// Ilham directly. Facebook URL provided by Ilham 11 Dec 2026
-// (profile.php?id=61584476853200 — Page has no custom username yet, so no
-// readable facebook.com/<name> URL exists).
+// Ilham directly. Facebook username "ilhamsafaricom" set by Ilham 11 Dec 2026
+// (readable URL facebook.com/ilhamsafaricom; Page ID 61584476853200).
 export interface SocialLink {
 	platform: string;
 	label: string;
