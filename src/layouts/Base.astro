@@ -104,10 +104,6 @@ const pageCtx = createPublicPageContext({
 });
 
 const isLoggedIn = !!Astro.locals.user;
-// Community gates: members (Subscriber, role 10) get the community link,
-// staff (role >= 20) also get Admin; visitors get the member sign-in page.
-const userRole = (Astro.locals.user as { role?: number } | undefined)?.role ?? 0;
-const isStaff = isLoggedIn && userRole >= 20;
 const hasMenuPanel =
 	siteLinks.length > 0 ||
 	navButtons.length > 0 ||
@@ -239,29 +235,9 @@ const wordmarkLength = [...siteTitle].length;
 												<li class="panel__item">
 													<a
 														class="panel__link panel__link--muted"
-														href="/community"
-													>
-														Community
-													</a>
-												</li>
-											)}
-											{isStaff && (
-												<li class="panel__item">
-													<a
-														class="panel__link panel__link--muted"
 														href="/_emdash/admin"
 													>
 														Admin
-													</a>
-												</li>
-											)}
-											{!isLoggedIn && (
-												<li class="panel__item">
-													<a
-														class="panel__link panel__link--muted"
-														href="/masuk"
-													>
-														Masuk
 													</a>
 												</li>
 											)}
