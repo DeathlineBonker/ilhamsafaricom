@@ -1,7 +1,7 @@
 // Community dashboard, Slice 1: member count, editable name/description,
 // locked slug, member list. English only, like every community surface.
 import { useCallback, useEffect, useState } from "react";
-import type { Category, CommunitySummary, PostRow, CommentRow, TierRow, InviteRow } from "./rules";
+import type { Category, CommunitySummary, PostRow, CommentRow, TierRow, InviteRow, CourseRow } from "./rules";
 import { TIER_LABELS, TIER_SLOTS } from "./rules";
 
 const BASE = "/_emdash/api/plugins/community";
@@ -58,6 +58,13 @@ function CommunityAdmin() {
   const [invites, setInvites] = useState<InviteRow[]>([]);
   const [inviteTier, setInviteTier] = useState("premium");
   const [inviteEmail, setInviteEmail] = useState("");
+  const [courses, setCourses] = useState<CourseRow[]>([]);
+  const [courseTitle, setCourseTitle] = useState("");
+  const [courseTier, setCourseTier] = useState("premium");
+  const [lessonCourse, setLessonCourse] = useState("");
+  const [lessonTitle, setLessonTitle] = useState("");
+  const [lessonBody, setLessonBody] = useState("");
+  const [lessonVideo, setLessonVideo] = useState("");
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -73,6 +80,7 @@ function CommunityAdmin() {
       setCategories(await call<Category[]>("categories", { action: "create" }));
       setTiers(await call<TierRow[]>("tiers", { action: "list" }));
       setInvites(await call<InviteRow[]>("invites", { action: "list" }));
+      setCourses(await call<CourseRow[]>("classroom", { action: "list" }));
       setName(data.community.name);
       setDescription(data.community.description);
     } catch (e) {
@@ -132,6 +140,18 @@ function CommunityAdmin() {
       setInvites(await call<InviteRow[]>("invites", { action: "revoke", id }));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Revoke failed.");
+    }
+  };
+  const classroomAction = async (body: Record<string, unknown>) => {
+    try {
+      const out = await call<unknown>("classroom", body);
+      if (Array.isArray(out) && (out.length === 0 || "required_tier" in (out[0] as object))) {
+        setCourses(out as CourseRow[]);
+      } else {
+        setCourses(await call<CourseRow[]>("classroom", { action: "list" }));
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Classroom action failed.");
     }
   };
   const moderate = async (action: string, target_type: string, target_id: string) => {
@@ -298,6 +318,49 @@ function CommunityAdmin() {
             )}
           </p>
         ))}
+      </div>
+      <div className="cm-card">
+        <strong>Classroom</strong>
+        {courses.map((c) => (
+          <p key={c.id}>
+            <strong>{c.title}</strong> · {TIER_LABELS[c.required_tier]} · {c.lesson_count} lessons{" "}
+            <button type="button" className="cm-danger"
+              onClick={() => void classroomAction({ action: "delete-course", course_id: c.id })}>
+              Delete
+            </button>
+          </p>
+        ))}
+        <label>New course</label>
+        <input value={courseTitle} placeholder="Course title" maxLength={200}
+          onChange={(e) => setCourseTitle(e.target.value)} />
+        <label>Required tier</label>
+        <select value={courseTier} onChange={(e) => setCourseTier(e.target.value)}>
+          {TIER_SLOTS.map((slot) => (
+            <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
+          ))}
+        </select>
+        <button type="button" disabled={!courseTitle.trim()}
+          onClick={() => { void classroomAction({ action: "create-course", title: courseTitle, required_tier: courseTier }); setCourseTitle(""); }}>
+          Create course
+        </button>
+        <label>Add lesson to</label>
+        <select value={lessonCourse} onChange={(e) => setLessonCourse(e.target.value)}>
+          <option value="">Choose course</option>
+          {courses.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+        </select>
+        <label>Lesson title</label>
+        <input value={lessonTitle} maxLength={200} onChange={(e) => setLessonTitle(e.target.value)} />
+        <label>Video URL (YouTube/Vimeo, optional)</label>
+        <input value={lessonVideo} onChange={(e) => setLessonVideo(e.target.value)} />
+        <label>Lesson text</label>
+        <textarea value={lessonBody} rows={5} onChange={(e) => setLessonBody(e.target.value)} />
+        <button type="button" disabled={!lessonCourse || !lessonTitle.trim()}
+          onClick={() => {
+            void classroomAction({ action: "create-lesson", course_id: lessonCourse, title: lessonTitle, body: lessonBody, video_url: lessonVideo });
+            setLessonTitle(""); setLessonBody(""); setLessonVideo("");
+          }}>
+          Add lesson
+        </button>
       </div>
       <div className="cm-card">
         <strong>Feed categories</strong>

@@ -11,7 +11,7 @@ interface Props {
   memberCount?: number;
   isMember?: boolean;
   role?: number;
-  activeTab?: "community" | "about" | "none";
+  activeTab?: "community" | "about" | "classroom" | "none";
 }
 const { title, community, memberCount, isMember, role = 0, activeTab = "community" } = Astro.props;
 const base = `/community/${community.slug}`;
@@ -37,6 +37,7 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
     </div>
     <nav class="cm__tabs" aria-label="Community">
       <a href={base} class:list={["cm__tab", { "cm__tab--active": activeTab === "community" }]}>Community</a>
+      <a href={`${base}/classroom`} class:list={["cm__tab", { "cm__tab--active": activeTab === "classroom" }]}>Classroom</a>
       <a href={`${base}/about`} class:list={["cm__tab", { "cm__tab--active": activeTab === "about" }]}>About</a>
     </nav>
     <div class="cm__grid">

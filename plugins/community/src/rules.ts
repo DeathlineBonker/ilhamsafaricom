@@ -189,3 +189,43 @@ export function inviteUsable(
   if (invite.email && invite.email.toLowerCase() !== userEmail.toLowerCase()) return false;
   return true;
 }
+
+// ---------- Classroom (Slice 5) ----------
+
+export interface CourseRow {
+  id: string;
+  title: string;
+  description: string;
+  required_tier: TierSlot;
+  lesson_count: number;
+  done_count: number;
+}
+
+export interface LessonRow {
+  id: string;
+  course_id: string;
+  title: string;
+  body: string;
+  video_url: string;
+  done: number;
+}
+
+export const classroomInputSchema = z.object({
+  action: z.enum(["list", "create-course", "delete-course", "create-lesson", "delete-lesson"]),
+  title: z.string().trim().min(1).max(200).optional(),
+  description: z.string().trim().max(2000).optional(),
+  required_tier: z.enum(TIER_SLOTS).optional(),
+  course_id: z.string().max(80).optional(),
+  lesson_id: z.string().max(80).optional(),
+  body: z.string().trim().max(20000).optional(),
+  video_url: z.string().trim().max(500).optional(),
+});
+
+// YouTube/Vimeo watch URLs become embed URLs; anything else is rejected.
+export function videoEmbedUrl(url: string): string | null {
+  const yt = url.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{6,})/);
+  if (yt) return `https://www.youtube-nocookie.com/embed/${yt[1]}`;
+  const vm = url.match(/vimeo\.com\/(\d+)/);
+  if (vm) return `https://player.vimeo.com/video/${vm[1]}`;
+  return null;
+}

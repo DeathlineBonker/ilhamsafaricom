@@ -1,0 +1,63 @@
+---
+import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
+import { listCourses } from "../../../../../plugins/community/src/classroom";
+import { TIER_LABELS, canAccess } from "../../../../../plugins/community/src/rules";
+import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
+import { checkAccess, memberTier } from "../../../../../plugins/community/src/tiers";
+
+const { slug } = Astro.params;
+if (slug !== COMMUNITY_SLUG) return new Response("Not found", { status: 404 });
+const community = await getCommunityBySlug(slug);
+if (!community) return new Response("Not found", { status: 404 });
+const user = Astro.locals.user;
+if (user) await ensureMember(community.id, user);
+const [memberCount, courses, tier] = await Promise.all([
+  countMembers(community.id),
+  listCourses(user?.id ?? null),
+  user ? memberTier(user.id) : Promise.resolve("standard" as const),
+]);
+const unlocked = await Promise.all(
+  courses.map(async (c) =>
+    user ? checkAccess(user.id, c.required_tier, "course", c.id) : canAccess(tier, c.required_tier, false),
+  ),
+);
+---
+
+<CommunityLayout title="Classroom" community={community} memberCount={memberCount}
+  isMember={!!user} role={user?.role ?? 0} activeTab="classroom">
+  <div class="grid">
+    {courses.map((course, i) => (
+      <article class="course">
+        {unlocked[i] ? (
+          <a class="course__title" href={`${COMMUNITY_PATH}/classroom/${course.id}`}>{course.title}</a>
+        ) : (
+          <>
+            <div class="course__lock">🔒<span>Unlock with {TIER_LABELS[course.required_tier]}</span></div>
+            <p class="course__title">{course.title}</p>
+          </>
+        )}
+        <p class="course__desc">{course.description}</p>
+        <p class="course__meta">
+          {course.lesson_count} lesson{course.lesson_count === 1 ? "" : "s"}
+          {course.lesson_count > 0 && ` · ${Math.round((course.done_count / course.lesson_count) * 100)}% complete`}
+        </p>
+        {!unlocked[i] && <a class="course__unlock" href={`${COMMUNITY_PATH}/plans`}>UNLOCK WITH {TIER_LABELS[course.required_tier].toUpperCase()}</a>}
+      </article>
+    ))}
+    {courses.length === 0 && <p class="empty">No courses yet.</p>}
+  </div>
+</CommunityLayout>
+
+<style>
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
+  .course { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 18px; }
+  .course__lock { background: color-mix(in srgb, currentColor 12%, transparent); border-radius: 10px; padding: 26px 12px; text-align: center; font-size: 28px; margin-bottom: 14px; }
+  .course__lock span { display: block; font-size: 13px; font-weight: 650; margin-top: 6px; }
+  .course__title { font-size: 17px; font-weight: 700; color: inherit; text-decoration: none; margin: 0; }
+  a.course__title:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .course__desc { font-size: 14px; opacity: 0.8; line-height: 1.5; }
+  .course__meta { font-size: 12.5px; opacity: 0.6; }
+  .course__unlock { display: block; text-align: center; margin-top: 12px; padding: 9px; border-radius: 8px; background: #f5c518; color: #1c1a18; font-size: 12.5px; font-weight: 750; text-decoration: none; }
+  .empty { opacity: 0.65; }
+</style>

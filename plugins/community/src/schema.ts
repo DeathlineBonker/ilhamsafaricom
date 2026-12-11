@@ -122,12 +122,41 @@ const INVITE_DDL = [
    )`,
 ];
 
+const CLASSROOM_DDL = [
+  `CREATE TABLE IF NOT EXISTS community_courses (
+     id TEXT PRIMARY KEY,
+     community_id TEXT NOT NULL REFERENCES community(id),
+     title TEXT NOT NULL,
+     description TEXT NOT NULL DEFAULT '',
+     required_tier TEXT NOT NULL DEFAULT 'standard',
+     sort_order INTEGER NOT NULL DEFAULT 0,
+     status TEXT NOT NULL DEFAULT 'published',
+     created_at TEXT NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS community_lessons (
+     id TEXT PRIMARY KEY,
+     community_id TEXT NOT NULL,
+     course_id TEXT NOT NULL REFERENCES community_courses(id),
+     title TEXT NOT NULL,
+     body TEXT NOT NULL DEFAULT '',
+     video_url TEXT NOT NULL DEFAULT '',
+     sort_order INTEGER NOT NULL DEFAULT 0,
+     created_at TEXT NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS community_progress (
+     user_id TEXT NOT NULL,
+     lesson_id TEXT NOT NULL,
+     completed_at TEXT NOT NULL,
+     PRIMARY KEY (user_id, lesson_id)
+   )`,
+];
+
 let ready: Promise<void> | null = null;
 
 // Idempotent: safe on every request, runs the DDL once per Worker isolate.
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
-    for (const statement of [...DDL, ...FEED_DDL, ...TIER_DDL, ...INVITE_DDL]) await db.prepare(statement).run();
+    for (const statement of [...DDL, ...FEED_DDL, ...TIER_DDL, ...INVITE_DDL, ...CLASSROOM_DDL]) await db.prepare(statement).run();
     // Slice 2 migration: trusted flag on memberships (guarded, idempotent).
     const cols = await db.prepare("PRAGMA table_info(community_memberships)").all<{ name: string }>();
     if (!(cols.results ?? []).some((c) => c.name === "tier")) {

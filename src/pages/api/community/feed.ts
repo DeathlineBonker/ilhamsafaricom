@@ -14,6 +14,7 @@ import {
   toggleLikeSchema,
 } from "../../../../plugins/community/src/rules";
 import { ensureMember } from "../../../../plugins/community/src/store";
+import { toggleProgress } from "../../../../plugins/community/src/classroom";
 
 export const prerender = false;
 
@@ -45,6 +46,11 @@ export const POST: APIRoute = async ({ locals, request }) => {
     if (body.action === "toggle-like") {
       const i = toggleLikeSchema.parse(body);
       return json(await toggleLike(user.id, i.target_type, i.target_id));
+    }
+    if (body.action === "toggle-progress") {
+      const lessonId = (body as { lesson_id?: string }).lesson_id;
+      if (!lessonId) return json({ error: "Missing lesson_id" }, 400);
+      return json({ done: await toggleProgress(user.id, lessonId) });
     }
     return json({ error: "Unknown action" }, 400);
   } catch (e) {
