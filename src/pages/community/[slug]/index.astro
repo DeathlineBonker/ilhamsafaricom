@@ -20,6 +20,7 @@ const memberCount = await countMembers(community.id);
   community={community}
   memberCount={memberCount}
   isMember={!!user}
+  role={user?.role ?? 0}
 >
   {user ? (
     <p class="lead">
