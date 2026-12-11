@@ -1,0 +1,56 @@
+// Member write door for the feed. Plugin routes are staff-RBAC, so members
+// write through this site route: session + membership + the same CSRF header
+// convention as EmDash API routes. No EmDash internals are touched.
+import type { APIRoute } from "astro";
+import { COMMUNITY_ID } from "../../../../plugins/community/src/constants";
+import {
+  createComment,
+  createPost,
+  toggleLike,
+} from "../../../../plugins/community/src/feed";
+import {
+  createCommentSchema,
+  createPostSchema,
+  toggleLikeSchema,
+} from "../../../../plugins/community/src/rules";
+import { ensureMember } from "../../../../plugins/community/src/store";
+
+export const prerender = false;
+
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+export const POST: APIRoute = async ({ locals, request }) => {
+  const user = locals.user;
+  if (!user) return json({ error: "Sign in first" }, 401);
+  if (request.headers.get("X-EmDash-Request") !== "1") {
+    return json({ error: "Missing required header" }, 403);
+  }
+  const body = (await request.json().catch(() => null)) as
+    | { action?: string }
+    | null;
+  if (!body?.action) return json({ error: "Missing action" }, 400);
+  await ensureMember(COMMUNITY_ID, user);
+  const author = { id: user.id, role: user.role ?? 10 };
+  try {
+    if (body.action === "create-post") {
+      return json(await createPost(author, createPostSchema.parse(body)));
+    }
+    if (body.action === "create-comment") {
+      return json(await createComment(author, createCommentSchema.parse(body)));
+    }
+    if (body.action === "toggle-like") {
+      const i = toggleLikeSchema.parse(body);
+      return json(await toggleLike(user.id, i.target_type, i.target_id));
+    }
+    return json({ error: "Unknown action" }, 400);
+  } catch (e) {
+    return json(
+      { error: e instanceof Error ? e.message : "Request failed" },
+      400,
+    );
+  }
+};

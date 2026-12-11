@@ -1,0 +1,39 @@
+---
+import type { PostRow } from "../../../plugins/community/src/rules";
+
+interface Props { post: PostRow; base: string }
+const { post, base } = Astro.props;
+const initials = (post.author_name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+---
+
+<article class:list={["post", { "post--pinned": post.pinned === 1 }]}>
+  {post.pinned === 1 && <span class="post__pin">📌 Pinned</span>}
+  <header class="post__head">
+    <span class="post__avatar">{initials}</span>
+    <span>
+      <strong class="post__author">{post.author_name || "Member"}</strong>
+      <span class="post__meta">{date}{post.category_label ? ` · ${post.category_label}` : ""}</span>
+    </span>
+  </header>
+  <a class="post__title" href={`${base}/feed/${post.id}`}>{post.title}</a>
+  {post.body && <p class="post__body">{post.body}</p>}
+  <footer class="post__foot">
+    <span>👍 {post.like_count}</span>
+    <span>💬 {post.comment_count}</span>
+  </footer>
+</article>
+
+<style>
+  .post { position: relative; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 16px 18px; margin-bottom: 14px; }
+  .post--pinned { border-color: #d9a514; }
+  .post__pin { position: absolute; top: 12px; right: 14px; font-size: 12px; font-weight: 650; opacity: 0.75; }
+  .post__head { display: flex; gap: 10px; align-items: center; }
+  .post__avatar { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); flex: none; }
+  .post__author { display: block; font-size: 14px; }
+  .post__meta { display: block; font-size: 12px; opacity: 0.6; }
+  .post__title { display: block; margin-top: 12px; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; color: inherit; text-decoration: none; }
+  .post__title:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .post__body { margin: 6px 0 0; font-size: 14.5px; line-height: 1.55; opacity: 0.85; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .post__foot { display: flex; gap: 18px; margin-top: 14px; font-size: 13.5px; opacity: 0.75; }
+</style>

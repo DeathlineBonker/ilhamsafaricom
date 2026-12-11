@@ -91,7 +91,10 @@ const toolsLinks = (footerCompanyResult.data?.items ?? []).filter((item) =>
 );
 
 const footerColumns = [footerProductResult, footerCompanyResult, footerSupportResult]
-	.map((result) => ({ heading: result.data?.label, items: result.data?.items ?? [] }))
+	.map((result) => ({
+		heading: result.data?.label,
+		items: (result.data?.items ?? []).filter((item) => !item.url.includes("/_emdash/")),
+	}))
 	.filter((column) => column.items.length > 0);
 
 const pageCtx = createPublicPageContext({
@@ -254,6 +257,15 @@ const wordmarkLength = [...siteTitle].length;
 													</a>
 												</li>
 											)}
+										{isLoggedIn && (
+											<li class="panel__item">
+												<form method="POST" action="/_emdash/api/auth/logout?redirect=/">
+													<button type="submit" class="panel__link panel__link--muted panel__signout">
+														Sign out
+													</button>
+												</form>
+											</li>
+										)}
 										</ul>
 									</section>
 									{toolsLinks.length > 0 && (

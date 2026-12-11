@@ -1,0 +1,92 @@
+---
+import type { CommentRow } from "../../../plugins/community/src/rules";
+
+interface Props { comments: CommentRow[]; canComment: boolean; postId: string }
+const { comments, canComment, postId } = Astro.props;
+const top = comments.filter((c) => !c.parent_id);
+const replies = (id: string) => comments.filter((c) => c.parent_id === id);
+const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+---
+
+<section class="comments">
+  {top.map((c) => (
+    <div class="comment">
+      <span class="comment__avatar">{initials(c.author_name)}</span>
+      <div>
+        <strong>{c.author_name || "Member"}</strong>
+        <p>{c.body}</p>
+        <span class="comment__meta">👍 {c.like_count}</span>
+        {canComment && (
+          <button class="comment__reply" data-reply={c.id} type="button">Reply</button>
+        )}
+        {replies(c.id).map((r) => (
+          <div class="comment comment--reply">
+            <span class="comment__avatar">{initials(r.author_name)}</span>
+            <div>
+              <strong>{r.author_name || "Member"}</strong>
+              <p>{r.body}</p>
+              <span class="comment__meta">👍 {r.like_count}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  ))}
+  {canComment && (
+    <form id="comment-form" data-post={postId}>
+      <input type="hidden" name="parent_id" />
+      <textarea name="body" rows="3" placeholder="Write a comment" required></textarea>
+      <button type="submit">Comment</button>
+      <span class="form-note" hidden></span>
+    </form>
+  )}
+</section>
+
+<script>
+  const form = document.getElementById("comment-form") as HTMLFormElement | null;
+  document.querySelectorAll("[data-reply]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!form) return;
+      (form.elements.namedItem("parent_id") as HTMLInputElement).value =
+        (btn as HTMLElement).dataset.reply ?? "";
+      (form.elements.namedItem("body") as HTMLTextAreaElement).focus();
+    });
+  });
+  form?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const data = new FormData(form);
+    const note = form.querySelector(".form-note") as HTMLElement;
+    const res = await fetch("/api/community/feed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({
+        action: "create-comment",
+        post_id: form.dataset.post,
+        parent_id: data.get("parent_id") || undefined,
+        body: data.get("body"),
+      }),
+    });
+    const out = (await res.json().catch(() => ({}))) as { status?: string; error?: string };
+    if (res.ok && out.status === "published") location.reload();
+    else {
+      note.hidden = false;
+      note.textContent = res.ok ? "Waiting for approval." : (out.error ?? "Failed.");
+      if (res.ok) form.reset();
+    }
+  });
+</script>
+
+<style>
+  .comments { margin-top: 28px; display: flex; flex-direction: column; gap: 18px; }
+  .comment { display: flex; gap: 10px; }
+  .comment--reply { margin-top: 14px; }
+  .comment__avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); flex: none; }
+  .comment strong { font-size: 14px; }
+  .comment p { margin: 3px 0; font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; }
+  .comment__meta { font-size: 12.5px; opacity: 0.65; }
+  .comment__reply { margin-left: 12px; background: none; border: 0; padding: 0; font-size: 12.5px; font-weight: 600; color: inherit; opacity: 0.65; cursor: pointer; }
+  #comment-form { display: flex; flex-direction: column; gap: 10px; }
+  #comment-form textarea { padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; font: inherit; }
+  #comment-form button[type="submit"] { align-self: flex-end; padding: 8px 18px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; }
+  .form-note { font-size: 13px; opacity: 0.75; }
+</style>
