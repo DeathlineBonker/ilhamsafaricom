@@ -9,6 +9,7 @@ import { Features } from "lightningcss";
 import { connectedAppsDescriptor } from "./plugins/connected-apps/src/index.ts";
 import { mailketingDescriptor } from "./plugins/mailketing/src/index.ts";
 import { emailInboxDescriptor } from "./plugins/email-inbox/src/index.ts";
+import { communityDescriptor } from "./plugins/community/src/index.ts";
 
 export default defineConfig({
 	output: "server",
