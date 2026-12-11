@@ -105,7 +105,7 @@ export default defineConfig({
 		emdash({
 			database: d1({ binding: "DB", session: "auto", coalesce: true }),
 			storage: r2({ binding: "MEDIA" }),
-			plugins: [connectedAppsDescriptor, mailketingDescriptor, emailInboxDescriptor],
+			plugins: [connectedAppsDescriptor, mailketingDescriptor, emailInboxDescriptor, communityDescriptor],
 			authProviders: [google()],
 		}),
 	],
