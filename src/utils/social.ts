@@ -53,10 +53,4 @@ export const SOCIAL_LINKS: SocialLink[] = [
 		url: "https://t.me/ilhamsafarichannel",
 		icon: "ph:telegram-logo",
 	},
-	{
-		platform: "telegram-club",
-		label: "Telegram Club",
-		url: "https://t.me/ilhamsafariclub",
-		icon: "ph:telegram-logo",
-	},
 ];
