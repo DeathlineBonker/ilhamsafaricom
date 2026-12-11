@@ -2,6 +2,7 @@ import { definePlugin } from "emdash";
 import {
   ADMIN_PAGES,
   CATEGORIES_ROUTE,
+  CLASSROOM_ROUTE,
   INVITES_ROUTE,
   MODERATE_ROUTE,
   MODERATION_ROUTE,
@@ -13,6 +14,7 @@ import {
 } from "./constants";
 import {
   categoryInputSchema,
+  classroomInputSchema,
   inviteInputSchema,
   moderationInputSchema,
   summaryInputSchema,
@@ -25,6 +27,7 @@ const store = () => import("./store");
 const feed = () => import("./feed");
 const tiers = () => import("./tiers");
 const invites = () => import("./invites");
+const classroom = () => import("./classroom");
 
 export function createPlugin() {
   return definePlugin({
@@ -108,6 +111,22 @@ export function createPlugin() {
             return inv.listInvites();
           }
           return inv.listInvites();
+        },
+      },
+      [CLASSROOM_ROUTE]: {
+        input: classroomInputSchema,
+        permission: "plugins:manage",
+        request: { body: "json" },
+        handler: async (ctx: any) => {
+          const i = classroomInputSchema.parse(ctx.input);
+          const c = await classroom();
+          if (i.action === "create-course" && i.title)
+            return c.createCourse({ title: i.title, description: i.description, required_tier: i.required_tier ?? "standard" });
+          if (i.action === "delete-course" && i.course_id) return c.deleteCourse(i.course_id);
+          if (i.action === "create-lesson" && i.course_id && i.title)
+            return c.createLesson({ course_id: i.course_id, title: i.title, body: i.body, video_url: i.video_url });
+          if (i.action === "delete-lesson" && i.lesson_id) { await c.deleteLesson(i.lesson_id); return c.listCourses(null); }
+          return c.listCourses(null);
         },
       },
       [CATEGORIES_ROUTE]: {

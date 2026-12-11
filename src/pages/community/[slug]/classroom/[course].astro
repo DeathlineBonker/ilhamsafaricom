@@ -1,0 +1,72 @@
+---
+import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
+import { getCourse, listLessons } from "../../../../../plugins/community/src/classroom";
+import { TIER_LABELS, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
+import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
+import { checkAccess } from "../../../../../plugins/community/src/tiers";
+
+const { slug, course: courseId } = Astro.params;
+if (slug !== COMMUNITY_SLUG || !courseId) return new Response("Not found", { status: 404 });
+const community = await getCommunityBySlug(slug);
+const user = Astro.locals.user;
+if (user && community) await ensureMember(community.id, user);
+const course = await getCourse(courseId, user?.id ?? null);
+if (!community || !course) return new Response("Not found", { status: 404 });
+const unlocked = user ? await checkAccess(user.id, course.required_tier, "course", course.id) : false;
+const [memberCount, lessons] = await Promise.all([
+  countMembers(community.id),
+  unlocked ? listLessons(course.id, user?.id ?? null) : Promise.resolve([]),
+]);
+---
+
+<CommunityLayout title={course.title} community={community} memberCount={memberCount}
+  isMember={!!user} role={user?.role ?? 0} activeTab="classroom">
+  <a class="back" href={`${COMMUNITY_PATH}/classroom`}>← Classroom</a>
+  <h2 class="title">{course.title}</h2>
+  <p class="desc">{course.description}</p>
+  {!unlocked && (
+    <div class="locked">
+      <p>🔒 Unlock with {TIER_LABELS[course.required_tier]}</p>
+      <a href={`${COMMUNITY_PATH}/plans`}>UNLOCK WITH {TIER_LABELS[course.required_tier].toUpperCase()}</a>
+    </div>
+  )}
+  {lessons.map((lesson) => (
+    <section class="lesson">
+      <h3>{lesson.done ? "✓ " : ""}{lesson.title}</h3>
+      {videoEmbedUrl(lesson.video_url) && (
+        <iframe src={videoEmbedUrl(lesson.video_url)!} allowfullscreen loading="lazy" title={lesson.title}></iframe>
+      )}
+      {lesson.body && <div class="body">{lesson.body}</div>}
+      <button type="button" class="done" data-lesson={lesson.id}>
+        {lesson.done ? "Completed ✓" : "Mark complete"}
+      </button>
+    </section>
+  ))}
+</CommunityLayout>
+
+<script>
+  document.querySelectorAll("[data-lesson]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const res = await fetch("/api/community/feed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ action: "toggle-progress", lesson_id: (btn as HTMLElement).dataset.lesson }),
+      });
+      if (res.ok) location.reload();
+    });
+  });
+</script>
+
+<style>
+  .back { font-size: 13.5px; font-weight: 600; color: inherit; opacity: 0.65; text-decoration: none; }
+  .title { margin: 14px 0 0; font-size: 27px; font-weight: 700; letter-spacing: -0.02em; }
+  .desc { opacity: 0.8; line-height: 1.6; }
+  .locked { text-align: center; padding: 36px 16px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; }
+  .locked a { display: inline-block; margin-top: 12px; padding: 10px 22px; border-radius: 8px; background: #f5c518; color: #1c1a18; font-weight: 750; font-size: 13px; text-decoration: none; }
+  .lesson { margin-top: 26px; padding-top: 22px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+  .lesson h3 { margin: 0 0 12px; font-size: 18px; }
+  .lesson iframe { width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 12px; }
+  .body { margin-top: 12px; line-height: 1.7; white-space: pre-wrap; max-width: 68ch; }
+  .done { margin-top: 14px; padding: 8px 18px; border-radius: 8px; border: 0; background: #1c1a18; color: #fbf9f5; font-weight: 650; cursor: pointer; font: inherit; }
+</style>
