@@ -31,7 +31,7 @@ const fmt = (iso: string, tz: string) =>
 
 interface Draft {
   id?: string; title: string; description: string; starts: string; ends: string;
-  timezone: string; location: string; join_url: string;
+  timezone: string; location: string; join_url: string; cover_url: string;
   required_tier: TierSlot; status: "draft" | "published";
 }
 const blank = (): Draft => {
@@ -42,7 +42,7 @@ const blank = (): Draft => {
     title: "", description: "",
     starts: toLocalInput(start.toISOString(), "Asia/Singapore"),
     ends: toLocalInput(end.toISOString(), "Asia/Singapore"),
-    timezone: "Asia/Singapore", location: "", join_url: "",
+    timezone: "Asia/Singapore", location: "", join_url: "", cover_url: "",
     required_tier: "standard", status: "draft",
   };
 };
@@ -73,7 +73,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
       id: found.id, title: found.title, description: found.description,
       starts: toLocalInput(found.starts_at, found.timezone),
       ends: toLocalInput(found.ends_at, found.timezone),
-      timezone: found.timezone, location: found.location, join_url: found.join_url,
+      timezone: found.timezone, location: found.location, join_url: found.join_url, cover_url: found.cover_url ?? "",
       required_tier: found.required_tier, status: found.status === "published" ? "published" : "draft",
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -96,7 +96,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
         title: draft.title.trim(), description: draft.description,
         starts_at: fromLocalInput(draft.starts, draft.timezone),
         ends_at: fromLocalInput(draft.ends, draft.timezone),
-        timezone: draft.timezone, location: draft.location, join_url: draft.join_url.trim(),
+        timezone: draft.timezone, location: draft.location, join_url: draft.join_url.trim(), cover_url: draft.cover_url.trim(),
         required_tier: draft.required_tier, status: draft.status,
       };
       await call("events", body);
@@ -199,6 +199,11 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
               <label>Join link</label>
               <input value={draft.join_url} maxLength={500} inputMode="url"
                 onChange={(e) => edit({ join_url: e.target.value })} placeholder="https://…" />
+            </div>
+            <div className="cm-field">
+              <label>Cover image URL</label>
+              <input value={draft.cover_url} maxLength={500} inputMode="url"
+                onChange={(e) => edit({ cover_url: e.target.value })} placeholder="https://… (optional)" />
             </div>
             <div className="cm-field">
               <label>Status</label>

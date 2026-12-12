@@ -7,7 +7,7 @@ import { getDb } from "./store";
 import { memberTier, overrideIds } from "./tiers";
 
 const SELECT = `SELECT e.id, e.title, e.description, e.starts_at, e.ends_at,
-  e.timezone, e.location, e.join_url, e.required_tier, e.status,
+  e.timezone, e.location, e.join_url, e.cover_url, e.required_tier, e.status,
   (SELECT COUNT(*) FROM community_rsvps r WHERE r.event_id = e.id AND r.status = 'going') AS going_count,
   (SELECT r.status FROM community_rsvps r WHERE r.event_id = e.id AND r.user_id = ?) AS my_rsvp
   FROM community_events e`;
@@ -42,6 +42,7 @@ function checked(input: EventInput) {
   if (!input.title || !input.starts_at || !input.ends_at) throw new Error("Title, start and end are required");
   if (!validEventTimes(input.starts_at, input.ends_at)) throw new Error("End must be after start");
   if (input.join_url && !/^https:\/\//.test(input.join_url)) throw new Error("Join link must start with https://");
+  if (input.cover_url && !/^(https:\/\/|\/)/.test(input.cover_url)) throw new Error("Cover must be a URL");
   return {
     title: input.title,
     description: input.description ?? "",
@@ -50,6 +51,7 @@ function checked(input: EventInput) {
     timezone: input.timezone ?? "Asia/Singapore",
     location: input.location ?? "",
     join_url: input.join_url ?? "",
+    cover_url: input.cover_url ?? "",
     required_tier: input.required_tier ?? "standard",
     status: input.status ?? "draft",
   };
@@ -62,10 +64,10 @@ export async function createEvent(input: EventInput): Promise<{ id: string }> {
   const now = new Date().toISOString();
   await db.prepare(
     `INSERT INTO community_events (id, community_id, title, description, starts_at, ends_at,
-       timezone, location, join_url, required_tier, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       timezone, location, join_url, cover_url, required_tier, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(id, COMMUNITY_ID, v.title, v.description, v.starts_at, v.ends_at, v.timezone,
-    v.location, v.join_url, v.required_tier, v.status, now, now).run();
+    v.location, v.join_url, v.cover_url, v.required_tier, v.status, now, now).run();
   return { id };
 }
 
@@ -74,10 +76,10 @@ export async function updateEvent(id: string, input: EventInput): Promise<{ id: 
   const db = await getDb();
   await db.prepare(
     `UPDATE community_events SET title = ?, description = ?, starts_at = ?, ends_at = ?,
-       timezone = ?, location = ?, join_url = ?, required_tier = ?, status = ?, updated_at = ?
+       timezone = ?, location = ?, join_url = ?, cover_url = ?, required_tier = ?, status = ?, updated_at = ?
      WHERE id = ? AND community_id = ?`,
   ).bind(v.title, v.description, v.starts_at, v.ends_at, v.timezone, v.location,
-    v.join_url, v.required_tier, v.status, new Date().toISOString(), id, COMMUNITY_ID).run();
+    v.join_url, v.cover_url, v.required_tier, v.status, new Date().toISOString(), id, COMMUNITY_ID).run();
   return { id };
 }
 
