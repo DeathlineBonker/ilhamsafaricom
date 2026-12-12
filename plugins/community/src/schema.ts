@@ -241,6 +241,21 @@ const GAMIFICATION_DDL = [
 let ready: Promise<void> | null = null;
 
 // Idempotent: safe on every request, runs the DDL once per Worker isolate.
+
+const REVIEW_DDL = [
+  `CREATE TABLE IF NOT EXISTS community_reviews (
+     id TEXT PRIMARY KEY,
+     community_id TEXT NOT NULL REFERENCES community(id),
+     user_id TEXT NOT NULL,
+     rating INTEGER NOT NULL,
+     body TEXT NOT NULL DEFAULT '',
+     status TEXT NOT NULL DEFAULT 'visible',
+     created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL,
+     UNIQUE (community_id, user_id)
+   )`,
+];
+
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
     // Two parallel waves: tables first, then indexes. Index DDL is NOT
@@ -248,7 +263,7 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // creation ahead of the new community_events/community_rsvps tables
     // (Slice 6), D1 rejected with "no such table", and every community
     // route 404'd. Existing tables masked this: their indexes never raced.
-    const all = [...DDL, ...FEED_DDL, ...TIER_DDL, ...INVITE_DDL, ...CLASSROOM_DDL, ...CLASSROOM_V2_DDL, ...CALENDAR_DDL, ...GAMIFICATION_DDL];
+    const all = [...DDL, ...FEED_DDL, ...TIER_DDL, ...INVITE_DDL, ...CLASSROOM_DDL, ...CLASSROOM_V2_DDL, ...CALENDAR_DDL, ...GAMIFICATION_DDL, ...REVIEW_DDL];
     const isIndex = (s: string) => /^\s*CREATE INDEX/i.test(s);
     await Promise.all(all.filter((s) => !isIndex(s)).map((statement) => db.prepare(statement).run()));
     await Promise.all(all.filter(isIndex).map((statement) => db.prepare(statement).run()));

@@ -8,6 +8,7 @@ import { memberTier } from "../../plugins/community/src/tiers";
 import { railData } from "../../plugins/community/src/store";
 import { leaderboard } from "../../plugins/community/src/gamification";
 import { levelForPoints } from "../../plugins/community/src/rules";
+import { robotsFor } from "../../plugins/community/src/seo";
 
 interface Props {
   title: string;
@@ -17,8 +18,11 @@ interface Props {
   role?: number;
   activeTab?: "community" | "about" | "classroom" | "calendar" | "members" | "quests" | "leaderboard" | "none";
   rail?: boolean;
+  indexable?: boolean;
+  description?: string;
+  jsonLd?: Record<string, unknown> | null;
 }
-const { title, community, memberCount, isMember, role = 0, activeTab = "community", rail = true } = Astro.props;
+const { title, community, memberCount, isMember, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd } = Astro.props;
 const [railInfo, viewerTier, topMembers] = await Promise.all([
   rail ? railData() : Promise.resolve(null),
   Astro.locals.user ? memberTier(Astro.locals.user.id) : Promise.resolve("standard" as const),
@@ -31,7 +35,7 @@ const showUpgrade = role < 20 && viewerTier === "standard";
 const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member";
 ---
 
-<Base title={title === community.name ? title : `${title} | ${community.name}`} description={community.description} chrome={false}>
+<Base title={title === community.name ? title : `${title} | ${community.name}`} description={description ?? community.description} image={community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={community.visibility === "private" ? null : jsonLd} chrome={false}>
   <section class="cm">
     <div class="cm__topbar">
       <a class="cm__back" href="/">← ilhamsafari.com</a>
