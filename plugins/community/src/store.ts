@@ -176,7 +176,7 @@ export async function overviewStats() {
     (await db.prepare(sql).bind(...binds).first<{ n: number }>())?.n ?? 0;
   const since = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
   // All independent: one parallel wave instead of 9 sequential round trips.
-  const [tierRows, recent, log, memberCount, pendingPosts, pendingComments, courses, activeInvites, joined30d] =
+  const [tierRows, recent, log, memberCount, pendingPosts, pendingComments, courses, activeInvites, joined30d, coursesPublished, visRow] =
     await Promise.all([
       db.prepare("SELECT tier, COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active' GROUP BY tier")
         .bind(COMMUNITY_ID).all<{ tier: string; n: number }>(),
@@ -192,11 +192,15 @@ export async function overviewStats() {
       one("SELECT COUNT(*) AS n FROM community_courses WHERE community_id = ?", COMMUNITY_ID),
       one("SELECT COUNT(*) AS n FROM community_invites WHERE community_id = ? AND status = 'active'", COMMUNITY_ID),
       one("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND joined_at >= ?", COMMUNITY_ID, since),
+      one("SELECT COUNT(*) AS n FROM community_courses WHERE community_id = ? AND status = 'published'", COMMUNITY_ID),
+      db.prepare("SELECT visibility FROM community WHERE id = ?").bind(COMMUNITY_ID).first<{ visibility: string }>(),
     ]);
   return {
     member_count: memberCount,
     waiting: pendingPosts + pendingComments,
     courses,
+    courses_published: coursesPublished,
+    visibility: visRow?.visibility ?? "public",
     active_invites: activeInvites,
     tier_counts: Object.fromEntries((tierRows.results ?? []).map((r) => [r.tier, r.n])),
     recent_members: recent.results ?? [],

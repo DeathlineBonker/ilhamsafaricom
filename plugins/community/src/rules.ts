@@ -73,6 +73,8 @@ export interface OverviewStats {
   member_count: number;
   waiting: number;
   courses: number;
+  courses_published: number;
+  visibility: string;
   active_invites: number;
   tier_counts: Record<string, number>;
   recent_members: { user_id: string; display_name: string; email: string; tier: string; joined_at: string }[];
@@ -282,6 +284,12 @@ export const inviteInputSchema = z.object({
 });
 
 // Pure invite validity: active, uses left, email match when bound.
+/** Invite expiry (bug hunt 2): omitted -> 30 days, explicit 0 -> never. */
+export function inviteExpiresAt(expiresDays: number | undefined, now: Date = new Date()): string | null {
+  if (expiresDays === 0) return null;
+  return new Date(now.getTime() + (expiresDays ?? 30) * 24 * 3600 * 1000).toISOString();
+}
+
 export function inviteUsable(
   invite: { status: string; uses: number; max_uses: number; email: string | null; expires_at?: string | null },
   userEmail: string,

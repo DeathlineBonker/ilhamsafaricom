@@ -1,6 +1,6 @@
 // Invite data door (Slice 4). Link invites and email-bound invites grant a tier.
 import { COMMUNITY_ID } from "./constants";
-import { inviteRedeemAllowed, inviteUsable, tierRank, type InviteRow, type TierSlot } from "./rules";
+import { inviteExpiresAt, inviteRedeemAllowed, inviteUsable, tierRank, type InviteRow, type TierSlot } from "./rules";
 import { getDb } from "./store";
 
 // P1-8: 12 chars over a 31-symbol alphabet (~59 bits), up from 9 (~45).
@@ -59,9 +59,7 @@ export async function createInvite(input: {
     uses: 0,
     status: "active",
     created_at: new Date().toISOString(),
-    expires_at: input.expires_days
-      ? new Date(Date.now() + input.expires_days * 24 * 3600 * 1000).toISOString()
-      : null,
+    expires_at: inviteExpiresAt(input.expires_days),
   };
   await db
     .prepare(

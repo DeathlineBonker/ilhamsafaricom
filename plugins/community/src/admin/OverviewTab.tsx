@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { AdminLogEntry, OverviewStats } from "../rules";
-import { Badge, EditorWindow, EmptyState, Row, SectionHeader, tierVariant } from "./ui";
+import { Badge, EditorWindow, EmptyState, Row, SectionHeader, tierVariant, useConfirm } from "./ui";
 
 interface QueueItem {
   kind: "post" | "comment";
@@ -37,6 +37,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [focusIdx, setFocusIdx] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [confirmDialog, askConfirm] = useConfirm();
   const [log, setLog] = useState<{ entries: AdminLogEntry[]; total: number; page: number; pages: number } | null>(null);
   const [logFilter, setLogFilter] = useState("");
   const [reviewing, setReviewing] = useState<QueueItem | null>(null);
@@ -126,12 +127,13 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
 
   return (
     <>
+      {confirmDialog}
       {stats && <div className="cm-card">
         <div className="cm-stats">
           {stat(stats.member_count, "Members", "members")}
           {stat(stats.joined_30d, "Joined (30d)", "members")}
-          {stat(stats.waiting, "Waiting for moderation", "overview")}
-          {stat(stats.courses, "Courses", "classroom")}
+          {stat(stats.waiting, "Moderation", "overview")}
+          {stat(stats.courses, `Courses · ${stats.courses_published} published`, "classroom")}
           {stat(stats.active_invites, "Active invites", "plans")}
         </div>
         <div className="cm-actions">
@@ -141,6 +143,13 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
             </Badge>
           ))}
         </div>
+        <p className="cm-muted" style={{ marginTop: 14 }}>
+          Visibility: <strong>{stats.visibility === "private" ? "Private" : "Public"}</strong>
+          {" — "}{stats.visibility === "private"
+            ? "only active members can see inside; search engines are blocked."
+            : "anyone can read the feed and About; both are indexable."}{" "}
+          <button type="button" className="cm-ghost" onClick={() => onNavigate?.("settings")}>Change in Settings →</button>
+        </p>
         {error && <p className="cm-error">{error}</p>}
       </div>}
 
@@ -299,7 +308,15 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
             onClick={async () => {
               setBusy(true);
               try {
-                const r = await call<{ scanned: number; orphans: number; deleted: number }>("overview", { action: "cleanup-orphans" });
+                const dry = await call<{ scanned: number; orphans: number }>("overview", { action: "cleanup-orphans", dry_run: true });
+                if (dry.orphans === 0) { notify(`Scanned ${dry.scanned} uploads — no orphans to delete.`); return; }
+                const ok = await askConfirm({
+                  title: `Delete ${dry.orphans} orphan upload${dry.orphans === 1 ? "" : "s"}?`,
+                  body: `Scanned ${dry.scanned} uploads. ${dry.orphans} file(s) older than 7 days are not referenced by any post, course, event, or lesson. Deleting is permanent.`,
+                  confirmLabel: "Delete orphans", danger: true,
+                });
+                if (!ok) return;
+                const r = await call<{ scanned: number; deleted: number }>("overview", { action: "cleanup-orphans" });
                 notify(`Scanned ${r.scanned} uploads, deleted ${r.deleted} orphans.`);
               } catch { notify("Cleanup failed."); } finally { setBusy(false); }
             }}>
