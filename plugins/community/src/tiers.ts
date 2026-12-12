@@ -1,6 +1,6 @@
 // Tier data door (Slice 3). Fixed Skool slots: standard, premium, vip.
 import { COMMUNITY_ID } from "./constants";
-import { TIER_SLOTS, canAccess, type TierRow, type TierSlot } from "./rules";
+import { TIER_SLOTS, canAccess, levelForPoints, type TierRow, type TierSlot } from "./rules";
 import { getDb } from "./store";
 import { logAdmin } from "./members";
 
@@ -139,4 +139,30 @@ export async function overrideIds(userId: string, resourceType: string): Promise
     .bind(userId, resourceType)
     .all<{ resource_id: string }>();
   return new Set((rows.results ?? []).map((r) => r.resource_id));
+}
+
+// Gate actor context in 2 queries: membership tier/points + all overrides.
+export interface GateContext {
+  activeMember: boolean; tier: TierSlot; points: number; level: number;
+  overrides: Set<string>; // "type:id"
+}
+export async function gateContext(userId: string | null): Promise<GateContext> {
+  const empty: GateContext = { activeMember: false, tier: "standard", points: 0, level: 1, overrides: new Set() };
+  if (!userId) return empty;
+  const db = await getDb();
+  const [row, ov] = await Promise.all([
+    db.prepare(
+      "SELECT tier, points_total FROM community_memberships WHERE community_id = ? AND user_id = ? AND status = 'active'",
+    ).bind(COMMUNITY_ID, userId).first<{ tier: string; points_total: number }>(),
+    db.prepare("SELECT resource_type, resource_id FROM community_overrides WHERE user_id = ?")
+      .bind(userId).all<{ resource_type: string; resource_id: string }>(),
+  ]);
+  if (!row) return empty;
+  const points = row.points_total ?? 0;
+  return {
+    activeMember: true,
+    tier: (TIER_SLOTS as readonly string[]).includes(row.tier ?? "") ? (row.tier as TierSlot) : "standard",
+    points, level: levelForPoints(points),
+    overrides: new Set((ov.results ?? []).map((r) => `${r.resource_type}:${r.resource_id}`)),
+  };
 }
