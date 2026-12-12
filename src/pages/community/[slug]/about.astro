@@ -25,6 +25,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
 >
   <div class="about-card">
     {community.cover_url && <img class="about-cover" src={community.cover_url} alt="" decoding="async" fetchpriority="high" />}
+    <div class="about-body">
     <h2>{community.name}</h2>
     <p class="about-meta">
       {community.visibility === "private" ? "Private" : "Public"} · {memberCount} member{memberCount === 1 ? "" : "s"} · {priceLine}
@@ -33,12 +34,14 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
     <p class="about">{community.description}</p>
     {!user && <a class="join" href={`${COMMUNITY_PATH}/join`}>Join</a>}
     {user && <a class="join" href={`${COMMUNITY_PATH}/plans`}>See plans</a>}
+    </div>
   </div>
 </CommunityLayout>
 
 <style>
-  .about-card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 22px; }
-  .about-cover { width: calc(100% + 44px); margin: -22px -22px 18px; aspect-ratio: 16/9; object-fit: cover; border-radius: 14px 14px 0 0; display: block; }
+  .about-card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; overflow: hidden; }
+  .about-body { padding: 22px; }
+  .about-cover { width: 100%; max-width: none; aspect-ratio: 16/9; object-fit: cover; object-position: center; display: block; }
   .about-card h2 { margin: 0; font-size: 24px; }
   .about-meta { margin: 8px 0 0; font-size: 14px; opacity: 0.7; }
   .about-owner { margin: 10px 0 0; font-size: 14px; font-weight: 600; }

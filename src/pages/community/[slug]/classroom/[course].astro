@@ -54,7 +54,7 @@ const groups = [
 ---
 
 <CommunityLayout title={course.title} community={community} memberCount={memberCount}
-  isMember={!!user} role={user?.role ?? 0} activeTab="classroom">
+  isMember={!!user} role={user?.role ?? 0} activeTab="classroom" rail={false}>
   {!unlocked && (
     <div class="locked">
       {course.cover_url && <img src={course.cover_url} alt="" decoding="async" />}
@@ -140,7 +140,7 @@ const groups = [
 
 <style>
   .locked { text-align: center; padding: 28px 16px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; }
-  .locked img { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 10px; filter: brightness(0.5); }
+  .locked img { width: 100%; max-width: none; aspect-ratio: 16/9; object-fit: cover; object-position: center; border-radius: 10px; filter: brightness(0.5); }
   .locked a { display: inline-block; margin-top: 12px; padding: 10px 22px; border-radius: 8px; background: #f5c518; color: #1c1a18; font-weight: 750; font-size: 13px; text-decoration: none; }
   .layout { display: grid; grid-template-columns: 240px 1fr; gap: 28px; align-items: start; }
   @media (max-width: 760px) { .layout { grid-template-columns: 1fr; } .lesson { order: -1; } }

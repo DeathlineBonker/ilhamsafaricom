@@ -1,8 +1,8 @@
 ---
 import type { PostRow } from "../../../plugins/community/src/rules";
 
-interface Props { post: PostRow; base: string }
-const { post, base } = Astro.props;
+interface Props { post: PostRow; base: string; canPin?: boolean }
+const { post, base, canPin = false } = Astro.props;
 const initialsOf = (name: string) =>
   (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 const initials = initialsOf(post.author_name);
@@ -18,6 +18,16 @@ const ago = (iso: string) => {
 ---
 
 <article class:list={["post", { "post--pinned": post.pinned === 1 }]}>
+  {canPin && (
+    <span class="post__menu">
+      <button type="button" class="post__menu-btn" aria-label="Post actions" aria-haspopup="menu">···</button>
+      <span class="post__menu-pop" role="menu" hidden>
+        <button type="button" role="menuitem" data-pin-post={post.id} data-pinned={post.pinned === 1 ? "1" : "0"}>
+          {post.pinned === 1 ? "Unpin post" : "Pin post"}
+        </button>
+      </span>
+    </span>
+  )}
   {post.pinned === 1 && <span class="post__pin"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 17v5M9 3h6l1 7 3 3H5l3-3 1-7Z"/></svg> Pinned</span>}
   <header class="post__head">
     <span class="post__avatar">{initials}</span>
@@ -64,5 +74,13 @@ const ago = (iso: string) => {
   .post__commenters { display: inline-flex; }
   .post__commenters span { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 8.5px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); border: 2px solid var(--color-bg, #fff); margin-left: -6px; }
   .post__commenters span:first-child { margin-left: 0; }
+  .post__menu { position: absolute; top: 8px; right: 10px; }
+  .post--pinned .post__menu { right: 86px; }
+  .post__menu-btn { background: none; border: 0; cursor: pointer; font-size: 18px; line-height: 1; padding: 6px 8px; color: inherit; opacity: 0.6; border-radius: 8px; }
+  .post__menu-btn:hover { opacity: 1; background: color-mix(in srgb, currentColor 8%, transparent); }
+  .post__menu-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 150px; padding: 6px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); background: var(--color-bg, #fff); box-shadow: 0 10px 30px rgba(0,0,0,0.14); }
+  .post__menu-pop[hidden] { display: none; }
+  .post__menu-pop button { display: block; width: 100%; text-align: left; background: none; border: 0; cursor: pointer; font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 7px; color: inherit; }
+  .post__menu-pop button:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
   .post__new { margin-left: auto; font-size: 13px; color: #2563eb; text-decoration: none; }
 </style>

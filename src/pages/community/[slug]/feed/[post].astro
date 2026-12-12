@@ -36,6 +36,11 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   ) : (
     <p class="meta"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> {post.like_count} · <a href={`${COMMUNITY_PATH}/sign-in`}>Sign in to join the discussion</a></p>
   )}
+  {user && (user.role ?? 0) >= 20 && (
+    <button id="pin-post" data-post={post.id} data-pinned={post.pinned === 1 ? "1" : "0"} type="button">
+      {post.pinned === 1 ? "Unpin post" : "Pin post"}
+    </button>
+  )}
   {user && (user.id === post.author_id || (user.role ?? 0) >= 20) && (
     <button id="delete-post" data-post={post.id} type="button">Delete post</button>
   )}
@@ -51,6 +56,16 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
 </CommunityLayout>
 
 <script>
+  const pinBtn = document.getElementById("pin-post") as HTMLButtonElement | null;
+  pinBtn?.addEventListener("click", async () => {
+    pinBtn.disabled = true;
+    const res = await fetch("/api/community/feed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "pin-post", post_id: pinBtn.dataset.post, pinned: pinBtn.dataset.pinned !== "1" }),
+    });
+    if (res.ok) location.reload(); else pinBtn.disabled = false;
+  });
   const btn = document.getElementById("like") as HTMLButtonElement | null;
   btn?.addEventListener("click", async () => {
     const res = await fetch("/api/community/feed", {
