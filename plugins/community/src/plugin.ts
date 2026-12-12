@@ -88,7 +88,7 @@ export function createPlugin() {
           if (i.action === "update" && i.slot)
             return t.updateTier(i.slot, i);
           if (i.action === "assign" && i.slot && i.user_id)
-            return t.assignTier(i.user_id, i.slot);
+            return t.assignTier(i.user_id, i.slot, String(ctx.user?.id ?? ctx.user?.email ?? "admin"));
           if ((i.action === "override" || i.action === "revoke") && i.user_id && i.resource_type && i.resource_id)
             return t.setOverride(i.user_id, i.resource_type, i.resource_id, i.action === "override");
           return t.listTiers();
@@ -110,14 +110,20 @@ export function createPlugin() {
               expires_days: i.expires_days,
             });
             if (i.action === "email" && i.email) {
-              if (!ctx.email) throw new Error("Email is not configured yet. Set up Mailketing first.");
-              const link = ctx.url(`/community/sdq/join?invite=${created.code}`);
-              await ctx.email.send({
-                to: i.email,
-                subject: "You're invited to Self Dev Quest",
-                text: `Join Self Dev Quest: ${link}`,
-                html: `<p>You're invited to <strong>Self Dev Quest</strong>.</p><p><a href="${link}">JOIN NOW</a></p>`,
-              });
+              try {
+                if (!ctx.email) throw new Error("Email is not configured yet. Set up Mailketing first.");
+                const link = ctx.url(`/community/sdq/join?invite=${created.code}`);
+                await ctx.email.send({
+                  to: i.email,
+                  subject: "You're invited to Self Dev Quest",
+                  text: `Join Self Dev Quest: ${link}`,
+                  html: `<p>You're invited to <strong>Self Dev Quest</strong>.</p><p><a href="${link}">JOIN NOW</a></p>`,
+                });
+              } catch (e) {
+                // No orphan invite when the email never left (audit M5).
+                await inv.revokeInvite(created.id);
+                throw e;
+              }
             }
             return inv.listInvites();
           }

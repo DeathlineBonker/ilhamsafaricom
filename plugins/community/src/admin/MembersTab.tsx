@@ -50,7 +50,7 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
   const act = async (body: Record<string, unknown>, msg: string) => {
     try {
       const updated = await call<MemberDetail | null>("members", body);
-      if (updated) setDetail(updated);
+      setDetail(updated); // null after Remove: membership deleted, close detail
       notify(msg);
       void load();
     } catch (e) {
@@ -58,7 +58,13 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
     }
   };
 
-  const assignTier = async (userId: string, slot: string) => {
+  const assignTier = async (userId: string, slot: string, current?: string, name?: string) => {
+    if (slot === current) return;
+    // Guard instant-apply select (audit C10): confirm before changing a tier.
+    if (!window.confirm(`Change ${name || "this member"} from ${TIER_LABELS[current as keyof typeof TIER_LABELS] ?? current} to ${TIER_LABELS[slot as keyof typeof TIER_LABELS] ?? slot}?`)) {
+      void load(); // reset the select to the real value
+      return;
+    }
     try {
       await call("tiers", { action: "assign", user_id: userId, slot });
       notify(`Tier set to ${TIER_LABELS[slot as keyof typeof TIER_LABELS]}.`);
@@ -137,7 +143,7 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
                 <td>{m.email || "—"}</td>
                 <td><Badge variant={statusVariant(m.status)}>{m.status}</Badge></td>
                 <td>
-                  <select value={m.tier} onChange={(e) => void assignTier(m.user_id, e.target.value)}>
+                  <select value={m.tier} aria-label={`Tier for ${m.display_name || m.email}`} onChange={(e) => void assignTier(m.user_id, e.target.value, m.tier, m.display_name || m.email)}>
                     {TIER_SLOTS.map((slot) => (
                       <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
                     ))}
@@ -214,7 +220,7 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
                   type="button"
                   className="cm-danger"
                   onClick={() => {
-                    if (window.confirm("Ban this member? They cannot post, comment, or use tier access."))
+                    if (window.confirm("Ban this member? They keep their account but cannot post, comment, use tier access, or rejoin until you unban them."))
                       void act({ action: "status", user_id: detail.user_id, status: "banned" }, "Member banned.");
                   }}
                 >
@@ -226,7 +232,7 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
                   type="button"
                   className="cm-danger"
                   onClick={() => {
-                    if (window.confirm("Remove this member from the community?"))
+                    if (window.confirm("Remove this member? Their membership and tier are deleted. They may sign up again later as a new Standard member. Use Ban instead to block them permanently."))
                       void act({ action: "status", user_id: detail.user_id, status: "removed" }, "Member removed.");
                   }}
                 >

@@ -57,8 +57,12 @@ export function PlansTab({ notify }: { notify: (msg: string) => void }) {
         action: "update", slot: tier.slot,
         price_label: tier.price_label, benefits: tier.benefits, active: tier.active === 1,
       });
-      setTiers(rows);
-      setSaved(Object.fromEntries(rows.map((t) => [t.slot, JSON.stringify(t)])));
+      // Merge only the saved tier; keep other cards' unsaved edits (audit M6).
+      const fresh = rows.find((t) => t.slot === tier.slot);
+      if (fresh) {
+        setTiers((prev) => prev.map((t) => (t.slot === tier.slot ? fresh : t)));
+        setSaved((prev) => ({ ...prev, [tier.slot]: JSON.stringify(fresh) }));
+      }
       notify(`${TIER_LABELS[tier.slot]} plan saved.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Save failed.");
@@ -69,9 +73,10 @@ export function PlansTab({ notify }: { notify: (msg: string) => void }) {
     if (busy) return;
     setBusy(true);
     try {
-      setInvites(await call<InviteResult>("invites", byEmail
+      await call<InviteResult>("invites", byEmail
         ? { action: "email", tier: inviteTier, email: inviteEmail, expires_days: expiresDays ? Number(expiresDays) : undefined }
-        : { action: "create", tier: inviteTier, max_uses: maxUses, expires_days: expiresDays ? Number(expiresDays) : undefined }));
+        : { action: "create", tier: inviteTier, max_uses: maxUses, expires_days: expiresDays ? Number(expiresDays) : undefined });
+      await loadInvites(invites?.page ?? 1); // preserve filter/search/page (audit M5)
       if (byEmail) setInviteEmail("");
       notify(byEmail ? "Email invite sent." : "Invite link created.");
     } catch (e) {

@@ -250,10 +250,16 @@ export interface ModerationQueue {
   comments: (CommentRow & { post_title: string })[];
 }
 
-export async function moderationQueue(page = 1): Promise<ModerationQueue & { total: number; page: number }> {
+// Pure pagination math for the unified moderation queue. Unit-tested.
+export function queuePage(total: number, page: number, limit = 20) {
+  const pages = Math.max(1, Math.ceil(total / limit));
+  const current = Math.min(Math.max(1, page), pages);
+  return { pages, current, offset: (current - 1) * limit, hasNext: current < pages, hasPrev: current > 1 };
+}
+
+export async function moderationQueue(page = 1): Promise<ModerationQueue & { total: number; page: number; pages: number }> {
   const db = await getDb();
   const limit = 20;
-  const offset = (Math.max(1, page) - 1) * limit;
   const totalRow = await db
     .prepare(
       `SELECT (SELECT COUNT(*) FROM community_posts WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL)
@@ -261,30 +267,41 @@ export async function moderationQueue(page = 1): Promise<ModerationQueue & { tot
     )
     .bind(COMMUNITY_ID, COMMUNITY_ID)
     .first<{ n: number }>();
-  const posts = await db
+  const total = totalRow?.n ?? 0;
+  const { pages, current, offset } = queuePage(total, page, limit);
+  // One unified ordering across posts+comments, one LIMIT (audit C7).
+  const ids = await db
     .prepare(
-      `${POST_SELECT} WHERE p.community_id = ? AND p.status = 'pending' AND p.deleted_at IS NULL ORDER BY p.created_at ASC LIMIT ? OFFSET ?`,
+      `SELECT kind, id FROM (
+         SELECT 'post' AS kind, id, created_at FROM community_posts
+          WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL
+         UNION ALL
+         SELECT 'comment' AS kind, id, created_at FROM community_comments
+          WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL
+       ) ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?`,
     )
-    .bind(COMMUNITY_ID, limit, offset)
-    .all<PostRow>();
-  const comments = await db
-    .prepare(
-      `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
-              cm.body, cm.status, cm.created_at, 0 AS like_count, p.title AS post_title
-       FROM community_comments cm
-       JOIN community_posts p ON p.id = cm.post_id
-       LEFT JOIN community_profiles pr ON pr.user_id = cm.author_id
-       WHERE cm.community_id = ? AND cm.status = 'pending' AND cm.deleted_at IS NULL
-       ORDER BY cm.created_at ASC LIMIT ? OFFSET ?`,
-    )
-    .bind(COMMUNITY_ID, limit, offset)
-    .all<CommentRow & { post_title: string }>();
-  return {
-    posts: posts.results ?? [],
-    comments: comments.results ?? [],
-    total: totalRow?.n ?? 0,
-    page: Math.max(1, page),
-  };
+    .bind(COMMUNITY_ID, COMMUNITY_ID, limit, offset)
+    .all<{ kind: string; id: string }>();
+  const rows = ids.results ?? [];
+  const postIds = rows.filter((r) => r.kind === "post").map((r) => r.id);
+  const commentIds = rows.filter((r) => r.kind === "comment").map((r) => r.id);
+  const posts = postIds.length
+    ? (await db.prepare(`${POST_SELECT} WHERE p.id IN (${postIds.map(() => "?").join(",")})`).bind(...postIds).all<PostRow>()).results ?? []
+    : [];
+  const comments = commentIds.length
+    ? (await db.prepare(
+        `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
+                cm.body, cm.status, cm.created_at, 0 AS like_count, p.title AS post_title
+         FROM community_comments cm
+         JOIN community_posts p ON p.id = cm.post_id
+         LEFT JOIN community_profiles pr ON pr.user_id = cm.author_id
+         WHERE cm.id IN (${commentIds.map(() => "?").join(",")})`,
+      ).bind(...commentIds).all<CommentRow & { post_title: string }>()).results ?? []
+    : [];
+  const order = new Map(rows.map((r, i) => [r.id, i]));
+  posts.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+  comments.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+  return { posts, comments, total, page: current, pages };
 }
 
 export async function moderate(
