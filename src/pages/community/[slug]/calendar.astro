@@ -7,7 +7,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listEvents } from "../../../../plugins/community/src/events";
-import { TIER_LABELS, addToCalendarLinks, canAccess, monthCells } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, addToCalendarLinks, canAccess, monthCells, canReadInside } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { memberTier, overrideIds } from "../../../../plugins/community/src/tiers";
 
@@ -16,8 +16,9 @@ if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const user = Astro.locals.user;
-if (community.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-if (user) await ensureMember(community.id, user);
+const memberStatus = user ? await ensureMember(community.id, user) : null;
+if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
+const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
 const isStaff = (user?.role ?? 0) >= 20;
 
 const now = new Date();
@@ -64,7 +65,7 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
 ---
 
 <CommunityLayout title="Calendar" community={community} memberCount={memberCount}
-  isMember={!!user} role={user?.role ?? 0} activeTab="calendar" rail={view === "list"}>
+  isMember={isActiveMember} role={user?.role ?? 0} activeTab="calendar" rail={view === "list"}>
   <div class="cal-card">
     <div class="cal-head">
       <span class="cal-head__left">

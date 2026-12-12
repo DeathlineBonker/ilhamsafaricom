@@ -5,7 +5,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listQuests, listSubmissions } from "../../../../plugins/community/src/gamification";
-import { TIER_LABELS, canAccess } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, canAccess, canReadInside } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { memberTier, overrideIds } from "../../../../plugins/community/src/tiers";
 
@@ -14,8 +14,9 @@ if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const user = Astro.locals.user;
-if (community.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-if (user) await ensureMember(community.id, user);
+const memberStatus = user ? await ensureMember(community.id, user) : null;
+if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
+const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
 const [memberCount, quests, tier, overrides] = await Promise.all([
   countMembers(community.id),
   listQuests(user?.id ?? null),
@@ -33,7 +34,7 @@ const statusLabel: Record<string, string> = {
 ---
 
 <CommunityLayout title="Quests" community={community} memberCount={memberCount}
-  isMember={!!user} role={user?.role ?? 0} activeTab="quests">
+  isMember={isActiveMember} role={user?.role ?? 0} activeTab="quests">
   {(user?.role ?? 0) >= 20 && (
     <div class="staff-bar">
       <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#quests`}>Manage quests</a>

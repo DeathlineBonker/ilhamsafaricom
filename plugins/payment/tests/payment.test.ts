@@ -27,3 +27,34 @@ describe("moota matching", () => {
   });
   test("formatIdr", () => { expect(formatIdr(150123)).toContain("150"); });
 });
+
+describe("P0 mutation replay guard", () => {
+  const order = {
+    id: "o1", total: 150123,
+    created_at: "2026-12-12T10:00:00.000Z", expires_at: "2026-12-13T10:00:00.000Z",
+  };
+  const mut = (over: object) => ({
+    account_number: "1234567890", amount: 150123, type: "CR",
+    mutation_id: "m1", date: "2026-12-12T11:00:00.000Z", ...over,
+  });
+  test("fresh in-window mutation matches", () => {
+    expect(matchMutations([order], [mut({})]).length).toBe(1);
+  });
+  test("already-consumed mutation_id never pays again", () => {
+    expect(matchMutations([order], [mut({})], { usedMutationIds: new Set(["m1"]) }).length).toBe(0);
+  });
+  test("old mutation cannot pay a future order (replay)", () => {
+    expect(matchMutations([order], [mut({ date: "2026-12-01T11:00:00.000Z" })]).length).toBe(0);
+  });
+  test("mutation after expiry does not match; missing date rejected", () => {
+    expect(matchMutations([order], [mut({ date: "2026-12-14T11:00:00.000Z" })]).length).toBe(0);
+    expect(matchMutations([order], [mut({ date: undefined })]).length).toBe(0);
+  });
+  test("account mismatch rejected, formatted account accepted", () => {
+    expect(matchMutations([order], [mut({ account_number: "999" })], { accountNumber: "1234567890" }).length).toBe(0);
+    expect(matchMutations([order], [mut({})], { accountNumber: "1234-5678-90" }).length).toBe(1);
+  });
+  test("space-separated Moota date parses", () => {
+    expect(matchMutations([order], [mut({ date: "2026-12-12 11:00:00" })]).length).toBe(1);
+  });
+});

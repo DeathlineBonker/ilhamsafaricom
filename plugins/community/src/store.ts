@@ -1,7 +1,7 @@
 // The one door to community data (data layer B: plugin-owned D1 tables).
 // Astro pages and plugin routes both go through here; no SQL anywhere else.
 import { COMMUNITY_ID } from "./constants";
-import type { Community, CommunitySummary, CommunityUpdate } from "./rules";
+import { autoJoinAllowed, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
 import { ensureSchema, type D1DatabaseLike } from "./schema";
 
 export const getDb = async (): Promise<D1DatabaseLike> => {
@@ -27,33 +27,69 @@ export interface MemberIdentity {
   role?: number;
 }
 
-// Idempotent: joining twice, or a team account opening the community, keeps one row.
-// Team accounts are members too (staff role only adds admin surfaces).
-// Per-isolate memo: ensureMember runs on every member page load; the
-// INSERT OR IGNORE pair is idempotent, so skip repeats for 5 minutes.
-// (Ban/remove unaffected: this never reactivates a membership.)
-const ensured = new Map<string, number>();
-export async function ensureMember(communityId: string, user: MemberIdentity): Promise<void> {
-  const key = `${communityId}:${user.id}`;
-  if ((ensured.get(key) ?? 0) > Date.now()) return;
+export async function membershipStatus(communityId: string, userId: string): Promise<string | null> {
   const db = await getDb();
+  const row = await db
+    .prepare("SELECT status FROM community_memberships WHERE community_id = ? AND user_id = ?")
+    .bind(communityId, userId)
+    .first<{ status: string }>();
+  return row?.status ?? null;
+}
+
+/** P0: every member write goes through here. Staff bypass; everyone else
+ *  needs an ACTIVE membership row (banned/left/non-member all blocked). */
+export async function assertActiveMember(user: { id: string; role?: number }): Promise<void> {
+  if ((user.role ?? 0) >= 20) return;
+  const status = await membershipStatus(COMMUNITY_ID, user.id);
+  if (!writeAllowed(user.role ?? 0, status))
+    throw new Error("Your membership is not active.");
+}
+
+// Idempotent membership creation, gated (P0): opening a tab auto-joins
+// ONLY a public+open community. Private/invite-only requires explicitJoin
+// (the /join flow after invite validation); staff always ensure.
+// Returns the membership status, or null when no membership was created.
+// Never reactivates an existing banned/left row.
+export async function ensureMember(
+  communityId: string,
+  user: MemberIdentity,
+  opts: { explicitJoin?: boolean } = {},
+): Promise<string | null> {
+  const db = await getDb();
+  const row = await db.prepare(
+    `SELECT c.visibility, c.join_mode, m.status AS status
+     FROM community c
+     LEFT JOIN community_memberships m ON m.community_id = c.id AND m.user_id = ?
+     WHERE c.id = ?`,
+  ).bind(user.id, communityId).first<{ visibility: string; join_mode: string; status: string | null }>();
+  if (!row) return null;
   const now = new Date().toISOString();
+  if (row.status) {
+    // Existing member (any status): keep staff_role/profile truthful only.
+    await Promise.all([
+      ...(user.role !== undefined
+        ? [db.prepare(
+            "UPDATE community_memberships SET staff_role = ? WHERE community_id = ? AND user_id = ? AND staff_role <> ?",
+          ).bind(user.role, communityId, user.id, user.role).run()]
+        : []),
+      db.prepare(
+        `INSERT OR IGNORE INTO community_profiles (user_id, display_name, updated_at) VALUES (?, ?, ?)`,
+      ).bind(user.id, user.name ?? "", now).run(),
+    ]);
+    return row.status;
+  }
+  const mayCreate = opts.explicitJoin || (user.role ?? 0) >= 20 || autoJoinAllowed(row);
+  if (!mayCreate) return null;
   await Promise.all([
     db.prepare(
       `INSERT OR IGNORE INTO community_memberships (id, community_id, user_id, email, status, joined_at, staff_role)
        VALUES (?, ?, ?, ?, 'active', ?, ?)`,
-    ).bind(key, communityId, user.id, user.email ?? "", now, user.role ?? 0).run(),
-    // Keep the directory's Admin label truthful when staff role changes.
-    ...(user.role !== undefined
-      ? [db.prepare(
-          "UPDATE community_memberships SET staff_role = ? WHERE community_id = ? AND user_id = ? AND staff_role <> ?",
-        ).bind(user.role, communityId, user.id, user.role).run()]
-      : []),
+    ).bind(`${communityId}:${user.id}`, communityId, user.id, user.email ?? "", now, user.role ?? 0).run(),
     db.prepare(
       `INSERT OR IGNORE INTO community_profiles (user_id, display_name, updated_at) VALUES (?, ?, ?)`,
     ).bind(user.id, user.name ?? "", now).run(),
   ]);
-  ensured.set(key, Date.now() + 5 * 60_000);
+  return "active";
 }
 
 export async function isMember(communityId: string, userId: string): Promise<boolean> {
@@ -222,7 +258,6 @@ export async function leaveCommunity(userId: string): Promise<{ ok: boolean; err
   await db.prepare(
     "UPDATE community_memberships SET status = 'left', tier = 'standard' WHERE community_id = ? AND user_id = ?",
   ).bind(COMMUNITY_ID, userId).run();
-  ensured.delete(`${COMMUNITY_ID}:${userId}`);
   return { ok: true };
 }
 

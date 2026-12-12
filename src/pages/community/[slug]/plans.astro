@@ -3,7 +3,7 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { TIER_LABELS } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, canReadInside } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { listTiers, memberTier } from "../../../../plugins/community/src/tiers";
 
@@ -12,8 +12,9 @@ if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const user = Astro.locals.user;
-if (community.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-if (user) await ensureMember(community.id, user);
+const memberStatus = user ? await ensureMember(community.id, user) : null;
+if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
+const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
 const [memberCount, tiers, current] = await Promise.all([
   countMembers(community.id),
   listTiers(),
@@ -26,7 +27,7 @@ const visible = tiers.filter((t) => t.active === 1);
   title="Plans"
   community={community}
   memberCount={memberCount}
-  isMember={!!user}
+  isMember={isActiveMember}
   role={user?.role ?? 0}
   activeTab="none"
 >

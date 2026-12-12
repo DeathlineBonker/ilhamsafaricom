@@ -15,7 +15,7 @@ import { renderToHTMLString } from "@tiptap/static-renderer";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { getCourse, getCourseAdmin, getLessonBody, listLessons, listModules } from "../../../../../plugins/community/src/classroom";
-import { TIER_LABELS, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
+import { TIER_LABELS, canReadInside, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { checkAccess } from "../../../../../plugins/community/src/tiers";
 
@@ -23,8 +23,9 @@ const { slug, course: courseId } = Astro.params;
 if (slug !== COMMUNITY_SLUG || !courseId) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 const user = Astro.locals.user;
-if (community?.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-if (user && community) await ensureMember(community.id, user);
+const memberStatus = user && community ? await ensureMember(community.id, user) : null;
+if (community && !canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
+const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
 // Draft courses are invisible to members; staff preview them (Admin Depth B).
 const course = (await getCourse(courseId, user?.id ?? null))
   ?? ((user?.role ?? 0) >= 20 ? await getCourseAdmin(courseId) : null);
@@ -57,7 +58,7 @@ const groups = [
 ---
 
 <CommunityLayout title={course.title} community={community} memberCount={memberCount}
-  isMember={!!user} role={user?.role ?? 0} activeTab="classroom" rail={false}>
+  isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false}>
   {!unlocked && (
     <div class="locked">
       {course.cover_url && <img src={course.cover_url} alt="" decoding="async" />}

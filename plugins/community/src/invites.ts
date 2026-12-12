@@ -94,6 +94,19 @@ export async function bulkRevokeInvites(ids: string[]): Promise<{ count: number 
   return { count };
 }
 
+// Validate an invite WITHOUT consuming it (join gate: a bogus code must
+// not create membership in a private/invite-only community).
+export async function peekInvite(inviteCode: string, userEmail: string): Promise<boolean> {
+  const db = await getDb();
+  const invite = await db
+    .prepare(
+      "SELECT id, code, tier, email, max_uses, uses, status, created_at, expires_at FROM community_invites WHERE code = ?",
+    )
+    .bind(inviteCode)
+    .first<InviteRow>();
+  return !!invite && inviteUsable(invite, userEmail);
+}
+
 // Redeem for a signed-in member: grants the invite tier, counts the use.
 export async function redeemInvite(
   inviteCode: string,
@@ -108,9 +121,11 @@ export async function redeemInvite(
     .first<InviteRow>();
   if (!invite || !inviteUsable(invite, user.email)) return null;
   const member = await db
-    .prepare("SELECT tier FROM community_memberships WHERE community_id = ? AND user_id = ?")
+    .prepare("SELECT tier, status FROM community_memberships WHERE community_id = ? AND user_id = ?")
     .bind(COMMUNITY_ID, user.id)
-    .first<{ tier: TierSlot }>();
+    .first<{ tier: TierSlot; status: string }>();
+  // Banned/left/non-member cannot redeem (invite is not a ban bypass).
+  if (!member || member.status !== "active") return null;
   if (member && tierRank(member.tier) >= tierRank(invite.tier)) return member.tier;
   // Atomic claim (P0): the uses<max_uses guard lives in the UPDATE itself,
   // so two concurrent redeems of a max_uses=1 invite cannot both succeed

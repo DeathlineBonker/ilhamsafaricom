@@ -14,7 +14,8 @@ const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const user = Astro.locals.user;
 if (!user) return Astro.redirect(`${COMMUNITY_PATH}/join?plan=${Astro.url.searchParams.get("tier") ?? "premium"}`);
-await ensureMember(community.id, user);
+const memberStatus = await ensureMember(community.id, user);
+const isActiveMember = memberStatus === "active" || (user.role ?? 0) >= 20;
 const tierParam = Astro.url.searchParams.get("tier");
 const orderId = Astro.url.searchParams.get("order");
 let order = orderId ? await getOrder(orderId) : null;
@@ -27,7 +28,7 @@ if (!order && (tierParam === "premium" || tierParam === "vip")) {
 const [memberCount, settings] = await Promise.all([countMembers(community.id), paymentSettings()]);
 ---
 <CommunityLayout title="Checkout" community={community} memberCount={memberCount}
-  isMember={true} role={user.role ?? 0} activeTab="none">
+  isMember={isActiveMember} role={user.role ?? 0} activeTab="none">
   <h2 class="co-title">Checkout</h2>
   {error && <p class="co-error">{error}</p>}
   {!order && !error && <p>Pick a plan first. <a href={`${COMMUNITY_PATH}/plans`}>See plans</a></p>}

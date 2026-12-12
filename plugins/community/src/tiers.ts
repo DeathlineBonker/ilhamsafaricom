@@ -122,9 +122,12 @@ export async function checkAccess(
     )
     .bind(userId, resourceType, resourceId, COMMUNITY_ID, userId)
     .first<{ tier: string; has_override: number }>();
-  const tier = (TIER_SLOTS as readonly string[]).includes(row?.tier ?? "")
-    ? (row!.tier as TierSlot) : "standard";
-  return canAccess(tier, requiredTier, !!row?.has_override);
+  // P0: no active membership row = no access at all (was: defaulted to
+  // standard, so banned/left/non-members opened standard resources).
+  if (!row) return false;
+  const tier = (TIER_SLOTS as readonly string[]).includes(row.tier ?? "")
+    ? (row.tier as TierSlot) : "standard";
+  return canAccess(tier, requiredTier, !!row.has_override);
 }
 
 // Batch: all override resource ids of one type for a user (grid pages

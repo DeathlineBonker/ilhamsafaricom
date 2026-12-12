@@ -12,7 +12,7 @@ import {
   type QuestRow,
   type SubmissionRow,
 } from "./rules";
-import { getDb } from "./store";
+import { assertActiveMember, getDb } from "./store";
 import { memberTier, overrideIds } from "./tiers";
 
 const now = () => new Date().toISOString();
@@ -53,8 +53,9 @@ export async function onLikeToggled(
   if (!liked) return revokePoints(key);
   const db = await getDb();
   const table = targetType === "post" ? "community_posts" : "community_comments";
-  const row = await db.prepare(`SELECT author_id FROM ${table} WHERE id = ?`)
-    .bind(targetId).first<{ author_id: string }>();
+  const row = await db.prepare(
+    `SELECT author_id FROM ${table} WHERE id = ? AND status = 'published' AND deleted_at IS NULL`,
+  ).bind(targetId).first<{ author_id: string }>();
   if (!row || row.author_id === likerId) return;
   await awardPoints(row.author_id, `like_${targetType}`, 1, key);
 }
@@ -243,7 +244,9 @@ export async function deleteQuest(id: string): Promise<{ id: string; deleted: tr
 export async function submitQuest(
   user: { id: string; role: number }, questId: string, body: string, linkUrl: string,
 ): Promise<{ id: string; status: string }> {
+  await assertActiveMember(user);
   if (!body.trim() && !linkUrl.trim()) throw new Error("Write your submission or add a link");
+  if (body.length > 5000 || linkUrl.length > 500) throw new Error("Submission is too long");
   if (linkUrl && !/^https:\/\//.test(linkUrl)) throw new Error("Link must start with https://");
   const db = await getDb();
   const quest = await db.prepare(
