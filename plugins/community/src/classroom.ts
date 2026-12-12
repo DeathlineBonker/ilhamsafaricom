@@ -67,6 +67,32 @@ export async function listLessons(courseId: string, userId: string | null): Prom
   return rows.results ?? [];
 }
 
+// Gate Stage 4: reading order = sidebar visual order — modules in
+// sort_order, lessons within their module (input already sort_ordered),
+// then ungrouped lessons last. Lessons pointing at a missing module fall
+// into the ungrouped tail instead of vanishing. Pure. Unit-tested.
+export function orderedLessons<T extends { module_id: string | null }>(
+  modules: { id: string }[], lessons: T[],
+): T[] {
+  const known = new Set(modules.map((m) => m.id));
+  return [
+    ...modules.flatMap((m) => lessons.filter((l) => l.module_id === m.id)),
+    ...lessons.filter((l) => !l.module_id || !known.has(l.module_id)),
+  ];
+}
+
+// Pure: prev/next around the current lesson in reading order. Unit-tested.
+export function lessonNeighbors<T extends { id: string }>(
+  ordered: T[], currentId: string | null,
+): { index: number; total: number; prev: T | null; next: T | null } {
+  const index = ordered.findIndex((l) => l.id === currentId);
+  return {
+    index, total: ordered.length,
+    prev: index > 0 ? ordered[index - 1] : null,
+    next: index >= 0 && index < ordered.length - 1 ? ordered[index + 1] : null,
+  };
+}
+
 // Body of the one lesson being read (listLessons stays slim: sidebar
 // fields only, not every lesson's rich text).
 export async function getLessonBody(id: string): Promise<{ body: string; body_json: string } | null> {
