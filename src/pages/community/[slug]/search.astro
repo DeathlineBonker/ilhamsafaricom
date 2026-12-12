@@ -1,0 +1,85 @@
+---
+// Global community search (Skool pattern): header search lands here with
+// Community / Classroom / Members result tabs. Same gates as the feed:
+// private community search needs active membership, nothing leaks.
+import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import PostCard from "../../../components/community/PostCard.astro";
+import { communityNotFound } from "../../../../plugins/community/src/notfound";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { listPosts } from "../../../../plugins/community/src/feed";
+import { listCourses } from "../../../../plugins/community/src/classroom";
+import { listMembers } from "../../../../plugins/community/src/members";
+import { canReadPublic } from "../../../../plugins/community/src/rules";
+import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+
+const { slug } = Astro.params;
+if (slug !== COMMUNITY_SLUG) return communityNotFound();
+const community = await getCommunityBySlug(slug);
+if (!community) return communityNotFound();
+const user = Astro.locals.user;
+const memberStatus = user ? await ensureMember(community.id, user, {}) : null;
+if (!canReadPublic(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
+const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
+const tabParam = Astro.url.searchParams.get("t");
+const tab = tabParam === "classroom" || tabParam === "members" ? tabParam : "community";
+if (q) {
+  const rl = await checkRateLimit(await getEnv(), "search", clientIp(Astro.request));
+  if (!rl.success) return tooManyRequests(rl.retryAfter);
+}
+const needle = q.toLowerCase();
+const [feed, courses, members] = q
+  ? await Promise.all([
+      listPosts(null, 1, 20, q),
+      listCourses(user?.id ?? null).then((cs) =>
+        cs.filter((c) => `${c.title} ${c.description}`.toLowerCase().includes(needle))),
+      isActiveMember
+        ? listMembers({ search: q, status: "active", page_size: 20 })
+        : Promise.resolve({ members: [], total: 0, page: 1, page_size: 20 }),
+    ])
+  : [{ posts: [], total: 0 }, [], { members: [], total: 0, page: 1, page_size: 20 }];
+const counts = { community: feed.total, classroom: courses.length, members: members.total };
+const href = (t: string) => `${COMMUNITY_PATH}/search?q=${encodeURIComponent(q)}${t === "community" ? "" : `&t=${t}`}`;
+---
+<CommunityLayout title="Search" community={community} isMember={isActiveMember} role={user?.role ?? 0} activeTab="none">
+  <form class="sr__form" method="get" role="search">
+    <input type="search" name="q" value={q} placeholder="Search" aria-label="Search community" maxlength="100" autofocus />
+    <button type="submit">Search</button>
+  </form>
+  {q && (
+    <nav class="sr__tabs" aria-label="Search results">
+      <a href={href("community")} class:list={[{ "is-active": tab === "community" }]}>Community {counts.community}</a>
+      <a href={href("classroom")} class:list={[{ "is-active": tab === "classroom" }]}>Classroom {counts.classroom}</a>
+      {isActiveMember && <a href={href("members")} class:list={[{ "is-active": tab === "members" }]}>Members {counts.members}</a>}
+    </nav>
+  )}
+  {!q && <p class="sr__empty">Search posts, courses{isActiveMember ? " and members" : ""}.</p>}
+  {q && tab === "community" && (feed.posts.length === 0
+    ? <p class="sr__empty">0 results for "{q}"</p>
+    : <div class="sr__list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} />)}</div>)}
+  {q && tab === "classroom" && (courses.length === 0
+    ? <p class="sr__empty">0 results for "{q}"</p>
+    : <div class="sr__list">{courses.map((c) => (
+        <a class="sr__row" href={`${COMMUNITY_PATH}/classroom/${c.id}`}>
+          <strong>{c.title}</strong><span>{c.description}</span>
+        </a>))}</div>)}
+  {q && tab === "members" && isActiveMember && (members.members.length === 0
+    ? <p class="sr__empty">0 results for "{q}"</p>
+    : <div class="sr__list">{members.members.map((m) => (
+        <a class="sr__row" href={`${COMMUNITY_PATH}/members?q=${encodeURIComponent(m.display_name || m.email)}`}>
+          <strong>{m.display_name || "Member"}</strong><span>{m.tier}</span>
+        </a>))}</div>)}
+  <style>
+    .sr__form { display: flex; gap: 8px; margin-bottom: 16px; }
+    .sr__form input { flex: 1; min-width: 0; padding: 11px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; font: inherit; }
+    .sr__form button { padding: 11px 20px; border-radius: 999px; border: 0; background: #3f5244; color: #fbf9f5; font: inherit; font-weight: 650; cursor: pointer; }
+    .sr__tabs { display: flex; gap: 20px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); margin-bottom: 18px; }
+    .sr__tabs a { padding: 8px 2px; color: inherit; opacity: .6; text-decoration: none; font-weight: 600; }
+    .sr__tabs a.is-active { opacity: 1; box-shadow: inset 0 -3px 0 currentColor; }
+    .sr__empty { opacity: .7; }
+    .sr__list { display: flex; flex-direction: column; gap: 12px; }
+    .sr__row { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; color: inherit; text-decoration: none; }
+    .sr__row span { opacity: .65; font-size: 14px; }
+  </style>
+</CommunityLayout>
