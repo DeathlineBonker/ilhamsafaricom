@@ -55,25 +55,32 @@ export function ClassroomTab({ notify }: { notify: (msg: string) => void }) {
     setLessons(less);
   }, []);
 
-  const act = async (body: Record<string, unknown>, msg?: string) => {
+  // Only course-level actions return the course list; module/lesson actions
+  // return their own rows and must never overwrite `courses` (audit C2).
+  const COURSE_ACTIONS = new Set(["create-course", "update-course", "delete-course", "delete-lesson", "update-lesson", "reorder"]);
+  const act = async (body: Record<string, unknown>, msg?: string): Promise<boolean> => {
     try {
+      setError("");
       const out = await call<CourseRow[]>("classroom", body);
-      if (Array.isArray(out)) setCourses(out);
+      if (COURSE_ACTIONS.has(String(body.action)) && Array.isArray(out)) setCourses(out);
       if (msg) notify(msg);
       if (selected) await loadDetail(selected);
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Action failed.");
+      return false;
     }
   };
 
   const saveCourse = async () => {
     if (!form) return;
-    await act(
+    const ok = await act(
       form.id
         ? { action: "update-course", course_id: form.id, ...form }
         : { action: "create-course", ...form },
-      form.id ? "Course saved." : "Course created as draft.",
+      form.id ? "Course saved." : "Course created.",
     );
+    if (!ok) return; // keep form open with edits intact (audit C6)
     setForm(null);
     await loadCourses();
   };
@@ -95,7 +102,8 @@ export function ClassroomTab({ notify }: { notify: (msg: string) => void }) {
     const body = editingLesson === "new"
       ? { action: "create-lesson", course_id: selected, module_id: lessonModule || undefined, title: lessonTitle, body_json: lessonJson, video_url: lessonVideo }
       : { action: "update-lesson", lesson_id: editingLesson.id, module_id: lessonModule || undefined, title: lessonTitle, body_json: lessonJson, video_url: lessonVideo };
-    await act(body, "Lesson saved.");
+    const ok = await act(body, "Lesson saved.");
+    if (!ok) return; // keep editor + localStorage draft on failure (audit C6)
     try { localStorage.removeItem(`sdq-lesson-draft:${editingLesson === "new" ? `new:${selected}` : editingLesson.id}`); } catch { /* ignore */ }
     setEditingLesson(null);
   };

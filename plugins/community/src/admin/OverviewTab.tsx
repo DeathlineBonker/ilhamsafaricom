@@ -12,6 +12,7 @@ interface Queue {
   comments: (CommentRow & { post_title: string })[];
   total: number;
   page: number;
+  pages: number;
 }
 
 export function OverviewTab({ notify }: { notify: (msg: string) => void }) {
@@ -36,9 +37,9 @@ export function OverviewTab({ notify }: { notify: (msg: string) => void }) {
 
   const moderate = async (action: string, targetType: string, targetId: string) => {
     try {
-      setQueue(await call<Queue>("moderate", { action, target_type: targetType, target_id: targetId }));
+      await call<Queue>("moderate", { action, target_type: targetType, target_id: targetId });
       notify("Done.");
-      void load(queue?.page ?? 1);
+      void load(queue?.page ?? 1); // stay on current page (audit C7)
     } catch (e) {
       setError(e instanceof Error ? e.message : "Moderation failed.");
     }
@@ -99,8 +100,8 @@ export function OverviewTab({ notify }: { notify: (msg: string) => void }) {
           <p className="cm-pager">
             <button type="button" className="cm-ghost" disabled={queue.page <= 1}
               onClick={() => void load(queue.page - 1)}>← Prev</button>
-            <span> Page {queue.page} </span>
-            <button type="button" className="cm-ghost"
+            <span> Page {queue.page} of {queue.pages} </span>
+            <button type="button" className="cm-ghost" disabled={queue.page >= queue.pages}
               onClick={() => void load(queue.page + 1)}>Next →</button>
           </p>
         )}

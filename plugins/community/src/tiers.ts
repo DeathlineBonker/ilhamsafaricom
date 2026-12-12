@@ -2,6 +2,7 @@
 import { COMMUNITY_ID } from "./constants";
 import { TIER_SLOTS, canAccess, type TierRow, type TierSlot } from "./rules";
 import { getDb } from "./store";
+import { logAdmin } from "./members";
 
 export async function listTiers(): Promise<TierRow[]> {
   const db = await getDb();
@@ -53,7 +54,7 @@ export async function updateTier(
   return listTiers();
 }
 
-export async function assignTier(userId: string, slot: TierSlot): Promise<TierRow[]> {
+export async function assignTier(userId: string, slot: TierSlot, actor = "admin"): Promise<TierRow[]> {
   const db = await getDb();
   await db
     .prepare(
@@ -61,6 +62,7 @@ export async function assignTier(userId: string, slot: TierSlot): Promise<TierRo
     )
     .bind(slot, COMMUNITY_ID, userId)
     .run();
+  await logAdmin(actor, `member.tier.${slot}`, userId);
   return listTiers();
 }
 

@@ -106,8 +106,19 @@ export async function setTrusted(actor: string, userId: string, trusted: boolean
 
 // active | banned | removed. Banned/removed members cannot post or comment
 // (feed.ts checks status) and lose tier access (tiers.ts checks status).
+// Ban vs Remove semantics (audit C4):
+// - banned: membership kept with status='banned'; cannot post/comment/use tier,
+//   cannot rejoin (ensureMember INSERT OR IGNORE keeps the ban) until unbanned.
+// - removed: membership + overrides deleted; the person may sign up again later
+//   as a fresh Standard member. Posts/comments/progress history are kept.
 export async function setStatus(actor: string, userId: string, status: string): Promise<MemberDetail | null> {
   const db = await getDb();
+  if (status === "removed") {
+    await db.prepare("DELETE FROM community_overrides WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
+    await db.prepare("DELETE FROM community_memberships WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
+    await logAdmin(actor, "member.removed", userId);
+    return null;
+  }
   await db
     .prepare("UPDATE community_memberships SET status = ? WHERE community_id = ? AND user_id = ?")
     .bind(status, COMMUNITY_ID, userId)
