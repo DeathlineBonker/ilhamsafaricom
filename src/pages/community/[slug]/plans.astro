@@ -12,6 +12,7 @@ if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const user = Astro.locals.user;
+if (community.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 if (user) await ensureMember(community.id, user);
 const [memberCount, tiers, current] = await Promise.all([
   countMembers(community.id),
@@ -46,6 +47,7 @@ const visible = tiers.filter((t) => t.active === 1);
       </div>
     ))}
   </div>
+  {user && <p class="plans-foot">You're currently on {TIER_LABELS[current]}.</p>}
 </CommunityLayout>
 
 <style>
@@ -56,5 +58,6 @@ const visible = tiers.filter((t) => t.active === 1);
   .plan__price { margin: 6px 0 0; font-size: 22px; font-weight: 700; }
   .plan__benefits { margin: 14px 0 20px; padding: 0; list-style: none; font-size: 14px; line-height: 1.9; opacity: 0.85; flex: 1; }
   .plan__current { text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); opacity: 0.7; }
+  .plans-foot { margin-top: 18px; font-size: 14px; opacity: 0.7; }
   .plan__join { text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; text-decoration: none; background: #f5c518; color: #1c1a18; }
 </style>

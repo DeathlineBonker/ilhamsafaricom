@@ -510,7 +510,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
               </span>
             </label>
             <div className="cm-actions">
-              <button type="button" className="cm-danger-solid" autoFocus disabled={!!busy}
+              <button type="button" className="cm-danger-solid" disabled={!!busy}
                 onClick={() => {
                   const mode = removeMode;
                   const isBulk = removing.bulk;
@@ -523,7 +523,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                 }}>
                 {removeMode === "ban" ? "Ban" : "Remove"}
               </button>
-              <button type="button" className="cm-ghost" onClick={() => setRemoving(null)}>Cancel</button>
+              <button type="button" className="cm-ghost" autoFocus onClick={() => setRemoving(null)}>Cancel</button>
             </div>
           </div>
         </div>

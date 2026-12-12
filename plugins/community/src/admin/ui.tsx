@@ -85,6 +85,12 @@ export function Row({
     <div
       className={`cm-row${selected ? " cm-row--selected" : ""}${onClick ? " cm-row--clickable" : ""}${dragging ? " cm-row--dragging" : ""}${dropTarget ? " cm-row--drop" : ""}`}
       onClick={onClick}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={onClick ? (e) => {
+        if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) {
+          e.preventDefault(); onClick();
+        }
+      } : undefined}
       draggable={draggable}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
@@ -248,8 +254,8 @@ export function useConfirm(): [ReactNode, (req: ConfirmRequest) => Promise<boole
         <h3>{req.title}</h3>
         {req.body && <p>{req.body}</p>}
         <div className="cm-actions">
-          <button type="button" className={req.danger ? "cm-danger-solid" : ""} autoFocus onClick={() => done(true)}>{req.confirmLabel}</button>
-          <button type="button" className="cm-ghost" onClick={() => done(false)}>Cancel</button>
+          <button type="button" className={req.danger ? "cm-danger-solid" : ""} onClick={() => done(true)}>{req.confirmLabel}</button>
+          <button type="button" className="cm-ghost" autoFocus onClick={() => done(false)}>Cancel</button>
         </div>
       </div>
     </div>

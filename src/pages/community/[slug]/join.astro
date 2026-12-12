@@ -23,7 +23,7 @@ if (user) {
   }
   await ensureMember(community.id, user);
   if (invite) await redeemInvite(invite, user);
-  return Astro.redirect(planLabel ? `${COMMUNITY_PATH}/plans` : COMMUNITY_PATH);
+  return Astro.redirect(planLabel && planParam !== "standard" ? `${COMMUNITY_PATH}/plans` : COMMUNITY_PATH);
 }
 // Remember the invite across the Google sign-in round trip.
 if (invite) {

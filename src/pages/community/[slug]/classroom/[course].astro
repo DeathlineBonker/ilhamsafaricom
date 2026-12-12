@@ -47,9 +47,11 @@ if (lessonBody?.body_json) {
     });
   } catch { lessonHtml = ""; }
 }
+// Same order as admin: modules (sections) first in sort_order, then
+// top-level lessons outside any module (Skool allows both), labeled.
 const groups = [
-  { id: null as string | null, title: "", items: lessons.filter((l) => !l.module_id) },
   ...modules.map((m) => ({ id: m.id as string | null, title: m.title, items: lessons.filter((l) => l.module_id === m.id) })),
+  { id: null as string | null, title: modules.length ? "Ungrouped lessons" : "", items: lessons.filter((l) => !l.module_id) },
 ].filter((g) => g.items.length > 0);
 ---
 
@@ -70,7 +72,7 @@ const groups = [
         <a class="back" href={`${COMMUNITY_PATH}/classroom`}>← Classroom</a>
         <h2>{course.title}</h2>
         <div class="bar" role="progressbar" aria-valuenow={pct} aria-valuemin="0" aria-valuemax="100" data-progress-bar><span style={`width:${pct}%`} data-progress-fill></span><em data-progress-pct>{pct}%</em></div>
-        {groups.map((group) => group.title ? (
+        {groups.map((group) => group.id ? (
           <details class="group" open={group.items.some((l) => l.id === current?.id)}>
             <summary class="group__title">
               <span>{group.title}</span>
@@ -86,6 +88,7 @@ const groups = [
           </details>
         ) : (
           <div class="group">
+            {group.title && <p class="group__title group__title--plain"><span>{group.title}</span><small>{group.items.filter((l) => l.done).length}/{group.items.length}</small></p>}
             {group.items.map((lesson) => (
               <a class:list={["side__lesson", { active: current?.id === lesson.id }]}
                  data-side-lesson={lesson.id}
@@ -102,7 +105,7 @@ const groups = [
             <div class="lesson__head">
               <h3>{current.title}</h3>
               <button type="button" class:list={["done", { on: !!current.done }]} data-lesson={current.id}
-                title={current.done ? "Completed" : "Mark as done"}>✓</button>
+                title={current.done ? "Completed" : "Mark as done"} aria-label={current.done ? "Completed" : "Mark as done"} aria-pressed={!!current.done}>✓</button>
             </div>
             {videoEmbedUrl(current.video_url) && (
               <iframe src={videoEmbedUrl(current.video_url)!} allowfullscreen loading="lazy" title={current.title}></iframe>
@@ -133,6 +136,8 @@ const groups = [
         const data = await res.json() as { done: boolean; pct: number };
         el.classList.toggle("on", data.done);
         el.title = data.done ? "Completed" : "Mark as done";
+        el.setAttribute("aria-label", el.title);
+        el.setAttribute("aria-pressed", String(data.done));
         // Progress bar + % and sidebar check update in place, no reload.
         const bar = document.querySelector("[data-progress-bar]");
         const fill = document.querySelector<HTMLElement>("[data-progress-fill]");

@@ -1,8 +1,8 @@
 ---
 import type { CommentRow } from "../../../plugins/community/src/rules";
 
-interface Props { comments: CommentRow[]; canComment: boolean; postId: string }
-const { comments, canComment, postId } = Astro.props;
+interface Props { comments: CommentRow[]; canComment: boolean; postId: string; viewerName?: string }
+const { comments, canComment, postId, viewerName = "" } = Astro.props;
 const top = comments.filter((c) => !c.parent_id);
 const replies = (id: string) => comments.filter((c) => c.parent_id === id);
 const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
@@ -15,7 +15,7 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
       <div>
         <strong>{c.author_name || "Member"}</strong>
         <p>{c.body}</p>
-        <span class="comment__meta"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> {c.like_count}</span>
+        <button type="button" class="comment__meta comment__like" data-like-comment={c.id} aria-label="Like comment"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{c.like_count}</span></button>
         {canComment && (
           <button class="comment__reply" data-reply={c.id} type="button">Reply</button>
         )}
@@ -25,7 +25,7 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
             <div>
               <strong>{r.author_name || "Member"}</strong>
               <p>{r.body}</p>
-              <span class="comment__meta"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> {r.like_count}</span>
+              <button type="button" class="comment__meta comment__like" data-like-comment={r.id} aria-label="Like comment"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{r.like_count}</span></button>
             </div>
           </div>
         ))}
@@ -33,10 +33,10 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
     </div>
   ))}
   {canComment && (
-    <form id="comment-form" data-post={postId}>
+    <form id="comment-form" data-post={postId} data-viewer={viewerName}>
       <input type="hidden" name="parent_id" />
       <textarea name="body" rows="3" placeholder="Write a comment" required></textarea>
-      <button type="submit">Comment</button>
+      <span class="replying" hidden>Replying <button type="button" id="reply-cancel">Cancel</button></span><button type="submit">Comment</button>
       <span class="form-note" hidden></span>
     </form>
   )}
@@ -49,11 +49,38 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
       if (!form) return;
       (form.elements.namedItem("parent_id") as HTMLInputElement).value =
         (btn as HTMLElement).dataset.reply ?? "";
+      form.dataset.parent = (btn as HTMLElement).dataset.reply ?? "";
+      (form.querySelector(".replying") as HTMLElement).hidden = false;
       (form.elements.namedItem("body") as HTMLTextAreaElement).focus();
     });
   });
+  document.getElementById("reply-cancel")?.addEventListener("click", () => {
+    if (!form) return;
+    (form.elements.namedItem("parent_id") as HTMLInputElement).value = "";
+    delete form.dataset.parent;
+    (form.querySelector(".replying") as HTMLElement).hidden = true;
+  });
+  document.querySelectorAll("[data-like-comment]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const el = btn as HTMLButtonElement;
+      if (el.disabled) return;
+      el.disabled = true;
+      const res = await fetch("/api/community/feed", {
+        method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ action: "toggle-like", target_type: "comment", target_id: el.dataset.likeComment }),
+      });
+      const out = (await res.json().catch(() => null)) as { like_count?: number } | null;
+      if (res.ok && out) (el.querySelector("span") as HTMLElement).textContent = String(out.like_count);
+      el.disabled = false;
+    });
+  });
+  let sending = false;
   form?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (sending) return;
+    sending = true;
+    const submitBtn = form.querySelector("button[type=submit]") as HTMLButtonElement;
+    submitBtn.disabled = true;
     const data = new FormData(form);
     const note = form.querySelector(".form-note") as HTMLElement;
     const res = await fetch("/api/community/feed", {
@@ -69,17 +96,29 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
     const out = (await res.json().catch(() => ({}))) as { status?: string; error?: string };
     if (res.ok && out.status === "published") {
       const div = document.createElement("div");
-      div.className = "comment";
-      const p = document.createElement("p");
-      p.textContent = String(data.get("body") ?? "");
-      div.appendChild(p);
-      form.parentNode?.insertBefore(div, form);
+      div.className = form.dataset.parent ? "comment comment--reply" : "comment";
+      const who = document.createElement("strong");
+      who.textContent = form.dataset.viewer || "You";
+      const para = document.createElement("p");
+      para.textContent = String(data.get("body") ?? "");
+      const inner = document.createElement("div");
+      inner.appendChild(who); inner.appendChild(para);
+      div.appendChild(inner);
+      const parentBtn = form.dataset.parent
+        ? document.querySelector(`[data-reply="${form.dataset.parent}"]`) : null;
+      const parentEl = parentBtn?.closest(".comment")?.querySelector(":scope > div");
+      if (parentEl) parentEl.appendChild(div);
+      else form.parentNode?.insertBefore(div, form);
       form.reset();
+      delete form.dataset.parent;
+      (form.querySelector(".replying") as HTMLElement).hidden = true;
     } else {
       note.hidden = false;
       note.textContent = res.ok ? "Waiting for approval." : (out.error ?? "Failed.");
       if (res.ok) form.reset();
     }
+    sending = false;
+    submitBtn.disabled = false;
   });
 </script>
 
@@ -91,9 +130,13 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
   .comment strong { font-size: 14px; }
   .comment p { margin: 3px 0; font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; }
   .comment__meta { font-size: 12.5px; opacity: 0.65; }
+  .comment__like { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+  .comment__like:hover { opacity: 1; }
+  .replying { font-size: 13px; opacity: 0.75; }
+  .replying button { background: none; border: 0; font: inherit; font-weight: 650; color: inherit; cursor: pointer; text-decoration: underline; }
   .comment__reply { margin-left: 12px; background: none; border: 0; padding: 0; font-size: 12.5px; font-weight: 600; color: inherit; opacity: 0.65; cursor: pointer; }
   #comment-form { display: flex; flex-direction: column; gap: 10px; }
   #comment-form textarea { padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; font: inherit; }
-  #comment-form button[type="submit"] { align-self: flex-end; padding: 8px 18px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; }
+  #comment-form button[type="submit"] { align-self: flex-end; padding: 8px 18px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; background: #3f5244; color: #fbf9f5; } #comment-form button[type="submit"]:disabled { opacity: 0.55; }
   .form-note { font-size: 13px; opacity: 0.75; }
 </style>
