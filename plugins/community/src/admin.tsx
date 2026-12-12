@@ -19,7 +19,14 @@ const TABS = [
 ] as const;
 
 function CommunityAdmin() {
-  const [tab, setTab] = useState<string>("overview");
+  const [tab, setTabState] = useState<string>(() => {
+    const hash = window.location.hash.replace("#", "");
+    return TABS.some(([id]) => id === hash) ? hash : "overview";
+  });
+  const setTab = (id: string) => {
+    setTabState(id);
+    window.history.replaceState(null, "", `#${id}`);
+  };
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
   const [toast, setToast] = useState("");
   const notify = (msg: string) => {
@@ -36,9 +43,21 @@ function CommunityAdmin() {
       <style>{css}</style>
       <h1>Community</h1>
       <p className="cm-muted">
-        {summary
-          ? `${summary.member_count} member${summary.member_count === 1 ? "" : "s"} · /community/${summary.community.slug} (slug locked at setup)`
-          : "Loading…"}
+        {summary ? (
+          <>
+            {summary.member_count} member{summary.member_count === 1 ? "" : "s"} ·{" "}
+            <a href={`/community/${summary.community.slug}`} target="_blank" rel="noreferrer">
+              /community/{summary.community.slug} ↗
+            </a>{" "}
+            (slug locked at setup)
+          </>
+        ) : "Loading…"}
+      </p>
+      <p className="cm-quicklinks">
+        <a href="/community/sdq" target="_blank" rel="noreferrer">View community ↗</a>
+        <a href="/community/sdq/classroom" target="_blank" rel="noreferrer">Classroom ↗</a>
+        <a href="/community/sdq/plans" target="_blank" rel="noreferrer">Plans ↗</a>
+        <a href="/community/sdq/about" target="_blank" rel="noreferrer">About ↗</a>
       </p>
       {toast && <p className="cm-toast">{toast}</p>}
       <div className="cm-tabs">

@@ -124,6 +124,7 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
         <p className="cm-muted">No members match.</p>
       )}
       {result && result.members.length > 0 && (
+        <div className="cm-table-wrap">
         <table>
           <thead>
             <tr><th>Name</th><th>Email</th><th>Status</th><th>Tier</th><th>Trusted</th><th>Joined</th><th /></tr>
@@ -160,6 +161,7 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
             ))}
           </tbody>
         </table>
+        </div>
       )}
       {result && totalPages > 1 && (
         <p className="cm-pager">
