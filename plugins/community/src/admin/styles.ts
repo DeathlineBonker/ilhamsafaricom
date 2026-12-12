@@ -252,5 +252,28 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 }
 .cm-module{margin-top:18px}.cm-module-head{display:flex;align-items:center;gap:8px;padding:10px;background:var(--cm-linen);border-radius:10px}.cm-root .cm-module-toggle{background:transparent;flex:none;width:28px;height:28px;padding:0;background:transparent;color:var(--cm-graphite);font-size:13px}.cm-module-main{flex:1;min-width:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:15px}.cm-module-count{color:var(--cm-graphite);font-size:13px;font-weight:400}.cm-nested{margin-left:36px}.cm-module-empty{margin:8px 0 4px 36px;color:var(--cm-graphite);font-size:13.5px}@media(max-width:640px){.cm-nested{margin-left:16px}.cm-module-empty{margin-left:16px}}
 .cm-review{border:1px solid var(--cm-border);border-radius:12px;padding:16px;margin-top:12px}.cm-review-head{margin:0;font-size:14.5px}.cm-review-body{margin:8px 0;font-size:14px;line-height:1.55;white-space:pre-line}.cm-review input{flex:1;min-width:200px}
+
+/* Gate Stage 2: one-click gate control (segmented + stepper + inherit) */
+.cm-gate{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:10px 0 14px}
+.cm-module>.cm-gate{margin:8px 10px 4px}
+.cm-nested>.cm-gate{margin:2px 10px 14px}
+.cm-seg{display:inline-flex;border:1px solid var(--cm-hairline);border-radius:10px;overflow:hidden}
+.cm-root .cm-seg button{margin:0;min-height:44px;padding:10px 16px;border:0;border-radius:0;background:transparent;color:var(--cm-graphite);font-size:13.5px;font-weight:600}
+.cm-root .cm-seg button+button{border-left:1px solid var(--cm-hairline)}
+.cm-root .cm-seg button:hover:not(:disabled){background:var(--cm-linen);filter:none}
+.cm-root .cm-seg button.cm-seg--on{background:var(--cm-sage);color:var(--cm-sage-ink)}
+.cm-stepper{display:inline-flex;align-items:center;gap:4px;font-size:13.5px;font-weight:600;white-space:nowrap}
+.cm-root .cm-stepper button{margin:0;width:44px;height:44px;min-height:44px;padding:0;border:1px solid var(--cm-hairline);border-radius:10px;background:transparent;color:inherit;font-size:17px;line-height:1}
+.cm-root .cm-stepper button:hover:not(:disabled){background:var(--cm-linen);filter:none}
+.cm-stepper span{min-width:58px;text-align:center}
+.cm-gate .cm-check-inline{min-height:44px}
+.cm-gate-effective{font-size:13px;color:var(--cm-graphite);white-space:nowrap}
+.cm-gate--inherited .cm-seg,.cm-gate--inherited .cm-stepper{opacity:.5}
+@media(max-width:640px){
+.cm-gate{gap:10px}
+.cm-seg{display:flex;width:100%}
+.cm-root .cm-seg button{flex:1;padding:10px 6px}
+.cm-gate-effective{white-space:normal}
+}
 `;
 

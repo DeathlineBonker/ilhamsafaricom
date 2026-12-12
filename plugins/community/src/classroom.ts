@@ -1,6 +1,10 @@
 // Classroom data door (Slice 5).
 import { COMMUNITY_ID } from "./constants";
-import { isSafeUrl, resolveGate, tiptapUrlsSafe, type CourseRow, type LessonRow, type ModuleRow, type TierSlot } from "./rules";
+import {
+  gateLabel, isSafeUrl, normalizeGateInput, requiredTierForGate, resolveGate, tiptapUrlsSafe,
+  type CourseRow, type GateSetInput, type GateTarget, type LessonRow, type ModuleRow,
+  type NormalizedGate, type TierSlot,
+} from "./rules";
 import { assertActiveMember, getDb } from "./store";
 import { gateContext } from "./tiers";
 import { onLessonToggled } from "./gamification";
@@ -192,11 +196,59 @@ export async function updateCourse(
   input: { title: string; description?: string; required_tier: TierSlot; cover_url?: string; status?: string },
 ): Promise<{ id: string }> {
   const db = await getDb();
+  // Gate Stage 2: gate.set owns gate_*; a course-form save must never
+  // clobber a one-click gate change, so required_tier mirrors the gate.
   await db
-    .prepare("UPDATE community_courses SET title = ?, description = ?, required_tier = ?, gate_tier = CASE WHEN gate_tier = 'free' THEN gate_tier ELSE ? END, cover_url = ?, status = COALESCE(?, status) WHERE id = ?")
-    .bind(input.title, input.description ?? "", input.required_tier, input.required_tier === "standard" ? "member" : input.required_tier, input.cover_url ?? "", input.status ?? null, id)
+    .prepare(`UPDATE community_courses SET title = ?, description = ?, cover_url = ?,
+              status = COALESCE(?, status),
+              required_tier = CASE gate_tier WHEN 'premium' THEN 'premium' WHEN 'vip' THEN 'vip' ELSE 'standard' END
+              WHERE id = ?`)
+    .bind(input.title, input.description ?? "", input.cover_url ?? "", input.status ?? null, id)
     .run();
   return { id };
+}
+
+// ---------- Gate Stage 2: one-click admin gate.set ----------
+const GATE_TABLES: Record<GateTarget, string> = {
+  course: "community_courses", module: "community_modules", lesson: "community_lessons",
+};
+export interface GateSetResult extends NormalizedGate {
+  id: string; target: GateTarget; children_updated: number;
+}
+/** Pure audit-log detail for a gate change. Unit-tested. */
+export function gateSetDetail(target: GateTarget, gate: NormalizedGate, childrenUpdated = 0): string {
+  const base = gate.gate_mode === "inherit" ? "inherit"
+    : gateLabel({ tier: gate.gate_tier ?? "member", level: gate.gate_level });
+  return `${target} gate -> ${base}${childrenUpdated ? ` (+${childrenUpdated} lessons)` : ""}`;
+}
+/** Set one row's gate immediately. Module + applyToChildren also writes
+ *  the same gate onto every lesson in the module (bulk apply). Caller
+ *  (plugin route) enforces staff-only + writes the audit log entry. */
+export async function setGate(
+  target: GateTarget, id: string, input: GateSetInput, applyToChildren = false,
+): Promise<GateSetResult> {
+  const db = await getDb();
+  const table = GATE_TABLES[target];
+  const row = await db.prepare(`SELECT id FROM ${table} WHERE id = ? AND community_id = ?`)
+    .bind(id, COMMUNITY_ID).first<{ id: string }>();
+  if (!row) throw new Error(`${target} not found`);
+  const gate = normalizeGateInput(target, input);
+  if (target === "course") {
+    await db.prepare(
+      "UPDATE community_courses SET gate_tier = ?, gate_level = ?, gate_mode = 'custom', required_tier = ? WHERE id = ?",
+    ).bind(gate.gate_tier, gate.gate_level, requiredTierForGate(gate.gate_tier), id).run();
+  } else {
+    await db.prepare(`UPDATE ${table} SET gate_tier = ?, gate_level = ?, gate_mode = ? WHERE id = ?`)
+      .bind(gate.gate_tier, gate.gate_level, gate.gate_mode, id).run();
+  }
+  let children_updated = 0;
+  if (target === "module" && applyToChildren) {
+    const res = await db.prepare(
+      "UPDATE community_lessons SET gate_tier = ?, gate_level = ?, gate_mode = ? WHERE module_id = ? AND community_id = ?",
+    ).bind(gate.gate_tier, gate.gate_level, gate.gate_mode, id, COMMUNITY_ID).run();
+    children_updated = (res as { meta?: { changes?: number } }).meta?.changes ?? 0;
+  }
+  return { id, target, ...gate, children_updated };
 }
 
 // Pure: new id order after moving one item up/down. Unit-tested.
