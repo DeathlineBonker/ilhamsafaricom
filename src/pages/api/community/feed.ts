@@ -29,6 +29,7 @@ import { setRsvp } from "../../../../plugins/community/src/events";
 import { reviewSubmission, submitQuest, withdrawQuest } from "../../../../plugins/community/src/gamification";
 import { submitReview } from "../../../../plugins/community/src/reviews";
 import { markAllRead, reportContent } from "../../../../plugins/community/src/notifications";
+import { getPrefs, updatePrefs } from "../../../../plugins/community/src/email";
 import { checkRateLimit, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
 export const prerender = false;
@@ -60,7 +61,18 @@ export const POST: APIRoute = async ({ locals, request }) => {
   const author = { id: user.id, role: user.role ?? 10 };
   try {
     if (body.action === "create-post") {
-      return json(await createPost(author, createPostSchema.parse(body)));
+      return json(await createPost(author,
+        { ...createPostSchema.parse(body), origin: new URL(request.url).origin }));
+    }
+    if (body.action === "get-email-prefs") {
+      return json({ prefs: await getPrefs(user.id) });
+    }
+    if (body.action === "update-email-prefs") {
+      const b = body as Record<string, unknown>;
+      const patch: Record<string, boolean> = {};
+      for (const k of ["announcements", "quests", "admin_alerts", "welcome", "email_all"])
+        if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
+      return json({ prefs: await updatePrefs(user.id, patch) });
     }
     if (body.action === "edit-post") {
       const ok = await editPost(user.id, editPostSchema.parse(body));

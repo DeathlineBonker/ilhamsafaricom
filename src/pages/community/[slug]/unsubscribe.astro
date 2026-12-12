@@ -1,0 +1,55 @@
+---
+// No-login unsubscribe from email footer links. GET only shows a confirm
+// form (mail scanners prefetch links); POST applies the opt-out.
+import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { unsubscribeByToken } from "../../../../plugins/community/src/email";
+export const prerender = false;
+const community = await getCommunityBySlug(Astro.params.slug ?? COMMUNITY_SLUG);
+if (!community) return new Response("Not found", { status: 404 });
+const token = Astro.url.searchParams.get("token") ?? "";
+const category = Astro.url.searchParams.get("category") ?? "all";
+const labels: Record<string, string> = {
+  all: "all community email",
+  announcements: "admin announcement email",
+  quests: "quest update email",
+  admin_alerts: "admin alert email",
+  welcome: "welcome email",
+};
+const label = labels[category] ?? labels.all;
+let done = false;
+let failed = false;
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData().catch(() => null);
+  const formToken = String(form?.get("token") ?? token);
+  const formCategory = String(form?.get("category") ?? category);
+  done = await unsubscribeByToken(formToken, formCategory);
+  failed = !done;
+}
+---
+<CommunityLayout title="Unsubscribe" community={community} isMember={false} role={0} activeTab="none">
+  <section class="unsub">
+    <h2>Unsubscribe</h2>
+    {done ? (
+      <p>You will no longer receive {label} from {community.name}. Transactional email (invites, payments, security) still sends.</p>
+    ) : (
+      <>
+        <p>Stop receiving {label} from {community.name}?</p>
+        {failed && <p class="unsub__error">This link is no longer valid. Use the link in your most recent email, or change preferences in Notifications after signing in.</p>}
+        <form method="POST">
+          <input type="hidden" name="token" value={token} />
+          <input type="hidden" name="category" value={category} />
+          <button type="submit">Unsubscribe</button>
+        </form>
+      </>
+    )}
+  </section>
+  <style>
+    .unsub { max-width: 520px; }
+    .unsub h2 { font-size: 22px; margin: 0 0 12px; }
+    .unsub p { line-height: 1.6; }
+    .unsub__error { color: #b42318; }
+    .unsub button { min-height: 48px; padding: 12px 24px; border: 0; border-radius: 8px; background: #3f5244; color: #fbf9f5; font: inherit; font-weight: 650; cursor: pointer; }
+  </style>
+</CommunityLayout>

@@ -3,6 +3,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { getCommunityBySlug, isMember } from "../../../../plugins/community/src/store";
 import { listNotifications } from "../../../../plugins/community/src/notifications";
+import { getPrefs } from "../../../../plugins/community/src/email";
 export const prerender = false;
 const community = await getCommunityBySlug(Astro.params.slug ?? COMMUNITY_SLUG);
 const user = Astro.locals.user;
@@ -12,10 +13,26 @@ const member = await isMember(community.id, user.id);
 if (!member) return Astro.redirect(`/community/${community.slug}`);
 const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
 const { items, total, pages } = await listNotifications(user.id, page);
+const prefs = await getPrefs(user.id);
 const ago = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 ---
 <CommunityLayout title="Notifications" community={community} isMember={member} role={user.role ?? 0} activeTab="none">
   <h2 class="nt__title">Notifications</h2>
+  <section class="nt__prefs" aria-label="Email preferences">
+    <h3>Email preferences</h3>
+    {[
+      ["email_all", "All community email", prefs.email_all],
+      ["announcements", "Admin announcements", prefs.announcements],
+      ["quests", "Quest updates", prefs.quests],
+      ["welcome", "Welcome email", prefs.welcome],
+      ...((user.role ?? 0) >= 20 ? [["admin_alerts", "Admin alerts (reports, quest submissions)", prefs.admin_alerts]] : []),
+    ].map(([key, label, on]) => (
+      <label class="nt__pref">
+        <input type="checkbox" data-pref={key} checked={on as boolean} /> {label}
+      </label>
+    ))}
+    <p class="nt__pref-note">Transactional email (invites, payments, security) always sends.</p>
+  </section>
   {items.length === 0
     ? <p class="nt__empty">No notifications yet. <a href={`/community/${community.slug}`}>Browse the feed</a> to get started.</p>
     : (
@@ -33,6 +50,18 @@ const ago = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "n
       </>
     )}
   <script>
+    document.querySelectorAll("[data-pref]").forEach((el) => {
+      el.addEventListener("change", async () => {
+        const input = el as HTMLInputElement;
+        input.disabled = true;
+        await fetch("/api/community/feed", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+          body: JSON.stringify({ action: "update-email-prefs", [input.dataset.pref as string]: input.checked }),
+        }).catch(() => null);
+        input.disabled = false;
+      });
+    });
     document.getElementById("nt-read")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget as HTMLButtonElement;
       btn.disabled = true;
@@ -46,6 +75,11 @@ const ago = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "n
   </script>
   <style>
     .nt__title { margin: 0 0 14px; font-size: 20px; }
+  .nt__prefs { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; padding: 16px 18px; margin-bottom: 20px; }
+  .nt__prefs h3 { margin: 0 0 10px; font-size: 16px; }
+  .nt__pref { display: flex; gap: 10px; align-items: center; min-height: 44px; font-size: 15px; cursor: pointer; }
+  .nt__pref input { width: 20px; height: 20px; flex: none; }
+  .nt__pref-note { margin: 8px 0 0; font-size: 13px; opacity: .65; }
     .nt__empty { opacity: .7; } .nt__empty a { font-weight: 650; }
     .nt__read { margin-bottom: 12px; padding: 7px 16px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: none; color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
     .nt__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
