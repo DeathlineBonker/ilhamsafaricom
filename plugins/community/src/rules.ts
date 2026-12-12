@@ -455,8 +455,18 @@ export function pointsToNextLevel(points: number): number | null {
 export interface DirectoryMember {
   user_id: string; display_name: string; bio: string; tier: string;
   joined_at: string; points: number; post_count: number;
-  comment_count: number; lessons_done: number; is_owner: number;
+  comment_count: number; lessons_done: number; is_owner: number; staff_role: number;
 }
+// Skool Members: owner first, then staff (EmDash role >= 20) as Admin.
+export function directoryRoleLabel(isOwner: number, staffRole: number): string | null {
+  if (isOwner === 1) return "(Owner)";
+  if (staffRole >= 20) return "(Admin)";
+  return null;
+}
+export function isDirectoryAdmin(isOwner: number, staffRole: number): boolean {
+  return isOwner === 1 || staffRole >= 20;
+}
+
 export interface LeaderboardRow {
   user_id: string; display_name: string; tier: string;
   points: number; total_points: number; is_owner: number;

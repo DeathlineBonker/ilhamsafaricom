@@ -1,6 +1,6 @@
 // @ts-ignore bun:test types are not installed in this repo
 import { describe, expect, test } from "bun:test";
-import { levelForPoints, levelTitle, pointsToNextLevel, questInputSchema } from "../src/rules";
+import { directoryRoleLabel, isDirectoryAdmin, levelForPoints, levelTitle, pointsToNextLevel, questInputSchema } from "../src/rules";
 
 describe("levels", () => {
   test("thresholds 1-9", () => {
@@ -26,5 +26,23 @@ describe("levels", () => {
   test("quest input validates points bounds", () => {
     expect(questInputSchema.parse({ action: "create", title: "Q", points: 10 }).points).toBe(10);
     expect(() => questInputSchema.parse({ action: "create", title: "Q", points: 0 })).toThrow();
+  });
+});
+
+describe("directory admin label (Skool parity B)", () => {
+  test("owner wins over staff role", () => {
+    expect(directoryRoleLabel(1, 50)).toBe("(Owner)");
+    expect(directoryRoleLabel(1, 0)).toBe("(Owner)");
+  });
+  test("staff role >= 20 is Admin, member is unlabeled", () => {
+    expect(directoryRoleLabel(0, 20)).toBe("(Admin)");
+    expect(directoryRoleLabel(0, 50)).toBe("(Admin)");
+    expect(directoryRoleLabel(0, 10)).toBeNull();
+    expect(directoryRoleLabel(0, 0)).toBeNull();
+  });
+  test("admins filter membership", () => {
+    expect(isDirectoryAdmin(1, 0)).toBe(true);
+    expect(isDirectoryAdmin(0, 20)).toBe(true);
+    expect(isDirectoryAdmin(0, 10)).toBe(false);
   });
 });
