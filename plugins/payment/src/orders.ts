@@ -11,6 +11,7 @@ import { LATE_PAYMENT_GRACE_HOURS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGI
 import { fetchMutations, matchMutations, type Mutation } from "./moota";
 import { availableMethods, dispatchConfirmation, validateSnapshot, type PaymentMethodId, type ProductSnapshot } from "./api";
 import { createXenditInvoice, testXendit, validateXenditCallback, type XenditCallback } from "./providers/xendit";
+import { createMayarPayment, getMayarPayment, isMayarPaidEvent, mayarWebhookOrderId, testMayar, validateMayarPayment, MAYAR_DEFAULT_BASE, type MayarWebhook } from "./providers/mayar";
 import { TIER_LABELS } from "../../community/src/rules";
 
 export interface Order {
@@ -69,7 +70,7 @@ const getDb = async () => {
 };
 
 export async function paymentSettings() {
-  const [apiToken, webhookSecret, apiBase, bankName, bankAccountNumber, bankAccountName, xenditSecretKey, xenditWebhookToken] =
+  const [apiToken, webhookSecret, apiBase, bankName, bankAccountNumber, bankAccountName, xenditSecretKey, xenditWebhookToken, mayarApiKey, mayarWebhookToken, mayarApiBase] =
     await Promise.all(Object.values(SETTINGS_KEYS).map((k) => getPluginSetting(PLUGIN_ID, k)));
   const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   return {
@@ -80,6 +81,9 @@ export async function paymentSettings() {
     bankConfigured: !!(s(bankName) && s(bankAccountNumber)),
     xenditSecretKey: s(xenditSecretKey), xenditWebhookToken: s(xenditWebhookToken),
     xenditConfigured: !!(s(xenditSecretKey) && s(xenditWebhookToken)),
+    mayarApiKey: s(mayarApiKey), mayarWebhookToken: s(mayarWebhookToken),
+    mayarApiBase: s(mayarApiBase) || MAYAR_DEFAULT_BASE,
+    mayarConfigured: !!(s(mayarApiKey) && s(mayarWebhookToken)),
   };
 }
 
@@ -109,9 +113,9 @@ export async function createOrder(
   // P1-7: never create an order the member cannot pay — no bank account
   // configured means no order, not an order plus an error afterwards.
   const settings = await paymentSettings();
-  if (method !== "xendit" && !settings.bankConfigured)
+  if (method !== "xendit" && method !== "mayar" && !settings.bankConfigured)
     throw new Error("Bank account is not configured yet. Contact the admin before paying.");
-  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured });
+  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured });
   if (!methods.some((m) => m.id === method))
     throw new Error("That payment method is not available yet. Pick another method.");
   const snapshot: ProductSnapshot = validateSnapshot({
@@ -132,13 +136,13 @@ export async function createOrder(
       .bind(existing.id).run();
   // Unique code 1..999, total must not collide with another pending order.
   for (let attempt = 0; attempt < 50; attempt++) {
-    const code = method === "xendit" ? 0 : 1 + Math.floor(Math.random() * 999);
+    const code = method === "xendit" || method === "mayar" ? 0 : 1 + Math.floor(Math.random() * 999);
     const total = tier.price_idr + code;
     // P1-7: totals of recently-expired orders stay reserved through the
     // late-payment grace window, so a late transfer can only ever match
     // its own order, never a new order that reused the total.
     const graceCutoff = new Date(Date.now() - LATE_PAYMENT_GRACE_HOURS * 3600_000).toISOString();
-    const clash = method === "xendit" ? null : await db.prepare(
+    const clash = method === "xendit" || method === "mayar" ? null : await db.prepare(
       `SELECT 1 AS x FROM payment_orders WHERE total = ?
          AND (status = 'pending' OR (status = 'expired' AND expires_at > ?))`,
     ).bind(total, graceCutoff).first();
@@ -317,4 +321,57 @@ export async function testXenditConnection(): Promise<{ ok: boolean; message: st
       ? { ok: true, message: `Connected to Xendit (${settings.xenditSecretKey.startsWith("xnd_development") ? "test" : "live"} mode).` }
       : { ok: false, message: "Xendit rejected the secret key." };
   } catch { return { ok: false, message: "Could not reach Xendit." }; }
+}
+
+/** Create (or reuse) the Mayar hosted payment link for a pending order. */
+export async function mayarPaymentForOrder(order: Order, origin: string, name = ""): Promise<string> {
+  if (order.provider_invoice_url) return order.provider_invoice_url;
+  const settings = await paymentSettings();
+  if (!settings.mayarConfigured) throw new Error("Mayar is not configured yet. Contact the admin.");
+  const payment = await createMayarPayment(settings.mayarApiKey, settings.mayarApiBase, {
+    orderId: order.id, amount: order.total, email: order.email,
+    name: name || order.email || "Member",
+    description: order.product_title || `${order.tier} membership`,
+    redirectUrl: `${origin}/community/sdq/checkout?order=${order.id}`,
+    expiresAt: order.expires_at,
+  });
+  const db = await getDb();
+  await db.prepare("UPDATE payment_orders SET provider_invoice_id=?, provider_invoice_url=? WHERE id=?")
+    .bind(payment.id, payment.link, order.id).run();
+  return payment.link;
+}
+
+/** Mayar webhook: token checked by route; here we re-check via API before
+ *  granting (Mayar does not sign payloads), amount-matched + replay-guarded. */
+export async function applyMayarWebhook(wh: MayarWebhook): Promise<boolean> {
+  if (!isMayarPaidEvent(wh)) return false;
+  const db = await getDb();
+  let order: Order | null = null;
+  const orderId = mayarWebhookOrderId(wh);
+  if (orderId) order = await getOrder(orderId);
+  if (!order) {
+    const pid = wh.data?.productId ?? wh.data?.id;
+    if (pid) order = (await db.prepare(
+      "SELECT * FROM payment_orders WHERE provider_invoice_id = ? AND method = 'mayar'",
+    ).bind(pid).first()) as Order | null;
+  }
+  if (!order || order.method !== "mayar" || !order.provider_invoice_id) return false;
+  if (wh.data?.amount != null && wh.data.amount !== order.total) return false;
+  const settings = await paymentSettings();
+  if (!settings.mayarApiKey) return false;
+  const payment = await getMayarPayment(settings.mayarApiKey, settings.mayarApiBase, order.provider_invoice_id);
+  const paymentId = validateMayarPayment(payment, order);
+  if (!paymentId) return false;
+  return markPaid(db, order, `mayar:${paymentId}`, "mayar");
+}
+
+export async function testMayarConnection(): Promise<{ ok: boolean; message: string }> {
+  const settings = await paymentSettings();
+  if (!settings.mayarApiKey) return { ok: false, message: "Mayar API key is not set." };
+  try {
+    const ok = await testMayar(settings.mayarApiKey, settings.mayarApiBase);
+    return ok
+      ? { ok: true, message: `Connected to Mayar (${settings.mayarApiBase.includes("mayar.io") ? "sandbox" : "production"}).` }
+      : { ok: false, message: "Mayar rejected the API key (check key matches the API base environment)." };
+  } catch { return { ok: false, message: "Could not reach Mayar." }; }
 }

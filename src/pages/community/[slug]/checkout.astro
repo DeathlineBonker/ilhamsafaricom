@@ -28,7 +28,7 @@ if (order && order.user_id !== user.id && (user.role ?? 0) < 20) order = null;
 const confirmTier = !order && isActiveMember && (tierParam === "premium" || tierParam === "vip")
   ? (tierParam as TierSlot) : null;
 const [memberCount, settings, tiers] = await Promise.all([countMembers(community.id), paymentSettings(), listTiers()]);
-const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured });
+const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured });
 const confirmTierRow = confirmTier ? tiers.find((t) => t.slot === confirmTier) : null;
 const snapshot = order?.product_snapshot ? JSON.parse(order.product_snapshot) : null;
 ---
@@ -56,8 +56,8 @@ const snapshot = order?.product_snapshot ? JSON.parse(order.product_snapshot) : 
               </label>
             ))}
           </div>
-          <p class="co-note">Bank transfer uses an exact total (price + unique code); Xendit
-            redirects you to its secure payment page. Orders are valid for 24 hours.</p>
+          <p class="co-note">Bank transfer uses an exact total (price + unique code); Xendit/Mayar
+            redirect you to a secure payment page. Orders are valid for 24 hours.</p>
           <button class="co-btn" id="co-create" type="button" data-tier={confirmTier}>Create order</button>
         </>
       ) : <p class="co-error">No payment method is configured yet. Contact the admin before paying — no order was created.</p>}
@@ -87,12 +87,12 @@ const snapshot = order?.product_snapshot ? JSON.parse(order.product_snapshot) : 
       <p class="co-plan">{snapshot?.title ?? `${TIER_LABELS[order.tier as TierSlot]} membership`}</p>
       {snapshot?.periodLabel && <p class="co-period">{snapshot.periodLabel}</p>}
       <p class="co-total">{formatIdr(order.total)}</p>
-      {order.method === "xendit" ? (
+      {order.method === "xendit" || order.method === "mayar" ? (
         <>
-          <p class="co-note">Pay securely with Xendit (virtual account, QRIS, e-wallet, card).
+          <p class="co-note">Pay securely with {order.method === "mayar" ? "Mayar (QRIS, virtual account, e-wallet)" : "Xendit (virtual account, QRIS, e-wallet, card)"}.
             Your plan activates automatically after payment.</p>
           {order.provider_invoice_url
-            ? <a class="co-btn" href={order.provider_invoice_url}>Pay with Xendit</a>
+            ? <a class="co-btn" href={order.provider_invoice_url}>Pay with {order.method === "mayar" ? "Mayar" : "Xendit"}</a>
             : <p class="co-error">Invoice is being prepared — refresh shortly.</p>}
         </>
       ) : (<>
@@ -109,8 +109,8 @@ const snapshot = order?.product_snapshot ? JSON.parse(order.product_snapshot) : 
       </>)}
       <p class="co-note">Method: <strong>{PAYMENT_METHODS[order.method]?.label ?? order.method}</strong>.
         Order expires {order.expires_at.slice(0, 16).replace("T", " ")} UTC.</p>
-      {order.method === "xendit" ? (
-        <p class="co-note">Already paid on Xendit? Confirmation is automatic — refresh this page shortly.</p>
+      {order.method === "xendit" || order.method === "mayar" ? (
+        <p class="co-note">Already paid? Confirmation is automatic — refresh this page shortly.</p>
       ) : order.method === "moota" ? (
         <>
           <p class="co-note">After transferring, tap below — confirmation is automatic once the mutation arrives.</p>

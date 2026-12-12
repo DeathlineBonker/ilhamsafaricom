@@ -5,7 +5,7 @@ import { COMMUNITY_ID } from "../../../plugins/community/src/constants";
 import { ensureMember } from "../../../plugins/community/src/store";
 import { TIER_SLOTS, safeErrorMessage, type TierSlot } from "../../../plugins/community/src/rules";
 import {
-  applyMutations, applyXenditCallback, checkPayments, createOrder, getOrder, paymentSettings, xenditInvoiceForOrder,
+  applyMayarWebhook, applyMutations, applyXenditCallback, checkPayments, createOrder, getOrder, mayarPaymentForOrder, paymentSettings, xenditInvoiceForOrder,
 } from "../../../plugins/payment/src/orders";
 import { verifyCallbackToken } from "../../../plugins/payment/src/providers/xendit";
 import { parseMutations, verifyWebhookSignature } from "../../../plugins/payment/src/moota";
@@ -24,6 +24,22 @@ export const POST: APIRoute = async ({ locals, request }) => {
   if (declared > MAX_BODY_BYTES) return json({ error: "Payload too large" }, 413);
   const raw = await request.text();
   if (raw.length > MAX_BODY_BYTES) return json({ error: "Payload too large" }, 413);
+  // Mayar webhook: Mayar does not sign payloads — secret token in URL
+  // (?provider=mayar&token=…), then API re-check before granting.
+  const url = new URL(request.url);
+  if (url.searchParams.get("provider") === "mayar") {
+    const rl = await checkRateLimit(await getEnv(), "webhook", clientIp(request));
+    if (!rl.success) return tooManyRequests(rl.retryAfter);
+    const settings = await paymentSettings();
+    if (!verifyCallbackToken(settings.mayarWebhookToken, url.searchParams.get("token")))
+      return json({ error: "Invalid webhook token" }, 401);
+    let payload: any;
+    try { payload = JSON.parse(raw); } catch { return json({ error: "Invalid JSON" }, 400); }
+    try {
+      const paid = await applyMayarWebhook(payload);
+      return json({ ok: true, paid });
+    } catch { return json({ error: "Payment processing failed" }, 500); }
+  }
   // Xendit webhook: x-callback-token verification, no session/CSRF.
   if (request.headers.get("x-callback-token")) {
     const rl = await checkRateLimit(await getEnv(), "webhook", clientIp(request));
@@ -75,6 +91,10 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const order = await createOrder(user, body.tier as TierSlot, (body.method ?? "manual-bank") as any);
       if (order.method === "xendit") {
         const redirect = await xenditInvoiceForOrder(order, new URL(request.url).origin);
+        return json({ order, redirect });
+      }
+      if (order.method === "mayar") {
+        const redirect = await mayarPaymentForOrder(order, new URL(request.url).origin, user.name ?? "");
         return json({ order, redirect });
       }
       return json({ order });
