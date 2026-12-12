@@ -11,10 +11,12 @@ import {
   setPinned,
   editComment,
   deleteComment,
+  editPost,
 } from "../../../../plugins/community/src/feed";
 import {
   createCommentSchema,
   createPostSchema,
+  editPostSchema,
   toggleLikeSchema,
 } from "../../../../plugins/community/src/rules";
 import { ensureMember } from "../../../../plugins/community/src/store";
@@ -46,6 +48,10 @@ export const POST: APIRoute = async ({ locals, request }) => {
   try {
     if (body.action === "create-post") {
       return json(await createPost(author, createPostSchema.parse(body)));
+    }
+    if (body.action === "edit-post") {
+      const ok = await editPost(user.id, editPostSchema.parse(body));
+      return json({ ok }, ok ? 200 : 403);
     }
     if (body.action === "create-comment") {
       return json(await createComment(author, createCommentSchema.parse(body)));

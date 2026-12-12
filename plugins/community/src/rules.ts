@@ -113,6 +113,8 @@ export interface PostRow {
   body: string;
   status: ContentStatus;
   pinned: number;
+  image_url?: string;
+  edited_at?: string | null;
   like_count: number;
   comment_count: number;
   created_at: string;
@@ -134,11 +136,36 @@ export interface CommentRow {
   deleted_at?: string | null;
 }
 
+// Only our own uploaded media may attach to a post (no hotlinking).
+export const postImageUrlSchema = z.string().trim().max(300)
+  .regex(/^\/api\/community\/media\/community\/[A-Za-z0-9-]+\.(png|jpg|webp|gif)$/)
+  .optional().or(z.literal(""));
+
 export const createPostSchema = z.object({
   title: z.string().trim().min(1).max(200),
   body: z.string().trim().max(10000).default(""),
   category_slug: z.string().trim().max(60).optional(),
+  image_url: postImageUrlSchema,
 });
+
+export const editPostSchema = z.object({
+  post_id: z.string().min(1).max(80),
+  title: z.string().trim().min(1).max(200),
+  body: z.string().trim().max(10000).default(""),
+  image_url: postImageUrlSchema,
+});
+
+// Safe auto-link: escape everything first, then wrap http(s) URLs only.
+// Trailing punctuation stays outside the link. Output is HTML-safe.
+export function linkify(text: string): string {
+  const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+  return esc.replace(/https?:\/\/[^\s<]+/g, (m) => {
+    const trail = m.match(/[.,;:!?)]+$/)?.[0] ?? "";
+    const url = trail ? m.slice(0, -trail.length) : m;
+    return `<a href="${url}" target="_blank" rel="noopener noreferrer nofollow">${url}</a>${trail}`;
+  });
+}
 
 export const createCommentSchema = z.object({
   post_id: z.string().min(1).max(80),

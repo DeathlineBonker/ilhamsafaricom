@@ -4,6 +4,7 @@ import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import CommentThread from "../../../../components/community/CommentThread.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { getPost, listComments } from "../../../../../plugins/community/src/feed";
+import { linkify } from "../../../../../plugins/community/src/rules";
 import { countMembers, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { postJsonLd } from "../../../../../plugins/community/src/seo";
 
@@ -34,8 +35,20 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
 >
   <a class="back" href={COMMUNITY_PATH}>← Community</a>
   <h2 class="title">{post.title}</h2>
-  <p class="meta">{post.author_name || "Member"} · {date}{post.category_label ? ` · ${post.category_label}` : ""}</p>
-  {post.body && <div class="body">{post.body}</div>}
+  <p class="meta">{post.author_name || "Member"} · {date}{post.category_label ? ` · ${post.category_label}` : ""}{post.edited_at ? " · edited" : ""}</p>
+  {post.image_url && <img class="post-image" src={post.image_url} alt="" decoding="async" />}
+  {post.body && <div class="body" set:html={linkify(post.body)} />}
+  {user && user.id === post.author_id && (
+    <form id="edit-post" hidden>
+      <input name="title" value={post.title} maxlength="200" required aria-label="Post title" />
+      <textarea name="body" rows="6" maxlength="10000" aria-label="Post body">{post.body}</textarea>
+      <div class="edit-post__row">
+        <button type="button" id="edit-post-cancel">Cancel</button>
+        <button type="submit">Save changes</button>
+      </div>
+      <span class="edit-post__note" hidden></span>
+    </form>
+  )}
   {user ? (
     <button id="like" data-post={post.id} type="button"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
   ) : (
@@ -45,6 +58,9 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
     <button id="pin-post" data-post={post.id} data-pinned={post.pinned === 1 ? "1" : "0"} type="button">
       {post.pinned === 1 ? "Unpin post" : "Pin post"}
     </button>
+  )}
+  {user && user.id === post.author_id && (
+    <button id="edit-post-btn" type="button">Edit post</button>
   )}
   {user && (user.id === post.author_id || (user.role ?? 0) >= 20) && (
     <button id="delete-post" data-post={post.id} type="button">Delete post</button>
@@ -61,6 +77,29 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
 </CommunityLayout>
 
 <script>
+  const editForm = document.getElementById("edit-post") as HTMLFormElement | null;
+  document.getElementById("edit-post-btn")?.addEventListener("click", () => {
+    if (editForm) { editForm.hidden = !editForm.hidden; if (!editForm.hidden) editForm.querySelector("input")?.focus(); }
+  });
+  document.getElementById("edit-post-cancel")?.addEventListener("click", () => { if (editForm) editForm.hidden = true; });
+  editForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const submit = editForm.querySelector("button[type=submit]") as HTMLButtonElement;
+    if (submit.disabled) return;
+    submit.disabled = true;
+    const data = new FormData(editForm);
+    const res = await fetch("/api/community/feed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "edit-post", post_id: location.pathname.split("/").pop(), title: data.get("title"), body: data.get("body") ?? "" }),
+    });
+    if (res.ok) location.reload();
+    else {
+      const note = editForm.querySelector(".edit-post__note") as HTMLElement;
+      note.hidden = false; note.textContent = "Could not save. Try again.";
+      submit.disabled = false;
+    }
+  });
   const pinBtn = document.getElementById("pin-post") as HTMLButtonElement | null;
   pinBtn?.addEventListener("click", async () => {
     pinBtn.disabled = true;
@@ -107,6 +146,16 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   .back { font-size: 13.5px; font-weight: 600; color: inherit; opacity: 0.65; text-decoration: none; }
   .title { margin: 14px 0 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
   .meta { margin: 8px 0 0; font-size: 13px; opacity: 0.6; }
+  .post-image { width: 100%; max-width: none; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 14px; margin-top: 18px; display: block; }
+  .body a { color: #2563eb; word-break: break-all; }
+  #edit-post { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; max-width: 68ch; }
+  #edit-post[hidden] { display: none; }
+  #edit-post input, #edit-post textarea { padding: 11px 14px; border-radius: 10px; font: inherit; color: inherit; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; }
+  .edit-post__row { display: flex; justify-content: flex-end; gap: 10px; }
+  .edit-post__row button { padding: 8px 18px; border-radius: 8px; font: inherit; font-weight: 650; cursor: pointer; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; }
+  .edit-post__row button[type="submit"] { background: #3f5244; color: #fbf9f5; border: 0; }
+  .edit-post__note { font-size: 13px; color: #c0392b; }
+  #edit-post-btn { margin: 20px 0 0 10px; padding: 7px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; font: inherit; cursor: pointer; }
   .body { margin-top: 18px; font-size: 16px; line-height: 1.7; white-space: pre-wrap; max-width: 68ch; }
   #delete-post { margin: 20px 0 0 10px; padding: 7px 16px; border-radius: 999px; border: 1px solid rgba(192,57,43,.5); background: none; color: #c0392b; font: inherit; cursor: pointer; }
   #pin-post { margin: 20px 0 0 10px; padding: 7px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; font: inherit; cursor: pointer; }

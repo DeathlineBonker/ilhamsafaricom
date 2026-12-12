@@ -1,5 +1,5 @@
 ---
-import { levelForPoints, type PostRow } from "../../../plugins/community/src/rules";
+import { levelForPoints, linkify, type PostRow } from "../../../plugins/community/src/rules";
 
 interface Props { post: PostRow; base: string; canPin?: boolean }
 const { post, base, canPin = false } = Astro.props;
@@ -33,11 +33,20 @@ const ago = (iso: string) => {
     <span class="post__avatar">{initials}<i title={`Level ${levelForPoints(post.author_points ?? 0)}`}>{levelForPoints(post.author_points ?? 0)}</i></span>
     <span>
       <strong class="post__author">{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</strong>
-      <span class="post__meta">{date}{post.category_label ? ` · ${post.category_label}` : ""}</span>
+      <span class="post__meta">{date}{post.category_label ? ` · ${post.category_label}` : ""}{post.edited_at ? " · edited" : ""}</span>
     </span>
   </header>
-  <a class="post__title" href={`${base}/feed/${post.id}`}>{post.title}</a>
-  {post.body && <p class="post__body">{post.body}</p>}
+  <div class="post__main">
+    <div class="post__text">
+      <a class="post__title" href={`${base}/feed/${post.id}`}>{post.title}</a>
+      {post.body && <p class="post__body" set:html={linkify(post.body)} />}
+    </div>
+    {post.image_url && (
+      <a class="post__thumb" href={`${base}/feed/${post.id}`} aria-label={post.title}>
+        <img src={post.image_url} alt="" loading="lazy" decoding="async" />
+      </a>
+    )}
+  </div>
   <footer class="post__foot">
     <span class="post__count">
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg>
@@ -83,5 +92,11 @@ const ago = (iso: string) => {
   .post__menu-pop[hidden] { display: none; }
   .post__menu-pop button { display: block; width: 100%; text-align: left; background: none; border: 0; cursor: pointer; font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 7px; color: inherit; }
   .post__menu-pop button:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+  .post__main { display: flex; gap: 16px; align-items: flex-start; }
+  .post__text { flex: 1; min-width: 0; }
+  .post__thumb { flex: none; width: 132px; margin-top: 12px; }
+  .post__thumb img { width: 100%; max-width: none; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; display: block; }
+  .post__body a { color: #2563eb; word-break: break-all; }
+  @media (max-width: 560px) { .post__thumb { width: 88px; } }
   .post__new { margin-left: auto; font-size: 13px; color: #2563eb; text-decoration: none; }
 </style>
