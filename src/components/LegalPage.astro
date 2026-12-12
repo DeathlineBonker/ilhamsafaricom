@@ -1,0 +1,28 @@
+---
+import Base from "../layouts/Base.astro";
+interface Props { title: string; intro: string; updated: string; sections: { h: string; p: string }[]; }
+const { title, intro, updated, sections } = Astro.props;
+---
+<Base title={`${title} | Ilham Safari`} description={intro}>
+  <main class="legal">
+    <h1>{title}</h1>
+    <p class="legal__intro">{intro}</p>
+    <p class="legal__updated">{updated}</p>
+    {sections.map((s, i) => (
+      <section>
+        <h2><span>{String(i + 1).padStart(2, "0")}</span> {s.h}</h2>
+        <p>{s.p}</p>
+      </section>
+    ))}
+  </main>
+</Base>
+<style>
+  .legal{max-width:760px;margin:0 auto;padding:64px 20px 96px;line-height:1.65}
+  .legal h1{font-size:40px;letter-spacing:-.02em;margin:0 0 12px}
+  .legal__intro{font-size:18px;opacity:.75;margin:0 0 8px}
+  .legal__updated{font-size:13px;opacity:.55;margin:0 0 40px}
+  .legal section{border-top:1px solid color-mix(in srgb,currentColor 14%,transparent);padding:24px 0}
+  .legal h2{font-size:19px;margin:0 0 8px}
+  .legal h2 span{opacity:.4;font-size:14px;margin-right:8px}
+  .legal p{margin:0;opacity:.85}
+</style>

@@ -1,114 +1,74 @@
 ---
-// Minimal auth card, adapted from 21st.dev "Login Minimal" (scrollxui):
-// one heading, one Google button, one switch link. No explanatory text,
-// no marketing theme. Google is the only credential; there is no password.
 import Base from "../../layouts/Base.astro";
 import type { Community } from "../../../plugins/community/src/rules";
-
-interface Props {
-  community: Community;
-  heading: string;
-  switchLabel: string;
-  switchHref: string;
-}
+interface Props { community: Community; heading: string; switchLabel: string; switchHref: string; }
 const { community, heading, switchLabel, switchHref } = Astro.props;
 ---
-
 <Base title={`${heading} | ${community.name}`} chrome={false}>
   <p class="auth__back"><a href="/">← ilhamsafari.com</a></p>
   <section class="auth">
     <div class="auth__card">
-      <p class="auth__brand">{community.name}</p>
-      <h1 class="auth__heading">{heading}</h1>
-      <a class="auth__google" href="/_emdash/api/auth/oauth/google">
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-          <path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.66-.22-2.45H12v4.64h6.45a5.52 5.52 0 0 1-2.4 3.58v2.97h3.88c2.27-2.09 3.57-5.16 3.57-8.74z"/>
-          <path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.94-2.91l-3.88-2.97c-1.08.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.96H1.29v3.07A12 12 0 0 0 12 24z"/>
-          <path fill="#FBBC05" d="M5.29 14.31a7.2 7.2 0 0 1 0-4.62V6.62H1.29a12 12 0 0 0 0 10.76l4-3.07z"/>
-          <path fill="#EA4335" d="M12 4.73c1.76 0 3.35.61 4.6 1.8l3.42-3.42A11.98 11.98 0 0 0 1.29 6.62l4 3.07C6.23 6.84 8.88 4.73 12 4.73z"/>
-        </svg>
-        Continue with Google
-      </a>
-      <p class="auth__note">
-        Sign in with a Gmail / Google account. If your Google account uses a
-        work or school email instead, you need an invite from the admin —
-        ask them for an invite link for that email, then open it here.
-      </p>
-      <a class="auth__switch" href={switchHref}>{switchLabel}</a>
+      {community.cover_url && <img class="auth__cover" src={community.cover_url} alt="" width="800" height="450" />}
+      <div class="auth__body">
+        <p class="auth__brand">{community.name}</p>
+        <h1 class="auth__heading">{heading}</h1>
+        <a class="auth__google" href="/_emdash/api/auth/oauth/google">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.66-.22-2.45H12v4.64h6.45a5.52 5.52 0 0 1-2.4 3.58v2.97h3.88c2.27-2.09 3.57-5.16 3.57-8.74z"/><path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.94-2.91l-3.88-2.97c-1.08.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.96H1.29v3.07A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.29 14.31a7.2 7.2 0 0 1 0-4.62V6.62H1.29a12 12 0 0 0 0 10.76l4-3.07z"/><path fill="#EA4335" d="M12 4.73c1.76 0 3.35.61 4.6 1.8l3.42-3.42A11.98 11.98 0 0 0 1.29 6.62l4 3.07C6.23 6.84 8.88 4.73 12 4.73z"/></svg>
+          Continue with Google
+        </a>
+        <div class="auth__divider" aria-hidden="true"><span>or</span></div>
+        <form class="auth__email" data-magic-form>
+          <label class="auth__label" for="auth-email">Email</label>
+          <input id="auth-email" name="email" type="email" required autocomplete="email" placeholder="you@example.com" />
+          <button type="submit">Send sign-in link</button>
+          <p class="auth__status" data-magic-status role="status" aria-live="polite"></p>
+        </form>
+        <p class="auth__legal">By continuing you agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.</p>
+        <a class="auth__switch" href={switchHref}>{switchLabel}</a>
+      </div>
     </div>
   </section>
+  <script>
+    const form = document.querySelector("[data-magic-form]") as HTMLFormElement | null;
+    const status = document.querySelector("[data-magic-status]");
+    form?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = form.querySelector("button") as HTMLButtonElement;
+      const email = new FormData(form).get("email");
+      btn.disabled = true; if (status) status.textContent = "Sending…";
+      try {
+        const res = await fetch("/_emdash/api/auth/magic-link/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+          body: JSON.stringify({ email }),
+        });
+        if (status) status.textContent = res.ok ? "Check your inbox for the sign-in link." : "Could not send the link. Try Google instead.";
+      } catch { if (status) status.textContent = "Could not send the link. Try Google instead."; }
+      btn.disabled = false;
+    });
+  </script>
 </Base>
-
 <style>
-  .auth__back { max-width: 1240px; margin: 0 auto; padding: 18px 20px 0; font-size: 13.5px; font-weight: 600; }
-  .auth__back a { color: inherit; opacity: 0.65; text-decoration: none; }
-  .auth {
-    display: grid;
-    place-items: start center;
-    padding: 72px 20px 96px;
-  }
-  .auth__card {
-    width: 100%;
-    max-width: 360px;
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-    animation: auth-in 0.45s ease-out;
-  }
-  @keyframes auth-in {
-    from { opacity: 0; transform: translateY(16px); }
-    to { opacity: 1; transform: none; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .auth__card { animation: none; }
-  }
-  .auth__brand {
-    margin: 0;
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    opacity: 0.55;
-  }
-  .auth__heading {
-    margin: 0;
-    font-size: 28px;
-    font-weight: 650;
-    letter-spacing: -0.02em;
-    line-height: 1.15;
-  }
-  .auth__google {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    height: 44px;
-    border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-    border-radius: 8px;
-    font-size: 15px;
-    font-weight: 550;
-    color: inherit;
-    text-decoration: none;
-    transition: background 0.15s ease;
-  }
-  .auth__google:hover {
-    background: color-mix(in srgb, currentColor 5%, transparent);
-  }
-  .auth__note {
-    margin: 0;
-    font-size: 13.5px;
-    line-height: 1.55;
-    opacity: 0.7;
-  }
-  .auth__switch {
-    font-size: 14px;
-    color: inherit;
-    opacity: 0.65;
-    text-decoration: none;
-  }
-  .auth__switch:hover {
-    opacity: 1;
-    text-decoration: underline;
-    text-underline-offset: 4px;
-  }
+  .auth__back{max-width:1240px;margin:0 auto;padding:18px 20px 0;font-size:13.5px;font-weight:600}
+  .auth__back a{color:inherit;opacity:.65;text-decoration:none}
+  .auth{display:grid;place-items:start center;padding:56px 20px 96px}
+  .auth__card{width:100%;max-width:400px;border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:16px;overflow:hidden}
+  .auth__cover{width:100%;aspect-ratio:16/9;object-fit:cover;display:block}
+  .auth__body{display:flex;flex-direction:column;gap:16px;padding:28px}
+  .auth__brand{margin:0;font-size:12px;font-weight:650;letter-spacing:.09em;text-transform:uppercase;opacity:.55}
+  .auth__heading{margin:-8px 0 4px;font-size:28px;font-weight:650;letter-spacing:-.02em}
+  .auth__google{display:flex;align-items:center;justify-content:center;gap:10px;height:46px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:10px;font-size:15px;font-weight:550;color:inherit;text-decoration:none}
+  .auth__google:hover{background:color-mix(in srgb,currentColor 5%,transparent)}
+  .auth__divider{display:flex;align-items:center;gap:12px;opacity:.5;font-size:12px;text-transform:uppercase;letter-spacing:.08em}
+  .auth__divider::before,.auth__divider::after{content:"";flex:1;height:1px;background:currentColor;opacity:.25}
+  .auth__email{display:flex;flex-direction:column;gap:8px}
+  .auth__label{font-size:13px;font-weight:600}
+  .auth__email input{height:46px;padding:0 14px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:10px;background:transparent;color:inherit;font:inherit}
+  .auth__email button{height:46px;border:0;border-radius:10px;background:#f5c518;color:#1c1a18;font:inherit;font-weight:650;cursor:pointer}
+  .auth__email button:disabled{opacity:.6}
+  .auth__status{margin:0;font-size:13.5px;min-height:1em}
+  .auth__legal{margin:0;font-size:12.5px;opacity:.65;text-align:center}
+  .auth__legal a{color:inherit}
+  .auth__switch{font-size:14px;color:inherit;opacity:.7;text-decoration:none;text-align:center}
+  .auth__switch:hover{opacity:1;text-decoration:underline;text-underline-offset:4px}
 </style>

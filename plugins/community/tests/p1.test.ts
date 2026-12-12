@@ -111,7 +111,10 @@ describe("P1-7/10/14 flow wiring", () => {
     expect(layout).toContain("REJOIN GROUP");
     expect(layout).toContain("Your membership is suspended");
   });
-  test("AuthCard explains non-Gmail invite path", () => {
-    expect(src("src/components/community/AuthCard.astro")).toContain("work or school email");
+  test("AuthCard offers email magic link + legal line, no paragraph", () => {
+    const card = src("src/components/community/AuthCard.astro");
+    expect(card).toContain("/_emdash/api/auth/magic-link/send");
+    expect(card).toContain('href="/terms"');
+    expect(card).not.toContain("work or school email");
   });
 });
