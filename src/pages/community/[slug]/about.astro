@@ -32,7 +32,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
   role={user?.role ?? 0}
   activeTab="about"
   indexable={true}
-  jsonLd={communityJsonLd({ name: community.name, description: community.description, url: Astro.url.href, image: community.cover_url, memberCount, rating: reviewData.count ? { average: reviewData.average, count: reviewData.count } : null })}
+  jsonLd={privateGate ? null : communityJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}/about`, image: community.cover_url, memberCount, rating: reviewData.count ? { average: reviewData.average, count: reviewData.count } : null, reviews: reviewData.reviews.filter((r) => r.status === 'visible').map((r) => ({ author: r.author_name, rating: r.rating, body: r.body, datePublished: r.created_at })) })}
 >
   <div class="about-card">
     <div class="about-body">

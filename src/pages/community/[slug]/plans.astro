@@ -6,12 +6,14 @@ import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/sr
 import { TIER_LABELS, canReadInside } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { listTiers, memberTier } from "../../../../plugins/community/src/tiers";
+import { cacheControlFor } from "../../../../plugins/community/src/seo";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const user = Astro.locals.user;
+Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const memberStatus = user ? await ensureMember(community.id, user) : null;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;

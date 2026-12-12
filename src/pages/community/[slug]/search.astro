@@ -18,6 +18,7 @@ if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const user = Astro.locals.user;
+Astro.response.headers.set("Cache-Control", "private, no-store");
 const memberStatus = user ? await ensureMember(community.id, user, {}) : null;
 if (!canReadPublic(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
