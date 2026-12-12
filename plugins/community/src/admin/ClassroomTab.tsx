@@ -47,6 +47,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
   const [modules, setModules] = useState<ModuleRow[]>([]);
   const [lessons, setLessons] = useState<LessonRow[]>([]);
   const [moduleTitle, setModuleTitle] = useState("");
+  const [collapsedModules, setCollapsedModules] = useState<Set<string>>(new Set());
   const [renamingModule, setRenamingModule] = useState<{ id: string; title: string } | null>(null);
   const [editingLesson, setEditingLesson] = useState<LessonRow | "new" | null>(null);
   const [lessonTitle, setLessonTitle] = useState("");
@@ -196,9 +197,13 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     });
   };
 
-  const openLesson = async (lesson: LessonRow | "new") => {
+  const openLesson = async (lesson: LessonRow | "new", moduleId = "") => {
     if (!(await guardLesson())) return;
     openLessonState(lesson);
+    if (lesson === "new" && moduleId) {
+      setLessonModule(moduleId);
+      setLessonSaved(JSON.stringify(["", "", moduleId, ""]));
+    }
     onSelect(`${selected}/${lesson === "new" ? "new" : lesson.id}`);
   };
 
@@ -410,6 +415,36 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     </div>
   );
 
+  const lessonRow = (l: LessonRow) => (
+    <div className="cm-nested" key={l.id}>
+      <Row
+        onClick={() => void openLesson(l)}
+        {...(lessonSearch ? {} : dragProps("lesson", l.id))}
+        title={l.title}
+        actions={<span onClick={(e) => e.stopPropagation()}>
+          <button type="button" className="cm-icon-btn" aria-label={`Move ${l.title} up`} disabled={!!busy} onClick={() => move("lesson", l.id, "up")}>↑</button>
+          <button type="button" className="cm-icon-btn" aria-label={`Move ${l.title} down`} disabled={!!busy} onClick={() => move("lesson", l.id, "down")}>↓</button>
+          <button type="button" className="cm-ghost" disabled={!!busy} onClick={() => void openLesson(l)}>Edit</button>
+          <OverflowMenu>
+            <button type="button" className="cm-ghost" disabled={!!busy}
+              onClick={() => void act({ action: "duplicate-lesson", lesson_id: l.id }, "Lesson duplicated.")}>
+              Duplicate lesson
+            </button>
+            <button type="button" className="cm-danger" disabled={!!busy} onClick={async () => {
+              if (await ask({
+                title: `Delete lesson "${l.title}"?`,
+                body: "Member progress for this lesson will be permanently deleted. This cannot be undone.",
+                confirmLabel: "Delete lesson", danger: true,
+              })) void act({ action: "delete-lesson", lesson_id: l.id }, "Lesson deleted.");
+            }}>Delete lesson</button>
+          </OverflowMenu>
+        </span>}
+      />
+    </div>
+  );
+
+  // Hierarchy 1:1 Skool: Course > Modules (sections) > Lessons nested
+  // inside their module. Ungrouped lessons sit in their own section.
   const lessonsScreen = selectedCourse && (
     <div>
       <div className="cm-list-tools" style={{ marginTop: 0 }}>
@@ -429,90 +464,100 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
           Add lesson
         </button>
       </div>
-      {modules.length > 10 && (
-        <div className="cm-list-tools">
-          <input type="search" value={moduleSearch} placeholder="Search modules…"
-            aria-label="Search modules" onChange={(e) => setModuleSearch(e.target.value)} />
-        </div>
-      )}
-      {modules.filter((m) => !moduleSearch || m.title.toLowerCase().includes(moduleSearch.toLowerCase())).map((m) => (
-        <Row
-          key={m.id}
-          {...(moduleSearch ? {} : dragProps("module", m.id))}
-          title={renamingModule?.id === m.id ? (
-            <span className="cm-inline-edit">
-              <input autoFocus value={renamingModule.title}
-                onChange={(e) => setRenamingModule({ id: m.id, title: e.target.value })}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && renamingModule.title.trim()) {
-                    void act({ action: "rename-module", module_id: m.id, course_id: selected, title: renamingModule.title.trim() }, "Module renamed.");
-                    setRenamingModule(null);
-                  }
-                  if (e.key === "Escape") setRenamingModule(null);
-                }} />
-              <button type="button" className="cm-ghost" disabled={!!busy || !renamingModule.title.trim()} onClick={() => {
-                void act({ action: "rename-module", module_id: m.id, course_id: selected, title: renamingModule.title.trim() }, "Module renamed.");
-                setRenamingModule(null);
-              }}>Save</button>
-              <button type="button" className="cm-ghost" onClick={() => setRenamingModule(null)}>Cancel</button>
-            </span>
-          ) : m.title}
-          badges={<Badge variant="muted">Module</Badge>}
-          meta={<>{lessons.filter((l) => l.module_id === m.id).length} lessons</>}
-          actions={<span onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="cm-icon-btn" aria-label={`Move ${m.title} up`} disabled={!!busy} onClick={() => move("module", m.id, "up")}>↑</button>
-            <button type="button" className="cm-icon-btn" aria-label={`Move ${m.title} down`} disabled={!!busy} onClick={() => move("module", m.id, "down")}>↓</button>
-            <OverflowMenu>
-              <button type="button" className="cm-ghost" onClick={() => setRenamingModule({ id: m.id, title: m.title })}>Rename module</button>
-              <button type="button" className="cm-danger" disabled={!!busy} onClick={async () => {
-                if (await ask({
-                  title: `Delete module "${m.title}"?`,
-                  body: "Lessons stay in the course, ungrouped. This cannot be undone.",
-                  confirmLabel: "Delete module", danger: true,
-                })) void act({ action: "delete-module", module_id: m.id, course_id: selected }, "Module deleted.");
-              }}>Delete module</button>
-            </OverflowMenu>
-          </span>}
-        />
-      ))}
-
-      <h4>Lessons ({lessons.length})</h4>
-      {lessons.length > 10 && (
+      {(modules.length > 10 || lessons.length > 10) && (
         <div className="cm-list-tools">
           <input type="search" value={lessonSearch} placeholder="Search lessons…"
             aria-label="Search lessons" onChange={(e) => setLessonSearch(e.target.value)} />
         </div>
       )}
-      {lessons.length === 0 && (
-        <EmptyState>No lessons yet. Use Add lesson above to write the first one.</EmptyState>
+      {modules.length === 0 && lessons.length === 0 && (
+        <EmptyState>No modules or lessons yet. Add a module to group lessons, or add a lesson directly.</EmptyState>
       )}
-      {lessons.filter((l) => !lessonSearch || l.title.toLowerCase().includes(lessonSearch.toLowerCase())).map((l) => (
-        <Row
-          key={l.id}
-          onClick={() => void openLesson(l)}
-          {...(lessonSearch ? {} : dragProps("lesson", l.id))}
-          title={l.title}
-          meta={l.module_id ? modules.find((m) => m.id === l.module_id)?.title : "No module"}
-          actions={<span onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="cm-icon-btn" aria-label={`Move ${l.title} up`} disabled={!!busy} onClick={() => move("lesson", l.id, "up")}>↑</button>
-            <button type="button" className="cm-icon-btn" aria-label={`Move ${l.title} down`} disabled={!!busy} onClick={() => move("lesson", l.id, "down")}>↓</button>
-            <button type="button" className="cm-ghost" disabled={!!busy} onClick={() => void openLesson(l)}>Edit</button>
-            <OverflowMenu>
-              <button type="button" className="cm-ghost" disabled={!!busy}
-                onClick={() => void act({ action: "duplicate-lesson", lesson_id: l.id }, "Lesson duplicated.")}>
-                Duplicate lesson
-              </button>
-              <button type="button" className="cm-danger" disabled={!!busy} onClick={async () => {
-                if (await ask({
-                  title: `Delete lesson "${l.title}"?`,
-                  body: "Member progress for this lesson will be permanently deleted. This cannot be undone.",
-                  confirmLabel: "Delete lesson", danger: true,
-                })) void act({ action: "delete-lesson", lesson_id: l.id }, "Lesson deleted.");
-              }}>Delete lesson</button>
-            </OverflowMenu>
-          </span>}
-        />
-      ))}
+      {modules.map((m) => {
+        const items = lessons.filter((l) => l.module_id === m.id &&
+          (!lessonSearch || l.title.toLowerCase().includes(lessonSearch.toLowerCase())));
+        const collapsed = collapsedModules.has(m.id) && !lessonSearch;
+        return (
+          <section className="cm-module" key={m.id}
+            onDragOver={(e) => { if (dragId && lessons.some((l) => l.id === dragId)) e.preventDefault(); }}
+            onDrop={(e) => {
+              const lesson = lessons.find((l) => l.id === dragId);
+              if (lesson && lesson.module_id !== m.id) {
+                e.preventDefault();
+                setDragId(""); setDropId("");
+                void act({ action: "move-lesson-module", lesson_id: lesson.id, module_id: m.id, course_id: selected }, "Lesson moved to module.");
+              }
+            }}>
+            <div className="cm-module-head">
+              <button type="button" className="cm-module-toggle" aria-expanded={!collapsed}
+                aria-label={`${collapsed ? "Expand" : "Collapse"} module ${m.title}`}
+                onClick={() => setCollapsedModules((prev) => {
+                  const next = new Set(prev);
+                  next.has(m.id) ? next.delete(m.id) : next.add(m.id);
+                  return next;
+                })}>{collapsed ? "▸" : "▾"}</button>
+              <div className="cm-module-main" {...(lessonSearch ? {} : dragProps("module", m.id))}>
+                {renamingModule?.id === m.id ? (
+                  <span className="cm-inline-edit">
+                    <input autoFocus value={renamingModule.title}
+                      onChange={(e) => setRenamingModule({ id: m.id, title: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && renamingModule.title.trim()) {
+                          void act({ action: "rename-module", module_id: m.id, course_id: selected, title: renamingModule.title.trim() }, "Module renamed.");
+                          setRenamingModule(null);
+                        }
+                        if (e.key === "Escape") setRenamingModule(null);
+                      }} />
+                    <button type="button" className="cm-ghost" disabled={!!busy || !renamingModule.title.trim()} onClick={() => {
+                      void act({ action: "rename-module", module_id: m.id, course_id: selected, title: renamingModule.title.trim() }, "Module renamed.");
+                      setRenamingModule(null);
+                    }}>Save</button>
+                    <button type="button" className="cm-ghost" onClick={() => setRenamingModule(null)}>Cancel</button>
+                  </span>
+                ) : <strong>{m.title}</strong>}
+                <span className="cm-module-count">{lessons.filter((l) => l.module_id === m.id).length} lessons</span>
+              </div>
+              <span className="cm-row-actions" onClick={(e) => e.stopPropagation()}>
+                <button type="button" className="cm-ghost" disabled={!!busy}
+                  onClick={() => void openLesson("new", m.id)}>Add lesson</button>
+                <button type="button" className="cm-icon-btn" aria-label={`Move ${m.title} up`} disabled={!!busy} onClick={() => move("module", m.id, "up")}>↑</button>
+                <button type="button" className="cm-icon-btn" aria-label={`Move ${m.title} down`} disabled={!!busy} onClick={() => move("module", m.id, "down")}>↓</button>
+                <OverflowMenu>
+                  <button type="button" className="cm-ghost" onClick={() => setRenamingModule({ id: m.id, title: m.title })}>Rename module</button>
+                  <button type="button" className="cm-danger" disabled={!!busy} onClick={async () => {
+                    if (await ask({
+                      title: `Delete module "${m.title}"?`,
+                      body: "Lessons stay in the course, ungrouped. This cannot be undone.",
+                      confirmLabel: "Delete module", danger: true,
+                    })) void act({ action: "delete-module", module_id: m.id, course_id: selected }, "Module deleted.");
+                  }}>Delete module</button>
+                </OverflowMenu>
+              </span>
+            </div>
+            {!collapsed && (
+              items.length > 0 ? items.map(lessonRow)
+                : <p className="cm-module-empty">No lessons in this module yet. Add one, or drag a lesson here.</p>
+            )}
+          </section>
+        );
+      })}
+      {(() => {
+        const items = lessons.filter((l) => !l.module_id &&
+          (!lessonSearch || l.title.toLowerCase().includes(lessonSearch.toLowerCase())));
+        if (items.length === 0) return null;
+        return (
+          <section className="cm-module">
+            <div className="cm-module-head">
+              <span className="cm-module-toggle" aria-hidden="true">▾</span>
+              <div className="cm-module-main">
+                <strong>{modules.length > 0 ? "Ungrouped lessons" : "Lessons"}</strong>
+                <span className="cm-module-count">{items.length} lessons</span>
+              </div>
+            </div>
+            {items.map(lessonRow)}
+          </section>
+        );
+      })()}
     </div>
   );
 

@@ -193,6 +193,7 @@ export function createPlugin() {
             await (await members()).logAdmin(String(ctx.user?.id ?? ctx.user?.email ?? "admin"), "lesson.duplicate", i.lesson_id);
             return out;
           }
+          if (i.action === "move-lesson-module" && i.lesson_id) return c.moveLessonModule(i.lesson_id, i.module_id ?? null);
           if (i.action === "rename-module" && i.module_id && i.title) { await c.renameModule(i.module_id, i.title); return { id: i.module_id }; }
           if (i.action === "delete-module" && i.module_id) { await c.deleteModule(i.module_id); return { id: i.module_id, deleted: true }; }
           if (i.action === "reorder" && i.target && i.target_id && (i.direction || i.before_id !== undefined))

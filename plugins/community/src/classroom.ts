@@ -316,6 +316,12 @@ export async function moveBefore(
   return { id: targetId, moved: false };
 }
 
+export async function moveLessonModule(lessonId: string, moduleId: string | null) {
+  const db = await getDb();
+  await db.prepare("UPDATE community_lessons SET module_id = ? WHERE id = ?").bind(moduleId, lessonId).run();
+  return { id: lessonId, module_id: moduleId };
+}
+
 export async function renameModule(id: string, title: string): Promise<void> {
   const db = await getDb();
   await db.prepare("UPDATE community_modules SET title = ? WHERE id = ?").bind(title, id).run();
