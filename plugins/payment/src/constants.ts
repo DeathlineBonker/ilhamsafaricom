@@ -31,6 +31,16 @@ export const SETTINGS_SCHEMA = {
   bankName: { type: "string" as const, label: "Bank name", placeholder: "BCA" },
   bankAccountNumber: { type: "string" as const, label: "Bank account number", placeholder: "1234567890" },
   bankAccountName: { type: "string" as const, label: "Account holder name", placeholder: "PT. ILHAM POLYMATH ORCHESTRA" },
+  xenditSecretKey: {
+    type: "secret" as const,
+    label: "Xendit secret key",
+    description: "From Xendit Dashboard > Settings > Developers > API Keys (test or live). Stored encrypted, never shown again.",
+  },
+  xenditWebhookToken: {
+    type: "secret" as const,
+    label: "Xendit webhook verification token",
+    description: "From Xendit Dashboard > Settings > Developers > Webhooks. Verifies x-callback-token on invoice callbacks.",
+  },
 };
 export const SETTINGS_KEYS = {
   apiToken: "apiToken",
@@ -39,6 +49,8 @@ export const SETTINGS_KEYS = {
   bankName: "bankName",
   bankAccountNumber: "bankAccountNumber",
   bankAccountName: "bankAccountName",
+  xenditSecretKey: "xenditSecretKey",
+  xenditWebhookToken: "xenditWebhookToken",
 } as const;
 export const ORDER_EXPIRY_HOURS = 24;
 // P1-7: a transfer landing within this window after expiry still pays

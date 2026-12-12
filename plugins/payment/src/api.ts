@@ -18,7 +18,7 @@ export interface ProductSnapshot {
   discountLabel?: string;
 }
 
-export type PaymentMethodId = "manual-bank" | "moota";
+export type PaymentMethodId = "manual-bank" | "moota" | "xendit";
 
 export interface PaymentMethod {
   id: PaymentMethodId;
@@ -30,6 +30,7 @@ export interface PaymentMethod {
 export interface ProviderSettings {
   bankConfigured: boolean;
   mootaConfigured: boolean;
+  xenditConfigured?: boolean;
 }
 
 export const PAYMENT_METHODS: Record<PaymentMethodId, PaymentMethod> = {
@@ -38,6 +39,12 @@ export const PAYMENT_METHODS: Record<PaymentMethodId, PaymentMethod> = {
     label: "Bank transfer (manual confirmation)",
     detail: "Transfer the exact total. The admin confirms your payment and activates your plan.",
     automatic: false,
+  },
+  xendit: {
+    id: "xendit",
+    label: "Xendit (VA, QRIS, e-wallet, card)",
+    detail: "Pay on Xendit's secure page. Your plan activates automatically after payment.",
+    automatic: true,
   },
   moota: {
     id: "moota",
@@ -50,13 +57,14 @@ export const PAYMENT_METHODS: Record<PaymentMethodId, PaymentMethod> = {
 /** Only methods the admin has actually set up are offered at checkout. */
 export function availableMethods(s: ProviderSettings): PaymentMethod[] {
   const out: PaymentMethod[] = [];
+  if (s.xenditConfigured) out.push(PAYMENT_METHODS.xendit);
   if (s.bankConfigured && s.mootaConfigured) out.push(PAYMENT_METHODS.moota);
   if (s.bankConfigured) out.push(PAYMENT_METHODS["manual-bank"]);
   return out;
 }
 
 export function isPaymentMethodId(v: unknown): v is PaymentMethodId {
-  return v === "manual-bank" || v === "moota";
+  return v === "manual-bank" || v === "moota" || v === "xendit";
 }
 
 export function validateSnapshot(s: ProductSnapshot): ProductSnapshot {
