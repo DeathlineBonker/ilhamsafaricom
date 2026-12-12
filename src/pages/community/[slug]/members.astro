@@ -154,6 +154,13 @@ const isStaff = (user?.role ?? 0) >= 20;
     let previous = sel.value;
     sel.addEventListener("change", async () => {
       const status = document.querySelector(`[data-tier-status="${sel.dataset.tierAssign}"]`);
+      // Confirm before changing a (possibly paid) tier — a stray click on
+      // this instant-apply select must not silently grant/revoke access.
+      const label = sel.options[sel.selectedIndex]?.text ?? sel.value;
+      if (!window.confirm(`Change this member's tier to ${label}?`)) {
+        sel.value = previous;
+        return;
+      }
       sel.disabled = true;
       try {
         const res = await fetch("/_emdash/api/plugins/community/tiers", {

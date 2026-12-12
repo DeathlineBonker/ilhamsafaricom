@@ -24,7 +24,7 @@ export function PlansTab({ notify, onDirtyChange, params }: {
   const [inviteTier, setInviteTier] = useState("premium");
   const [inviteEmail, setInviteEmail] = useState("");
   const [maxUses, setMaxUses] = useState(1);
-  const [expiresDays, setExpiresDays] = useState("");
+  const [expiresDays, setExpiresDays] = useState("30");
   const [filterStatus, setFilterStatus] = useState(initial.get("status") ?? "");
   const [search, setSearch] = useState(initial.get("q") ?? "");
   const [busy, setBusy] = useState(false);
@@ -284,7 +284,7 @@ export function PlansTab({ notify, onDirtyChange, params }: {
           </div>
           <div className="cm-field">
             <label>Expires after days (optional)</label>
-            <input type="number" min={1} max={365} value={expiresDays} placeholder="Never"
+            <input type="number" min={1} max={365} value={expiresDays} placeholder="30 (0 = never)"
               onChange={(e) => setExpiresDays(e.target.value)} />
           </div>
           <div className="cm-field">

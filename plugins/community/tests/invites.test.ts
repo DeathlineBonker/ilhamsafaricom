@@ -1,6 +1,6 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
-import { inviteUsable } from "../src/rules";
+import { inviteExpiresAt, inviteUsable } from "../src/rules";
 
 const base = { status: "active", uses: 0, max_uses: 1, email: null };
 describe("inviteUsable", () => {
@@ -15,5 +15,16 @@ describe("inviteUsable", () => {
     const inv = { ...base, email: "x@y.com" };
     expect(inviteUsable(inv, "X@y.com")).toBe(true);
     expect(inviteUsable(inv, "other@y.com")).toBe(false);
+  });
+});
+
+describe("inviteExpiresAt", () => {
+  const now = new Date("2026-12-12T00:00:00.000Z");
+  test("omitted defaults to 30 days", () => {
+    expect(inviteExpiresAt(undefined, now)).toBe("2027-01-11T00:00:00.000Z");
+  });
+  test("explicit 0 means never, explicit days honored", () => {
+    expect(inviteExpiresAt(0, now)).toBeNull();
+    expect(inviteExpiresAt(7, now)).toBe("2026-12-19T00:00:00.000Z");
   });
 });
