@@ -4,6 +4,7 @@
 // by /api/community/media/<key>. Lesson content itself stays tier-gated;
 // image URLs are unguessable UUIDs.
 import type { APIRoute } from "astro";
+import { checkRateLimit, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const TYPES: Record<string, string> = {
@@ -23,6 +24,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
   if (request.headers.get("X-EmDash-Request") !== "1") {
     return Response.json({ success: false, error: { message: "CSRF" } }, { status: 403 });
   }
+  const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
+  const rl = await checkRateLimit(env, "upload", (user as { id?: string }).id ?? "unknown");
+  if (!rl.success) return tooManyRequests(rl.retryAfter);
   const form = await request.formData().catch(() => null);
   const file = form?.get("file");
   if (!(file instanceof File)) {
@@ -38,12 +42,34 @@ export const POST: APIRoute = async ({ request, locals }) => {
   if (file.size > (isStaff ? MAX_BYTES : 5 * 1024 * 1024)) {
     return Response.json({ success: false, error: { message: "Max 10 MB" } }, { status: 400 });
   }
-  const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
   const media = env.MEDIA as { put: (k: string, v: ArrayBuffer, o: unknown) => Promise<unknown> } | undefined;
   if (!media) {
     return Response.json({ success: false, error: { message: "Media storage unavailable" } }, { status: 500 });
   }
+  const bytes = await file.arrayBuffer();
+  // Magic-byte check (P0): never trust the client-supplied MIME type.
+  if (!matchesMagicBytes(new Uint8Array(bytes.slice(0, 512)), file.type)) {
+    return Response.json({ success: false, error: { message: "File content does not match its image type" } }, { status: 400 });
+  }
   const key = `community/${crypto.randomUUID()}.${ext}`;
-  await media.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+  await media.put(key, bytes, { httpMetadata: { contentType: file.type } });
   return Response.json({ success: true, data: { url: `/api/community/media/${key}` } });
 };
+
+// Exported for tests. SVG is text: must start (after BOM/whitespace/XML
+// prolog) with <svg or <?xml and contain <svg near the start.
+export function matchesMagicBytes(head: Uint8Array, type: string): boolean {
+  const starts = (...sig: number[]) => sig.every((b, i) => head[i] === b);
+  switch (type) {
+    case "image/png": return starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+    case "image/jpeg": return starts(0xff, 0xd8, 0xff);
+    case "image/gif": return starts(0x47, 0x49, 0x46, 0x38);
+    case "image/webp":
+      return starts(0x52, 0x49, 0x46, 0x46) && head[8] === 0x57 && head[9] === 0x45 && head[10] === 0x42 && head[11] === 0x50;
+    case "image/svg+xml": {
+      const text = new TextDecoder().decode(head).replace(/^\uFEFF/, "").trimStart().toLowerCase();
+      return text.startsWith("<svg") || (text.startsWith("<?xml") && text.includes("<svg"));
+    }
+    default: return false;
+  }
+}

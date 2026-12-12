@@ -1,6 +1,6 @@
 // @ts-ignore bun:test types are not in this project's tsconfig
 import { describe, expect, test } from "bun:test";
-import { ensureSchema, type D1DatabaseLike } from "../src/schema";
+import { ensureSchema, __resetSchemaReadyForTests, SCHEMA_VERSION, type D1DatabaseLike } from "../src/schema";
 
 // Regression (Slice 6): ensureSchema fired all DDL in one Promise.all.
 // CREATE INDEX on the brand-new community_events/community_rsvps tables
@@ -39,5 +39,36 @@ function fakeDb(): D1DatabaseLike {
 describe("ensureSchema", () => {
   test("creates tables before indexes (no DDL race on new tables)", async () => {
     await expect(ensureSchema(fakeDb())).resolves.toBeUndefined();
+  });
+});
+
+describe("schema_version gate", () => {
+  test("current version skips DDL + backfill entirely", async () => {
+    __resetSchemaReadyForTests();
+    const statements: string[] = [];
+    const db: D1DatabaseLike = {
+      prepare(query: string) {
+        statements.push(query);
+        const stmt = {
+          bind: () => stmt,
+          first: async () => ({ value: String(SCHEMA_VERSION) }),
+          all: async () => ({ results: [] }),
+          run: async () => ({}),
+        };
+        return stmt as never;
+      },
+    };
+    await ensureSchema(db);
+    // Only the meta table create + version select; no DDL waves, no backfill.
+    expect(statements.length).toBe(2);
+    expect(statements.some((q) => q.includes("community_point_events"))).toBe(false);
+    __resetSchemaReadyForTests();
+  });
+
+  test("likes target index is part of schema DDL", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../src/schema.ts", import.meta.url), "utf8");
+    expect(src).toContain("idx_community_likes_target");
+    expect(src).toContain("ON community_likes (target_type, target_id)");
   });
 });

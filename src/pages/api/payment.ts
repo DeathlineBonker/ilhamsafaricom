@@ -8,15 +8,24 @@ import {
   applyMutations, checkPayments, createOrder, getOrder, paymentSettings,
 } from "../../../plugins/payment/src/orders";
 import { parseMutations, verifyWebhookSignature } from "../../../plugins/payment/src/moota";
+import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../plugins/community/src/ratelimit";
 
 export const prerender = false;
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 
+const MAX_BODY_BYTES = 256 * 1024;
+
 export const POST: APIRoute = async ({ locals, request }) => {
+  // P0: cap body before reading it fully into memory / verifying HMAC.
+  const declared = Number(request.headers.get("content-length") ?? 0);
+  if (declared > MAX_BODY_BYTES) return json({ error: "Payload too large" }, 413);
   const raw = await request.text();
+  if (raw.length > MAX_BODY_BYTES) return json({ error: "Payload too large" }, 413);
   // Moota webhook: array of mutations + Signature header, no session/CSRF.
   if (request.headers.get("signature")) {
+    const rl = await checkRateLimit(await getEnv(), "search", `webhook:${clientIp(request)}`);
+    if (!rl.success) return tooManyRequests(rl.retryAfter);
     const settings = await paymentSettings();
     if (!(await verifyWebhookSignature(settings.webhookSecret, raw, request.headers.get("signature"))))
       return json({ error: "Invalid signature" }, 401);
@@ -39,6 +48,9 @@ export const POST: APIRoute = async ({ locals, request }) => {
       return json({ order: await createOrder(user, body.tier as TierSlot) });
     }
     if (body.action === "check-order" && body.order_id) {
+      // Each check polls Moota: throttle so spam-clicks cannot amplify.
+      const rl = await checkRateLimit(await getEnv(), "checkOrder", user.id);
+      if (!rl.success) return tooManyRequests(rl.retryAfter);
       const order = await getOrder(body.order_id);
       if (!order || (order.user_id !== user.id && (user.role ?? 0) < 20))
         return json({ error: "Order not found" }, 404);

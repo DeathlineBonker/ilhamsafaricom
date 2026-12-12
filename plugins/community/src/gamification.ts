@@ -93,7 +93,14 @@ export async function listDirectory(search = "", filter: DirectoryFilter = "memb
 }
 
 export type LeaderboardPeriod = "7d" | "30d" | "all";
+// Rail leaderboard renders on every railed page; cache 60s in-isolate so
+// the all-members aggregation runs at most once a minute per isolate.
+const leaderboardCache = new Map<string, { at: number; rows: LeaderboardRow[] }>();
+
 export async function leaderboard(period: LeaderboardPeriod, limit = 50): Promise<LeaderboardRow[]> {
+  const cacheKey = `${period}:${limit}`;
+  const cached = leaderboardCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 60_000) return cached.rows;
   const db = await getDb();
   const since = period === "all" ? "1970-01-01"
     : new Date(Date.now() - (period === "7d" ? 7 : 30) * 86400000).toISOString();
@@ -110,7 +117,9 @@ export async function leaderboard(period: LeaderboardPeriod, limit = 50): Promis
      GROUP BY m.user_id
      ORDER BY points DESC, total_points DESC, m.joined_at ASC LIMIT ?`,
   ).bind(since, COMMUNITY_ID, limit).all<LeaderboardRow>();
-  return rows.results ?? [];
+  const result = rows.results ?? [];
+  leaderboardCache.set(cacheKey, { at: Date.now(), rows: result });
+  return result;
 }
 
 // ---------- Quests ----------

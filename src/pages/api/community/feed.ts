@@ -24,6 +24,7 @@ import { toggleProgress } from "../../../../plugins/community/src/classroom";
 import { setRsvp } from "../../../../plugins/community/src/events";
 import { submitQuest } from "../../../../plugins/community/src/gamification";
 import { submitReview } from "../../../../plugins/community/src/reviews";
+import { checkRateLimit, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
 export const prerender = false;
 
@@ -43,6 +44,9 @@ export const POST: APIRoute = async ({ locals, request }) => {
     | { action?: string }
     | null;
   if (!body?.action) return json({ error: "Missing action" }, 400);
+  // P0 rate limits: likes get their own bucket, everything else is a write.
+  const rl = await checkRateLimit(await getEnv(), body.action === "toggle-like" ? "like" : "write", user.id);
+  if (!rl.success) return tooManyRequests(rl.retryAfter);
   if (body.action === "leave-community") {
     const out = await leaveCommunity(user.id);
     return json(out, out.ok ? 200 : 403);

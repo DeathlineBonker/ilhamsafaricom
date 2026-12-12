@@ -5,12 +5,18 @@ import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/sr
 import { redeemInvite } from "../../../../plugins/community/src/invites";
 import { ensureMember, getCommunityBySlug, isMember, reactivateIfLeft } from "../../../../plugins/community/src/store";
 import { TIER_LABELS } from "../../../../plugins/community/src/rules";
+import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const invite = Astro.url.searchParams.get("invite");
+if (invite) {
+  // Invite-code brute-force brake (per IP).
+  const rl = await checkRateLimit(await getEnv(), "join", clientIp(Astro.request));
+  if (!rl.success) return tooManyRequests(rl.retryAfter);
+}
 const planParam = Astro.url.searchParams.get("plan");
 const planLabel = planParam && planParam in TIER_LABELS
   ? TIER_LABELS[planParam as keyof typeof TIER_LABELS]

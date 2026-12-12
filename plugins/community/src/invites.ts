@@ -112,10 +112,18 @@ export async function redeemInvite(
     .bind(COMMUNITY_ID, user.id)
     .first<{ tier: TierSlot }>();
   if (member && tierRank(member.tier) >= tierRank(invite.tier)) return member.tier;
-  await db
-    .prepare("UPDATE community_invites SET uses = uses + 1 WHERE id = ?")
-    .bind(invite.id)
-    .run();
+  // Atomic claim (P0): the uses<max_uses guard lives in the UPDATE itself,
+  // so two concurrent redeems of a max_uses=1 invite cannot both succeed
+  // (the SELECT above is only for tier/email checks).
+  const claim = await db
+    .prepare(
+      `UPDATE community_invites SET uses = uses + 1
+       WHERE id = ? AND status = 'active' AND uses < max_uses
+         AND (expires_at IS NULL OR expires_at > ?)`,
+    )
+    .bind(invite.id, new Date().toISOString())
+    .run() as { meta?: { changes?: number } };
+  if (!claim.meta?.changes) return null;
   await db
     .prepare("UPDATE community_memberships SET tier = ? WHERE community_id = ? AND user_id = ?")
     .bind(invite.tier, COMMUNITY_ID, user.id)

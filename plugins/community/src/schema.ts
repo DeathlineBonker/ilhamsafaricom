@@ -86,6 +86,10 @@ const FEED_DDL = [
      created_at TEXT NOT NULL,
      PRIMARY KEY (user_id, target_type, target_id)
    )`,
+  // P0: like_count counts by target; PK prefix (user_id,...) cannot serve
+  // it, so every feed load full-scanned community_likes per post.
+  `CREATE INDEX IF NOT EXISTS idx_community_likes_target
+     ON community_likes (target_type, target_id)`,
 ];
 
 const TIER_DDL = [
@@ -240,6 +244,9 @@ const GAMIFICATION_DDL = [
 
 let ready: Promise<void> | null = null;
 
+/** Test-only: simulate a fresh isolate. */
+export function __resetSchemaReadyForTests(): void { ready = null; }
+
 // Idempotent: safe on every request, runs the DDL once per Worker isolate.
 
 const REVIEW_DDL = [
@@ -256,8 +263,20 @@ const REVIEW_DDL = [
    )`,
 ];
 
+// Bump when DDL/backfill below changes. Cold isolates check this first:
+// one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
+// full-table backfill scans over likes/progress on every new isolate.
+export const SCHEMA_VERSION = 2;
+
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
+    await db.prepare(
+      "CREATE TABLE IF NOT EXISTS community_schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    ).run();
+    const versionRow = await db
+      .prepare("SELECT value FROM community_schema_meta WHERE key = 'schema_version'")
+      .first<{ value: string }>();
+    if (Number(versionRow?.value ?? 0) >= SCHEMA_VERSION) return;
     // Two parallel waves: tables first, then indexes. Index DDL is NOT
     // independent of its table — firing everything at once raced index
     // creation ahead of the new community_events/community_rsvps tables
@@ -348,6 +367,9 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       )
       .bind(COMMUNITY_ID, COMMUNITY_SLUG, COMMUNITY_NAME, COMMUNITY_DESCRIPTION, now, now)
       .run();
+    await db.prepare(
+      "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ).bind(String(SCHEMA_VERSION)).run();
   })().catch((error) => {
     // Never cache a rejected promise: one transient DDL failure would
     // poison every community route for the isolate's lifetime.
