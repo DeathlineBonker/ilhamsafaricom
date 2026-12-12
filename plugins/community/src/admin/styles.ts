@@ -53,4 +53,15 @@ export const css = `
 .cm-plan-preview ul{list-style:none;padding:0;margin:0}
 .cm-benefit-row{display:flex;gap:6px;margin-bottom:6px}
 .cm-benefit-row input{flex:1}
+.cm-quicklinks{display:flex;gap:16px;flex-wrap:wrap;margin:10px 0 0;font-size:13.5px}
+.cm-quicklinks a{color:inherit;font-weight:600}
+.cm-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.cm-table-wrap table{min-width:640px}
+@media (max-width:640px){
+.cm-root{padding:16px 12px}
+.cm-card{padding:16px 14px}
+.cm-editor .tiptap{padding:16px 14px;min-height:200px}
+.cm-stats{gap:18px}
+.cm-tabs button{padding:8px 12px}
+}
 `;

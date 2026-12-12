@@ -50,7 +50,7 @@ const visible = tiers.filter((t) => t.active === 1);
 
 <style>
   .plans-title { margin: 0 0 20px; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
-  .plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+  .plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 16px; }
   .plan { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; }
   .plan__name { margin: 0; font-weight: 700; font-size: 17px; }
   .plan__price { margin: 6px 0 0; font-size: 22px; font-weight: 700; }
