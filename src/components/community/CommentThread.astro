@@ -1,8 +1,8 @@
 ---
-import type { CommentRow } from "../../../plugins/community/src/rules";
+import { relativeTime, type CommentRow } from "../../../plugins/community/src/rules";
 
-interface Props { comments: CommentRow[]; canComment: boolean; postId: string; viewerName?: string }
-const { comments, canComment, postId, viewerName = "" } = Astro.props;
+interface Props { comments: CommentRow[]; canComment: boolean; postId: string; viewerName?: string; viewerId?: string; viewerRole?: number }
+const { comments, canComment, postId, viewerName = "", viewerId = "", viewerRole = 0 } = Astro.props;
 const top = comments.filter((c) => !c.parent_id);
 const replies = (id: string) => comments.filter((c) => c.parent_id === id);
 const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
@@ -13,19 +13,23 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
     <div class="comment">
       <span class="comment__avatar">{initials(c.author_name)}</span>
       <div>
-        <strong>{c.author_name || "Member"}</strong>
-        <p>{c.body}</p>
+        <strong>{c.author_name || "Member"}</strong> <span class="comment__time">{relativeTime(c.created_at)}</span>
+        <p>{c.deleted_at ? "This comment was deleted." : c.body}</p>
         <button type="button" class="comment__meta comment__like" data-like-comment={c.id} aria-label="Like comment"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{c.like_count}</span></button>
-        {canComment && (
-          <button class="comment__reply" data-reply={c.id} type="button">Reply</button>
+        {canComment && !c.deleted_at && (
+          <button class="comment__reply" data-reply={c.id} data-reply-name={c.author_name || "Member"} type="button">Reply</button>
         )}
+        {viewerId === c.author_id && !c.deleted_at && <button class="comment__reply" data-edit-comment={c.id} type="button">Edit</button>}
+        {(viewerId === c.author_id || viewerRole >= 20) && !c.deleted_at && <button class="comment__reply" data-delete-comment={c.id} type="button">Delete</button>}
         {replies(c.id).map((r) => (
           <div class="comment comment--reply">
             <span class="comment__avatar">{initials(r.author_name)}</span>
             <div>
-              <strong>{r.author_name || "Member"}</strong>
-              <p>{r.body}</p>
+              <strong>{r.author_name || "Member"}</strong> <span class="comment__time">{relativeTime(r.created_at)}</span>
+              <p>{r.deleted_at ? "This comment was deleted." : r.body}</p>
               <button type="button" class="comment__meta comment__like" data-like-comment={r.id} aria-label="Like comment"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{r.like_count}</span></button>
+              {viewerId === r.author_id && !r.deleted_at && <button class="comment__reply" data-edit-comment={r.id} type="button">Edit</button>}
+              {(viewerId === r.author_id || viewerRole >= 20) && !r.deleted_at && <button class="comment__reply" data-delete-comment={r.id} type="button">Delete</button>}
             </div>
           </div>
         ))}
@@ -36,7 +40,7 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
     <form id="comment-form" data-post={postId} data-viewer={viewerName}>
       <input type="hidden" name="parent_id" />
       <textarea name="body" rows="3" placeholder="Write a comment" required></textarea>
-      <span class="replying" hidden>Replying <button type="button" id="reply-cancel">Cancel</button></span><button type="submit">Comment</button>
+      <span class="replying" hidden>Replying to <span class="replying__name"></span> <button type="button" id="reply-cancel">Cancel</button></span><button type="submit">Comment</button>
       <span class="form-note" hidden></span>
     </form>
   )}
@@ -51,6 +55,7 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
         (btn as HTMLElement).dataset.reply ?? "";
       form.dataset.parent = (btn as HTMLElement).dataset.reply ?? "";
       (form.querySelector(".replying") as HTMLElement).hidden = false;
+      (form.querySelector(".replying__name") as HTMLElement).textContent = (btn as HTMLElement).dataset.replyName ?? "";
       (form.elements.namedItem("body") as HTMLTextAreaElement).focus();
     });
   });
@@ -120,12 +125,46 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
     sending = false;
     submitBtn.disabled = false;
   });
+
+  document.querySelectorAll("[data-edit-comment]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const el = btn as HTMLButtonElement;
+      const para = el.closest(".comment")?.querySelector("p");
+      if (!para || el.disabled) return;
+      const ta = document.createElement("textarea");
+      ta.value = para.textContent ?? ""; ta.rows = 3; ta.style.width = "100%";
+      para.replaceWith(ta); ta.focus();
+      const saveBtn = document.createElement("button"); saveBtn.textContent = "Save"; saveBtn.type = "button";
+      ta.insertAdjacentElement("afterend", saveBtn);
+      const next = await new Promise<string>((resolve) => saveBtn.addEventListener("click", () => resolve(ta.value), { once: true }));
+      if (!next.trim()) { location.reload(); return; }
+      el.disabled = true; saveBtn.disabled = true;
+      const res = await fetch("/api/community/feed", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ action: "edit-comment", comment_id: el.dataset.editComment, body: next }) });
+      if (res.ok) { para.textContent = next.trim(); ta.replaceWith(para); saveBtn.remove(); }
+      el.disabled = false;
+    });
+  });
+  document.querySelectorAll("[data-delete-comment]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const el = btn as HTMLButtonElement;
+      if (el.disabled || !confirm("Delete this comment?")) return;
+      el.disabled = true;
+      const res = await fetch("/api/community/feed", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ action: "delete-comment", comment_id: el.dataset.deleteComment }) });
+      if (res.ok) el.closest(".comment")?.remove(); else el.disabled = false;
+    });
+  });
 </script>
 
 <style>
   .comments { margin-top: 28px; display: flex; flex-direction: column; gap: 18px; }
   .comment { display: flex; gap: 10px; }
-  .comment--reply { margin-top: 14px; }
+  .comment--reply { margin-top: 14px; position: relative; }
+  .comment--reply::before { content: ""; position: absolute; left: -26px; top: -14px; bottom: 50%; width: 18px; border-left: 2px solid color-mix(in srgb, currentColor 16%, transparent); border-bottom: 2px solid color-mix(in srgb, currentColor 16%, transparent); border-bottom-left-radius: 10px; }
+  .comment__time { font-size: 12px; opacity: 0.55; margin-left: 6px; }
   .comment__avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); flex: none; }
   .comment strong { font-size: 14px; }
   .comment p { margin: 3px 0; font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; }

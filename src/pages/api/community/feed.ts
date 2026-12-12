@@ -9,6 +9,8 @@ import {
   toggleLike,
   deletePost,
   setPinned,
+  editComment,
+  deleteComment,
 } from "../../../../plugins/community/src/feed";
 import {
   createCommentSchema,
@@ -66,6 +68,18 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const pinned = (body as { pinned?: boolean }).pinned === true;
       const ok = await setPinned(user.role ?? 10, postId, pinned);
       return json({ ok, pinned }, ok ? 200 : 403);
+    }
+    if (body.action === "edit-comment") {
+      const b = body as { comment_id?: string; body?: string };
+      if (!b.comment_id || !b.body) return json({ error: "Missing comment" }, 400);
+      const ok = await editComment(user.id, b.comment_id, b.body);
+      return json({ ok }, ok ? 200 : 403);
+    }
+    if (body.action === "delete-comment") {
+      const commentId = (body as { comment_id?: string }).comment_id;
+      if (!commentId) return json({ error: "Missing comment_id" }, 400);
+      const ok = await deleteComment(user.id, user.role ?? 10, commentId);
+      return json({ ok }, ok ? 200 : 403);
     }
     return json({ error: "Unknown action" }, 400);
   } catch (e) {

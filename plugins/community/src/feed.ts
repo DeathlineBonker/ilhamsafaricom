@@ -125,11 +125,11 @@ export async function listComments(postId: string): Promise<CommentRow[]> {
   const rows = await db
     .prepare(
       `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
-              cm.body, cm.status, cm.created_at,
+              CASE WHEN cm.deleted_at IS NULL THEN cm.body ELSE '' END AS body, cm.status, cm.created_at, cm.deleted_at,
               (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'comment' AND l.target_id = cm.id) AS like_count
        FROM community_comments cm
        LEFT JOIN community_profiles pr ON pr.user_id = cm.author_id
-       WHERE cm.post_id = ? AND cm.status = 'published' AND cm.deleted_at IS NULL
+       WHERE cm.post_id = ? AND cm.status = 'published' AND (cm.deleted_at IS NULL OR EXISTS (SELECT 1 FROM community_comments r WHERE r.parent_id = cm.id AND r.deleted_at IS NULL AND r.status = 'published'))
        ORDER BY cm.created_at ASC`,
     )
     .bind(postId)
@@ -327,7 +327,7 @@ export async function moderationQueue(page = 1): Promise<ModerationQueue & { tot
   const comments = commentIds.length
     ? (await db.prepare(
         `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
-                cm.body, cm.status, cm.created_at, 0 AS like_count, cm.post_id, p.title AS post_title
+                CASE WHEN cm.deleted_at IS NULL THEN cm.body ELSE '' END AS body, cm.status, cm.created_at, cm.deleted_at, 0 AS like_count, cm.post_id, p.title AS post_title
          FROM community_comments cm
          JOIN community_posts p ON p.id = cm.post_id
          LEFT JOIN community_profiles pr ON pr.user_id = cm.author_id
@@ -434,5 +434,25 @@ export async function deletePost(userId: string, role: number, postId: string): 
   if (post.author_id !== userId && role < 20) return false;
   await db.prepare("UPDATE community_posts SET status = 'hidden', deleted_at = ? WHERE id = ?")
     .bind(new Date().toISOString(), postId).run();
+  return true;
+}
+
+export async function editComment(userId: string, commentId: string, body: string): Promise<boolean> {
+  const text = body.trim();
+  if (!text || text.length > 2000) return false;
+  const db = await getDb();
+  const row = await db.prepare("SELECT author_id FROM community_comments WHERE id = ? AND deleted_at IS NULL")
+    .bind(commentId).first<{ author_id: string }>();
+  if (!row || row.author_id !== userId) return false;
+  await db.prepare("UPDATE community_comments SET body = ? WHERE id = ?").bind(text, commentId).run();
+  return true;
+}
+export async function deleteComment(userId: string, role: number, commentId: string): Promise<boolean> {
+  const db = await getDb();
+  const row = await db.prepare("SELECT author_id FROM community_comments WHERE id = ? AND deleted_at IS NULL")
+    .bind(commentId).first<{ author_id: string }>();
+  if (!row || (row.author_id !== userId && role < 20)) return false;
+  await db.prepare("UPDATE community_comments SET deleted_at = ? WHERE id = ?")
+    .bind(new Date().toISOString(), commentId).run();
   return true;
 }

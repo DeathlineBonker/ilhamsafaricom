@@ -129,6 +129,7 @@ export interface CommentRow {
   status: ContentStatus;
   like_count: number;
   created_at: string;
+  deleted_at?: string | null;
 }
 
 export const createPostSchema = z.object({
@@ -324,4 +325,20 @@ export function videoEmbedUrl(url: string): string | null {
   const vm = url.match(/vimeo\.com\/(\d+)/);
   if (vm) return `https://player.vimeo.com/video/${vm[1]}`;
   return null;
+}
+
+// Private community: only signed-in users see inside; visitors get About only.
+export function isPrivateGate(visibility: string, user: unknown): boolean {
+  return visibility === "private" && !user;
+}
+export function relativeTime(iso: string, now = Date.now()): string {
+  const diff = Math.max(0, now - new Date(iso).getTime());
+  const m = Math.floor(diff / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  if (d < 30) return `${d}d ago`;
+  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
