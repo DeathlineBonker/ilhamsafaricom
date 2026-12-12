@@ -58,7 +58,9 @@ export function createPlugin() {
         permission: "plugins:manage",
         request: { body: "json" },
         handler: async (ctx: any) =>
-          ctx.input?.action === "reviews"
+          ctx.input?.action === "cleanup-orphans"
+            ? (await import("./uploads")).cleanupOrphanUploads(ctx.input?.dry_run === true)
+            : ctx.input?.action === "reviews"
             ? (await reviews()).listReviews(true)
             : ctx.input?.action === "review-status" && ctx.input?.id
               ? (await reviews()).setReviewStatus(ctx.input.id, ctx.input.status === "hidden" ? "hidden" : "visible")

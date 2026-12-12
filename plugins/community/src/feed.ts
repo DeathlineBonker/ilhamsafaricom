@@ -203,8 +203,20 @@ async function assertCanWrite(author: { id: string; role: number }): Promise<voi
 }
 
 // Community moderation setting (Admin Depth C): first_time | all | none.
-async function moderationStatus(author: { id: string; role: number }): Promise<"published" | "pending"> {
+async function moderationStatus(
+  author: { id: string; role: number }, text = "",
+): Promise<"published" | "pending"> {
   if (author.role >= 20) return "published";
+  // P2 spam hold applies even when moderation_default is "none": banned
+  // phrases and new-member link floods always wait for a human.
+  if (text) {
+    const { checkSpam } = await import("./spam");
+    const db0 = await getDb();
+    const m = await db0.prepare(
+      "SELECT trusted, joined_at FROM community_memberships WHERE community_id = ? AND user_id = ?",
+    ).bind(COMMUNITY_ID, author.id).first<{ trusted: number; joined_at: string }>();
+    if (checkSpam(text, { joinedAt: m?.joined_at, trusted: m?.trusted === 1 }).hold) return "pending";
+  }
   const db = await getDb();
   const row = await db
     .prepare("SELECT moderation_default FROM community WHERE id = ?")
@@ -242,7 +254,7 @@ export async function createPost(
     categoryId = cat?.id ?? null;
   }
   const id = uid();
-  const status = await moderationStatus(author);
+  const status = await moderationStatus(author, `${input.title} ${input.body}`);
   await db
     .prepare(
       `INSERT INTO community_posts (id, community_id, author_id, category_id, title, body, status, pinned, created_at, updated_at, image_url)
@@ -272,7 +284,7 @@ export async function createComment(
     parentId = parent.parent_id ?? parent.id;
   }
   const id = uid();
-  const status = await moderationStatus(author);
+  const status = await moderationStatus(author, input.body);
   await db
     .prepare(
       `INSERT INTO community_comments (id, community_id, post_id, parent_id, author_id, body, status, created_at)

@@ -103,6 +103,7 @@ export async function getOrder(id: string): Promise<Order | null> {
 }
 
 export async function listOrders(limit = 100): Promise<Order[]> {
+  limit = Math.min(200, Math.max(1, limit));
   const db = await getDb();
   await expireStale(db);
   const rows = await db.prepare(
@@ -132,7 +133,7 @@ export async function adminMarkPaid(id: string, actor: string): Promise<Order | 
 export async function applyMutations(mutations: Mutation[], actor = "moota"): Promise<number> {
   const db = await getDb();
   await expireStale(db);
-  const rows = await db.prepare("SELECT * FROM payment_orders WHERE status = 'pending'").all();
+  const rows = await db.prepare("SELECT * FROM payment_orders WHERE status = 'pending' ORDER BY created_at ASC LIMIT 500").all();
   const pending = (rows.results ?? []) as Order[];
   let paid = 0;
   for (const { order, mutation } of matchMutations(pending, mutations)) {

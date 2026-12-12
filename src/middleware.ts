@@ -14,5 +14,13 @@ export const onRequest = defineMiddleware(async (context, next) => {
   if (user?.role === SUBSCRIBER_ROLE && ADMIN_HTML.test(pathname) && !AUTH_PAGES.test(pathname)) {
     return context.redirect(COMMUNITY_PATH, 302);
   }
-  return next();
+  const response = await next();
+  if (pathname.startsWith("/community/")) {
+    // P2 hardening. No CSP: community pages use inline scripts by design;
+    // a wrong CSP would break them. These three are safe everywhere.
+    response.headers.set("X-Content-Type-Options", "nosniff");
+    response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+    response.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  }
+  return response;
 });
