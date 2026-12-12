@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { CommentRow, OverviewStats, PostRow } from "../rules";
+import { Badge, EmptyState, Row, SectionHeader, tierVariant } from "./ui";
 
 interface Queue {
   posts: PostRow[];
@@ -55,32 +56,44 @@ export function OverviewTab({ notify }: { notify: (msg: string) => void }) {
           <div><strong>{stats.courses}</strong><span>Courses</span></div>
           <div><strong>{stats.active_invites}</strong><span>Active invites</span></div>
         </div>
-        <p className="cm-muted">
-          {TIER_SLOTS.map((slot) => `${TIER_LABELS[slot]} ${stats.tier_counts[slot] ?? 0}`).join(" · ")}
-        </p>
-        <p><a href="/community/sdq" target="_blank" rel="noreferrer">View community ↗</a></p>
+        <div className="cm-actions">
+          {TIER_SLOTS.map((slot) => (
+            <Badge key={slot} variant={tierVariant(slot)}>
+              {TIER_LABELS[slot]} · {stats.tier_counts[slot] ?? 0}
+            </Badge>
+          ))}
+        </div>
         {error && <p className="cm-error">{error}</p>}
       </div>
 
       <div className="cm-card">
-        <strong>Moderation queue{queue ? ` (${queue.total})` : ""}</strong>
-        {queue && queue.total === 0 && <p className="cm-muted">Nothing waiting.</p>}
+        <SectionHeader title={<>Moderation queue{queue ? <span className="cm-muted"> ({queue.total})</span> : ""}</>} />
+        {queue && queue.total === 0 && <EmptyState>Nothing waiting.</EmptyState>}
         {queue?.posts.map((post) => (
-          <div key={post.id}>
-            <p><strong>{post.title}</strong> — {post.author_name || "Member"}</p>
-            <p className="cm-muted">{post.body}</p>
-            <button type="button" onClick={() => void moderate("approve", "post", post.id)}>Approve</button>{" "}
-            <button type="button" onClick={() => void moderate("hide", "post", post.id)}>Hide</button>{" "}
-            <button type="button" onClick={() => void moderate("trust", "member", post.author_id)}>Trust author</button>
-          </div>
+          <Row
+            key={post.id}
+            title={post.title}
+            badges={<Badge variant="muted">Post</Badge>}
+            meta={<>{post.author_name || "Member"} — {post.body}</>}
+            actions={<>
+              <button type="button" className="cm-ghost" onClick={() => void moderate("approve", "post", post.id)}>Approve</button>
+              <button type="button" className="cm-ghost" onClick={() => void moderate("hide", "post", post.id)}>Hide</button>
+              <button type="button" className="cm-ghost" onClick={() => void moderate("trust", "member", post.author_id)}>Trust author</button>
+            </>}
+          />
         ))}
         {queue?.comments.map((c) => (
-          <div key={c.id}>
-            <p>{c.body} — {c.author_name || "Member"} on “{c.post_title}”</p>
-            <button type="button" onClick={() => void moderate("approve", "comment", c.id)}>Approve</button>{" "}
-            <button type="button" onClick={() => void moderate("hide", "comment", c.id)}>Hide</button>{" "}
-            <button type="button" onClick={() => void moderate("trust", "member", c.author_id)}>Trust author</button>
-          </div>
+          <Row
+            key={c.id}
+            title={c.body}
+            badges={<Badge variant="muted">Comment</Badge>}
+            meta={<>{c.author_name || "Member"} on “{c.post_title}”</>}
+            actions={<>
+              <button type="button" className="cm-ghost" onClick={() => void moderate("approve", "comment", c.id)}>Approve</button>
+              <button type="button" className="cm-ghost" onClick={() => void moderate("hide", "comment", c.id)}>Hide</button>
+              <button type="button" className="cm-ghost" onClick={() => void moderate("trust", "member", c.author_id)}>Trust author</button>
+            </>}
+          />
         ))}
         {queue && queue.total > 20 && (
           <p className="cm-pager">
@@ -94,19 +107,27 @@ export function OverviewTab({ notify }: { notify: (msg: string) => void }) {
       </div>
 
       <div className="cm-card">
-        <strong>Recent members</strong>
+        <SectionHeader title="Recent members" />
+        {stats.recent_members.length === 0 && <EmptyState>No members yet.</EmptyState>}
         {stats.recent_members.map((m, i) => (
-          <p key={i}>{m.display_name || m.email} · {TIER_LABELS[m.tier as keyof typeof TIER_LABELS] ?? m.tier} · {m.joined_at.slice(0, 10)}</p>
+          <Row
+            key={i}
+            title={m.display_name || m.email}
+            badges={<Badge variant={tierVariant(m.tier)}>{TIER_LABELS[m.tier as keyof typeof TIER_LABELS] ?? m.tier}</Badge>}
+            meta={<>Joined {m.joined_at.slice(0, 10)}</>}
+          />
         ))}
       </div>
 
       {stats.admin_log.length > 0 && (
         <div className="cm-card">
-          <strong>Recent admin actions</strong>
+          <SectionHeader title="Recent admin actions" />
           {stats.admin_log.map((entry, i) => (
-            <p key={i} className="cm-muted">
-              {entry.created_at.slice(0, 16).replace("T", " ")} · {entry.action} · {entry.target}
-            </p>
+            <Row
+              key={i}
+              title={entry.action}
+              meta={<>{entry.target} · {entry.created_at.slice(0, 16).replace("T", " ")}</>}
+            />
           ))}
         </div>
       )}

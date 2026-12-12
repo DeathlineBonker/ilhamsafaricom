@@ -6,6 +6,7 @@ import { MediaPicker } from "./MediaPicker";
 import { LessonEditor } from "../LessonEditor";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { CourseRow, LessonRow, ModuleRow } from "../rules";
+import { Badge, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant } from "./ui";
 
 interface CourseForm {
   id: string;
@@ -104,32 +105,44 @@ export function ClassroomTab({ notify }: { notify: (msg: string) => void }) {
 
   return (
     <div className="cm-card sec-classroom">
-      <strong>Classroom</strong>
+      <SectionHeader
+        title="Classroom"
+        action={!form && (
+          <button type="button" className="cm-secondary" onClick={() => setForm({ ...emptyCourse })}>New course</button>
+        )}
+      />
       {error && <p className="cm-error">{error}</p>}
+      {courses.length === 0 && !form && <EmptyState>No courses yet.</EmptyState>}
       {courses.map((c) => (
-        <p key={c.id}>
-          <strong>{c.title}</strong> · {TIER_LABELS[c.required_tier]} · {c.status}
-          {" · "}{c.lesson_count} lessons · {c.completions} completions{" "}
-          <button type="button" className="cm-ghost" onClick={() => move("course", c.id, "up")}>↑</button>{" "}
-          <button type="button" className="cm-ghost" onClick={() => move("course", c.id, "down")}>↓</button>{" "}
-          <button type="button" className="cm-ghost" onClick={() => setForm({
-            id: c.id, title: c.title, description: c.description,
-            required_tier: c.required_tier, cover_url: c.cover_url, status: c.status,
-          })}>Edit</button>{" "}
-          <button type="button" className="cm-ghost" onClick={() => {
-            setSelected(c.id);
-            setEditingLesson(null);
-            void loadDetail(c.id);
-          }}>Lessons</button>{" "}
-          <button type="button" className="cm-danger" onClick={() => {
-            if (window.confirm(`Delete course "${c.title}" with all lessons, modules, and progress?`))
-              void act({ action: "delete-course", course_id: c.id }, "Course deleted.");
-          }}>Delete</button>
-        </p>
+        <Row
+          key={c.id}
+          title={c.title}
+          badges={<>
+            <Badge variant={tierVariant(c.required_tier)}>{TIER_LABELS[c.required_tier]}</Badge>
+            <Badge variant={statusVariant(c.status)}>{c.status}</Badge>
+          </>}
+          meta={<>{c.lesson_count} lessons · {c.completions} completions</>}
+          actions={<>
+            <button type="button" className="cm-icon-btn" aria-label="Move up" onClick={() => move("course", c.id, "up")}>↑</button>
+            <button type="button" className="cm-icon-btn" aria-label="Move down" onClick={() => move("course", c.id, "down")}>↓</button>
+            <button type="button" className="cm-ghost" onClick={() => setForm({
+              id: c.id, title: c.title, description: c.description,
+              required_tier: c.required_tier, cover_url: c.cover_url, status: c.status,
+            })}>Edit</button>
+            <button type="button" className="cm-ghost" onClick={() => {
+              setSelected(c.id);
+              setEditingLesson(null);
+              void loadDetail(c.id);
+            }}>Lessons</button>
+            <OverflowMenu>
+              <button type="button" className="cm-danger" onClick={() => {
+                if (window.confirm(`Delete course "${c.title}" with all lessons, modules, and progress?`))
+                  void act({ action: "delete-course", course_id: c.id }, "Course deleted.");
+              }}>Delete course</button>
+            </OverflowMenu>
+          </>}
+        />
       ))}
-      {!form && (
-        <button type="button" onClick={() => setForm({ ...emptyCourse })}>New course</button>
-      )}
       {form && (
         <div className="cm-tier">
           <h3>{form.id ? "Edit course" : "New course"}</h3>
@@ -140,19 +153,27 @@ export function ClassroomTab({ notify }: { notify: (msg: string) => void }) {
             onChange={(e) => setForm({ ...form, description: e.target.value })} />
           <MediaPicker label="Cover image" value={form.cover_url}
             onChange={(url) => setForm({ ...form, cover_url: url })} />
-          <label>Required tier</label>
-          <select value={form.required_tier} onChange={(e) => setForm({ ...form, required_tier: e.target.value })}>
-            {TIER_SLOTS.map((slot) => <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
-          </select>
-          <label>Status</label>
-          <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-            <option value="draft">Draft (members cannot see it)</option>
-            <option value="published">Published</option>
-          </select>
-          <button type="button" disabled={!form.title.trim()} onClick={() => void saveCourse()}>
-            {form.id ? "Save course" : "Create course"}
-          </button>{" "}
-          <button type="button" className="cm-ghost" onClick={() => setForm(null)}>Cancel</button>
+          <div className="cm-form-grid">
+            <div className="cm-field">
+              <label>Required tier</label>
+              <select value={form.required_tier} onChange={(e) => setForm({ ...form, required_tier: e.target.value })}>
+                {TIER_SLOTS.map((slot) => <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
+              </select>
+            </div>
+            <div className="cm-field">
+              <label>Status</label>
+              <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                <option value="draft">Draft (members cannot see it)</option>
+                <option value="published">Published</option>
+              </select>
+            </div>
+          </div>
+          <div className="cm-actions">
+            <button type="button" disabled={!form.title.trim()} onClick={() => void saveCourse()}>
+              {form.id ? "Save course" : "Create course"}
+            </button>
+            <button type="button" className="cm-ghost" onClick={() => setForm(null)}>Cancel</button>
+          </div>
         </div>
       )}
 
@@ -160,39 +181,53 @@ export function ClassroomTab({ notify }: { notify: (msg: string) => void }) {
         <div className="cm-tier">
           <h3>{courses.find((c) => c.id === selected)?.title ?? "Course"} — modules & lessons</h3>
           {modules.map((m) => (
-            <p key={m.id}>
-              <strong>{m.title}</strong>{" "}
-              <button type="button" className="cm-ghost" onClick={() => move("module", m.id, "up")}>↑</button>{" "}
-              <button type="button" className="cm-ghost" onClick={() => move("module", m.id, "down")}>↓</button>{" "}
-              <button type="button" className="cm-ghost" onClick={() => {
-                const title = window.prompt("Module title", m.title);
-                if (title) void act({ action: "rename-module", module_id: m.id, course_id: selected, title }, "Module renamed.");
-              }}>Rename</button>{" "}
-              <button type="button" className="cm-danger" onClick={() => {
-                if (window.confirm(`Delete module "${m.title}"? Lessons stay, ungrouped.`))
-                  void act({ action: "delete-module", module_id: m.id, course_id: selected }, "Module deleted.");
-              }}>Delete</button>
-            </p>
+            <Row
+              key={m.id}
+              title={m.title}
+              badges={<Badge variant="muted">Module</Badge>}
+              actions={<>
+                <button type="button" className="cm-icon-btn" aria-label="Move up" onClick={() => move("module", m.id, "up")}>↑</button>
+                <button type="button" className="cm-icon-btn" aria-label="Move down" onClick={() => move("module", m.id, "down")}>↓</button>
+                <button type="button" className="cm-ghost" onClick={() => {
+                  const title = window.prompt("Module title", m.title);
+                  if (title) void act({ action: "rename-module", module_id: m.id, course_id: selected, title }, "Module renamed.");
+                }}>Rename</button>
+                <OverflowMenu>
+                  <button type="button" className="cm-danger" onClick={() => {
+                    if (window.confirm(`Delete module "${m.title}"? Lessons stay, ungrouped.`))
+                      void act({ action: "delete-module", module_id: m.id, course_id: selected }, "Module deleted.");
+                  }}>Delete module</button>
+                </OverflowMenu>
+              </>}
+            />
           ))}
-          <input value={moduleTitle} placeholder="New module title"
-            onChange={(e) => setModuleTitle(e.target.value)} />
-          <button type="button" disabled={!moduleTitle.trim()} onClick={() => {
-            void act({ action: "create-module", course_id: selected, title: moduleTitle }, "Module created.");
-            setModuleTitle("");
-          }}>Create module</button>
+          <div className="cm-filters">
+            <input value={moduleTitle} placeholder="New module title"
+              onChange={(e) => setModuleTitle(e.target.value)} />
+            <button type="button" className="cm-secondary" disabled={!moduleTitle.trim()} onClick={() => {
+              void act({ action: "create-module", course_id: selected, title: moduleTitle }, "Module created.");
+              setModuleTitle("");
+            }}>Create module</button>
+          </div>
 
+          {lessons.length === 0 && !editingLesson && <EmptyState>No lessons yet.</EmptyState>}
           {lessons.map((l) => (
-            <p key={l.id}>
-              {l.title}
-              {l.module_id ? ` · ${modules.find((m) => m.id === l.module_id)?.title ?? ""}` : ""}{" "}
-              <button type="button" className="cm-ghost" onClick={() => move("lesson", l.id, "up")}>↑</button>{" "}
-              <button type="button" className="cm-ghost" onClick={() => move("lesson", l.id, "down")}>↓</button>{" "}
-              <button type="button" className="cm-ghost" onClick={() => openLesson(l)}>Edit</button>{" "}
-              <button type="button" className="cm-danger" onClick={() => {
-                if (window.confirm(`Delete lesson "${l.title}" and its progress?`))
-                  void act({ action: "delete-lesson", lesson_id: l.id }, "Lesson deleted.");
-              }}>Delete</button>
-            </p>
+            <Row
+              key={l.id}
+              title={l.title}
+              meta={l.module_id ? modules.find((m) => m.id === l.module_id)?.title : undefined}
+              actions={<>
+                <button type="button" className="cm-icon-btn" aria-label="Move up" onClick={() => move("lesson", l.id, "up")}>↑</button>
+                <button type="button" className="cm-icon-btn" aria-label="Move down" onClick={() => move("lesson", l.id, "down")}>↓</button>
+                <button type="button" className="cm-ghost" onClick={() => openLesson(l)}>Edit</button>
+                <OverflowMenu>
+                  <button type="button" className="cm-danger" onClick={() => {
+                    if (window.confirm(`Delete lesson "${l.title}" and its progress?`))
+                      void act({ action: "delete-lesson", lesson_id: l.id }, "Lesson deleted.");
+                  }}>Delete lesson</button>
+                </OverflowMenu>
+              </>}
+            />
           ))}
           {!editingLesson && (
             <button type="button" onClick={() => openLesson("new")}>Add lesson</button>
@@ -215,10 +250,12 @@ export function ClassroomTab({ notify }: { notify: (msg: string) => void }) {
                 draftKey={editingLesson === "new" ? `new:${selected}` : editingLesson.id}
                 onChange={setLessonJson}
               />
-              <button type="button" disabled={!lessonTitle.trim()} onClick={() => void saveLesson()}>
-                Save lesson
-              </button>{" "}
-              <button type="button" className="cm-ghost" onClick={() => setEditingLesson(null)}>Cancel</button>
+              <div className="cm-actions">
+                <button type="button" disabled={!lessonTitle.trim()} onClick={() => void saveLesson()}>
+                  Save lesson
+                </button>
+                <button type="button" className="cm-ghost" onClick={() => setEditingLesson(null)}>Cancel</button>
+              </div>
             </div>
           )}
         </div>

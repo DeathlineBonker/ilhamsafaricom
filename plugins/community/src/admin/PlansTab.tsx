@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { InviteRow, TierRow } from "../rules";
+import { Badge, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant } from "./ui";
 
 interface InviteResult {
   invites: InviteRow[];
@@ -86,7 +87,7 @@ export function PlansTab({ notify }: { notify: (msg: string) => void }) {
   return (
     <>
       <div className="cm-card">
-        <strong>Plans</strong>
+        <SectionHeader title="Plans" />
         {error && <p className="cm-error">{error}</p>}
         {tiers.map((tier) => {
           const dirty = saved[tier.slot] !== JSON.stringify(tier);
@@ -95,7 +96,9 @@ export function PlansTab({ notify }: { notify: (msg: string) => void }) {
             <div key={tier.slot} className="cm-tier">
               <h3>
                 {TIER_LABELS[tier.slot]}
-                <span className="cm-muted"> · {tier.member_count} members{dirty ? " · unsaved changes" : ""}</span>
+                <Badge variant={tierVariant(tier.slot)}>{tier.member_count} members</Badge>
+                {dirty && <Badge variant="gold">Unsaved changes</Badge>}
+                {!tier.active && <Badge variant="muted">Hidden</Badge>}
               </h3>
               <div className="cm-plan-grid">
                 <div>
@@ -144,26 +147,38 @@ export function PlansTab({ notify }: { notify: (msg: string) => void }) {
       </div>
 
       <div className="cm-card">
-        <strong>Invites{invites ? ` (${invites.total})` : ""}</strong>
-        <label>Tier</label>
-        <select value={inviteTier} onChange={(e) => setInviteTier(e.target.value)}>
-          {TIER_SLOTS.map((slot) => <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
-        </select>
-        <label>Max uses (link invites)</label>
-        <input type="number" min={1} max={1000} value={maxUses}
-          onChange={(e) => setMaxUses(Math.max(1, Number(e.target.value) || 1))} />
-        <label>Expires after days (optional)</label>
-        <input type="number" min={1} max={365} value={expiresDays} placeholder="Never"
-          onChange={(e) => setExpiresDays(e.target.value)} />
-        <button type="button" disabled={busy} onClick={() => void createInvite(false)}>
-          Create invite link
-        </button>
-        <label>Email invite</label>
-        <input type="email" value={inviteEmail} placeholder="person@example.com"
-          onChange={(e) => setInviteEmail(e.target.value)} />
-        <button type="button" disabled={busy || !inviteEmail.trim()} onClick={() => void createInvite(true)}>
-          Send email invite
-        </button>
+        <SectionHeader title={<>Invites{invites ? <span className="cm-muted"> ({invites.total})</span> : ""}</>} />
+        <div className="cm-form-grid">
+          <div className="cm-field">
+            <label>Tier</label>
+            <select value={inviteTier} onChange={(e) => setInviteTier(e.target.value)}>
+              {TIER_SLOTS.map((slot) => <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
+            </select>
+          </div>
+          <div className="cm-field">
+            <label>Max uses (link invites)</label>
+            <input type="number" min={1} max={1000} value={maxUses}
+              onChange={(e) => setMaxUses(Math.max(1, Number(e.target.value) || 1))} />
+          </div>
+          <div className="cm-field">
+            <label>Expires after days (optional)</label>
+            <input type="number" min={1} max={365} value={expiresDays} placeholder="Never"
+              onChange={(e) => setExpiresDays(e.target.value)} />
+          </div>
+          <div className="cm-field">
+            <label>Email invite</label>
+            <input type="email" value={inviteEmail} placeholder="person@example.com"
+              onChange={(e) => setInviteEmail(e.target.value)} />
+          </div>
+        </div>
+        <div className="cm-actions">
+          <button type="button" disabled={busy} onClick={() => void createInvite(false)}>
+            Create invite link
+          </button>
+          <button type="button" className="cm-secondary" disabled={busy || !inviteEmail.trim()} onClick={() => void createInvite(true)}>
+            Send email invite
+          </button>
+        </div>
 
         <div className="cm-filters">
           <input placeholder="Search email or code" value={search}
@@ -174,29 +189,37 @@ export function PlansTab({ notify }: { notify: (msg: string) => void }) {
             <option value="revoked">Revoked</option>
           </select>
         </div>
+        {invites && invites.invites.length === 0 && <EmptyState>No invites match.</EmptyState>}
         {invites?.invites.map((inv) => {
           const link = `${window.location.origin}/community/sdq/join?invite=${inv.code}`;
           const expired = inv.expires_at && new Date(inv.expires_at) <= new Date();
+          const status = expired && inv.status === "active" ? "expired" : inv.status;
           return (
-            <p key={inv.id}>
-              {TIER_LABELS[inv.tier]} · {inv.email ?? "link"} · {inv.uses}/{inv.max_uses} used ·{" "}
-              {expired && inv.status === "active" ? "expired" : inv.status}
-              {inv.expires_at ? ` · expires ${inv.expires_at.slice(0, 10)}` : ""}
-              {inv.status === "active" && !expired && (
-                <>
-                  {" "}
-                  <button type="button" className="cm-ghost" onClick={() => {
-                    void navigator.clipboard.writeText(link).then(() => notify("Invite link copied."));
-                  }}>Copy link</button>{" "}
+            <Row
+              key={inv.id}
+              title={inv.email ?? "Invite link"}
+              badges={<>
+                <Badge variant={tierVariant(inv.tier)}>{TIER_LABELS[inv.tier]}</Badge>
+                <Badge variant={statusVariant(status)}>{status}</Badge>
+              </>}
+              meta={<>
+                {inv.uses}/{inv.max_uses} used
+                {inv.expires_at ? ` · expires ${inv.expires_at.slice(0, 10)}` : ""}
+              </>}
+              actions={inv.status === "active" && !expired ? <>
+                <button type="button" className="cm-ghost" onClick={() => {
+                  void navigator.clipboard.writeText(link).then(() => notify("Invite link copied."));
+                }}>Copy link</button>
+                <OverflowMenu>
                   <button type="button" className="cm-danger" onClick={() => {
                     if (!window.confirm("Revoke this invite?")) return;
                     void call<InviteResult>("invites", { action: "revoke", id: inv.id })
                       .then(setInvites)
                       .catch(() => setError("Revoke failed."));
-                  }}>Revoke</button>
-                </>
-              )}
-            </p>
+                  }}>Revoke invite</button>
+                </OverflowMenu>
+              </> : undefined}
+            />
           );
         })}
         {invites && invites.total > 25 && (
