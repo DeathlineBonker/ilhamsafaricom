@@ -1,0 +1,36 @@
+import { definePlugin } from "emdash";
+import { z } from "astro/zod";
+import { ADMIN_PAGES, ORDERS_ROUTE, PLUGIN_ID, PLUGIN_VERSION, SETTINGS_SCHEMA } from "./constants";
+
+const orders = () => import("./orders");
+const input = z.object({
+  action: z.enum(["list", "check", "mark-paid", "test"]).default("list"),
+  id: z.string().max(80).optional(),
+});
+
+export function createPlugin() {
+  return definePlugin({
+    id: PLUGIN_ID,
+    version: PLUGIN_VERSION,
+    capabilities: ["network:request"],
+    allowedHosts: ["app.moota.co"],
+    admin: { pages: [...ADMIN_PAGES], settingsSchema: SETTINGS_SCHEMA },
+    routes: {
+      [ORDERS_ROUTE]: {
+        input,
+        permission: "plugins:manage",
+        request: { body: "json" },
+        handler: async (ctx: any) => {
+          const o = await orders();
+          const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
+          if (ctx.input?.action === "check") return o.checkPayments();
+          if (ctx.input?.action === "test") return o.testConnection();
+          if (ctx.input?.action === "mark-paid" && ctx.input?.id)
+            return { order: await o.adminMarkPaid(ctx.input.id, actor) };
+          return { orders: await o.listOrders() };
+        },
+      },
+    },
+  } as any);
+}
+export default createPlugin;

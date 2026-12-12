@@ -42,7 +42,7 @@ const visible = tiers.filter((t) => t.active === 1);
         {user && current === tier.slot ? (
           <span class="plan__current">CURRENT PLAN</span>
         ) : (
-          <a class="plan__join" href={`${COMMUNITY_PATH}/join?plan=${tier.slot}`}>JOIN {TIER_LABELS[tier.slot].toUpperCase()}</a>
+          <a class="plan__join" href={user && tier.price_idr > 0 ? `${COMMUNITY_PATH}/checkout?tier=${tier.slot}` : `${COMMUNITY_PATH}/join?plan=${tier.slot}`}>JOIN {TIER_LABELS[tier.slot].toUpperCase()}</a>
         )}
       </div>
     ))}

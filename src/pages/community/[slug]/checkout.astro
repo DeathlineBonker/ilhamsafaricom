@@ -1,0 +1,96 @@
+---
+// Checkout: exact-total bank transfer (price + unique code), Moota confirms.
+import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { communityNotFound } from "../../../../plugins/community/src/notfound";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { TIER_LABELS, type TierSlot } from "../../../../plugins/community/src/rules";
+import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { createOrder, getOrder, paymentSettings } from "../../../../plugins/payment/src/orders";
+import { formatIdr } from "../../../../plugins/payment/src/moota";
+
+const { slug } = Astro.params;
+if (slug !== COMMUNITY_SLUG) return communityNotFound();
+const community = await getCommunityBySlug(slug);
+if (!community) return communityNotFound();
+const user = Astro.locals.user;
+if (!user) return Astro.redirect(`${COMMUNITY_PATH}/join?plan=${Astro.url.searchParams.get("tier") ?? "premium"}`);
+await ensureMember(community.id, user);
+const tierParam = Astro.url.searchParams.get("tier");
+const orderId = Astro.url.searchParams.get("order");
+let order = orderId ? await getOrder(orderId) : null;
+let error = "";
+if (order && order.user_id !== user.id && (user.role ?? 0) < 20) order = null;
+if (!order && (tierParam === "premium" || tierParam === "vip")) {
+  try { order = await createOrder(user, tierParam as TierSlot); }
+  catch (e) { error = e instanceof Error ? e.message : "Could not create order."; }
+}
+const [memberCount, settings] = await Promise.all([countMembers(community.id), paymentSettings()]);
+---
+<CommunityLayout title="Checkout" community={community} memberCount={memberCount}
+  isMember={true} role={user.role ?? 0} activeTab="none">
+  <h2 class="co-title">Checkout</h2>
+  {error && <p class="co-error">{error}</p>}
+  {!order && !error && <p>Pick a plan first. <a href={`${COMMUNITY_PATH}/plans`}>See plans</a></p>}
+  {order && order.status === "paid" && (
+    <div class="co-card"><p class="co-paid">Paid ✓</p>
+      <p>Your {TIER_LABELS[order.tier as TierSlot]} membership is active.</p>
+      <a class="co-btn" href={COMMUNITY_PATH}>Go to community</a></div>
+  )}
+  {order && order.status === "expired" && (
+    <div class="co-card"><p>This order expired.</p>
+      <a class="co-btn" href={`${COMMUNITY_PATH}/checkout?tier=${order.tier}`}>Create a new order</a></div>
+  )}
+  {order && order.status === "pending" && (
+    <div class="co-card" id="co" data-order={order.id}>
+      <p class="co-plan">{TIER_LABELS[order.tier as TierSlot]} membership</p>
+      <p class="co-total">{formatIdr(order.total)}</p>
+      <p class="co-note">Transfer the <strong>exact total</strong> above
+        ({formatIdr(order.amount_idr)} + unique code {order.unique_code}).
+        The unique code is how your payment is matched automatically.</p>
+      {settings.bankConfigured ? (
+        <dl class="co-bank">
+          <div><dt>Bank</dt><dd>{settings.bankName}</dd></div>
+          <div><dt>Account number</dt><dd>{settings.bankAccountNumber}</dd></div>
+          <div><dt>Account name</dt><dd>{settings.bankAccountName}</dd></div>
+        </dl>
+      ) : <p class="co-error">Bank account is not configured yet. Contact the admin before paying.</p>}
+      <p class="co-note">Order expires {order.expires_at.slice(0, 16).replace("T", " ")} UTC.
+        After transferring, tap below — confirmation is automatic once the mutation arrives.</p>
+      <button class="co-btn" id="co-check" type="button">I have paid — check now</button>
+      <p class="co-status" id="co-status" role="status"></p>
+    </div>
+  )}
+</CommunityLayout>
+<script>
+  const box = document.getElementById("co");
+  const btn = document.getElementById("co-check") as HTMLButtonElement | null;
+  const status = document.getElementById("co-status");
+  btn?.addEventListener("click", async () => {
+    if (!box || !status) return;
+    btn.disabled = true; status.textContent = "Checking…";
+    try {
+      const res = await fetch("/api/payment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ action: "check-order", order_id: box.dataset.order }),
+      });
+      const data = (await res.json()) as { order?: { status?: string } };
+      if (data.order?.status === "paid") { location.reload(); return; }
+      status.textContent = "Not confirmed yet. Bank mutations can take a few minutes — try again shortly.";
+    } catch { status.textContent = "Check failed. Try again shortly."; }
+    btn.disabled = false;
+  });
+</script>
+<style>
+  .co-title{margin:0 0 20px;font-size:24px;font-weight:700;letter-spacing:-.02em}
+  .co-card{border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;padding:24px;max-width:520px}
+  .co-plan{font-weight:700;margin:0}.co-total{font-size:34px;font-weight:800;margin:8px 0;letter-spacing:-.02em}
+  .co-note{font-size:14px;opacity:.8;line-height:1.6}
+  .co-bank{display:grid;gap:10px;margin:18px 0}
+  .co-bank div{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent);padding-bottom:8px}
+  .co-bank dt{opacity:.65;font-size:13px}.co-bank dd{margin:0;font-weight:700}
+  .co-btn{display:inline-block;text-align:center;padding:12px 22px;border-radius:8px;border:0;cursor:pointer;
+    font-size:14px;font-weight:750;text-decoration:none;background:#f5c518;color:#1c1a18;font:inherit}
+  .co-btn:disabled{opacity:.5}.co-paid{font-size:22px;font-weight:800;color:#1e8449;margin:0 0 6px}
+  .co-error{color:#c0392b;font-weight:600}.co-status{font-size:13px;opacity:.75}
+</style>

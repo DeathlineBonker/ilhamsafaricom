@@ -1,0 +1,129 @@
+/** Payment dashboard: Moota plug-and-play settings + orders. Secrets write-only. */
+import type { PluginAdminExports } from "emdash";
+import { apiFetch, parseApiResponse } from "emdash/plugin-utils";
+import * as React from "react";
+
+const SETTINGS_API = "/_emdash/api/admin/plugins/payment/settings";
+const ORDERS_API = "/_emdash/api/plugins/payment/orders";
+const css = `
+.pay-root{max-width:860px;margin:0 auto;padding:24px}
+.pay-root h1{font-size:22px;margin:0 0 4px}.pay-muted{opacity:.65;font-size:13px}
+.pay-card{border:1px solid rgba(127,127,127,.3);border-radius:12px;padding:20px;margin-top:16px}
+.pay-card h2{font-size:16px;margin:0 0 4px}
+.pay-status{display:inline-block;font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px;margin-left:8px}
+.pay-ok{background:rgba(30,132,73,.15);color:#1e8449}.pay-off{background:rgba(192,57,43,.12);color:#c0392b}
+.pay-root label{display:block;font-size:13px;font-weight:600;margin:14px 0 4px}
+.pay-root input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid rgba(127,127,127,.45);background:transparent;color:inherit;font:inherit}
+.pay-row{display:flex;gap:10px;align-items:center;margin-top:16px;flex-wrap:wrap}
+.pay-btn{padding:9px 18px;border-radius:8px;border:0;cursor:pointer;font-weight:700;font:inherit;background:#1c1a18;color:#fbf9f5}
+.pay-btn:disabled{opacity:.45}.pay-ghost{background:transparent;color:inherit;border:1px solid rgba(127,127,127,.45)}
+.pay-msg{font-size:13px;font-weight:600}.pay-err{color:#c0392b;font-size:13px}
+.pay-table-wrap{overflow-x:auto}.pay-table{width:100%;min-width:560px;border-collapse:collapse;font-size:13px;margin-top:10px}
+.pay-table th,.pay-table td{text-align:left;padding:8px 6px;border-bottom:1px solid rgba(127,127,127,.2)}
+.pay-badge{font-weight:700}.pay-pending{color:#b7791f}.pay-paid{color:#1e8449}.pay-expired{opacity:.55}
+`;
+interface SettingsData { values: Record<string, string | null>; secretsSet: Record<string, boolean> }
+interface Order { id: string; email: string; tier: string; total: number; status: string; created_at: string; paid_at: string | null }
+const idr = (n: number) => "Rp" + n.toLocaleString("id-ID");
+
+function PaymentPage() {
+  const [loading, setLoading] = React.useState(true);
+  const [values, setValues] = React.useState<Record<string, string>>({});
+  const [secrets, setSecrets] = React.useState<Record<string, string>>({});
+  const [secretsSet, setSecretsSet] = React.useState<Record<string, boolean>>({});
+  const [orders, setOrders] = React.useState<Order[]>([]);
+  const [msg, setMsg] = React.useState(""); const [err, setErr] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+
+  const loadOrders = async () => {
+    const d = await parseApiResponse<{ orders: Order[] }>(
+      await apiFetch(ORDERS_API, { method: "POST", body: JSON.stringify({ action: "list" }) }));
+    setOrders(d.orders ?? []);
+  };
+  React.useEffect(() => { void (async () => {
+    try {
+      const d = await parseApiResponse<SettingsData>(await apiFetch(SETTINGS_API));
+      setValues(Object.fromEntries(Object.entries(d.values).map(([k, v]) => [k, v ?? ""])));
+      setSecretsSet(d.secretsSet ?? {});
+      await loadOrders();
+    } catch (e) { setErr(e instanceof Error ? e.message : "Could not load."); }
+    finally { setLoading(false); }
+  })(); }, []);
+
+  const call = async (action: string, id?: string) => {
+    setBusy(true); setMsg(""); setErr("");
+    try {
+      const d = await parseApiResponse<any>(await apiFetch(ORDERS_API, {
+        method: "POST", body: JSON.stringify({ action, id }) }));
+      setMsg(d.message ?? "Done."); await loadOrders();
+    } catch (e) { setErr(e instanceof Error ? e.message : "Failed."); }
+    finally { setBusy(false); }
+  };
+  const save = async () => {
+    setBusy(true); setMsg(""); setErr("");
+    const body: Record<string, string> = { ...values };
+    for (const [k, v] of Object.entries(secrets)) if (v.trim()) body[k] = v.trim();
+    try {
+      const d = await parseApiResponse<SettingsData>(await apiFetch(SETTINGS_API, {
+        method: "PUT", body: JSON.stringify({ values: body }) }));
+      setSecretsSet(d.secretsSet ?? {}); setSecrets({}); setMsg("Settings saved.");
+    } catch (e) { setErr(e instanceof Error ? e.message : "Save failed."); }
+    finally { setBusy(false); }
+  };
+  if (loading) return <div className="pay-root"><style>{css}</style><p>Loading payment…</p></div>;
+  const field = (key: string, label: string, ph = "") => (
+    <><label>{label}</label>
+    <input value={values[key] ?? ""} placeholder={ph}
+      onChange={(e) => setValues({ ...values, [key]: e.target.value })} /></>
+  );
+  const secret = (key: string, label: string) => (
+    <><label>{label}{secretsSet[key] ? " (saved — leave blank to keep)" : ""}</label>
+    <input type="password" value={secrets[key] ?? ""} autoComplete="off"
+      placeholder={secretsSet[key] ? "••••••••" : ""}
+      onChange={(e) => setSecrets({ ...secrets, [key]: e.target.value })} /></>
+  );
+  return (
+    <div className="pay-root"><style>{css}</style>
+      <h1>Payment<span className={`pay-status ${secretsSet.apiToken ? "pay-ok" : "pay-off"}`}>
+        {secretsSet.apiToken ? "Moota connected" : "Moota not connected"}</span></h1>
+      <p className="pay-muted">Members transfer the exact total (price + unique code). Moota mutation
+        matching marks the order paid and grants the tier automatically. Prices live in
+        Community → Plans &amp; Invites (Price IDR).</p>
+      <div className="pay-card"><h2>Moota</h2>
+        {secret("apiToken", "Moota access token")}
+        {secret("webhookSecret", "Moota webhook secret")}
+        {field("apiBase", "Moota API base URL", "https://app.moota.co/api/v2")}
+        <p className="pay-muted">Webhook URL for Moota: <code>/api/payment</code> on this site
+          (POST, Signature header verified).</p>
+        <div className="pay-row">
+          <button className="pay-btn" disabled={busy} onClick={() => void save()}>Save settings</button>
+          <button className="pay-btn pay-ghost" disabled={busy} onClick={() => void call("test")}>Test connection</button>
+          <button className="pay-btn pay-ghost" disabled={busy} onClick={() => void call("check")}>Check payments</button>
+        </div>
+      </div>
+      <div className="pay-card"><h2>Bank account shown at checkout</h2>
+        {field("bankName", "Bank name", "BCA")}
+        {field("bankAccountNumber", "Account number")}
+        {field("bankAccountName", "Account holder name")}
+        <div className="pay-row"><button className="pay-btn" disabled={busy} onClick={() => void save()}>Save bank account</button></div>
+      </div>
+      {msg && <p className="pay-msg">{msg}</p>}{err && <p className="pay-err">{err}</p>}
+      <div className="pay-card"><h2>Orders ({orders.length})</h2>
+        {orders.length === 0 ? <p className="pay-muted">No orders yet.</p> : (
+        <div className="pay-table-wrap"><table className="pay-table"><thead><tr>
+          <th>Member</th><th>Tier</th><th>Total</th><th>Status</th><th>Created</th><th></th>
+        </tr></thead><tbody>
+          {orders.map((o) => <tr key={o.id}>
+            <td>{o.email || o.id.slice(0, 8)}</td><td>{o.tier}</td><td>{idr(o.total)}</td>
+            <td className={`pay-badge pay-${o.status}`}>{o.status}</td>
+            <td>{o.created_at.slice(0, 16).replace("T", " ")}</td>
+            <td>{o.status === "pending" &&
+              <button className="pay-btn pay-ghost" disabled={busy}
+                onClick={() => void call("mark-paid", o.id)}>Mark paid</button>}</td>
+          </tr>)}
+        </tbody></table></div>)}
+      </div>
+    </div>
+  );
+}
+export const pages: PluginAdminExports["pages"] = { "/payment": PaymentPage };
