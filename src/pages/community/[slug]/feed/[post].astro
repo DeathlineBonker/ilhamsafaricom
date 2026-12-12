@@ -3,10 +3,10 @@ import { communityNotFound } from "../../../../../plugins/community/src/notfound
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import CommentThread from "../../../../components/community/CommentThread.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
-import { getPost, listComments } from "../../../../../plugins/community/src/feed";
+import { COMMENTS_PAGE, getPost, listComments } from "../../../../../plugins/community/src/feed";
 import { linkify } from "../../../../../plugins/community/src/rules";
 import { countMembers, getCommunityBySlug } from "../../../../../plugins/community/src/store";
-import { postJsonLd } from "../../../../../plugins/community/src/seo";
+import { cacheControlFor, postJsonLd } from "../../../../../plugins/community/src/seo";
 
 const { slug, post: postId } = Astro.params;
 if (slug !== COMMUNITY_SLUG || !postId) return communityNotFound();
@@ -15,10 +15,14 @@ const post = await getPost(postId);
 if (!community || !post || post.status !== "published") return communityNotFound();
 const user = Astro.locals.user;
 if (community.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const [memberCount, comments] = await Promise.all([
+Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
+const commentLimit = Math.min(500, Math.max(COMMENTS_PAGE,
+  Number(Astro.url.searchParams.get("comments") ?? COMMENTS_PAGE) || COMMENTS_PAGE));
+const [memberCount, commentPage] = await Promise.all([
   countMembers(community.id),
-  listComments(post.id),
+  listComments(post.id, commentLimit),
 ]);
+const comments = commentPage.comments;
 const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 ---
 
@@ -36,7 +40,7 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   <a class="back" href={COMMUNITY_PATH}>← Community</a>
   <h2 class="title">{post.title}</h2>
   <p class="meta">{post.author_name || "Member"} · {date}{post.category_label ? ` · ${post.category_label}` : ""}{post.edited_at ? " · edited" : ""}</p>
-  {post.image_url && <img class="post-image" src={post.image_url} alt="" decoding="async" />}
+  {post.image_url && <img class="post-image" src={post.image_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
   {post.body && <div class="body" set:html={linkify(post.body)} />}
   {user && user.id === post.author_id && (
     <form id="edit-post" hidden>
@@ -66,6 +70,12 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
     <button id="delete-post" data-post={post.id} type="button">Delete post</button>
   )}
   <CommentThread comments={comments} canComment={!!user} postId={post.id} viewerName={user?.name ?? ""} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />
+  {commentPage.hasMore && (
+    <p class="more-comments">
+      Showing {comments.filter((c) => !c.parent_id).length} of {commentPage.total} comment threads ·
+      <a href={`?comments=${commentLimit + COMMENTS_PAGE}`}>Show more comments</a>
+    </p>
+  )}
   <dialog id="delete-dialog" class="delete-dialog" aria-label="Delete this post?">
     <p><strong>Delete this post?</strong></p>
     <p class="meta">This cannot be undone.</p>
@@ -143,6 +153,8 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
 </script>
 
 <style>
+  .more-comments { font-size: 13.5px; opacity: 0.75; margin: 14px 0 0; }
+  .more-comments a { color: #2563eb; font-weight: 650; }
   .back { font-size: 13.5px; font-weight: 600; color: inherit; opacity: 0.65; text-decoration: none; }
   .title { margin: 14px 0 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
   .meta { margin: 8px 0 0; font-size: 13px; opacity: 0.6; }
