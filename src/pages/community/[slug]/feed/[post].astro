@@ -5,6 +5,7 @@ import CommentThread from "../../../../components/community/CommentThread.astro"
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { getPost, listComments } from "../../../../../plugins/community/src/feed";
 import { countMembers, getCommunityBySlug } from "../../../../../plugins/community/src/store";
+import { postJsonLd } from "../../../../../plugins/community/src/seo";
 
 const { slug, post: postId } = Astro.params;
 if (slug !== COMMUNITY_SLUG || !postId) return communityNotFound();
@@ -27,6 +28,9 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   isMember={!!user}
   role={user?.role ?? 0}
   activeTab="community"
+  indexable={true}
+  description={post.body.slice(0, 160) || post.title}
+  jsonLd={postJsonLd({ title: post.title, body: post.body, url: Astro.url.href, author: post.author_name, datePublished: post.created_at })}
 >
   <a class="back" href={COMMUNITY_PATH}>← Community</a>
   <h2 class="title">{post.title}</h2>

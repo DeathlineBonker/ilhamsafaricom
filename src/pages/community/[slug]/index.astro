@@ -44,6 +44,7 @@ const pageHref = (p: number) =>
   isMember={!!user}
   role={user?.role ?? 0}
   activeTab="community"
+  indexable={true}
 >
   {user && (
     <form id="composer">

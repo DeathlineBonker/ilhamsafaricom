@@ -40,6 +40,11 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   const [log, setLog] = useState<{ entries: AdminLogEntry[]; total: number; page: number; pages: number } | null>(null);
   const [logFilter, setLogFilter] = useState("");
   const [reviewing, setReviewing] = useState<QueueItem | null>(null);
+  const [reviews, setReviews] = useState<{ id: string; author_name: string; rating: number; body: string; status: string }[]>([]);
+  const loadReviews = useCallback(async () => {
+    try { const r = await call<{ reviews: typeof reviews }>("overview", { action: "reviews" }); setReviews(r.reviews); } catch { /* admin only */ }
+  }, []);
+  useEffect(() => { if (!moderatorOnly) void loadReviews(); }, [moderatorOnly, loadReviews]);
   const queueRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async (page = 1, withStats = true) => {
@@ -268,6 +273,23 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
           />
         ))}
       </div>}
+
+      {!moderatorOnly && (
+        <div className="cm-card">
+          <SectionHeader title={<>Member reviews{reviews.length > 0 && <span className="cm-muted"> ({reviews.length})</span>}</>} />
+          {reviews.length === 0 && <EmptyState>No reviews yet.</EmptyState>}
+          {reviews.map((r) => (
+            <Row key={r.id}
+              title={<>{"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)} {r.author_name || "Member"}</>}
+              badges={r.status === "hidden" ? <Badge variant="muted">hidden</Badge> : undefined}
+              meta={<>{r.body || "—"}</>}
+              actions={<button type="button" className="cm-ghost" disabled={busy}
+                onClick={async () => { setBusy(true); try { await call("overview", { action: "review-status", id: r.id, status: r.status === "hidden" ? "visible" : "hidden" }); await loadReviews(); notify("Review updated."); } finally { setBusy(false); } }}>
+                {r.status === "hidden" ? "Show" : "Hide"}</button>}
+            />
+          ))}
+        </div>
+      )}
 
       {!moderatorOnly && (
         <div className="cm-card">

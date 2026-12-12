@@ -38,6 +38,7 @@ const classroom = () => import("./classroom");
 const members = () => import("./members");
 const events = () => import("./events");
 const gamification = () => import("./gamification");
+const reviews = () => import("./reviews");
 
 export function createPlugin() {
   return definePlugin({
@@ -57,7 +58,11 @@ export function createPlugin() {
         permission: "plugins:manage",
         request: { body: "json" },
         handler: async (ctx: any) =>
-          ctx.input?.action === "log"
+          ctx.input?.action === "reviews"
+            ? (await reviews()).listReviews(true)
+            : ctx.input?.action === "review-status" && ctx.input?.id
+              ? (await reviews()).setReviewStatus(ctx.input.id, ctx.input.status === "hidden" ? "hidden" : "visible")
+              : ctx.input?.action === "log"
             ? (await store()).adminLogPage(Number(ctx.input?.page ?? 1) || 1, String(ctx.input?.filter ?? ""))
             : (await store()).overviewStats(),
       },

@@ -21,6 +21,7 @@ import { ensureMember } from "../../../../plugins/community/src/store";
 import { toggleProgress } from "../../../../plugins/community/src/classroom";
 import { setRsvp } from "../../../../plugins/community/src/events";
 import { submitQuest } from "../../../../plugins/community/src/gamification";
+import { submitReview } from "../../../../plugins/community/src/reviews";
 
 export const prerender = false;
 
@@ -52,6 +53,10 @@ export const POST: APIRoute = async ({ locals, request }) => {
     if (body.action === "toggle-like") {
       const i = toggleLikeSchema.parse(body);
       return json(await toggleLike(user.id, i.target_type, i.target_id));
+    }
+    if (body.action === "submit-review") {
+      const b = body as { rating?: number; body?: string };
+      return json(await submitReview(user.id, Number(b.rating), String(b.body ?? "")));
     }
     if (body.action === "toggle-progress") {
       const lessonId = (body as { lesson_id?: string }).lesson_id;
