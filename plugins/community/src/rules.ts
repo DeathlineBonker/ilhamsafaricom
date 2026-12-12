@@ -233,6 +233,7 @@ export function canAccess(
 export interface TierRow {
   slot: TierSlot;
   price_label: string;
+  price_idr: number;
   benefits: string;
   active: number;
   member_count: number;
@@ -242,6 +243,7 @@ export const tierInputSchema = z.object({
   action: z.enum(["list", "update", "assign", "override", "revoke"]),
   slot: z.enum(TIER_SLOTS).optional(),
   price_label: z.string().trim().max(40).optional(),
+  price_idr: z.number().int().min(0).max(100_000_000).optional(),
   benefits: z.string().trim().max(2000).optional(),
   active: z.boolean().optional(),
   user_id: z.string().max(80).optional(),

@@ -310,6 +310,8 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // Feed Depth: post image + edited marker (guarded, idempotent).
     await addColumn("community_posts", "image_url", "image_url TEXT NOT NULL DEFAULT ''");
     await addColumn("community_posts", "edited_at", "edited_at TEXT");
+    // Payment plugin: numeric IDR price per tier (admin-configured; 0 = not sellable online).
+    await addColumn("community_tiers", "price_idr", "price_idr INTEGER NOT NULL DEFAULT 0");
     // Seed fixed tier slots once here so listTiers() is a pure read
     // (it previously ran 3 INSERT writes on every page load).
     await Promise.all(["standard", "premium", "vip"].map((slot) =>

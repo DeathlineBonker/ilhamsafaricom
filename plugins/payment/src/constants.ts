@@ -1,0 +1,43 @@
+// Payment plugin: provider connection + verification only. Product, price and
+// benefits live in the selling plugin (community tiers). First provider:
+// Moota (bank mutation checker) — member transfers amount + unique code,
+// mutation match confirms payment, community grants the tier.
+export const PLUGIN_ID = "payment";
+export const PLUGIN_VERSION = "0.1.0";
+export const ADMIN_PAGES = [{ path: "/payment", label: "Payment", icon: "currency-dollar" }] as const;
+export const ORDERS_ROUTE = "orders";
+// Documented Moota API: OAuth2 Bearer access token, webhook with HMAC-SHA256
+// `Signature` header (documenter.getpostman.com/view/8956026/SVn3sFH9).
+// Base is admin-configurable because Moota versions its API host paths.
+export const MOOTA_DEFAULT_BASE = "https://app.moota.co/api/v2";
+export const SETTINGS_SCHEMA = {
+  apiToken: {
+    type: "secret" as const,
+    label: "Moota access token",
+    description: "OAuth2 access token from your Moota application. Stored encrypted, never shown again.",
+  },
+  webhookSecret: {
+    type: "secret" as const,
+    label: "Moota webhook secret",
+    description: "Secret used to verify the HMAC-SHA256 Signature header on Moota mutation webhooks.",
+  },
+  apiBase: {
+    type: "string" as const,
+    label: "Moota API base URL",
+    description: "Leave the default unless Moota moves its API.",
+    placeholder: MOOTA_DEFAULT_BASE,
+    default: MOOTA_DEFAULT_BASE,
+  },
+  bankName: { type: "string" as const, label: "Bank name", placeholder: "BCA" },
+  bankAccountNumber: { type: "string" as const, label: "Bank account number", placeholder: "1234567890" },
+  bankAccountName: { type: "string" as const, label: "Account holder name", placeholder: "PT. ILHAM POLYMATH ORCHESTRA" },
+};
+export const SETTINGS_KEYS = {
+  apiToken: "apiToken",
+  webhookSecret: "webhookSecret",
+  apiBase: "apiBase",
+  bankName: "bankName",
+  bankAccountNumber: "bankAccountNumber",
+  bankAccountName: "bankAccountName",
+} as const;
+export const ORDER_EXPIRY_HOURS = 24;

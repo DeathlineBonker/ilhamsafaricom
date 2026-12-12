@@ -98,7 +98,7 @@ export function PlansTab({ notify, onDirtyChange, params }: {
     try {
       const rows = await call<TierRow[]>("tiers", {
         action: "update", slot: tier.slot,
-        price_label: tier.price_label, benefits: tier.benefits, active: tier.active === 1,
+        price_label: tier.price_label, price_idr: tier.price_idr ?? 0, benefits: tier.benefits, active: tier.active === 1,
       });
       // Merge only the saved tier; keep other cards' unsaved edits (audit M6).
       const fresh = rows.find((t) => t.slot === tier.slot);
@@ -203,6 +203,9 @@ export function PlansTab({ notify, onDirtyChange, params }: {
                 <label>Price label</label>
                 <input value={tier.price_label} maxLength={40} placeholder="Free"
                   onChange={(e) => patch(tier.slot, { price_label: e.target.value })} />
+                <label>Price (IDR, for online payment)</label>
+                <input type="number" min={0} step={1000} value={tier.price_idr ?? 0}
+                  onChange={(e) => patch(tier.slot, { price_idr: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} />
                 <label>Benefits</label>
                 {benefits.map((line, i) => (
                   <div key={i} className="cm-benefit-row">

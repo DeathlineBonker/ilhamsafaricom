@@ -8,7 +8,7 @@ export async function listTiers(): Promise<TierRow[]> {
   const db = await getDb();
   const rows = await db
     .prepare(
-      `SELECT t.slot, t.price_label, t.benefits, t.active,
+      `SELECT t.slot, t.price_label, t.price_idr, t.benefits, t.active,
             (SELECT COUNT(*) FROM community_memberships m
               WHERE m.community_id = t.community_id AND m.tier = t.slot AND m.status = 'active') AS member_count
      FROM community_tiers t WHERE t.community_id = ?`,
@@ -17,13 +17,13 @@ export async function listTiers(): Promise<TierRow[]> {
     .all<TierRow>();
   const bySlot = new Map((rows.results ?? []).map((r) => [r.slot, r]));
   return TIER_SLOTS.map(
-    (slot) => bySlot.get(slot) ?? { slot, price_label: "", benefits: "", active: 1, member_count: 0 },
+    (slot) => bySlot.get(slot) ?? { slot, price_label: "", price_idr: 0, benefits: "", active: 1, member_count: 0 },
   );
 }
 
 export async function updateTier(
   slot: TierSlot,
-  fields: { price_label?: string; benefits?: string; active?: boolean },
+  fields: { price_label?: string; price_idr?: number; benefits?: string; active?: boolean },
 ): Promise<TierRow[]> {
   const db = await getDb();
   await listTiers();
@@ -31,12 +31,14 @@ export async function updateTier(
     .prepare(
       `UPDATE community_tiers SET
          price_label = COALESCE(?, price_label),
+         price_idr = COALESCE(?, price_idr),
          benefits = COALESCE(?, benefits),
          active = COALESCE(?, active)
        WHERE community_id = ? AND slot = ?`,
     )
     .bind(
       fields.price_label ?? null,
+      fields.price_idr ?? null,
       fields.benefits ?? null,
       fields.active === undefined ? null : fields.active ? 1 : 0,
       COMMUNITY_ID,
