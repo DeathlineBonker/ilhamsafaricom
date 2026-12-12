@@ -1,6 +1,6 @@
 // @ts-ignore bun:test types are not in this project's tsconfig
 import { describe, expect, test } from "bun:test";
-import { eventInputSchema, monthCells, validEventTimes } from "../src/rules";
+import { addToCalendarLinks, eventInputSchema, monthCells, validEventTimes } from "../src/rules";
 
 describe("monthCells", () => {
   test("42 Mon-first cells, Dec 2026 starts Mon 30 Nov", () => {
@@ -28,5 +28,25 @@ describe("eventInputSchema", () => {
     expect(eventInputSchema.parse({ action: "create", title: "Live", required_tier: "premium", status: "published" }).action).toBe("create");
     expect(() => eventInputSchema.parse({ action: "create", required_tier: "gold" })).toThrow();
     expect(() => eventInputSchema.parse({ action: "create", status: "live" })).toThrow();
+  });
+});
+
+describe("addToCalendarLinks", () => {
+  const links = addToCalendarLinks({
+    id: "ev1", title: "Live, Q&A; weekly", description: "Bring questions",
+    starts_at: "2026-12-20T10:00:00.000Z", ends_at: "2026-12-20T11:00:00.000Z",
+    location: "Online", join_url: "https://example.com/join",
+  });
+  test("google/outlook/yahoo carry title and stamps", () => {
+    expect(links.google).toContain("calendar.google.com");
+    expect(links.google).toContain("20261220T100000Z%2F20261220T110000Z");
+    expect(links.outlook).toContain("outlook.live.com");
+    expect(links.yahoo).toContain("calendar.yahoo.com");
+  });
+  test("ics escapes commas/semicolons and carries uid", () => {
+    const ics = decodeURIComponent(links.ics.split(",").slice(1).join(","));
+    expect(ics).toContain("UID:ev1@ilhamsafari.com");
+    expect(ics).toContain("SUMMARY:Live\\, Q&A\\; weekly");
+    expect(ics).toContain("DTSTART:20261220T100000Z");
   });
 });

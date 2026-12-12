@@ -385,6 +385,7 @@ export interface EventRow {
   timezone: string;
   location: string;
   join_url: string;
+  cover_url: string;
   required_tier: TierSlot;
   status: string;
   going_count: number;
@@ -401,6 +402,7 @@ export const eventInputSchema = z.object({
   timezone: z.string().trim().min(1).max(60).optional(),
   location: z.string().trim().max(300).optional(),
   join_url: z.string().trim().max(500).optional(),
+  cover_url: z.string().trim().max(500).optional(),
   required_tier: z.enum(TIER_SLOTS).optional(),
   status: z.enum(["draft", "published"]).optional(),
 });
@@ -427,6 +429,34 @@ export function validEventTimes(startsAt: string, endsAt: string): boolean {
   const s = new Date(startsAt).getTime();
   const e = new Date(endsAt).getTime();
   return Number.isFinite(s) && Number.isFinite(e) && e > s;
+}
+
+// Add-to-calendar links (Skool modal pattern): Google/Outlook/Yahoo URLs
+// + a downloadable .ics data URI (Apple/Other). Pure + unit-tested.
+const calStamp = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+const icsEscape = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\n/g, "\\n");
+export function addToCalendarLinks(e: {
+  id: string; title: string; description: string; starts_at: string; ends_at: string;
+  location: string; join_url: string;
+}): { google: string; outlook: string; yahoo: string; ics: string } {
+  const details = [e.description, e.join_url].filter(Boolean).join("\n");
+  const q = (o: Record<string, string>) => new URLSearchParams(o).toString();
+  const ics = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Self Dev Quest//Calendar//EN",
+    "BEGIN:VEVENT", `UID:${e.id}@ilhamsafari.com`,
+    `DTSTAMP:${calStamp(new Date().toISOString())}`,
+    `DTSTART:${calStamp(e.starts_at)}`, `DTEND:${calStamp(e.ends_at)}`,
+    `SUMMARY:${icsEscape(e.title)}`,
+    ...(details ? [`DESCRIPTION:${icsEscape(details)}`] : []),
+    ...(e.location ? [`LOCATION:${icsEscape(e.location)}`] : []),
+    "END:VEVENT", "END:VCALENDAR",
+  ].join("\r\n");
+  return {
+    google: `https://calendar.google.com/calendar/render?${q({ action: "TEMPLATE", text: e.title, dates: `${calStamp(e.starts_at)}/${calStamp(e.ends_at)}`, details, location: e.location })}`,
+    outlook: `https://outlook.live.com/calendar/0/deeplink/compose?${q({ path: "/calendar/action/compose", rru: "addevent", subject: e.title, startdt: e.starts_at, enddt: e.ends_at, body: details, location: e.location })}`,
+    yahoo: `https://calendar.yahoo.com/?${q({ v: "60", title: e.title, st: calStamp(e.starts_at), et: calStamp(e.ends_at), desc: details, in_loc: e.location })}`,
+    ics: `data:text/calendar;charset=utf-8,${encodeURIComponent(ics)}`,
+  };
 }
 
 // ---------- Gamification (Slice 7): points, levels, quests ----------

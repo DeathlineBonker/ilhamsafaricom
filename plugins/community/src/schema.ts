@@ -287,6 +287,7 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       }
     };
     await addColumn("community_courses", "cover_url", "cover_url TEXT NOT NULL DEFAULT ''");
+    await addColumn("community_events", "cover_url", "cover_url TEXT NOT NULL DEFAULT ''");
     // Admin Depth C: community settings columns + posts author index.
     await addColumn("community", "cover_url", "cover_url TEXT NOT NULL DEFAULT ''");
     await addColumn("community", "join_mode", "join_mode TEXT NOT NULL DEFAULT 'open'");
