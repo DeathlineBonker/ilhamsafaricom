@@ -224,8 +224,11 @@ export interface CourseRow {
   description: string;
   cover_url: string;
   required_tier: TierSlot;
+  status: string;
+  sort_order: number;
   lesson_count: number;
   done_count: number;
+  completions: number;
 }
 
 export interface ModuleRow {
@@ -246,7 +249,7 @@ export interface LessonRow {
 }
 
 export const classroomInputSchema = z.object({
-  action: z.enum(["list", "create-course", "delete-course", "create-lesson", "delete-lesson", "create-module", "list-modules", "list-lessons", "update-lesson"]),
+  action: z.enum(["list", "list-admin", "create-course", "update-course", "delete-course", "create-lesson", "delete-lesson", "create-module", "rename-module", "delete-module", "list-modules", "list-lessons", "update-lesson", "reorder"]),
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(2000).optional(),
   required_tier: z.enum(TIER_SLOTS).optional(),
@@ -257,6 +260,10 @@ export const classroomInputSchema = z.object({
   cover_url: z.string().trim().max(500).optional(),
   module_id: z.string().max(80).optional(),
   body_json: z.string().max(200000).optional(),
+  status: z.enum(["draft", "published"]).optional(),
+  target: z.enum(["course", "module", "lesson"]).optional(),
+  target_id: z.string().max(80).optional(),
+  direction: z.enum(["up", "down"]).optional(),
 });
 
 // YouTube/Vimeo watch URLs become embed URLs; anything else is rejected.

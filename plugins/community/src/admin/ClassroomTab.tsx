@@ -1,0 +1,228 @@
+// Classroom tab (Admin Depth B): course manager — list, edit, draft/publish,
+// reorder, modules, lessons with full Tiptap editor, completion stats.
+import { useCallback, useEffect, useState } from "react";
+import { call } from "./api";
+import { MediaPicker } from "./MediaPicker";
+import { LessonEditor } from "../LessonEditor";
+import { TIER_LABELS, TIER_SLOTS } from "../rules";
+import type { CourseRow, LessonRow, ModuleRow } from "../rules";
+
+interface CourseForm {
+  id: string;
+  title: string;
+  description: string;
+  required_tier: string;
+  cover_url: string;
+  status: string;
+}
+
+const emptyCourse: CourseForm = {
+  id: "", title: "", description: "", required_tier: "premium", cover_url: "", status: "draft",
+};
+
+export function ClassroomTab({ notify }: { notify: (msg: string) => void }) {
+  const [courses, setCourses] = useState<CourseRow[]>([]);
+  const [form, setForm] = useState<CourseForm | null>(null);
+  const [selected, setSelected] = useState("");
+  const [modules, setModules] = useState<ModuleRow[]>([]);
+  const [lessons, setLessons] = useState<LessonRow[]>([]);
+  const [moduleTitle, setModuleTitle] = useState("");
+  const [editingLesson, setEditingLesson] = useState<LessonRow | "new" | null>(null);
+  const [lessonTitle, setLessonTitle] = useState("");
+  const [lessonVideo, setLessonVideo] = useState("");
+  const [lessonModule, setLessonModule] = useState("");
+  const [lessonJson, setLessonJson] = useState("");
+  const [error, setError] = useState("");
+
+  const loadCourses = useCallback(async () => {
+    try {
+      setCourses(await call<CourseRow[]>("classroom", { action: "list-admin" }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load courses.");
+    }
+  }, []);
+
+  useEffect(() => { void loadCourses(); }, [loadCourses]);
+
+  const loadDetail = useCallback(async (courseId: string) => {
+    if (!courseId) { setModules([]); setLessons([]); return; }
+    const [mods, less] = await Promise.all([
+      call<ModuleRow[]>("classroom", { action: "list-modules", course_id: courseId }),
+      call<LessonRow[]>("classroom", { action: "list-lessons", course_id: courseId }),
+    ]);
+    setModules(mods);
+    setLessons(less);
+  }, []);
+
+  const act = async (body: Record<string, unknown>, msg?: string) => {
+    try {
+      const out = await call<CourseRow[]>("classroom", body);
+      if (Array.isArray(out)) setCourses(out);
+      if (msg) notify(msg);
+      if (selected) await loadDetail(selected);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Action failed.");
+    }
+  };
+
+  const saveCourse = async () => {
+    if (!form) return;
+    await act(
+      form.id
+        ? { action: "update-course", course_id: form.id, ...form }
+        : { action: "create-course", ...form },
+      form.id ? "Course saved." : "Course created as draft.",
+    );
+    setForm(null);
+    await loadCourses();
+  };
+
+  const openLesson = (lesson: LessonRow | "new") => {
+    setEditingLesson(lesson);
+    if (lesson === "new") {
+      setLessonTitle(""); setLessonVideo(""); setLessonModule(""); setLessonJson("");
+    } else {
+      setLessonTitle(lesson.title);
+      setLessonVideo(lesson.video_url);
+      setLessonModule(lesson.module_id ?? "");
+      setLessonJson(lesson.body_json);
+    }
+  };
+
+  const saveLesson = async () => {
+    if (!editingLesson || !selected) return;
+    const body = editingLesson === "new"
+      ? { action: "create-lesson", course_id: selected, module_id: lessonModule || undefined, title: lessonTitle, body_json: lessonJson, video_url: lessonVideo }
+      : { action: "update-lesson", lesson_id: editingLesson.id, module_id: lessonModule || undefined, title: lessonTitle, body_json: lessonJson, video_url: lessonVideo };
+    await act(body, "Lesson saved.");
+    try { localStorage.removeItem(`sdq-lesson-draft:${editingLesson === "new" ? `new:${selected}` : editingLesson.id}`); } catch { /* ignore */ }
+    setEditingLesson(null);
+  };
+
+  const move = (target: string, targetId: string, direction: string) =>
+    void act({ action: "reorder", target, target_id: targetId, direction, course_id: selected || undefined });
+
+  return (
+    <div className="cm-card sec-classroom">
+      <strong>Classroom</strong>
+      {error && <p className="cm-error">{error}</p>}
+      {courses.map((c) => (
+        <p key={c.id}>
+          <strong>{c.title}</strong> · {TIER_LABELS[c.required_tier]} · {c.status}
+          {" · "}{c.lesson_count} lessons · {c.completions} completions{" "}
+          <button type="button" className="cm-ghost" onClick={() => move("course", c.id, "up")}>↑</button>{" "}
+          <button type="button" className="cm-ghost" onClick={() => move("course", c.id, "down")}>↓</button>{" "}
+          <button type="button" className="cm-ghost" onClick={() => setForm({
+            id: c.id, title: c.title, description: c.description,
+            required_tier: c.required_tier, cover_url: c.cover_url, status: c.status,
+          })}>Edit</button>{" "}
+          <button type="button" className="cm-ghost" onClick={() => {
+            setSelected(c.id);
+            setEditingLesson(null);
+            void loadDetail(c.id);
+          }}>Lessons</button>{" "}
+          <button type="button" className="cm-danger" onClick={() => {
+            if (window.confirm(`Delete course "${c.title}" with all lessons, modules, and progress?`))
+              void act({ action: "delete-course", course_id: c.id }, "Course deleted.");
+          }}>Delete</button>
+        </p>
+      ))}
+      {!form && (
+        <button type="button" onClick={() => setForm({ ...emptyCourse })}>New course</button>
+      )}
+      {form && (
+        <div className="cm-tier">
+          <h3>{form.id ? "Edit course" : "New course"}</h3>
+          <label>Title</label>
+          <input value={form.title} maxLength={200} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+          <label>Description</label>
+          <textarea rows={3} value={form.description} maxLength={2000}
+            onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          <MediaPicker label="Cover image" value={form.cover_url}
+            onChange={(url) => setForm({ ...form, cover_url: url })} />
+          <label>Required tier</label>
+          <select value={form.required_tier} onChange={(e) => setForm({ ...form, required_tier: e.target.value })}>
+            {TIER_SLOTS.map((slot) => <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
+          </select>
+          <label>Status</label>
+          <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+            <option value="draft">Draft (members cannot see it)</option>
+            <option value="published">Published</option>
+          </select>
+          <button type="button" disabled={!form.title.trim()} onClick={() => void saveCourse()}>
+            {form.id ? "Save course" : "Create course"}
+          </button>{" "}
+          <button type="button" className="cm-ghost" onClick={() => setForm(null)}>Cancel</button>
+        </div>
+      )}
+
+      {selected && (
+        <div className="cm-tier">
+          <h3>{courses.find((c) => c.id === selected)?.title ?? "Course"} — modules & lessons</h3>
+          {modules.map((m) => (
+            <p key={m.id}>
+              <strong>{m.title}</strong>{" "}
+              <button type="button" className="cm-ghost" onClick={() => move("module", m.id, "up")}>↑</button>{" "}
+              <button type="button" className="cm-ghost" onClick={() => move("module", m.id, "down")}>↓</button>{" "}
+              <button type="button" className="cm-ghost" onClick={() => {
+                const title = window.prompt("Module title", m.title);
+                if (title) void act({ action: "rename-module", module_id: m.id, course_id: selected, title }, "Module renamed.");
+              }}>Rename</button>{" "}
+              <button type="button" className="cm-danger" onClick={() => {
+                if (window.confirm(`Delete module "${m.title}"? Lessons stay, ungrouped.`))
+                  void act({ action: "delete-module", module_id: m.id, course_id: selected }, "Module deleted.");
+              }}>Delete</button>
+            </p>
+          ))}
+          <input value={moduleTitle} placeholder="New module title"
+            onChange={(e) => setModuleTitle(e.target.value)} />
+          <button type="button" disabled={!moduleTitle.trim()} onClick={() => {
+            void act({ action: "create-module", course_id: selected, title: moduleTitle }, "Module created.");
+            setModuleTitle("");
+          }}>Create module</button>
+
+          {lessons.map((l) => (
+            <p key={l.id}>
+              {l.title}
+              {l.module_id ? ` · ${modules.find((m) => m.id === l.module_id)?.title ?? ""}` : ""}{" "}
+              <button type="button" className="cm-ghost" onClick={() => move("lesson", l.id, "up")}>↑</button>{" "}
+              <button type="button" className="cm-ghost" onClick={() => move("lesson", l.id, "down")}>↓</button>{" "}
+              <button type="button" className="cm-ghost" onClick={() => openLesson(l)}>Edit</button>{" "}
+              <button type="button" className="cm-danger" onClick={() => {
+                if (window.confirm(`Delete lesson "${l.title}" and its progress?`))
+                  void act({ action: "delete-lesson", lesson_id: l.id }, "Lesson deleted.");
+              }}>Delete</button>
+            </p>
+          ))}
+          {!editingLesson && (
+            <button type="button" onClick={() => openLesson("new")}>Add lesson</button>
+          )}
+          {editingLesson && (
+            <div>
+              <label>Lesson title</label>
+              <input value={lessonTitle} maxLength={200} onChange={(e) => setLessonTitle(e.target.value)} />
+              <label>Module</label>
+              <select value={lessonModule} onChange={(e) => setLessonModule(e.target.value)}>
+                <option value="">No module</option>
+                {modules.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
+              </select>
+              <label>Video URL (YouTube/Vimeo, optional)</label>
+              <input value={lessonVideo} onChange={(e) => setLessonVideo(e.target.value)} />
+              <label>Lesson content</label>
+              <LessonEditor
+                key={editingLesson === "new" ? `new:${selected}` : editingLesson.id}
+                initialJson={editingLesson === "new" ? "" : editingLesson.body_json}
+                draftKey={editingLesson === "new" ? `new:${selected}` : editingLesson.id}
+                onChange={setLessonJson}
+              />
+              <button type="button" disabled={!lessonTitle.trim()} onClick={() => void saveLesson()}>
+                Save lesson
+              </button>{" "}
+              <button type="button" className="cm-ghost" onClick={() => setEditingLesson(null)}>Cancel</button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
