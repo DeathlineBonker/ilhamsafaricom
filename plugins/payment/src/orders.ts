@@ -9,11 +9,15 @@ import { checkoutAllowed, tierRank } from "../../community/src/rules";
 import type { TierSlot } from "../../community/src/rules";
 import { LATE_PAYMENT_GRACE_HOURS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS } from "./constants";
 import { fetchMutations, matchMutations, type Mutation } from "./moota";
+import { availableMethods, validateSnapshot, type PaymentMethodId, type ProductSnapshot } from "./api";
+import { TIER_LABELS } from "../../community/src/rules";
 
 export interface Order {
   id: string; community_id: string; user_id: string; email: string;
   tier: string; amount_idr: number; unique_code: number; total: number;
   status: "pending" | "paid" | "expired"; provider: string;
+  source_plugin: string; product_ref: string; product_title: string;
+  product_snapshot: string; method: PaymentMethodId;
   mutation_id: string | null; created_at: string; expires_at: string; paid_at: string | null;
 }
 
@@ -43,6 +47,18 @@ const getDb = async () => {
     `CREATE TABLE IF NOT EXISTS payment_mutations (
        mutation_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, consumed_at TEXT NOT NULL)`,
   ).run();
+  // Stage 1: product snapshot + chosen method (additive, old orders keep
+  // provider='moota' and get method backfilled from it).
+  const cols = await db.prepare("PRAGMA table_info(payment_orders)").all();
+  const names = new Set((cols.results ?? []).map((r: any) => r.name));
+  for (const [name, ddl] of [
+    ["source_plugin", "TEXT NOT NULL DEFAULT 'community'"],
+    ["product_ref", "TEXT NOT NULL DEFAULT ''"],
+    ["product_title", "TEXT NOT NULL DEFAULT ''"],
+    ["product_snapshot", "TEXT NOT NULL DEFAULT '{}'"],
+    ["method", "TEXT NOT NULL DEFAULT 'moota'"],
+  ] as const) if (!names.has(name))
+    await db.prepare(`ALTER TABLE payment_orders ADD COLUMN ${name} ${ddl}`).run();
   })().catch((e) => { paymentReady = null; throw e; });
   await paymentReady;
   return db;
@@ -70,6 +86,7 @@ async function expireStale(db: any) {
 /** Reuse the member's pending order for the tier, else create with a unique code. */
 export async function createOrder(
   user: { id: string; email?: string | null; role?: number; name?: string | null }, slot: TierSlot,
+  method: PaymentMethodId = "manual-bank",
 ): Promise<Order> {
   if (slot === "standard") throw new Error("Standard is free — no payment needed.");
   // P0: active members only (banned/left/non-member cannot checkout),
@@ -88,12 +105,25 @@ export async function createOrder(
   const settings = await paymentSettings();
   if (!settings.bankConfigured)
     throw new Error("Bank account is not configured yet. Contact the admin before paying.");
+  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured });
+  if (!methods.some((m) => m.id === method))
+    throw new Error("That payment method is not available yet. Pick another method.");
+  const snapshot: ProductSnapshot = validateSnapshot({
+    sourcePlugin: "community", productRef: slot,
+    title: `${TIER_LABELS[slot]} membership`,
+    benefits: (tier.benefits ?? "").split("\n"),
+    periodLabel: tier.price_label || undefined,
+    amountIdr: tier.price_idr,
+  });
   const db = await getDb();
   await expireStale(db);
   const existing = await db.prepare(
     "SELECT * FROM payment_orders WHERE user_id = ? AND tier = ? AND status = 'pending' ORDER BY created_at DESC",
   ).bind(user.id, slot).first();
-  if (existing) return existing as Order;
+  if (existing && existing.method === method) return existing as Order;
+  if (existing) // method switch: retire the old pending order first
+    await db.prepare("UPDATE payment_orders SET status='expired' WHERE id=? AND status='pending'")
+      .bind(existing.id).run();
   // Unique code 1..999, total must not collide with another pending order.
   for (let attempt = 0; attempt < 50; attempt++) {
     const code = 1 + Math.floor(Math.random() * 999);
@@ -111,17 +141,22 @@ export async function createOrder(
     const order: Order = {
       id: crypto.randomUUID(), community_id: COMMUNITY_ID, user_id: user.id,
       email: user.email ?? "", tier: slot, amount_idr: tier.price_idr,
-      unique_code: code, total, status: "pending", provider: "moota",
+      unique_code: code, total, status: "pending", provider: method,
+      source_plugin: snapshot.sourcePlugin, product_ref: snapshot.productRef,
+      product_title: snapshot.title, product_snapshot: JSON.stringify(snapshot), method,
       mutation_id: null, created_at: now.toISOString(),
       expires_at: new Date(now.getTime() + ORDER_EXPIRY_HOURS * 3600_000).toISOString(),
       paid_at: null,
     };
     await db.prepare(
       `INSERT INTO payment_orders (id, community_id, user_id, email, tier, amount_idr,
-         unique_code, total, status, provider, mutation_id, created_at, expires_at, paid_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'moota', NULL, ?, ?, NULL)`,
+         unique_code, total, status, provider, mutation_id, created_at, expires_at, paid_at,
+         source_plugin, product_ref, product_title, product_snapshot, method)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?)`,
     ).bind(order.id, order.community_id, order.user_id, order.email, order.tier,
-      order.amount_idr, order.unique_code, order.total, order.created_at, order.expires_at).run();
+      order.amount_idr, order.unique_code, order.total, order.provider,
+      order.created_at, order.expires_at, order.source_plugin, order.product_ref,
+      order.product_title, order.product_snapshot, order.method).run();
     return order;
   }
   throw new Error("Could not allocate a unique payment amount. Try again shortly.");

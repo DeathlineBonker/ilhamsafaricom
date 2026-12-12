@@ -8,6 +8,7 @@ import {
   applyMutations, checkPayments, createOrder, getOrder, paymentSettings,
 } from "../../../plugins/payment/src/orders";
 import { parseMutations, verifyWebhookSignature } from "../../../plugins/payment/src/moota";
+import { isPaymentMethodId } from "../../../plugins/payment/src/api";
 import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../plugins/community/src/ratelimit";
 
 export const prerender = false;
@@ -43,7 +44,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
   if (!user) return json({ error: "Sign in first" }, 401);
   if (request.headers.get("X-EmDash-Request") !== "1")
     return json({ error: "Missing required header" }, 403);
-  let body: { action?: string; tier?: string; order_id?: string };
+  let body: { action?: string; tier?: string; order_id?: string; method?: string };
   try { body = JSON.parse(raw); } catch { return json({ error: "Invalid JSON" }, 400); }
   await ensureMember(COMMUNITY_ID, user);
   try {
@@ -54,7 +55,9 @@ export const POST: APIRoute = async ({ locals, request }) => {
       if (!rl.success) return tooManyRequests(rl.retryAfter);
       if (!(TIER_SLOTS as readonly string[]).includes(body.tier ?? ""))
         return json({ error: "Unknown plan" }, 400);
-      return json({ order: await createOrder(user, body.tier as TierSlot) });
+      if (!isPaymentMethodId(body.method ?? "manual-bank"))
+        return json({ error: "Unknown payment method" }, 400);
+      return json({ order: await createOrder(user, body.tier as TierSlot, (body.method ?? "manual-bank") as "manual-bank" | "moota") });
     }
     if (body.action === "check-order" && body.order_id) {
       // Each check polls Moota: throttle so spam-clicks cannot amplify.
@@ -66,7 +69,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       // P1-7: pending AND expired (late transfer) orders can be checked;
       // a Moota outage is surfaced, never swallowed as "not confirmed".
       let checkError = "";
-      if (order.status === "pending" || order.status === "expired") {
+      if ((order.status === "pending" || order.status === "expired") && order.method === "moota") {
         try {
           const result = await checkPayments();
           if (!result.checked) checkError = result.message;
