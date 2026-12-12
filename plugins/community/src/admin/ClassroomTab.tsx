@@ -4,7 +4,7 @@
 // content (never an editor below the lesson list). Hash:
 // #classroom/<courseId>[/<lessonId>|/new].
 import { useCallback, useEffect, useRef, useState } from "react";
-import { call } from "./api";
+import { call, invalidateCache } from "./api";
 import { MediaPicker } from "./MediaPicker";
 import { LessonEditor } from "../LessonEditor";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
@@ -139,8 +139,12 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
       setError("");
       const out = await call<any>("classroom", body);
       if (msg) notify(msg);
-      await loadCourses();
-      if (selectedRef.current) await loadDetail(selectedRef.current);
+      invalidateCache("courses:");
+      // Parallel reloads (Stage 8 perf): list + detail together.
+      await Promise.all([
+        loadCourses(),
+        selectedRef.current ? loadDetail(selectedRef.current) : Promise.resolve(),
+      ]);
       return out ?? true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Action failed.");

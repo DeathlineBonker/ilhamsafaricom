@@ -42,15 +42,22 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   const [reviewing, setReviewing] = useState<QueueItem | null>(null);
   const queueRef = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(async (page = 1) => {
+  const load = useCallback(async (page = 1, withStats = true) => {
     try {
-      const q = await call<Queue>("moderation", { page });
+      // Parallel (Stage 8 perf): queue + stats in one round trip window,
+      // not sequential awaits.
+      const [q, st] = await Promise.all([
+        call<Queue>("moderation", { page }),
+        withStats && !moderatorOnly
+          ? call<OverviewStats>("overview", {})
+          : Promise.resolve(null),
+      ]);
       setQueue(q);
-      if (!moderatorOnly) setStats(await call<OverviewStats>("overview", {}));
+      if (st) setStats(st);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load overview.");
     }
-  }, []);
+  }, [moderatorOnly]);
 
   useEffect(() => { void load(); }, [load]);
   const loadLog = useCallback(async (page = 1, filter = logFilter) => {
@@ -138,8 +145,8 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
         {queue && queue.items.length > 0 && (
           <>
             <div className="cm-bulkbar">
-              <label>
-                <input type="checkbox" aria-label="Select page"
+              <label className="cm-check-inline">
+                <input type="checkbox" className="cm-row-check" aria-label="Select page"
                   checked={queue.items.every((i) => checked.has(`${i.kind}:${i.id}`))}
                   onChange={(e) => setChecked(e.target.checked
                     ? new Set(queue.items.map((i) => `${i.kind}:${i.id}`))
@@ -160,7 +167,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
                   selected={idx === focusIdx}
                   onClick={() => { setFocusIdx(idx); setReviewing(item); }}
                   title={<>
-                    <input type="checkbox" aria-label={`Select ${item.title}`}
+                    <input type="checkbox" className="cm-row-check" aria-label={`Select ${item.title}`}
                       checked={checked.has(`${item.kind}:${item.id}`)}
                       onClick={(e) => e.stopPropagation()}
                       onChange={() => setChecked((prev) => {

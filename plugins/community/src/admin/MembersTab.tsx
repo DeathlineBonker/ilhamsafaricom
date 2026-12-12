@@ -1,7 +1,7 @@
 // Members tab (Admin Depth A): search, filter, sort, pagination, detail,
 // tier/trusted/status actions, CSV export. Loads only when the tab opens.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { call } from "./api";
+import { call, callCached } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { CourseRow, MemberDetail, MemberListResult } from "../rules";
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm } from "./ui";
@@ -23,7 +23,12 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
   const [bulkTier, setBulkTier] = useState("premium");
   const [courseSearch, setCourseSearch] = useState("");
   const [granting, setGranting] = useState(false);
-  const [courseResults, setCourseResults] = useState<CourseRow[]>([]);
+  const [allCourses, setAllCourses] = useState<CourseRow[] | null>(null);
+  const [grantPick, setGrantPick] = useState("");
+  // One Remove action, choice inside the dialog (Stage 8): remove vs ban
+  // was two confusing buttons. target: single member or bulk selection.
+  const [removing, setRemoving] = useState<null | { bulk: boolean }>(null);
+  const [removeMode, setRemoveMode] = useState<"remove" | "ban">("remove");
   const [result, setResult] = useState<MemberListResult | null>(null);
   const [detail, setDetail] = useState<MemberDetail | null>(null);
   const [error, setError] = useState("");
@@ -128,9 +133,9 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
 
   const selectedCount = allFiltered ? (result?.total ?? 0) : checked.size;
 
-  const bulk = async (action: string, label: string, danger = false) => {
+  const bulk = async (action: string, label: string, danger = false, confirmed = false) => {
     if (!selectedCount) return;
-    if (!(await ask({
+    if (!confirmed && !(await ask({
       title: `${label} ${selectedCount} member${selectedCount === 1 ? "" : "s"}?`,
       body: action === "remove"
         ? "Their memberships and tiers are deleted. They may sign up again later as new Standard members. Use Ban to block them instead."
@@ -161,15 +166,20 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
     }
   };
 
-  const searchCourses = async (q: string) => {
-    setCourseSearch(q);
-    if (!q.trim()) { setCourseResults([]); return; }
+  // Grant picker (Stage 8): list every course, pick one, click Grant.
+  // No search box unless the catalogue is large (>20). Cached read.
+  const openGrant = async () => {
+    setGranting(true);
+    setGrantPick("");
+    setCourseSearch("");
+    if (allCourses) return;
     try {
-      const out = await call<{ courses: CourseRow[] }>("classroom", {
-        action: "list-admin", search: q.trim(), page: 1, page_size: 8,
-      });
-      setCourseResults(out.courses);
-    } catch { setCourseResults([]); }
+      const out = await callCached<{ courses: CourseRow[]; total: number }>(
+        "courses:all", "classroom",
+        { action: "list-admin", page: 1, page_size: 100 },
+      );
+      setAllCourses(out.courses);
+    } catch { setAllCourses([]); }
   };
 
   const setOverride = async (courseId: string, grant: boolean, title?: string) => {
@@ -183,8 +193,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
         resource_id: courseId,
       });
       notify(grant ? `Access granted: ${title ?? "course"}.` : "Override revoked.");
-      setCourseSearch("");
-      setCourseResults([]);
+      setGrantPick("");
       setGranting(false);
       setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
     } catch (e) {
@@ -271,8 +280,8 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
           </button>
           <button type="button" className="cm-secondary" disabled={!!busy} onClick={() => void bulk("trust", "Trust")}>Trust</button>
           <button type="button" className="cm-secondary" disabled={!!busy} onClick={() => void bulk("untrust", "Remove trust from")}>Untrust</button>
-          <button type="button" className="cm-danger" disabled={!!busy} onClick={() => void bulk("ban", "Ban", true)}>Ban</button>
-          <button type="button" className="cm-danger" disabled={!!busy} onClick={() => void bulk("remove", "Remove", true)}>Remove</button>
+          <button type="button" className="cm-danger" disabled={!!busy}
+            onClick={() => { setRemoveMode("remove"); setRemoving({ bulk: true }); }}>Remove…</button>
           <button type="button" className="cm-ghost" onClick={() => { setChecked(new Set()); setAllFiltered(false); }}>Clear</button>
         </div>
       )}
@@ -286,7 +295,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
         <table>
           <thead>
             <tr>
-              <th><input type="checkbox" aria-label="Select page"
+              <th><input type="checkbox" className="cm-row-check" aria-label="Select page"
                 checked={result.members.length > 0 && result.members.every((m) => checked.has(m.user_id))}
                 onChange={(e) => { setAllFiltered(false); setChecked(e.target.checked ? new Set(result.members.map((m) => m.user_id)) : new Set()); }} /></th>
               <th>Name</th><th>Email</th><th>Status</th><th>Tier</th><th>Trusted</th><th>Joined</th><th />
@@ -297,7 +306,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
               <tr key={m.user_id} className={`cm-clickable${m.user_id === selection ? " cm-row--selected" : ""}`}
                 onClick={() => onSelect(m.user_id)}>
                 <td onClick={(e) => e.stopPropagation()}>
-                  <input type="checkbox" aria-label={`Select ${m.display_name || m.email}`}
+                  <input type="checkbox" className="cm-row-check" aria-label={`Select ${m.display_name || m.email}`}
                     checked={allFiltered || checked.has(m.user_id)}
                     onChange={() => {
                       setAllFiltered(false);
@@ -384,32 +393,52 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
             <h4>Course overrides</h4>
             {granting ? (
               <div>
-                <p className="cm-muted">Search a course above this member's tier, then grant access. Revoke any time.</p>
-                <div className="cm-filters">
-                  <input placeholder="Search a course to grant…" value={courseSearch} autoFocus
-                    aria-label="Search a course to grant"
-                    onChange={(e) => void searchCourses(e.target.value)} />
-                  <button type="button" className="cm-ghost" onClick={() => {
-                    setGranting(false); setCourseSearch(""); setCourseResults([]);
-                  }}>← Back to overrides</button>
-                </div>
-                {courseSearch.trim() && courseResults.length === 0 && (
-                  <EmptyState>No courses match "{courseSearch}".</EmptyState>
+                <p className="cm-muted">Pick a course to grant this member, then click Grant access.</p>
+                {allCourses && allCourses.length > 20 && (
+                  <div className="cm-filters">
+                    <input placeholder="Filter courses…" value={courseSearch} autoFocus
+                      aria-label="Filter courses"
+                      onChange={(e) => setCourseSearch(e.target.value)} />
+                  </div>
                 )}
-                {courseResults.map((c) => (
-                  <Row
-                    key={c.id}
-                    title={c.title}
-                    badges={<Badge variant={tierVariant(c.required_tier)}>{TIER_LABELS[c.required_tier]}</Badge>}
-                    meta={<>{c.lesson_count} lessons</>}
-                    actions={(
-                      <button type="button" className="cm-secondary" disabled={!!busy}
-                        onClick={() => void setOverride(c.id, true, c.title)}>
-                        Grant access
-                      </button>
-                    )}
-                  />
-                ))}
+                {allCourses === null && <p className="cm-muted">Loading courses…</p>}
+                {allCourses !== null && allCourses.length === 0 && (
+                  <EmptyState>No courses yet. Create one in the Classroom tab first.</EmptyState>
+                )}
+                <div className="cm-picklist" role="radiogroup" aria-label="Course to grant">
+                  {(allCourses ?? [])
+                    .filter((c) => !courseSearch.trim() ||
+                      c.title.toLowerCase().includes(courseSearch.trim().toLowerCase()))
+                    .map((c) => {
+                      const rank = (t: string) => (t === "vip" ? 2 : t === "premium" ? 1 : 0);
+                      const already = detail.overrides.some((o) => o.resource_id === c.id) ||
+                        rank(detail.tier) >= rank(c.required_tier);
+                      return (
+                        <label key={c.id}
+                          className={`cm-pickrow${grantPick === c.id ? " cm-pickrow--on" : ""}${already ? " cm-pickrow--off" : ""}`}>
+                          <input type="radio" name="grant-course" value={c.id}
+                            checked={grantPick === c.id} disabled={already || !!busy}
+                            onChange={() => setGrantPick(c.id)} />
+                          <span className="cm-pickrow-title">{c.title}</span>
+                          <Badge variant={tierVariant(c.required_tier)}>{TIER_LABELS[c.required_tier]}</Badge>
+                          {c.status !== "published" && <Badge variant="muted">{c.status}</Badge>}
+                          <span className="cm-muted">{already ? "Already has access" : `${c.lesson_count} lessons`}</span>
+                        </label>
+                      );
+                    })}
+                </div>
+                <div className="cm-actions">
+                  <button type="button" disabled={!grantPick || !!busy}
+                    onClick={() => {
+                      const c = (allCourses ?? []).find((x) => x.id === grantPick);
+                      if (c) void setOverride(c.id, true, c.title);
+                    }}>
+                    Grant access
+                  </button>
+                  <button type="button" className="cm-ghost" onClick={() => setGranting(false)}>
+                    ← Back to overrides
+                  </button>
+                </div>
               </div>
             ) : (
               <div>
@@ -431,7 +460,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                 ))}
                 <div className="cm-actions">
                   <button type="button" className="cm-secondary" disabled={!!busy}
-                    onClick={() => setGranting(true)}>
+                    onClick={() => void openGrant()}>
                     Grant course access
                   </button>
                 </div>
@@ -441,31 +470,63 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
             <div className="cm-danger-zone">
             <h4>Danger zone</h4>
             <p className="cm-muted">
-              <strong>Ban</strong> blocks this member: no posting, commenting, tier access, or rejoining until you unban.{" "}
-              <strong>Remove</strong> deletes the membership and tier; they may sign up again later as a new Standard member.
+              Remove this member from the community. You choose in the next step
+              whether they may join again later or stay blocked.
             </p>
             <div className="cm-actions">
-              {detail.status !== "banned" && (
-                <button type="button" className="cm-danger" disabled={!!busy}
-                  onClick={async () => {
-                    if (await ask({ title: "Ban this member?", body: "They keep their account but cannot post, comment, use tier access, or rejoin until you unban them.", confirmLabel: "Ban member", danger: true }))
-                      void act({ action: "status", user_id: detail.user_id, status: "banned" }, "Member banned.");
-                  }}>
-                  Ban member
-                </button>
-              )}
               <button type="button" className="cm-danger" disabled={!!busy}
-                onClick={async () => {
-                  if (await ask({ title: "Remove this member?", body: "Their membership and tier are deleted. They may sign up again later as a new Standard member. Use Ban instead to block them.", confirmLabel: "Remove member", danger: true }))
-                    void act({ action: "status", user_id: detail.user_id, status: "removed" }, "Member removed.");
-                }}>
-                Remove member
+                onClick={() => { setRemoveMode("remove"); setRemoving({ bulk: false }); }}>
+                Remove member…
               </button>
               <button type="button" className="cm-ghost" onClick={() => onSelect("")}>Close</button>
             </div>
             </div>
           </div>
         </EditorWindow>
+      )}
+
+      {removing && (
+        <div className="cm-dialog-backdrop" onClick={() => setRemoving(null)}>
+          <div className="cm-dialog" role="alertdialog" aria-modal="true"
+            aria-label="Remove member" onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => { if (e.key === "Escape") setRemoving(null); }}>
+            <h3>{removing.bulk
+              ? `Remove ${selectedCount} member${selectedCount === 1 ? "" : "s"}?`
+              : `Remove ${detail?.display_name || detail?.email || "this member"}?`}</h3>
+            <label className={`cm-pickrow${removeMode === "remove" ? " cm-pickrow--on" : ""}`}>
+              <input type="radio" name="remove-mode" checked={removeMode === "remove"}
+                onChange={() => setRemoveMode("remove")} />
+              <span>
+                <strong>Remove</strong>
+                <span className="cm-pickrow-sub">Membership and tier are deleted. They may sign up again later as a new Standard member.</span>
+              </span>
+            </label>
+            <label className={`cm-pickrow${removeMode === "ban" ? " cm-pickrow--on" : ""}`}>
+              <input type="radio" name="remove-mode" checked={removeMode === "ban"}
+                onChange={() => setRemoveMode("ban")} />
+              <span>
+                <strong>Ban</strong>
+                <span className="cm-pickrow-sub">Blocked: no posting, commenting, tier access, or rejoining until you unban.</span>
+              </span>
+            </label>
+            <div className="cm-actions">
+              <button type="button" className="cm-danger-solid" autoFocus disabled={!!busy}
+                onClick={() => {
+                  const mode = removeMode;
+                  const isBulk = removing.bulk;
+                  setRemoving(null);
+                  if (isBulk) void bulk(mode, mode === "ban" ? "Ban" : "Remove", true, true);
+                  else if (detail) void act(
+                    { action: "status", user_id: detail.user_id, status: mode === "ban" ? "banned" : "removed" },
+                    mode === "ban" ? "Member banned." : "Member removed.",
+                  );
+                }}>
+                {removeMode === "ban" ? "Ban" : "Remove"}
+              </button>
+              <button type="button" className="cm-ghost" onClick={() => setRemoving(null)}>Cancel</button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

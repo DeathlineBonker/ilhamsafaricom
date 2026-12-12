@@ -117,6 +117,41 @@ const SlashCommands = Extension.create({
   },
 });
 
+
+// Toolbar icons (Stage 8): one consistent 24px stroke set (Lucide-style
+// paths, authored inline — no icon dependency), rendered at 17px.
+// Every button carries title + aria-label with the element name (hover
+// tooltip), per owner direction.
+const ICONS: Record<string, string> = {
+  h2: '<path d="M4 12h8M4 18V6M12 18V6"/><path d="M17 18v-6a2.5 2.5 0 0 1 5 0v6"/>',
+  h3: '<path d="M4 12h8M4 18V6M12 18V6"/><path d="M17.5 10.5h3l-2 3.5 2 3.5h-3.5"/>',
+  bold: '<path d="M6 12h7a4 4 0 1 0 0-8H6v8Zm0 8h8a4 4 0 0 0 0-8H6v8Z"/>',
+  italic: '<path d="M19 4h-9M14 20H5M15 4 9 20"/>',
+  underline: '<path d="M6 4v6a6 6 0 0 0 12 0V4M4 20h16"/>',
+  strike: '<path d="M16 5.5A3.5 3.5 0 0 0 12.5 3h-1a3.5 3.5 0 0 0-1 6.9M8 18.5A3.5 3.5 0 0 0 11.5 21h1a3.5 3.5 0 0 0 1-6.9M4 12h16"/>',
+  code: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4"/>',
+  highlight: '<path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>',
+  bullet: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1" fill="currentColor"/><circle cx="3.5" cy="12" r="1" fill="currentColor"/><circle cx="3.5" cy="18" r="1" fill="currentColor"/>',
+  ordered: '<path d="M10 6h11M10 12h11M10 18h11"/><path d="M4 6h1v4M4 10h2M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/>',
+  task: '<rect x="3" y="5" width="6" height="6" rx="1.5"/><path d="m4.5 8 1.2 1.2L8 6.8M3 15h6v6H3z" opacity=".55"/><path d="M13 7h8M13 17h8"/>',
+  quote: '<path d="M10 11H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v6a4 4 0 0 1-4 4M20 11h-4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v6a4 4 0 0 1-4 4"/>',
+  table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/>',
+  link: '<path d="M10 14a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-4.5-4.5L6 21"/>',
+  video: '<rect x="2.5" y="5" width="14" height="14" rx="2"/><path d="m16.5 10.5 5-3v9l-5-3"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
+  eye: '<path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/>',
+  pencil: '<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
+};
+function Icon({ name }: { name: string }) {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+      dangerouslySetInnerHTML={{ __html: ICONS[name] ?? "" }} />
+  );
+}
+
 function safeParse(json: string): object | string {
   try {
     return JSON.parse(json) as object;
@@ -195,16 +230,19 @@ export function LessonEditor({
   }, [editor]);
 
   if (!editor) return null;
-  const btn = (label: string, active: boolean, run: () => void, title?: string) => (
+  const btn = (icon: string, label: string, active: boolean, run: () => void) => (
     <button
       type="button"
-      title={title ?? label}
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
       className={active ? "cm-tool cm-tool--on" : "cm-tool"}
       onMouseDown={(e) => { e.preventDefault(); run(); }}
     >
-      {label}
+      <Icon name={icon} />
     </button>
   );
+  const sep = <span className="cm-tool-sep" aria-hidden="true" />;
   const words = editor.storage.characterCount?.words?.() ?? 0;
   const applyLink = () => {
     if (linkUrl) editor.chain().focus().extendMarkRange("link").setLink({ href: linkUrl }).run();
@@ -213,26 +251,36 @@ export function LessonEditor({
 
   return (
     <div className="cm-editor">
-      <div className="cm-toolbar">
-        {btn("H2", editor.isActive("heading", { level: 2 }), () => editor.chain().focus().toggleHeading({ level: 2 }).run())}
-        {btn("H3", editor.isActive("heading", { level: 3 }), () => editor.chain().focus().toggleHeading({ level: 3 }).run())}
-        {btn("B", editor.isActive("bold"), () => editor.chain().focus().toggleBold().run(), "Bold")}
-        {btn("I", editor.isActive("italic"), () => editor.chain().focus().toggleItalic().run(), "Italic")}
-        {btn("U", editor.isActive("underline"), () => editor.chain().focus().toggleUnderline().run(), "Underline")}
-        {btn("S", editor.isActive("strike"), () => editor.chain().focus().toggleStrike().run(), "Strikethrough")}
-        {btn("Code", editor.isActive("code"), () => editor.chain().focus().toggleCode().run(), "Inline code")}
-        {btn("Mark", editor.isActive("highlight"), () => editor.chain().focus().toggleHighlight().run(), "Highlight")}
-        {btn("• List", editor.isActive("bulletList"), () => editor.chain().focus().toggleBulletList().run())}
-        {btn("1. List", editor.isActive("orderedList"), () => editor.chain().focus().toggleOrderedList().run())}
-        {btn("☑ Tasks", editor.isActive("taskList"), () => editor.chain().focus().toggleTaskList().run(), "Checklist")}
-        {btn("Quote", editor.isActive("blockquote"), () => editor.chain().focus().toggleBlockquote().run())}
-        {btn("Table", editor.isActive("table"), () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run())}
-        {btn("Link", editor.isActive("link"), () => setLinkUrl(editor.getAttributes("link").href ?? ""))}
-        {btn("Image", false, () => fileRef.current?.click(), "Upload image")}
-        {btn("Video", false, () => setVideoUrl(""), "Embed YouTube")}
-        {btn("↩", false, () => editor.chain().focus().undo().run(), "Undo")}
-        {btn("↪", false, () => editor.chain().focus().redo().run(), "Redo")}
-        {btn(preview ? "Edit" : "Preview", preview, () => setPreview(!preview))}
+      <div className="cm-toolbar" role="toolbar" aria-label="Lesson formatting">
+        {btn("h2", "Heading 2", editor.isActive("heading", { level: 2 }), () => editor.chain().focus().toggleHeading({ level: 2 }).run())}
+        {btn("h3", "Heading 3", editor.isActive("heading", { level: 3 }), () => editor.chain().focus().toggleHeading({ level: 3 }).run())}
+        {sep}
+        {btn("bold", "Bold", editor.isActive("bold"), () => editor.chain().focus().toggleBold().run())}
+        {btn("italic", "Italic", editor.isActive("italic"), () => editor.chain().focus().toggleItalic().run())}
+        {btn("underline", "Underline", editor.isActive("underline"), () => editor.chain().focus().toggleUnderline().run())}
+        {btn("strike", "Strikethrough", editor.isActive("strike"), () => editor.chain().focus().toggleStrike().run())}
+        {btn("code", "Inline code", editor.isActive("code"), () => editor.chain().focus().toggleCode().run())}
+        {btn("highlight", "Highlight", editor.isActive("highlight"), () => editor.chain().focus().toggleHighlight().run())}
+        {sep}
+        {btn("bullet", "Bullet list", editor.isActive("bulletList"), () => editor.chain().focus().toggleBulletList().run())}
+        {btn("ordered", "Numbered list", editor.isActive("orderedList"), () => editor.chain().focus().toggleOrderedList().run())}
+        {btn("task", "Checklist", editor.isActive("taskList"), () => editor.chain().focus().toggleTaskList().run())}
+        {btn("quote", "Quote", editor.isActive("blockquote"), () => editor.chain().focus().toggleBlockquote().run())}
+        {sep}
+        {btn("table", "Insert table", editor.isActive("table"), () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run())}
+        {btn("link", "Link", editor.isActive("link"), () => setLinkUrl(editor.getAttributes("link").href ?? ""))}
+        {btn("image", "Upload image", false, () => fileRef.current?.click())}
+        {btn("video", "Embed YouTube video", false, () => setVideoUrl(""))}
+        {sep}
+        {btn("undo", "Undo", false, () => editor.chain().focus().undo().run())}
+        {btn("redo", "Redo", false, () => editor.chain().focus().redo().run())}
+        <span className="cm-toolbar-spacer" />
+        <button type="button" title={preview ? "Back to editing" : "Preview lesson"}
+          aria-pressed={preview}
+          className={preview ? "cm-tool cm-tool--on cm-tool--label" : "cm-tool cm-tool--label"}
+          onMouseDown={(e) => { e.preventDefault(); setPreview(!preview); }}>
+          <Icon name={preview ? "pencil" : "eye"} /> {preview ? "Edit" : "Preview"}
+        </button>
         <input
           ref={fileRef}
           type="file"
@@ -283,11 +331,11 @@ export function LessonEditor({
       )}
       <BubbleMenu editor={editor}>
         <div className="cm-toolbar" style={{ borderRadius: 10, boxShadow: "0 6px 24px rgba(0,0,0,.18)" }}>
-          {btn("B", editor.isActive("bold"), () => editor.chain().focus().toggleBold().run())}
-          {btn("I", editor.isActive("italic"), () => editor.chain().focus().toggleItalic().run())}
-          {btn("U", editor.isActive("underline"), () => editor.chain().focus().toggleUnderline().run())}
-          {btn("Mark", editor.isActive("highlight"), () => editor.chain().focus().toggleHighlight().run())}
-          {btn("Link", editor.isActive("link"), () => setLinkUrl(editor.getAttributes("link").href ?? ""))}
+          {btn("bold", "Bold", editor.isActive("bold"), () => editor.chain().focus().toggleBold().run())}
+          {btn("italic", "Italic", editor.isActive("italic"), () => editor.chain().focus().toggleItalic().run())}
+          {btn("underline", "Underline", editor.isActive("underline"), () => editor.chain().focus().toggleUnderline().run())}
+          {btn("highlight", "Highlight", editor.isActive("highlight"), () => editor.chain().focus().toggleHighlight().run())}
+          {btn("link", "Link", editor.isActive("link"), () => setLinkUrl(editor.getAttributes("link").href ?? ""))}
         </div>
       </BubbleMenu>
       {preview ? (
