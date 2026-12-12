@@ -109,3 +109,25 @@
 	clip-path: inset(50%);
 	white-space: nowrap;
 }
+
+/* Ilham Safari brand (Master Brand Bible / Design.md): Archival Warm Paper.
+   Applies to every surface except the admin dashboard. */
+:root {
+	--color-bg: light-dark(#FBF9F5, #181816);
+	--color-surface: light-dark(#F4F0E8, #23221E);
+	--color-sunken: light-dark(#EFE9DD, #1E1D1A);
+	--color-text: light-dark(#1C1A18, #EAE6DF);
+	--color-text-secondary: light-dark(#5E5953, #B8B2A6);
+	--color-muted: light-dark(#7A746B, #9A948A);
+	--color-border: light-dark(#E3DDD3, #2E2C27);
+	--color-border-strong: light-dark(#CFC6B4, #45423A);
+	--color-brand: light-dark(#3F5244, #7C9282);
+	--color-on-brand: light-dark(#FBF9F5, #181816);
+	--color-accent: light-dark(#3F5244, #7C9282);
+	--color-night: light-dark(#1C1A18, #23221E);
+	--color-on-night: #EAE6DF;
+	--color-on-night-muted: rgb(234 230 223 / 0.64);
+	--glow-daylight: none;
+	--glow-dusk: none;
+	--font-body: "Times New Roman", Times, serif;
+}

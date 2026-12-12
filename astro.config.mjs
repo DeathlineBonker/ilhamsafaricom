@@ -119,9 +119,9 @@ export default defineConfig({
 		},
 		{
 			provider: fontProviders.google(),
-			name: "Instrument Serif",
+			name: "Cormorant Garamond",
 			cssVariable: "--font-display",
-			weights: [400],
+			weights: [400, 500, 600],
 			styles: ["normal", "italic"],
 			fallbacks: ["serif"],
 		},
