@@ -1,6 +1,7 @@
 ---
 import { communityNotFound } from "../../../../../plugins/community/src/notfound";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
+import ShareButton from "../../../../components/community/ShareButton.astro";
 import CommentThread from "../../../../components/community/CommentThread.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { COMMENTS_PAGE, getPost, listComments } from "../../../../../plugins/community/src/feed";
@@ -59,6 +60,7 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
     </div>
   )}
   <h2 class="title">{post.title}</h2>
+  {community.visibility !== "private" && post.status === "published" && <ShareButton url={`${Astro.url.origin}${COMMUNITY_PATH}/feed/${post.id}`} title={post.title} medium="post" />}
   <p class="meta">{post.author_name || "Member"} · {date}{post.category_label ? ` · ${post.category_label}` : ""}{post.edited_at ? " · edited" : ""}</p>
   {post.image_url && <img class="post-image" src={post.image_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
   {post.body && <div class="body" set:html={linkify(post.body)} />}

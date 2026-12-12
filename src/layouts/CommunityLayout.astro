@@ -11,6 +11,7 @@ import { leaderboard, memberLevel } from "../../plugins/community/src/gamificati
 import { levelForPoints } from "../../plugins/community/src/rules";
 import { robotsFor } from "../../plugins/community/src/seo";
 import { pendingCounts } from "../../plugins/community/src/feed";
+import ShareButton from "../components/community/ShareButton.astro";
 import { unreadCount } from "../../plugins/community/src/notifications";
 
 interface Props {
@@ -24,8 +25,9 @@ interface Props {
   indexable?: boolean;
   description?: string;
   jsonLd?: Record<string, unknown> | null;
+  image?: string | null;
 }
-const { title, community, memberCount, isMember, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd } = Astro.props;
+const { title, community, memberCount, isMember, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd, image } = Astro.props;
 const [railInfo, viewerTier, topMembers, viewer, pending, unread, viewerLevel] = await Promise.all([
   rail ? railData() : Promise.resolve(null),
   Astro.locals.user ? memberTier(Astro.locals.user.id) : Promise.resolve("standard" as const),
@@ -54,7 +56,7 @@ const isBanned = !isMember && viewerStatus === "banned";
 const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member";
 ---
 
-<Base title={title === community.name ? title : `${title} | ${community.name}`} description={description ?? community.description} image={community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={community.visibility === "private" ? null : jsonLd} chrome={false}>
+<Base title={title === community.name ? title : `${title} | ${community.name}`} description={description ?? community.description} image={image ?? community.cover_url ?? null} robots={robotsFor(community.visibility, indexable)} jsonLd={community.visibility === "private" ? null : jsonLd} chrome={false}>
   <section class="cm">
     <div class="cm__topbar">
       <a class="cm__back" href="/">← ilhamsafari.com</a>
@@ -116,6 +118,7 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
             <p class="cm__card-name">{community.name}</p>
             <p class="cm__card-url">{Astro.url.host}{base}</p>
             <p class="cm__card-desc">{community.description}</p>
+            {community.visibility !== "private" && <ShareButton url={new URL(base + "/about", Astro.url.origin).href} title={community.name} medium="community" label="Share community" />}
             <div class="cm__stats">
               <a href={`${base}/members`}><strong>{memberCount ?? railInfo.members}</strong><small>Members</small></a>
               <a href={`${base}/members?t=admin`}><strong>{railInfo.admins}</strong><small>Admins</small></a>
