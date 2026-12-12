@@ -5,7 +5,7 @@ import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import PostCard from "../../../components/community/PostCard.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts } from "../../../../plugins/community/src/feed";
-import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { countMembers, ensureMember, getCommunityBySlug, isMember } from "../../../../plugins/community/src/store";
 import { redeemInvite } from "../../../../plugins/community/src/invites";
 
 const { slug } = Astro.params;
@@ -14,7 +14,9 @@ const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 
 const user = Astro.locals.user;
-if (user) {
+const privateGate = community.visibility === "private" && !user;
+if (user && (community.join_mode !== "invite" || (await isMember(community.id, user.id))
+    || Astro.cookies.get("sdq_invite")?.value)) {
   await ensureMember(community.id, user);
   const pendingInvite = Astro.cookies.get("sdq_invite")?.value;
   if (pendingInvite) {
@@ -25,10 +27,9 @@ if (user) {
 const memberCount = await countMembers(community.id);
 const category = Astro.url.searchParams.get("category");
 const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
-const [categories, feed] = await Promise.all([
-  listCategories(),
-  listPosts(category, page),
-]);
+const [categories, feed] = privateGate
+  ? [[], { posts: [], total: 0 }]
+  : await Promise.all([listCategories(), listPosts(category, page)]);
 const pages = Math.max(1, Math.ceil(feed.total / 30));
 const pageHref = (p: number) =>
   `${COMMUNITY_PATH}?page=${p}${category ? `&category=${category}` : ""}`;
@@ -65,7 +66,9 @@ const pageHref = (p: number) =>
     ))}
   </nav>
   {feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} />)}
-  {feed.posts.length === 0 && <p class="empty">No posts yet.</p>}
+  {privateGate ? (
+    <p class="empty">This community is private. <a href={`${COMMUNITY_PATH}/join`}>Join</a> or <a href={`${COMMUNITY_PATH}/sign-in`}>sign in</a> to see inside.</p>
+  ) : feed.posts.length === 0 && <p class="empty">No posts yet.</p>}
   {pages > 1 && (
     <nav class="pager">
       {page > 1 && <a href={pageHref(page - 1)}>Previous</a>}

@@ -3,18 +3,27 @@ import AuthCard from "../../../components/community/AuthCard.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { redeemInvite } from "../../../../plugins/community/src/invites";
-import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { ensureMember, getCommunityBySlug, isMember } from "../../../../plugins/community/src/store";
+import { TIER_LABELS } from "../../../../plugins/community/src/rules";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const invite = Astro.url.searchParams.get("invite");
+const planParam = Astro.url.searchParams.get("plan");
+const planLabel = planParam && planParam in TIER_LABELS
+  ? TIER_LABELS[planParam as keyof typeof TIER_LABELS]
+  : null;
+const inviteOnly = community.join_mode === "invite" && !invite;
 const user = Astro.locals.user;
 if (user) {
+  if (inviteOnly && !(await isMember(community.id, user.id))) {
+    return Astro.redirect(`${COMMUNITY_PATH}/about`);
+  }
   await ensureMember(community.id, user);
   if (invite) await redeemInvite(invite, user);
-  return Astro.redirect(COMMUNITY_PATH);
+  return Astro.redirect(planLabel ? `${COMMUNITY_PATH}/plans` : COMMUNITY_PATH);
 }
 // Remember the invite across the Google sign-in round trip.
 if (invite) {
@@ -24,9 +33,17 @@ if (invite) {
 }
 ---
 
+{inviteOnly ? (
+  <main style="max-width:420px;margin:60px auto;padding:24px;text-align:center;font-family:inherit">
+    <h1>{community.name}</h1>
+    <p>This community is invite only.</p>
+    <p><a href={`${COMMUNITY_PATH}/sign-in`}>Sign in</a></p>
+  </main>
+) : (
 <AuthCard
   community={community}
-  heading="Join"
+  heading={planLabel ? `Join ${planLabel}` : "Join"}
   switchLabel="Sign in"
   switchHref={`${COMMUNITY_PATH}/sign-in`}
 />
+)}

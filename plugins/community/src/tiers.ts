@@ -15,13 +15,16 @@ export async function listTiers(): Promise<TierRow[]> {
   }
   const rows = await db
     .prepare(
-      "SELECT slot, price_label, benefits, active FROM community_tiers WHERE community_id = ?",
+      `SELECT t.slot, t.price_label, t.benefits, t.active,
+            (SELECT COUNT(*) FROM community_memberships m
+              WHERE m.community_id = t.community_id AND m.tier = t.slot AND m.status = 'active') AS member_count
+     FROM community_tiers t WHERE t.community_id = ?`,
     )
     .bind(COMMUNITY_ID)
     .all<TierRow>();
   const bySlot = new Map((rows.results ?? []).map((r) => [r.slot, r]));
   return TIER_SLOTS.map(
-    (slot) => bySlot.get(slot) ?? { slot, price_label: "", benefits: "", active: 1 },
+    (slot) => bySlot.get(slot) ?? { slot, price_label: "", benefits: "", active: 1, member_count: 0 },
   );
 }
 
