@@ -18,7 +18,7 @@ export interface ProductSnapshot {
   discountLabel?: string;
 }
 
-export type PaymentMethodId = "manual-bank" | "moota" | "xendit" | "mayar";
+export type PaymentMethodId = "manual-bank" | "moota" | "xendit" | "mayar" | "stripe";
 
 export interface PaymentMethod {
   id: PaymentMethodId;
@@ -32,6 +32,7 @@ export interface ProviderSettings {
   mootaConfigured: boolean;
   xenditConfigured?: boolean;
   mayarConfigured?: boolean;
+  stripeConfigured?: boolean;
 }
 
 export const PAYMENT_METHODS: Record<PaymentMethodId, PaymentMethod> = {
@@ -53,6 +54,12 @@ export const PAYMENT_METHODS: Record<PaymentMethodId, PaymentMethod> = {
     detail: "Pay on Mayar's secure page. Your plan activates automatically after payment.",
     automatic: true,
   },
+  stripe: {
+    id: "stripe",
+    label: "Stripe (international card)",
+    detail: "Pay by card on Stripe's secure page. Your plan activates automatically after payment.",
+    automatic: true,
+  },
   moota: {
     id: "moota",
     label: "Bank transfer (automatic confirmation)",
@@ -66,13 +73,14 @@ export function availableMethods(s: ProviderSettings): PaymentMethod[] {
   const out: PaymentMethod[] = [];
   if (s.xenditConfigured) out.push(PAYMENT_METHODS.xendit);
   if (s.mayarConfigured) out.push(PAYMENT_METHODS.mayar);
+  if (s.stripeConfigured) out.push(PAYMENT_METHODS.stripe);
   if (s.bankConfigured && s.mootaConfigured) out.push(PAYMENT_METHODS.moota);
   if (s.bankConfigured) out.push(PAYMENT_METHODS["manual-bank"]);
   return out;
 }
 
 export function isPaymentMethodId(v: unknown): v is PaymentMethodId {
-  return v === "manual-bank" || v === "moota" || v === "xendit" || v === "mayar";
+  return v === "manual-bank" || v === "moota" || v === "xendit" || v === "mayar" || v === "stripe";
 }
 
 export function validateSnapshot(s: ProductSnapshot): ProductSnapshot {

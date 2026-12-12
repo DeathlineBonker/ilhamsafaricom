@@ -12,6 +12,7 @@ import { fetchMutations, matchMutations, type Mutation } from "./moota";
 import { availableMethods, dispatchConfirmation, validateSnapshot, type PaymentMethodId, type ProductSnapshot } from "./api";
 import { createXenditInvoice, testXendit, validateXenditCallback, type XenditCallback } from "./providers/xendit";
 import { createMayarPayment, getMayarPayment, isMayarPaidEvent, mayarWebhookOrderId, testMayar, validateMayarPayment, MAYAR_DEFAULT_BASE, type MayarWebhook } from "./providers/mayar";
+import { createStripeCheckoutSession, stripeEventOrderId, testStripe, validateStripeEvent, type StripeEvent } from "./providers/stripe";
 import { TIER_LABELS } from "../../community/src/rules";
 
 export interface Order {
@@ -70,7 +71,7 @@ const getDb = async () => {
 };
 
 export async function paymentSettings() {
-  const [apiToken, webhookSecret, apiBase, bankName, bankAccountNumber, bankAccountName, xenditSecretKey, xenditWebhookToken, mayarApiKey, mayarWebhookToken, mayarApiBase] =
+  const [apiToken, webhookSecret, apiBase, bankName, bankAccountNumber, bankAccountName, xenditSecretKey, xenditWebhookToken, mayarApiKey, mayarWebhookToken, mayarApiBase, stripeSecretKey, stripeWebhookSecret] =
     await Promise.all(Object.values(SETTINGS_KEYS).map((k) => getPluginSetting(PLUGIN_ID, k)));
   const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   return {
@@ -84,6 +85,8 @@ export async function paymentSettings() {
     mayarApiKey: s(mayarApiKey), mayarWebhookToken: s(mayarWebhookToken),
     mayarApiBase: s(mayarApiBase) || MAYAR_DEFAULT_BASE,
     mayarConfigured: !!(s(mayarApiKey) && s(mayarWebhookToken)),
+    stripeSecretKey: s(stripeSecretKey), stripeWebhookSecret: s(stripeWebhookSecret),
+    stripeConfigured: !!(s(stripeSecretKey) && s(stripeWebhookSecret)),
   };
 }
 
@@ -113,9 +116,9 @@ export async function createOrder(
   // P1-7: never create an order the member cannot pay — no bank account
   // configured means no order, not an order plus an error afterwards.
   const settings = await paymentSettings();
-  if (method !== "xendit" && method !== "mayar" && !settings.bankConfigured)
+  if (method !== "xendit" && method !== "mayar" && method !== "stripe" && !settings.bankConfigured)
     throw new Error("Bank account is not configured yet. Contact the admin before paying.");
-  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured });
+  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured });
   if (!methods.some((m) => m.id === method))
     throw new Error("That payment method is not available yet. Pick another method.");
   const snapshot: ProductSnapshot = validateSnapshot({
@@ -136,13 +139,13 @@ export async function createOrder(
       .bind(existing.id).run();
   // Unique code 1..999, total must not collide with another pending order.
   for (let attempt = 0; attempt < 50; attempt++) {
-    const code = method === "xendit" || method === "mayar" ? 0 : 1 + Math.floor(Math.random() * 999);
+    const code = method === "xendit" || method === "mayar" || method === "stripe" ? 0 : 1 + Math.floor(Math.random() * 999);
     const total = tier.price_idr + code;
     // P1-7: totals of recently-expired orders stay reserved through the
     // late-payment grace window, so a late transfer can only ever match
     // its own order, never a new order that reused the total.
     const graceCutoff = new Date(Date.now() - LATE_PAYMENT_GRACE_HOURS * 3600_000).toISOString();
-    const clash = method === "xendit" || method === "mayar" ? null : await db.prepare(
+    const clash = method === "xendit" || method === "mayar" || method === "stripe" ? null : await db.prepare(
       `SELECT 1 AS x FROM payment_orders WHERE total = ?
          AND (status = 'pending' OR (status = 'expired' AND expires_at > ?))`,
     ).bind(total, graceCutoff).first();
@@ -374,4 +377,45 @@ export async function testMayarConnection(): Promise<{ ok: boolean; message: str
       ? { ok: true, message: `Connected to Mayar (${settings.mayarApiBase.includes("mayar.io") ? "sandbox" : "production"}).` }
       : { ok: false, message: "Mayar rejected the API key (check key matches the API base environment)." };
   } catch { return { ok: false, message: "Could not reach Mayar." }; }
+}
+
+/** Create (or reuse) the Stripe hosted Checkout session for a pending order. */
+export async function stripeCheckoutForOrder(order: Order, origin: string): Promise<string> {
+  if (order.provider_invoice_url) return order.provider_invoice_url;
+  const settings = await paymentSettings();
+  if (!settings.stripeConfigured) throw new Error("Stripe is not configured yet. Contact the admin.");
+  const back = `${origin}/community/sdq/checkout?order=${order.id}`;
+  const session = await createStripeCheckoutSession(settings.stripeSecretKey, {
+    orderId: order.id, amountIdr: order.total, email: order.email,
+    productName: order.product_title || `${order.tier} membership`,
+    successUrl: back, cancelUrl: back, expiresAt: order.expires_at,
+  });
+  const db = await getDb();
+  await db.prepare("UPDATE payment_orders SET provider_invoice_id=?, provider_invoice_url=? WHERE id=?")
+    .bind(session.id, session.url, order.id).run();
+  return session.url;
+}
+
+/** Stripe webhook: signature verified by route; here amount/currency/
+ *  metadata validated, replay-guarded via mutation claim, idempotent. */
+export async function applyStripeEvent(ev: StripeEvent): Promise<boolean> {
+  const orderId = stripeEventOrderId(ev);
+  if (!orderId) return false;
+  const order = await getOrder(orderId);
+  if (!order || order.method !== "stripe") return false;
+  const sessionId = validateStripeEvent(ev, order);
+  if (!sessionId) return false;
+  const db = await getDb();
+  return markPaid(db, order, `stripe:${sessionId}`, "stripe");
+}
+
+export async function testStripeConnection(): Promise<{ ok: boolean; message: string }> {
+  const settings = await paymentSettings();
+  if (!settings.stripeSecretKey) return { ok: false, message: "Stripe secret key is not set." };
+  try {
+    const ok = await testStripe(settings.stripeSecretKey);
+    return ok
+      ? { ok: true, message: `Connected to Stripe (${settings.stripeSecretKey.startsWith("sk_test") ? "test" : "live"} mode).` }
+      : { ok: false, message: "Stripe rejected the secret key." };
+  } catch { return { ok: false, message: "Could not reach Stripe." }; }
 }

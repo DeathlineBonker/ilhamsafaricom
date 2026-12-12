@@ -5,9 +5,10 @@ import { COMMUNITY_ID } from "../../../plugins/community/src/constants";
 import { ensureMember } from "../../../plugins/community/src/store";
 import { TIER_SLOTS, safeErrorMessage, type TierSlot } from "../../../plugins/community/src/rules";
 import {
-  applyMayarWebhook, applyMutations, applyXenditCallback, checkPayments, createOrder, getOrder, mayarPaymentForOrder, paymentSettings, xenditInvoiceForOrder,
+  applyMayarWebhook, applyMutations, applyStripeEvent, applyXenditCallback, checkPayments, createOrder, getOrder, mayarPaymentForOrder, paymentSettings, stripeCheckoutForOrder, xenditInvoiceForOrder,
 } from "../../../plugins/payment/src/orders";
 import { verifyCallbackToken } from "../../../plugins/payment/src/providers/xendit";
+import { verifyStripeSignature } from "../../../plugins/payment/src/providers/stripe";
 import { parseMutations, verifyWebhookSignature } from "../../../plugins/payment/src/moota";
 import { isPaymentMethodId } from "../../../plugins/payment/src/api";
 import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../plugins/community/src/ratelimit";
@@ -37,6 +38,20 @@ export const POST: APIRoute = async ({ locals, request }) => {
     try { payload = JSON.parse(raw); } catch { return json({ error: "Invalid JSON" }, 400); }
     try {
       const paid = await applyMayarWebhook(payload);
+      return json({ ok: true, paid });
+    } catch { return json({ error: "Payment processing failed" }, 500); }
+  }
+  // Stripe webhook: Stripe-Signature HMAC over raw body, no session/CSRF.
+  if (request.headers.get("stripe-signature")) {
+    const rl = await checkRateLimit(await getEnv(), "webhook", clientIp(request));
+    if (!rl.success) return tooManyRequests(rl.retryAfter);
+    const settings = await paymentSettings();
+    if (!(await verifyStripeSignature(settings.stripeWebhookSecret, raw, request.headers.get("stripe-signature"))))
+      return json({ error: "Invalid signature" }, 401);
+    let payload: any;
+    try { payload = JSON.parse(raw); } catch { return json({ error: "Invalid JSON" }, 400); }
+    try {
+      const paid = await applyStripeEvent(payload);
       return json({ ok: true, paid });
     } catch { return json({ error: "Payment processing failed" }, 500); }
   }
@@ -91,6 +106,10 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const order = await createOrder(user, body.tier as TierSlot, (body.method ?? "manual-bank") as any);
       if (order.method === "xendit") {
         const redirect = await xenditInvoiceForOrder(order, new URL(request.url).origin);
+        return json({ order, redirect });
+      }
+      if (order.method === "stripe") {
+        const redirect = await stripeCheckoutForOrder(order, new URL(request.url).origin);
         return json({ order, redirect });
       }
       if (order.method === "mayar") {

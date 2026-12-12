@@ -170,3 +170,54 @@ describe("mayar provider", () => {
     expect(seen.init.headers.Authorization).toBe("Bearer key123");
   });
 });
+
+import { createStripeCheckoutSession, stripeEventOrderId, validateStripeEvent, verifyStripeSignature } from "../src/providers/stripe";
+describe("stripe provider", () => {
+  test("method only when configured", () => {
+    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, stripeConfigured: true }).map(m => m.id)).toEqual(["stripe"]);
+    expect(isPaymentMethodId("stripe")).toBe(true);
+  });
+  const ev = (over: any = {}) => ({ type: "checkout.session.completed",
+    data: { object: { id: "cs_1", payment_status: "paid", amount_total: 9900000,
+      currency: "idr", client_reference_id: "ord1", metadata: { order_id: "ord1" }, ...over } } });
+  test("event validation amount x100/currency/metadata/session", () => {
+    const order = { id: "ord1", total: 99000, provider_invoice_id: "cs_1" };
+    expect(validateStripeEvent(ev(), order)).toBe("cs_1");
+    expect(stripeEventOrderId(ev())).toBe("ord1");
+    expect(validateStripeEvent(ev({ amount_total: 99000 }), order)).toBeNull(); // sen, not rupiah
+    expect(validateStripeEvent(ev({ currency: "usd" }), order)).toBeNull();
+    expect(validateStripeEvent(ev({ payment_status: "unpaid" }), order)).toBeNull();
+    expect(validateStripeEvent(ev({ id: "cs_other" }), order)).toBeNull();
+    expect(validateStripeEvent({ type: "payment_intent.succeeded", data: ev().data }, order)).toBeNull();
+  });
+  test("signature HMAC + tolerance + tamper", async () => {
+    const secret = "whsec_test"; const raw = JSON.stringify(ev());
+    const t = 1_700_000_000;
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret),
+      { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const sig = [...new Uint8Array(await crypto.subtle.sign("HMAC", key,
+      new TextEncoder().encode(`${t}.${raw}`)))].map(b => b.toString(16).padStart(2, "0")).join("");
+    expect(await verifyStripeSignature(secret, raw, `t=${t},v1=${sig}`, t + 10)).toBe(true);
+    expect(await verifyStripeSignature(secret, raw + " ", `t=${t},v1=${sig}`, t + 10)).toBe(false);
+    expect(await verifyStripeSignature(secret, raw, `t=${t},v1=${sig}`, t + 1000)).toBe(false);
+    expect(await verifyStripeSignature(secret, raw, null, t)).toBe(false);
+    expect(await verifyStripeSignature("", raw, `t=${t},v1=${sig}`, t)).toBe(false);
+  });
+  test("create session request shape (form-encoded, IDR sen)", async () => {
+    let seen: any;
+    const fake = async (url: string, init: any) => { seen = { url, init };
+      return { ok: true, json: async () => ({ id: "cs_1", url: "https://checkout.stripe.com/c/cs_1" }) }; };
+    const s = await createStripeCheckoutSession("sk_test_x", {
+      orderId: "ord1", amountIdr: 99000, email: "a@b.c", productName: "Premium membership",
+      successUrl: "https://s/ok", cancelUrl: "https://s/no",
+      expiresAt: new Date(Date.now() + 3600_000).toISOString() }, fake as any);
+    expect(s.url).toContain("checkout.stripe.com");
+    expect(seen.url).toBe("https://api.stripe.com/v1/checkout/sessions");
+    const body = new URLSearchParams(seen.init.body);
+    expect(body.get("mode")).toBe("payment");
+    expect(body.get("line_items[0][price_data][currency]")).toBe("idr");
+    expect(body.get("line_items[0][price_data][unit_amount]")).toBe("9900000");
+    expect(body.get("metadata[order_id]")).toBe("ord1");
+    expect(seen.init.headers["Idempotency-Key"]).toBe("order-ord1");
+  });
+});

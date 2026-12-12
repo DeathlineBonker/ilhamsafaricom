@@ -130,6 +130,21 @@ function PaymentPage() {
           <button className="pay-btn pay-ghost" disabled={busy} onClick={() => void call("test-mayar")}>Test connection</button>
         </div>
       </div>
+      <div className="pay-card"><h2>Stripe<span className={`pay-status ${secretsSet.stripeSecretKey ? "pay-ok" : "pay-off"}`}>
+        {secretsSet.stripeSecretKey ? "connected" : "not connected"}</span></h2>
+        <p className="pay-muted">Register and complete KYC at stripe.com, then paste the secret key
+          (Developers → API keys; sk_test_… works for staging) and add a webhook endpoint
+          (Developers → Webhooks) for <code>checkout.session.completed</code>, then paste its
+          signing secret (whsec_…). Checkout shows Stripe only when both are saved.
+          Charges are in IDR.</p>
+        {secret("stripeSecretKey", "Stripe secret key")}
+        {secret("stripeWebhookSecret", "Stripe webhook signing secret")}
+        <p className="pay-muted">Webhook URL for Stripe: <code>/api/payment</code> on this site.</p>
+        <div className="pay-row">
+          <button className="pay-btn" disabled={busy} onClick={() => void save()}>Save settings</button>
+          <button className="pay-btn pay-ghost" disabled={busy} onClick={() => void call("test-stripe")}>Test connection</button>
+        </div>
+      </div>
       <div className="pay-card"><h2>Bank account shown at checkout</h2>
         {field("bankName", "Bank name", "BCA")}
         {field("bankAccountNumber", "Account number")}
@@ -148,7 +163,7 @@ function PaymentPage() {
           <th>Member</th><th>Product</th><th>Method</th><th>Total</th><th>Status</th><th>Created</th><th></th>
         </tr></thead><tbody>
           {orders.map((o) => <tr key={o.id}>
-            <td>{o.email || o.id.slice(0, 8)}</td><td>{o.product_title || o.tier}</td><td>{o.method === "manual-bank" ? "Manual bank" : o.method === "xendit" ? "Xendit" : o.method === "mayar" ? "Mayar" : "Moota"}</td><td>{idr(o.total)}</td>
+            <td>{o.email || o.id.slice(0, 8)}</td><td>{o.product_title || o.tier}</td><td>{o.method === "manual-bank" ? "Manual bank" : o.method === "xendit" ? "Xendit" : o.method === "mayar" ? "Mayar" : o.method === "stripe" ? "Stripe" : "Moota"}</td><td>{idr(o.total)}</td>
             <td className={`pay-badge pay-${o.status}`}>{o.status}</td>
             <td>{o.created_at.slice(0, 16).replace("T", " ")}</td>
             <td>{o.status !== "paid" &&

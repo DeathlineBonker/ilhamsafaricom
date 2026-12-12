@@ -102,7 +102,7 @@ describe("P1-7/10/14 flow wiring", () => {
   });
   test("bank-not-configured blocks order; expired recovery in orders + admin", () => {
     const orders = src("plugins/payment/src/orders.ts");
-    expect(orders).toContain('if (method !== "xendit" && method !== "mayar" && !settings.bankConfigured)');
+    expect(orders).toContain('if (method !== "xendit" && method !== "mayar" && method !== "stripe" && !settings.bankConfigured)');
     expect(orders).toContain("status IN ('pending', 'expired')");
     expect(src("plugins/payment/src/admin.tsx")).toContain("Mark paid (recovery)");
   });
