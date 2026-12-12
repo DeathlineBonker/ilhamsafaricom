@@ -41,6 +41,8 @@ if (user) {
 if (invite) {
   Astro.cookies.set("sdq_invite", invite, {
     path: "/", maxAge: 60 * 60, httpOnly: true, sameSite: "lax",
+    // P1-8: Secure wherever the site is served over HTTPS.
+    secure: Astro.url.protocol === "https:",
   });
 }
 ---

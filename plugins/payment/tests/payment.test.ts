@@ -58,3 +58,28 @@ describe("P0 mutation replay guard", () => {
     expect(matchMutations([order], [mut({ date: "2026-12-12 11:00:00" })]).length).toBe(1);
   });
 });
+
+describe("P1-7 late-payment recovery window", () => {
+  const expired = {
+    id: "o1", total: 150123,
+    created_at: "2026-12-10T10:00:00.000Z", expires_at: "2026-12-11T10:00:00.000Z",
+  };
+  const mut = (date: string) => ({
+    account_number: "1234567890", amount: 150123, type: "CR", mutation_id: "late1", date,
+  });
+  const grace = { lateGraceMs: 72 * 3600_000 };
+  test("transfer 2 days after expiry still pays its expired order", () => {
+    expect(matchMutations([expired], [mut("2026-12-13T10:00:00.000Z")], grace).length).toBe(1);
+  });
+  test("transfer beyond 72h grace does not auto-match (admin recovery)", () => {
+    expect(matchMutations([expired], [mut("2026-12-15T10:00:00.000Z")], grace).length).toBe(0);
+  });
+  test("without grace, post-expiry still rejected (P0 window intact)", () => {
+    expect(matchMutations([expired], [mut("2026-12-12T10:00:00.000Z")]).length).toBe(0);
+  });
+  test("pending order wins a mutation over an expired one (order matters)", () => {
+    const pending = { ...expired, id: "o2", created_at: "2026-12-12T09:00:00.000Z", expires_at: "2026-12-13T09:00:00.000Z" };
+    const matched = matchMutations([pending, expired], [mut("2026-12-12T10:00:00.000Z")], grace);
+    expect(matched.map((m) => m.order.id)).toEqual(["o2"]);
+  });
+});

@@ -109,6 +109,11 @@ function PaymentPage() {
       </div>
       {msg && <p className="pay-msg">{msg}</p>}{err && <p className="pay-err">{err}</p>}
       <div className="pay-card"><h2>Orders ({orders.length})</h2>
+        {orders.some((o) => o.status === "expired") &&
+          <p className="pay-err">Recovery: {orders.filter((o) => o.status === "expired").length} expired
+            order(s). Late transfers match automatically for 72h after expiry; if a member
+            paid and it still shows expired, verify the transfer and use Mark paid (recovery)
+            on that order — do not ask them to pay again.</p>}
         {orders.length === 0 ? <p className="pay-muted">No orders yet.</p> : (
         <div className="pay-table-wrap"><table className="pay-table"><thead><tr>
           <th>Member</th><th>Tier</th><th>Total</th><th>Status</th><th>Created</th><th></th>
@@ -117,9 +122,10 @@ function PaymentPage() {
             <td>{o.email || o.id.slice(0, 8)}</td><td>{o.tier}</td><td>{idr(o.total)}</td>
             <td className={`pay-badge pay-${o.status}`}>{o.status}</td>
             <td>{o.created_at.slice(0, 16).replace("T", " ")}</td>
-            <td>{o.status === "pending" &&
+            <td>{o.status !== "paid" &&
               <button className="pay-btn pay-ghost" disabled={busy}
-                onClick={() => void call("mark-paid", o.id)}>Mark paid</button>}</td>
+                onClick={() => void call("mark-paid", o.id)}>
+                {o.status === "expired" ? "Mark paid (recovery)" : "Mark paid"}</button>}</td>
           </tr>)}
         </tbody></table></div>)}
       </div>

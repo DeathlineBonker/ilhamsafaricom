@@ -43,6 +43,11 @@ const initialsOf = (name: string) =>
   (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 const base = `/community/${community.slug}`;
 const showUpgrade = !!isMember && role < 20 && viewerTier !== "vip";
+// P1-10 truthful UI: a signed-in account that left (or was banned) is
+// NOT a member — show Rejoin / suspended, never Join+Sign-in as if new.
+const viewerStatus = viewer?.status ?? null;
+const hasLeft = !isMember && viewerStatus === "left";
+const isBanned = !isMember && viewerStatus === "banned";
 const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member";
 ---
 
@@ -59,16 +64,27 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
           <a class="cm__manage" href={`${base}/manage`}>Manage community</a>
         )}
       </div>
-      {isMember && (
+      {(isMember || hasLeft || isBanned) && (
         <button type="button" class="cm__signin" id="cm-signout">Sign out</button>
       )}
-      {!isMember && (
+      {!isMember && !hasLeft && !isBanned && (
         <div class="cm__entry">
           <a class="cm__join" href={`${base}/join`}>Join</a>
           <a class="cm__signin" href={`${base}/sign-in`}>Sign in</a>
         </div>
       )}
     </div>
+    {hasLeft && (
+      <div class="cm__rejoin" role="status">
+        <p>You left {community.name}. Your posts and progress are kept.</p>
+        <a class="cm__join" href={`${base}/join`}>Rejoin</a>
+      </div>
+    )}
+    {isBanned && (
+      <div class="cm__rejoin" role="status">
+        <p>Your membership is suspended. Contact the admin if you think this is a mistake.</p>
+      </div>
+    )}
     <nav class="cm__tabs" aria-label="Community">
       <a href={base} class:list={["cm__tab", { "cm__tab--active": activeTab === "community" }]}>Community{pending.moderation > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation} waiting for moderation`}>{pending.moderation}</span>}</a>
       <a href={`${base}/classroom`} class:list={["cm__tab", { "cm__tab--active": activeTab === "classroom" }]}>Classroom</a>
@@ -100,7 +116,7 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
               </div>
             )}
             {showUpgrade && <a class="cm__upgrade" href={`${base}/plans`}>UPGRADE</a>}
-            {!isMember && <a class="cm__upgrade" href={`${base}/join`}>JOIN GROUP</a>}
+            {!isMember && !isBanned && <a class="cm__upgrade" href={`${base}/join`}>{hasLeft ? "REJOIN GROUP" : "JOIN GROUP"}</a>}
             {isMember && role >= 20 && <a class="cm__settings-btn" href={`${base}/plans`}>Plans</a>}
             {isMember && <button type="button" class="cm__settings-btn" id="cm-settings-open">Settings</button>}
             {topMembers.length > 0 && (
@@ -223,6 +239,8 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
   a.cm__join { color: var(--color-bg, #fff); }
   .cm__signin { background: none; border: 0; cursor: pointer; font: inherit; color: inherit; text-decoration: none; font-size: 14px; font-weight: 550; }
   .cm__tab-badge { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: #c0392b; color: #fff; font-size: 11px; font-weight: 750; vertical-align: 2px; }
+  .cm__rejoin { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 18px; padding: 14px 18px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 12px; }
+  .cm__rejoin p { margin: 0; font-size: 14.5px; }
   .cm__tabs { display: flex; gap: 22px; margin-top: 22px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
   .cm__tab { padding: 8px 2px; color: inherit; opacity: 0.6; text-decoration: none; font-size: 15px; font-weight: 550; }
   .cm__tab--active { opacity: 1; font-weight: 700; box-shadow: inset 0 -3px 0 currentColor; }

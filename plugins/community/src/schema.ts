@@ -266,7 +266,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
@@ -338,6 +338,9 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // P2: points aggregate (directory reads it instead of SUM over all
     // point events) + upload registry for quota/orphan cleanup.
     await addColumn("community_memberships", "points_total", "points_total INTEGER NOT NULL DEFAULT 0");
+    // P1-9: quest points snapshot at submission time (NULL = legacy row,
+    // falls back to the quest's current points).
+    await addColumn("community_quest_submissions", "points_snapshot", "points_snapshot INTEGER");
     for (const statement of [
       `CREATE TABLE IF NOT EXISTS community_uploads (
          key TEXT PRIMARY KEY, user_id TEXT NOT NULL, bytes INTEGER NOT NULL DEFAULT 0,

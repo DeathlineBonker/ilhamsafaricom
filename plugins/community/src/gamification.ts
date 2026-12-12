@@ -163,7 +163,9 @@ const QUEST_SELECT = `SELECT q.id, q.title, q.description, q.points, q.required_
   (SELECT s.status FROM community_quest_submissions s
     WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_status,
   (SELECT s.review_note FROM community_quest_submissions s
-    WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_note
+    WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_note,
+  (SELECT s.id FROM community_quest_submissions s
+    WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_submission_id
   FROM community_quests q`;
 
 export async function listQuests(userId: string | null): Promise<QuestRow[]> {
@@ -171,7 +173,7 @@ export async function listQuests(userId: string | null): Promise<QuestRow[]> {
   const rows = await db.prepare(
     `${QUEST_SELECT} WHERE q.community_id = ? AND q.status = 'published'
      ORDER BY q.created_at DESC LIMIT 100`,
-  ).bind(userId ?? "", userId ?? "", COMMUNITY_ID).all<QuestRow>();
+  ).bind(userId ?? "", userId ?? "", userId ?? "", COMMUNITY_ID).all<QuestRow>();
   return rows.results ?? [];
 }
 
@@ -179,14 +181,15 @@ export async function listQuestsAdmin(): Promise<QuestRow[]> {
   const db = await getDb();
   const rows = await db.prepare(
     `${QUEST_SELECT} WHERE q.community_id = ? ORDER BY q.created_at DESC LIMIT 200`,
-  ).bind("", "", COMMUNITY_ID).all<QuestRow>();
+  ).bind("", "", "", COMMUNITY_ID).all<QuestRow>();
   return rows.results ?? [];
 }
 
 export async function listSubmissions(status = "pending"): Promise<SubmissionRow[]> {
   const db = await getDb();
   const rows = await db.prepare(
-    `SELECT s.id, s.quest_id, q.title AS quest_title, q.points AS quest_points,
+    `SELECT s.id, s.quest_id, q.title AS quest_title,
+            COALESCE(s.points_snapshot, q.points) AS quest_points,
             s.user_id, COALESCE(pr.display_name, '') AS display_name,
             s.body, s.link_url, s.status, s.review_note, s.created_at, s.reviewed_at
      FROM community_quest_submissions s
@@ -250,8 +253,8 @@ export async function submitQuest(
   if (linkUrl && !/^https:\/\//.test(linkUrl)) throw new Error("Link must start with https://");
   const db = await getDb();
   const quest = await db.prepare(
-    "SELECT required_tier, status FROM community_quests WHERE id = ? AND community_id = ?",
-  ).bind(questId, COMMUNITY_ID).first<{ required_tier: string; status: string }>();
+    "SELECT required_tier, status, points FROM community_quests WHERE id = ? AND community_id = ?",
+  ).bind(questId, COMMUNITY_ID).first<{ required_tier: string; status: string; points: number }>();
   if (!quest || quest.status !== "published") throw new Error("Quest not found");
   if (user.role < 20) {
     const [tier, overrides] = await Promise.all([memberTier(user.id), overrideIds(user.id, "quest")]);
@@ -264,18 +267,35 @@ export async function submitQuest(
   ).bind(questId, user.id).first<{ id: string; status: string }>();
   if (existing?.status === "approved") throw new Error("Quest already approved — points earned");
   if (existing?.status === "pending") {
+    // P1-9: updating a pending submission re-snapshots the points on
+    // offer, so the member always knows what approval will award.
     await db.prepare(
-      "UPDATE community_quest_submissions SET body = ?, link_url = ?, created_at = ? WHERE id = ?",
-    ).bind(body.trim(), linkUrl.trim(), now(), existing.id).run();
+      "UPDATE community_quest_submissions SET body = ?, link_url = ?, points_snapshot = ?, created_at = ? WHERE id = ? AND status = 'pending'",
+    ).bind(body.trim(), linkUrl.trim(), quest.points, now(), existing.id).run();
     return { id: existing.id, status: "pending" };
   }
   const id = crypto.randomUUID();
   await db.prepare(
     `INSERT INTO community_quest_submissions
-       (id, community_id, quest_id, user_id, body, link_url, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`,
-  ).bind(id, COMMUNITY_ID, questId, user.id, body.trim(), linkUrl.trim(), now()).run();
+       (id, community_id, quest_id, user_id, body, link_url, status, points_snapshot, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+  ).bind(id, COMMUNITY_ID, questId, user.id, body.trim(), linkUrl.trim(), quest.points, now()).run();
   return { id, status: "pending" };
+}
+
+/** Member withdraws their own pending submission (P1-9): one atomic
+ *  DELETE guarded by owner + pending, so a submission under review or
+ *  already decided can never vanish. Resubmitting afterwards is fresh. */
+export async function withdrawQuest(
+  user: { id: string; role: number }, submissionId: string,
+): Promise<{ id: string; withdrawn: true }> {
+  await assertActiveMember(user);
+  const db = await getDb();
+  const res = await db.prepare(
+    "DELETE FROM community_quest_submissions WHERE id = ? AND user_id = ? AND community_id = ? AND status = 'pending'",
+  ).bind(submissionId, user.id, COMMUNITY_ID).run() as { meta?: { changes?: number } };
+  if (!res.meta?.changes) throw new Error("Only a pending submission can be withdrawn");
+  return { id: submissionId, withdrawn: true };
 }
 
 /** Mentor review: approve grants points exactly once (dedupe per quest+user). */
@@ -285,16 +305,23 @@ export async function reviewSubmission(
 ): Promise<{ id: string; status: string }> {
   const db = await getDb();
   const sub = await db.prepare(
-    `SELECT s.quest_id, s.user_id, s.status, q.points FROM community_quest_submissions s
+    `SELECT s.quest_id, s.user_id, s.status,
+            COALESCE(s.points_snapshot, q.points) AS points
+       FROM community_quest_submissions s
      JOIN community_quests q ON q.id = s.quest_id WHERE s.id = ? AND s.community_id = ?`,
   ).bind(submissionId, COMMUNITY_ID)
     .first<{ quest_id: string; user_id: string; status: string; points: number }>();
   if (!sub) throw new Error("Submission not found");
   if (sub.status !== "pending") throw new Error("Submission already reviewed");
-  await db.prepare(
+  // P1-9 atomic claim: the pending guard lives in the UPDATE, so two
+  // mentors deciding at once cannot both win — the loser gets a clear
+  // error and no points move. Award uses the submission-time snapshot.
+  const claim = await db.prepare(
     `UPDATE community_quest_submissions
-     SET status = ?, review_note = ?, reviewed_at = ?, reviewed_by = ? WHERE id = ?`,
-  ).bind(decision, note, now(), reviewerId, submissionId).run();
+     SET status = ?, review_note = ?, reviewed_at = ?, reviewed_by = ?
+     WHERE id = ? AND status = 'pending'`,
+  ).bind(decision, note, now(), reviewerId, submissionId).run() as { meta?: { changes?: number } };
+  if (!claim.meta?.changes) throw new Error("Submission already reviewed");
   if (decision === "approved")
     await awardPoints(sub.user_id, "quest", sub.points, `quest:${sub.quest_id}:${sub.user_id}`);
   return { id: submissionId, status: decision };

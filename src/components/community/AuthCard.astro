@@ -29,6 +29,11 @@ const { community, heading, switchLabel, switchHref } = Astro.props;
         </svg>
         Continue with Google
       </a>
+      <p class="auth__note">
+        Sign in with a Gmail / Google account. If your Google account uses a
+        work or school email instead, you need an invite from the admin —
+        ask them for an invite link for that email, then open it here.
+      </p>
       <a class="auth__switch" href={switchHref}>{switchLabel}</a>
     </div>
   </section>
@@ -88,6 +93,12 @@ const { community, heading, switchLabel, switchHref } = Astro.props;
   }
   .auth__google:hover {
     background: color-mix(in srgb, currentColor 5%, transparent);
+  }
+  .auth__note {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.55;
+    opacity: 0.7;
   }
   .auth__switch {
     font-size: 14px;

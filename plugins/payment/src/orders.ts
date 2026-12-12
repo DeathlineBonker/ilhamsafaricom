@@ -7,7 +7,7 @@ import { assignTier, listTiers, memberTier } from "../../community/src/tiers";
 import { assertActiveMember, ensureMember } from "../../community/src/store";
 import { checkoutAllowed, tierRank } from "../../community/src/rules";
 import type { TierSlot } from "../../community/src/rules";
-import { MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS } from "./constants";
+import { LATE_PAYMENT_GRACE_HOURS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS } from "./constants";
 import { fetchMutations, matchMutations, type Mutation } from "./moota";
 
 export interface Order {
@@ -78,6 +78,11 @@ export async function createOrder(
   if (!tier || tier.active !== 1) throw new Error("That plan is not available.");
   if (!tier.price_idr || tier.price_idr <= 0)
     throw new Error("Online payment price is not set for this plan yet. Contact the admin.");
+  // P1-7: never create an order the member cannot pay — no bank account
+  // configured means no order, not an order plus an error afterwards.
+  const settings = await paymentSettings();
+  if (!settings.bankConfigured)
+    throw new Error("Bank account is not configured yet. Contact the admin before paying.");
   const db = await getDb();
   await expireStale(db);
   const existing = await db.prepare(
@@ -88,9 +93,14 @@ export async function createOrder(
   for (let attempt = 0; attempt < 50; attempt++) {
     const code = 1 + Math.floor(Math.random() * 999);
     const total = tier.price_idr + code;
+    // P1-7: totals of recently-expired orders stay reserved through the
+    // late-payment grace window, so a late transfer can only ever match
+    // its own order, never a new order that reused the total.
+    const graceCutoff = new Date(Date.now() - LATE_PAYMENT_GRACE_HOURS * 3600_000).toISOString();
     const clash = await db.prepare(
-      "SELECT 1 AS x FROM payment_orders WHERE status = 'pending' AND total = ?",
-    ).bind(total).first();
+      `SELECT 1 AS x FROM payment_orders WHERE total = ?
+         AND (status = 'pending' OR (status = 'expired' AND expires_at > ?))`,
+    ).bind(total, graceCutoff).first();
     if (clash) continue;
     const now = new Date();
     const order: Order = {
@@ -137,8 +147,10 @@ async function markPaid(db: any, order: Order, mutationId: string | null, actor:
     ).bind(mutationId, order.id, new Date().toISOString()).run();
     if ((claim.meta?.changes ?? 0) === 0) return false;
   }
+  // P1-7 recovery: pending OR expired can become paid (late transfer /
+  // admin mark-paid on an expired order); paid stays terminal.
   const res = await db.prepare(
-    "UPDATE payment_orders SET status = 'paid', paid_at = ?, mutation_id = ? WHERE id = ? AND status = 'pending'",
+    "UPDATE payment_orders SET status = 'paid', paid_at = ?, mutation_id = ? WHERE id = ? AND status IN ('pending', 'expired')",
   ).bind(new Date().toISOString(), mutationId, order.id).run();
   if ((res.meta?.changes ?? 0) === 0) return false; // already paid/expired: idempotent
   // Never downgrade: an order created before an upgrade must not pull
@@ -153,7 +165,10 @@ export async function adminMarkPaid(id: string, actor: string): Promise<Order | 
   const db = await getDb();
   const order = await getOrder(id);
   if (!order) return null;
-  if (order.status === "pending") await markPaid(db, order, null, actor);
+  // Admin recovery path: expired orders can be marked paid too (member
+  // transferred late / Moota missed it) — grants the tier, no new order.
+  if (order.status === "pending" || order.status === "expired")
+    await markPaid(db, order, null, actor);
   return getOrder(id);
 }
 
@@ -161,7 +176,14 @@ export async function adminMarkPaid(id: string, actor: string): Promise<Order | 
 export async function applyMutations(mutations: Mutation[], actor = "moota"): Promise<number> {
   const db = await getDb();
   await expireStale(db);
-  const rows = await db.prepare("SELECT * FROM payment_orders WHERE status = 'pending' ORDER BY created_at ASC LIMIT 500").all();
+  // P1-7: pending first, then expired orders still inside the late-
+  // payment grace window — a late transfer recovers its own order.
+  const graceCutoff = new Date(Date.now() - LATE_PAYMENT_GRACE_HOURS * 3600_000).toISOString();
+  const rows = await db.prepare(
+    `SELECT * FROM payment_orders
+      WHERE status = 'pending' OR (status = 'expired' AND expires_at > ?)
+      ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at ASC LIMIT 500`,
+  ).bind(graceCutoff).all();
   const pending = (rows.results ?? []) as Order[];
   // Replay guard inputs: already-consumed mutation ids + receiving account.
   const candidateIds = mutations.map((m) => m.mutation_id).filter(Boolean) as string[];
@@ -178,6 +200,7 @@ export async function applyMutations(mutations: Mutation[], actor = "moota"): Pr
   for (const { order, mutation } of matchMutations(pending, mutations, {
     usedMutationIds,
     accountNumber: settings?.bankAccountNumber || undefined,
+    lateGraceMs: LATE_PAYMENT_GRACE_HOURS * 3600_000,
   })) {
     if (await markPaid(db, order, mutation.mutation_id ?? null, actor)) paid++;
   }
