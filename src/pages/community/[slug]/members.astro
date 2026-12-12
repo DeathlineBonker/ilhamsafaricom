@@ -11,6 +11,7 @@ import {
   type TierSlot,
 } from "../../../../plugins/community/src/rules";
 import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
@@ -20,6 +21,10 @@ const user = Astro.locals.user;
 if (community.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 if (user) await ensureMember(community.id, user);
 const q = (Astro.url.searchParams.get("q") ?? "").slice(0, 80);
+if (q) {
+  const rl = await checkRateLimit(await getEnv(), "search", clientIp(Astro.request));
+  if (!rl.success) return tooManyRequests(rl.retryAfter);
+}
 const filter: DirectoryFilter = Astro.url.searchParams.get("t") === "admin" ? "admins" : "members";
 const [counts, members] = await Promise.all([directoryCounts(), listDirectory(q, filter)]);
 const total = filter === "admins" ? counts.admins : counts.members;
