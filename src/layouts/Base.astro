@@ -24,9 +24,12 @@ interface Props {
 	canonical?: string | null;
 	robots?: string | null;
 	content?: { collection: string; id: string; slug?: string | null };
+	// App surfaces (community) hide the marketing header/footer and render
+	// their own slim shell, Skool pattern.
+	chrome?: boolean;
 }
 
-const { title, pageTitle, description, image, canonical, robots, content } = Astro.props;
+const { title, pageTitle, description, image, canonical, robots, content, chrome = true } = Astro.props;
 const currentLocale = Astro.currentLocale ?? "en";
 const [
 	settingsResult,
@@ -152,6 +155,7 @@ const wordmarkLength = [...siteTitle].length;
 	<body>
 		<EmDashBodyStart page={pageCtx} />
 		<a href="#main" class="skip-link">Skip to content</a>
+		{chrome && (
 		<header class="site-header">
 			<div class="nav">
 				<a href={localizePath("/", currentLocale)} class="nav__logo">
@@ -297,11 +301,13 @@ const wordmarkLength = [...siteTitle].length;
 				}
 			</div>
 		</header>
+		)}
 
 		<main id="main" tabindex="-1">
 			<slot />
 		</main>
 
+		{chrome && (
 		<footer class="site-footer">
 			<div class="container">
 				<div class="footer__grid">
@@ -384,6 +390,7 @@ const wordmarkLength = [...siteTitle].length;
 				{siteTitle}
 			</div>
 		</footer>
+		)}
 
 		<EmDashBodyEnd page={pageCtx} />
 

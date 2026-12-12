@@ -26,8 +26,11 @@ const showUpgrade = role < 20 && viewerTier === "standard";
 const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member";
 ---
 
-<Base title={title === community.name ? title : `${title} | ${community.name}`} description={community.description}>
+<Base title={title === community.name ? title : `${title} | ${community.name}`} description={community.description} chrome={false}>
   <section class="cm">
+    <div class="cm__topbar">
+      <a class="cm__back" href="/">← ilhamsafari.com</a>
+    </div>
     <div class="cm__head">
       <div>
         <h1 class="cm__name">{community.name}</h1>
@@ -88,7 +91,10 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
 </script>
 
 <style>
-  .cm { max-width: 1240px; margin: 0 auto; padding: 32px 20px 96px; }
+  .cm { max-width: 1240px; margin: 0 auto; padding: 18px 20px 96px; }
+  .cm__topbar { display: flex; justify-content: space-between; margin-bottom: 14px; }
+  .cm__back { font-size: 13.5px; color: inherit; opacity: 0.65; text-decoration: none; font-weight: 600; }
+  .cm__back:hover { opacity: 1; }
   .cm__head { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
   .cm__name { margin: 0; font-size: 26px; font-weight: 650; letter-spacing: -0.02em; display: inline; }
   .cm__badge { margin-left: 10px; font-size: 12px; font-weight: 650; padding: 3px 9px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); vertical-align: middle; }
