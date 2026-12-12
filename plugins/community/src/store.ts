@@ -144,7 +144,7 @@ export async function updateCommunity(update: CommunityUpdate): Promise<Communit
 
 export async function railData() {
   const db = await getDb();
-  const [courses, avatars, admins] = await Promise.all([
+  const [courses, avatars, admins, members] = await Promise.all([
     db.prepare("SELECT COUNT(*) AS n FROM community_courses WHERE community_id = ? AND status = 'published'")
       .bind(COMMUNITY_ID).first<{ n: number }>(),
     db.prepare(
@@ -159,8 +159,11 @@ export async function railData() {
               WHERE m2.community_id = m.community_id AND m2.status = 'active'
               ORDER BY m2.joined_at ASC LIMIT 1))`,
     ).bind(COMMUNITY_ID).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active'")
+      .bind(COMMUNITY_ID).first<{ n: number }>(),
   ]);
   return {
+    members: members?.n ?? 0,
     courses: courses?.n ?? 0,
     admins: admins?.n ?? 0,
     avatar_names: (avatars.results ?? []).map((r) => r.display_name),

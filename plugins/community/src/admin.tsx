@@ -119,28 +119,6 @@ export function CommunityAdmin() {
     <div className="cm-root">
       <style>{css}</style>
       {dialog}
-      <h1>Community</h1>
-      <p className="cm-muted">
-        {summary ? (
-          <>
-            {summary.member_count} member{summary.member_count === 1 ? "" : "s"} ·{" "}
-            <a href={`/community/${slug}`} target="_blank" rel="noreferrer">
-              /community/{slug} ↗
-            </a>{" "}
-            (slug locked at setup)
-          </>
-        ) : "Loading…"}
-      </p>
-      <p className="cm-quicklinks">
-        <a href={`/community/${slug}`} target="_blank" rel="noreferrer">View community ↗</a>
-        <a href={`/community/${slug}/classroom`} target="_blank" rel="noreferrer">Classroom ↗</a>
-        <a href={`/community/${slug}/calendar`} target="_blank" rel="noreferrer">Calendar ↗</a>
-        <a href={`/community/${slug}/members`} target="_blank" rel="noreferrer">Members ↗</a>
-        <a href={`/community/${slug}/quests`} target="_blank" rel="noreferrer">Quests ↗</a>
-        <a href={`/community/${slug}/leaderboard`} target="_blank" rel="noreferrer">Leaderboards ↗</a>
-        <a href={`/community/${slug}/plans`} target="_blank" rel="noreferrer">Plans ↗</a>
-        <a href={`/community/${slug}/about`} target="_blank" rel="noreferrer">About ↗</a>
-      </p>
       {toast && <p className="cm-toast" role="status">{toast}</p>}
       <div className="cm-tabs" role="tablist">
         {TABS.filter(([id]) => !moderatorOnly || id === "overview").map(([id, label]) => (
