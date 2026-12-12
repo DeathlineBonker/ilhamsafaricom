@@ -2,10 +2,19 @@
 import StarterKit from "@tiptap/starter-kit";
 import { communityNotFound } from "../../../../../plugins/community/src/notfound";
 import Image from "@tiptap/extension-image";
+import { Table } from "@tiptap/extension-table";
+import { TableRow } from "@tiptap/extension-table-row";
+import { TableHeader } from "@tiptap/extension-table-header";
+import { TableCell } from "@tiptap/extension-table-cell";
+import { TaskList } from "@tiptap/extension-task-list";
+import { TaskItem } from "@tiptap/extension-task-item";
+import { Highlight } from "@tiptap/extension-highlight";
+import { TextAlign } from "@tiptap/extension-text-align";
+import { Youtube } from "@tiptap/extension-youtube";
 import { renderToHTMLString } from "@tiptap/static-renderer";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
-import { getCourse, listLessons, listModules } from "../../../../../plugins/community/src/classroom";
+import { getCourse, getCourseAdmin, listLessons, listModules } from "../../../../../plugins/community/src/classroom";
 import { TIER_LABELS, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { checkAccess } from "../../../../../plugins/community/src/tiers";
@@ -15,7 +24,9 @@ if (slug !== COMMUNITY_SLUG || !courseId) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 const user = Astro.locals.user;
 if (user && community) await ensureMember(community.id, user);
-const course = await getCourse(courseId, user?.id ?? null);
+// Draft courses are invisible to members; staff preview them (Admin Depth B).
+const course = (await getCourse(courseId, user?.id ?? null))
+  ?? ((user?.role ?? 0) >= 20 ? await getCourseAdmin(courseId) : null);
 if (!community || !course) return communityNotFound();
 const unlocked = user ? (user.role ?? 0) >= 20 || await checkAccess(user.id, course.required_tier, "course", course.id) : false;
 const [memberCount, lessons, modules] = await Promise.all([
@@ -30,7 +41,7 @@ let lessonHtml = "";
 if (current?.body_json) {
   try {
     lessonHtml = renderToHTMLString({
-      extensions: [StarterKit, Image],
+      extensions: [StarterKit, Image, Table, TableRow, TableHeader, TableCell, TaskList, TaskItem, Highlight, TextAlign.configure({ types: ["heading", "paragraph"] }), Youtube],
       content: JSON.parse(current.body_json),
     });
   } catch { lessonHtml = ""; }
