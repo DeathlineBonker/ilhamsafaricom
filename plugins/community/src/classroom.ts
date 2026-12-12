@@ -1,9 +1,18 @@
 // Classroom data door (Slice 5).
 import { COMMUNITY_ID } from "./constants";
-import type { CourseRow, LessonRow, ModuleRow, TierSlot } from "./rules";
+import { isSafeUrl, tiptapUrlsSafe, type CourseRow, type LessonRow, type ModuleRow, type TierSlot } from "./rules";
 import { assertActiveMember, getDb } from "./store";
 import { checkAccess } from "./tiers";
 import { onLessonToggled } from "./gamification";
+
+function assertLessonUrls(bodyJson?: string, videoUrl?: string) {
+  if (videoUrl && !isSafeUrl(videoUrl)) throw new Error("Video URL must be http(s)");
+  if (bodyJson) {
+    let parsed: unknown;
+    try { parsed = JSON.parse(bodyJson); } catch { throw new Error("Lesson content is invalid"); }
+    if (!tiptapUrlsSafe(parsed)) throw new Error("Lesson links/images must be http(s) URLs");
+  }
+}
 
 export async function listCourses(userId: string | null): Promise<CourseRow[]> {
   const db = await getDb();
@@ -338,6 +347,7 @@ export async function deleteModule(id: string): Promise<void> {
 export async function createLesson(input: {
   course_id: string; module_id?: string; title: string; body?: string; body_json?: string; video_url?: string;
 }): Promise<{ id: string }> {
+  assertLessonUrls(input.body_json, input.video_url);
   const db = await getDb();
   const id = crypto.randomUUID();
   await db
@@ -436,6 +446,7 @@ export async function updateLesson(
   id: string,
   input: { title: string; body_json?: string; video_url?: string; module_id?: string },
 ): Promise<void> {
+  assertLessonUrls(input.body_json, input.video_url);
   const db = await getDb();
   await db.prepare("UPDATE community_lessons SET title = ?, body_json = ?, video_url = ?, module_id = ? WHERE id = ?")
     .bind(input.title, input.body_json ?? "", input.video_url ?? "", input.module_id || null, id).run();

@@ -14,6 +14,7 @@ import {
 } from "./rules";
 import { assertActiveMember, getDb } from "./store";
 import { memberTier, overrideIds } from "./tiers";
+import { notify } from "./notifications";
 
 const now = () => new Date().toISOString();
 
@@ -324,6 +325,9 @@ export async function reviewSubmission(
   if (!claim.meta?.changes) throw new Error("Submission already reviewed");
   if (decision === "approved")
     await awardPoints(sub.user_id, "quest", sub.points, `quest:${sub.quest_id}:${sub.user_id}`);
+  await notify(sub.user_id, reviewerId, "quest_review",
+    decision === "approved" ? `quest approved (+${sub.points} pts)` : "quest sent back for revision",
+    "/community/sdq/quests");
   return { id: submissionId, status: decision };
 }
 

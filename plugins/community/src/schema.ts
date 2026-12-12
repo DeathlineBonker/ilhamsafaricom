@@ -266,7 +266,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
@@ -395,6 +395,20 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
         "INSERT INTO community_posts_fts (post_id, title, body) SELECT id, title, body FROM community_posts",
       ).run();
     }
+    // P2: in-app notifications + member reports.
+    for (const statement of [
+      `CREATE TABLE IF NOT EXISTS community_notifications (
+         id TEXT PRIMARY KEY, community_id TEXT NOT NULL, user_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
+         href TEXT NOT NULL DEFAULT '', read_at TEXT, created_at TEXT NOT NULL)`,
+      "CREATE INDEX IF NOT EXISTS idx_community_notifications_user ON community_notifications (user_id, read_at, created_at)",
+      `CREATE TABLE IF NOT EXISTS community_reports (
+         id TEXT PRIMARY KEY, community_id TEXT NOT NULL, reporter_id TEXT NOT NULL,
+         target_type TEXT NOT NULL, target_id TEXT NOT NULL,
+         reason TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open',
+         created_at TEXT NOT NULL)`,
+      "CREATE INDEX IF NOT EXISTS idx_community_reports_open ON community_reports (community_id, status, created_at)",
+    ]) await db.prepare(statement).run();
     const now = new Date().toISOString();
     await db
       .prepare(

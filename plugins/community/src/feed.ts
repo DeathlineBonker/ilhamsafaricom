@@ -10,6 +10,7 @@ import {
 } from "./rules";
 import { assertActiveMember, getDb } from "./store";
 import { onLikeToggled } from "./gamification";
+import { notify } from "./notifications";
 
 const now = () => new Date().toISOString();
 const uid = () => crypto.randomUUID();
@@ -284,6 +285,11 @@ export async function createComment(
     )
     .bind(id, COMMUNITY_ID, input.post_id, parentId, author.id, input.body, status, now())
     .run();
+  if (status === "published") {
+    await notify(post.author_id, author.id, "comment",
+      parentId ? "replied in your post" : "commented on your post",
+      `/community/sdq/feed/${input.post_id}`);
+  }
   return { id, status };
 }
 
@@ -299,14 +305,14 @@ export async function toggleLike(
   // hidden/deleted content). Un-liking stays allowed if it was hidden since.
   const target = targetType === "post"
     ? await db.prepare(
-        "SELECT 1 AS x FROM community_posts WHERE id = ? AND community_id = ? AND status = 'published' AND deleted_at IS NULL",
-      ).bind(targetId, COMMUNITY_ID).first<{ x: number }>()
+        "SELECT author_id AS x FROM community_posts WHERE id = ? AND community_id = ? AND status = 'published' AND deleted_at IS NULL",
+      ).bind(targetId, COMMUNITY_ID).first<{ x: string }>()
     : await db.prepare(
-        `SELECT 1 AS x FROM community_comments cm
+        `SELECT cm.author_id AS x FROM community_comments cm
          JOIN community_posts p ON p.id = cm.post_id
          WHERE cm.id = ? AND cm.community_id = ? AND cm.status = 'published'
            AND cm.deleted_at IS NULL AND p.status = 'published' AND p.deleted_at IS NULL`,
-      ).bind(targetId, COMMUNITY_ID).first<{ x: number }>();
+      ).bind(targetId, COMMUNITY_ID).first<{ x: string }>();
   const existing = await db
     .prepare(
       "SELECT 1 AS x FROM community_likes WHERE user_id = ? AND target_type = ? AND target_id = ?",
@@ -336,6 +342,11 @@ export async function toggleLike(
     .bind(targetType, targetId)
     .first<{ n: number }>();
   await onLikeToggled(userId, targetType, targetId, !existing);
+  if (!existing && target) {
+    await notify(target.x, userId, "like",
+      targetType === "post" ? "liked your post" : "liked your comment",
+      targetType === "post" ? `/community/sdq/feed/${targetId}` : "/community/sdq");
+  }
   return { liked: !existing, like_count: count?.n ?? 0 };
 }
 

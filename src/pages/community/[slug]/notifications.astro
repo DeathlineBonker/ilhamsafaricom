@@ -1,0 +1,54 @@
+---
+import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { getCommunityBySlug, isMember } from "../../../../plugins/community/src/store";
+import { listNotifications } from "../../../../plugins/community/src/notifications";
+export const prerender = false;
+const community = await getCommunityBySlug(Astro.params.slug ?? COMMUNITY_SLUG);
+const user = Astro.locals.user;
+if (!community) return new Response("Not found", { status: 404 });
+if (!user) return Astro.redirect(`/community/${community.slug}/sign-in`);
+const member = await isMember(community.id, user.id);
+if (!member) return Astro.redirect(`/community/${community.slug}`);
+const items = await listNotifications(user.id);
+const ago = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+---
+<CommunityLayout title="Notifications" community={community} isMember={member} role={user.role ?? 0} activeTab="none">
+  <h2 class="nt__title">Notifications</h2>
+  {items.length === 0
+    ? <p class="nt__empty">No notifications yet. <a href={`/community/${community.slug}`}>Browse the feed</a> to get started.</p>
+    : (
+      <>
+        <button type="button" id="nt-read" class="nt__read">Mark all read</button>
+        <ul class="nt__list">
+          {items.map((n) => (
+            <li class:list={["nt__item", { "nt__item--unread": !n.read_at }]}>
+              <a href={n.href || `/community/${community.slug}`}>{n.text}</a>
+              <small>{ago(n.created_at)}</small>
+            </li>
+          ))}
+        </ul>
+      </>
+    )}
+  <script>
+    document.getElementById("nt-read")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      btn.disabled = true;
+      const res = await fetch("/api/community/feed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ action: "mark-notifications-read" }),
+      });
+      if (res.ok) location.reload(); else btn.disabled = false;
+    });
+  </script>
+  <style>
+    .nt__title { margin: 0 0 14px; font-size: 20px; }
+    .nt__empty { opacity: .7; } .nt__empty a { font-weight: 650; }
+    .nt__read { margin-bottom: 12px; padding: 7px 16px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: none; color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
+    .nt__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+    .nt__item { display: flex; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; }
+    .nt__item--unread { border-color: #2563eb; font-weight: 650; }
+    .nt__item a { color: inherit; text-decoration: none; } .nt__item small { opacity: .6; flex: none; }
+  </style>
+</CommunityLayout>

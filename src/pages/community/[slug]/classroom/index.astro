@@ -80,7 +80,7 @@ const pct = (c: (typeof courses)[number]) =>
         )}
       </article>
     ))}
-    {courses.length === 0 && <p class="empty">No courses yet.</p>}
+    {courses.length === 0 && <p class="empty">No courses yet.{(user?.role ?? 0) >= 20 && <> <a href={`${COMMUNITY_PATH}/manage#classroom/new`}>Create the first course</a></>}</p>}
   </div>
   {courses.length > 0 && <p class="count">1-{courses.length} of {courses.length}</p>}
 </CommunityLayout>

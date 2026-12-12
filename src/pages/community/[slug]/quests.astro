@@ -58,7 +58,7 @@ const statusLabel: Record<string, string> = {
       ))}
     </section>
   )}
-  {quests.length === 0 && <p class="empty">No quests yet.</p>}
+  {quests.length === 0 && <p class="empty">No quests yet.{(user?.role ?? 0) >= 20 ? <> <a href={`${COMMUNITY_PATH}/manage#quests`}>Create the first quest</a></> : " Check back soon — new challenges land here."}</p>}
   <div class="list">
     {quests.map((q, i) => (
       <article class="quest">
