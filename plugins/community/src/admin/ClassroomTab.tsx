@@ -112,7 +112,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
   }, [search, statusFilter, tierFilter, page, loadCourses]);
   // Selected course may live on another page: fetch it directly.
   useEffect(() => {
-    if (!selected) { setSelectedCourse(null); return; }
+    if (!selected || selected === "new") { setSelectedCourse(null); return; }
     const onPage = courses.find((c) => c.id === selected);
     if (onPage) { setSelectedCourse(onPage); return; }
     let live = true;
@@ -131,7 +131,17 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     ]);
     if (selectedRef.current === courseId) { setModules(mods); setLessons(less); }
   }, []);
-  useEffect(() => { void loadDetail(selected); }, [selected, loadDetail]);
+  useEffect(() => { void loadDetail(selected === "new" ? "" : selected); }, [selected, loadDetail]);
+  // Deep link #classroom/new opens the new-course form (community button).
+  const newOpened = useRef(false);
+  useEffect(() => {
+    if (selected === "new" && !newOpened.current) {
+      newOpened.current = true;
+      setForm({ ...emptyCourse });
+      setFormSaved(JSON.stringify({ ...emptyCourse }));
+    }
+    if (selected !== "new") newOpened.current = false;
+  }, [selected]);
 
   const act = async (body: Record<string, unknown>, msg?: string): Promise<any> => {
     const key = `${body.action}:${body.course_id ?? body.lesson_id ?? body.module_id ?? body.target_id ?? ""}`;

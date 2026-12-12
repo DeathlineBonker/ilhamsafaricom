@@ -4,7 +4,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import PostCard from "../../../components/community/PostCard.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { listCategories, listPosts, type FeedSort } from "../../../../plugins/community/src/feed";
+import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
 import { TIER_LABELS, levelForPoints, levelTitle, pointsToNextLevel, type TierSlot } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug, isMember } from "../../../../plugins/community/src/store";
 import { redeemInvite } from "../../../../plugins/community/src/invites";
@@ -58,6 +58,9 @@ const feedHref = (over: { page?: number; category?: string | null; sort?: FeedSo
 };
 const pageHref = (p: number) => feedHref({ page: p });
 const authors = [...new Map(feed.posts.map((post) => [post.author_id, post])).values()];
+// Slice 4: staff moderate pending content right in the feed.
+const pending = (user?.role ?? 0) >= 20 && !privateGate
+  ? await moderationQueue(1).catch(() => null) : null;
 const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 ---
 
@@ -70,6 +73,27 @@ const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).s
   activeTab="community"
   indexable={true}
 >
+  {pending && pending.total > 0 && (
+    <section class="pending" aria-label="Waiting for moderation">
+      <h2>Waiting for moderation ({pending.total})</h2>
+      {pending.items.map((item) => (
+        <article class="pending__item" data-pending-item={item.id}>
+          <p class="pending__meta">{item.kind === "post" ? "Post" : "Comment"} · {item.author_name || "Member"}{item.category_label ? ` · ${item.category_label}` : ""}</p>
+          <p class="pending__title">{item.title}</p>
+          {item.excerpt && item.excerpt !== item.title && <p class="pending__excerpt">{item.excerpt}</p>}
+          <div class="pending__actions">
+            <button type="button" class="pending__approve" data-mod="approve" data-kind={item.kind} data-id={item.id}>Approve</button>
+            <button type="button" data-mod="hide" data-kind={item.kind} data-id={item.id}>Hide</button>
+            <button type="button" data-mod="trust" data-kind="member" data-id={item.author_id}>Trust author</button>
+            {item.kind === "post" && <a href={`${COMMUNITY_PATH}/feed/${item.post_id}`}>Open</a>}
+          </div>
+        </article>
+      ))}
+      {pending.total > pending.items.length && (
+        <a class="pending__more" href={`${COMMUNITY_PATH}/manage#overview`}>See all {pending.total} in Manage</a>
+      )}
+    </section>
+  )}
   {user && (
     <form id="composer">
       <div class="composer__head">
@@ -189,6 +213,18 @@ const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).s
       if (res.ok) location.reload(); else el.disabled = false;
     });
   });
+  document.querySelectorAll("[data-mod]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const el = btn as HTMLButtonElement;
+      el.disabled = true;
+      const res = await fetch("/api/community/feed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ action: "moderate", mod_action: el.dataset.mod, target_type: el.dataset.kind, target_id: el.dataset.id }),
+      });
+      if (res.ok) location.reload(); else el.disabled = false;
+    });
+  });
   const form = document.getElementById("composer") as HTMLFormElement | null;
   form?.querySelector("input")?.addEventListener("focus", () => {
     form.querySelectorAll("textarea[hidden], .composer__row[hidden], .composer__attach[hidden]").forEach((el) => ((el as HTMLElement).hidden = false));
@@ -273,6 +309,16 @@ const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).s
 </script>
 
 <style>
+  .pending { border: 1.5px solid #f5c518; border-radius: 14px; padding: 16px 18px; margin-bottom: 20px; }
+  .pending h2 { margin: 0 0 12px; font-size: 16px; }
+  .pending__item { padding: 12px 0; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+  .pending__meta { margin: 0; font-size: 12.5px; opacity: 0.65; }
+  .pending__title { margin: 4px 0 0; font-weight: 700; overflow-wrap: anywhere; }
+  .pending__excerpt { margin: 4px 0 0; font-size: 14px; opacity: 0.8; overflow-wrap: anywhere; }
+  .pending__actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  .pending__actions button, .pending__actions a { padding: 7px 15px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: none; color: inherit; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; text-decoration: none; }
+  .pending__approve { background: #3f5244 !important; border-color: #3f5244 !important; color: #fbf9f5 !important; }
+  .pending__more { font-size: 13.5px; font-weight: 650; color: #2563eb; }
   #composer { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
   #composer input, #composer textarea, #composer select {
     padding: 11px 14px; border-radius: 10px; font: inherit; color: inherit;
