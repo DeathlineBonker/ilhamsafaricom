@@ -51,6 +51,16 @@ export const SETTINGS_SCHEMA = {
     label: "Mayar webhook token",
     description: "Long random token you invent; Mayar does not sign webhooks, so it rides in the webhook URL (?provider=mayar&token=…).",
   },
+  stripeSecretKey: {
+    type: "secret" as const,
+    label: "Stripe secret key",
+    description: "From Stripe Dashboard > Developers > API keys (sk_test_… or sk_live_…). Stored encrypted, never shown again.",
+  },
+  stripeWebhookSecret: {
+    type: "secret" as const,
+    label: "Stripe webhook signing secret",
+    description: "From Stripe Dashboard > Developers > Webhooks (whsec_…). Verifies Stripe-Signature on checkout.session.completed.",
+  },
   mayarApiBase: {
     type: "string" as const,
     label: "Mayar API base URL",
@@ -71,6 +81,8 @@ export const SETTINGS_KEYS = {
   mayarApiKey: "mayarApiKey",
   mayarWebhookToken: "mayarWebhookToken",
   mayarApiBase: "mayarApiBase",
+  stripeSecretKey: "stripeSecretKey",
+  stripeWebhookSecret: "stripeWebhookSecret",
 } as const;
 export const ORDER_EXPIRY_HOURS = 24;
 // P1-7: a transfer landing within this window after expiry still pays
