@@ -312,6 +312,9 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     await addColumn("community_posts", "edited_at", "edited_at TEXT");
     // Payment plugin: numeric IDR price per tier (admin-configured; 0 = not sellable online).
     await addColumn("community_tiers", "price_idr", "price_idr INTEGER NOT NULL DEFAULT 0");
+    // Skool parity B: staff role synced onto membership so the Members
+    // directory can truthfully label/filter Admins (no users-table access).
+    await addColumn("community_memberships", "staff_role", "staff_role INTEGER NOT NULL DEFAULT 0");
     // Seed fixed tier slots once here so listTiers() is a pure read
     // (it previously ran 3 INSERT writes on every page load).
     await Promise.all(["standard", "premium", "vip"].map((slot) =>

@@ -24,6 +24,7 @@ export interface MemberIdentity {
   id: string;
   email?: string | null;
   name?: string | null;
+  role?: number;
 }
 
 // Idempotent: joining twice, or a team account opening the community, keeps one row.
@@ -39,9 +40,15 @@ export async function ensureMember(communityId: string, user: MemberIdentity): P
   const now = new Date().toISOString();
   await Promise.all([
     db.prepare(
-      `INSERT OR IGNORE INTO community_memberships (id, community_id, user_id, email, status, joined_at)
-       VALUES (?, ?, ?, ?, 'active', ?)`,
-    ).bind(key, communityId, user.id, user.email ?? "", now).run(),
+      `INSERT OR IGNORE INTO community_memberships (id, community_id, user_id, email, status, joined_at, staff_role)
+       VALUES (?, ?, ?, ?, 'active', ?, ?)`,
+    ).bind(key, communityId, user.id, user.email ?? "", now, user.role ?? 0).run(),
+    // Keep the directory's Admin label truthful when staff role changes.
+    ...(user.role !== undefined
+      ? [db.prepare(
+          "UPDATE community_memberships SET staff_role = ? WHERE community_id = ? AND user_id = ? AND staff_role <> ?",
+        ).bind(user.role, communityId, user.id, user.role).run()]
+      : []),
     db.prepare(
       `INSERT OR IGNORE INTO community_profiles (user_id, display_name, updated_at) VALUES (?, ?, ?)`,
     ).bind(user.id, user.name ?? "", now).run(),

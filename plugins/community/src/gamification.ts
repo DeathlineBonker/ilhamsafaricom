@@ -57,7 +57,20 @@ const OWNER = `(SELECT m2.user_id FROM community_memberships m2
   WHERE m2.community_id = m.community_id AND m2.status = 'active'
   ORDER BY m2.joined_at ASC LIMIT 1)`;
 
-export async function listDirectory(search = ""): Promise<DirectoryMember[]> {
+export type DirectoryFilter = "members" | "admins";
+
+export async function directoryCounts(): Promise<{ members: number; admins: number }> {
+  const db = await getDb();
+  const row = await db.prepare(
+    `SELECT COUNT(*) AS members,
+            SUM(CASE WHEN m.staff_role >= 20 OR m.user_id = ${OWNER} THEN 1 ELSE 0 END) AS admins
+     FROM community_memberships m
+     WHERE m.community_id = ? AND m.status = 'active'`,
+  ).bind(COMMUNITY_ID).first<{ members: number; admins: number | null }>();
+  return { members: row?.members ?? 0, admins: row?.admins ?? 0 };
+}
+
+export async function listDirectory(search = "", filter: DirectoryFilter = "members"): Promise<DirectoryMember[]> {
   const db = await getDb();
   const like = `%${search.replace(/[%_]/g, "")}%`;
   const rows = await db.prepare(
@@ -68,13 +81,14 @@ export async function listDirectory(search = ""): Promise<DirectoryMember[]> {
             (SELECT COUNT(*) FROM community_posts p WHERE p.author_id = m.user_id AND p.deleted_at IS NULL) AS post_count,
             (SELECT COUNT(*) FROM community_comments cm WHERE cm.author_id = m.user_id AND cm.deleted_at IS NULL) AS comment_count,
             (SELECT COUNT(*) FROM community_progress pg WHERE pg.user_id = m.user_id) AS lessons_done,
-            (m.user_id = ${OWNER}) AS is_owner
+            (m.user_id = ${OWNER}) AS is_owner, m.staff_role
      FROM community_memberships m
      LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
      WHERE m.community_id = ? AND m.status = 'active'
+       AND (? = 'members' OR m.staff_role >= 20 OR m.user_id = ${OWNER})
        AND (? = '' OR COALESCE(pr.display_name, '') LIKE ?)
      ORDER BY points DESC, m.joined_at ASC LIMIT 200`,
-  ).bind(COMMUNITY_ID, search, like).all<DirectoryMember>();
+  ).bind(COMMUNITY_ID, filter, search, like).all<DirectoryMember>();
   return rows.results ?? [];
 }
 
