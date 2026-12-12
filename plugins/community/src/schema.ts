@@ -199,10 +199,15 @@ let ready: Promise<void> | null = null;
 // Idempotent: safe on every request, runs the DDL once per Worker isolate.
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
-    // Parallel: CREATE IF NOT EXISTS statements are independent (SQLite
-    // allows FK references to not-yet-created tables); serial loop cost
-    // ~35 round trips on cold isolate.
-    await Promise.all([...DDL, ...FEED_DDL, ...TIER_DDL, ...INVITE_DDL, ...CLASSROOM_DDL, ...CLASSROOM_V2_DDL, ...CALENDAR_DDL].map((statement) => db.prepare(statement).run()));
+    // Two parallel waves: tables first, then indexes. Index DDL is NOT
+    // independent of its table — firing everything at once raced index
+    // creation ahead of the new community_events/community_rsvps tables
+    // (Slice 6), D1 rejected with "no such table", and every community
+    // route 404'd. Existing tables masked this: their indexes never raced.
+    const all = [...DDL, ...FEED_DDL, ...TIER_DDL, ...INVITE_DDL, ...CLASSROOM_DDL, ...CLASSROOM_V2_DDL, ...CALENDAR_DDL];
+    const isIndex = (s: string) => /^\s*CREATE INDEX/i.test(s);
+    await Promise.all(all.filter((s) => !isIndex(s)).map((statement) => db.prepare(statement).run()));
+    await Promise.all(all.filter(isIndex).map((statement) => db.prepare(statement).run()));
     // Slice 2 migration: trusted flag on memberships (guarded, idempotent).
     const cols = await db.prepare("PRAGMA table_info(community_memberships)").all<{ name: string }>();
     if (!(cols.results ?? []).some((c) => c.name === "tier")) {
@@ -255,6 +260,11 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       )
       .bind(COMMUNITY_ID, COMMUNITY_SLUG, COMMUNITY_NAME, COMMUNITY_DESCRIPTION, now, now)
       .run();
-  })();
+  })().catch((error) => {
+    // Never cache a rejected promise: one transient DDL failure would
+    // poison every community route for the isolate's lifetime.
+    ready = null;
+    throw error;
+  });
   return ready;
 }
