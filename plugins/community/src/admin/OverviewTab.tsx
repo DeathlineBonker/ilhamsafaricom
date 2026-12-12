@@ -1,15 +1,26 @@
 // Overview tab (Admin Depth C): stats, tier distribution, recent members,
 // moderation queue (paginated), recent admin actions. No zero-flash:
 // values render only after load.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
-import type { CommentRow, OverviewStats, PostRow } from "../rules";
+import type { OverviewStats } from "../rules";
 import { Badge, EmptyState, Row, SectionHeader, tierVariant } from "./ui";
 
+interface QueueItem {
+  kind: "post" | "comment";
+  id: string;
+  author_id: string;
+  author_name: string;
+  title: string;
+  excerpt: string;
+  category_label: string | null;
+  post_id: string;
+  post_title: string;
+  created_at: string;
+}
 interface Queue {
-  posts: PostRow[];
-  comments: (CommentRow & { post_title: string })[];
+  items: QueueItem[];
   total: number;
   page: number;
   pages: number;
@@ -19,6 +30,10 @@ export function OverviewTab({ notify }: { notify: (msg: string) => void }) {
   const [stats, setStats] = useState<OverviewStats | null>(null);
   const [queue, setQueue] = useState<Queue | null>(null);
   const [error, setError] = useState("");
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [focusIdx, setFocusIdx] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const queueRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async (page = 1) => {
     try {
@@ -36,12 +51,46 @@ export function OverviewTab({ notify }: { notify: (msg: string) => void }) {
   useEffect(() => { void load(); }, [load]);
 
   const moderate = async (action: string, targetType: string, targetId: string) => {
+    setBusy(true);
     try {
-      await call<Queue>("moderate", { action, target_type: targetType, target_id: targetId });
-      notify("Done.");
-      void load(queue?.page ?? 1); // stay on current page (audit C7)
+      await call("moderate", { action, target_type: targetType, target_id: targetId });
+      notify(action === "trust" ? "Author trusted; their queued items are approved." : "Done.");
+      setChecked(new Set());
+      await load(queue?.page ?? 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Moderation failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const bulkModerate = async (action: "bulk-approve" | "bulk-hide") => {
+    const items = (queue?.items ?? [])
+      .filter((i) => checked.has(`${i.kind}:${i.id}`))
+      .map((i) => ({ target_type: i.kind, target_id: i.id }));
+    if (!items.length) return;
+    setBusy(true);
+    try {
+      const out = await call<{ count: number }>("moderate", { action, items });
+      notify(`${action === "bulk-approve" ? "Approved" : "Hidden"} ${out.count} item${out.count === 1 ? "" : "s"}.`);
+      setChecked(new Set());
+      await load(queue?.page ?? 1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Bulk moderation failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Keyboard flow: j/k move, a approve, h hide (when queue focused).
+  const onQueueKey = (e: React.KeyboardEvent) => {
+    const items = queue?.items ?? [];
+    if (!items.length || busy) return;
+    if (e.key === "j") { e.preventDefault(); setFocusIdx((v) => Math.min(items.length - 1, v + 1)); }
+    else if (e.key === "k") { e.preventDefault(); setFocusIdx((v) => Math.max(0, v - 1)); }
+    else if (e.key === "a" || e.key === "h") {
+      const item = items[Math.min(focusIdx, items.length - 1)];
+      if (item) void moderate(e.key === "a" ? "approve" : "hide", item.kind, item.id);
     }
   };
 
@@ -70,32 +119,67 @@ export function OverviewTab({ notify }: { notify: (msg: string) => void }) {
       <div className="cm-card">
         <SectionHeader title={<>Moderation queue{queue ? <span className="cm-muted"> ({queue.total})</span> : ""}</>} />
         {queue && queue.total === 0 && <EmptyState>Nothing waiting.</EmptyState>}
-        {queue?.posts.map((post) => (
-          <Row
-            key={post.id}
-            title={post.title}
-            badges={<Badge variant="muted">Post</Badge>}
-            meta={<>{post.author_name || "Member"} — {post.body}</>}
-            actions={<>
-              <button type="button" className="cm-ghost" onClick={() => void moderate("approve", "post", post.id)}>Approve</button>
-              <button type="button" className="cm-ghost" onClick={() => void moderate("hide", "post", post.id)}>Hide</button>
-              <button type="button" className="cm-ghost" onClick={() => void moderate("trust", "member", post.author_id)}>Trust author</button>
-            </>}
-          />
-        ))}
-        {queue?.comments.map((c) => (
-          <Row
-            key={c.id}
-            title={c.body}
-            badges={<Badge variant="muted">Comment</Badge>}
-            meta={<>{c.author_name || "Member"} on “{c.post_title}”</>}
-            actions={<>
-              <button type="button" className="cm-ghost" onClick={() => void moderate("approve", "comment", c.id)}>Approve</button>
-              <button type="button" className="cm-ghost" onClick={() => void moderate("hide", "comment", c.id)}>Hide</button>
-              <button type="button" className="cm-ghost" onClick={() => void moderate("trust", "member", c.author_id)}>Trust author</button>
-            </>}
-          />
-        ))}
+        {queue && queue.items.length > 0 && (
+          <>
+            <div className="cm-bulkbar">
+              <label>
+                <input type="checkbox" aria-label="Select page"
+                  checked={queue.items.every((i) => checked.has(`${i.kind}:${i.id}`))}
+                  onChange={(e) => setChecked(e.target.checked
+                    ? new Set(queue.items.map((i) => `${i.kind}:${i.id}`))
+                    : new Set())} />{" "}
+                Select page
+              </label>
+              <strong>{checked.size} selected</strong>
+              <button type="button" className="cm-secondary" disabled={busy || !checked.size}
+                onClick={() => void bulkModerate("bulk-approve")}>Approve selected</button>
+              <button type="button" className="cm-secondary" disabled={busy || !checked.size}
+                onClick={() => void bulkModerate("bulk-hide")}>Hide selected</button>
+              <span className="cm-muted">Keys: j/k move · a approve · h hide</span>
+            </div>
+            <div ref={queueRef} tabIndex={0} onKeyDown={onQueueKey} aria-label="Moderation queue, keyboard shortcuts j k a h">
+              {queue.items.map((item, idx) => (
+                <Row
+                  key={`${item.kind}:${item.id}`}
+                  selected={idx === focusIdx}
+                  onClick={() => setFocusIdx(idx)}
+                  title={<>
+                    <input type="checkbox" aria-label={`Select ${item.title}`}
+                      checked={checked.has(`${item.kind}:${item.id}`)}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={() => setChecked((prev) => {
+                        const next = new Set(prev);
+                        const key = `${item.kind}:${item.id}`;
+                        if (next.has(key)) next.delete(key); else next.add(key);
+                        return next;
+                      })} />{" "}
+                    {item.title}
+                  </>}
+                  badges={<>
+                    <Badge variant="muted">{item.kind === "post" ? "Post" : "Comment"}</Badge>
+                    {item.category_label && <Badge variant="neutral">{item.category_label}</Badge>}
+                  </>}
+                  meta={<>
+                    {item.author_name || "Member"} · {item.created_at.slice(0, 16).replace("T", " ")}
+                    {item.kind === "comment" && <> on “{item.post_title}”</>}
+                    {item.excerpt && item.excerpt !== item.title && <> — {item.excerpt}</>}
+                    {" · "}
+                    <a href={`/community/sdq/feed/${item.post_id}`} target="_blank" rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}>View post ↗</a>
+                  </>}
+                  actions={<>
+                    <button type="button" className="cm-ghost" disabled={busy}
+                      onClick={(e) => { e.stopPropagation(); void moderate("approve", item.kind, item.id); }}>Approve</button>
+                    <button type="button" className="cm-ghost" disabled={busy}
+                      onClick={(e) => { e.stopPropagation(); void moderate("hide", item.kind, item.id); }}>Hide</button>
+                    <button type="button" className="cm-ghost" disabled={busy}
+                      onClick={(e) => { e.stopPropagation(); void moderate("trust", "member", item.author_id); }}>Trust author</button>
+                  </>}
+                />
+              ))}
+            </div>
+          </>
+        )}
         {queue && queue.total > 20 && (
           <p className="cm-pager">
             <button type="button" className="cm-ghost" disabled={queue.page <= 1}

@@ -19,11 +19,13 @@ const TABS = [
   ["settings", "Settings"],
 ] as const;
 
-function parseHash(): { tab: string; selection: string } {
-  const [tab, ...rest] = window.location.hash.replace("#", "").split("/");
+function parseHash(): { tab: string; selection: string; params: string } {
+  const [path, params = ""] = window.location.hash.replace("#", "").split("?");
+  const [tab, ...rest] = path.split("/");
   return {
     tab: TABS.some(([id]) => id === tab) ? tab : "overview",
     selection: rest.join("/"),
+    params,
   };
 }
 
@@ -42,8 +44,9 @@ function CommunityAdmin() {
   const onDirtyChange = (dirty: boolean) => { dirtyRef.current = dirty; };
 
   const navigate = (tab: string, selection = "") => {
-    window.history.pushState(null, "", `#${tab}${selection ? `/${selection}` : ""}`);
-    setRoute({ tab, selection });
+    const params = tab === route.tab ? route.params : "";
+    window.history.pushState(null, "", `#${tab}${selection ? `/${selection}` : ""}${params ? `?${params}` : ""}`);
+    setRoute({ tab, selection, params });
   };
   const setTab = async (id: string) => {
     if (id === route.tab) return;
@@ -66,7 +69,7 @@ function CommunityAdmin() {
         confirmLabel: "Discard changes", danger: true,
       }))) {
         // Stay: restore the hash we were on without adding history.
-        window.history.pushState(null, "", `#${routeRef.current.tab}${routeRef.current.selection ? `/${routeRef.current.selection}` : ""}`);
+        window.history.pushState(null, "", `#${routeRef.current.tab}${routeRef.current.selection ? `/${routeRef.current.selection}` : ""}${routeRef.current.params ? `?${routeRef.current.params}` : ""}`);
         return;
       }
       dirtyRef.current = false;

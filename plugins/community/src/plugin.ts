@@ -75,7 +75,12 @@ export function createPlugin() {
         request: { body: "json" },
         handler: async (ctx: { input: unknown }) => {
           const i = moderationInputSchema.parse(ctx.input);
-          return (await feed()).moderate(i.action, i.target_type, i.target_id);
+          const f = await feed();
+          if ((i.action === "bulk-approve" || i.action === "bulk-hide") && i.items?.length)
+            return f.moderateBulk(i.action === "bulk-approve" ? "approve" : "hide", i.items);
+          if (i.target_type && i.target_id)
+            return f.moderate(i.action as never, i.target_type, i.target_id);
+          return { count: 0 };
         },
       },
       [TIERS_ROUTE]: {
@@ -90,7 +95,7 @@ export function createPlugin() {
           if (i.action === "assign" && i.slot && i.user_id)
             return t.assignTier(i.user_id, i.slot, String(ctx.user?.id ?? ctx.user?.email ?? "admin"));
           if ((i.action === "override" || i.action === "revoke") && i.user_id && i.resource_type && i.resource_id)
-            return t.setOverride(i.user_id, i.resource_type, i.resource_id, i.action === "override");
+            return t.setOverride(i.user_id, i.resource_type, i.resource_id, i.action === "override", String(ctx.user?.id ?? ctx.user?.email ?? "admin"));
           return t.listTiers();
         },
       },
@@ -191,6 +196,8 @@ export function createPlugin() {
           if (i.action === "trusted" && i.user_id) return m.setTrusted(actor, i.user_id, i.trusted === true);
           if (i.action === "status" && i.user_id && i.status) return m.setStatus(actor, i.user_id, i.status);
           if (i.action === "export") return m.exportMembers(i);
+          if (i.action === "bulk" && i.bulk_action)
+            return m.bulkMembers(actor, { ids: i.ids, allFiltered: i.all_filtered, query: i, action: i.bulk_action, slot: i.slot });
           return m.listMembers(i);
         },
       },
