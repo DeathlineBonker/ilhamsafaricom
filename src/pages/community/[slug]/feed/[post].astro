@@ -5,7 +5,7 @@ import ShareButton from "../../../../components/community/ShareButton.astro";
 import CommentThread from "../../../../components/community/CommentThread.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { COMMENTS_PAGE, getPost, listComments } from "../../../../../plugins/community/src/feed";
-import { actionLevelAllowed, canReadInside, linkify, pointsToLevel } from "../../../../../plugins/community/src/rules";
+import { actionLevelAllowed, canReadInside, extractYouTubeIds, linkify, pointsToLevel } from "../../../../../plugins/community/src/rules";
 import { memberLevel } from "../../../../../plugins/community/src/gamification";
 import { countMembers, getCommunityBySlug, membershipStatus } from "../../../../../plugins/community/src/store";
 import { cacheControlFor, cleanText, postJsonLd } from "../../../../../plugins/community/src/seo";
@@ -17,11 +17,13 @@ const post = await getPost(postId);
 const user = Astro.locals.user;
 // Slice 4: staff open pending posts to moderate in place; members never see them.
 if (!community || !post || (post.status !== "published" && (user?.role ?? 0) < 20)) return communityNotFound();
+const memberStatus = user ? await membershipStatus(community.id, user.id) : null;
+// Entitlement BEFORE the slug redirect: a private/member-only shared link
+// must not reveal the slug (title words) to someone who cannot read it.
+if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 // Legacy UUID links redirect to the persistent slug permalink.
 if (post.slug && postId !== post.slug)
   return Astro.redirect(`${COMMUNITY_PATH}/feed/${post.slug}${Astro.url.search}`, 301);
-const memberStatus = user ? await membershipStatus(community.id, user.id) : null;
-if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const commentLimit = Math.min(500, Math.max(COMMENTS_PAGE,
@@ -49,10 +51,11 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   isMember={isActiveMember}
   role={user?.role ?? 0}
   activeTab="community"
-  indexable={true}
-  image={post.image_url || community.cover_url || null}
-  description={cleanText(post.body, 160) || post.title}
-  jsonLd={postJsonLd({ title: post.title, body: post.body, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`, author: post.author_name, datePublished: post.created_at, dateModified: post.edited_at, commentCount: post.comment_count, likeCount: post.like_count, communityName: community.name, communityUrl: `${Astro.url.origin}${COMMUNITY_PATH}`, image: post.image_url || community.cover_url || undefined })}
+  hideRailMobile={true}
+  indexable={community.visibility !== "private" && post.status === "published"}
+  image={community.visibility !== "private" && post.status === "published" ? post.image_url || community.cover_url || null : null}
+  description={community.visibility !== "private" && post.status === "published" ? cleanText(post.body, 160) || post.title : undefined}
+  jsonLd={community.visibility !== "private" && post.status === "published" ? postJsonLd({ title: post.title, body: post.body, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`, author: post.author_name, datePublished: post.created_at, dateModified: post.edited_at, commentCount: post.comment_count, likeCount: post.like_count, communityName: community.name, communityUrl: `${Astro.url.origin}${COMMUNITY_PATH}`, image: post.image_url || community.cover_url || undefined }) : null}
 >
   <a class="back" href={COMMUNITY_PATH}>← Community</a>
   {post.status !== "published" && (user?.role ?? 0) >= 20 && (
@@ -68,6 +71,16 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   <p class="meta">{post.author_name || "Member"} · {date}{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${COMMUNITY_PATH}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</p>
   {post.image_url && <img class="post-image" src={post.image_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
   {post.body && <div class="body" set:html={linkify(post.body)} />}
+  {extractYouTubeIds(post.body).map((vid) => (
+    <button type="button" class="yt" data-yt={vid} aria-label="Play YouTube video">
+      <img src={`https://i.ytimg.com/vi/${vid}/hqdefault.jpg`} alt="" width="1280" height="720" loading="lazy" decoding="async" />
+      <span class="yt__play" aria-hidden="true">▶</span>
+    </button>
+  ))}
+  <dialog id="yt-lightbox" class="yt-lightbox" aria-label="Video player">
+    <button type="button" class="yt-lightbox__close" aria-label="Close video">✕</button>
+    <div class="yt-lightbox__frame"></div>
+  </dialog>
   {user && user.id === post.author_id && (
     <form id="edit-post" hidden data-post-id={post.id}>
       <input name="title" value={post.title} maxlength="200" required aria-label="Post title" />
@@ -95,7 +108,7 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   {user && (user.id === post.author_id || (user.role ?? 0) >= 20) && (
     <button id="delete-post" data-post={post.id} type="button">Delete post</button>
   )}
-  <CommentThread comments={comments} canComment={canComment} commentLock={commentLock} postId={post.id} viewerName={user?.name ?? ""} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />
+  <CommentThread comments={comments} canComment={canComment} commentLock={commentLock} postId={post.id} viewerName={user?.name ?? ""} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} postAuthorId={post.author_id} />
   {commentPage.hasMore && (
     <p class="more-comments">
       Showing {comments.filter((c) => !c.parent_id).length} of {commentPage.total} comment threads ·
@@ -188,6 +201,27 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
     });
     if (res.ok) location.href = "/community/sdq"; else del.disabled = false;
   });
+  const ytDlg = document.getElementById("yt-lightbox") as HTMLDialogElement | null;
+  const ytFrame = ytDlg?.querySelector(".yt-lightbox__frame") as HTMLElement | null;
+  document.querySelectorAll("[data-yt]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!ytDlg || !ytFrame) return;
+      const id = (btn as HTMLElement).dataset.yt;
+      if (!id || !/^[\w-]{11}$/.test(id)) return;
+      ytFrame.innerHTML = "";
+      const iframe = document.createElement("iframe");
+      iframe.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0`;
+      iframe.title = "YouTube video";
+      iframe.allow = "accelerometer; autoplay; encrypted-media; picture-in-picture";
+      iframe.allowFullscreen = true;
+      ytFrame.appendChild(iframe);
+      ytDlg.showModal();
+    });
+  });
+  const closeYt = () => { if (ytFrame) ytFrame.innerHTML = ""; ytDlg?.close(); };
+  ytDlg?.querySelector(".yt-lightbox__close")?.addEventListener("click", closeYt);
+  ytDlg?.addEventListener("click", (e) => { if (e.target === ytDlg) closeYt(); });
+  ytDlg?.addEventListener("close", () => { if (ytFrame) ytFrame.innerHTML = ""; });
 </script>
 
 <style>
@@ -218,4 +252,19 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   .delete-dialog__row { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
   .delete-dialog__row button { padding: 8px 16px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
   .delete-dialog__danger { background: #c0392b !important; border-color: #c0392b !important; color: #fff !important; }
+  .yt { position: relative; display: block; width: 100%; max-width: 720px; margin-top: 18px; padding: 0; border: 0; border-radius: 14px; overflow: hidden; cursor: pointer; background: #000; aspect-ratio: 16 / 9; }
+  .yt img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: .92; }
+  .yt__play { position: absolute; inset: 0; display: grid; place-items: center; font-size: 30px; color: #fff; text-shadow: 0 2px 14px rgba(0,0,0,.6); }
+  .yt-lightbox { border: 0; padding: 0; background: #000; width: min(960px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); border-radius: 14px; overflow: hidden; position: relative; }
+  .yt-lightbox::backdrop { background: rgba(10,9,8,.82); }
+  .yt-lightbox__frame { aspect-ratio: 16 / 9; }
+  .yt-lightbox__frame iframe { width: 100%; height: 100%; border: 0; display: block; }
+  .yt-lightbox__close { position: absolute; top: 8px; right: 8px; z-index: 1; width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(0,0,0,.55); color: #fff; font-size: 17px; cursor: pointer; }
+  @media (max-width: 640px) {
+    .title { font-size: 23px; }
+    .post-image { border-radius: 12px; }
+    #like, #pin-post, #edit-post-btn, #delete-post { min-height: 44px; margin-left: 0; margin-right: 8px; }
+    .yt { max-width: none; border-radius: 12px; }
+    .yt-lightbox { width: 100vw; max-height: 100dvh; border-radius: 0; }
+  }
 </style>

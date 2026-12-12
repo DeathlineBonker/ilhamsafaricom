@@ -176,8 +176,9 @@ export async function listComments(
     db.prepare(`SELECT COUNT(*) AS n FROM community_comments cm WHERE ${visible} AND cm.parent_id IS NULL`)
       .bind(postId).first<{ n: number }>(),
     db.prepare(`SELECT cm.id FROM community_comments cm WHERE ${visible} AND cm.parent_id IS NULL
-                ORDER BY cm.created_at ASC, cm.id ASC LIMIT ?`)
-      .bind(postId, capped).all<{ id: string }>(),
+                ORDER BY (cm.id = (SELECT pinned_comment_id FROM community_posts WHERE id = ?)) DESC,
+                         cm.created_at ASC, cm.id ASC LIMIT ?`)
+      .bind(postId, postId, capped).all<{ id: string }>(),
   ]);
   const parentIds = (parents.results ?? []).map((r) => r.id);
   const total = totalRow?.n ?? 0;
@@ -186,7 +187,8 @@ export async function listComments(
   const rows = await db.prepare(
     `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
             CASE WHEN cm.deleted_at IS NULL THEN cm.body ELSE '' END AS body, cm.status, cm.created_at, cm.deleted_at,
-            (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'comment' AND l.target_id = cm.id) AS like_count
+            (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'comment' AND l.target_id = cm.id) AS like_count,
+            (cm.id = (SELECT pinned_comment_id FROM community_posts WHERE id = cm.post_id)) AS pinned
      FROM community_comments cm
      LEFT JOIN community_profiles pr ON pr.user_id = cm.author_id
      WHERE cm.post_id = ? AND cm.status = 'published'
@@ -552,6 +554,28 @@ export async function setPinned(role: number, postId: string, pinned: boolean): 
   if (!post) return false;
   await db.prepare("UPDATE community_posts SET pinned = ?, updated_at = ? WHERE id = ?")
     .bind(pinned ? 1 : 0, new Date().toISOString(), postId).run();
+  return true;
+}
+
+// Pin one top-level comment to the top of its post (post author or staff).
+// commentId null unpins. Server-enforced; UI button is only a mirror.
+export async function setPinnedComment(
+  user: { id: string; role: number }, postId: string, commentId: string | null,
+): Promise<boolean> {
+  const db = await getDb();
+  const post = await db.prepare(
+    "SELECT author_id FROM community_posts WHERE id = ? AND status = 'published' AND deleted_at IS NULL",
+  ).bind(postId).first<{ author_id: string }>();
+  if (!post || (post.author_id !== user.id && user.role < 20)) return false;
+  if (commentId) {
+    const c = await db.prepare(
+      `SELECT id FROM community_comments WHERE id = ? AND post_id = ? AND parent_id IS NULL
+         AND status = 'published' AND deleted_at IS NULL`,
+    ).bind(commentId, postId).first<{ id: string }>();
+    if (!c) return false;
+  }
+  await db.prepare("UPDATE community_posts SET pinned_comment_id = ? WHERE id = ?")
+    .bind(commentId, postId).run();
   return true;
 }
 

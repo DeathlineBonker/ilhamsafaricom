@@ -77,3 +77,22 @@ describe("slugifyPostTitle (feed parity permalink)", () => {
     expect(slugifyPostTitle("a ".repeat(100)).length).toBeLessThanOrEqual(80);
   });
 });
+
+import { extractYouTubeIds, youtubeIdFromUrl } from "../src/rules";
+describe("YouTube embed extract (share/mobile/post)", () => {
+  test("watch, shorts, live, youtu.be, embed", () => {
+    expect(youtubeIdFromUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=9")).toBe("dQw4w9WgXcQ");
+    expect(youtubeIdFromUrl("https://youtube.com/shorts/dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ");
+    expect(youtubeIdFromUrl("https://youtu.be/dQw4w9WgXcQ?si=x")).toBe("dQw4w9WgXcQ");
+    expect(youtubeIdFromUrl("https://www.youtube.com/live/dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ");
+  });
+  test("lookalike host / bad id rejected", () => {
+    expect(youtubeIdFromUrl("https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ")).toBeNull();
+    expect(youtubeIdFromUrl("https://www.youtube.com/watch?v=short")).toBeNull();
+    expect(youtubeIdFromUrl("javascript:alert(1)")).toBeNull();
+  });
+  test("extract dedupes, caps, strips trailing punctuation", () => {
+    const body = "a https://youtu.be/dQw4w9WgXcQ. b https://www.youtube.com/watch?v=dQw4w9WgXcQ c https://youtu.be/aaaaaaaaaaa";
+    expect(extractYouTubeIds(body)).toEqual(["dQw4w9WgXcQ", "aaaaaaaaaaa"]);
+  });
+});

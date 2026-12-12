@@ -266,7 +266,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
@@ -457,6 +457,9 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       taken.add(slug);
       await db.prepare("UPDATE community_posts SET slug = ? WHERE id = ?").bind(slug, row.id).run();
     }
+    // v11 share/mobile/post: one pinned comment per post (post author or
+    // staff pins; NULL = none). Additive, existing posts unaffected.
+    await addColumn("community_posts", "pinned_comment_id", "pinned_comment_id TEXT");
     const now = new Date().toISOString();
     await db
       .prepare(

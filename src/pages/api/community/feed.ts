@@ -9,6 +9,7 @@ import {
   toggleLike,
   deletePost,
   setPinned,
+  setPinnedComment,
   editComment,
   deleteComment,
   editPost,
@@ -93,6 +94,12 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const pinned = (body as { pinned?: boolean }).pinned === true;
       const ok = await setPinned(user.role ?? 10, postId, pinned);
       return json({ ok, pinned }, ok ? 200 : 403);
+    }
+    if (body.action === "pin-comment") {
+      const b = body as { post_id?: string; comment_id?: string | null };
+      if (!b.post_id) return json({ error: "Missing post_id" }, 400);
+      const ok = await setPinnedComment(author, b.post_id, b.comment_id ?? null);
+      return json({ ok }, ok ? 200 : 403);
     }
     if (body.action === "edit-comment") {
       const b = body as { comment_id?: string; body?: string };

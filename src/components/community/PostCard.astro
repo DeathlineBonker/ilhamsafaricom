@@ -108,6 +108,16 @@ const ago = (iso: string) => {
   .post__thumb { flex: none; width: 132px; margin-top: 12px; }
   .post__thumb img { width: 100%; max-width: none; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; display: block; }
   .post__body a { color: #2563eb; word-break: break-all; }
-  @media (max-width: 560px) { .post__thumb { width: 88px; } }
+  @media (max-width: 640px) {
+    .post { padding: 14px; margin-bottom: 12px; border-radius: 16px; }
+    .post__title { font-size: 17px; margin-top: 10px; }
+    .post__body { font-size: 14px; }
+    .post__thumb { width: 80px; margin-top: 10px; }
+    .post__main { gap: 12px; }
+    .post__foot { gap: 8px 14px; margin-top: 12px; }
+    .post__foot .share__btn { min-height: 44px; }
+    .post__count { min-height: 44px; }
+    .post__new { margin-left: 0; width: 100%; }
+  }
   .post__new { margin-left: auto; font-size: 13px; color: #2563eb; text-decoration: none; }
 </style>
