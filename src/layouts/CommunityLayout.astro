@@ -17,7 +17,7 @@ interface Props {
   memberCount?: number;
   isMember?: boolean;
   role?: number;
-  activeTab?: "community" | "about" | "classroom" | "calendar" | "members" | "quests" | "leaderboard" | "none";
+  activeTab?: "community" | "about" | "classroom" | "calendar" | "members" | "quests" | "leaderboard" | "manage" | "none";
   rail?: boolean;
   indexable?: boolean;
   description?: string;
@@ -51,7 +51,7 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
         <h1 class="cm__name">{community.name}</h1>
         {isMember && <span class="cm__badge">{roleLabel}</span>}
         {role >= 20 && (
-          <a class="cm__manage" href="/_emdash/admin/plugins/community/community">Manage community</a>
+          <a class="cm__manage" href={`${base}/manage`}>Manage community</a>
         )}
       </div>
       {isMember && (
@@ -72,6 +72,7 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
       <a href={`${base}/quests`} class:list={["cm__tab", { "cm__tab--active": activeTab === "quests" }]}>Quests</a>
       <a href={`${base}/leaderboard`} class:list={["cm__tab", { "cm__tab--active": activeTab === "leaderboard" }]}>Leaderboards</a>
       <a href={`${base}/about`} class:list={["cm__tab", { "cm__tab--active": activeTab === "about" }]}>About</a>
+      {role >= 20 && <a href={`${base}/manage`} class:list={["cm__tab", { "cm__tab--active": activeTab === "manage" }]}>Manage</a>}
     </nav>
     <div class:list={["cm__grid", { "cm__grid--full": !rail }]}>
       <main class="cm__main"><slot /></main>

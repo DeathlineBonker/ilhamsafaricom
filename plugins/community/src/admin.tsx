@@ -35,7 +35,7 @@ function parseHash(): { tab: string; selection: string; params: string } {
   };
 }
 
-function CommunityAdmin() {
+export function CommunityAdmin() {
   const [route, setRoute] = useState(parseHash);
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
   // Role-aware tabs (audit M17): summary needs plugins:manage; an Editor

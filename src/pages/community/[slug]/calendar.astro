@@ -70,7 +70,7 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
       <span class="cal-head__left">
         <a class="cal-today" href={`${COMMUNITY_PATH}/calendar${view === "list" ? "?cv=list" : ""}`}>Today</a>
         {isStaff && (
-          <a class="cal-add" href="/_emdash/admin/plugins/community/community#events/new">+ Add event</a>
+          <a class="cal-add" href="/community/sdq/manage#events/new">+ Add event</a>
         )}
       </span>
       <span class="cal-head__center">
