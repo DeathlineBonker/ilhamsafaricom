@@ -22,6 +22,9 @@ import { Typography } from "@tiptap/extension-typography";
 import { Extension } from "@tiptap/core";
 import Suggestion from "@tiptap/suggestion";
 import { uploadImage } from "./admin/upload";
+import { ResourceMention, parseInternalUrl } from "./mention";
+import { ResourcePicker } from "./admin/ResourcePicker";
+import { call } from "./admin/api";
 
 const SLASH_ITEMS: { title: string; command: string }[] = [
   { title: "Heading 2", command: "h2" },
@@ -142,6 +145,7 @@ const ICONS: Record<string, string> = {
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
   eye: '<path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/>',
+  mention: '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>',
   pencil: '<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
 };
 function Icon({ name }: { name: string }) {
@@ -172,8 +176,10 @@ export function LessonEditor({
   const [linkUrl, setLinkUrl] = useState<string | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
+  const [picker, setPicker] = useState(false);
   const [savedAt, setSavedAt] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const editorRef = useRef<any>(null);
 
   const editor = useEditor({
     extensions: [
@@ -192,6 +198,7 @@ export function LessonEditor({
       CharacterCount,
       Typography,
       SlashCommands,
+      ResourceMention,
       FileHandler.configure({
         allowedMimeTypes: ["image/png", "image/jpeg", "image/webp", "image/gif"],
         onDrop: (ed, files, pos) => {
@@ -208,6 +215,27 @@ export function LessonEditor({
         },
       }),
     ],
+    editorProps: {
+      handlePaste: (_view, event) => {
+        const text = event.clipboardData?.getData("text/plain")?.trim() ?? "";
+        const target = parseInternalUrl(text);
+        if (!target) return false;
+        event.preventDefault();
+        // Pasted internal URL auto-converts to a mention chip (title
+        // resolved server-side; falls back to a plain link).
+        void call<any[]>("classroom", { action: "resource-search", search: target.id })
+          .then((hits) => {
+            const hit = hits.find((h) => h.kind === target.kind && h.id === target.id);
+            if (hit) editorRef.current?.chain().focus().insertContent([
+              { type: "resourceMention", attrs: { kind: hit.kind, id: hit.id, title: hit.title, href: hit.href } },
+              { type: "text", text: " " },
+            ]).run();
+            else editorRef.current?.chain().focus().insertContent(text).run();
+          })
+          .catch(() => editorRef.current?.chain().focus().insertContent(text).run());
+        return true;
+      },
+    },
     content: initialJson ? safeParse(initialJson) : "",
     immediatelyRender: false,
     onUpdate: ({ editor }) => {
@@ -229,6 +257,7 @@ export function LessonEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
 
+  editorRef.current = editor;
   if (!editor) return null;
   const btn = (icon: string, label: string, active: boolean, run: () => void) => (
     <button
@@ -245,7 +274,10 @@ export function LessonEditor({
   const sep = <span className="cm-tool-sep" aria-hidden="true" />;
   const words = editor.storage.characterCount?.words?.() ?? 0;
   const applyLink = () => {
-    if (linkUrl) editor.chain().focus().extendMarkRange("link").setLink({ href: linkUrl }).run();
+    const url = (linkUrl ?? "").trim();
+    const safe = url.startsWith("/") && !url.startsWith("//")
+      || /^https?:\/\//i.test(url);
+    if (url && safe) editor.chain().focus().extendMarkRange("link").setLink({ href: url }).run();
     setLinkUrl(null);
   };
 
@@ -269,6 +301,7 @@ export function LessonEditor({
         {sep}
         {btn("table", "Insert table", editor.isActive("table"), () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run())}
         {btn("link", "Link", editor.isActive("link"), () => setLinkUrl(editor.getAttributes("link").href ?? ""))}
+        {btn("mention", "Mention resource (@)", picker, () => setPicker(!picker))}
         {btn("image", "Upload image", false, () => fileRef.current?.click())}
         {btn("video", "Embed YouTube video", false, () => setVideoUrl(""))}
         {sep}
@@ -293,6 +326,18 @@ export function LessonEditor({
           }}
         />
       </div>
+      {picker && (
+        <ResourcePicker
+          onClose={() => setPicker(false)}
+          onPick={(m) => {
+            editor.chain().focus().insertContent([
+              { type: "resourceMention", attrs: m },
+              { type: "text", text: " " },
+            ]).run();
+            setPicker(false);
+          }}
+        />
+      )}
       {videoUrl !== null && (
         <div className="cm-toolbar" style={{ gap: 8 }}>
           <input autoFocus value={videoUrl} placeholder="YouTube URL" style={{ flex: 1 }}

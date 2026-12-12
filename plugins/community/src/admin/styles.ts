@@ -108,6 +108,7 @@ export const css = `
 .cm-root button.cm-tool{margin-top:0;padding:5px 11px;background:transparent;color:inherit;border:0;border-radius:7px;font-size:13px;font-weight:500}
 .cm-root button.cm-tool:hover:not(:disabled){background:rgba(127,127,127,.14);filter:none}
 .cm-root button.cm-tool--on{background:rgba(127,127,127,.25)}
+.cm-editor .tiptap a.mention-chip{display:inline-flex;padding:1px 9px;border-radius:999px;border:1px solid var(--cm-hairline);background:rgba(127,127,127,.12);font-weight:600;text-decoration:none;color:inherit;white-space:nowrap}
 .cm-editor .tiptap{padding:24px 28px;min-height:300px;outline:none;line-height:1.75;font-size:16.5px}
 .cm-editor .tiptap p.is-editor-empty:first-child::before{content:attr(data-placeholder);opacity:.4;float:left;height:0;pointer-events:none}
 .cm-editor .tiptap ul{list-style:disc;padding-left:1.4em}
@@ -128,6 +129,7 @@ export const css = `
 .cm-root{padding:20px 12px 32px}
 .cm-card{padding:16px}
 .cm-tier{padding:16px}
+.cm-editor .tiptap a.mention-chip{display:inline-flex;padding:1px 9px;border-radius:999px;border:1px solid var(--cm-hairline);background:rgba(127,127,127,.12);font-weight:600;text-decoration:none;color:inherit;white-space:nowrap}
 .cm-editor .tiptap{padding:16px 14px;min-height:200px}
 .cm-tabs{gap:16px;overflow-x:auto;flex-wrap:nowrap}
 .cm-tabs button{white-space:nowrap}
@@ -169,7 +171,8 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-window-tabs button:hover:not(:disabled){color:inherit;filter:none}
 .cm-window-tabs button.cm-tab--on{color:inherit;font-weight:650;border-bottom-color:var(--cm-sage)}
 .cm-lesson-screen{max-width:860px;margin:0 auto}
-.cm-lesson-screen .cm-editor .tiptap{min-height:46vh}
+.cm-lesson-screen .cm-editor .tiptap a.mention-chip{display:inline-flex;padding:1px 9px;border-radius:999px;border:1px solid var(--cm-hairline);background:rgba(127,127,127,.12);font-weight:600;text-decoration:none;color:inherit;white-space:nowrap}
+.cm-editor .tiptap{min-height:46vh}
 .cm-row,.cm-root button{transition:background-color 150ms ease-out}
 .cm-root ::selection{background:light-dark(rgba(63,82,68,.25),rgba(124,146,130,.35))}
 @media (prefers-reduced-motion:reduce){.cm-row,.cm-root button{transition:none}}

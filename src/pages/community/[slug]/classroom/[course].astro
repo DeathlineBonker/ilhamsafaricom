@@ -14,10 +14,11 @@ import { Youtube } from "@tiptap/extension-youtube";
 import { renderToHTMLString } from "@tiptap/static-renderer";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, coursePath, lessonPath, modulePath } from "../../../../../plugins/community/src/constants";
-import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, orderedLessons } from "../../../../../plugins/community/src/classroom";
+import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, mentionLocks, orderedLessons } from "../../../../../plugins/community/src/classroom";
 import { LEVEL_THRESHOLDS, canReadInside, gateLabel, resolveGate, truncateTextPreview, truncateTiptapPreview, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { gateContext } from "../../../../../plugins/community/src/tiers";
+import { ResourceMention, annotateMentionLocks, collectMentions } from "../../../../../plugins/community/src/mention";
 
 const { slug, course: courseId } = Astro.params;
 if (slug !== COMMUNITY_SLUG || !courseId) return communityNotFound();
@@ -64,9 +65,12 @@ if (lessonBody?.body_json) {
     const doc = JSON.parse(lessonBody.body_json);
     // Denied readers get a server-truncated preview only — full body and
     // video URL never enter their HTML (Medium fade, leak-proof).
+    const visible = currentGate.allowed ? doc : truncateTiptapPreview(doc);
+    const locks = await mentionLocks(collectMentions(visible),
+      { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff });
     lessonHtml = renderToHTMLString({
-      extensions: [StarterKit, Image, Table, TableRow, TableHeader, TableCell, TaskList, TaskItem, Highlight, TextAlign.configure({ types: ["heading", "paragraph"] }), Youtube],
-      content: currentGate.allowed ? doc : truncateTiptapPreview(doc),
+      extensions: [StarterKit, Image, Table, TableRow, TableHeader, TableCell, TaskList, TaskItem, Highlight, TextAlign.configure({ types: ["heading", "paragraph"] }), Youtube, ResourceMention],
+      content: annotateMentionLocks(visible, locks),
     });
   } catch { lessonHtml = ""; }
 }
@@ -328,6 +332,8 @@ const groups = [
   .done.on .done__check { border-color: #fff; background: #fff; color: #3f5244; }
   .lesson iframe { width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 12px; margin-bottom: 16px; }
   .body { line-height: 1.7; max-width: 68ch; }
+  .body a.mention-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); background: color-mix(in srgb, currentColor 7%, transparent); font-weight: 600; text-decoration: none; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: baseline; }
+  .body a.mention-chip:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
   .body img { max-width: 100%; border-radius: 10px; }
   .body ul { list-style: disc; padding-left: 1.4em; }
   .body ol { list-style: decimal; padding-left: 1.4em; }

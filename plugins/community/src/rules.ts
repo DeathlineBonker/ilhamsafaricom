@@ -450,7 +450,7 @@ export interface LessonRow extends GateFields {
 }
 
 export const classroomInputSchema = z.object({
-  action: z.enum(["list", "list-admin", "get-course", "create-course", "update-course", "delete-course", "bulk-courses", "create-lesson", "delete-lesson", "create-module", "rename-module", "delete-module", "list-modules", "list-lessons", "update-lesson", "reorder", "duplicate-course", "duplicate-lesson", "move-lesson-module", "gate.set"]),
+  action: z.enum(["list", "list-admin", "get-course", "create-course", "update-course", "delete-course", "bulk-courses", "create-lesson", "delete-lesson", "create-module", "rename-module", "delete-module", "list-modules", "list-lessons", "update-lesson", "reorder", "duplicate-course", "duplicate-lesson", "move-lesson-module", "gate.set", "resource-search"]),
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(2000).optional(),
   required_tier: z.enum(TIER_SLOTS).optional(),

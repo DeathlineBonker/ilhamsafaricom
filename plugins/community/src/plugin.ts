@@ -249,6 +249,12 @@ export function createPlugin() {
               `${i.target}:${i.target_id}`, c.gateSetDetail(i.target, out, out.children_updated));
             return out;
           }
+          if (i.action === "resource-search") {
+            const st = await store();
+            const role = Math.max(ctx.user?.role ?? 0, ctx.user?.id ? await st.userStaffRole(String(ctx.user.id)) : 0);
+            if (!canSetGate(role)) throw new Error("Only staff can search resources.");
+            return c.searchResources(i.search ?? "");
+          }
           if (i.action === "move-lesson-module" && i.lesson_id) return c.moveLessonModule(i.lesson_id, i.module_id ?? null);
           if (i.action === "rename-module" && i.module_id && i.title) { await c.renameModule(i.module_id, i.title); return { id: i.module_id }; }
           if (i.action === "delete-module" && i.module_id) { await c.deleteModule(i.module_id); return { id: i.module_id, deleted: true }; }

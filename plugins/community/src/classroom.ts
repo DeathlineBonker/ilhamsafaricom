@@ -584,3 +584,88 @@ export async function duplicateLesson(id: string): Promise<{ id: string; course_
     src.body, src.body_json, src.video_url, src.gate_tier ?? null, src.gate_level ?? 0, src.gate_mode ?? "inherit", src.course_id, new Date().toISOString()).run();
   return { id: newId, course_id: src.course_id };
 }
+
+// Gate Stage 5: staff resource search for Tiptap mention picker.
+// Title/id LIKE across course/module/lesson/post/event/quest, limit 20.
+export interface ResourceHit { kind: string; id: string; title: string; href: string; gate: string }
+export async function searchResources(query: string): Promise<ResourceHit[]> {
+  const db = await getDb();
+  const q = `%${query.trim().replace(/[%_]/g, "")}%`;
+  const like = query.trim() ? q : "%";
+  const [courses, modules, lessons, posts, events, quests] = await Promise.all([
+    db.prepare(`SELECT id, title, gate_tier, gate_level FROM community_courses
+      WHERE community_id = ? AND (title LIKE ? OR id = ?) ORDER BY title LIMIT 8`)
+      .bind(COMMUNITY_ID, like, query.trim()).all<any>(),
+    db.prepare(`SELECT m.id, m.title, m.course_id FROM community_modules m
+      JOIN community_courses c ON c.id = m.course_id
+      WHERE c.community_id = ? AND (m.title LIKE ? OR m.id = ?) ORDER BY m.title LIMIT 6`)
+      .bind(COMMUNITY_ID, like, query.trim()).all<any>(),
+    db.prepare(`SELECT l.id, l.title, l.course_id, l.gate_tier, l.gate_level FROM community_lessons l
+      JOIN community_courses c ON c.id = l.course_id
+      WHERE c.community_id = ? AND (l.title LIKE ? OR l.id = ?) ORDER BY l.title LIMIT 8`)
+      .bind(COMMUNITY_ID, like, query.trim()).all<any>(),
+    db.prepare(`SELECT id, title FROM community_posts
+      WHERE community_id = ? AND status = 'published' AND (title LIKE ? OR id = ?)
+      ORDER BY created_at DESC LIMIT 5`).bind(COMMUNITY_ID, like, query.trim()).all<any>(),
+    db.prepare(`SELECT id, title, required_tier FROM community_events
+      WHERE community_id = ? AND (title LIKE ? OR id = ?) ORDER BY starts_at DESC LIMIT 5`)
+      .bind(COMMUNITY_ID, like, query.trim()).all<any>(),
+    db.prepare(`SELECT id, title, required_tier FROM community_quests
+      WHERE community_id = ? AND (title LIKE ? OR id = ?) ORDER BY created_at DESC LIMIT 5`)
+      .bind(COMMUNITY_ID, like, query.trim()).all<any>(),
+  ]);
+  const { coursePath, modulePath, lessonPath, COMMUNITY_PATH } = await import("./constants");
+  const hits: ResourceHit[] = [
+    ...(courses.results ?? []).map((r: any) => ({ kind: "course", id: r.id, title: r.title, href: coursePath(r.id), gate: gateLabel({ tier: r.gate_tier ?? "member", level: r.gate_level ?? 0 }) })),
+    ...(modules.results ?? []).map((r: any) => ({ kind: "module", id: r.id, title: r.title, href: modulePath(r.course_id, r.id), gate: "Module" })),
+    ...(lessons.results ?? []).map((r: any) => ({ kind: "lesson", id: r.id, title: r.title, href: lessonPath(r.course_id, r.id), gate: r.gate_tier ? gateLabel({ tier: r.gate_tier, level: r.gate_level ?? 0 }) : "Inherits" })),
+    ...(posts.results ?? []).map((r: any) => ({ kind: "post", id: r.id, title: r.title, href: `${COMMUNITY_PATH}/feed/${encodeURIComponent(r.id)}`, gate: "Post" })),
+    ...(events.results ?? []).map((r: any) => ({ kind: "event", id: r.id, title: r.title, href: `${COMMUNITY_PATH}/calendar`, gate: r.required_tier ?? "standard" })),
+    ...(quests.results ?? []).map((r: any) => ({ kind: "quest", id: r.id, title: r.title, href: `${COMMUNITY_PATH}/quests`, gate: r.required_tier ?? "standard" })),
+  ];
+  return hits.slice(0, 20);
+}
+
+// Gate Stage 5: which mention targets are locked for this reader?
+// Course/module/lesson via resolveGate inheritance; event/quest via
+// required_tier; published post never locked. Title-only, no body leak.
+export async function mentionLocks(
+  mentions: { kind: string; id: string }[],
+  viewer: { loggedIn: boolean; activeMember: boolean; tier: string | null; level: number; staff: boolean },
+): Promise<Set<string>> {
+  const locked = new Set<string>();
+  if (!mentions.length || viewer.staff) return locked;
+  const db = await getDb();
+  const { canAccess } = await import("./rules");
+  for (const m of mentions) {
+    const key = `${m.kind}:${m.id}`;
+    if (locked.has(key)) continue;
+    let allowed = true;
+    if (m.kind === "course" || m.kind === "module" || m.kind === "lesson") {
+      const row = m.kind === "course"
+        ? await db.prepare("SELECT gate_tier, gate_level, gate_mode FROM community_courses WHERE id = ?").bind(m.id).first<any>()
+        : m.kind === "module"
+          ? await db.prepare(`SELECT m.gate_tier, m.gate_level, m.gate_mode,
+              c.gate_tier AS c_tier, c.gate_level AS c_level, c.gate_mode AS c_mode
+              FROM community_modules m JOIN community_courses c ON c.id = m.course_id WHERE m.id = ?`).bind(m.id).first<any>()
+          : await db.prepare(`SELECT l.gate_tier, l.gate_level, l.gate_mode,
+              m.gate_tier AS m_tier, m.gate_level AS m_level, m.gate_mode AS m_mode,
+              c.gate_tier AS c_tier, c.gate_level AS c_level, c.gate_mode AS c_mode
+              FROM community_lessons l JOIN community_courses c ON c.id = l.course_id
+              LEFT JOIN community_modules m ON m.id = l.module_id WHERE l.id = ?`).bind(m.id).first<any>();
+      if (!row) { locked.add(key); continue; }
+      const chain = [
+        { gate_tier: row.c_tier ?? row.gate_tier, gate_level: row.c_level ?? row.gate_level, gate_mode: row.c_mode ?? row.gate_mode },
+        ...(row.m_tier !== undefined ? [{ gate_tier: row.m_tier, gate_level: row.m_level, gate_mode: row.m_mode }] : []),
+        ...(m.kind !== "course" ? [{ gate_tier: row.gate_tier, gate_level: row.gate_level, gate_mode: row.gate_mode }] : []),
+      ];
+      allowed = resolveGate(chain as any, { ...viewer, tier: viewer.tier ?? "", override: false }).allowed;
+    } else if (m.kind === "event" || m.kind === "quest") {
+      const table = m.kind === "event" ? "community_events" : "community_quests";
+      const row = await db.prepare(`SELECT required_tier FROM ${table} WHERE id = ?`).bind(m.id).first<any>();
+      allowed = !!row && viewer.activeMember && canAccess(viewer.tier ?? "", row.required_tier ?? "standard", false);
+    }
+    if (!allowed) locked.add(key);
+  }
+  return locked;
+}
