@@ -1,4 +1,4 @@
-// Community dashboard shell: tabs + URL state (#tab or #tab/<selection>,
+// Community Manage shell (embedded in /community/sdq/manage): tabs + URL state (#tab or #tab/<selection>,
 // pushState so Back works) + dirty guard on tab switch. English only.
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { call } from "./admin/api";
@@ -14,6 +14,7 @@ const QuestsTab = lazy(() => import("./admin/QuestsTab").then((m) => ({ default:
 const PlansTab = lazy(() => import("./admin/PlansTab").then((m) => ({ default: m.PlansTab })));
 const SettingsTab = lazy(() => import("./admin/SettingsTab").then((m) => ({ default: m.SettingsTab })));
 import type { CommunitySummary } from "./rules";
+import { COMMUNITY_PATH } from "./constants";
 
 const TABS = [
   ["overview", "Overview"],
@@ -201,4 +202,30 @@ export function CommunityAdmin() {
   );
 }
 
-export const pages = { "/community": CommunityAdmin };
+// Slice 6: the CMS dashboard page is now only a signpost. Daily operations
+// live in the community Manage tab; CommunityAdmin stays exported because
+// /community/sdq/manage embeds it as an island.
+export function CommunityDashboardNotice() {
+  return (
+    <div style={{ maxWidth: 560, margin: "48px auto", padding: "0 20px", fontFamily: "inherit" }}>
+      <h1 style={{ fontSize: 24, margin: "0 0 12px" }}>Community</h1>
+      <p style={{ lineHeight: 1.6, opacity: 0.8 }}>
+        The community is managed inside the community itself — members, classroom,
+        calendar, quests, plans, moderation, and settings all live in one place.
+      </p>
+      <p style={{ marginTop: 20 }}>
+        <a href={`${COMMUNITY_PATH}/manage`}
+          style={{ display: "inline-block", padding: "11px 22px", borderRadius: 999,
+            background: "#f5c518", color: "#1c1a18", fontWeight: 700, textDecoration: "none" }}>
+          Manage in community
+        </a>
+      </p>
+      <p style={{ lineHeight: 1.6, opacity: 0.65, fontSize: 14 }}>
+        Secrets and technical settings stay in this dashboard: Mailketing and
+        Payment have their own plugin pages.
+      </p>
+    </div>
+  );
+}
+
+export const pages = { "/community": CommunityDashboardNotice };

@@ -1,8 +1,8 @@
 ---
-// Manage (Admin-in-Community Slice 1): the existing React admin dashboard,
-// embedded as an island inside the community. Staff only, enforced here
-// server-side; plugin APIs re-check permissions on every call. The CMS
-// dashboard page keeps working — two doors, one UI, until Slice 6.
+// Manage (Admin-in-Community): the React admin, embedded as an island
+// inside the community — the one place daily operations happen. Staff only,
+// enforced here server-side; plugin APIs re-check permissions on every call.
+// The CMS dashboard Community page is just a signpost here (Slice 6).
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { CommunityAdmin } from "../../../../plugins/community/src/admin";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
