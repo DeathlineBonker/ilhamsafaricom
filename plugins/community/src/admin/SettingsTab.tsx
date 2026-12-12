@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { call } from "./api";
 import { MediaPicker } from "./MediaPicker";
 import type { Category, CommunitySummary } from "../rules";
+import { EmptyState, OverflowMenu, Row, SectionHeader } from "./ui";
 
 export function SettingsTab({ notify }: { notify: (msg: string) => void }) {
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
@@ -53,7 +54,7 @@ export function SettingsTab({ notify }: { notify: (msg: string) => void }) {
   return (
     <>
       <div className="cm-card">
-        <strong>Community settings</strong>
+        <SectionHeader title="Community settings" />
         {summary && (
           <p className="cm-muted">/community/{summary.community.slug} · slug locked at setup · {summary.member_count} members</p>
         )}
@@ -65,48 +66,65 @@ export function SettingsTab({ notify }: { notify: (msg: string) => void }) {
         <textarea id="cm-desc" disabled={!summary} value={description} maxLength={500} rows={3}
           onChange={(e) => setDescription(e.target.value)} />
         <MediaPicker label="Cover image" value={coverUrl} onChange={setCoverUrl} />
-        <label>Visibility</label>
-        <select value={visibility} onChange={(e) => setVisibility(e.target.value)}>
-          <option value="public">Public — anyone can read the feed</option>
-          <option value="private">Private — only members see inside</option>
-        </select>
-        <label>Joining</label>
-        <select value={joinMode} onChange={(e) => setJoinMode(e.target.value)}>
-          <option value="open">Open — anyone can join free</option>
-          <option value="invite">Invite only</option>
-        </select>
-        <label>Moderation</label>
-        <select value={moderation} onChange={(e) => setModeration(e.target.value)}>
-          <option value="first_time">First post waits for approval</option>
-          <option value="all">Every post waits for approval</option>
-          <option value="none">No approval queue</option>
-        </select>
-        <button type="button" disabled={busy || !summary} onClick={() => void save()}>
-          {busy ? "Saving…" : "Save settings"}
-        </button>
+        <div className="cm-form-grid">
+          <div className="cm-field">
+            <label>Visibility</label>
+            <select value={visibility} onChange={(e) => setVisibility(e.target.value)}>
+              <option value="public">Public — anyone can read the feed</option>
+              <option value="private">Private — only members see inside</option>
+            </select>
+          </div>
+          <div className="cm-field">
+            <label>Joining</label>
+            <select value={joinMode} onChange={(e) => setJoinMode(e.target.value)}>
+              <option value="open">Open — anyone can join free</option>
+              <option value="invite">Invite only</option>
+            </select>
+          </div>
+          <div className="cm-field">
+            <label>Moderation</label>
+            <select value={moderation} onChange={(e) => setModeration(e.target.value)}>
+              <option value="first_time">First post waits for approval</option>
+              <option value="all">Every post waits for approval</option>
+              <option value="none">No approval queue</option>
+            </select>
+          </div>
+        </div>
+        <div className="cm-actions">
+          <button type="button" disabled={busy || !summary} onClick={() => void save()}>
+            {busy ? "Saving…" : "Save settings"}
+          </button>
+        </div>
       </div>
 
       <div className="cm-card">
-        <strong>Feed categories</strong>
+        <SectionHeader title="Feed categories" />
+        {categories.length === 0 && <EmptyState>No categories yet.</EmptyState>}
         {categories.map((c) => (
-          <p key={c.id}>
-            {c.label}{" "}
-            <button type="button" className="cm-danger" onClick={() => {
-              if (!window.confirm(`Delete category "${c.label}"?`)) return;
-              void call<Category[]>("categories", { action: "delete", id: c.id })
-                .then(setCategories)
-                .catch(() => setError("Could not delete category."));
-            }}>Delete</button>
-          </p>
+          <Row
+            key={c.id}
+            title={c.label}
+            actions={
+              <OverflowMenu>
+                <button type="button" className="cm-danger" onClick={() => {
+                  if (!window.confirm(`Delete category "${c.label}"?`)) return;
+                  void call<Category[]>("categories", { action: "delete", id: c.id })
+                    .then(setCategories)
+                    .catch(() => setError("Could not delete category."));
+                }}>Delete category</button>
+              </OverflowMenu>
+            }
+          />
         ))}
-        <label htmlFor="cm-cat">New category</label>
-        <input id="cm-cat" value={newCategory} maxLength={60}
-          onChange={(e) => setNewCategory(e.target.value)} />
-        <button type="button" disabled={!newCategory.trim()} onClick={() => {
-          void call<Category[]>("categories", { action: "create", label: newCategory })
-            .then((rows) => { setCategories(rows); setNewCategory(""); notify("Category added."); })
-            .catch(() => setError("Could not add category."));
-        }}>Add category</button>
+        <div className="cm-filters">
+          <input id="cm-cat" aria-label="New category" placeholder="New category" value={newCategory} maxLength={60}
+            onChange={(e) => setNewCategory(e.target.value)} />
+          <button type="button" className="cm-secondary" disabled={!newCategory.trim()} onClick={() => {
+            void call<Category[]>("categories", { action: "create", label: newCategory })
+              .then((rows) => { setCategories(rows); setNewCategory(""); notify("Category added."); })
+              .catch(() => setError("Could not add category."));
+          }}>Add category</button>
+        </div>
       </div>
     </>
   );

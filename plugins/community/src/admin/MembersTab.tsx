@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { MemberDetail, MemberListResult } from "../rules";
+import { Badge, EmptyState, OverflowMenu, SectionHeader, statusVariant } from "./ui";
 
 export function MembersTab({ notify }: { notify: (msg: string) => void }) {
   const [search, setSearch] = useState("");
@@ -92,7 +93,7 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
 
   return (
     <div className="cm-card sec-members">
-      <strong>Members{result ? ` (${result.total})` : ""}</strong>
+      <SectionHeader title={<>Members{result ? <span className="cm-muted"> ({result.total})</span> : ""}</>} />
       <div className="cm-filters">
         <input
           placeholder="Search name or email"
@@ -116,12 +117,12 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
           <option value="oldest">Oldest first</option>
           <option value="name">Name</option>
         </select>
-        <button type="button" onClick={() => void exportCsv()}>Export CSV</button>
+        <button type="button" className="cm-secondary" onClick={() => void exportCsv()}>Export CSV</button>
       </div>
       {error && <p className="cm-error">{error}</p>}
       {loading && !result && <p className="cm-muted">Loading members…</p>}
       {result && result.members.length === 0 && (
-        <p className="cm-muted">No members match.</p>
+        <EmptyState>No members match.</EmptyState>
       )}
       {result && result.members.length > 0 && (
         <div className="cm-table-wrap">
@@ -134,7 +135,7 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
               <tr key={m.user_id}>
                 <td>{m.display_name || "—"}</td>
                 <td>{m.email || "—"}</td>
-                <td>{m.status}</td>
+                <td><Badge variant={statusVariant(m.status)}>{m.status}</Badge></td>
                 <td>
                   <select value={m.tier} onChange={(e) => void assignTier(m.user_id, e.target.value)}>
                     {TIER_SLOTS.map((slot) => (
@@ -142,7 +143,7 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
                     ))}
                   </select>
                 </td>
-                <td>{m.trusted ? "Yes" : "—"}</td>
+                <td>{m.trusted ? <Badge variant="sage">Trusted</Badge> : "—"}</td>
                 <td>{m.joined_at.slice(0, 10)}</td>
                 <td>
                   <button
@@ -172,16 +173,22 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
       )}
       {detail && (
         <div className="cm-tier">
-          <h3>{detail.display_name || detail.email || "Member"}</h3>
-          <p className="cm-muted">
-            {detail.email} · {TIER_LABELS[detail.tier as keyof typeof TIER_LABELS] ?? detail.tier} · {detail.status}
+          <h3>
+            {detail.display_name || detail.email || "Member"}
+            <Badge variant={statusVariant(detail.status)}>{detail.status}</Badge>
+            {detail.trusted && <Badge variant="sage">Trusted</Badge>}
+          </h3>
+          <p className="cm-muted" style={{ marginTop: 4 }}>
+            {detail.email} · {TIER_LABELS[detail.tier as keyof typeof TIER_LABELS] ?? detail.tier}
             {" · "}joined {detail.joined_at.slice(0, 10)}
             {" · "}{detail.post_count} posts · {detail.comment_count} comments · {detail.lessons_done} lessons done
             {detail.overrides.length > 0 &&
               ` · overrides: ${detail.overrides.map((o) => `${o.resource_type}:${o.resource_id}`).join(", ")}`}
           </p>
+          <div className="cm-actions">
           <button
             type="button"
+            className="cm-secondary"
             onClick={() =>
               void act(
                 { action: "trusted", user_id: detail.user_id, trusted: !detail.trusted },
@@ -190,39 +197,44 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
             }
           >
             {detail.trusted ? "Remove trust" : "Trust member"}
-          </button>{" "}
-          {detail.status !== "banned" ? (
+          </button>
+          {detail.status === "banned" && (
             <button
               type="button"
-              className="cm-danger"
-              onClick={() => {
-                if (window.confirm("Ban this member? They cannot post, comment, or use tier access."))
-                  void act({ action: "status", user_id: detail.user_id, status: "banned" }, "Member banned.");
-              }}
-            >
-              Ban
-            </button>
-          ) : (
-            <button
-              type="button"
+              className="cm-secondary"
               onClick={() => void act({ action: "status", user_id: detail.user_id, status: "active" }, "Member unbanned.")}
             >
               Unban
             </button>
-          )}{" "}
-          {detail.status !== "removed" && (
-            <button
-              type="button"
-              className="cm-danger"
-              onClick={() => {
-                if (window.confirm("Remove this member from the community?"))
-                  void act({ action: "status", user_id: detail.user_id, status: "removed" }, "Member removed.");
-              }}
-            >
-              Remove
-            </button>
-          )}{" "}
+          )}
           <button type="button" className="cm-ghost" onClick={() => setDetail(null)}>Close</button>
+          <OverflowMenu>
+              {detail.status !== "banned" && (
+                <button
+                  type="button"
+                  className="cm-danger"
+                  onClick={() => {
+                    if (window.confirm("Ban this member? They cannot post, comment, or use tier access."))
+                      void act({ action: "status", user_id: detail.user_id, status: "banned" }, "Member banned.");
+                  }}
+                >
+                  Ban member
+                </button>
+              )}
+              {detail.status !== "removed" && (
+                <button
+                  type="button"
+                  className="cm-danger"
+                  onClick={() => {
+                    if (window.confirm("Remove this member from the community?"))
+                      void act({ action: "status", user_id: detail.user_id, status: "removed" }, "Member removed.");
+                  }}
+                >
+                  Remove member
+                </button>
+              )}
+          </OverflowMenu>
+          </div>
         </div>
       )}
     </div>

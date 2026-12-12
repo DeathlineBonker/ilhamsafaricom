@@ -16,7 +16,7 @@ export function MediaPicker({
   return (
     <div>
       <label>{label}</label>
-      {value && <img src={value} alt="" style={{ maxWidth: 240, borderRadius: 8, display: "block", marginBottom: 8 }} />}
+      {value && <img src={value} alt="" style={{ maxWidth: 320, width: "100%", aspectRatio: "16 / 9", objectFit: "cover", borderRadius: 8, display: "block", marginBottom: 8 }} />}
       <input value={value} placeholder="https://… or upload below" onChange={(e) => onChange(e.target.value)} />
       <input
         type="file"
