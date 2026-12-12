@@ -13,6 +13,7 @@ import { availableMethods, dispatchConfirmation, validateSnapshot, type PaymentM
 import { createXenditInvoice, testXendit, validateXenditCallback, type XenditCallback } from "./providers/xendit";
 import { createMayarPayment, getMayarPayment, isMayarPaidEvent, mayarWebhookOrderId, testMayar, validateMayarPayment, MAYAR_DEFAULT_BASE, type MayarWebhook } from "./providers/mayar";
 import { createStripeCheckoutSession, stripeEventOrderId, testStripe, validateStripeEvent, type StripeEvent } from "./providers/stripe";
+import { createSingaPayPaymentLink, singapayWebhookRefs, testSingaPay, validateSingaPayWebhook, SINGAPAY_DEFAULT_BASE, type SingaPayConfig, type SingaPayWebhook } from "./providers/singapay";
 import { TIER_LABELS } from "../../community/src/rules";
 
 export interface Order {
@@ -71,7 +72,7 @@ const getDb = async () => {
 };
 
 export async function paymentSettings() {
-  const [apiToken, webhookSecret, apiBase, bankName, bankAccountNumber, bankAccountName, xenditSecretKey, xenditWebhookToken, mayarApiKey, mayarWebhookToken, mayarApiBase, stripeSecretKey, stripeWebhookSecret] =
+  const [apiToken, webhookSecret, apiBase, bankName, bankAccountNumber, bankAccountName, xenditSecretKey, xenditWebhookToken, mayarApiKey, mayarWebhookToken, mayarApiBase, stripeSecretKey, stripeWebhookSecret, singapayClientId, singapayApiKey, singapayClientSecret, singapayAccountId, singapayApiBase] =
     await Promise.all(Object.values(SETTINGS_KEYS).map((k) => getPluginSetting(PLUGIN_ID, k)));
   const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   return {
@@ -87,6 +88,12 @@ export async function paymentSettings() {
     mayarConfigured: !!(s(mayarApiKey) && s(mayarWebhookToken)),
     stripeSecretKey: s(stripeSecretKey), stripeWebhookSecret: s(stripeWebhookSecret),
     stripeConfigured: !!(s(stripeSecretKey) && s(stripeWebhookSecret)),
+    singapay: {
+      clientId: s(singapayClientId), apiKey: s(singapayApiKey),
+      clientSecret: s(singapayClientSecret), accountId: s(singapayAccountId),
+      apiBase: s(singapayApiBase) || SINGAPAY_DEFAULT_BASE,
+    } as SingaPayConfig,
+    singapayConfigured: !!(s(singapayClientId) && s(singapayApiKey) && s(singapayClientSecret) && s(singapayAccountId)),
   };
 }
 
@@ -116,9 +123,9 @@ export async function createOrder(
   // P1-7: never create an order the member cannot pay — no bank account
   // configured means no order, not an order plus an error afterwards.
   const settings = await paymentSettings();
-  if (method !== "xendit" && method !== "mayar" && method !== "stripe" && !settings.bankConfigured)
+  if (method !== "xendit" && method !== "mayar" && method !== "stripe" && method !== "singapay" && !settings.bankConfigured)
     throw new Error("Bank account is not configured yet. Contact the admin before paying.");
-  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured });
+  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured });
   if (!methods.some((m) => m.id === method))
     throw new Error("That payment method is not available yet. Pick another method.");
   const snapshot: ProductSnapshot = validateSnapshot({
@@ -139,13 +146,13 @@ export async function createOrder(
       .bind(existing.id).run();
   // Unique code 1..999, total must not collide with another pending order.
   for (let attempt = 0; attempt < 50; attempt++) {
-    const code = method === "xendit" || method === "mayar" || method === "stripe" ? 0 : 1 + Math.floor(Math.random() * 999);
+    const code = method === "xendit" || method === "mayar" || method === "stripe" || method === "singapay" ? 0 : 1 + Math.floor(Math.random() * 999);
     const total = tier.price_idr + code;
     // P1-7: totals of recently-expired orders stay reserved through the
     // late-payment grace window, so a late transfer can only ever match
     // its own order, never a new order that reused the total.
     const graceCutoff = new Date(Date.now() - LATE_PAYMENT_GRACE_HOURS * 3600_000).toISOString();
-    const clash = method === "xendit" || method === "mayar" || method === "stripe" ? null : await db.prepare(
+    const clash = method === "xendit" || method === "mayar" || method === "stripe" || method === "singapay" ? null : await db.prepare(
       `SELECT 1 AS x FROM payment_orders WHERE total = ?
          AND (status = 'pending' OR (status = 'expired' AND expires_at > ?))`,
     ).bind(total, graceCutoff).first();
@@ -418,4 +425,51 @@ export async function testStripeConnection(): Promise<{ ok: boolean; message: st
       ? { ok: true, message: `Connected to Stripe (${settings.stripeSecretKey.startsWith("sk_test") ? "test" : "live"} mode).` }
       : { ok: false, message: "Stripe rejected the secret key." };
   } catch { return { ok: false, message: "Could not reach Stripe." }; }
+}
+
+/** Create (or reuse) the SingaPay hosted payment link for a pending order. */
+export async function singapayLinkForOrder(order: Order, origin: string, name = ""): Promise<string> {
+  if (order.provider_invoice_url) return order.provider_invoice_url;
+  const settings = await paymentSettings();
+  if (!settings.singapayConfigured) throw new Error("SingaPay is not configured yet. Contact the admin.");
+  const back = `${origin}/community/sdq/checkout?order=${order.id}`;
+  const link = await createSingaPayPaymentLink(settings.singapay, {
+    orderId: order.id, amount: order.total,
+    description: order.product_title || `${order.tier} membership`,
+    successUrl: back, expiredUrl: back, expiresAt: order.expires_at,
+    customerName: name, customerEmail: order.email,
+  });
+  const db = await getDb();
+  await db.prepare("UPDATE payment_orders SET provider_invoice_id=?, provider_invoice_url=? WHERE id=?")
+    .bind(link.id, link.payment_url, order.id).run();
+  return link.payment_url;
+}
+
+/** SingaPay payment-link webhook: HMAC verified by route; here amount/
+ *  status/link validated, replay-guarded via mutation claim, idempotent. */
+export async function applySingaPayWebhook(wh: SingaPayWebhook): Promise<boolean> {
+  const refs = singapayWebhookRefs(wh);
+  let order: Order | null = null;
+  if (refs.orderId) order = await getOrder(refs.orderId);
+  const db = await getDb();
+  if (!order && refs.paymentLinkId)
+    order = (await db.prepare(
+      "SELECT * FROM payment_orders WHERE provider_invoice_id = ? AND method = 'singapay'",
+    ).bind(refs.paymentLinkId).first()) as Order | null;
+  if (!order || order.method !== "singapay") return false;
+  const ref = validateSingaPayWebhook(wh, order);
+  if (!ref) return false;
+  return markPaid(db, order, `singapay:${ref}`, "singapay");
+}
+
+export async function testSingaPayConnection(): Promise<{ ok: boolean; message: string }> {
+  const settings = await paymentSettings();
+  if (!settings.singapayConfigured)
+    return { ok: false, message: "SingaPay needs Client ID, API key, Client Secret and account ID." };
+  try {
+    await testSingaPay(settings.singapay);
+    return { ok: true, message: `Connected to SingaPay (${settings.singapay.apiBase.includes("sandbox") ? "sandbox" : "production"}).` };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "Could not reach SingaPay." };
+  }
 }

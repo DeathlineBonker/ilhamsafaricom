@@ -4,7 +4,7 @@ import { ADMIN_PAGES, ORDERS_ROUTE, PLUGIN_ID, PLUGIN_VERSION, SETTINGS_SCHEMA }
 
 const orders = () => import("./orders");
 const input = z.object({
-  action: z.enum(["list", "check", "mark-paid", "test", "test-xendit", "test-mayar", "test-stripe"]).default("list"),
+  action: z.enum(["list", "check", "mark-paid", "test", "test-xendit", "test-mayar", "test-stripe", "test-singapay"]).default("list"),
   id: z.string().max(80).optional(),
 });
 
@@ -13,7 +13,7 @@ export function createPlugin() {
     id: PLUGIN_ID,
     version: PLUGIN_VERSION,
     capabilities: ["network:request"],
-    allowedHosts: ["app.moota.co", "api.xendit.co", "api.mayar.id", "api.mayar.io", "api.stripe.com"],
+    allowedHosts: ["app.moota.co", "api.xendit.co", "api.mayar.id", "api.mayar.io", "api.stripe.com", "payment-b2b.singapay.id", "sandbox-payment-b2b.singapay.id"],
     admin: { pages: [...ADMIN_PAGES], settingsSchema: SETTINGS_SCHEMA },
     routes: {
       [ORDERS_ROUTE]: {
@@ -28,6 +28,7 @@ export function createPlugin() {
           if (ctx.input?.action === "test-xendit") return o.testXenditConnection();
           if (ctx.input?.action === "test-mayar") return o.testMayarConnection();
           if (ctx.input?.action === "test-stripe") return o.testStripeConnection();
+          if (ctx.input?.action === "test-singapay") return o.testSingaPayConnection();
           if (ctx.input?.action === "mark-paid" && ctx.input?.id)
             return { order: await o.adminMarkPaid(ctx.input.id, actor) };
           return { orders: await o.listOrders() };

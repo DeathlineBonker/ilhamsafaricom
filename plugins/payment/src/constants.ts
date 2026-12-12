@@ -61,6 +61,25 @@ export const SETTINGS_SCHEMA = {
     label: "Stripe webhook signing secret",
     description: "From Stripe Dashboard > Developers > Webhooks (whsec_…). Verifies Stripe-Signature on checkout.session.completed.",
   },
+  singapayClientId: { type: "string" as const, label: "SingaPay Client ID", placeholder: "From Developer Tools > Credentials" },
+  singapayApiKey: {
+    type: "secret" as const,
+    label: "SingaPay API key",
+    description: "X-PARTNER-ID from Developer Tools > Credentials. Stored encrypted, never shown again.",
+  },
+  singapayClientSecret: {
+    type: "secret" as const,
+    label: "SingaPay Client Secret",
+    description: "HMAC key for access token + webhook signatures. Not the HMAC Validation Key. Stored encrypted.",
+  },
+  singapayAccountId: { type: "string" as const, label: "SingaPay account ID (ULID)", placeholder: "Account that receives payment-link payments" },
+  singapayApiBase: {
+    type: "string" as const,
+    label: "SingaPay API base URL",
+    description: "Production https://payment-b2b.singapay.id — sandbox https://sandbox-payment-b2b.singapay.id (credentials must match environment).",
+    placeholder: "https://payment-b2b.singapay.id",
+    default: "https://payment-b2b.singapay.id",
+  },
   mayarApiBase: {
     type: "string" as const,
     label: "Mayar API base URL",
@@ -83,6 +102,11 @@ export const SETTINGS_KEYS = {
   mayarApiBase: "mayarApiBase",
   stripeSecretKey: "stripeSecretKey",
   stripeWebhookSecret: "stripeWebhookSecret",
+  singapayClientId: "singapayClientId",
+  singapayApiKey: "singapayApiKey",
+  singapayClientSecret: "singapayClientSecret",
+  singapayAccountId: "singapayAccountId",
+  singapayApiBase: "singapayApiBase",
 } as const;
 export const ORDER_EXPIRY_HOURS = 24;
 // P1-7: a transfer landing within this window after expiry still pays

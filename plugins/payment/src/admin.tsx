@@ -6,21 +6,35 @@ import * as React from "react";
 const SETTINGS_API = "/_emdash/api/admin/plugins/payment/settings";
 const ORDERS_API = "/_emdash/api/plugins/payment/orders";
 const css = `
-.pay-root{max-width:860px;margin:0 auto;padding:24px}
+.pay-root{max-width:860px;margin:0 auto;padding:24px;box-sizing:border-box}
+.pay-root *{box-sizing:border-box}
+.pay-root code{overflow-wrap:anywhere}
 .pay-root h1{font-size:22px;margin:0 0 4px}.pay-muted{opacity:.65;font-size:13px}
 .pay-card{border:1px solid rgba(127,127,127,.3);border-radius:12px;padding:20px;margin-top:16px}
 .pay-card h2{font-size:16px;margin:0 0 4px}
 .pay-status{display:inline-block;font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px;margin-left:8px}
 .pay-ok{background:rgba(30,132,73,.15);color:#1e8449}.pay-off{background:rgba(192,57,43,.12);color:#c0392b}
 .pay-root label{display:block;font-size:13px;font-weight:600;margin:14px 0 4px}
-.pay-root input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid rgba(127,127,127,.45);background:transparent;color:inherit;font:inherit}
+.pay-root input{width:100%;min-height:44px;padding:10px 12px;border-radius:8px;border:1px solid rgba(127,127,127,.45);background:transparent;color:inherit;font:inherit}
 .pay-row{display:flex;gap:10px;align-items:center;margin-top:16px;flex-wrap:wrap}
-.pay-btn{padding:9px 18px;border-radius:8px;border:0;cursor:pointer;font-weight:700;font:inherit;background:#1c1a18;color:#fbf9f5}
+.pay-btn{min-height:44px;padding:9px 18px;border-radius:8px;border:0;cursor:pointer;font-weight:700;font:inherit;background:#1c1a18;color:#fbf9f5}
 .pay-btn:disabled{opacity:.45}.pay-ghost{background:transparent;color:inherit;border:1px solid rgba(127,127,127,.45)}
 .pay-msg{font-size:13px;font-weight:600}.pay-err{color:#c0392b;font-size:13px}
 .pay-table-wrap{overflow-x:auto}.pay-table{width:100%;min-width:560px;border-collapse:collapse;font-size:13px;margin-top:10px}
 .pay-table th,.pay-table td{text-align:left;padding:8px 6px;border-bottom:1px solid rgba(127,127,127,.2)}
-.pay-badge{font-weight:700}.pay-pending{color:#b7791f}.pay-paid{color:#1e8449}.pay-expired{opacity:.55}
+.pay-badge{font-weight:700}
+.pay-table-wrap{-webkit-overflow-scrolling:touch}
+@media (max-width:640px){
+  .pay-root{padding:16px 12px}
+  .pay-card{padding:16px 14px;border-radius:10px}
+  .pay-root h1{font-size:20px;line-height:1.35}
+  .pay-status{margin-left:0;margin-top:6px}
+  .pay-root input{font-size:16px}
+  .pay-row{gap:8px}
+  .pay-row .pay-btn{flex:1 1 140px}
+  .pay-table td .pay-btn{min-height:44px;white-space:nowrap}
+}
+@media (min-width:641px) and (max-width:1024px){.pay-root{padding:20px}}.pay-pending{color:#b7791f}.pay-paid{color:#1e8449}.pay-expired{opacity:.55}
 `;
 interface SettingsData { values: Record<string, string | null>; secretsSet: Record<string, boolean> }
 interface Order { id: string; email: string; tier: string; total: number; status: string; method?: string; product_title?: string; created_at: string; paid_at: string | null }
@@ -145,6 +159,26 @@ function PaymentPage() {
           <button className="pay-btn pay-ghost" disabled={busy} onClick={() => void call("test-stripe")}>Test connection</button>
         </div>
       </div>
+      <div className="pay-card"><h2>SingaPay<span className={`pay-status ${secretsSet.singapayApiKey ? "pay-ok" : "pay-off"}`}>
+        {secretsSet.singapayApiKey ? "connected" : "not connected"}</span></h2>
+        <p className="pay-muted">Register and complete KYB at singapay.id (sandbox works before
+          verification). From Developer Tools → Credentials paste Client ID, API key and
+          Client Secret — not the HMAC Validation Key — plus the receiving account ID (ULID).
+          Sandbox: API base https://sandbox-payment-b2b.singapay.id with sandbox credentials.
+          Checkout shows SingaPay only when all four are saved.</p>
+        {field("singapayClientId", "SingaPay Client ID")}
+        {secret("singapayApiKey", "SingaPay API key")}
+        {secret("singapayClientSecret", "SingaPay Client Secret")}
+        {field("singapayAccountId", "SingaPay account ID (ULID)")}
+        {field("singapayApiBase", "SingaPay API base URL", "https://payment-b2b.singapay.id")}
+        <p className="pay-muted">Webhook URL for SingaPay (transaction notification):
+          <code>/api/payment?provider=singapay</code> on this site — register it exactly,
+          the path is part of the signature.</p>
+        <div className="pay-row">
+          <button className="pay-btn" disabled={busy} onClick={() => void save()}>Save settings</button>
+          <button className="pay-btn pay-ghost" disabled={busy} onClick={() => void call("test-singapay")}>Test connection</button>
+        </div>
+      </div>
       <div className="pay-card"><h2>Bank account shown at checkout</h2>
         {field("bankName", "Bank name", "BCA")}
         {field("bankAccountNumber", "Account number")}
@@ -163,7 +197,7 @@ function PaymentPage() {
           <th>Member</th><th>Product</th><th>Method</th><th>Total</th><th>Status</th><th>Created</th><th></th>
         </tr></thead><tbody>
           {orders.map((o) => <tr key={o.id}>
-            <td>{o.email || o.id.slice(0, 8)}</td><td>{o.product_title || o.tier}</td><td>{o.method === "manual-bank" ? "Manual bank" : o.method === "xendit" ? "Xendit" : o.method === "mayar" ? "Mayar" : o.method === "stripe" ? "Stripe" : "Moota"}</td><td>{idr(o.total)}</td>
+            <td>{o.email || o.id.slice(0, 8)}</td><td>{o.product_title || o.tier}</td><td>{o.method === "manual-bank" ? "Manual bank" : o.method === "xendit" ? "Xendit" : o.method === "mayar" ? "Mayar" : o.method === "stripe" ? "Stripe" : o.method === "singapay" ? "SingaPay" : "Moota"}</td><td>{idr(o.total)}</td>
             <td className={`pay-badge pay-${o.status}`}>{o.status}</td>
             <td>{o.created_at.slice(0, 16).replace("T", " ")}</td>
             <td>{o.status !== "paid" &&

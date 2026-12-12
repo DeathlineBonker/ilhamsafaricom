@@ -221,3 +221,68 @@ describe("stripe provider", () => {
     expect(seen.init.headers["Idempotency-Key"]).toBe("order-ord1");
   });
 });
+
+import { createSingaPayPaymentLink, normalizeJson, singapayWebhookRefs, validateSingaPayWebhook, verifySingaPayWebhook, SINGAPAY_WEBHOOK_ENDPOINT } from "../src/providers/singapay";
+describe("singapay provider", () => {
+  const cfg = { clientId: "cid", apiKey: "akey", clientSecret: "csecret", accountId: "01ULID", apiBase: "https://sandbox-payment-b2b.singapay.id" };
+  const orderId = "123e4567-e89b-12d3-a456-426614174000";
+  test("method only when configured", () => {
+    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, singapayConfigured: true }).map(m => m.id)).toEqual(["singapay"]);
+    expect(isPaymentMethodId("singapay")).toBe(true);
+  });
+  const wh = (over: any = {}) => ({ success: true, data: {
+    transaction: { reference_number: "18917720251110094037705", type: "pl", status: "paid",
+      amount: { value: "99000.00", currency: "IDR" } },
+    additional_info: { payment_link: { id: 189, reff_no: orderId, total_amount: "99000.00",
+      optional_metadata: { order_id: orderId } } }, ...over } });
+  test("webhook validation amount/currency/status/link", () => {
+    const order = { id: orderId, total: 99000, provider_invoice_id: "189" };
+    expect(validateSingaPayWebhook(wh(), order)).toBe("18917720251110094037705");
+    expect(singapayWebhookRefs(wh()).paymentLinkId).toBe("189");
+    const badAmount = wh(); badAmount.data.transaction.amount.value = "1000.00";
+    badAmount.data.additional_info.payment_link.total_amount = "1000.00";
+    expect(validateSingaPayWebhook(badAmount, order)).toBeNull();
+    const unpaid = wh(); unpaid.data.transaction.status = "pending";
+    expect(validateSingaPayWebhook(unpaid, order)).toBeNull();
+    expect(validateSingaPayWebhook(wh(), { ...order, provider_invoice_id: "999" })).toBeNull();
+  });
+  test("signature HMAC-SHA512 normalized JSON + tolerance + tamper", async () => {
+    const raw = JSON.stringify(wh());
+    const t = 1_700_000_000;
+    const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256",
+      new TextEncoder().encode(JSON.stringify(normalizeJson(JSON.parse(raw))))))]
+      .map(b => b.toString(16).padStart(2, "0")).join("");
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(cfg.clientSecret),
+      { name: "HMAC", hash: "SHA-512" }, false, ["sign"]);
+    const sig = [...new Uint8Array(await crypto.subtle.sign("HMAC", key,
+      new TextEncoder().encode(`POST:${SINGAPAY_WEBHOOK_ENDPOINT}:tok123:${hash}:${t}`)))]
+      .map(b => b.toString(16).padStart(2, "0")).join("");
+    const headers = { signature: sig, timestamp: String(t), authorization: "Bearer tok123", partnerId: cfg.apiKey };
+    expect(await verifySingaPayWebhook(cfg, raw, headers, SINGAPAY_WEBHOOK_ENDPOINT, t + 10)).toBe(true);
+    expect(await verifySingaPayWebhook(cfg, raw.replace("99000", "1000"), headers, SINGAPAY_WEBHOOK_ENDPOINT, t + 10)).toBe(false);
+    expect(await verifySingaPayWebhook(cfg, raw, headers, SINGAPAY_WEBHOOK_ENDPOINT, t + 1000)).toBe(false);
+    expect(await verifySingaPayWebhook(cfg, raw, { ...headers, partnerId: "other" }, SINGAPAY_WEBHOOK_ENDPOINT, t)).toBe(false);
+  });
+  test("create payment link: token then v2 link request shape", async () => {
+    const calls: any[] = [];
+    const fake = async (url: string, init: any) => { calls.push({ url, init });
+      return { ok: true, json: async () => url.includes("access-token")
+        ? { status: 200, success: true, data: { access_token: "jwt123" } }
+        : { status: 200, success: true, data: { id: 189, payment_url: "https://pay.singapay.id/x" } } }; };
+    const link = await createSingaPayPaymentLink(cfg, {
+      orderId, amount: 99000, description: "Premium membership",
+      successUrl: "https://s/ok", expiredUrl: "https://s/no",
+      expiresAt: "2026-12-13T00:00:00.000Z", customerName: "A", customerEmail: "a@b.c" }, fake as any);
+    expect(link).toEqual({ id: "189", payment_url: "https://pay.singapay.id/x" });
+    expect(calls[0].url).toBe("https://sandbox-payment-b2b.singapay.id/api/v1.1/access-token/b2b");
+    expect(calls[0].init.headers["X-PARTNER-ID"]).toBe("akey");
+    expect(calls[0].init.headers["X-CLIENT-ID"]).toBe("cid");
+    expect(calls[0].init.headers["X-Signature"]).toHaveLength(128);
+    expect(calls[1].url).toBe("https://sandbox-payment-b2b.singapay.id/api/v2.0/payment-link/01ULID");
+    expect(calls[1].init.headers.Authorization).toBe("Bearer jwt123");
+    const body = JSON.parse(calls[1].init.body);
+    expect(body.reff_no).toBe(orderId); expect(body.total_amount).toBe(99000);
+    expect(body.payment_link_type).toBe("total"); expect(body.max_usage).toBe(1);
+    expect(body.optional_metadata.order_id).toBe(orderId);
+  });
+});

@@ -5,10 +5,11 @@ import { COMMUNITY_ID } from "../../../plugins/community/src/constants";
 import { ensureMember } from "../../../plugins/community/src/store";
 import { TIER_SLOTS, safeErrorMessage, type TierSlot } from "../../../plugins/community/src/rules";
 import {
-  applyMayarWebhook, applyMutations, applyStripeEvent, applyXenditCallback, checkPayments, createOrder, getOrder, mayarPaymentForOrder, paymentSettings, stripeCheckoutForOrder, xenditInvoiceForOrder,
+  applyMayarWebhook, applyMutations, applySingaPayWebhook, applyStripeEvent, applyXenditCallback, checkPayments, createOrder, getOrder, mayarPaymentForOrder, paymentSettings, singapayLinkForOrder, stripeCheckoutForOrder, xenditInvoiceForOrder,
 } from "../../../plugins/payment/src/orders";
 import { verifyCallbackToken } from "../../../plugins/payment/src/providers/xendit";
 import { verifyStripeSignature } from "../../../plugins/payment/src/providers/stripe";
+import { verifySingaPayWebhook } from "../../../plugins/payment/src/providers/singapay";
 import { parseMutations, verifyWebhookSignature } from "../../../plugins/payment/src/moota";
 import { isPaymentMethodId } from "../../../plugins/payment/src/api";
 import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../plugins/community/src/ratelimit";
@@ -38,6 +39,27 @@ export const POST: APIRoute = async ({ locals, request }) => {
     try { payload = JSON.parse(raw); } catch { return json({ error: "Invalid JSON" }, 400); }
     try {
       const paid = await applyMayarWebhook(payload);
+      return json({ ok: true, paid });
+    } catch { return json({ error: "Payment processing failed" }, 500); }
+  }
+  // SingaPay webhook: HMAC-SHA512 signature, no session/CSRF. The
+  // registered transaction_notif_url is /api/payment?provider=singapay
+  // (exact path+query is part of the StringToSign).
+  if (url.searchParams.get("provider") === "singapay") {
+    const rl = await checkRateLimit(await getEnv(), "webhook", clientIp(request));
+    if (!rl.success) return tooManyRequests(rl.retryAfter);
+    const settings = await paymentSettings();
+    const ok = await verifySingaPayWebhook(settings.singapay, raw, {
+      signature: request.headers.get("x-signature"),
+      timestamp: request.headers.get("x-timestamp"),
+      authorization: request.headers.get("authorization"),
+      partnerId: request.headers.get("x-partner-id"),
+    });
+    if (!ok) return json({ error: "Invalid signature" }, 401);
+    let payload: any;
+    try { payload = JSON.parse(raw); } catch { return json({ error: "Invalid JSON" }, 400); }
+    try {
+      const paid = await applySingaPayWebhook(payload);
       return json({ ok: true, paid });
     } catch { return json({ error: "Payment processing failed" }, 500); }
   }
@@ -110,6 +132,10 @@ export const POST: APIRoute = async ({ locals, request }) => {
       }
       if (order.method === "stripe") {
         const redirect = await stripeCheckoutForOrder(order, new URL(request.url).origin);
+        return json({ order, redirect });
+      }
+      if (order.method === "singapay") {
+        const redirect = await singapayLinkForOrder(order, new URL(request.url).origin, user.name ?? "");
         return json({ order, redirect });
       }
       if (order.method === "mayar") {
