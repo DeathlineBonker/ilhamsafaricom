@@ -1,0 +1,202 @@
+// Quests tab (Slice 7): quest list + EditorWindow, mentor review queue.
+import { useEffect, useState } from "react";
+import { call } from "./api";
+import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm } from "./ui";
+import { TIER_LABELS, type QuestRow, type SubmissionRow, type TierSlot } from "../rules";
+
+interface Draft {
+  id?: string; title: string; description: string; points: number;
+  required_tier: TierSlot; status: "draft" | "published";
+}
+const blank = (): Draft => ({
+  title: "", description: "", points: 10, required_tier: "standard", status: "draft",
+});
+
+export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
+  notify: (msg: string) => void;
+  onDirtyChange: (dirty: boolean) => void;
+  selection: string;
+  onSelect: (selection: string) => void;
+}) {
+  const [quests, setQuests] = useState<QuestRow[] | null>(null);
+  const [queue, setQueue] = useState<SubmissionRow[]>([]);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [dialog, ask] = useConfirm();
+
+  const load = () => call<{ quests: QuestRow[]; submissions: SubmissionRow[] }>("quests", { action: "list" })
+    .then((d) => { setQuests(d.quests); setQueue(d.submissions); })
+    .catch((e) => setError(String(e.message ?? e)));
+  useEffect(() => { void load(); }, []);
+  useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (!quests || !selection) return;
+    if (selection === "new") { setDraft((d) => d ?? blank()); return; }
+    const found = quests.find((q) => q.id === selection);
+    if (found) setDraft((d) => d?.id === found.id ? d : {
+      id: found.id, title: found.title, description: found.description,
+      points: found.points, required_tier: found.required_tier,
+      status: found.status === "published" ? "published" : "draft",
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quests, selection]);
+
+  const close = async () => {
+    if (dirty && !(await ask({
+      title: "Discard unsaved changes?", confirmLabel: "Discard changes", danger: true,
+    }))) return;
+    setDirty(false); setDraft(null); setError(""); onSelect("");
+  };
+  const edit = (patch: Partial<Draft>) => { setDraft((d) => d && { ...d, ...patch }); setDirty(true); };
+
+  const save = async () => {
+    if (!draft || busy) return;
+    setBusy(true); setError("");
+    try {
+      await call("quests", {
+        action: draft.id ? "update" : "create", id: draft.id,
+        title: draft.title.trim(), description: draft.description,
+        points: draft.points, required_tier: draft.required_tier, status: draft.status,
+      });
+      setDirty(false); setDraft(null); onSelect("");
+      notify(draft.id ? "Quest saved" : "Quest created");
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Save failed");
+    } finally { setBusy(false); }
+  };
+
+  const remove = async (quest: QuestRow) => {
+    if (!(await ask({
+      title: `Delete “${quest.title}”?`,
+      body: "The quest and its submissions are deleted. Points already earned stay.",
+      confirmLabel: "Delete quest", danger: true,
+    }))) return;
+    await call("quests", { action: "delete", id: quest.id });
+    notify("Quest deleted");
+    await load();
+  };
+
+  const review = async (sub: SubmissionRow, decision: "approved" | "rejected") => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await call("quests", {
+        action: "review", submission_id: sub.id, decision,
+        review_note: notes[sub.id] ?? "",
+      });
+      notify(decision === "approved"
+        ? `Approved — +${sub.quest_points} points to ${sub.display_name || "member"}`
+        : "Sent back for more work");
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Review failed");
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="cm-card">
+      {dialog}
+      <SectionHeader title="Quests" action={
+        <button type="button" onClick={() => onSelect("new")}>New quest</button>
+      } />
+      {error && !draft && <p className="cm-error">{error}</p>}
+      {quests === null && <p className="cm-muted">Loading quests…</p>}
+      {quests?.length === 0 && <EmptyState>No quests yet. Create the first challenge.</EmptyState>}
+      {quests?.map((quest) => (
+        <Row key={quest.id} onClick={() => onSelect(quest.id)}
+          title={quest.title}
+          badges={<>
+            <Badge variant={tierVariant(quest.required_tier)}>{TIER_LABELS[quest.required_tier]}</Badge>
+            <Badge variant={statusVariant(quest.status)}>{quest.status}</Badge>
+            <Badge>+{quest.points} pts</Badge>
+          </>}
+          meta={`${quest.submission_count} submissions · ${quest.approved_count} approved`}
+          actions={
+            <OverflowMenu>
+              <button type="button" className="cm-ghost" onClick={() => onSelect(quest.id)}>Edit quest</button>
+              <button type="button" className="cm-ghost cm-danger" onClick={() => void remove(quest)}>Delete quest</button>
+            </OverflowMenu>
+          } />
+      ))}
+
+      <SectionHeader title={`Review queue (${queue.length})`} />
+      {queue.length === 0 && <EmptyState>Nothing waiting for review.</EmptyState>}
+      {queue.map((sub) => (
+        <div key={sub.id} className="cm-review">
+          <p className="cm-review-head">
+            <strong>{sub.display_name || "Member"}</strong> · {sub.quest_title} · +{sub.quest_points} pts
+          </p>
+          {sub.body && <p className="cm-review-body">{sub.body}</p>}
+          {sub.link_url && (
+            <p><a href={sub.link_url} target="_blank" rel="noreferrer">{sub.link_url} ↗</a></p>
+          )}
+          <div className="cm-field-row">
+            <input placeholder="Note to member (optional)" maxLength={500}
+              value={notes[sub.id] ?? ""}
+              onChange={(e) => setNotes((n) => ({ ...n, [sub.id]: e.target.value }))} />
+            <button type="button" disabled={busy} onClick={() => void review(sub, "approved")}>
+              Approve +{sub.quest_points}
+            </button>
+            <button type="button" className="cm-ghost" disabled={busy}
+              onClick={() => void review(sub, "rejected")}>Send back</button>
+          </div>
+        </div>
+      ))}
+
+      {draft && (
+        <EditorWindow title={draft.id ? draft.title || "Edit quest" : "New quest"}
+          onClose={() => void close()}
+          footer={<>
+            <span className="cm-muted">{dirty ? "Unsaved changes" : "Saved"}</span>
+            <span className="cm-actions">
+              <button type="button" className="cm-ghost" onClick={() => void close()}>Cancel</button>
+              <button type="button" disabled={busy || !draft.title.trim()} onClick={() => void save()}>
+                {busy ? "Saving…" : "Save quest"}
+              </button>
+            </span>
+          </>}>
+          <div className="cm-form-grid">
+            <div className="cm-field cm-field--wide">
+              <label>Title</label>
+              <input value={draft.title} maxLength={200} autoFocus
+                onChange={(e) => edit({ title: e.target.value })}
+                placeholder="Ship your first system" />
+            </div>
+            <div className="cm-field cm-field--wide">
+              <label>What must they make? (description)</label>
+              <textarea rows={5} value={draft.description}
+                onChange={(e) => edit({ description: e.target.value })} />
+            </div>
+            <div className="cm-field">
+              <label>Points on approval</label>
+              <input type="number" min={1} max={1000} value={draft.points}
+                onChange={(e) => edit({ points: Math.max(1, Number(e.target.value) || 1) })} />
+            </div>
+            <div className="cm-field">
+              <label>Required tier</label>
+              <select value={draft.required_tier}
+                onChange={(e) => edit({ required_tier: e.target.value as TierSlot })}>
+                {(Object.keys(TIER_LABELS) as TierSlot[]).map((slot) =>
+                  <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
+              </select>
+            </div>
+            <div className="cm-field">
+              <label>Status</label>
+              <select value={draft.status}
+                onChange={(e) => edit({ status: e.target.value as Draft["status"] })}>
+                <option value="draft">Draft</option>
+                <option value="published">Published</option>
+              </select>
+            </div>
+          </div>
+          {error && <p className="cm-error">{error}</p>}
+        </EditorWindow>
+      )}
+    </div>
+  );
+}

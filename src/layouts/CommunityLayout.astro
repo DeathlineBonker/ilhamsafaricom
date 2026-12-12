@@ -6,6 +6,8 @@ import Base from "./Base.astro";
 import type { Community } from "../../plugins/community/src/rules";
 import { memberTier } from "../../plugins/community/src/tiers";
 import { railData } from "../../plugins/community/src/store";
+import { leaderboard } from "../../plugins/community/src/gamification";
+import { levelForPoints } from "../../plugins/community/src/rules";
 
 interface Props {
   title: string;
@@ -13,13 +15,14 @@ interface Props {
   memberCount?: number;
   isMember?: boolean;
   role?: number;
-  activeTab?: "community" | "about" | "classroom" | "calendar" | "none";
+  activeTab?: "community" | "about" | "classroom" | "calendar" | "members" | "quests" | "leaderboard" | "none";
   rail?: boolean;
 }
 const { title, community, memberCount, isMember, role = 0, activeTab = "community", rail = true } = Astro.props;
-const [railInfo, viewerTier] = await Promise.all([
+const [railInfo, viewerTier, topMembers] = await Promise.all([
   rail ? railData() : Promise.resolve(null),
   Astro.locals.user ? memberTier(Astro.locals.user.id) : Promise.resolve("standard" as const),
+  rail ? leaderboard("30d", 5).catch(() => []) : Promise.resolve([]),
 ]);
 const initialsOf = (name: string) =>
   (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
@@ -55,6 +58,9 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
       <a href={base} class:list={["cm__tab", { "cm__tab--active": activeTab === "community" }]}>Community</a>
       <a href={`${base}/classroom`} class:list={["cm__tab", { "cm__tab--active": activeTab === "classroom" }]}>Classroom</a>
       <a href={`${base}/calendar`} class:list={["cm__tab", { "cm__tab--active": activeTab === "calendar" }]}>Calendar</a>
+      <a href={`${base}/members`} class:list={["cm__tab", { "cm__tab--active": activeTab === "members" }]}>Members</a>
+      <a href={`${base}/quests`} class:list={["cm__tab", { "cm__tab--active": activeTab === "quests" }]}>Quests</a>
+      <a href={`${base}/leaderboard`} class:list={["cm__tab", { "cm__tab--active": activeTab === "leaderboard" }]}>Leaderboards</a>
       <a href={`${base}/about`} class:list={["cm__tab", { "cm__tab--active": activeTab === "about" }]}>About</a>
     </nav>
     <div class:list={["cm__grid", { "cm__grid--full": !rail }]}>
@@ -79,6 +85,19 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
             )}
             {showUpgrade && <a class="cm__upgrade" href={`${base}/plans`}>UPGRADE</a>}
             {isMember && <a class="cm__settings" href={`${base}/plans`}>Plans</a>}
+            {topMembers.length > 0 && (
+              <div class="cm__board">
+                <p class="cm__board-title">Leaderboard (30-day)</p>
+                {topMembers.map((m) => (
+                  <div class="cm__board-row">
+                    <span class="cm__board-avatar">{initialsOf(m.display_name || "Member")}<i>{levelForPoints(m.total_points)}</i></span>
+                    <span class="cm__board-name">{m.display_name || "Member"}{m.is_owner === 1 && <span title="Owner"> 👑</span>}</span>
+                    <strong>{m.points}</strong>
+                  </div>
+                ))}
+                <a class="cm__settings" href={`${base}/leaderboard`}>See all leaderboards</a>
+              </div>
+            )}
             </div>
           </div>
         </aside>
@@ -135,5 +154,11 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
   .cm__settings { display: block; margin-top: 10px; text-align: center; font-size: 13.5px; color: inherit; opacity: 0.7; }
   .cm__card-name { margin: 0; font-weight: 700; font-size: 17px; }
   .cm__card-desc { margin: 8px 0 0; font-size: 14px; opacity: 0.75; line-height: 1.5; }
+  .cm__board { margin-top: 18px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); padding-top: 14px; }
+  .cm__board-title { margin: 0 0 10px; font-size: 13px; font-weight: 700; }
+  .cm__board-row { display: flex; align-items: center; gap: 9px; padding: 5px 0; font-size: 13.5px; }
+  .cm__board-avatar { position: relative; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 9.5px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); flex: none; }
+  .cm__board-avatar i { position: absolute; right: -5px; bottom: -5px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 9px; font-style: normal; display: grid; place-items: center; border: 2px solid var(--color-bg, #fff); }
+  .cm__board-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cm__upgrade { display: block; margin-top: 16px; text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; letter-spacing: 0.04em; text-decoration: none; background: #f5c518; color: #1c1a18; }
 </style>

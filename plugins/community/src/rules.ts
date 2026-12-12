@@ -118,6 +118,8 @@ export interface PostRow {
   created_at: string;
   last_comment_at: string | null;
   commenter_names: string | null;
+  author_points?: number;
+  author_is_owner?: number;
 }
 
 export interface CommentRow {
@@ -397,3 +399,50 @@ export function validEventTimes(startsAt: string, endsAt: string): boolean {
   const e = new Date(endsAt).getTime();
   return Number.isFinite(s) && Number.isFinite(e) && e > s;
 }
+
+// ---------- Gamification (Slice 7): points, levels, quests ----------
+// Skool: +1 per like received. Differentiation (owner): quest submissions
+// reviewed by a human mentor grant points; lessons grant small points.
+export const LEVEL_THRESHOLDS = [0, 5, 15, 30, 50, 80, 120, 180, 260] as const;
+export function levelForPoints(points: number): number {
+  let level = 1;
+  LEVEL_THRESHOLDS.forEach((t, i) => { if (points >= t) level = i + 1; });
+  return level;
+}
+export function pointsToNextLevel(points: number): number | null {
+  const next = LEVEL_THRESHOLDS[levelForPoints(points)];
+  return next === undefined ? null : Math.max(0, next - points);
+}
+export interface DirectoryMember {
+  user_id: string; display_name: string; bio: string; tier: string;
+  joined_at: string; points: number; post_count: number;
+  comment_count: number; lessons_done: number; is_owner: number;
+}
+export interface LeaderboardRow {
+  user_id: string; display_name: string; tier: string;
+  points: number; total_points: number; is_owner: number;
+}
+export interface QuestRow {
+  id: string; title: string; description: string; points: number;
+  required_tier: TierSlot; status: string; created_at: string;
+  submission_count: number; approved_count: number;
+  my_status: string | null; my_note: string | null;
+}
+export interface SubmissionRow {
+  id: string; quest_id: string; quest_title: string; quest_points: number;
+  user_id: string; display_name: string; body: string; link_url: string;
+  status: string; review_note: string; created_at: string; reviewed_at: string | null;
+}
+export const questInputSchema = z.object({
+  action: z.enum(["list", "create", "update", "delete", "review"]),
+  id: z.string().max(80).optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+  description: z.string().trim().max(4000).optional(),
+  points: z.number().int().min(1).max(1000).optional(),
+  required_tier: z.enum(TIER_SLOTS).optional(),
+  status: z.enum(["draft", "published"]).optional(),
+  submission_id: z.string().max(80).optional(),
+  decision: z.enum(["approved", "rejected"]).optional(),
+  review_note: z.string().trim().max(500).optional(),
+});
+export type QuestInput = z.infer<typeof questInputSchema>;
