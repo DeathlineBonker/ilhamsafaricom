@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { AdminLogEntry, OverviewStats } from "../rules";
-import { Badge, EmptyState, Row, SectionHeader, tierVariant } from "./ui";
+import { Badge, EditorWindow, EmptyState, Row, SectionHeader, tierVariant } from "./ui";
 
 interface QueueItem {
   kind: "post" | "comment";
@@ -39,6 +39,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState<{ entries: AdminLogEntry[]; total: number; page: number; pages: number } | null>(null);
   const [logFilter, setLogFilter] = useState("");
+  const [reviewing, setReviewing] = useState<QueueItem | null>(null);
   const queueRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async (page = 1) => {
@@ -64,6 +65,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
     try {
       await call("moderate", { action, target_type: targetType, target_id: targetId });
       notify(action === "trust" ? "Author trusted; their queued items are approved." : "Done.");
+      setReviewing(null);
       setChecked(new Set());
       await load(queue?.page ?? 1);
     } catch (e) {
@@ -156,7 +158,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
                 <Row
                   key={`${item.kind}:${item.id}`}
                   selected={idx === focusIdx}
-                  onClick={() => setFocusIdx(idx)}
+                  onClick={() => { setFocusIdx(idx); setReviewing(item); }}
                   title={<>
                     <input type="checkbox" aria-label={`Select ${item.title}`}
                       checked={checked.has(`${item.kind}:${item.id}`)}
@@ -204,6 +206,47 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
           </p>
         )}
       </div>
+
+      {reviewing && (
+        <EditorWindow
+          title={reviewing.kind === "post" ? "Review post" : "Review comment"}
+          onClose={() => setReviewing(null)}
+          footer={<>
+            <span className="cm-foot-note">
+              {reviewing.author_name || "Member"} · {reviewing.created_at.slice(0, 16).replace("T", " ")}
+            </span>
+            <button type="button" className="cm-ghost" disabled={busy}
+              onClick={() => void moderate("trust", "member", reviewing.author_id)}>
+              Trust author
+            </button>
+            <button type="button" className="cm-secondary" disabled={busy}
+              onClick={() => void moderate("hide", reviewing.kind, reviewing.id)}>
+              Hide
+            </button>
+            <button type="button" disabled={busy}
+              onClick={() => void moderate("approve", reviewing.kind, reviewing.id)}>
+              Approve
+            </button>
+          </>}
+        >
+          <p>
+            <Badge variant="muted">{reviewing.kind === "post" ? "Post" : "Comment"}</Badge>{" "}
+            {reviewing.category_label && <Badge variant="neutral">{reviewing.category_label}</Badge>}
+          </p>
+          <h3 style={{ margin: "12px 0 8px", fontSize: 18 }}>{reviewing.title}</h3>
+          {reviewing.kind === "comment" && (
+            <p className="cm-muted">On “{reviewing.post_title}”</p>
+          )}
+          {reviewing.excerpt && reviewing.excerpt !== reviewing.title && (
+            <p style={{ lineHeight: 1.65, maxWidth: "68ch" }}>{reviewing.excerpt}</p>
+          )}
+          <p style={{ marginTop: 20 }}>
+            <a href={`/community/sdq/feed/${reviewing.post_id}`} target="_blank" rel="noreferrer">
+              View post in community ↗
+            </a>
+          </p>
+        </EditorWindow>
+      )}
 
       {stats && <div className="cm-card">
         <SectionHeader title="Recent members" />

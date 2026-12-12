@@ -1,7 +1,8 @@
-// Classroom tab (Stage 3): master-detail with server-side course
-// search/filter/pagination (25/page), bulk actions, drag reorder,
-// whole-row click. Mutations return minimal results; UI reloads the
-// current page only. Selected course stays loaded off-page via get-course.
+// Classroom tab (Stage 6): full-width course list (server search/filter/
+// pagination, bulk, drag reorder). Editing opens an EditorWindow; inside
+// it, Settings | Modules & lessons tabs, and a lesson REPLACES the window
+// content (never an editor below the lesson list). Hash:
+// #classroom/<courseId>[/<lessonId>|/new].
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "./api";
 import { MediaPicker } from "./MediaPicker";
@@ -9,7 +10,7 @@ import { LessonEditor } from "../LessonEditor";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { CourseRow, LessonRow, ModuleRow } from "../rules";
 import {
-  Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader,
+  Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, WindowTabs,
   statusVariant, tierVariant, useConfirm,
 } from "./ui";
 
@@ -56,7 +57,8 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [dialog, ask] = useConfirm();
-  const selected = selection;
+  const [selected, lessonSel = ""] = selection.split("/");
+  const [courseView, setCourseView] = useState<"lessons" | "settings">("lessons");
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
 
@@ -169,12 +171,10 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     );
     if (!result) return;
     setFormSaved(JSON.stringify(form));
-    setForm(null);
-    if (wasNew && result.id) onSelect(result.id);
+    if (wasNew && result.id) { setForm(null); setCourseView("lessons"); onSelect(result.id); }
   };
 
-  const openLesson = async (lesson: LessonRow | "new") => {
-    if (lessonDirty && !(await guardDirty())) return;
+  const openLessonState = (lesson: LessonRow | "new") => {
     setEditingLesson(lesson);
     const vals = lesson === "new"
       ? ["", "", "", ""]
@@ -182,6 +182,40 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     [setLessonTitle, setLessonVideo, setLessonModule, setLessonJson].forEach((fn, i) => fn(vals[i]));
     setLessonSaved(JSON.stringify(vals));
   };
+
+  const guardLesson = async (): Promise<boolean> => {
+    if (!lessonDirty) return true;
+    return ask({
+      title: "Discard unsaved lesson changes?",
+      body: "Your edits to this lesson are not saved yet.",
+      confirmLabel: "Discard changes", danger: true,
+    });
+  };
+
+  const openLesson = async (lesson: LessonRow | "new") => {
+    if (!(await guardLesson())) return;
+    openLessonState(lesson);
+    onSelect(`${selected}/${lesson === "new" ? "new" : lesson.id}`);
+  };
+
+  const closeLesson = async () => {
+    if (!(await guardLesson())) return;
+    setEditingLesson(null);
+    onSelect(selected);
+  };
+
+  // Restore lesson screen from hash (#classroom/<course>/<lesson>|new);
+  // browser Back to the course hash closes it (shell dirty-guards first).
+  useEffect(() => {
+    if (!lessonSel) { if (editingLesson) setEditingLesson(null); return; }
+    if (editingLesson || !selected) return;
+    if (lessonSel === "new") openLessonState("new");
+    else {
+      const lesson = lessons.find((l) => l.id === lessonSel);
+      if (lesson) openLessonState(lesson);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lessonSel, lessons, selected]);
 
   const saveLesson = async () => {
     if (!editingLesson || !selected) return;
@@ -193,6 +227,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     try { localStorage.removeItem(`sdq-lesson-draft:${editingLesson === "new" ? `new:${selected}` : editingLesson.id}`); } catch { /* ignore */ }
     setLessonSaved(JSON.stringify([lessonTitle, lessonVideo, lessonModule, lessonJson]));
     setEditingLesson(null);
+    onSelect(selected);
   };
 
   const move = (target: string, targetId: string, direction: string) =>
@@ -241,6 +276,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     if (id === selected) return;
     if (!(await guardDirty())) return;
     setEditingLesson(null);
+    setCourseView("lessons");
     onSelect(id);
   };
 
@@ -341,176 +377,211 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     </>
   );
 
-  const detail = (
-    <>
-      {selectedCourse && !form && (
-        <div className="cm-actions" style={{ marginTop: 0 }}>
-          <button type="button" className="cm-secondary" disabled={!!busy} onClick={() => void openCourseForm(selectedCourse)}>
-            Edit course settings
-          </button>
+  const courseForm = form && (
+    <div>
+      {formDirty && <p><Badge variant="gold">Unsaved changes</Badge></p>}
+      <label>Title</label>
+      <input value={form.title} maxLength={200} autoFocus={!form.id}
+        onChange={(e) => setForm({ ...form, title: e.target.value })} />
+      <label>Description</label>
+      <textarea rows={3} value={form.description} maxLength={2000}
+        onChange={(e) => setForm({ ...form, description: e.target.value })} />
+      <MediaPicker label="Cover image" value={form.cover_url}
+        onChange={(url) => setForm({ ...form, cover_url: url })} />
+      <div className="cm-form-grid">
+        <div className="cm-field">
+          <label>Required tier</label>
+          <select value={form.required_tier} onChange={(e) => setForm({ ...form, required_tier: e.target.value })}>
+            {TIER_SLOTS.map((slot) => <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
+          </select>
         </div>
-      )}
-      {form && (
-        <div className="cm-tier">
-          <h3>{form.id ? "Edit course" : "New course"}{formDirty && <Badge variant="gold">Unsaved</Badge>}</h3>
-          <label>Title</label>
-          <input value={form.title} maxLength={200} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-          <label>Description</label>
-          <textarea rows={3} value={form.description} maxLength={2000}
-            onChange={(e) => setForm({ ...form, description: e.target.value })} />
-          <MediaPicker label="Cover image" value={form.cover_url}
-            onChange={(url) => setForm({ ...form, cover_url: url })} />
-          <div className="cm-form-grid">
-            <div className="cm-field">
-              <label>Required tier</label>
-              <select value={form.required_tier} onChange={(e) => setForm({ ...form, required_tier: e.target.value })}>
-                {TIER_SLOTS.map((slot) => <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
-              </select>
-            </div>
-            <div className="cm-field">
-              <label>Status</label>
-              <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                <option value="draft">Draft (members cannot see it)</option>
-                <option value="published">Published</option>
-              </select>
-            </div>
-          </div>
-          <div className="cm-actions">
-            <button type="button" disabled={!form.title.trim() || !!busy} onClick={() => void saveCourse()}>
-              {form.id ? "Save course" : "Create course"}
-            </button>
-            <button type="button" className="cm-ghost" disabled={!!busy} onClick={async () => {
-              if (await guardDirty()) setForm(null);
-            }}>Cancel</button>
-          </div>
+        <div className="cm-field">
+          <label>Status</label>
+          <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+            <option value="draft">Draft (members cannot see it)</option>
+            <option value="published">Published</option>
+          </select>
         </div>
-      )}
+      </div>
+    </div>
+  );
 
-      {selectedCourse && (
-        <div className="cm-tier">
-          <h3>Modules & lessons</h3>
-          {modules.length > 10 && (
-            <div className="cm-list-tools">
-              <input type="search" value={moduleSearch} placeholder="Search modules…"
-                aria-label="Search modules" onChange={(e) => setModuleSearch(e.target.value)} />
-            </div>
-          )}
-          {modules.filter((m) => !moduleSearch || m.title.toLowerCase().includes(moduleSearch.toLowerCase())).map((m) => (
-            <Row
-              key={m.id}
-              {...(moduleSearch ? {} : dragProps("module", m.id))}
-              title={renamingModule?.id === m.id ? (
-                <span className="cm-inline-edit">
-                  <input autoFocus value={renamingModule.title}
-                    onChange={(e) => setRenamingModule({ id: m.id, title: e.target.value })}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && renamingModule.title.trim()) {
-                        void act({ action: "rename-module", module_id: m.id, course_id: selected, title: renamingModule.title.trim() }, "Module renamed.");
-                        setRenamingModule(null);
-                      }
-                      if (e.key === "Escape") setRenamingModule(null);
-                    }} />
-                  <button type="button" className="cm-ghost" disabled={!!busy || !renamingModule.title.trim()} onClick={() => {
-                    void act({ action: "rename-module", module_id: m.id, course_id: selected, title: renamingModule.title.trim() }, "Module renamed.");
-                    setRenamingModule(null);
-                  }}>Save</button>
-                  <button type="button" className="cm-ghost" onClick={() => setRenamingModule(null)}>Cancel</button>
-                </span>
-              ) : m.title}
-              badges={<Badge variant="muted">Module</Badge>}
-              actions={<>
-                <button type="button" className="cm-icon-btn" aria-label={`Move ${m.title} up`} disabled={!!busy} onClick={() => move("module", m.id, "up")}>↑</button>
-                <button type="button" className="cm-icon-btn" aria-label={`Move ${m.title} down`} disabled={!!busy} onClick={() => move("module", m.id, "down")}>↓</button>
-                <OverflowMenu>
-                  <button type="button" className="cm-ghost" onClick={() => setRenamingModule({ id: m.id, title: m.title })}>Rename module</button>
-                  <button type="button" className="cm-danger" disabled={!!busy} onClick={async () => {
-                    if (await ask({
-                      title: `Delete module "${m.title}"?`,
-                      body: "Lessons stay in the course, ungrouped. This cannot be undone.",
-                      confirmLabel: "Delete module", danger: true,
-                    })) void act({ action: "delete-module", module_id: m.id, course_id: selected }, "Module deleted.");
-                  }}>Delete module</button>
-                </OverflowMenu>
-              </>}
-            />
-          ))}
-          <div className="cm-filters">
-            <input value={moduleTitle} placeholder="New module title"
-              onChange={(e) => setModuleTitle(e.target.value)} />
-            <button type="button" className="cm-secondary" disabled={!moduleTitle.trim() || !!busy} onClick={() => {
+  const lessonsScreen = selectedCourse && (
+    <div>
+      <div className="cm-list-tools" style={{ marginTop: 0 }}>
+        <input value={moduleTitle} placeholder="New module title" aria-label="New module title"
+          onChange={(e) => setModuleTitle(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && moduleTitle.trim()) {
               void act({ action: "create-module", course_id: selected, title: moduleTitle }, "Module created.");
               setModuleTitle("");
-            }}>Create module</button>
-          </div>
-
-          {lessons.length > 10 && (
-            <div className="cm-list-tools">
-              <input type="search" value={lessonSearch} placeholder="Search lessons…"
-                aria-label="Search lessons" onChange={(e) => setLessonSearch(e.target.value)} />
-            </div>
-          )}
-          {lessons.length === 0 && !editingLesson && <EmptyState>No lessons yet.</EmptyState>}
-          {lessons.filter((l) => !lessonSearch || l.title.toLowerCase().includes(lessonSearch.toLowerCase())).map((l) => (
-            <Row
-              key={l.id}
-              {...(lessonSearch ? {} : dragProps("lesson", l.id))}
-              title={l.title}
-              meta={l.module_id ? modules.find((m) => m.id === l.module_id)?.title : undefined}
-              actions={<>
-                <button type="button" className="cm-icon-btn" aria-label={`Move ${l.title} up`} disabled={!!busy} onClick={() => move("lesson", l.id, "up")}>↑</button>
-                <button type="button" className="cm-icon-btn" aria-label={`Move ${l.title} down`} disabled={!!busy} onClick={() => move("lesson", l.id, "down")}>↓</button>
-                <button type="button" className="cm-ghost" disabled={!!busy} onClick={() => void openLesson(l)}>Edit</button>
-                <OverflowMenu>
-                  <button type="button" className="cm-ghost" disabled={!!busy}
-                    onClick={() => void act({ action: "duplicate-lesson", lesson_id: l.id }, "Lesson duplicated.")}>
-                    Duplicate lesson
-                  </button>
-                  <button type="button" className="cm-danger" disabled={!!busy} onClick={async () => {
-                    if (await ask({
-                      title: `Delete lesson "${l.title}"?`,
-                      body: "Member progress for this lesson will be permanently deleted. This cannot be undone.",
-                      confirmLabel: "Delete lesson", danger: true,
-                    })) void act({ action: "delete-lesson", lesson_id: l.id }, "Lesson deleted.");
-                  }}>Delete lesson</button>
-                </OverflowMenu>
-              </>}
-            />
-          ))}
-          {!editingLesson && (
-            <button type="button" disabled={!!busy} onClick={() => void openLesson("new")}>Add lesson</button>
-          )}
-          {editingLesson && (
-            <div>
-              <label>Lesson title</label>
-              <input value={lessonTitle} maxLength={200} onChange={(e) => setLessonTitle(e.target.value)} />
-              <label>Module</label>
-              <select value={lessonModule} onChange={(e) => setLessonModule(e.target.value)}>
-                <option value="">No module</option>
-                {modules.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
-              </select>
-              <label>Video URL (YouTube/Vimeo, optional)</label>
-              <input value={lessonVideo} onChange={(e) => setLessonVideo(e.target.value)} />
-              <label>Lesson content{lessonDirty ? " · unsaved" : ""}</label>
-              <LessonEditor
-                key={editingLesson === "new" ? `new:${selected}` : editingLesson.id}
-                initialJson={editingLesson === "new" ? "" : editingLesson.body_json}
-                draftKey={editingLesson === "new" ? `new:${selected}` : editingLesson.id}
-                onChange={setLessonJson}
-              />
-              <div className="cm-actions">
-                <button type="button" disabled={!lessonTitle.trim() || !!busy} onClick={() => void saveLesson()}>
-                  Save lesson
-                </button>
-                <button type="button" className="cm-ghost" disabled={!!busy} onClick={async () => {
-                  if (await guardDirty()) setEditingLesson(null);
-                }}>Cancel</button>
-              </div>
-            </div>
-          )}
+            }
+          }} />
+        <button type="button" className="cm-secondary" disabled={!moduleTitle.trim() || !!busy} onClick={() => {
+          void act({ action: "create-module", course_id: selected, title: moduleTitle }, "Module created.");
+          setModuleTitle("");
+        }}>Add module</button>
+        <button type="button" disabled={!!busy} style={{ marginTop: 0 }} onClick={() => void openLesson("new")}>
+          Add lesson
+        </button>
+      </div>
+      {modules.length > 10 && (
+        <div className="cm-list-tools">
+          <input type="search" value={moduleSearch} placeholder="Search modules…"
+            aria-label="Search modules" onChange={(e) => setModuleSearch(e.target.value)} />
         </div>
       )}
-    </>
+      {modules.filter((m) => !moduleSearch || m.title.toLowerCase().includes(moduleSearch.toLowerCase())).map((m) => (
+        <Row
+          key={m.id}
+          {...(moduleSearch ? {} : dragProps("module", m.id))}
+          title={renamingModule?.id === m.id ? (
+            <span className="cm-inline-edit">
+              <input autoFocus value={renamingModule.title}
+                onChange={(e) => setRenamingModule({ id: m.id, title: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && renamingModule.title.trim()) {
+                    void act({ action: "rename-module", module_id: m.id, course_id: selected, title: renamingModule.title.trim() }, "Module renamed.");
+                    setRenamingModule(null);
+                  }
+                  if (e.key === "Escape") setRenamingModule(null);
+                }} />
+              <button type="button" className="cm-ghost" disabled={!!busy || !renamingModule.title.trim()} onClick={() => {
+                void act({ action: "rename-module", module_id: m.id, course_id: selected, title: renamingModule.title.trim() }, "Module renamed.");
+                setRenamingModule(null);
+              }}>Save</button>
+              <button type="button" className="cm-ghost" onClick={() => setRenamingModule(null)}>Cancel</button>
+            </span>
+          ) : m.title}
+          badges={<Badge variant="muted">Module</Badge>}
+          meta={<>{lessons.filter((l) => l.module_id === m.id).length} lessons</>}
+          actions={<span onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="cm-icon-btn" aria-label={`Move ${m.title} up`} disabled={!!busy} onClick={() => move("module", m.id, "up")}>↑</button>
+            <button type="button" className="cm-icon-btn" aria-label={`Move ${m.title} down`} disabled={!!busy} onClick={() => move("module", m.id, "down")}>↓</button>
+            <OverflowMenu>
+              <button type="button" className="cm-ghost" onClick={() => setRenamingModule({ id: m.id, title: m.title })}>Rename module</button>
+              <button type="button" className="cm-danger" disabled={!!busy} onClick={async () => {
+                if (await ask({
+                  title: `Delete module "${m.title}"?`,
+                  body: "Lessons stay in the course, ungrouped. This cannot be undone.",
+                  confirmLabel: "Delete module", danger: true,
+                })) void act({ action: "delete-module", module_id: m.id, course_id: selected }, "Module deleted.");
+              }}>Delete module</button>
+            </OverflowMenu>
+          </span>}
+        />
+      ))}
+
+      <h4>Lessons ({lessons.length})</h4>
+      {lessons.length > 10 && (
+        <div className="cm-list-tools">
+          <input type="search" value={lessonSearch} placeholder="Search lessons…"
+            aria-label="Search lessons" onChange={(e) => setLessonSearch(e.target.value)} />
+        </div>
+      )}
+      {lessons.length === 0 && (
+        <EmptyState>No lessons yet. Use Add lesson above to write the first one.</EmptyState>
+      )}
+      {lessons.filter((l) => !lessonSearch || l.title.toLowerCase().includes(lessonSearch.toLowerCase())).map((l) => (
+        <Row
+          key={l.id}
+          onClick={() => void openLesson(l)}
+          {...(lessonSearch ? {} : dragProps("lesson", l.id))}
+          title={l.title}
+          meta={l.module_id ? modules.find((m) => m.id === l.module_id)?.title : "No module"}
+          actions={<span onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="cm-icon-btn" aria-label={`Move ${l.title} up`} disabled={!!busy} onClick={() => move("lesson", l.id, "up")}>↑</button>
+            <button type="button" className="cm-icon-btn" aria-label={`Move ${l.title} down`} disabled={!!busy} onClick={() => move("lesson", l.id, "down")}>↓</button>
+            <button type="button" className="cm-ghost" disabled={!!busy} onClick={() => void openLesson(l)}>Edit</button>
+            <OverflowMenu>
+              <button type="button" className="cm-ghost" disabled={!!busy}
+                onClick={() => void act({ action: "duplicate-lesson", lesson_id: l.id }, "Lesson duplicated.")}>
+                Duplicate lesson
+              </button>
+              <button type="button" className="cm-danger" disabled={!!busy} onClick={async () => {
+                if (await ask({
+                  title: `Delete lesson "${l.title}"?`,
+                  body: "Member progress for this lesson will be permanently deleted. This cannot be undone.",
+                  confirmLabel: "Delete lesson", danger: true,
+                })) void act({ action: "delete-lesson", lesson_id: l.id }, "Lesson deleted.");
+              }}>Delete lesson</button>
+            </OverflowMenu>
+          </span>}
+        />
+      ))}
+    </div>
   );
+
+  // Lesson screen REPLACES the course window content (Stage 6 core rule:
+  // no editor below a list, at any nesting level).
+  const lessonScreen = editingLesson && (
+    <div className="cm-lesson-screen">
+      <label>Lesson title</label>
+      <input value={lessonTitle} maxLength={200} autoFocus={!lessonTitle}
+        onChange={(e) => setLessonTitle(e.target.value)} />
+      <div className="cm-form-grid">
+        <div className="cm-field">
+          <label>Module</label>
+          <select value={lessonModule} onChange={(e) => setLessonModule(e.target.value)}>
+            <option value="">No module</option>
+            {modules.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
+          </select>
+        </div>
+        <div className="cm-field">
+          <label>Video URL (YouTube/Vimeo, optional)</label>
+          <input value={lessonVideo} onChange={(e) => setLessonVideo(e.target.value)} />
+        </div>
+      </div>
+      <label>Lesson content</label>
+      <LessonEditor
+        key={editingLesson === "new" ? `new:${selected}` : editingLesson.id}
+        initialJson={editingLesson === "new" ? "" : editingLesson.body_json}
+        draftKey={editingLesson === "new" ? `new:${selected}` : editingLesson.id}
+        onChange={setLessonJson}
+      />
+    </div>
+  );
+
+  const detail = editingLesson ? lessonScreen : selectedCourse ? (
+    <>
+      <WindowTabs
+        tabs={[["lessons", "Modules & lessons"], ["settings", "Settings"]]}
+        active={courseView}
+        onChange={(id) => {
+          if (id === "settings" && !form) void openCourseForm(selectedCourse);
+          setCourseView(id as "lessons" | "settings");
+        }}
+      />
+      {courseView === "lessons" ? lessonsScreen : courseForm}
+    </>
+  ) : courseForm;
+
+  const windowFooter = editingLesson ? (
+    <>
+      <span className="cm-foot-note">{lessonDirty ? "Unsaved changes" : "Saved"}</span>
+      <button type="button" className="cm-ghost" disabled={!!busy} onClick={() => void closeLesson()}>Cancel</button>
+      <button type="button" disabled={!lessonTitle.trim() || !!busy} onClick={() => void saveLesson()}>
+        Save lesson
+      </button>
+    </>
+  ) : form ? (
+    <>
+      <span className="cm-foot-note">{formDirty ? "Unsaved changes" : "Saved"}</span>
+      <button type="button" className="cm-ghost" disabled={!!busy} onClick={async () => {
+        if (!formDirty || await ask({
+          title: "Discard unsaved changes?", body: "Your edits here are not saved yet.",
+          confirmLabel: "Discard changes", danger: true,
+        })) {
+          if (form.id) setForm(JSON.parse(formSaved) as CourseForm);
+          else { setForm(null); onSelect(""); }
+        }
+      }}>Cancel</button>
+      <button type="button" disabled={!form.title.trim() || !!busy} onClick={() => void saveCourse()}>
+        {form.id ? "Save course" : "Create course"}
+      </button>
+    </>
+  ) : undefined;
+
 
   return (
     <div className="cm-card sec-classroom">
@@ -525,7 +596,14 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
       {list}
       {hasDetail && (
         <EditorWindow
-          title={selectedCourse?.title ?? "New course"}
+          key={editingLesson ? "lesson" : "course"}
+          title={editingLesson
+            ? (editingLesson === "new" ? "New lesson" : lessonTitle || "Lesson")
+            : (selectedCourse?.title ?? "New course")}
+          initialExpanded={!!editingLesson}
+          onBack={editingLesson ? () => void closeLesson() : undefined}
+          backLabel="Lessons"
+          footer={windowFooter}
           onClose={async () => { if (await guardDirty()) { setForm(null); setEditingLesson(null); onSelect(""); } }}
         >
           {detail}

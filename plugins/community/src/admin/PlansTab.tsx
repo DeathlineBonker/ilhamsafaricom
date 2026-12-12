@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { InviteRow, TierRow } from "../rules";
-import { Badge, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm } from "./ui";
+import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm } from "./ui";
 
 interface InviteResult {
   invites: InviteRow[];
@@ -33,6 +33,8 @@ export function PlansTab({ notify, onDirtyChange, params }: {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [copied, setCopied] = useState("");
   const [resending, setResending] = useState("");
+  const [editingSlot, setEditingSlot] = useState("");
+  const [creatingInvite, setCreatingInvite] = useState(false);
   // Invite filter state lives in the URL hash (shareable, refresh-safe).
   useEffect(() => {
     const p = new URLSearchParams();
@@ -119,6 +121,7 @@ export function PlansTab({ notify, onDirtyChange, params }: {
         : { action: "create", tier: inviteTier, max_uses: maxUses, expires_days: expiresDays ? Number(expiresDays) : undefined });
       await loadInvites(invites?.page ?? 1); // preserve filter/search/page (audit M5)
       if (byEmail) setInviteEmail("");
+      setCreatingInvite(false);
       notify(byEmail ? "Email invite sent." : "Invite link created.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Invite failed.");
@@ -136,66 +139,134 @@ export function PlansTab({ notify, onDirtyChange, params }: {
       <div className="cm-card">
         <SectionHeader title="Plans" />
         {error && <p className="cm-error">{error}</p>}
+        {tiers.length === 0 && <EmptyState>Loading plans…</EmptyState>}
         {tiers.map((tier) => {
           const dirty = saved[tier.slot] !== JSON.stringify(tier);
-          const benefits = tier.benefits.split("\n");
+          const benefitCount = tier.benefits.split("\n").filter((l) => l.trim()).length;
           return (
-            <div key={tier.slot} className="cm-tier">
-              <h3>
-                {TIER_LABELS[tier.slot]}
+            <Row
+              key={tier.slot}
+              onClick={() => setEditingSlot(tier.slot)}
+              title={TIER_LABELS[tier.slot]}
+              badges={<>
                 <Badge variant={tierVariant(tier.slot)}>{tier.member_count} members</Badge>
-                {dirty && <Badge variant="gold">Unsaved changes</Badge>}
                 {!tier.active && <Badge variant="muted">Hidden</Badge>}
-              </h3>
-              <div className="cm-plan-grid">
-                <div>
-                  <label>Price label</label>
-                  <input value={tier.price_label} maxLength={40} placeholder="Free"
-                    onChange={(e) => patch(tier.slot, { price_label: e.target.value })} />
-                  <label>Benefits</label>
-                  {benefits.map((line, i) => (
-                    <div key={i} className="cm-benefit-row">
-                      <input value={line} placeholder="Benefit"
-                        onChange={(e) => {
-                          const next = [...benefits];
-                          next[i] = e.target.value;
-                          patch(tier.slot, { benefits: next.join("\n") });
-                        }} />
-                      <button type="button" className="cm-ghost" aria-label={`Remove benefit ${i + 1}`} onClick={() =>
-                        patch(tier.slot, { benefits: benefits.filter((_, j) => j !== i).join("\n") })
-                      }>✕</button>
-                    </div>
-                  ))}
-                  <button type="button" className="cm-ghost"
-                    onClick={() => patch(tier.slot, { benefits: [...benefits, ""].join("\n") })}>
-                    + Add benefit
-                  </button>
-                  <label className="cm-check">
-                    <input type="checkbox" checked={tier.active === 1}
-                      onChange={(e) => patch(tier.slot, { active: e.target.checked ? 1 : 0 })} />
-                    {" "}Active (shown on the plans page)
-                  </label>
-                  {dirty && tierError(tier) && <p className="cm-error">{tierError(tier)}</p>}
-                  <button type="button" disabled={!dirty || !!tierError(tier)} onClick={() => void saveTier(tier)}>
-                    Save {TIER_LABELS[tier.slot]}
-                  </button>
-                </div>
-                <div className="cm-plan-preview" aria-label="Preview">
-                  <strong>{TIER_LABELS[tier.slot]}</strong>
-                  <p className="cm-plan-price">{tier.price_label || "Free"}</p>
-                  <ul>
-                    {benefits.filter(Boolean).map((line, i) => <li key={i}>✓ {line}</li>)}
-                  </ul>
-                  {!tier.active && <p className="cm-muted">Hidden from plans page</p>}
-                </div>
-              </div>
-            </div>
+                {dirty && <Badge variant="gold">Unsaved changes</Badge>}
+              </>}
+              meta={<>{tier.price_label || "Free"} · {benefitCount} benefit{benefitCount === 1 ? "" : "s"}</>}
+              actions={(
+                <button type="button" className="cm-ghost"
+                  onClick={(e) => { e.stopPropagation(); setEditingSlot(tier.slot); }}>
+                  Edit
+                </button>
+              )}
+            />
           );
         })}
       </div>
 
+      {(() => {
+        const tier = tiers.find((t) => t.slot === editingSlot);
+        if (!tier) return null;
+        const dirty = saved[tier.slot] !== JSON.stringify(tier);
+        const benefits = tier.benefits.split("\n");
+        const close = async () => {
+          if (dirty && !(await ask({
+            title: "Discard unsaved changes?",
+            body: `Your edits to the ${TIER_LABELS[tier.slot]} plan are not saved yet.`,
+            confirmLabel: "Discard changes", danger: true,
+          }))) return;
+          if (dirty) {
+            const original = JSON.parse(saved[tier.slot]) as TierRow;
+            setTiers((prev) => prev.map((t) => (t.slot === tier.slot ? original : t)));
+          }
+          setEditingSlot("");
+        };
+        return (
+          <EditorWindow
+            title={`${TIER_LABELS[tier.slot]} plan`}
+            onClose={() => void close()}
+            footer={<>
+              <span className="cm-foot-note">{dirty ? "Unsaved changes" : "Saved"}</span>
+              <button type="button" className="cm-ghost" onClick={() => void close()}>Cancel</button>
+              <button type="button" disabled={!dirty || !!tierError(tier)} onClick={() => void saveTier(tier)}>
+                Save {TIER_LABELS[tier.slot]}
+              </button>
+            </>}
+          >
+            <p>
+              <Badge variant={tierVariant(tier.slot)}>{tier.member_count} members</Badge>{" "}
+              {!tier.active && <Badge variant="muted">Hidden from plans page</Badge>}
+            </p>
+            <div className="cm-plan-grid">
+              <div>
+                <label>Price label</label>
+                <input value={tier.price_label} maxLength={40} placeholder="Free"
+                  onChange={(e) => patch(tier.slot, { price_label: e.target.value })} />
+                <label>Benefits</label>
+                {benefits.map((line, i) => (
+                  <div key={i} className="cm-benefit-row">
+                    <input value={line} placeholder="Benefit" aria-label={`Benefit ${i + 1}`}
+                      onChange={(e) => {
+                        const next = [...benefits];
+                        next[i] = e.target.value;
+                        patch(tier.slot, { benefits: next.join("\n") });
+                      }} />
+                    <button type="button" className="cm-ghost" aria-label={`Remove benefit ${i + 1}`} onClick={() =>
+                      patch(tier.slot, { benefits: benefits.filter((_, j) => j !== i).join("\n") })
+                    }>✕</button>
+                  </div>
+                ))}
+                <button type="button" className="cm-ghost"
+                  onClick={() => patch(tier.slot, { benefits: [...benefits, ""].join("\n") })}>
+                  + Add benefit
+                </button>
+                <label className="cm-check">
+                  <input type="checkbox" checked={tier.active === 1}
+                    onChange={(e) => patch(tier.slot, { active: e.target.checked ? 1 : 0 })} />
+                  {" "}Active (shown on the plans page)
+                </label>
+                {dirty && tierError(tier) && <p className="cm-error">{tierError(tier)}</p>}
+              </div>
+              <div className="cm-plan-preview" aria-label="Preview">
+                <strong>{TIER_LABELS[tier.slot]}</strong>
+                <p className="cm-plan-price">{tier.price_label || "Free"}</p>
+                <ul>
+                  {benefits.filter(Boolean).map((line, i) => <li key={i}>✓ {line}</li>)}
+                </ul>
+                {!tier.active && <p className="cm-muted">Hidden from plans page</p>}
+              </div>
+            </div>
+          </EditorWindow>
+        );
+      })()}
+
       <div className="cm-card">
-        <SectionHeader title={<>Invites{invites ? <span className="cm-muted"> ({invites.total})</span> : ""}</>} />
+        <SectionHeader
+          title={<>Invites{invites ? <span className="cm-muted"> ({invites.total})</span> : ""}</>}
+          action={(
+            <button type="button" className="cm-secondary" disabled={busy}
+              onClick={() => setCreatingInvite(true)}>
+              New invite
+            </button>
+          )}
+        />
+        {creatingInvite && (
+        <EditorWindow
+          title="New invite"
+          onClose={() => setCreatingInvite(false)}
+          footer={<>
+            <button type="button" className="cm-ghost" disabled={busy}
+              onClick={() => setCreatingInvite(false)}>Cancel</button>
+            <button type="button" className="cm-secondary" disabled={busy || !inviteEmail.trim()}
+              onClick={() => void createInvite(true)}>
+              Send email invite
+            </button>
+            <button type="button" disabled={busy} onClick={() => void createInvite(false)}>
+              Create invite link
+            </button>
+          </>}
+        >
         <div className="cm-form-grid">
           <div className="cm-field">
             <label>Tier</label>
@@ -219,14 +290,11 @@ export function PlansTab({ notify, onDirtyChange, params }: {
               onChange={(e) => setInviteEmail(e.target.value)} />
           </div>
         </div>
-        <div className="cm-actions">
-          <button type="button" disabled={busy} onClick={() => void createInvite(false)}>
-            Create invite link
-          </button>
-          <button type="button" className="cm-secondary" disabled={busy || !inviteEmail.trim()} onClick={() => void createInvite(true)}>
-            Send email invite
-          </button>
-        </div>
+        <p className="cm-muted" style={{ marginTop: 16 }}>
+          Create a shareable link, or send the invite to one email address.
+        </p>
+        </EditorWindow>
+        )}
 
         <div className="cm-filters">
           <input placeholder="Search email or code" value={search}
