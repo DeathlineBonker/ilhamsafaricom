@@ -276,3 +276,75 @@ export async function reactivateIfLeft(userId: string): Promise<void> {
     "UPDATE community_memberships SET status = 'active', joined_at = ? WHERE community_id = ? AND user_id = ? AND status = 'left'",
   ).bind(new Date().toISOString(), COMMUNITY_ID, userId).run();
 }
+
+// --- Critical settings guard (visibility / join mode) ---
+// Only Admin (role 50) may request; change applies only after the emailed
+// single-use link is confirmed (POST) within 30 minutes. Token stored hashed.
+const sha256 = async (text: string) => {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+};
+
+export async function userStaffRole(userId: string): Promise<number> {
+  const db = await getDb();
+  const row = await db.prepare(
+    "SELECT staff_role FROM community_memberships WHERE community_id = ? AND user_id = ?",
+  ).bind(COMMUNITY_ID, userId).first<{ staff_role: number }>();
+  return row?.staff_role ?? 0;
+}
+
+async function audit(actor: string, action: string, target: string) {
+  const db = await getDb();
+  await db.prepare(
+    "INSERT INTO community_admin_log (id, community_id, actor, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?, '', ?)",
+  ).bind(crypto.randomUUID(), COMMUNITY_ID, actor, action, target, new Date().toISOString()).run();
+}
+
+export async function createSettingConfirmation(
+  changes: Record<string, string>, requestedBy: string, email: string,
+): Promise<string> {
+  const db = await getDb();
+  const token = [...crypto.getRandomValues(new Uint8Array(32))]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+  const now = new Date();
+  await db.prepare(
+    `INSERT INTO community_setting_confirmations
+       (id, community_id, changes, token_hash, requested_by, email, expires_at, used_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+  ).bind(crypto.randomUUID(), COMMUNITY_ID, JSON.stringify(changes), await sha256(token),
+    requestedBy, email, new Date(now.getTime() + 30 * 60 * 1000).toISOString(), now.toISOString()).run();
+  await audit(requestedBy, "settings.confirmation_requested", JSON.stringify(changes));
+  return token;
+}
+
+export async function peekSettingConfirmation(token: string) {
+  const db = await getDb();
+  const row = await db.prepare(
+    `SELECT changes, requested_by, email, expires_at, used_at
+     FROM community_setting_confirmations WHERE community_id = ? AND token_hash = ?`,
+  ).bind(COMMUNITY_ID, await sha256(token))
+    .first<{ changes: string; requested_by: string; email: string; expires_at: string; used_at: string | null }>();
+  if (!row || row.used_at || row.expires_at <= new Date().toISOString()) return null;
+  return { ...row, changes: JSON.parse(row.changes) as Record<string, string> };
+}
+
+export async function applySettingConfirmation(token: string, actor: string): Promise<Record<string, string> | null> {
+  const db = await getDb();
+  const hash = await sha256(token);
+  const pending = await peekSettingConfirmation(token);
+  if (!pending) return null;
+  // Atomic single-use claim: only the request that flips used_at applies.
+  const claim = await db.prepare(
+    `UPDATE community_setting_confirmations SET used_at = ?
+     WHERE community_id = ? AND token_hash = ? AND used_at IS NULL AND expires_at > ?`,
+  ).bind(new Date().toISOString(), COMMUNITY_ID, hash, new Date().toISOString()).run() as { meta?: { changes?: number } };
+  if (!claim.meta?.changes) return null;
+  const sets: string[] = []; const binds: unknown[] = [];
+  if (pending.changes.visibility) { sets.push("visibility = ?"); binds.push(pending.changes.visibility); }
+  if (pending.changes.join_mode) { sets.push("join_mode = ?"); binds.push(pending.changes.join_mode); }
+  if (!sets.length) return null;
+  await db.prepare(`UPDATE community SET ${sets.join(", ")}, updated_at = ? WHERE id = ?`)
+    .bind(...binds, new Date().toISOString(), COMMUNITY_ID).run();
+  await audit(actor, "settings.confirmation_applied", JSON.stringify(pending.changes));
+  return pending.changes;
+}

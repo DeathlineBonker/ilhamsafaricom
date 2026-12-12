@@ -29,13 +29,20 @@ export interface NotificationRow {
   read_at: string | null; created_at: string;
 }
 
-export async function listNotifications(userId: string, limit = 50): Promise<NotificationRow[]> {
+export const NOTIFICATIONS_PER_PAGE = 30;
+export async function listNotifications(userId: string, page = 1): Promise<{ items: NotificationRow[]; total: number; page: number; pages: number }> {
   const db = await getDb();
+  const totalRow = await db.prepare(
+    "SELECT COUNT(*) AS n FROM community_notifications WHERE community_id = ? AND user_id = ?",
+  ).bind(COMMUNITY_ID, userId).first<{ n: number }>();
+  const total = totalRow?.n ?? 0;
+  const pages = Math.max(1, Math.ceil(total / NOTIFICATIONS_PER_PAGE));
+  const p = Math.min(Math.max(1, page), pages);
   const rows = await db.prepare(
     `SELECT id, kind, text, href, read_at, created_at FROM community_notifications
-     WHERE community_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT ?`,
-  ).bind(COMMUNITY_ID, userId, Math.min(limit, 100)).all<NotificationRow>();
-  return rows.results ?? [];
+     WHERE community_id = ? AND user_id = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+  ).bind(COMMUNITY_ID, userId, NOTIFICATIONS_PER_PAGE, (p - 1) * NOTIFICATIONS_PER_PAGE).all<NotificationRow>();
+  return { items: rows.results ?? [], total, page: p, pages };
 }
 
 export async function unreadCount(userId: string): Promise<number> {
