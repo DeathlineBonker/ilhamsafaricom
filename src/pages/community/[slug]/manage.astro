@@ -1,0 +1,26 @@
+---
+// Manage (Admin-in-Community Slice 1): the existing React admin dashboard,
+// embedded as an island inside the community. Staff only, enforced here
+// server-side; plugin APIs re-check permissions on every call. The CMS
+// dashboard page keeps working — two doors, one UI, until Slice 6.
+import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { CommunityAdmin } from "../../../../plugins/community/src/admin";
+import { communityNotFound } from "../../../../plugins/community/src/notfound";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+
+const { slug } = Astro.params;
+if (slug !== COMMUNITY_SLUG) return communityNotFound();
+const community = await getCommunityBySlug(slug);
+if (!community) return communityNotFound();
+const user = Astro.locals.user;
+if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in`);
+if ((user.role ?? 0) < 20) return Astro.redirect(COMMUNITY_PATH);
+await ensureMember(community.id, user);
+---
+
+<CommunityLayout title="Manage" community={community} isMember={true}
+  role={user.role ?? 0} activeTab="manage" rail={false}>
+  <CommunityAdmin client:only="react" />
+  <noscript><p>Manage needs JavaScript.</p></noscript>
+</CommunityLayout>
