@@ -1,4 +1,5 @@
-// Staff-only image upload for community classroom media (Admin Depth B).
+// Image upload: staff for classroom media; signed-in members for feed
+// post images (no SVG for members, smaller cap).
 // Files land in the site's R2 MEDIA bucket under community/ and are served
 // by /api/community/media/<key>. Lesson content itself stays tier-gated;
 // image URLs are unguessable UUIDs.
@@ -15,9 +16,10 @@ const TYPES: Record<string, string> = {
 
 export const POST: APIRoute = async ({ request, locals }) => {
   const user = (locals as { user?: { role?: number } }).user;
-  if (!user || (user.role ?? 0) < 20) {
-    return Response.json({ success: false, error: { message: "Staff only" } }, { status: 403 });
+  if (!user) {
+    return Response.json({ success: false, error: { message: "Sign in first" } }, { status: 401 });
   }
+  const isStaff = (user.role ?? 0) >= 20;
   if (request.headers.get("X-EmDash-Request") !== "1") {
     return Response.json({ success: false, error: { message: "CSRF" } }, { status: 403 });
   }
@@ -27,10 +29,13 @@ export const POST: APIRoute = async ({ request, locals }) => {
     return Response.json({ success: false, error: { message: "No file" } }, { status: 400 });
   }
   const ext = TYPES[file.type];
+  if (!isStaff && file.type === "image/svg+xml") {
+    return Response.json({ success: false, error: { message: "Images only (png, jpg, webp, gif)" } }, { status: 400 });
+  }
   if (!ext) {
     return Response.json({ success: false, error: { message: "Images only (png, jpg, webp, gif, svg)" } }, { status: 400 });
   }
-  if (file.size > MAX_BYTES) {
+  if (file.size > (isStaff ? MAX_BYTES : 5 * 1024 * 1024)) {
     return Response.json({ success: false, error: { message: "Max 10 MB" } }, { status: 400 });
   }
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };

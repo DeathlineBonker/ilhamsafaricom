@@ -23,3 +23,20 @@ describe("slugifyCategory", () => {
     expect(slugifyCategory("  Wins! ")).toBe("wins");
   });
 });
+
+import { linkify, createPostSchema } from "../src/rules";
+describe("linkify (Feed Depth)", () => {
+  test("wraps http(s) urls, trailing punctuation outside", () => {
+    expect(linkify("see https://example.com/a.")).toContain('<a href="https://example.com/a"');
+    expect(linkify("see https://example.com/a.")).toEndWith("</a>.");
+  });
+  test("escapes html, no javascript: links", () => {
+    const out = linkify('<script>alert(1)</script> javascript:alert(1)');
+    expect(out).not.toContain("<script>");
+    expect(out).not.toContain("<a ");
+  });
+  test("image_url only own media", () => {
+    expect(createPostSchema.safeParse({ title: "t", image_url: "/api/community/media/community/abc-123.png" }).success).toBe(true);
+    expect(createPostSchema.safeParse({ title: "t", image_url: "https://evil.example/x.png" }).success).toBe(false);
+  });
+});

@@ -307,6 +307,9 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     ]) await db.prepare(statement).run();
     await addColumn("community_lessons", "module_id", "module_id TEXT");
     await addColumn("community_lessons", "body_json", "body_json TEXT NOT NULL DEFAULT ''");
+    // Feed Depth: post image + edited marker (guarded, idempotent).
+    await addColumn("community_posts", "image_url", "image_url TEXT NOT NULL DEFAULT ''");
+    await addColumn("community_posts", "edited_at", "edited_at TEXT");
     // Seed fixed tier slots once here so listTiers() is a pure read
     // (it previously ran 3 INSERT writes on every page load).
     await Promise.all(["standard", "premium", "vip"].map((slot) =>

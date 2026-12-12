@@ -78,7 +78,7 @@ export async function deleteCategory(id: string): Promise<Category[]> {
 const POST_SELECT = `
   SELECT p.id, p.author_id, COALESCE(pr.display_name, '') AS author_name,
          c.slug AS category_slug, c.label AS category_label,
-         p.title, p.body, p.status, p.pinned, p.created_at,
+         p.title, p.body, p.status, p.pinned, p.created_at, p.image_url, p.edited_at,
          (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'post' AND l.target_id = p.id) AS like_count,
          COALESCE((SELECT SUM(points) FROM community_point_events pe WHERE pe.user_id = p.author_id AND pe.community_id = p.community_id), 0) AS author_points,
          (p.author_id = (SELECT m2.user_id FROM community_memberships m2 WHERE m2.community_id = p.community_id AND m2.status = 'active' ORDER BY m2.joined_at ASC LIMIT 1)) AS author_is_owner,
@@ -98,12 +98,16 @@ export async function listPosts(
   categorySlug: string | null,
   page: number,
   perPage = 30,
+  query: string | null = null,
 ): Promise<{ posts: PostRow[]; total: number }> {
   const db = await getDb();
-  const where = categorySlug
-    ? "p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL AND c.slug = ?"
-    : "p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL";
-  const binds = categorySlug ? [COMMUNITY_ID, categorySlug] : [COMMUNITY_ID];
+  const q = (query ?? "").trim().slice(0, 100);
+  const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+  const where = "p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL"
+    + (categorySlug ? " AND c.slug = ?" : "")
+    + (q ? " AND (p.title LIKE ? ESCAPE '\\' OR p.body LIKE ? ESCAPE '\\')" : "");
+  const binds: unknown[] = [COMMUNITY_ID,
+    ...(categorySlug ? [categorySlug] : []), ...(q ? [like, like] : [])];
   const [count, rows] = await Promise.all([
     db.prepare(
       `SELECT COUNT(*) AS n FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id WHERE ${where}`,
@@ -178,7 +182,7 @@ async function memberTrust(userId: string): Promise<boolean> {
 
 export async function createPost(
   author: { id: string; role: number },
-  input: { title: string; body: string; category_slug?: string },
+  input: { title: string; body: string; category_slug?: string; image_url?: string },
 ): Promise<{ id: string; status: string }> {
   await assertCanWrite(author);
   const db = await getDb();
@@ -194,10 +198,10 @@ export async function createPost(
   const status = await moderationStatus(author);
   await db
     .prepare(
-      `INSERT INTO community_posts (id, community_id, author_id, category_id, title, body, status, pinned, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+      `INSERT INTO community_posts (id, community_id, author_id, category_id, title, body, status, pinned, created_at, updated_at, image_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
     )
-    .bind(id, COMMUNITY_ID, author.id, categoryId, input.title, input.body, status, now(), now())
+    .bind(id, COMMUNITY_ID, author.id, categoryId, input.title, input.body, status, now(), now(), input.image_url ?? "")
     .run();
   return { id, status };
 }
@@ -458,5 +462,20 @@ export async function deleteComment(userId: string, role: number, commentId: str
   if (!row || (row.author_id !== userId && role < 20)) return false;
   await db.prepare("UPDATE community_comments SET deleted_at = ? WHERE id = ?")
     .bind(new Date().toISOString(), commentId).run();
+  return true;
+}
+
+// Edit own post only (author, never staff-on-behalf). Sets edited_at label.
+export async function editPost(
+  userId: string,
+  input: { post_id: string; title: string; body: string; image_url?: string },
+): Promise<boolean> {
+  const db = await getDb();
+  const row = await db.prepare("SELECT author_id, image_url FROM community_posts WHERE id = ? AND deleted_at IS NULL")
+    .bind(input.post_id).first<{ author_id: string; image_url: string }>();
+  if (!row || row.author_id !== userId) return false;
+  await db.prepare(
+    "UPDATE community_posts SET title = ?, body = ?, image_url = ?, edited_at = ?, updated_at = ? WHERE id = ?",
+  ).bind(input.title, input.body, input.image_url ?? row.image_url ?? "", now(), now(), input.post_id).run();
   return true;
 }
