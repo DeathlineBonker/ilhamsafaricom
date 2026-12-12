@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
-import type { OverviewStats } from "../rules";
+import type { AdminLogEntry, OverviewStats } from "../rules";
 import { Badge, EmptyState, Row, SectionHeader, tierVariant } from "./ui";
 
 interface QueueItem {
@@ -26,29 +26,38 @@ interface Queue {
   pages: number;
 }
 
-export function OverviewTab({ notify }: { notify: (msg: string) => void }) {
+export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
+  notify: (msg: string) => void;
+  moderatorOnly?: boolean;
+  onNavigate?: (tab: string, selection?: string) => void;
+}) {
   const [stats, setStats] = useState<OverviewStats | null>(null);
   const [queue, setQueue] = useState<Queue | null>(null);
   const [error, setError] = useState("");
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [focusIdx, setFocusIdx] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [log, setLog] = useState<{ entries: AdminLogEntry[]; total: number; page: number; pages: number } | null>(null);
+  const [logFilter, setLogFilter] = useState("");
   const queueRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async (page = 1) => {
     try {
-      const [s, q] = await Promise.all([
-        call<OverviewStats>("overview", {}),
-        call<Queue>("moderation", { page }),
-      ]);
-      setStats(s);
+      const q = await call<Queue>("moderation", { page });
       setQueue(q);
+      if (!moderatorOnly) setStats(await call<OverviewStats>("overview", {}));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load overview.");
     }
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+  const loadLog = useCallback(async (page = 1, filter = logFilter) => {
+    try {
+      setLog(await call("overview", { action: "log", page, filter: filter || undefined }));
+    } catch { /* log is admin-only; moderator view simply omits it */ }
+  }, [logFilter]);
+  useEffect(() => { if (!moderatorOnly) void loadLog(1, ""); }, [moderatorOnly]); // eslint-disable-line
 
   const moderate = async (action: string, targetType: string, targetId: string) => {
     setBusy(true);
@@ -94,17 +103,22 @@ export function OverviewTab({ notify }: { notify: (msg: string) => void }) {
     }
   };
 
-  if (!stats) return <div className="cm-card"><p className="cm-muted">Loading overview…</p>{error && <p className="cm-error">{error}</p>}</div>;
+  if (!stats && !moderatorOnly) return <div className="cm-card"><p className="cm-muted">Loading overview…</p>{error && <p className="cm-error">{error}</p>}</div>;
+  const stat = (value: number, label: string, tab: string) => (
+    <button type="button" className="cm-stat" onClick={() => onNavigate?.(tab)} title={`Open ${label}`}>
+      <strong>{value}</strong><span>{label} →</span>
+    </button>
+  );
 
   return (
     <>
-      <div className="cm-card">
+      {stats && <div className="cm-card">
         <div className="cm-stats">
-          <div><strong>{stats.member_count}</strong><span>Members</span></div>
-          <div><strong>{stats.joined_30d}</strong><span>Joined (30d)</span></div>
+          {stat(stats.member_count, "Members", "members")}
+          {stat(stats.joined_30d, "Joined (30d)", "members")}
           <div><strong>{stats.waiting}</strong><span>Waiting for moderation</span></div>
-          <div><strong>{stats.courses}</strong><span>Courses</span></div>
-          <div><strong>{stats.active_invites}</strong><span>Active invites</span></div>
+          {stat(stats.courses, "Courses", "classroom")}
+          {stat(stats.active_invites, "Active invites", "plans")}
         </div>
         <div className="cm-actions">
           {TIER_SLOTS.map((slot) => (
@@ -114,7 +128,7 @@ export function OverviewTab({ notify }: { notify: (msg: string) => void }) {
           ))}
         </div>
         {error && <p className="cm-error">{error}</p>}
-      </div>
+      </div>}
 
       <div className="cm-card">
         <SectionHeader title={<>Moderation queue{queue ? <span className="cm-muted"> ({queue.total})</span> : ""}</>} />
@@ -191,29 +205,50 @@ export function OverviewTab({ notify }: { notify: (msg: string) => void }) {
         )}
       </div>
 
-      <div className="cm-card">
+      {stats && <div className="cm-card">
         <SectionHeader title="Recent members" />
         {stats.recent_members.length === 0 && <EmptyState>No members yet.</EmptyState>}
-        {stats.recent_members.map((m, i) => (
+        {stats.recent_members.map((m) => (
           <Row
-            key={i}
+            key={m.user_id}
             title={m.display_name || m.email}
+            onClick={() => onNavigate?.("members", m.user_id)}
             badges={<Badge variant={tierVariant(m.tier)}>{TIER_LABELS[m.tier as keyof typeof TIER_LABELS] ?? m.tier}</Badge>}
-            meta={<>Joined {m.joined_at.slice(0, 10)}</>}
+            meta={<>{m.email} · Joined {m.joined_at.slice(0, 10)} · click to manage</>}
           />
         ))}
-      </div>
+      </div>}
 
-      {stats.admin_log.length > 0 && (
+      {!moderatorOnly && (
         <div className="cm-card">
-          <SectionHeader title="Recent admin actions" />
-          {stats.admin_log.map((entry, i) => (
+          <SectionHeader title={<>Admin actions{log ? <span className="cm-muted"> ({log.total})</span> : ""}</>} />
+          <div className="cm-filters">
+            <select aria-label="Filter by action" value={logFilter}
+              onChange={(e) => { setLogFilter(e.target.value); void loadLog(1, e.target.value); }}>
+              <option value="">All actions</option>
+              <option value="member.">Member actions</option>
+              <option value="member.tier">Tier changes</option>
+              <option value="course.">Course actions</option>
+              <option value="invite.">Invite actions</option>
+            </select>
+          </div>
+          {log && log.entries.length === 0 && <EmptyState>No admin actions recorded.</EmptyState>}
+          {log?.entries.map((entry, i) => (
             <Row
               key={i}
               title={entry.action}
-              meta={<>{entry.target} · {entry.created_at.slice(0, 16).replace("T", " ")}</>}
+              meta={<>{entry.actor_name} → {entry.target_name} · {entry.created_at.slice(0, 16).replace("T", " ")}</>}
             />
           ))}
+          {log && log.total > 20 && (
+            <p className="cm-pager">
+              <button type="button" className="cm-ghost" disabled={log.page <= 1}
+                onClick={() => void loadLog(log.page - 1)}>← Prev</button>
+              <span> Page {log.page} of {log.pages} </span>
+              <button type="button" className="cm-ghost" disabled={log.page >= log.pages}
+                onClick={() => void loadLog(log.page + 1)}>Next →</button>
+            </p>
+          )}
         </div>
       )}
     </>

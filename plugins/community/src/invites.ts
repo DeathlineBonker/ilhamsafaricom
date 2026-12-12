@@ -77,6 +77,23 @@ export async function revokeInvite(id: string) {
   return listInvites();
 }
 
+export async function getInvite(id: string): Promise<InviteRow | null> {
+  const db = await getDb();
+  return db.prepare("SELECT id, code, tier, email, max_uses, uses, status, created_at, expires_at FROM community_invites WHERE id = ? AND community_id = ?")
+    .bind(id, COMMUNITY_ID).first<InviteRow>();
+}
+
+export async function bulkRevokeInvites(ids: string[]): Promise<{ count: number }> {
+  const db = await getDb();
+  let count = 0;
+  for (const id of ids.slice(0, 500)) {
+    const r = await db.prepare("UPDATE community_invites SET status = 'revoked' WHERE id = ? AND community_id = ? AND status = 'active'")
+      .bind(id, COMMUNITY_ID).run() as { meta?: { changes?: number } };
+    count += r.meta?.changes ?? 0;
+  }
+  return { count };
+}
+
 // Redeem for a signed-in member: grants the invite tier, counts the use.
 export async function redeemInvite(
   inviteCode: string,

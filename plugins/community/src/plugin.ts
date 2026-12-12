@@ -50,7 +50,10 @@ export function createPlugin() {
         input: summaryInputSchema,
         permission: "plugins:manage",
         request: { body: "json" },
-        handler: async () => (await store()).overviewStats(),
+        handler: async (ctx: any) =>
+          ctx.input?.action === "log"
+            ? (await store()).adminLogPage(Number(ctx.input?.page ?? 1) || 1, String(ctx.input?.filter ?? ""))
+            : (await store()).overviewStats(),
       },
       [UPDATE_ROUTE]: {
         input: updateInputSchema,
@@ -106,7 +109,32 @@ export function createPlugin() {
         handler: async (ctx: any) => {
           const i = inviteInputSchema.parse(ctx.input);
           const inv = await invites();
-          if (i.action === "revoke" && i.id) return inv.revokeInvite(i.id);
+          const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
+          if (i.action === "revoke" && i.id) {
+            const out = await inv.revokeInvite(i.id);
+            await (await members()).logAdmin(actor, "invite.revoke", i.id);
+            return out;
+          }
+          if (i.action === "bulk-revoke" && i.ids?.length) {
+            const out = await inv.bulkRevokeInvites(i.ids);
+            await (await members()).logAdmin(actor, "invite.bulk-revoke", `${out.count} invites`);
+            return out;
+          }
+          if (i.action === "resend" && i.id) {
+            const existing = await inv.getInvite(i.id);
+            if (!existing?.email) throw new Error("Only email invites can be resent");
+            if (existing.status !== "active") throw new Error("This invite is no longer active");
+            if (!ctx.email) throw new Error("Email is not configured yet. Set up Mailketing first.");
+            const link = ctx.url(`/community/sdq/join?invite=${existing.code}`);
+            await ctx.email.send({
+              to: existing.email,
+              subject: "You're invited to Self Dev Quest",
+              text: `Join Self Dev Quest: ${link}`,
+              html: `<p>You're invited to <strong>Self Dev Quest</strong>.</p><p><a href="${link}">JOIN NOW</a></p>`,
+            });
+            await (await members()).logAdmin(actor, "invite.resend", existing.email);
+            return { ok: true };
+          }
           if (i.action === "create" || i.action === "email") {
             const created = await inv.createInvite({
               tier: i.tier ?? "standard",
@@ -209,6 +237,8 @@ export function createPlugin() {
           const i = categoryInputSchema.parse(ctx.input);
           const f = await feed();
           if (i.action === "create" && i.label) return f.createCategory(i.label);
+          if (i.action === "rename" && i.id && i.label) return f.renameCategory(i.id, i.label);
+          if (i.action === "reorder" && i.id && i.direction) return f.reorderCategory(i.id, i.direction);
           if (i.action === "delete" && i.id) return f.deleteCategory(i.id);
           return f.listCategories();
         },

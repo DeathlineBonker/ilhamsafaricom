@@ -127,16 +127,13 @@ export async function overviewStats() {
     .all<{ tier: string; n: number }>();
   const recent = await db
     .prepare(
-      `SELECT COALESCE(p.display_name, '') AS display_name, m.email, m.tier, m.joined_at
+      `SELECT m.user_id, COALESCE(p.display_name, '') AS display_name, m.email, m.tier, m.joined_at
        FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
        WHERE m.community_id = ? ORDER BY m.joined_at DESC LIMIT 5`,
     )
     .bind(COMMUNITY_ID)
-    .all<{ display_name: string; email: string; tier: string; joined_at: string }>();
-  const log = await db
-    .prepare("SELECT actor, action, target, created_at FROM community_admin_log WHERE community_id = ? ORDER BY created_at DESC LIMIT 10")
-    .bind(COMMUNITY_ID)
-    .all<{ actor: string; action: string; target: string; created_at: string }>();
+    .all<{ user_id: string; display_name: string; email: string; tier: string; joined_at: string }>();
+  const log = await adminLogPage(1, "");
   return {
     member_count: await countMembers(COMMUNITY_ID),
     waiting:
@@ -147,6 +144,30 @@ export async function overviewStats() {
     tier_counts: Object.fromEntries((tierRows.results ?? []).map((r) => [r.tier, r.n])),
     recent_members: recent.results ?? [],
     joined_30d: await one("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND joined_at >= ?", COMMUNITY_ID, since),
-    admin_log: log.results ?? [],
+    admin_log: log.entries,
   };
+}
+
+// Admin log with human names resolved from profiles/memberships where the
+// stored actor/target is a user id; free-text targets pass through.
+export async function adminLogPage(page = 1, actionFilter = "") {
+  const db = await getDb();
+  const where = actionFilter ? "l.community_id = ? AND l.action LIKE ?" : "l.community_id = ?";
+  const binds: unknown[] = actionFilter ? [COMMUNITY_ID, `${actionFilter}%`] : [COMMUNITY_ID];
+  const totalRow = await db.prepare(`SELECT COUNT(*) AS n FROM community_admin_log l WHERE ${where}`)
+    .bind(...binds).first<{ n: number }>();
+  const total = totalRow?.n ?? 0;
+  const p = Math.max(1, Math.min(page, Math.max(1, Math.ceil(total / 20))));
+  const rows = await db.prepare(
+    `SELECT l.actor, l.action, l.target, l.created_at,
+       COALESCE(ap.display_name, am.email, l.actor) AS actor_name,
+       COALESCE(tp.display_name, tm.email, l.target) AS target_name
+     FROM community_admin_log l
+     LEFT JOIN community_profiles ap ON ap.user_id = l.actor
+     LEFT JOIN community_memberships am ON am.user_id = l.actor AND am.community_id = l.community_id
+     LEFT JOIN community_profiles tp ON tp.user_id = l.target
+     LEFT JOIN community_memberships tm ON tm.user_id = l.target AND tm.community_id = l.community_id
+     WHERE ${where} ORDER BY l.created_at DESC LIMIT 20 OFFSET ?`,
+  ).bind(...binds, (p - 1) * 20).all();
+  return { entries: rows.results ?? [], total, page: p, pages: Math.max(1, Math.ceil(total / 20)) };
 }
