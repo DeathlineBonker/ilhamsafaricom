@@ -15,6 +15,7 @@ import {
   moderate,
 } from "../../../../plugins/community/src/feed";
 import {
+  safeErrorMessage,
   createCommentSchema,
   createPostSchema,
   editPostSchema,
@@ -24,7 +25,7 @@ import { ensureMember, leaveCommunity } from "../../../../plugins/community/src/
 import { logAdmin } from "../../../../plugins/community/src/members";
 import { toggleProgress } from "../../../../plugins/community/src/classroom";
 import { setRsvp } from "../../../../plugins/community/src/events";
-import { reviewSubmission, submitQuest } from "../../../../plugins/community/src/gamification";
+import { reviewSubmission, submitQuest, withdrawQuest } from "../../../../plugins/community/src/gamification";
 import { submitReview } from "../../../../plugins/community/src/reviews";
 import { checkRateLimit, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
@@ -110,6 +111,11 @@ export const POST: APIRoute = async ({ locals, request }) => {
         return json({ error: "Missing event or status" }, 400);
       return json(await setRsvp(user.id, user.role ?? 10, b.event_id, b.status));
     }
+    if (body.action === "withdraw-quest") {
+      const b = body as { submission_id?: string };
+      if (!b.submission_id) return json({ error: "Missing submission_id" }, 400);
+      return json(await withdrawQuest(author, b.submission_id));
+    }
     if (body.action === "submit-quest") {
       const b = body as { quest_id?: string; body?: string; link_url?: string };
       if (!b.quest_id) return json({ error: "Missing quest_id" }, 400);
@@ -137,9 +143,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
     }
     return json({ error: "Unknown action" }, 400);
   } catch (e) {
-    return json(
-      { error: e instanceof Error ? e.message : "Request failed" },
-      400,
-    );
+    // P1-13: DB/driver/Zod internals never reach the client.
+    const message = safeErrorMessage(e, "Request failed. Try again shortly.");
+    return json({ error: message }, message.startsWith("Request failed") ? 500 : 400);
   }
 };

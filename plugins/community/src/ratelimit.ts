@@ -14,6 +14,10 @@ export const RATE_LIMITS = {
   search: { binding: "RL_SEARCH", limit: 60, period: 60 },
   join: { binding: "RL_JOIN", limit: 10, period: 60 },
   checkOrder: { binding: "RL_CHECK_ORDER", limit: 6, period: 60 },
+  // P1-12: order creation and the Moota webhook get their own buckets —
+  // neither shares (or starves) the search/write limits any more.
+  createOrder: { binding: "RL_CREATE_ORDER", limit: 10, period: 60 },
+  webhook: { binding: "RL_WEBHOOK", limit: 60, period: 60 },
 } as const;
 export type RateLimitKind = keyof typeof RATE_LIMITS;
 
@@ -59,11 +63,12 @@ export async function getEnv(): Promise<Record<string, unknown>> {
   return env;
 }
 
-/** Client IP for per-IP limits (Cloudflare sets cf-connecting-ip). */
+/** Client IP for per-IP limits. Only cf-connecting-ip is trusted:
+ *  x-forwarded-for is client-spoofable off Cloudflare (P1-12), so
+ *  without the Cloudflare header everyone shares the "unknown" bucket
+ *  rather than a forgeable per-IP one. */
 export function clientIp(request: Request): string {
-  return request.headers.get("cf-connecting-ip")
-    ?? request.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
-    ?? "unknown";
+  return request.headers.get("cf-connecting-ip")?.trim() || "unknown";
 }
 
 export function tooManyRequests(retryAfter: number): Response {

@@ -3,7 +3,7 @@
 import type { APIRoute } from "astro";
 import { COMMUNITY_ID } from "../../../plugins/community/src/constants";
 import { ensureMember } from "../../../plugins/community/src/store";
-import { TIER_SLOTS, type TierSlot } from "../../../plugins/community/src/rules";
+import { TIER_SLOTS, safeErrorMessage, type TierSlot } from "../../../plugins/community/src/rules";
 import {
   applyMutations, checkPayments, createOrder, getOrder, paymentSettings,
 } from "../../../plugins/payment/src/orders";
@@ -24,15 +24,20 @@ export const POST: APIRoute = async ({ locals, request }) => {
   if (raw.length > MAX_BODY_BYTES) return json({ error: "Payload too large" }, 413);
   // Moota webhook: array of mutations + Signature header, no session/CSRF.
   if (request.headers.get("signature")) {
-    const rl = await checkRateLimit(await getEnv(), "search", `webhook:${clientIp(request)}`);
+    const rl = await checkRateLimit(await getEnv(), "webhook", clientIp(request));
     if (!rl.success) return tooManyRequests(rl.retryAfter);
     const settings = await paymentSettings();
     if (!(await verifyWebhookSignature(settings.webhookSecret, raw, request.headers.get("signature"))))
       return json({ error: "Invalid signature" }, 401);
     let payload: unknown;
     try { payload = JSON.parse(raw); } catch { return json({ error: "Invalid JSON" }, 400); }
-    const paid = await applyMutations(parseMutations(payload));
-    return json({ ok: true, paid });
+    try {
+      const paid = await applyMutations(parseMutations(payload));
+      return json({ ok: true, paid });
+    } catch {
+      // Generic to Moota (it retries); internals stay server-side.
+      return json({ error: "Payment processing failed" }, 500);
+    }
   }
   const user = locals.user;
   if (!user) return json({ error: "Sign in first" }, 401);
@@ -43,6 +48,10 @@ export const POST: APIRoute = async ({ locals, request }) => {
   await ensureMember(COMMUNITY_ID, user);
   try {
     if (body.action === "create-order") {
+      // P1-7/12: order creation is POST-only (checkout page no longer
+      // creates on GET) and rate-limited in its own bucket.
+      const rl = await checkRateLimit(await getEnv(), "createOrder", user.id);
+      if (!rl.success) return tooManyRequests(rl.retryAfter);
       if (!(TIER_SLOTS as readonly string[]).includes(body.tier ?? ""))
         return json({ error: "Unknown plan" }, 400);
       return json({ order: await createOrder(user, body.tier as TierSlot) });
@@ -54,11 +63,23 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const order = await getOrder(body.order_id);
       if (!order || (order.user_id !== user.id && (user.role ?? 0) < 20))
         return json({ error: "Order not found" }, 404);
-      if (order.status === "pending") await checkPayments().catch(() => null);
-      return json({ order: await getOrder(body.order_id) });
+      // P1-7: pending AND expired (late transfer) orders can be checked;
+      // a Moota outage is surfaced, never swallowed as "not confirmed".
+      let checkError = "";
+      if (order.status === "pending" || order.status === "expired") {
+        try {
+          const result = await checkPayments();
+          if (!result.checked) checkError = result.message;
+        } catch {
+          checkError = "Payment check is temporarily unavailable. Your transfer is not lost — try again shortly, or contact the admin.";
+        }
+      }
+      return json({ order: await getOrder(body.order_id), ...(checkError ? { check_error: checkError } : {}) });
     }
     return json({ error: "Unknown action" }, 400);
   } catch (e) {
-    return json({ error: e instanceof Error ? e.message : "Payment failed" }, 400);
+    // P1-13: DB/driver internals never reach the client.
+    const message = safeErrorMessage(e, "Payment failed. Try again shortly.");
+    return json({ error: message }, message.startsWith("Payment failed") ? 500 : 400);
   }
 };

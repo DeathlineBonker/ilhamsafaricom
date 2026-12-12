@@ -404,6 +404,64 @@ export function writeAllowed(role: number, status: string | null): boolean {
 export function checkoutAllowed(currentTier: string, slot: string): boolean {
   return tierRank(slot) > tierRank(currentTier);
 }
+/** Invite redeem is never a ban/leave bypass: active members only (P1-8). */
+export function inviteRedeemAllowed(status: string | null | undefined): boolean {
+  return status === "active";
+}
+/** Only the owner of a still-pending submission may withdraw it (P1-9). */
+export function questWithdrawAllowed(
+  sub: { user_id: string; status: string } | null | undefined, userId: string,
+): boolean {
+  return !!sub && sub.user_id === userId && sub.status === "pending";
+}
+/** Media route access (P1-11): private-community files need an active
+ *  membership (or staff); public files stay world-readable by URL. */
+export function mediaAccessAllowed(
+  visibility: string, status: string | null, role: number,
+): boolean {
+  if (visibility !== "private") return true;
+  return role >= 20 || status === "active";
+}
+/** Media response headers: CSP sandbox neutralises script inside a
+ *  directly-navigated SVG (stored XSS); private files are never shared-
+ *  cached, so revoking membership revokes the image quickly. */
+export function mediaHeaders(contentType: string, isPrivate: boolean): Record<string, string> {
+  return {
+    "Content-Type": contentType,
+    "Cache-Control": isPrivate ? "private, max-age=300" : "public, max-age=31536000, immutable",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "sandbox",
+    "Content-Disposition": "inline",
+  };
+}
+// P1-13: only allowlisted, human-written messages reach the client.
+// DB/driver/Zod internals (SQL text, constraint names, schema paths)
+// collapse to a generic fallback; the real error stays server-side.
+const USER_FACING_ERRORS = new Set([
+  "Another category already uses that name", "Category label needs letters or numbers",
+  "Cover must be a URL", "Email is not configured yet. Set up Mailketing first.",
+  "End must be after start", "Event not found", "Join link must start with https://",
+  "Lesson not found", "Link must start with https://", "Parent comment not found",
+  "Post not found", "Quest already approved — points earned", "Quest not found",
+  "Rating must be 1-5", "Submission already reviewed", "Submission is too long",
+  "Submission not found", "Only a pending submission can be withdrawn",
+  "This course is for a higher tier", "This event is for a higher tier",
+  "This invite is no longer active", "This quest is for a higher tier",
+  "Title is required", "Title, start and end are required",
+  "Write your submission or add a link", "Your membership is not active.",
+  "Standard is free — no payment needed.", "That plan is not available.",
+  "You already have this plan or a higher one.",
+  "Online payment price is not set for this plan yet. Contact the admin.",
+  "Bank account is not configured yet. Contact the admin before paying.",
+  "Could not allocate a unique payment amount. Try again shortly.",
+  "Only email invites can be resent",
+]);
+export function safeErrorMessage(e: unknown, fallback: string): string {
+  if (e instanceof Error && e.name === "ZodError")
+    return "Please check your input and try again.";
+  if (e instanceof Error && USER_FACING_ERRORS.has(e.message)) return e.message;
+  return fallback;
+}
 export function relativeTime(iso: string, now = Date.now()): string {
   const diff = Math.max(0, now - new Date(iso).getTime());
   const m = Math.floor(diff / 60000);
@@ -547,7 +605,7 @@ export interface QuestRow {
   id: string; title: string; description: string; points: number;
   required_tier: TierSlot; status: string; created_at: string;
   submission_count: number; approved_count: number;
-  my_status: string | null; my_note: string | null;
+  my_status: string | null; my_note: string | null; my_submission_id?: string | null;
 }
 export interface SubmissionRow {
   id: string; quest_id: string; quest_title: string; quest_points: number;

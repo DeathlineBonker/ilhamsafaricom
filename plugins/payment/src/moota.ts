@@ -35,6 +35,9 @@ export interface MatchOptions {
   usedMutationIds?: ReadonlySet<string>;
   /** Configured receiving account; enforced when the mutation carries one. */
   accountNumber?: string;
+  /** P1-7 late-payment recovery: a transfer that lands after expiry
+   *  still pays its (expired) order within this grace window. */
+  lateGraceMs?: number;
 }
 const digits = (s: string) => s.replace(/\D/g, "");
 /** Moota dates arrive as ISO or "YYYY-MM-DD HH:mm:ss"; NaN when unusable. */
@@ -48,12 +51,13 @@ export function mutationTime(date?: string): number {
  *  mutation can therefore never pay a future order with the same total. */
 export function mutationInWindow(
   order: { created_at?: string; expires_at?: string }, mutation: Mutation,
+  lateGraceMs = 0,
 ): boolean {
   if (!order.created_at) return true; // legacy/unit orders without window
   const t = mutationTime(mutation.date);
   if (!Number.isFinite(t)) return false;
   if (t < Date.parse(order.created_at) - 10 * 60_000) return false;
-  if (order.expires_at && t > Date.parse(order.expires_at)) return false;
+  if (order.expires_at && t > Date.parse(order.expires_at) + lateGraceMs) return false;
   return true;
 }
 
@@ -73,7 +77,7 @@ export function matchMutations<
     const mutation = credits.find(
       (m) => m.amount === order.total
         && !(m.mutation_id && used.has(m.mutation_id))
-        && mutationInWindow(order, m)
+        && mutationInWindow(order, m, opts.lateGraceMs ?? 0)
         && !(account && m.account_number && digits(m.account_number) !== account),
     );
     if (mutation) {

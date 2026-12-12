@@ -1,10 +1,29 @@
-// Serves community classroom images from the R2 MEDIA bucket.
+// Serves community images from the R2 MEDIA bucket.
+// P1-11: every response carries CSP `sandbox` so a staff SVG navigated
+// to directly cannot run script on this origin (stored XSS); private-
+// community media additionally requires an active membership (or staff)
+// and is never shared-cached, so leaving/being banned revokes access.
+// Public-community media stays world-readable by unguessable URL.
 import type { APIRoute } from "astro";
+import { COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
+import { mediaAccessAllowed, mediaHeaders } from "../../../../../plugins/community/src/rules";
+import { getCommunityBySlug, membershipStatus } from "../../../../../plugins/community/src/store";
 
-export const GET: APIRoute = async ({ params }) => {
+export const prerender = false;
+
+export const GET: APIRoute = async ({ params, locals }) => {
   const key = params.key ?? "";
   if (!key.startsWith("community/") || key.includes("..")) {
     return new Response("Not found", { status: 404 });
+  }
+  const community = await getCommunityBySlug(COMMUNITY_SLUG).catch(() => null);
+  if (!community) return new Response("Not found", { status: 404 }); // fail closed
+  const isPrivate = community.visibility === "private";
+  if (isPrivate) {
+    const user = locals.user;
+    const status = user ? await membershipStatus(community.id, user.id).catch(() => null) : null;
+    if (!mediaAccessAllowed(community.visibility, status, user?.role ?? 0))
+      return new Response("Not found", { status: 404 });
   }
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
   const media = env.MEDIA as
@@ -13,10 +32,6 @@ export const GET: APIRoute = async ({ params }) => {
   const object = await media?.get(key);
   if (!object) return new Response("Not found", { status: 404 });
   return new Response(object.body, {
-    headers: {
-      "Content-Type": object.httpMetadata?.contentType ?? "application/octet-stream",
-      "Cache-Control": "public, max-age=31536000, immutable",
-      "X-Content-Type-Options": "nosniff",
-    },
+    headers: mediaHeaders(object.httpMetadata?.contentType ?? "application/octet-stream", isPrivate),
   });
 };

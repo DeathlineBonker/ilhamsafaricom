@@ -1,10 +1,12 @@
 // Invite data door (Slice 4). Link invites and email-bound invites grant a tier.
 import { COMMUNITY_ID } from "./constants";
-import { inviteUsable, tierRank, type InviteRow, type TierSlot } from "./rules";
+import { inviteRedeemAllowed, inviteUsable, tierRank, type InviteRow, type TierSlot } from "./rules";
 import { getDb } from "./store";
 
-const code = () =>
-  Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) =>
+// P1-8: 12 chars over a 31-symbol alphabet (~59 bits), up from 9 (~45).
+// Existing shorter codes keep working — lookup is by exact code.
+export const inviteCode = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) =>
     "abcdefghjkmnpqrstuvwxyz23456789"[b % 31],
   ).join("");
 
@@ -50,7 +52,7 @@ export async function createInvite(input: {
   const db = await getDb();
   const invite: InviteRow = {
     id: crypto.randomUUID(),
-    code: code(),
+    code: inviteCode(),
     tier: input.tier,
     email: input.email?.toLowerCase() ?? null,
     max_uses: input.email ? 1 : (input.max_uses ?? 1),
@@ -125,7 +127,7 @@ export async function redeemInvite(
     .bind(COMMUNITY_ID, user.id)
     .first<{ tier: TierSlot; status: string }>();
   // Banned/left/non-member cannot redeem (invite is not a ban bypass).
-  if (!member || member.status !== "active") return null;
+  if (!member || !inviteRedeemAllowed(member.status)) return null;
   if (member && tierRank(member.tier) >= tierRank(invite.tier)) return member.tier;
   // Atomic claim (P0): the uses<max_uses guard lives in the UPDATE itself,
   // so two concurrent redeems of a max_uses=1 invite cannot both succeed

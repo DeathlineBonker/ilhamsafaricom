@@ -11,6 +11,8 @@
 		{ "name": "RL_SEARCH", "namespace_id": "731004", "simple": { "limit": 60, "period": 60 } },
 		{ "name": "RL_JOIN", "namespace_id": "731005", "simple": { "limit": 10, "period": 60 } },
 		{ "name": "RL_CHECK_ORDER", "namespace_id": "731006", "simple": { "limit": 6, "period": 60 } },
+		{ "name": "RL_CREATE_ORDER", "namespace_id": "731007", "simple": { "limit": 10, "period": 60 } },
+		{ "name": "RL_WEBHOOK", "namespace_id": "731008", "simple": { "limit": 60, "period": 60 } },
 	],
 	// Top level = staging defaults. Production overrides name + bindings in env.production.
 	"d1_databases": [
@@ -49,6 +51,8 @@
 				{ "name": "RL_SEARCH", "namespace_id": "731004", "simple": { "limit": 60, "period": 60 } },
 				{ "name": "RL_JOIN", "namespace_id": "731005", "simple": { "limit": 10, "period": 60 } },
 				{ "name": "RL_CHECK_ORDER", "namespace_id": "731006", "simple": { "limit": 6, "period": 60 } },
+				{ "name": "RL_CREATE_ORDER", "namespace_id": "731007", "simple": { "limit": 10, "period": 60 } },
+				{ "name": "RL_WEBHOOK", "namespace_id": "731008", "simple": { "limit": 60, "period": 60 } },
 			],
 			"d1_databases": [
 				{
@@ -73,6 +77,8 @@
 				{ "name": "RL_SEARCH", "namespace_id": "731004", "simple": { "limit": 60, "period": 60 } },
 				{ "name": "RL_JOIN", "namespace_id": "731005", "simple": { "limit": 10, "period": 60 } },
 				{ "name": "RL_CHECK_ORDER", "namespace_id": "731006", "simple": { "limit": 6, "period": 60 } },
+				{ "name": "RL_CREATE_ORDER", "namespace_id": "731007", "simple": { "limit": 10, "period": 60 } },
+				{ "name": "RL_WEBHOOK", "namespace_id": "731008", "simple": { "limit": 60, "period": 60 } },
 			],
 			"d1_databases": [
 				{

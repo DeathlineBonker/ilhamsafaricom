@@ -1,11 +1,14 @@
 ---
 // Checkout: exact-total bank transfer (price + unique code), Moota confirms.
+// P1-7: opening this page (GET) never creates an order — creation is an
+// explicit POST to /api/payment (rate-limited). Expired orders keep a
+// recovery path: late transfers match for 72h, admin can mark paid.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, type TierSlot } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
-import { createOrder, getOrder, paymentSettings } from "../../../../plugins/payment/src/orders";
+import { getOrder, paymentSettings } from "../../../../plugins/payment/src/orders";
 import { formatIdr } from "../../../../plugins/payment/src/moota";
 
 const { slug } = Astro.params;
@@ -19,27 +22,47 @@ const isActiveMember = memberStatus === "active" || (user.role ?? 0) >= 20;
 const tierParam = Astro.url.searchParams.get("tier");
 const orderId = Astro.url.searchParams.get("order");
 let order = orderId ? await getOrder(orderId) : null;
-let error = "";
 if (order && order.user_id !== user.id && (user.role ?? 0) < 20) order = null;
-if (!order && (tierParam === "premium" || tierParam === "vip")) {
-  try { order = await createOrder(user, tierParam as TierSlot); }
-  catch (e) { error = e instanceof Error ? e.message : "Could not create order."; }
-}
+const confirmTier = !order && isActiveMember && (tierParam === "premium" || tierParam === "vip")
+  ? (tierParam as TierSlot) : null;
 const [memberCount, settings] = await Promise.all([countMembers(community.id), paymentSettings()]);
 ---
 <CommunityLayout title="Checkout" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user.role ?? 0} activeTab="none">
   <h2 class="co-title">Checkout</h2>
-  {error && <p class="co-error">{error}</p>}
-  {!order && !error && <p>Pick a plan first. <a href={`${COMMUNITY_PATH}/plans`}>See plans</a></p>}
+  {!order && !confirmTier && isActiveMember && <p>Pick a plan first. <a href={`${COMMUNITY_PATH}/plans`}>See plans</a></p>}
+  {!order && !isActiveMember && <p>Your membership is not active, so checkout is unavailable.</p>}
+  {confirmTier && (
+    <div class="co-card">
+      <p class="co-plan">{TIER_LABELS[confirmTier]} membership</p>
+      {settings.bankConfigured ? (
+        <>
+          <p class="co-note">You will get an exact transfer total (price + unique code)
+            and the bank account to pay. The order is valid for 24 hours; a late
+            transfer still counts for 72 hours after expiry.</p>
+          <button class="co-btn" id="co-create" type="button" data-tier={confirmTier}>Create order</button>
+        </>
+      ) : <p class="co-error">Bank account is not configured yet. Contact the admin before paying — no order was created.</p>}
+      <p class="co-status" id="co-create-status" role="status"></p>
+    </div>
+  )}
   {order && order.status === "paid" && (
     <div class="co-card"><p class="co-paid">Paid ✓</p>
       <p>Your {TIER_LABELS[order.tier as TierSlot]} membership is active.</p>
       <a class="co-btn" href={COMMUNITY_PATH}>Go to community</a></div>
   )}
   {order && order.status === "expired" && (
-    <div class="co-card"><p>This order expired.</p>
-      <a class="co-btn" href={`${COMMUNITY_PATH}/checkout?tier=${order.tier}`}>Create a new order</a></div>
+    <div class="co-card" id="co" data-order={order.id}>
+      <p><strong>This order expired.</strong></p>
+      <p class="co-note">Already transferred {formatIdr(order.total)}? Do <strong>not</strong>
+        transfer again. Late transfers are matched automatically for 72 hours after
+        expiry — tap check below. After that, contact the admin with your transfer
+        proof; they can mark this order paid and activate your membership.</p>
+      <button class="co-btn" id="co-check" type="button">I already paid — check now</button>
+      <p class="co-status" id="co-status" role="status"></p>
+      <p class="co-note">Not paid yet? <a href={`${COMMUNITY_PATH}/checkout?tier=${order.tier}`}>Create a new order</a>
+        (new exact total).</p>
+    </div>
   )}
   {order && order.status === "pending" && (
     <div class="co-card" id="co" data-order={order.id}>
@@ -75,11 +98,33 @@ const [memberCount, settings] = await Promise.all([countMembers(community.id), p
         headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
         body: JSON.stringify({ action: "check-order", order_id: box.dataset.order }),
       });
-      const data = (await res.json()) as { order?: { status?: string } };
+      const data = (await res.json()) as { order?: { status?: string }; check_error?: string; error?: string };
       if (data.order?.status === "paid") { location.reload(); return; }
-      status.textContent = "Not confirmed yet. Bank mutations can take a few minutes — try again shortly.";
+      // P1-7: a Moota outage reads as an outage, not "not confirmed".
+      status.textContent = data.check_error ?? data.error
+        ?? "Not confirmed yet. Bank mutations can take a few minutes — try again shortly.";
     } catch { status.textContent = "Check failed. Try again shortly."; }
     btn.disabled = false;
+  });
+  const createBtn = document.getElementById("co-create") as HTMLButtonElement | null;
+  createBtn?.addEventListener("click", async () => {
+    const status = document.getElementById("co-create-status");
+    createBtn.disabled = true;
+    if (status) status.textContent = "Creating order…";
+    try {
+      const res = await fetch("/api/payment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ action: "create-order", tier: createBtn.dataset.tier }),
+      });
+      const data = (await res.json()) as { order?: { id?: string }; error?: string };
+      if (res.ok && data.order?.id) {
+        location.href = `${location.pathname}?order=${data.order.id}`;
+        return;
+      }
+      if (status) status.textContent = data.error ?? "Could not create order. Try again shortly.";
+    } catch { if (status) status.textContent = "Could not create order. Try again shortly."; }
+    createBtn.disabled = false;
   });
 </script>
 <style>

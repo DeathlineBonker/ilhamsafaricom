@@ -41,3 +41,7 @@ export const SETTINGS_KEYS = {
   bankAccountName: "bankAccountName",
 } as const;
 export const ORDER_EXPIRY_HOURS = 24;
+// P1-7: a transfer landing within this window after expiry still pays
+// the expired order automatically; after that, admin recovery (mark
+// paid on the expired order in Payment admin) is the path.
+export const LATE_PAYMENT_GRACE_HOURS = 72;

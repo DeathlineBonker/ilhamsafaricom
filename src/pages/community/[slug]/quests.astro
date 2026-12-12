@@ -71,6 +71,11 @@ const statusLabel: Record<string, string> = {
           {TIER_LABELS[q.required_tier]} · {q.approved_count} completed
           {q.my_status && <> · <strong>{statusLabel[q.my_status] ?? q.my_status}</strong></>}
         </p>
+        {q.my_status === "pending" && q.my_submission_id && (
+          <p class="quest__note">In review. Changed your mind?
+            <button type="button" class="quest__withdraw" data-withdraw={q.my_submission_id}>Withdraw submission</button>
+            <span class="form-msg" role="status"></span></p>
+        )}
         {q.my_status === "rejected" && q.my_note && <p class="quest__note">Mentor: {q.my_note}</p>}
         {q.my_status === "approved" && q.my_note && <p class="quest__note">Mentor: {q.my_note}</p>}
         {!user ? (
@@ -117,6 +122,24 @@ const statusLabel: Record<string, string> = {
         const out = (await res.json().catch(() => null)) as { error?: string } | null;
         msg.textContent = out?.error ?? "Review failed";
         form.querySelectorAll("button").forEach((b) => ((b as HTMLButtonElement).disabled = false));
+      }
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-withdraw]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Withdraw this submission? You can submit again afterwards.")) return;
+      btn.disabled = true;
+      const res = await fetch("/api/community/feed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ action: "withdraw-quest", submission_id: btn.dataset.withdraw }),
+      });
+      if (res.ok) location.reload();
+      else {
+        const out = (await res.json().catch(() => null)) as { error?: string } | null;
+        const msg = btn.parentElement?.querySelector<HTMLElement>(".form-msg");
+        if (msg) msg.textContent = out?.error ?? "Withdraw failed";
+        btn.disabled = false;
       }
     });
   });
@@ -181,4 +204,6 @@ const statusLabel: Record<string, string> = {
   .submit button { align-self: flex-start; font: inherit; font-weight: 650; padding: 9px 18px; border-radius: 999px; border: 0; cursor: pointer; background: #3f5244; color: #fbf9f5; }
   .submit button:disabled { opacity: 0.55; cursor: wait; }
   .form-msg { font-size: 13.5px; opacity: 0.8; }
+  .quest__withdraw { margin-left: 8px; font: inherit; font-size: 13px; font-weight: 650; padding: 5px 12px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); background: none; color: inherit; cursor: pointer; }
+  .quest__withdraw:disabled { opacity: 0.55; }
 </style>
