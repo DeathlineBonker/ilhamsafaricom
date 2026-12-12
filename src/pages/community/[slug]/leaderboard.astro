@@ -4,8 +4,8 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { leaderboard, levelDistribution, memberPoints } from "../../../../plugins/community/src/gamification";
-import { LEVEL_THRESHOLDS, LEVEL_TITLES, levelForPoints, levelTitle, pointsToNextLevel, canReadInside } from "../../../../plugins/community/src/rules";
+import { leaderboard, levelDistribution, levelUnlocks, memberLevel } from "../../../../plugins/community/src/gamification";
+import { LEVEL_THRESHOLDS, LEVEL_TITLES, actionLevelAllowed, canReadInside, pointsToLevel } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 
 const { slug } = Astro.params;
@@ -16,19 +16,33 @@ const user = Astro.locals.user;
 const memberStatus = user ? await ensureMember(community.id, user) : null;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
-const [memberCount, week, month, all, dist, myPoints] = await Promise.all([
+const [memberCount, dist, unlocks, me] = await Promise.all([
   countMembers(community.id),
-  leaderboard("7d", 10), leaderboard("30d", 10), leaderboard("all", 10),
   levelDistribution(),
-  user ? memberPoints(user.id) : Promise.resolve(0),
+  levelUnlocks().catch(() => ({} as Record<number, string[]>)),
+  memberLevel(user?.id ?? null),
 ]);
+// Gate Stage 3: optional leaderboard minimum level (default off).
+// Staff bypass; below the gate rankings are not even fetched.
+const boardMin = community.leaderboard_min_level ?? 0;
+const boardAllowed = actionLevelAllowed(user?.role ?? 0, me.level, boardMin);
+const [week, month, all] = boardAllowed
+  ? await Promise.all([leaderboard("7d", 10), leaderboard("30d", 10), leaderboard("all", 10)])
+  : [[], [], []];
+// Action gates also open at their level: name them on the ladder.
+const ladderUnlocks: Record<number, string[]> = { ...unlocks };
+for (const [min, label] of [
+  [community.post_min_level, "posting"],
+  [community.comment_min_level, "commenting"],
+  [boardMin, "leaderboards"],
+] as const) {
+  if (min > 1) (ladderUnlocks[min] ??= []).push(label);
+}
 const initialsOf = (name: string) =>
   (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
-const myLevel = levelForPoints(myPoints);
-const toNext = pointsToNextLevel(myPoints);
-const floor = LEVEL_THRESHOLDS[myLevel - 1];
-const ceil = LEVEL_THRESHOLDS[myLevel];
-const ringPct = ceil === undefined ? 100 : Math.min(100, Math.round(((myPoints - floor) / (ceil - floor)) * 100));
+const myLevel = me.level;
+const toNext = me.toNext;
+const ringPct = me.pct;
 const boards = [
   { title: "Leaderboard (7-day)", rows: week, plus: true },
   { title: "Leaderboard (30-day)", rows: month, plus: true },
@@ -47,11 +61,17 @@ const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "sho
         </span>
         <div>
           <strong class="self__name">{user.name || "Member"}</strong>
-          <p class="self__level">Level {myLevel} - {levelTitle(myLevel)}</p>
+          <p class="self__level">Level {myLevel} - {me.title} · {me.points} points</p>
           <p class="self__next">
-            {toNext === null ? "Top level reached" : `${toNext} points to level up`}
+            {toNext === null ? "Top level reached" : `${toNext} points to Level ${myLevel + 1}`}
             <button type="button" class="help" id="points-help" aria-label="How points work">?</button>
           </p>
+          {toNext !== null && (
+            <span class="self__bar" role="progressbar" aria-valuenow={ringPct} aria-valuemin="0" aria-valuemax="100"
+              aria-label={`Progress to Level ${myLevel + 1}`}>
+              <span style={`width:${ringPct}%`}></span>
+            </span>
+          )}
         </div>
       </div>
     ) : (
@@ -63,12 +83,28 @@ const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "sho
         <li class:list={[{ "ladder--on": user && myLevel >= i + 1 }]}>
           <span class="ladder__badge">{user && myLevel >= i + 1 ? i + 1 : "🔒"}</span>
           <span class="ladder__main"><strong>Level {i + 1} - {title}</strong>
-            <small>{dist[i]}% of members</small></span>
+            <small>{dist[i]}% of members{ladderUnlocks[i + 1]?.length
+              ? ` · Unlocks ${ladderUnlocks[i + 1].join(", ")}` : ""}</small></span>
         </li>
       ))}
     </ol>
   </section>
   <p class="updated">Last updated: {updated}</p>
+  {!boardAllowed ? (
+    <section class="card gate-cta">
+      <h2>Reach Level {boardMin} to see the leaderboards</h2>
+      <p>You are Level {myLevel} with {me.points} points — {pointsToLevel(me.points, boardMin)} points to go.
+        Earn points from likes on your posts, finished lessons, and approved quests.</p>
+      <span class="self__bar" role="progressbar" aria-valuenow={ringPct} aria-valuemin="0" aria-valuemax="100"
+        aria-label={`Progress to Level ${boardMin}`}>
+        <span style={`width:${Math.min(100, Math.round((me.points / Math.max(1, LEVEL_THRESHOLDS[boardMin - 1])) * 100))}%`}></span>
+      </span>
+      <p class="gate-cta__actions">
+        <a href={`${COMMUNITY_PATH}/quests`}>Do a quest</a>
+        <a href={`${COMMUNITY_PATH}/classroom`}>Finish a lesson</a>
+      </p>
+    </section>
+  ) : (
   <div class="boards">
     {boards.map((b) => (
       <section class="card board">
@@ -88,6 +124,7 @@ const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "sho
       </section>
     ))}
   </div>
+  )}
   <dialog class="points" id="points-dialog" aria-label="How points work">
     <form method="dialog"><button class="points__close" aria-label="Close">✕</button></form>
     <h2>Points</h2>
@@ -128,6 +165,13 @@ const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "sho
   .ladder--on .ladder__badge { background: #f7ecc8; color: #1c1a18; }
   .ladder__main strong { display: block; font-size: 14.5px; }
   .ladder__main small { opacity: 0.65; font-size: 12.5px; }
+  .self__bar { display: block; margin-top: 8px; height: 8px; border-radius: 999px; background: color-mix(in srgb, currentColor 14%, transparent); overflow: hidden; max-width: 260px; }
+  .self__bar span { display: block; height: 100%; background: #2563eb; border-radius: 999px; }
+  .gate-cta h2 { margin: 0 0 8px; font-size: 18px; }
+  .gate-cta p { margin: 0 0 12px; line-height: 1.55; font-size: 14.5px; opacity: 0.85; }
+  .gate-cta .self__bar { max-width: 420px; margin-bottom: 16px; }
+  .gate-cta__actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .gate-cta__actions a { padding: 10px 18px; min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; border-radius: 8px; background: #3f5244; color: #fbf9f5; font-weight: 650; font-size: 14px; text-decoration: none; }
   .updated { font-size: 12.5px; font-style: italic; opacity: 0.6; margin: 12px 2px 16px; }
   .boards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; align-items: start; }
   @media (max-width: 900px) { .boards { grid-template-columns: 1fr; } }

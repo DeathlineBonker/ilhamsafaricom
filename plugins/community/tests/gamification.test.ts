@@ -1,6 +1,11 @@
 // @ts-ignore bun:test types are not installed in this repo
 import { describe, expect, test } from "bun:test";
-import { directoryRoleLabel, isDirectoryAdmin, levelForPoints, levelTitle, pointsToNextLevel, questInputSchema } from "../src/rules";
+import {
+  actionLevelAllowed, directoryRoleLabel, isDirectoryAdmin, levelForPoints,
+  levelGateMessage, levelProgress, levelTitle, normalizeMinLevel,
+  pointsToLevel, pointsToNextLevel, questInputSchema, safeErrorMessage,
+  summarizeUnlocks,
+} from "../src/rules";
 
 describe("levels", () => {
   test("thresholds 1-9", () => {
@@ -44,5 +49,57 @@ describe("directory admin label (Skool parity B)", () => {
     expect(isDirectoryAdmin(1, 0)).toBe(true);
     expect(isDirectoryAdmin(0, 20)).toBe(true);
     expect(isDirectoryAdmin(0, 10)).toBe(false);
+  });
+});
+
+describe("Gate Stage 3 level gates", () => {
+  test("default off: min level 0 allows every member", () => {
+    expect(actionLevelAllowed(0, 1, 0)).toBe(true);
+    expect(actionLevelAllowed(10, 1, 0)).toBe(true);
+  });
+  test("below threshold blocked, at/above allowed", () => {
+    expect(actionLevelAllowed(0, 1, 2)).toBe(false);
+    expect(actionLevelAllowed(0, 2, 2)).toBe(true);
+    expect(actionLevelAllowed(0, 9, 2)).toBe(true);
+  });
+  test("staff bypass at any level", () => {
+    expect(actionLevelAllowed(20, 1, 9)).toBe(true);
+    expect(actionLevelAllowed(50, 1, 9)).toBe(true);
+  });
+  test("normalizeMinLevel clamps garbage to 0-9", () => {
+    expect(normalizeMinLevel(undefined)).toBe(0);
+    expect(normalizeMinLevel("x")).toBe(0);
+    expect(normalizeMinLevel(-3)).toBe(0);
+    expect(normalizeMinLevel(2.9)).toBe(2);
+    expect(normalizeMinLevel(99)).toBe(9);
+  });
+  test("points to a gate level", () => {
+    expect(pointsToLevel(0, 2)).toBe(5);
+    expect(pointsToLevel(4, 2)).toBe(1);
+    expect(pointsToLevel(5, 2)).toBe(0);
+    expect(pointsToLevel(100, 2)).toBe(0);
+  });
+  test("gate message is user-facing through safeErrorMessage", () => {
+    const msg = levelGateMessage("post", 2, 3);
+    expect(msg).toBe("Reach Level 2 to post — 2 points to go.");
+    expect(safeErrorMessage(new Error(msg), "fallback")).toBe(msg);
+    expect(levelGateMessage("comment", 2, 4)).toBe("Reach Level 2 to comment — 1 point to go.");
+    expect(safeErrorMessage(new Error("Reach Level 2 to post — DROP TABLE"), "fallback")).toBe("fallback");
+  });
+  test("levelProgress single shape", () => {
+    expect(levelProgress(0)).toMatchObject({ level: 1, points: 0, toNext: 5, pct: 0 });
+    expect(levelProgress(5)).toMatchObject({ level: 2, toNext: 15, pct: 0 });
+    expect(levelProgress(33015)).toMatchObject({ level: 9, toNext: null, pct: 100 });
+  });
+  test("summarizeUnlocks labels per level, skips level 0/1", () => {
+    expect(summarizeUnlocks([
+      { gate_level: 0, kind: "course", n: 3 },
+      { gate_level: 1, kind: "lesson", n: 2 },
+      { gate_level: 2, kind: "course", n: 1 },
+      { gate_level: 2, kind: "lesson", n: 3 },
+      { gate_level: 3, kind: "quest", n: 1 },
+      { gate_level: 3, kind: "event", n: 2 },
+    ])).toEqual({ 2: ["1 course", "3 lessons"], 3: ["1 quest", "2 events"] });
+    expect(summarizeUnlocks([])).toEqual({});
   });
 });

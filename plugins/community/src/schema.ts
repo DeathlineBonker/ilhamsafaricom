@@ -266,7 +266,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
@@ -429,6 +429,14 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
          WHEN 'premium' THEN 'premium' WHEN 'vip' THEN 'vip' ELSE 'member' END
        WHERE gate_tier IS NULL`,
     ).run();
+    // v9 Gate Stage 3: level gates on post/comment/leaderboard (0 = off,
+    // preserving current behavior) + gate_level on quests/events so the
+    // leaderboard ladder can show what each level unlocks.
+    await addColumn("community", "post_min_level", "post_min_level INTEGER NOT NULL DEFAULT 0");
+    await addColumn("community", "comment_min_level", "comment_min_level INTEGER NOT NULL DEFAULT 0");
+    await addColumn("community", "leaderboard_min_level", "leaderboard_min_level INTEGER NOT NULL DEFAULT 0");
+    await addColumn("community_quests", "gate_level", "gate_level INTEGER NOT NULL DEFAULT 0");
+    await addColumn("community_events", "gate_level", "gate_level INTEGER NOT NULL DEFAULT 0");
     const now = new Date().toISOString();
     await db
       .prepare(

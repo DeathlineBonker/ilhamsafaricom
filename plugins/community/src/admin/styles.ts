@@ -269,6 +269,10 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-gate .cm-check-inline{min-height:44px}
 .cm-gate-effective{font-size:13px;color:var(--cm-graphite);white-space:nowrap}
 .cm-gate--inherited .cm-seg,.cm-gate--inherited .cm-stepper{opacity:.5}
+/* Gate Stage 3: level-gate rows in Settings (stepper reused) */
+.cm-level-gate{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--cm-hairline)}
+.cm-level-gate:last-of-type{border-bottom:0}
+.cm-level-gate__label{font-size:14.5px;font-weight:600}
 @media(max-width:640px){
 .cm-gate{gap:10px}
 .cm-seg{display:flex;width:100%}

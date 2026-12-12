@@ -18,6 +18,9 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [coverUrl, setCoverUrl] = useState("");
   const [joinMode, setJoinMode] = useState("open");
   const [moderation, setModeration] = useState("first_time");
+  // Gate Stage 3: level gates, saved immediately per tap (0 = off).
+  const [levelGates, setLevelGates] = useState({ post: 0, comment: 0, leaderboard: 0 });
+  const [gateBusy, setGateBusy] = useState("");
   const [categories, setCategories] = useState<Category[]>([]);
   const [newCategory, setNewCategory] = useState("");
   const [busy, setBusy] = useState(false);
@@ -46,6 +49,11 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       setCoverUrl(data.community.cover_url);
       setJoinMode(data.community.join_mode);
       setModeration(data.community.moderation_default);
+      setLevelGates({
+        post: data.community.post_min_level ?? 0,
+        comment: data.community.comment_min_level ?? 0,
+        leaderboard: data.community.leaderboard_min_level ?? 0,
+      });
     };
     if (shellSummary) apply(shellSummary);
     else void call<CommunitySummary>("summary", {}).then(apply)
@@ -53,6 +61,28 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     void call<Category[]>("categories", { action: "list" }).then(setCategories).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // One tap = saved. Sends the saved name/description so unsaved edits
+  // above are never silently persisted by a level-gate tap.
+  const saveLevelGate = async (key: "post" | "comment" | "leaderboard", next: number) => {
+    if (!summary || gateBusy) return;
+    const prev = levelGates;
+    setLevelGates({ ...prev, [key]: next });
+    setGateBusy(key);
+    try {
+      const data = await call<CommunitySummary>("update", {
+        name: summary.community.name, description: summary.community.description,
+        post_min_level: key === "post" ? next : prev.post,
+        comment_min_level: key === "comment" ? next : prev.comment,
+        leaderboard_min_level: key === "leaderboard" ? next : prev.leaderboard,
+      });
+      setSummary((cur) => cur ? { ...cur, community: data.community } : cur);
+      notify(next === 0 ? "Level gate off — every member." : `Saved: Level ${next} and up.`);
+    } catch (e) {
+      setLevelGates(prev);
+      setError(e instanceof Error ? e.message : "Could not save level gate.");
+    } finally { setGateBusy(""); }
+  };
 
   const save = async () => {
     if (summary && visibility === "private" && summary.community.visibility !== "private") {
@@ -129,6 +159,29 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
             {busy ? "Saving…" : "Save settings"}
           </button>
         </div>
+      </div>
+
+      <div className="cm-card">
+        <SectionHeader title="Level gates" />
+        <p className="cm-muted">Minimum member level (XP). Off = every member. Staff always bypass. Each tap saves immediately.</p>
+        {([
+          ["post", "Who can post"],
+          ["comment", "Who can comment"],
+          ["leaderboard", "Who can see leaderboards"],
+        ] as const).map(([key, label]) => (
+          <div className="cm-level-gate" key={key}>
+            <span className="cm-level-gate__label">{label}</span>
+            <span className="cm-stepper" role="group" aria-label={label}>
+              <button type="button" disabled={!summary || gateBusy === key || levelGates[key] <= 0}
+                aria-label={`Lower ${label} level`}
+                onClick={() => void saveLevelGate(key, levelGates[key] - 1)}>−</button>
+              <span>{levelGates[key] === 0 ? "Off" : `Level ${levelGates[key]}`}</span>
+              <button type="button" disabled={!summary || gateBusy === key || levelGates[key] >= 9}
+                aria-label={`Raise ${label} level`}
+                onClick={() => void saveLevelGate(key, levelGates[key] + 1)}>+</button>
+            </span>
+          </div>
+        ))}
       </div>
 
       <div className="cm-card">
