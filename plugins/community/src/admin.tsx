@@ -32,6 +32,9 @@ function parseHash(): { tab: string; selection: string; params: string } {
 function CommunityAdmin() {
   const [route, setRoute] = useState(parseHash);
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
+  // Role-aware tabs (audit M17): summary needs plugins:manage; an Editor
+  // moderator only has comments:moderate, so probe and show Overview only.
+  const [moderatorOnly, setModeratorOnly] = useState(false);
   const [toast, setToast] = useState("");
   const dirtyRef = useRef(false);
   const routeRef = useRef(route);
@@ -84,7 +87,14 @@ function CommunityAdmin() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
-    void call<CommunitySummary>("summary", {}).then(setSummary).catch(() => undefined);
+    void call<CommunitySummary>("summary", {}).then(setSummary).catch(async () => {
+      try {
+        await call("moderation", { page: 1 });
+        setModeratorOnly(true);
+        if (routeRef.current.tab !== "overview") navigate("overview");
+      } catch { /* no access at all; tabs will surface the error */ }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const slug = summary?.community.slug ?? "sdq";
@@ -113,7 +123,7 @@ function CommunityAdmin() {
       </p>
       {toast && <p className="cm-toast" role="status">{toast}</p>}
       <div className="cm-tabs" role="tablist">
-        {TABS.map(([id, label]) => (
+        {TABS.filter(([id]) => !moderatorOnly || id === "overview").map(([id, label]) => (
           <button
             key={id}
             type="button"
@@ -126,14 +136,17 @@ function CommunityAdmin() {
           </button>
         ))}
       </div>
-      {route.tab === "overview" && <OverviewTab notify={notify} />}
+      {route.tab === "overview" && (
+        <OverviewTab notify={notify} moderatorOnly={moderatorOnly}
+          onNavigate={(tab, selection = "") => { dirtyRef.current = false; navigate(tab, selection); }} />
+      )}
       {route.tab === "members" && (
         <MembersTab {...tabProps} selection={route.selection} onSelect={onSelect} />
       )}
       {route.tab === "classroom" && (
         <ClassroomTab {...tabProps} selection={route.selection} onSelect={onSelect} />
       )}
-      {route.tab === "plans" && <PlansTab {...tabProps} />}
+      {route.tab === "plans" && <PlansTab {...tabProps} params={route.params} />}
       {route.tab === "settings" && <SettingsTab {...tabProps} />}
     </div>
   );

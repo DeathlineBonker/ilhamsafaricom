@@ -153,6 +153,10 @@ export const css = `
 .cm-list-tools{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 4px;align-items:center}
 .cm-list-tools input[type=search]{flex:2;min-width:160px}
 .cm-list-tools select{flex:1;min-width:110px;width:auto}
+.cm-stat{background:transparent;border:0;padding:0;margin:0;text-align:left;cursor:pointer;color:inherit;font:inherit}
+.cm-stat:hover span{color:var(--cm-sage);text-decoration:underline}
+.cm-inline-edit{display:inline-flex;gap:6px;align-items:center}
+.cm-inline-edit input{width:auto}
 .cm-bulkbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0;padding:10px 12px;border-radius:10px;background:var(--cm-linen);font-size:13px}
 .cm-bulkbar button{margin-top:0}
 .cm-row-check{flex-shrink:0;margin-top:3px}

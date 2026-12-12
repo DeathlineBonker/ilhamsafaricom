@@ -22,6 +22,9 @@ export function SettingsTab({ notify, onDirtyChange }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [deletingCat, setDeletingCat] = useState("");
+  const [catSearch, setCatSearch] = useState("");
+  const [renaming, setRenaming] = useState("");
+  const [renameLabel, setRenameLabel] = useState("");
   const [dialog, ask] = useConfirm();
   const dirty = !!summary && (
     name !== summary.community.name || description !== summary.community.description ||
@@ -47,6 +50,12 @@ export function SettingsTab({ notify, onDirtyChange }: {
   }, []);
 
   const save = async () => {
+    if (summary && visibility === "private" && summary.community.visibility !== "private") {
+      if (!(await ask({ title: "Make the community private?", body: `Visitors will no longer read the feed; only the ${summary.member_count} members see inside. Search engines will drop the pages.`, confirmLabel: "Make private", danger: true }))) return;
+    }
+    if (summary && joinMode === "invite" && summary.community.join_mode !== "invite") {
+      if (!(await ask({ title: "Switch to invite-only joining?", body: "New people can no longer join free; they will need an invite link from Plans & Invites.", confirmLabel: "Invite only", danger: true }))) return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -111,24 +120,56 @@ export function SettingsTab({ notify, onDirtyChange }: {
       </div>
 
       <div className="cm-card">
-        <SectionHeader title="Feed categories" />
-        {categories.length === 0 && <EmptyState>No categories yet.</EmptyState>}
-        {categories.map((c) => (
-          <Row
-            key={c.id}
-            title={c.label}
-            actions={
-              <button type="button" className="cm-danger" disabled={deletingCat === c.id} onClick={async () => {
-                if (!(await ask({ title: `Delete category "${c.label}"?`, body: "Posts in it become uncategorized. This cannot be undone.", confirmLabel: "Delete category", danger: true }))) return;
-                setDeletingCat(c.id);
-                try {
-                  setCategories(await call<Category[]>("categories", { action: "delete", id: c.id }));
-                  notify("Category deleted.");
-                } catch { setError("Could not delete category."); } finally { setDeletingCat(""); }
-              }}>Delete</button>
-            }
-          />
-        ))}
+        <SectionHeader title={<>Feed categories<span className="cm-muted"> ({categories.length})</span></>} />
+        <div className="cm-filters">
+          <input aria-label="Search categories" placeholder="Search categories" value={catSearch}
+            onChange={(e) => setCatSearch(e.target.value)} />
+        </div>
+        {categories.length === 0 && <EmptyState>No categories yet. Add the first one below.</EmptyState>}
+        {categories
+          .filter((c) => c.label.toLowerCase().includes(catSearch.trim().toLowerCase()))
+          .map((c) => {
+            const idx = categories.findIndex((x) => x.id === c.id);
+            const move = (direction: "up" | "down") =>
+              void call<Category[]>("categories", { action: "reorder", id: c.id, direction })
+                .then(setCategories).catch(() => setError("Could not reorder."));
+            return (
+              <Row
+                key={c.id}
+                title={renaming === c.id ? (
+                  <span className="cm-inline-edit">
+                    <input aria-label="Category name" value={renameLabel} maxLength={60} autoFocus
+                      onChange={(e) => setRenameLabel(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Escape") setRenaming(""); }} />
+                    <button type="button" className="cm-secondary" disabled={!renameLabel.trim()} onClick={() => {
+                      void call<Category[]>("categories", { action: "rename", id: c.id, label: renameLabel.trim() })
+                        .then((rows) => { setCategories(rows); setRenaming(""); notify("Category renamed."); })
+                        .catch((e) => setError(e instanceof Error ? e.message : "Rename failed."));
+                    }}>Save</button>
+                    <button type="button" className="cm-ghost" onClick={() => setRenaming("")}>Cancel</button>
+                  </span>
+                ) : c.label}
+                badges={<Badge variant="muted">{c.post_count ?? 0} posts</Badge>}
+                meta={<>/{c.slug}</>}
+                actions={<>
+                  <button type="button" className="cm-ghost" aria-label={`Move ${c.label} up`} disabled={idx <= 0}
+                    onClick={() => move("up")}>↑</button>
+                  <button type="button" className="cm-ghost" aria-label={`Move ${c.label} down`} disabled={idx >= categories.length - 1}
+                    onClick={() => move("down")}>↓</button>
+                  <button type="button" className="cm-ghost" onClick={() => { setRenaming(c.id); setRenameLabel(c.label); }}>Rename</button>
+                  <button type="button" className="cm-danger" disabled={deletingCat === c.id} onClick={async () => {
+                    const n = c.post_count ?? 0;
+                    if (!(await ask({ title: `Delete category "${c.label}"?`, body: n > 0 ? `${n} post${n === 1 ? "" : "s"} in it become uncategorized. This cannot be undone.` : "This cannot be undone.", confirmLabel: "Delete category", danger: true }))) return;
+                    setDeletingCat(c.id);
+                    try {
+                      setCategories(await call<Category[]>("categories", { action: "delete", id: c.id }));
+                      notify("Category deleted.");
+                    } catch { setError("Could not delete category."); } finally { setDeletingCat(""); }
+                  }}>Delete</button>
+                </>}
+              />
+            );
+          })}
         <div className="cm-filters">
           <input id="cm-cat" aria-label="New category" placeholder="New category" value={newCategory} maxLength={60}
             onChange={(e) => setNewCategory(e.target.value)} />

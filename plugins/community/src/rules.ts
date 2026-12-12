@@ -75,11 +75,15 @@ export interface OverviewStats {
   courses: number;
   active_invites: number;
   tier_counts: Record<string, number>;
-  recent_members: { display_name: string; email: string; tier: string; joined_at: string }[];
+  recent_members: { user_id: string; display_name: string; email: string; tier: string; joined_at: string }[];
   joined_30d: number;
-  admin_log: { actor: string; action: string; target: string; created_at: string }[];
+  admin_log: AdminLogEntry[];
 }
 
+export interface AdminLogEntry {
+  actor: string; actor_name: string; action: string;
+  target: string; target_name: string; created_at: string;
+}
 export type CommunityUpdate = z.infer<typeof updateInputSchema>;
 
 // The slug is locked at setup; only name and description may change.
@@ -96,6 +100,7 @@ export interface Category {
   slug: string;
   label: string;
   sort_order: number;
+  post_count?: number;
 }
 
 export interface PostRow {
@@ -154,7 +159,8 @@ export const moderationInputSchema = z.object({
 });
 
 export const categoryInputSchema = z.object({
-  action: z.enum(["list", "create", "delete"]),
+  action: z.enum(["list", "create", "delete", "rename", "reorder"]),
+  direction: z.enum(["up", "down"]).optional(),
   label: z.string().trim().min(1).max(60).optional(),
   id: z.string().max(80).optional(),
 });
@@ -228,7 +234,8 @@ export interface InviteRow {
 }
 
 export const inviteInputSchema = z.object({
-  action: z.enum(["list", "create", "revoke", "email"]),
+  action: z.enum(["list", "create", "revoke", "email", "bulk-revoke", "resend"]),
+  ids: z.array(z.string().max(80)).max(500).optional(),
   tier: z.enum(TIER_SLOTS).optional(),
   email: z.string().trim().email().max(254).optional(),
   max_uses: z.number().int().min(1).max(1000).optional(),

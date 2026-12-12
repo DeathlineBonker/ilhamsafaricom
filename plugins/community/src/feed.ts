@@ -17,7 +17,9 @@ export async function listCategories(): Promise<Category[]> {
   const db = await getDb();
   const rows = await db
     .prepare(
-      "SELECT id, slug, label, sort_order FROM community_categories WHERE community_id = ? ORDER BY sort_order, label",
+      `SELECT c.id, c.slug, c.label, c.sort_order,
+         (SELECT COUNT(*) FROM community_posts p WHERE p.category_id = c.id AND p.deleted_at IS NULL) AS post_count
+       FROM community_categories c WHERE c.community_id = ? ORDER BY c.sort_order, c.label`,
     )
     .bind(COMMUNITY_ID)
     .all<Category>();
@@ -35,6 +37,30 @@ export async function createCategory(label: string): Promise<Category[]> {
     )
     .bind(uid(), COMMUNITY_ID, slug, label, COMMUNITY_ID)
     .run();
+  return listCategories();
+}
+
+export async function renameCategory(id: string, label: string): Promise<Category[]> {
+  const db = await getDb();
+  const slug = slugifyCategory(label);
+  if (!slug) throw new Error("Category label needs letters or numbers");
+  const clash = await db.prepare("SELECT id FROM community_categories WHERE community_id = ? AND slug = ? AND id != ?")
+    .bind(COMMUNITY_ID, slug, id).first();
+  if (clash) throw new Error("Another category already uses that name");
+  await db.prepare("UPDATE community_categories SET label = ?, slug = ? WHERE id = ? AND community_id = ?")
+    .bind(label, slug, id, COMMUNITY_ID).run();
+  return listCategories();
+}
+
+// Swap sort_order with the neighbour: two row writes, any list size.
+export async function reorderCategory(id: string, direction: "up" | "down"): Promise<Category[]> {
+  const cats = await listCategories();
+  const i = cats.findIndex((c) => c.id === id);
+  const j = direction === "up" ? i - 1 : i + 1;
+  if (i < 0 || j < 0 || j >= cats.length) return cats;
+  const db = await getDb();
+  await db.prepare("UPDATE community_categories SET sort_order = ? WHERE id = ?").bind(cats[j].sort_order, id).run();
+  await db.prepare("UPDATE community_categories SET sort_order = ? WHERE id = ?").bind(cats[i].sort_order, cats[j].id).run();
   return listCategories();
 }
 

@@ -12,10 +12,12 @@ interface InviteResult {
   page: number;
 }
 
-export function PlansTab({ notify, onDirtyChange }: {
+export function PlansTab({ notify, onDirtyChange, params }: {
   notify: (msg: string) => void;
   onDirtyChange: (dirty: boolean) => void;
+  params?: string;
 }) {
+  const initial = new URLSearchParams(params ?? "");
   const [tiers, setTiers] = useState<TierRow[]>([]);
   const [saved, setSaved] = useState<Record<string, string>>({});
   const [invites, setInvites] = useState<InviteResult | null>(null);
@@ -23,11 +25,22 @@ export function PlansTab({ notify, onDirtyChange }: {
   const [inviteEmail, setInviteEmail] = useState("");
   const [maxUses, setMaxUses] = useState(1);
   const [expiresDays, setExpiresDays] = useState("");
-  const [filterStatus, setFilterStatus] = useState("");
-  const [search, setSearch] = useState("");
+  const [filterStatus, setFilterStatus] = useState(initial.get("status") ?? "");
+  const [search, setSearch] = useState(initial.get("q") ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [revoking, setRevoking] = useState("");
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [copied, setCopied] = useState("");
+  const [resending, setResending] = useState("");
+  // Invite filter state lives in the URL hash (shareable, refresh-safe).
+  useEffect(() => {
+    const p = new URLSearchParams();
+    if (filterStatus) p.set("status", filterStatus);
+    if (search.trim()) p.set("q", search.trim());
+    const qs = p.toString();
+    window.history.replaceState(null, "", `#plans${qs ? `?${qs}` : ""}`);
+  }, [filterStatus, search]);
   const [dialog, ask] = useConfirm();
   const anyDirty = tiers.some((t) => saved[t.slot] !== JSON.stringify(t));
   useEffect(() => { onDirtyChange(anyDirty); }, [anyDirty, onDirtyChange]);
@@ -59,7 +72,27 @@ export function PlansTab({ notify, onDirtyChange }: {
     return () => window.clearTimeout(t);
   }, [loadInvites, search]);
 
+  const tierError = (tier: TierRow): string => {
+    if (tier.price_label.length > 40) return "Price label is too long (max 40).";
+    const lines = tier.benefits.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (lines.some((l) => l.length > 120)) return "Each benefit must be 120 characters or less.";
+    if (tier.active && tier.slot !== "standard" && !tier.price_label.trim())
+      return "Paid tiers need a price label before they can be active.";
+    return "";
+  };
+
   const saveTier = async (tier: TierRow) => {
+    const invalid = tierError(tier);
+    if (invalid) { setError(invalid); return; }
+    const wasActive = JSON.parse(saved[tier.slot] ?? "{}").active === 1;
+    if (wasActive && !tier.active && tier.member_count > 0) {
+      const ok = await ask({
+        title: `Hide the ${TIER_LABELS[tier.slot]} plan?`,
+        body: `${tier.member_count} member${tier.member_count === 1 ? " is" : "s are"} on this tier. They keep access, but the plan disappears from the plans page and new members cannot join it.`,
+        confirmLabel: "Hide plan", danger: true,
+      });
+      if (!ok) return;
+    }
     try {
       const rows = await call<TierRow[]>("tiers", {
         action: "update", slot: tier.slot,
@@ -128,7 +161,7 @@ export function PlansTab({ notify, onDirtyChange }: {
                           next[i] = e.target.value;
                           patch(tier.slot, { benefits: next.join("\n") });
                         }} />
-                      <button type="button" className="cm-ghost" onClick={() =>
+                      <button type="button" className="cm-ghost" aria-label={`Remove benefit ${i + 1}`} onClick={() =>
                         patch(tier.slot, { benefits: benefits.filter((_, j) => j !== i).join("\n") })
                       }>✕</button>
                     </div>
@@ -142,7 +175,8 @@ export function PlansTab({ notify, onDirtyChange }: {
                       onChange={(e) => patch(tier.slot, { active: e.target.checked ? 1 : 0 })} />
                     {" "}Active (shown on the plans page)
                   </label>
-                  <button type="button" disabled={!dirty} onClick={() => void saveTier(tier)}>
+                  {dirty && tierError(tier) && <p className="cm-error">{tierError(tier)}</p>}
+                  <button type="button" disabled={!dirty || !!tierError(tier)} onClick={() => void saveTier(tier)}>
                     Save {TIER_LABELS[tier.slot]}
                   </button>
                 </div>
@@ -203,6 +237,29 @@ export function PlansTab({ notify, onDirtyChange }: {
             <option value="revoked">Revoked</option>
           </select>
         </div>
+        {invites && invites.invites.length > 0 && (
+          <div className="cm-bulkbar">
+            <label>
+              <input type="checkbox" aria-label="Select active invites on page"
+                checked={invites.invites.filter((i) => i.status === "active").every((i) => checked.has(i.id))}
+                onChange={(e) => setChecked(e.target.checked
+                  ? new Set(invites.invites.filter((i) => i.status === "active").map((i) => i.id))
+                  : new Set())} />{" "}
+              Select active
+            </label>
+            <strong>{checked.size} selected</strong>
+            <button type="button" className="cm-secondary" disabled={!checked.size || busy} onClick={async () => {
+              if (!(await ask({ title: `Revoke ${checked.size} invites?`, body: "Their links stop working immediately. This cannot be undone.", confirmLabel: "Revoke invites", danger: true }))) return;
+              setBusy(true);
+              try {
+                const out = await call<{ count: number }>("invites", { action: "bulk-revoke", ids: [...checked] });
+                notify(`Revoked ${out.count} invite${out.count === 1 ? "" : "s"}.`);
+                setChecked(new Set());
+                await loadInvites(invites.page);
+              } catch { setError("Bulk revoke failed."); } finally { setBusy(false); }
+            }}>Revoke selected</button>
+          </div>
+        )}
         {invites && invites.invites.length === 0 && <EmptyState>No invites match.</EmptyState>}
         {invites?.invites.map((inv) => {
           const link = `${window.location.origin}/community/sdq/join?invite=${inv.code}`;
@@ -211,7 +268,18 @@ export function PlansTab({ notify, onDirtyChange }: {
           return (
             <Row
               key={inv.id}
-              title={inv.email ?? "Invite link"}
+              title={<>
+                {inv.status === "active" && !expired && (
+                  <><input type="checkbox" aria-label={`Select invite ${inv.email ?? inv.code}`}
+                    checked={checked.has(inv.id)}
+                    onChange={() => setChecked((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(inv.id)) next.delete(inv.id); else next.add(inv.id);
+                      return next;
+                    })} />{" "}</>
+                )}
+                {inv.email ?? "Invite link"}
+              </>}
               badges={<>
                 <Badge variant={tierVariant(inv.tier)}>{TIER_LABELS[inv.tier]}</Badge>
                 <Badge variant={statusVariant(status)}>{status}</Badge>
@@ -222,8 +290,22 @@ export function PlansTab({ notify, onDirtyChange }: {
               </>}
               actions={inv.status === "active" && !expired ? <>
                 <button type="button" className="cm-ghost" onClick={() => {
-                  void navigator.clipboard.writeText(link).then(() => notify("Invite link copied."));
-                }}>Copy link</button>
+                  void navigator.clipboard.writeText(link).then(() => {
+                    setCopied(inv.id);
+                    notify("Invite link copied.");
+                    window.setTimeout(() => setCopied(""), 2000);
+                  }).catch(() => setError("Copy failed — select the link manually."));
+                }}>{copied === inv.id ? "Copied ✓" : "Copy link"}</button>
+                {inv.email && (
+                  <button type="button" className="cm-ghost" disabled={resending === inv.id} onClick={async () => {
+                    setResending(inv.id);
+                    try {
+                      await call("invites", { action: "resend", id: inv.id });
+                      notify(`Invite resent to ${inv.email}.`);
+                    } catch (e) { setError(e instanceof Error ? e.message : "Resend failed."); }
+                    finally { setResending(""); }
+                  }}>{resending === inv.id ? "Sending…" : "Resend email"}</button>
+                )}
                 <button type="button" className="cm-danger" disabled={revoking === inv.id} onClick={async () => {
                   if (!(await ask({ title: "Revoke this invite?", body: "The link stops working immediately. This cannot be undone.", confirmLabel: "Revoke invite", danger: true }))) return;
                   setRevoking(inv.id);
@@ -242,7 +324,7 @@ export function PlansTab({ notify, onDirtyChange }: {
             <button type="button" className="cm-ghost" disabled={invites.page <= 1}
               onClick={() => void loadInvites(invites.page - 1)}>← Prev</button>
             <span> Page {invites.page} </span>
-            <button type="button" className="cm-ghost"
+            <button type="button" className="cm-ghost" disabled={invites.page * 25 >= invites.total}
               onClick={() => void loadInvites(invites.page + 1)}>Next →</button>
           </p>
         )}
