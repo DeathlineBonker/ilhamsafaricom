@@ -101,6 +101,19 @@ function PaymentPage() {
           <button className="pay-btn pay-ghost" disabled={busy} onClick={() => void call("check")}>Check payments</button>
         </div>
       </div>
+      <div className="pay-card"><h2>Xendit<span className={`pay-status ${secretsSet.xenditSecretKey ? "pay-ok" : "pay-off"}`}>
+        {secretsSet.xenditSecretKey ? "connected" : "not connected"}</span></h2>
+        <p className="pay-muted">Register and complete KYC at xendit.co, then paste the keys.
+          Test keys (xnd_development_…) work for staging trials. Checkout shows Xendit
+          only when both keys are saved.</p>
+        {secret("xenditSecretKey", "Xendit secret key")}
+        {secret("xenditWebhookToken", "Xendit webhook verification token")}
+        <p className="pay-muted">Webhook URL for Xendit (Invoices): <code>/api/payment</code> on this site.</p>
+        <div className="pay-row">
+          <button className="pay-btn" disabled={busy} onClick={() => void save()}>Save settings</button>
+          <button className="pay-btn pay-ghost" disabled={busy} onClick={() => void call("test-xendit")}>Test connection</button>
+        </div>
+      </div>
       <div className="pay-card"><h2>Bank account shown at checkout</h2>
         {field("bankName", "Bank name", "BCA")}
         {field("bankAccountNumber", "Account number")}
@@ -119,7 +132,7 @@ function PaymentPage() {
           <th>Member</th><th>Product</th><th>Method</th><th>Total</th><th>Status</th><th>Created</th><th></th>
         </tr></thead><tbody>
           {orders.map((o) => <tr key={o.id}>
-            <td>{o.email || o.id.slice(0, 8)}</td><td>{o.product_title || o.tier}</td><td>{o.method === "manual-bank" ? "Manual bank" : "Moota"}</td><td>{idr(o.total)}</td>
+            <td>{o.email || o.id.slice(0, 8)}</td><td>{o.product_title || o.tier}</td><td>{o.method === "manual-bank" ? "Manual bank" : o.method === "xendit" ? "Xendit" : "Moota"}</td><td>{idr(o.total)}</td>
             <td className={`pay-badge pay-${o.status}`}>{o.status}</td>
             <td>{o.created_at.slice(0, 16).replace("T", " ")}</td>
             <td>{o.status !== "paid" &&

@@ -5,8 +5,9 @@ import { COMMUNITY_ID } from "../../../plugins/community/src/constants";
 import { ensureMember } from "../../../plugins/community/src/store";
 import { TIER_SLOTS, safeErrorMessage, type TierSlot } from "../../../plugins/community/src/rules";
 import {
-  applyMutations, checkPayments, createOrder, getOrder, paymentSettings,
+  applyMutations, applyXenditCallback, checkPayments, createOrder, getOrder, paymentSettings, xenditInvoiceForOrder,
 } from "../../../plugins/payment/src/orders";
+import { verifyCallbackToken } from "../../../plugins/payment/src/providers/xendit";
 import { parseMutations, verifyWebhookSignature } from "../../../plugins/payment/src/moota";
 import { isPaymentMethodId } from "../../../plugins/payment/src/api";
 import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../plugins/community/src/ratelimit";
@@ -23,6 +24,20 @@ export const POST: APIRoute = async ({ locals, request }) => {
   if (declared > MAX_BODY_BYTES) return json({ error: "Payload too large" }, 413);
   const raw = await request.text();
   if (raw.length > MAX_BODY_BYTES) return json({ error: "Payload too large" }, 413);
+  // Xendit webhook: x-callback-token verification, no session/CSRF.
+  if (request.headers.get("x-callback-token")) {
+    const rl = await checkRateLimit(await getEnv(), "webhook", clientIp(request));
+    if (!rl.success) return tooManyRequests(rl.retryAfter);
+    const settings = await paymentSettings();
+    if (!verifyCallbackToken(settings.xenditWebhookToken, request.headers.get("x-callback-token")))
+      return json({ error: "Invalid callback token" }, 401);
+    let payload: any;
+    try { payload = JSON.parse(raw); } catch { return json({ error: "Invalid JSON" }, 400); }
+    try {
+      const paid = await applyXenditCallback(payload);
+      return json({ ok: true, paid });
+    } catch { return json({ error: "Payment processing failed" }, 500); }
+  }
   // Moota webhook: array of mutations + Signature header, no session/CSRF.
   if (request.headers.get("signature")) {
     const rl = await checkRateLimit(await getEnv(), "webhook", clientIp(request));
@@ -57,7 +72,12 @@ export const POST: APIRoute = async ({ locals, request }) => {
         return json({ error: "Unknown plan" }, 400);
       if (!isPaymentMethodId(body.method ?? "manual-bank"))
         return json({ error: "Unknown payment method" }, 400);
-      return json({ order: await createOrder(user, body.tier as TierSlot, (body.method ?? "manual-bank") as "manual-bank" | "moota") });
+      const order = await createOrder(user, body.tier as TierSlot, (body.method ?? "manual-bank") as any);
+      if (order.method === "xendit") {
+        const redirect = await xenditInvoiceForOrder(order, new URL(request.url).origin);
+        return json({ order, redirect });
+      }
+      return json({ order });
     }
     if (body.action === "check-order" && body.order_id) {
       // Each check polls Moota: throttle so spam-clicks cannot amplify.

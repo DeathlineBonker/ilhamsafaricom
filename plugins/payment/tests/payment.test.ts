@@ -1,7 +1,7 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import { formatIdr, hmacSha256Hex, matchMutations, parseMutations, verifyWebhookSignature } from "../src/moota";
-import { availableMethods, validateSnapshot } from "../src/api";
+import { availableMethods, isPaymentMethodId, validateSnapshot } from "../src/api";
 
 describe("moota matching", () => {
   test("parses webhook array and matches exact total credit only", () => {
@@ -95,5 +95,42 @@ describe("Stage 1 method selection + snapshot", () => {
     const s = validateSnapshot({ sourcePlugin: "community", productRef: "premium", title: "Premium membership", benefits: [" A ", "", "B"], periodLabel: "1 year", amountIdr: 100000 });
     expect(s.benefits).toEqual(["A", "B"]);
     expect(() => validateSnapshot({ sourcePlugin: "c", productRef: "x", title: "X", benefits: [], amountIdr: 0 })).toThrow();
+  });
+});
+
+import { createXenditInvoice, validateXenditCallback, verifyCallbackToken } from "../src/providers/xendit";
+describe("xendit provider", () => {
+  test("method only when configured", () => {
+    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, xenditConfigured: true }).map(m => m.id)).toEqual(["xendit"]);
+    expect(isPaymentMethodId("xendit")).toBe(true);
+  });
+  test("callback token constant-time check", () => {
+    expect(verifyCallbackToken("tok123", "tok123")).toBe(true);
+    expect(verifyCallbackToken("tok123", "tok124")).toBe(false);
+    expect(verifyCallbackToken("", "tok123")).toBe(false);
+    expect(verifyCallbackToken("tok123", null)).toBe(false);
+  });
+  test("callback validation amount/currency/external/status", () => {
+    const order = { id: "ord1", total: 99000 };
+    const good = { id: "inv1", external_id: "ord1", status: "PAID", paid_amount: 99000, currency: "IDR" };
+    expect(validateXenditCallback(good, order)).toBe("inv1");
+    expect(validateXenditCallback({ ...good, status: "SETTLED" }, order)).toBe("inv1");
+    expect(validateXenditCallback({ ...good, paid_amount: 1000 }, order)).toBeNull();
+    expect(validateXenditCallback({ ...good, currency: "USD" }, order)).toBeNull();
+    expect(validateXenditCallback({ ...good, external_id: "other" }, order)).toBeNull();
+    expect(validateXenditCallback({ ...good, status: "PENDING" }, order)).toBeNull();
+  });
+  test("create invoice request shape", async () => {
+    let seen: any;
+    const fake = async (url: string, init: any) => { seen = { url, init };
+      return { ok: true, json: async () => ({ id: "inv1", invoice_url: "https://checkout.xendit.co/x", status: "PENDING", external_id: "ord1", amount: 99000 }) }; };
+    const inv = await createXenditInvoice("xnd_development_test", {
+      externalId: "ord1", amount: 99000, payerEmail: "a@b.c", description: "Premium",
+      successUrl: "https://s/ok", failureUrl: "https://s/no" }, fake as any);
+    expect(inv.invoice_url).toContain("xendit");
+    expect(seen.url).toBe("https://api.xendit.co/v2/invoices");
+    const body = JSON.parse(seen.init.body);
+    expect(body.external_id).toBe("ord1"); expect(body.currency).toBe("IDR"); expect(body.amount).toBe(99000);
+    expect(seen.init.headers.Authorization).toStartWith("Basic ");
   });
 });

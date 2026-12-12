@@ -9,7 +9,8 @@ import { checkoutAllowed, tierRank } from "../../community/src/rules";
 import type { TierSlot } from "../../community/src/rules";
 import { LATE_PAYMENT_GRACE_HOURS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS } from "./constants";
 import { fetchMutations, matchMutations, type Mutation } from "./moota";
-import { availableMethods, validateSnapshot, type PaymentMethodId, type ProductSnapshot } from "./api";
+import { availableMethods, dispatchConfirmation, validateSnapshot, type PaymentMethodId, type ProductSnapshot } from "./api";
+import { createXenditInvoice, testXendit, validateXenditCallback, type XenditCallback } from "./providers/xendit";
 import { TIER_LABELS } from "../../community/src/rules";
 
 export interface Order {
@@ -19,6 +20,7 @@ export interface Order {
   source_plugin: string; product_ref: string; product_title: string;
   product_snapshot: string; method: PaymentMethodId;
   mutation_id: string | null; created_at: string; expires_at: string; paid_at: string | null;
+  provider_invoice_id?: string | null; provider_invoice_url?: string | null;
 }
 
 let paymentReady: Promise<void> | null = null;
@@ -57,6 +59,8 @@ const getDb = async () => {
     ["product_title", "TEXT NOT NULL DEFAULT ''"],
     ["product_snapshot", "TEXT NOT NULL DEFAULT '{}'"],
     ["method", "TEXT NOT NULL DEFAULT 'moota'"],
+    ["provider_invoice_id", "TEXT"],
+    ["provider_invoice_url", "TEXT"],
   ] as const) if (!names.has(name))
     await db.prepare(`ALTER TABLE payment_orders ADD COLUMN ${name} ${ddl}`).run();
   })().catch((e) => { paymentReady = null; throw e; });
@@ -65,7 +69,7 @@ const getDb = async () => {
 };
 
 export async function paymentSettings() {
-  const [apiToken, webhookSecret, apiBase, bankName, bankAccountNumber, bankAccountName] =
+  const [apiToken, webhookSecret, apiBase, bankName, bankAccountNumber, bankAccountName, xenditSecretKey, xenditWebhookToken] =
     await Promise.all(Object.values(SETTINGS_KEYS).map((k) => getPluginSetting(PLUGIN_ID, k)));
   const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   return {
@@ -74,6 +78,8 @@ export async function paymentSettings() {
     apiBase: s(apiBase) || MOOTA_DEFAULT_BASE,
     bankName: s(bankName), bankAccountNumber: s(bankAccountNumber), bankAccountName: s(bankAccountName),
     bankConfigured: !!(s(bankName) && s(bankAccountNumber)),
+    xenditSecretKey: s(xenditSecretKey), xenditWebhookToken: s(xenditWebhookToken),
+    xenditConfigured: !!(s(xenditSecretKey) && s(xenditWebhookToken)),
   };
 }
 
@@ -103,9 +109,9 @@ export async function createOrder(
   // P1-7: never create an order the member cannot pay — no bank account
   // configured means no order, not an order plus an error afterwards.
   const settings = await paymentSettings();
-  if (!settings.bankConfigured)
+  if (method !== "xendit" && !settings.bankConfigured)
     throw new Error("Bank account is not configured yet. Contact the admin before paying.");
-  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured });
+  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured });
   if (!methods.some((m) => m.id === method))
     throw new Error("That payment method is not available yet. Pick another method.");
   const snapshot: ProductSnapshot = validateSnapshot({
@@ -126,13 +132,13 @@ export async function createOrder(
       .bind(existing.id).run();
   // Unique code 1..999, total must not collide with another pending order.
   for (let attempt = 0; attempt < 50; attempt++) {
-    const code = 1 + Math.floor(Math.random() * 999);
+    const code = method === "xendit" ? 0 : 1 + Math.floor(Math.random() * 999);
     const total = tier.price_idr + code;
     // P1-7: totals of recently-expired orders stay reserved through the
     // late-payment grace window, so a late transfer can only ever match
     // its own order, never a new order that reused the total.
     const graceCutoff = new Date(Date.now() - LATE_PAYMENT_GRACE_HOURS * 3600_000).toISOString();
-    const clash = await db.prepare(
+    const clash = method === "xendit" ? null : await db.prepare(
       `SELECT 1 AS x FROM payment_orders WHERE total = ?
          AND (status = 'pending' OR (status = 'expired' AND expires_at > ?))`,
     ).bind(total, graceCutoff).first();
@@ -198,6 +204,11 @@ async function markPaid(db: any, order: Order, mutationId: string | null, actor:
   const currentTier = await memberTier(order.user_id);
   if (tierRank(order.tier) > tierRank(currentTier))
     await assignTier(order.user_id, order.tier as TierSlot, actor);
+  await dispatchConfirmation({
+    id: order.id, sourcePlugin: order.source_plugin || "community",
+    productRef: order.product_ref || order.tier, userId: order.user_id,
+    amountIdr: order.amount_idr, total: order.total, method: order.method,
+  }, actor).catch(() => false);
   return true;
 }
 
@@ -266,4 +277,44 @@ export async function testConnection(): Promise<{ ok: boolean; message: string }
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : "Connection failed." };
   }
+}
+
+/** Create (or reuse) the Xendit hosted invoice for a pending order. */
+export async function xenditInvoiceForOrder(order: Order, origin: string): Promise<string> {
+  if (order.provider_invoice_url) return order.provider_invoice_url;
+  const settings = await paymentSettings();
+  if (!settings.xenditConfigured) throw new Error("Xendit is not configured yet. Contact the admin.");
+  const back = `${origin}/community/sdq/checkout?order=${order.id}`;
+  const invoice = await createXenditInvoice(settings.xenditSecretKey, {
+    externalId: order.id, amount: order.total, payerEmail: order.email,
+    description: order.product_title || `${order.tier} membership`,
+    successUrl: back, failureUrl: back,
+  });
+  const db = await getDb();
+  await db.prepare("UPDATE payment_orders SET provider_invoice_id=?, provider_invoice_url=? WHERE id=?")
+    .bind(invoice.id, invoice.invoice_url, order.id).run();
+  return invoice.invoice_url;
+}
+
+/** Xendit invoice callback: validated + replay-guarded via mutation claim. */
+export async function applyXenditCallback(cb: XenditCallback): Promise<boolean> {
+  if (!cb.external_id) return false;
+  const order = await getOrder(cb.external_id);
+  if (!order || order.method !== "xendit") return false;
+  const invoiceId = validateXenditCallback(cb, order);
+  if (!invoiceId) return false;
+  if (order.provider_invoice_id && order.provider_invoice_id !== invoiceId) return false;
+  const db = await getDb();
+  return markPaid(db, order, `xendit:${invoiceId}`, "xendit");
+}
+
+export async function testXenditConnection(): Promise<{ ok: boolean; message: string }> {
+  const settings = await paymentSettings();
+  if (!settings.xenditSecretKey) return { ok: false, message: "Xendit secret key is not set." };
+  try {
+    const ok = await testXendit(settings.xenditSecretKey);
+    return ok
+      ? { ok: true, message: `Connected to Xendit (${settings.xenditSecretKey.startsWith("xnd_development") ? "test" : "live"} mode).` }
+      : { ok: false, message: "Xendit rejected the secret key." };
+  } catch { return { ok: false, message: "Could not reach Xendit." }; }
 }
