@@ -23,6 +23,7 @@ const { slug, course: courseId } = Astro.params;
 if (slug !== COMMUNITY_SLUG || !courseId) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 const user = Astro.locals.user;
+if (community?.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 if (user && community) await ensureMember(community.id, user);
 // Draft courses are invisible to members; staff preview them (Admin Depth B).
 const course = (await getCourse(courseId, user?.id ?? null))

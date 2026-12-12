@@ -45,7 +45,7 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   {user && (user.id === post.author_id || (user.role ?? 0) >= 20) && (
     <button id="delete-post" data-post={post.id} type="button">Delete post</button>
   )}
-  <CommentThread comments={comments} canComment={!!user} postId={post.id} viewerName={user?.name ?? ""} />
+  <CommentThread comments={comments} canComment={!!user} postId={post.id} viewerName={user?.name ?? ""} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />
   <dialog id="delete-dialog" class="delete-dialog" aria-label="Delete this post?">
     <p><strong>Delete this post?</strong></p>
     <p class="meta">This cannot be undone.</p>
