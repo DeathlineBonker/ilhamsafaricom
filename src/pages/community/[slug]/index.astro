@@ -68,7 +68,7 @@ const pageHref = (p: number) =>
       </a>
     ))}
   </nav>
-  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} />)}</div>
+  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={(user?.role ?? 0) >= 20} />)}</div>
   {privateGate ? (
     <p class="empty">This community is private. <a href={`${COMMUNITY_PATH}/join`}>Join</a> or <a href={`${COMMUNITY_PATH}/sign-in`}>sign in</a> to see inside.</p>
   ) : feed.posts.length === 0 && <p class="empty">No posts yet.</p>}
@@ -82,6 +82,29 @@ const pageHref = (p: number) =>
 </CommunityLayout>
 
 <script>
+  // Staff post overflow: pin/unpin (Skool pattern), reload so pinned order applies.
+  document.querySelectorAll(".post__menu-btn").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const pop = btn.parentElement?.querySelector(".post__menu-pop") as HTMLElement | null;
+      document.querySelectorAll(".post__menu-pop").forEach((p) => { if (p !== pop) (p as HTMLElement).hidden = true; });
+      if (pop) pop.hidden = !pop.hidden;
+    });
+  });
+  document.addEventListener("click", () =>
+    document.querySelectorAll(".post__menu-pop").forEach((p) => ((p as HTMLElement).hidden = true)));
+  document.querySelectorAll("[data-pin-post]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const el = btn as HTMLButtonElement;
+      el.disabled = true;
+      const res = await fetch("/api/community/feed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ action: "pin-post", post_id: el.dataset.pinPost, pinned: el.dataset.pinned !== "1" }),
+      });
+      if (res.ok) location.reload(); else el.disabled = false;
+    });
+  });
   const form = document.getElementById("composer") as HTMLFormElement | null;
   form?.querySelector("input")?.addEventListener("focus", () => {
     form.querySelectorAll("[hidden]").forEach((el) => ((el as HTMLElement).hidden = false));

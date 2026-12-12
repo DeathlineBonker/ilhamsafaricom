@@ -414,6 +414,18 @@ export async function moderateBulk(
   return { count };
 }
 
+// Staff pin/unpin from the member surface (Skool: owner pins from feed).
+export async function setPinned(role: number, postId: string, pinned: boolean): Promise<boolean> {
+  if (role < 20) return false;
+  const db = await getDb();
+  const post = await db.prepare("SELECT id FROM community_posts WHERE id = ? AND status = 'published'")
+    .bind(postId).first<{ id: string }>();
+  if (!post) return false;
+  await db.prepare("UPDATE community_posts SET pinned = ?, updated_at = ? WHERE id = ?")
+    .bind(pinned ? 1 : 0, new Date().toISOString(), postId).run();
+  return true;
+}
+
 export async function deletePost(userId: string, role: number, postId: string): Promise<boolean> {
   const db = await getDb();
   const post = await db.prepare("SELECT author_id FROM community_posts WHERE id = ?")
