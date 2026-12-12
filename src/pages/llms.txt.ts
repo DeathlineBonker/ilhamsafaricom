@@ -10,8 +10,8 @@ export const GET: APIRoute = async ({ url }) => {
   const community = await getCommunityBySlug(COMMUNITY_SLUG).catch(() => null);
   const isPublic = community && community.visibility !== "private";
   const posts = isPublic
-    ? (await listPosts(null, 1, 20).catch(() => ({ posts: [] as { id: string; title: string }[] })))
-        .posts.map((p) => ({ title: p.title, url: `${url.origin}${COMMUNITY_PATH}/feed/${p.id}` }))
+    ? (await listPosts(null, 1, 20).catch(() => ({ posts: [] as { id: string; slug?: string | null; title: string }[] })))
+        .posts.map((p) => ({ title: p.title, url: `${url.origin}${COMMUNITY_PATH}/feed/${p.slug ?? p.id}` }))
     : [];
   return new Response(
     llmsTxt(url.origin, community ? { ...community, path: COMMUNITY_PATH } : null, posts),

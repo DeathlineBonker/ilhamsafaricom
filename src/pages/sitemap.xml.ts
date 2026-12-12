@@ -22,11 +22,11 @@ export const GET: APIRoute = async ({ url }) => {
     // All published posts, paged (cap 50 pages = 5,000 URLs per sitemap).
     for (let page = 1; page <= 50; page++) {
       const { posts, total } = await listPosts(null, page, 100).catch(
-        () => ({ posts: [] as { id: string; created_at: string; edited_at: string | null }[], total: 0 }),
+        () => ({ posts: [] as { id: string; slug?: string | null; created_at: string; edited_at: string | null }[], total: 0 }),
       );
       for (const p of posts) {
         urls.push({
-          loc: `${url.origin}${COMMUNITY_PATH}/feed/${p.id}`,
+          loc: `${url.origin}${COMMUNITY_PATH}/feed/${p.slug ?? p.id}`,
           lastmod: day(p.edited_at ?? p.created_at),
         });
       }

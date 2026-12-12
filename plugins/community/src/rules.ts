@@ -114,6 +114,7 @@ export interface Category {
 
 export interface PostRow {
   id: string;
+  slug?: string | null;
   author_id: string;
   author_name: string;
   category_slug: string | null;
@@ -211,6 +212,14 @@ export const categoryInputSchema = z.object({
 // staff publish immediately. One rule, one place.
 export function initialStatus(trusted: boolean, role: number): ContentStatus {
   return trusted || role >= 20 ? "published" : "pending";
+}
+
+// Persistent post permalink slug (Skool pattern): from title at creation,
+// never changes on edit so shared links keep working.
+export function slugifyPostTitle(title: string): string {
+  const slug = title.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80).replace(/-+$/, "");
+  return slug || "post";
 }
 
 export function slugifyCategory(label: string): string {
