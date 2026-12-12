@@ -30,6 +30,12 @@ const visible = tiers.filter((t) => t.active === 1);
   role={user?.role ?? 0}
   activeTab="none"
 >
+  {(user?.role ?? 0) >= 20 && (
+    <div class="staff-bar">
+      <a class="staff-btn staff-btn--primary" href={`${COMMUNITY_PATH}/manage#plans`}>Edit plans &amp; invites</a>
+      <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#members`}>Manage members</a>
+    </div>
+  )}
   <h2 class="plans-title">Change your plan</h2>
   <div class="plans">
     {visible.map((tier) => (
@@ -51,6 +57,9 @@ const visible = tiers.filter((t) => t.active === 1);
 </CommunityLayout>
 
 <style>
+  .staff-bar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
+  .staff-btn { padding: 9px 18px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); color: inherit; text-decoration: none; font-size: 14px; font-weight: 650; }
+  .staff-btn--primary { background: #f5c518; border-color: #f5c518; color: #1c1a18; }
   .plans-title { margin: 0 0 20px; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
   .plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 16px; }
   .plan { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; }
