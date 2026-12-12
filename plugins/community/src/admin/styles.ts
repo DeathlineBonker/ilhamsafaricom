@@ -31,7 +31,7 @@ export const css = `
 .cm-row:last-of-type{border-bottom:0}
 .cm-row-main{min-width:0;flex:1}
 .cm-row-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:15px;font-weight:600;overflow-wrap:anywhere}
-.cm-row-meta{color:var(--cm-graphite);font-size:13px;margin-top:4px;line-height:1.55;overflow-wrap:anywhere}
+.cm-row-meta{color:var(--cm-graphite);font-size:13px;margin-top:4px;padding-left:28px;line-height:1.55;overflow-wrap:anywhere}
 .cm-row-actions{display:flex;align-items:center;gap:2px;flex-shrink:0}
 .cm-row-actions>span{display:inline-flex;align-items:center;gap:2px;flex-wrap:nowrap}
 .cm-badge{display:inline-flex;align-items:center;font-size:12px;font-weight:600;line-height:1;padding:5px 9px;border-radius:999px;border:1px solid var(--cm-hairline);color:var(--cm-graphite);white-space:nowrap}
