@@ -9,6 +9,7 @@ import { useConfirm } from "./admin/ui";
 const OverviewTab = lazy(() => import("./admin/OverviewTab").then((m) => ({ default: m.OverviewTab })));
 const MembersTab = lazy(() => import("./admin/MembersTab").then((m) => ({ default: m.MembersTab })));
 const ClassroomTab = lazy(() => import("./admin/ClassroomTab").then((m) => ({ default: m.ClassroomTab })));
+const EventsTab = lazy(() => import("./admin/EventsTab").then((m) => ({ default: m.EventsTab })));
 const PlansTab = lazy(() => import("./admin/PlansTab").then((m) => ({ default: m.PlansTab })));
 const SettingsTab = lazy(() => import("./admin/SettingsTab").then((m) => ({ default: m.SettingsTab })));
 import type { CommunitySummary } from "./rules";
@@ -17,6 +18,7 @@ const TABS = [
   ["overview", "Overview"],
   ["members", "Members"],
   ["classroom", "Classroom"],
+  ["events", "Events"],
   ["plans", "Plans & Invites"],
   ["settings", "Settings"],
 ] as const;
@@ -129,6 +131,7 @@ function CommunityAdmin() {
       <p className="cm-quicklinks">
         <a href={`/community/${slug}`} target="_blank" rel="noreferrer">View community ↗</a>
         <a href={`/community/${slug}/classroom`} target="_blank" rel="noreferrer">Classroom ↗</a>
+        <a href={`/community/${slug}/calendar`} target="_blank" rel="noreferrer">Calendar ↗</a>
         <a href={`/community/${slug}/plans`} target="_blank" rel="noreferrer">Plans ↗</a>
         <a href={`/community/${slug}/about`} target="_blank" rel="noreferrer">About ↗</a>
       </p>
@@ -164,6 +167,12 @@ function CommunityAdmin() {
         <div hidden={route.tab !== "classroom"}>
           <ClassroomTab {...tabProps}
             selection={tabState.current.classroom?.selection ?? ""} onSelect={onSelect} />
+        </div>
+      )}
+      {visited.has("events") && (
+        <div hidden={route.tab !== "events"}>
+          <EventsTab {...tabProps}
+            selection={tabState.current.events?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
       {visited.has("plans") && (

@@ -19,6 +19,7 @@ import {
 } from "../../../../plugins/community/src/rules";
 import { ensureMember } from "../../../../plugins/community/src/store";
 import { toggleProgress } from "../../../../plugins/community/src/classroom";
+import { setRsvp } from "../../../../plugins/community/src/events";
 
 export const prerender = false;
 
@@ -80,6 +81,12 @@ export const POST: APIRoute = async ({ locals, request }) => {
       if (!commentId) return json({ error: "Missing comment_id" }, 400);
       const ok = await deleteComment(user.id, user.role ?? 10, commentId);
       return json({ ok }, ok ? 200 : 403);
+    }
+    if (body.action === "rsvp-event") {
+      const b = body as { event_id?: string; status?: string };
+      if (!b.event_id || (b.status !== "going" && b.status !== "not_going"))
+        return json({ error: "Missing event or status" }, 400);
+      return json(await setRsvp(user.id, user.role ?? 10, b.event_id, b.status));
     }
     return json({ error: "Unknown action" }, 400);
   } catch (e) {

@@ -3,6 +3,7 @@ import {
   ADMIN_PAGES,
   CATEGORIES_ROUTE,
   CLASSROOM_ROUTE,
+  EVENTS_ROUTE,
   INVITES_ROUTE,
   MEMBERS_ROUTE,
   OVERVIEW_ROUTE,
@@ -17,6 +18,7 @@ import {
 import {
   categoryInputSchema,
   classroomInputSchema,
+  eventInputSchema,
   inviteInputSchema,
   membersInputSchema,
   moderationInputSchema,
@@ -32,6 +34,7 @@ const tiers = () => import("./tiers");
 const invites = () => import("./invites");
 const classroom = () => import("./classroom");
 const members = () => import("./members");
+const events = () => import("./events");
 
 export function createPlugin() {
   return definePlugin({
@@ -211,6 +214,28 @@ export function createPlugin() {
             return { id: i.lesson_id };
           }
           return { ok: false };
+        },
+      },
+      [EVENTS_ROUTE]: {
+        input: eventInputSchema,
+        permission: "plugins:manage",
+        request: { body: "json" },
+        handler: async (ctx: any) => {
+          const i = eventInputSchema.parse(ctx.input);
+          const e = await events();
+          const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
+          if (i.action === "create") {
+            const out = await e.createEvent(i);
+            await (await members()).logAdmin(actor, "event.create", out.id);
+            return out;
+          }
+          if (i.action === "update" && i.id) return e.updateEvent(i.id, i);
+          if (i.action === "delete" && i.id) {
+            const out = await e.deleteEvent(i.id);
+            await (await members()).logAdmin(actor, "event.delete", i.id);
+            return out;
+          }
+          return e.listEventsAdmin();
         },
       },
       [MEMBERS_ROUTE]: {

@@ -13,6 +13,7 @@ export const INVITES_ROUTE = "invites";
 export const CLASSROOM_ROUTE = "classroom";
 export const MEMBERS_ROUTE = "members";
 export const OVERVIEW_ROUTE = "overview";
+export const EVENTS_ROUTE = "events";
 // Setup once (Skool pattern): the slug is fixed here and seeded once. No rename UI,
 // no old-slug redirects. Name and description stay editable in the dashboard.
 export const COMMUNITY_ID = "sdq";
