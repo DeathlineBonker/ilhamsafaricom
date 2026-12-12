@@ -146,7 +146,7 @@ export const css = `
 .cm-inline-edit input{width:auto}
 .cm-bulkbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:14px 0;padding:12px 16px;border-radius:10px;background:var(--cm-linen);font-size:13px}
 .cm-bulkbar button{margin-top:0}
-.cm-row-check{flex-shrink:0;width:16px;height:16px;margin:0 2px 0 0;accent-color:var(--cm-sage);cursor:pointer}
+.cm-row-check{flex-shrink:0;width:16px;height:16px;margin:0 10px 0 0;accent-color:var(--cm-sage);cursor:pointer}
 tr.cm-clickable{cursor:pointer}
 tr.cm-clickable:hover td{background:var(--cm-linen)}
 tr.cm-row--selected td{background:var(--cm-linen)}
