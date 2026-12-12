@@ -36,6 +36,15 @@ function CommunityAdmin() {
   // moderator only has comments:moderate, so probe and show Overview only.
   const [moderatorOnly, setModeratorOnly] = useState(false);
   const [toast, setToast] = useState("");
+  // Keep-alive (Stage 8 perf): visited tabs stay mounted (hidden) so
+  // switching back never refetches. Per-tab selection/params are kept so a
+  // hidden tab never receives another tab's selection.
+  const [visited, setVisited] = useState<Set<string>>(() => new Set([route.tab]));
+  const tabState = useRef<Record<string, { selection: string; params: string }>>({});
+  tabState.current[route.tab] = { selection: route.selection, params: route.params };
+  useEffect(() => {
+    setVisited((prev) => (prev.has(route.tab) ? prev : new Set(prev).add(route.tab)));
+  }, [route.tab]);
   const dirtyRef = useRef(false);
   const routeRef = useRef(route);
   routeRef.current = route;
@@ -136,18 +145,34 @@ function CommunityAdmin() {
           </button>
         ))}
       </div>
-      {route.tab === "overview" && (
-        <OverviewTab notify={notify} moderatorOnly={moderatorOnly}
-          onNavigate={(tab, selection = "") => { dirtyRef.current = false; navigate(tab, selection); }} />
+      {visited.has("overview") && (
+        <div hidden={route.tab !== "overview"}>
+          <OverviewTab notify={notify} moderatorOnly={moderatorOnly}
+            onNavigate={(tab, selection = "") => { dirtyRef.current = false; navigate(tab, selection); }} />
+        </div>
       )}
-      {route.tab === "members" && (
-        <MembersTab {...tabProps} selection={route.selection} onSelect={onSelect} />
+      {visited.has("members") && (
+        <div hidden={route.tab !== "members"}>
+          <MembersTab {...tabProps}
+            selection={tabState.current.members?.selection ?? ""} onSelect={onSelect} />
+        </div>
       )}
-      {route.tab === "classroom" && (
-        <ClassroomTab {...tabProps} selection={route.selection} onSelect={onSelect} />
+      {visited.has("classroom") && (
+        <div hidden={route.tab !== "classroom"}>
+          <ClassroomTab {...tabProps}
+            selection={tabState.current.classroom?.selection ?? ""} onSelect={onSelect} />
+        </div>
       )}
-      {route.tab === "plans" && <PlansTab {...tabProps} params={route.params} />}
-      {route.tab === "settings" && <SettingsTab {...tabProps} />}
+      {visited.has("plans") && (
+        <div hidden={route.tab !== "plans"}>
+          <PlansTab {...tabProps} params={tabState.current.plans?.params ?? ""} />
+        </div>
+      )}
+      {visited.has("settings") && (
+        <div hidden={route.tab !== "settings"}>
+          <SettingsTab {...tabProps} summary={summary} />
+        </div>
+      )}
     </div>
   );
 }

@@ -6,9 +6,10 @@ import { MediaPicker } from "./MediaPicker";
 import type { Category, CommunitySummary } from "../rules";
 import { Badge, EmptyState, Row, SectionHeader, useConfirm } from "./ui";
 
-export function SettingsTab({ notify, onDirtyChange }: {
+export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   notify: (msg: string) => void;
   onDirtyChange: (dirty: boolean) => void;
+  summary?: CommunitySummary | null;
 }) {
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
   const [name, setName] = useState("");
@@ -35,18 +36,22 @@ export function SettingsTab({ notify, onDirtyChange }: {
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
   useEffect(() => {
-    void call<CommunitySummary>("summary", {})
-      .then((data) => {
-        setSummary(data);
-        setName(data.community.name);
-        setDescription(data.community.description);
-        setVisibility(data.community.visibility);
-        setCoverUrl(data.community.cover_url);
-        setJoinMode(data.community.join_mode);
-        setModeration(data.community.moderation_default);
-      })
+    // Shell already loaded the summary (Stage 8 perf): reuse it, only
+    // fetch categories. Fall back to fetching when shell has none yet.
+    const apply = (data: CommunitySummary) => {
+      setSummary(data);
+      setName(data.community.name);
+      setDescription(data.community.description);
+      setVisibility(data.community.visibility);
+      setCoverUrl(data.community.cover_url);
+      setJoinMode(data.community.join_mode);
+      setModeration(data.community.moderation_default);
+    };
+    if (shellSummary) apply(shellSummary);
+    else void call<CommunitySummary>("summary", {}).then(apply)
       .catch(() => setError("Could not load settings."));
     void call<Category[]>("categories", { action: "list" }).then(setCategories).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const save = async () => {
