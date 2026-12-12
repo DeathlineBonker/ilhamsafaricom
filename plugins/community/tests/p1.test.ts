@@ -62,7 +62,7 @@ describe("P1-9 quest withdraw", () => {
 describe("P1-11 media CSP + private gate", () => {
   test("sandbox CSP on all media; private never shared-cached", () => {
     expect(mediaHeaders("image/svg+xml", false)["Content-Security-Policy"]).toBe("sandbox");
-    expect(mediaHeaders("image/png", false)["Cache-Control"]).toContain("immutable");
+    expect(mediaHeaders("image/png", false)["Cache-Control"]).toBe("public, max-age=300, s-maxage=300");
     expect(mediaHeaders("image/png", true)["Cache-Control"]).toBe("private, max-age=300");
   });
   test("private media needs active member or staff", () => {

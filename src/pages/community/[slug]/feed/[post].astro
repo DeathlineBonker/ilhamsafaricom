@@ -6,7 +6,7 @@ import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community
 import { COMMENTS_PAGE, getPost, listComments } from "../../../../../plugins/community/src/feed";
 import { canReadInside, linkify } from "../../../../../plugins/community/src/rules";
 import { countMembers, getCommunityBySlug, membershipStatus } from "../../../../../plugins/community/src/store";
-import { cacheControlFor, postJsonLd } from "../../../../../plugins/community/src/seo";
+import { cacheControlFor, cleanText, postJsonLd } from "../../../../../plugins/community/src/seo";
 
 const { slug, post: postId } = Astro.params;
 if (slug !== COMMUNITY_SLUG || !postId) return communityNotFound();
@@ -37,8 +37,8 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   role={user?.role ?? 0}
   activeTab="community"
   indexable={true}
-  description={post.body.slice(0, 160) || post.title}
-  jsonLd={postJsonLd({ title: post.title, body: post.body, url: Astro.url.href, author: post.author_name, datePublished: post.created_at })}
+  description={cleanText(post.body, 160) || post.title}
+  jsonLd={postJsonLd({ title: post.title, body: post.body, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${post.id}`, author: post.author_name, datePublished: post.created_at, dateModified: post.edited_at, commentCount: post.comment_count, likeCount: post.like_count, communityName: community.name, communityUrl: `${Astro.url.origin}${COMMUNITY_PATH}`, image: post.image_url })}
 >
   <a class="back" href={COMMUNITY_PATH}>← Community</a>
   {post.status !== "published" && (user?.role ?? 0) >= 20 && (

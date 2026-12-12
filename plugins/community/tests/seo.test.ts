@@ -1,6 +1,6 @@
 // @ts-ignore bun:test types not installed
 import { describe, expect, test } from "bun:test";
-import { robotsFor, robotsTxt, communityJsonLd, cacheControlFor } from "../src/seo";
+import { robotsFor, robotsTxt, communityJsonLd, cacheControlFor, llmsTxt, postJsonLd, feedJsonLd, DISCOVERY_CACHE_CONTROL, AI_CRAWLERS } from "../src/seo";
 
 describe("seo visibility", () => {
   test("public indexable has no robots restriction", () => {
@@ -28,11 +28,39 @@ describe("seo visibility", () => {
 
 describe("cache headers (P1)", () => {
   test("anonymous public is shared-cacheable briefly", () => {
-    expect(cacheControlFor("public", false)).toContain("s-maxage=60");
+    expect(cacheControlFor("public", false)).toContain("s-maxage=30");
   });
   test("logged-in and private are never stored", () => {
     expect(cacheControlFor("public", true)).toBe("private, no-store");
     expect(cacheControlFor("private", false)).toBe("private, no-store");
     expect(cacheControlFor("private", true)).toBe("private, no-store");
+  });
+});
+
+describe("AEO/GEO discovery", () => {
+  test("robots explicitly allows AI crawlers when public, disallows community when private", () => {
+    const pub = robotsTxt("https://x.com", "public");
+    for (const bot of AI_CRAWLERS) expect(pub).toContain(`User-agent: ${bot}`);
+    expect(pub).not.toContain("Disallow: /community/");
+    const priv = robotsTxt("https://x.com", "private");
+    expect(priv.split("Disallow: /community/").length).toBe(AI_CRAWLERS.length + 2);
+  });
+  test("discovery cache never serves stale", () => {
+    expect(DISCOVERY_CACHE_CONTROL).toContain("s-maxage=60");
+    expect(DISCOVERY_CACHE_CONTROL).not.toContain("stale-while-revalidate");
+  });
+  test("llms.txt includes community only when public", () => {
+    const c = { name: "SDQ", description: "Quest", visibility: "public", path: "/community/sdq" };
+    const pub = llmsTxt("https://x.com", c, [{ title: "Hello", url: "https://x.com/community/sdq/feed/1" }]);
+    expect(pub).toContain("SDQ"); expect(pub).toContain("/community/sdq/feed/1");
+    const priv = llmsTxt("https://x.com", { ...c, visibility: "private" }, [{ title: "Hello", url: "https://x.com/community/sdq/feed/1" }]);
+    expect(priv).not.toContain("SDQ"); expect(priv).not.toContain("/community/");
+  });
+  test("post/feed json-ld carry discussion signals", () => {
+    const post = postJsonLd({ title: "T", body: "a\n b", url: "https://x.com/p", author: "A", datePublished: "2026-01-01", commentCount: 3, likeCount: 2 });
+    expect(post["@type"]).toBe("DiscussionForumPosting");
+    expect(post.commentCount).toBe(3); expect(post.text).toBe("a b");
+    const feed = feedJsonLd({ name: "SDQ", description: "d", url: "https://x.com/community/sdq", posts: [{ title: "T", url: "https://x.com/p" }] });
+    expect((feed.mainEntity as { numberOfItems: number }).numberOfItems).toBe(1);
   });
 });

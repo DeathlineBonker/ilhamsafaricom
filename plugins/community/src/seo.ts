@@ -1,27 +1,37 @@
 // Slice 8: visibility-driven SEO decisions, pure + tested.
+// Visibility switch timing: origin checks visibility on every request
+// (immediate), but shared caches may serve the previous public copy
+// until s-maxage expires. Windows below bound that delay: pages <=30s
+// (+60s stale-while-revalidate), discovery files <=60s with NO stale
+// serving, media <=300s. Search/AI indexes update on their own crawl
+// schedule — no header can force that.
 export function robotsFor(visibility: string, indexable: boolean): string | undefined {
   return visibility === "private" || !indexable ? "noindex, nofollow" : undefined;
+}
+export function cleanText(s: string, max = 500): string {
+  return s.replace(/\s+/g, " ").trim().slice(0, max);
 }
 export function communityJsonLd(o: {
   name: string; description: string; url: string; image?: string | null;
   memberCount: number; priceLabel?: string;
   rating?: { average: number; count: number } | null;
+  reviews?: { author: string; rating: number; body: string; datePublished: string }[];
 }) {
   const ld: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": "Organization",
     name: o.name,
-    description: o.description,
+    description: cleanText(o.description, 300),
     url: o.url,
+    mainEntityOfPage: o.url,
     ...(o.image ? { image: o.image, logo: o.image } : {}),
-    memberOf: undefined,
     interactionStatistic: {
       "@type": "InteractionCounter",
       interactionType: "https://schema.org/JoinAction",
       userInteractionCount: o.memberCount,
     },
+    potentialAction: { "@type": "JoinAction", target: `${o.url.replace(/\/about$/, "")}/join` },
   };
-  delete ld.memberOf;
   if (o.rating && o.rating.count > 0) {
     ld.aggregateRating = {
       "@type": "AggregateRating",
@@ -30,14 +40,58 @@ export function communityJsonLd(o: {
       bestRating: 5, worstRating: 1,
     };
   }
+  if (o.reviews && o.reviews.length > 0) {
+    ld.review = o.reviews.slice(0, 10).map((r) => ({
+      "@type": "Review",
+      author: { "@type": "Person", name: r.author || "Member" },
+      reviewRating: { "@type": "Rating", ratingValue: r.rating, bestRating: 5, worstRating: 1 },
+      ...(r.body ? { reviewBody: cleanText(r.body, 500) } : {}),
+      datePublished: r.datePublished,
+    }));
+  }
   return ld;
 }
-export function postJsonLd(o: { title: string; body: string; url: string; author: string; datePublished: string }) {
+export function postJsonLd(o: {
+  title: string; body: string; url: string; author: string; datePublished: string;
+  dateModified?: string | null; commentCount?: number; likeCount?: number;
+  communityName?: string; communityUrl?: string; image?: string | null;
+}) {
   return {
     "@context": "https://schema.org", "@type": "DiscussionForumPosting",
-    headline: o.title, text: o.body.slice(0, 500), url: o.url,
+    headline: o.title, text: cleanText(o.body), url: o.url,
+    mainEntityOfPage: o.url,
     author: { "@type": "Person", name: o.author || "Member" },
     datePublished: o.datePublished,
+    ...(o.dateModified ? { dateModified: o.dateModified } : {}),
+    ...(o.image ? { image: o.image } : {}),
+    ...(o.communityName && o.communityUrl
+      ? { isPartOf: { "@type": "Organization", name: o.communityName, url: o.communityUrl } }
+      : {}),
+    ...(o.commentCount !== undefined ? { commentCount: o.commentCount } : {}),
+    interactionStatistic: [
+      ...(o.likeCount !== undefined
+        ? [{ "@type": "InteractionCounter", interactionType: "https://schema.org/LikeAction", userInteractionCount: o.likeCount }]
+        : []),
+      ...(o.commentCount !== undefined
+        ? [{ "@type": "InteractionCounter", interactionType: "https://schema.org/CommentAction", userInteractionCount: o.commentCount }]
+        : []),
+    ],
+  };
+}
+export function feedJsonLd(o: {
+  name: string; description: string; url: string;
+  posts: { title: string; url: string }[];
+}) {
+  return {
+    "@context": "https://schema.org", "@type": "CollectionPage",
+    name: o.name, description: cleanText(o.description, 300), url: o.url,
+    mainEntity: {
+      "@type": "ItemList",
+      numberOfItems: o.posts.length,
+      itemListElement: o.posts.map((p, i) => ({
+        "@type": "ListItem", position: i + 1, name: p.title, url: p.url,
+      })),
+    },
   };
 }
 // P1: HTTP cache for public pages. Only anonymous public renders are
@@ -46,11 +100,69 @@ export function postJsonLd(o: { title: string; body: string; url: string; author
 export function cacheControlFor(visibility: string, loggedIn: boolean): string {
   return visibility === "private" || loggedIn
     ? "private, no-store"
-    : "public, max-age=0, s-maxage=60, stale-while-revalidate=300";
+    : "public, max-age=0, s-maxage=30, stale-while-revalidate=60";
 }
+// Discovery files (robots/sitemap/llms) must flip fast on a visibility
+// switch and must never serve stale: short s-maxage, no SWR.
+export const DISCOVERY_CACHE_CONTROL = "public, max-age=0, s-maxage=60";
+// AI answer/generative engine crawlers (AEO/GEO). Explicit groups so
+// public content is discoverable by them; private disallows community
+// for every agent, AI included. robots.txt is advisory, not access
+// control — the origin gate is the enforcement.
+export const AI_CRAWLERS = [
+  "GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "Claude-User",
+  "PerplexityBot", "Perplexity-User", "Google-Extended", "CCBot",
+  "Applebot-Extended", "Meta-ExternalAgent", "Bytespider",
+];
 export function robotsTxt(origin: string, visibility: string): string {
-  const lines = ["User-agent: *"];
-  if (visibility === "private") lines.push("Disallow: /community/");
-  lines.push("Disallow: /_emdash/", `Sitemap: ${origin}/sitemap.xml`, "");
+  const block = (agent: string) => [
+    `User-agent: ${agent}`,
+    ...(visibility === "private" ? ["Disallow: /community/"] : ["Allow: /"]),
+    "Disallow: /_emdash/",
+    "",
+  ];
+  return [
+    ...block("*"),
+    ...AI_CRAWLERS.flatMap(block),
+    `Sitemap: ${origin}/sitemap.xml`,
+    "",
+  ].join("\n");
+}
+// llms.txt (llmstxt.org): a map for AI answer engines. Dynamic and
+// visibility-aware — private community contributes nothing at all.
+export function llmsTxt(
+  origin: string,
+  community: { name: string; description: string; visibility: string; path: string } | null,
+  posts: { title: string; url: string }[] = [],
+): string {
+  const lines = [
+    "# Ilham Safari",
+    "",
+    "> Websites and systems for human and AI collaboration.",
+    "",
+    "## Site",
+    "",
+    `- [Home](${origin}/)`,
+    `- [Blog](${origin}/posts)`,
+    `- [Terms](${origin}/terms)`,
+    `- [Privacy](${origin}/privacy)`,
+    "",
+  ];
+  if (community && community.visibility !== "private") {
+    lines.push(
+      `## Community: ${community.name}`,
+      "",
+      `> ${cleanText(community.description, 300)}`,
+      "",
+      `- [Community feed](${origin}${community.path}): public member discussions`,
+      `- [About ${community.name}](${origin}${community.path}/about): membership, reviews, joining`,
+      "",
+    );
+    if (posts.length > 0) {
+      lines.push("## Recent community discussions", "");
+      for (const p of posts.slice(0, 20)) lines.push(`- [${cleanText(p.title, 120)}](${p.url})`);
+      lines.push("");
+    }
+  }
   return lines.join("\n");
 }

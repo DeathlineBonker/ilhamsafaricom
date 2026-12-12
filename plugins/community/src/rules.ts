@@ -436,7 +436,7 @@ export function mediaAccessAllowed(
 export function mediaHeaders(contentType: string, isPrivate: boolean): Record<string, string> {
   return {
     "Content-Type": contentType,
-    "Cache-Control": isPrivate ? "private, max-age=300" : "public, max-age=31536000, immutable",
+    "Cache-Control": isPrivate ? "private, max-age=300" : "public, max-age=300, s-maxage=300",
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "sandbox",
     "Content-Disposition": "inline",
