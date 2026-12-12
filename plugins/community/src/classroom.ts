@@ -23,15 +23,26 @@ export async function listCourses(userId: string | null): Promise<CourseRow[]> {
 }
 
 export async function getCourse(id: string, userId: string | null): Promise<CourseRow | null> {
-  const courses = await listCourses(userId);
-  return courses.find((c) => c.id === id) ?? null;
+  const db = await getDb();
+  return db
+    .prepare(
+      `SELECT c.id, c.title, c.description, c.cover_url, c.required_tier, c.status, c.sort_order,
+              (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
+              (SELECT COUNT(*) FROM community_progress p
+                 JOIN community_lessons l2 ON l2.id = p.lesson_id
+                WHERE l2.course_id = c.id AND p.user_id = ?) AS done_count
+       FROM community_courses c
+       WHERE c.community_id = ? AND c.status = 'published' AND c.id = ?`,
+    )
+    .bind(userId ?? "", COMMUNITY_ID, id)
+    .first<CourseRow>();
 }
 
 export async function listLessons(courseId: string, userId: string | null): Promise<LessonRow[]> {
   const db = await getDb();
   const rows = await db
     .prepare(
-      `SELECT l.id, l.course_id, l.module_id, l.title, l.body, l.body_json, l.video_url,
+      `SELECT l.id, l.course_id, l.module_id, l.title, l.video_url,
               EXISTS(SELECT 1 FROM community_progress p WHERE p.lesson_id = l.id AND p.user_id = ?) AS done
        FROM community_lessons l WHERE l.course_id = ?
        ORDER BY l.sort_order, l.created_at`,
@@ -39,6 +50,14 @@ export async function listLessons(courseId: string, userId: string | null): Prom
     .bind(userId ?? "", courseId)
     .all<LessonRow>();
   return rows.results ?? [];
+}
+
+// Body of the one lesson being read (listLessons stays slim: sidebar
+// fields only, not every lesson's rich text).
+export async function getLessonBody(id: string): Promise<{ body: string; body_json: string } | null> {
+  const db = await getDb();
+  return db.prepare("SELECT body, body_json FROM community_lessons WHERE id = ?")
+    .bind(id).first<{ body: string; body_json: string }>();
 }
 
 export async function createCourse(input: {

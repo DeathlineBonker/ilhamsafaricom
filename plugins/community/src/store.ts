@@ -28,22 +28,25 @@ export interface MemberIdentity {
 
 // Idempotent: joining twice, or a team account opening the community, keeps one row.
 // Team accounts are members too (staff role only adds admin surfaces).
+// Per-isolate memo: ensureMember runs on every member page load; the
+// INSERT OR IGNORE pair is idempotent, so skip repeats for 5 minutes.
+// (Ban/remove unaffected: this never reactivates a membership.)
+const ensured = new Map<string, number>();
 export async function ensureMember(communityId: string, user: MemberIdentity): Promise<void> {
+  const key = `${communityId}:${user.id}`;
+  if ((ensured.get(key) ?? 0) > Date.now()) return;
   const db = await getDb();
   const now = new Date().toISOString();
-  await db
-    .prepare(
+  await Promise.all([
+    db.prepare(
       `INSERT OR IGNORE INTO community_memberships (id, community_id, user_id, email, status, joined_at)
        VALUES (?, ?, ?, ?, 'active', ?)`,
-    )
-    .bind(`${communityId}:${user.id}`, communityId, user.id, user.email ?? "", now)
-    .run();
-  await db
-    .prepare(
+    ).bind(key, communityId, user.id, user.email ?? "", now).run(),
+    db.prepare(
       `INSERT OR IGNORE INTO community_profiles (user_id, display_name, updated_at) VALUES (?, ?, ?)`,
-    )
-    .bind(user.id, user.name ?? "", now)
-    .run();
+    ).bind(user.id, user.name ?? "", now).run(),
+  ]);
+  ensured.set(key, Date.now() + 5 * 60_000);
 }
 
 export async function isMember(communityId: string, userId: string): Promise<boolean> {
@@ -98,18 +101,15 @@ export async function updateCommunity(update: CommunityUpdate): Promise<Communit
 
 export async function railData() {
   const db = await getDb();
-  const courses = await db
-    .prepare("SELECT COUNT(*) AS n FROM community_courses WHERE community_id = ? AND status = 'published'")
-    .bind(COMMUNITY_ID)
-    .first<{ n: number }>();
-  const avatars = await db
-    .prepare(
+  const [courses, avatars] = await Promise.all([
+    db.prepare("SELECT COUNT(*) AS n FROM community_courses WHERE community_id = ? AND status = 'published'")
+      .bind(COMMUNITY_ID).first<{ n: number }>(),
+    db.prepare(
       `SELECT COALESCE(p.display_name, '') AS display_name
        FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
        WHERE m.community_id = ? AND m.status = 'active' ORDER BY m.joined_at DESC LIMIT 8`,
-    )
-    .bind(COMMUNITY_ID)
-    .all<{ display_name: string }>();
+    ).bind(COMMUNITY_ID).all<{ display_name: string }>(),
+  ]);
   return {
     courses: courses?.n ?? 0,
     avatar_names: (avatars.results ?? []).map((r) => r.display_name),
@@ -121,29 +121,32 @@ export async function overviewStats() {
   const one = async (sql: string, ...binds: unknown[]) =>
     (await db.prepare(sql).bind(...binds).first<{ n: number }>())?.n ?? 0;
   const since = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
-  const tierRows = await db
-    .prepare("SELECT tier, COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active' GROUP BY tier")
-    .bind(COMMUNITY_ID)
-    .all<{ tier: string; n: number }>();
-  const recent = await db
-    .prepare(
-      `SELECT m.user_id, COALESCE(p.display_name, '') AS display_name, m.email, m.tier, m.joined_at
-       FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
-       WHERE m.community_id = ? ORDER BY m.joined_at DESC LIMIT 5`,
-    )
-    .bind(COMMUNITY_ID)
-    .all<{ user_id: string; display_name: string; email: string; tier: string; joined_at: string }>();
-  const log = await adminLogPage(1, "");
+  // All independent: one parallel wave instead of 9 sequential round trips.
+  const [tierRows, recent, log, memberCount, pendingPosts, pendingComments, courses, activeInvites, joined30d] =
+    await Promise.all([
+      db.prepare("SELECT tier, COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active' GROUP BY tier")
+        .bind(COMMUNITY_ID).all<{ tier: string; n: number }>(),
+      db.prepare(
+        `SELECT m.user_id, COALESCE(p.display_name, '') AS display_name, m.email, m.tier, m.joined_at
+         FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
+         WHERE m.community_id = ? ORDER BY m.joined_at DESC LIMIT 5`,
+      ).bind(COMMUNITY_ID).all<{ user_id: string; display_name: string; email: string; tier: string; joined_at: string }>(),
+      adminLogPage(1, ""),
+      countMembers(COMMUNITY_ID),
+      one("SELECT COUNT(*) AS n FROM community_posts WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL", COMMUNITY_ID),
+      one("SELECT COUNT(*) AS n FROM community_comments WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL", COMMUNITY_ID),
+      one("SELECT COUNT(*) AS n FROM community_courses WHERE community_id = ?", COMMUNITY_ID),
+      one("SELECT COUNT(*) AS n FROM community_invites WHERE community_id = ? AND status = 'active'", COMMUNITY_ID),
+      one("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND joined_at >= ?", COMMUNITY_ID, since),
+    ]);
   return {
-    member_count: await countMembers(COMMUNITY_ID),
-    waiting:
-      (await one("SELECT COUNT(*) AS n FROM community_posts WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL", COMMUNITY_ID)) +
-      (await one("SELECT COUNT(*) AS n FROM community_comments WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL", COMMUNITY_ID)),
-    courses: await one("SELECT COUNT(*) AS n FROM community_courses WHERE community_id = ?", COMMUNITY_ID),
-    active_invites: await one("SELECT COUNT(*) AS n FROM community_invites WHERE community_id = ? AND status = 'active'", COMMUNITY_ID),
+    member_count: memberCount,
+    waiting: pendingPosts + pendingComments,
+    courses,
+    active_invites: activeInvites,
     tier_counts: Object.fromEntries((tierRows.results ?? []).map((r) => [r.tier, r.n])),
     recent_members: recent.results ?? [],
-    joined_30d: await one("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND joined_at >= ?", COMMUNITY_ID, since),
+    joined_30d: joined30d,
     admin_log: log.entries,
   };
 }

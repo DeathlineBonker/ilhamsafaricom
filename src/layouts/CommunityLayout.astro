@@ -17,11 +17,13 @@ interface Props {
   rail?: boolean;
 }
 const { title, community, memberCount, isMember, role = 0, activeTab = "community", rail = true } = Astro.props;
-const railInfo = rail ? await railData() : null;
+const [railInfo, viewerTier] = await Promise.all([
+  rail ? railData() : Promise.resolve(null),
+  Astro.locals.user ? memberTier(Astro.locals.user.id) : Promise.resolve("standard" as const),
+]);
 const initialsOf = (name: string) =>
   (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 const base = `/community/${community.slug}`;
-const viewerTier = Astro.locals.user ? await memberTier(Astro.locals.user.id) : "standard";
 const showUpgrade = role < 20 && viewerTier === "standard";
 const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member";
 ---
@@ -59,7 +61,7 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
       {rail && railInfo && (
         <aside class="cm__rail">
           <div class="cm__card">
-            {community.cover_url && <img class="cm__cover" src={community.cover_url} alt="" />}
+            {community.cover_url && <img class="cm__cover" src={community.cover_url} alt="" loading="lazy" decoding="async" />}
             <p class="cm__card-name">{community.name}</p>
             <p class="cm__card-url">ilhamsafari.com{base}</p>
             <p class="cm__card-desc">{community.description}</p>
@@ -101,9 +103,8 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
   .cm__manage { margin-left: 10px; font-size: 13px; color: inherit; opacity: 0.65; }
   .cm__entry { display: flex; gap: 14px; align-items: center; }
   .cm__join { padding: 8px 18px; border-radius: 8px; background: currentColor; text-decoration: none; font-weight: 600; font-size: 14px; }
-  .cm__join span { }
   a.cm__join { color: var(--color-bg, #fff); }
-  .cm__signin { color: inherit; text-decoration: none; font-size: 14px; font-weight: 550; }
+  .cm__signin { background: none; border: 0; cursor: pointer; font: inherit; color: inherit; text-decoration: none; font-size: 14px; font-weight: 550; }
   .cm__tabs { display: flex; gap: 22px; margin-top: 22px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
   .cm__tab { padding: 8px 2px; color: inherit; opacity: 0.6; text-decoration: none; font-size: 15px; font-weight: 550; }
   .cm__tab--active { opacity: 1; font-weight: 700; box-shadow: inset 0 -3px 0 currentColor; }
@@ -130,6 +131,5 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
   .cm__settings { display: block; margin-top: 10px; text-align: center; font-size: 13.5px; color: inherit; opacity: 0.7; }
   .cm__card-name { margin: 0; font-weight: 700; font-size: 17px; }
   .cm__card-desc { margin: 8px 0 0; font-size: 14px; opacity: 0.75; line-height: 1.5; }
-  .cm__card-stats { margin: 14px 0 0; font-size: 14px; }
   .cm__upgrade { display: block; margin-top: 16px; text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; letter-spacing: 0.04em; text-decoration: none; background: #f5c518; color: #1c1a18; }
 </style>

@@ -24,12 +24,12 @@ if (user && (community.join_mode !== "invite" || (await isMember(community.id, u
     Astro.cookies.delete("sdq_invite", { path: "/" });
   }
 }
-const memberCount = await countMembers(community.id);
 const category = Astro.url.searchParams.get("category");
 const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
-const [categories, feed] = privateGate
-  ? [[], { posts: [], total: 0 }]
-  : await Promise.all([listCategories(), listPosts(category, page)]);
+const [memberCount, categories, feed] = await Promise.all([
+  countMembers(community.id),
+  ...(privateGate ? [[], { posts: [], total: 0 }] : [listCategories(), listPosts(category, page)]),
+]) as [number, Awaited<ReturnType<typeof listCategories>>, Awaited<ReturnType<typeof listPosts>>];
 const pages = Math.max(1, Math.ceil(feed.total / 30));
 const pageHref = (p: number) =>
   `${COMMUNITY_PATH}?page=${p}${category ? `&category=${category}` : ""}`;
@@ -68,7 +68,7 @@ const pageHref = (p: number) =>
       </a>
     ))}
   </nav>
-  {feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} />)}
+  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} />)}</div>
   {privateGate ? (
     <p class="empty">This community is private. <a href={`${COMMUNITY_PATH}/join`}>Join</a> or <a href={`${COMMUNITY_PATH}/sign-in`}>sign in</a> to see inside.</p>
   ) : feed.posts.length === 0 && <p class="empty">No posts yet.</p>}
@@ -105,9 +105,21 @@ const pageHref = (p: number) =>
         category_slug: data.get("category_slug") || undefined,
       }),
     });
-    const out = (await res.json().catch(() => ({}))) as { status?: string; error?: string };
-    if (res.ok && out.status === "published") location.reload();
-    else {
+    const out = (await res.json().catch(() => ({}))) as { id?: string; status?: string; error?: string };
+    if (res.ok && out.status === "published" && out.id) {
+      // In-place prepend (was full location.reload + every query again).
+      const card = document.createElement("article");
+      card.style.cssText = "border:1px solid color-mix(in srgb, currentColor 14%, transparent);border-radius:14px;padding:16px 18px;margin-bottom:14px";
+      const link = document.createElement("a");
+      link.href = `/community/sdq/feed/${out.id}`;
+      link.textContent = String(data.get("title") ?? "");
+      link.style.cssText = "display:block;font-size:19px;font-weight:700;color:inherit;text-decoration:none";
+      card.appendChild(link);
+      const bodyText = String(data.get("body") ?? "");
+      if (bodyText) { const p = document.createElement("p"); p.textContent = bodyText; card.appendChild(p); }
+      const list = document.getElementById("feed-list"); if (list) list.insertBefore(card, list.firstChild);
+      form.reset();
+    } else {
       note.hidden = false;
       note.textContent = res.ok ? "Waiting for approval." : (out.error ?? "Failed.");
       if (res.ok) form.reset();

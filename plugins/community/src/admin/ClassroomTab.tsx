@@ -182,7 +182,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     setEditingLesson(lesson);
     const vals = lesson === "new"
       ? ["", "", "", ""]
-      : [lesson.title, lesson.video_url, lesson.module_id ?? "", lesson.body_json];
+      : [lesson.title, lesson.video_url, lesson.module_id ?? "", lesson.body_json ?? ""];
     [setLessonTitle, setLessonVideo, setLessonModule, setLessonJson].forEach((fn, i) => fn(vals[i]));
     setLessonSaved(JSON.stringify(vals));
   };
@@ -539,7 +539,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
       <label>Lesson content</label>
       <LessonEditor
         key={editingLesson === "new" ? `new:${selected}` : editingLesson.id}
-        initialJson={editingLesson === "new" ? "" : editingLesson.body_json}
+        initialJson={editingLesson === "new" ? "" : editingLesson.body_json ?? ""}
         draftKey={editingLesson === "new" ? `new:${selected}` : editingLesson.id}
         onChange={setLessonJson}
       />

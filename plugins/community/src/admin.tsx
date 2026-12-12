@@ -1,14 +1,16 @@
 // Community dashboard shell: tabs + URL state (#tab or #tab/<selection>,
 // pushState so Back works) + dirty guard on tab switch. English only.
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { call } from "./admin/api";
 import { css } from "./admin/styles";
 import { useConfirm } from "./admin/ui";
-import { OverviewTab } from "./admin/OverviewTab";
-import { MembersTab } from "./admin/MembersTab";
-import { ClassroomTab } from "./admin/ClassroomTab";
-import { PlansTab } from "./admin/PlansTab";
-import { SettingsTab } from "./admin/SettingsTab";
+// Lazy tabs: Overview no longer pays for Classroom+Tiptap bundle upfront;
+// each tab chunk loads on first visit (keep-alive after that).
+const OverviewTab = lazy(() => import("./admin/OverviewTab").then((m) => ({ default: m.OverviewTab })));
+const MembersTab = lazy(() => import("./admin/MembersTab").then((m) => ({ default: m.MembersTab })));
+const ClassroomTab = lazy(() => import("./admin/ClassroomTab").then((m) => ({ default: m.ClassroomTab })));
+const PlansTab = lazy(() => import("./admin/PlansTab").then((m) => ({ default: m.PlansTab })));
+const SettingsTab = lazy(() => import("./admin/SettingsTab").then((m) => ({ default: m.SettingsTab })));
 import type { CommunitySummary } from "./rules";
 
 const TABS = [
@@ -145,6 +147,7 @@ function CommunityAdmin() {
           </button>
         ))}
       </div>
+      <Suspense fallback={<p className="cm-muted">Loading…</p>}>
       {visited.has("overview") && (
         <div hidden={route.tab !== "overview"}>
           <OverviewTab notify={notify} moderatorOnly={moderatorOnly}
@@ -173,6 +176,7 @@ function CommunityAdmin() {
           <SettingsTab {...tabProps} summary={summary} />
         </div>
       )}
+      </Suspense>
     </div>
   );
 }
