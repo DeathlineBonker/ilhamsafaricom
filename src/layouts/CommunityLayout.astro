@@ -56,7 +56,7 @@ const isBanned = !isMember && viewerStatus === "banned";
 const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member";
 ---
 
-<Base title={title === community.name ? title : `${title} | ${community.name}`} description={description ?? community.description} image={image ?? community.cover_url ?? null} robots={robotsFor(community.visibility, indexable)} jsonLd={community.visibility === "private" ? null : jsonLd} chrome={false}>
+<Base title={title === community.name ? title : `${title} | ${community.name}`} description={description ?? community.description} image={image || community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={community.visibility === "private" ? null : jsonLd} chrome={false}>
   <section class="cm">
     <div class="cm__topbar">
       <a class="cm__back" href="/">← ilhamsafari.com</a>

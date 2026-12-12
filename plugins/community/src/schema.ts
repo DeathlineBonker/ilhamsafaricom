@@ -266,7 +266,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
@@ -437,6 +437,26 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     await addColumn("community", "leaderboard_min_level", "leaderboard_min_level INTEGER NOT NULL DEFAULT 0");
     await addColumn("community_quests", "gate_level", "gate_level INTEGER NOT NULL DEFAULT 0");
     await addColumn("community_events", "gate_level", "gate_level INTEGER NOT NULL DEFAULT 0");
+    // v10 feed parity: persistent post slug permalink. Backfill from title
+    // with numeric suffix on collision; slug never changes on later edits.
+    await addColumn("community_posts", "slug", "slug TEXT");
+    await db.prepare(
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_community_posts_slug ON community_posts (community_id, slug) WHERE slug IS NOT NULL",
+    ).run();
+    const slugless = await db.prepare(
+      "SELECT id, title FROM community_posts WHERE slug IS NULL OR slug = '' ORDER BY created_at ASC",
+    ).all<{ id: string; title: string }>();
+    const taken = new Set(((await db.prepare(
+      "SELECT slug FROM community_posts WHERE slug IS NOT NULL AND slug != ''",
+    ).all<{ slug: string }>()).results ?? []).map((r) => r.slug));
+    const { slugifyPostTitle } = await import("./rules");
+    for (const row of (slugless.results ?? []).filter((r) => typeof r?.id === 'string' && typeof r?.title === 'string')) {
+      const base = slugifyPostTitle(row.title);
+      let slug = base;
+      for (let n = 2; taken.has(slug); n++) slug = `${base}-${n}`;
+      taken.add(slug);
+      await db.prepare("UPDATE community_posts SET slug = ? WHERE id = ?").bind(slug, row.id).run();
+    }
     const now = new Date().toISOString();
     await db
       .prepare(

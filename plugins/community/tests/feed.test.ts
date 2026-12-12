@@ -1,6 +1,6 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
-import { initialStatus, slugifyCategory } from "../src/rules";
+import { initialStatus, slugifyCategory, slugifyPostTitle } from "../src/rules";
 import { ftsQuery } from "../src/feed";
 
 describe("initialStatus (first-time moderation)", () => {
@@ -64,5 +64,16 @@ describe("ftsQuery (P1 search)", () => {
     expect(ftsQuery('a" OR (b) NEAR')).toBe('"or"* AND "near"*');
     expect(ftsQuery("!!! ?")).toBeNull();
     expect(ftsQuery("x")).toBeNull();
+  });
+});
+
+describe("slugifyPostTitle (feed parity permalink)", () => {
+  test("human-readable slug", () => {
+    expect(slugifyPostTitle("Welcome to Clief Notes — here's where to start!"))
+      .toBe("welcome-to-clief-notes-here-s-where-to-start");
+  });
+  test("emoji/punctuation-only falls back, long titles capped", () => {
+    expect(slugifyPostTitle("🎉🎉")).toBe("post");
+    expect(slugifyPostTitle("a ".repeat(100)).length).toBeLessThanOrEqual(80);
   });
 });

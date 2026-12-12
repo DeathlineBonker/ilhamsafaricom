@@ -7,6 +7,7 @@ import {
   levelForPoints,
   levelGateMessage,
   slugifyCategory,
+  slugifyPostTitle,
   type Category,
   type CommentRow,
   type PostRow,
@@ -80,7 +81,7 @@ export async function deleteCategory(id: string): Promise<Category[]> {
 }
 
 const POST_SELECT = `
-  SELECT p.id, p.author_id, COALESCE(pr.display_name, '') AS author_name,
+  SELECT p.id, p.slug, p.author_id, COALESCE(pr.display_name, '') AS author_name,
          c.slug AS category_slug, c.label AS category_label,
          p.title, p.body, p.status, p.pinned, p.created_at, p.image_url, p.edited_at,
          (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'post' AND l.target_id = p.id) AS like_count,
@@ -150,11 +151,12 @@ export async function listPosts(
   return { posts: rows.results ?? [], total: count?.n ?? 0 };
 }
 
-export async function getPost(id: string): Promise<PostRow | null> {
+// Permalink lookup: slug (canonical) or legacy UUID (redirected by page).
+export async function getPost(idOrSlug: string): Promise<PostRow | null> {
   const db = await getDb();
   return db
-    .prepare(`${POST_SELECT} WHERE p.id = ? AND p.deleted_at IS NULL`)
-    .bind(id)
+    .prepare(`${POST_SELECT} WHERE (p.id = ? OR p.slug = ?) AND p.deleted_at IS NULL`)
+    .bind(idOrSlug, idOrSlug)
     .first<PostRow>();
 }
 
@@ -260,7 +262,7 @@ async function memberTrust(userId: string): Promise<boolean> {
 export async function createPost(
   author: { id: string; role: number },
   input: { title: string; body: string; category_slug?: string; image_url?: string },
-): Promise<{ id: string; status: string }> {
+): Promise<{ id: string; slug: string; status: string }> {
   await assertCanWrite(author);
   await assertActionLevel(author, "post");
   const db = await getDb();
@@ -273,15 +275,19 @@ export async function createPost(
     categoryId = cat?.id ?? null;
   }
   const id = uid();
+  const baseSlug = slugifyPostTitle(input.title);
+  let slug = baseSlug;
+  for (let n = 2; await db.prepare("SELECT id FROM community_posts WHERE community_id = ? AND slug = ?").bind(COMMUNITY_ID, slug).first(); n++)
+    slug = `${baseSlug}-${n}`;
   const status = await moderationStatus(author, `${input.title} ${input.body}`);
   await db
     .prepare(
-      `INSERT INTO community_posts (id, community_id, author_id, category_id, title, body, status, pinned, created_at, updated_at, image_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+      `INSERT INTO community_posts (id, community_id, author_id, category_id, title, body, status, pinned, created_at, updated_at, image_url, slug)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
     )
-    .bind(id, COMMUNITY_ID, author.id, categoryId, input.title, input.body, status, now(), now(), input.image_url ?? "")
+    .bind(id, COMMUNITY_ID, author.id, categoryId, input.title, input.body, status, now(), now(), input.image_url ?? "", slug)
     .run();
-  return { id, status };
+  return { id, slug, status };
 }
 
 export async function createComment(

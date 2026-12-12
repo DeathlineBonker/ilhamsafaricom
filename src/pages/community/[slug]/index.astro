@@ -82,7 +82,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   role={user?.role ?? 0}
   activeTab="community"
   indexable={true}
-  jsonLd={privateGate ? null : feedJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}`, posts: feed.posts.map((p) => ({ title: p.title, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${p.id}` })) })}
+  jsonLd={privateGate ? null : feedJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}`, posts: feed.posts.map((p) => ({ title: p.title, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${p.slug ?? p.id}` })) })}
 >
   {pending && pending.total > 0 && (
     <section class="pending" aria-label="Waiting for moderation">
@@ -146,7 +146,8 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
     <p class="event-line">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
       <a href={`${COMMUNITY_PATH}/calendar`}><strong>{upcomingEvent.title}</strong></a>
-      <span>is happening {new Intl.DateTimeFormat("en-GB", { timeZone: upcomingEvent.timezone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(upcomingEvent.starts_at))} · {upcomingEvent.going_count} going</span>
+      <span data-event-countdown data-starts={upcomingEvent.starts_at} data-ends={upcomingEvent.ends_at}>is happening {new Intl.DateTimeFormat("en-GB", { timeZone: upcomingEvent.timezone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(upcomingEvent.starts_at))}</span>
+      <span>· {upcomingEvent.going_count} going</span>
     </p>
   )}
   <form class="feed-search" method="get" role="search">
@@ -171,7 +172,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
       <a href={feedHref({ sort: "top" })} class:list={[{ "is-active": sort === "top" }]}>Top</a>
     </nav>
   </div>
-  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={(user?.role ?? 0) >= 20} />)}</div>
+  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={(user?.role ?? 0) >= 20} shareable={community.visibility !== "private"} />)}</div>
   {privateGate ? (
     <p class="empty">This community is private. <a href={`${COMMUNITY_PATH}/join`}>Join</a> or <a href={`${COMMUNITY_PATH}/sign-in`}>sign in</a> to see inside.</p>
   ) : feed.posts.length === 0 && <p class="empty">{q ? `No posts match “${q}”.` : "No posts yet — write the first one above."}</p>}
@@ -200,6 +201,20 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
 </CommunityLayout>
 
 <script>
+  // Skool event strip: live countdown ("is happening in 14 minutes").
+  document.querySelectorAll("[data-event-countdown]").forEach((el) => {
+    const starts = new Date(el.getAttribute("data-starts") || "").getTime();
+    const ends = new Date(el.getAttribute("data-ends") || "").getTime();
+    const tick = () => {
+      const now = Date.now();
+      if (now >= starts && now <= ends) { el.textContent = "is happening now"; return; }
+      const mins = Math.round((starts - now) / 60000);
+      if (mins < 60) el.textContent = `is happening in ${Math.max(1, mins)} minute${mins === 1 ? "" : "s"}`;
+      else if (mins < 1440) { const h = Math.round(mins / 60); el.textContent = `is happening in ${h} hour${h === 1 ? "" : "s"}`; }
+      else { const d = Math.round(mins / 1440); el.textContent = `is happening in ${d} day${d === 1 ? "" : "s"}`; }
+    };
+    tick(); setInterval(tick, 30000);
+  });
   document.querySelectorAll("[data-author]").forEach((el) => {
     el.addEventListener("click", () => {
       const dlg = document.getElementById(`author-${(el as HTMLElement).dataset.author}`) as HTMLDialogElement | null;
@@ -339,7 +354,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
         image_url: imageUrl || undefined,
       }),
     });
-    const out = (await res.json().catch(() => ({}))) as { id?: string; status?: string; error?: string };
+    const out = (await res.json().catch(() => ({}))) as { id?: string; slug?: string; status?: string; error?: string };
     if (res.ok && out.status === "published" && out.id && new URLSearchParams(location.search).get("category")) {
       location.reload(); return;
     }
@@ -349,7 +364,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
       const card = document.createElement("article");
       card.style.cssText = "border:1px solid color-mix(in srgb, currentColor 14%, transparent);border-radius:14px;padding:16px 18px;margin-bottom:14px";
       const link = document.createElement("a");
-      link.href = `/community/sdq/feed/${out.id}`;
+      link.href = `/community/sdq/feed/${out.slug ?? out.id}`;
       link.textContent = String(data.get("title") ?? "");
       link.style.cssText = "display:block;font-size:19px;font-weight:700;color:inherit;text-decoration:none";
       card.appendChild(link);

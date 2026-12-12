@@ -29,6 +29,8 @@ export const coursePath = (courseId: string) =>
   `${COMMUNITY_PATH}/classroom/${encodeURIComponent(courseId)}`;
 export const modulePath = (courseId: string, moduleId: string) =>
   `${coursePath(courseId)}?module=${encodeURIComponent(moduleId)}`;
+export const postPath = (slugOrId: string) =>
+  `${COMMUNITY_PATH}/feed/${encodeURIComponent(slugOrId)}`;
 export const lessonPath = (courseId: string, lessonId: string) =>
   `${coursePath(courseId)}?lesson=${encodeURIComponent(lessonId)}`;
 export const SUBSCRIBER_ROLE = 10;
