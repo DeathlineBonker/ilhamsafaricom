@@ -118,7 +118,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
         <div className="cm-stats">
           {stat(stats.member_count, "Members", "members")}
           {stat(stats.joined_30d, "Joined (30d)", "members")}
-          <div><strong>{stats.waiting}</strong><span>Waiting for moderation</span></div>
+          {stat(stats.waiting, "Waiting for moderation", "overview")}
           {stat(stats.courses, "Courses", "classroom")}
           {stat(stats.active_invites, "Active invites", "plans")}
         </div>

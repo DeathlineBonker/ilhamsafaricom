@@ -438,6 +438,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
               </div>
             )}
 
+            <div className="cm-danger-zone">
             <h4>Danger zone</h4>
             <p className="cm-muted">
               <strong>Ban</strong> blocks this member: no posting, commenting, tier access, or rejoining until you unban.{" "}
@@ -461,6 +462,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                 Remove member
               </button>
               <button type="button" className="cm-ghost" onClick={() => onSelect("")}>Close</button>
+            </div>
             </div>
           </div>
         </EditorWindow>
