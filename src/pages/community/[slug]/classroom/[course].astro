@@ -106,7 +106,7 @@ const groups = [
             <div class="lesson__head">
               <h3>{current.title}</h3>
               <button type="button" class:list={["done", { on: !!current.done }]} data-lesson={current.id}
-                title={current.done ? "Completed" : "Mark as done"} aria-label={current.done ? "Completed" : "Mark as done"} aria-pressed={!!current.done}>✓</button>
+                title={current.done ? "Completed" : "Mark as done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true">✓</span><span data-done-label>{current.done ? "Completed" : "Mark as done"}</span></button>
             </div>
             {videoEmbedUrl(current.video_url) && (
               <iframe src={videoEmbedUrl(current.video_url)!} allowfullscreen loading="lazy" title={current.title}></iframe>
@@ -137,7 +137,8 @@ const groups = [
         const data = await res.json() as { done: boolean; pct: number };
         el.classList.toggle("on", data.done);
         el.title = data.done ? "Completed" : "Mark as done";
-        el.setAttribute("aria-label", el.title);
+        const lbl = el.querySelector("[data-done-label]");
+        if (lbl) lbl.textContent = el.title;
         el.setAttribute("aria-pressed", String(data.done));
         // Progress bar + % and sidebar check update in place, no reload.
         const bar = document.querySelector("[data-progress-bar]");
@@ -182,9 +183,12 @@ const groups = [
   .lesson { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 24px; min-height: 300px; }
   .lesson__head { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
   .lesson h3 { margin: 0 0 16px; font-size: 23px; }
-  .done { flex: none; width: 40px; height: 40px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 35%, transparent); background: transparent; color: transparent; cursor: pointer; font-size: 16px; }
-  .done:hover { color: color-mix(in srgb, currentColor 50%, transparent); }
+  .done { flex: none; display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px 7px 8px; border-radius: 999px; border: 1.5px solid color-mix(in srgb, currentColor 35%, transparent); background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: 13.5px; font-weight: 650; }
+  .done__check { width: 24px; height: 24px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 45%, transparent); display: grid; place-items: center; font-size: 13px; color: color-mix(in srgb, currentColor 45%, transparent); }
+  .done:hover { border-color: #3f5244; }
+  .done:hover .done__check { border-color: #3f5244; color: #3f5244; }
   .done.on { background: #3f5244; border-color: #3f5244; color: #fff; }
+  .done.on .done__check { border-color: #fff; background: #fff; color: #3f5244; }
   .lesson iframe { width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 12px; margin-bottom: 16px; }
   .body { line-height: 1.7; max-width: 68ch; }
   .body img { max-width: 100%; border-radius: 10px; }

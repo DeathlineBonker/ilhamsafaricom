@@ -5,6 +5,7 @@
 import { COMMUNITY_ID } from "./constants";
 import {
   canAccess,
+  levelForPoints,
   type DirectoryMember,
   type LeaderboardRow,
   type QuestInput,
@@ -240,4 +241,29 @@ export async function reviewSubmission(
   if (decision === "approved")
     await awardPoints(sub.user_id, "quest", sub.points, `quest:${sub.quest_id}:${sub.user_id}`);
   return { id: submissionId, status: decision };
+}
+
+/** Total points for one member (self card, even outside top 10). */
+export async function memberPoints(userId: string): Promise<number> {
+  const db = await getDb();
+  const row = await db.prepare(
+    `SELECT COALESCE(SUM(points), 0) AS points FROM community_point_events
+     WHERE user_id = ? AND community_id = ?`,
+  ).bind(userId, COMMUNITY_ID).first<{ points: number }>();
+  return row?.points ?? 0;
+}
+
+/** % of active members at each level 1-9 (Skool ladder). */
+export async function levelDistribution(): Promise<number[]> {
+  const db = await getDb();
+  const rows = await db.prepare(
+    `SELECT COALESCE((SELECT SUM(pe.points) FROM community_point_events pe
+                      WHERE pe.user_id = m.user_id AND pe.community_id = m.community_id), 0) AS points
+     FROM community_memberships m
+     WHERE m.community_id = ? AND m.status = 'active'`,
+  ).bind(COMMUNITY_ID).all<{ points: number }>();
+  const counts = Array(9).fill(0) as number[];
+  for (const r of rows.results ?? []) counts[levelForPoints(r.points) - 1]++;
+  const total = (rows.results ?? []).length;
+  return counts.map((c) => (total ? Math.round((c / total) * 1000) / 10 : 0));
 }
