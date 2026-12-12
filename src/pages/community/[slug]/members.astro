@@ -85,7 +85,7 @@ const joined = (iso: string) =>
   .avatar { position: relative; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); flex: none; }
   .avatar i { position: absolute; right: -6px; bottom: -6px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 10.5px; font-style: normal; display: grid; place-items: center; border: 2px solid var(--color-bg, #fff); }
   .avatar--lg { width: 64px; height: 64px; font-size: 20px; }
-  .profile { background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 28px; width: min(420px, calc(100vw - 32px)); position: relative; text-align: center; }
+  .profile { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 28px; width: min(420px, calc(100vw - 32px)); position: fixed; inset: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 32px); overflow-y: auto; text-align: center; }
   .profile::backdrop { background: rgba(20,18,16,0.55); }
   .profile .avatar { margin: 0 auto; }
   .profile h2 { margin: 14px 0 4px; font-size: 21px; }

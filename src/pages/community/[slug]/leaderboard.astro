@@ -1,10 +1,11 @@
 ---
-// Leaderboards (Slice 7), Skool pattern: 7-day / 30-day / all-time points.
+// Leaderboards, Skool 1:1: no rail, self card + level ladder, three
+// period cards side by side (top 10, medals), points explainer modal.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { leaderboard, type LeaderboardPeriod } from "../../../../plugins/community/src/gamification";
-import { levelForPoints, pointsToNextLevel } from "../../../../plugins/community/src/rules";
+import { leaderboard, levelDistribution, memberPoints } from "../../../../plugins/community/src/gamification";
+import { LEVEL_THRESHOLDS, LEVEL_TITLES, levelForPoints, levelTitle, pointsToNextLevel } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 
 const { slug } = Astro.params;
@@ -14,56 +15,141 @@ if (!community) return communityNotFound();
 const user = Astro.locals.user;
 if (community.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 if (user) await ensureMember(community.id, user);
-const raw = Astro.url.searchParams.get("period");
-const period: LeaderboardPeriod = raw === "7d" || raw === "all" ? raw : "30d";
-const [memberCount, rows] = await Promise.all([countMembers(community.id), leaderboard(period)]);
+const [memberCount, week, month, all, dist, myPoints] = await Promise.all([
+  countMembers(community.id),
+  leaderboard("7d", 10), leaderboard("30d", 10), leaderboard("all", 10),
+  levelDistribution(),
+  user ? memberPoints(user.id) : Promise.resolve(0),
+]);
 const initialsOf = (name: string) =>
   (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
-const me = user ? rows.find((r) => r.user_id === user.id) : undefined;
-const tabs = [["7d", "7-day"], ["30d", "30-day"], ["all", "All-time"]] as const;
+const myLevel = levelForPoints(myPoints);
+const toNext = pointsToNextLevel(myPoints);
+const floor = LEVEL_THRESHOLDS[myLevel - 1];
+const ceil = LEVEL_THRESHOLDS[myLevel];
+const ringPct = ceil === undefined ? 100 : Math.min(100, Math.round(((myPoints - floor) / (ceil - floor)) * 100));
+const boards = [
+  { title: "Leaderboard (7-day)", rows: week, plus: true },
+  { title: "Leaderboard (30-day)", rows: month, plus: true },
+  { title: "Leaderboard (all-time)", rows: all, plus: false },
+];
+const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 ---
 
 <CommunityLayout title="Leaderboards" community={community} memberCount={memberCount}
-  isMember={!!user} role={user?.role ?? 0} activeTab="leaderboard">
-  <div class="periods" role="tablist" aria-label="Period">
-    {tabs.map(([id, label]) => (
-      <a href={`${COMMUNITY_PATH}/leaderboard?period=${id}`} role="tab"
-        aria-selected={period === id} class:list={["period", { "period--on": period === id }]}>{label}</a>
+  isMember={!!user} role={user?.role ?? 0} activeTab="leaderboard" rail={false}>
+  <section class="top card">
+    {user ? (
+      <div class="self">
+        <span class="ring" style={`background: conic-gradient(#2563eb ${ringPct}%, color-mix(in srgb, currentColor 14%, transparent) 0)`}>
+          <span class="self__avatar">{initialsOf(user.name ?? "Member")}<i>{myLevel}</i></span>
+        </span>
+        <div>
+          <strong class="self__name">{user.name || "Member"}</strong>
+          <p class="self__level">Level {myLevel} - {levelTitle(myLevel)}</p>
+          <p class="self__next">
+            {toNext === null ? "Top level reached" : `${toNext} points to level up`}
+            <button type="button" class="help" id="points-help" aria-label="How points work">?</button>
+          </p>
+        </div>
+      </div>
+    ) : (
+      <div class="self"><p class="self__next">Sign in to see your level.
+        <button type="button" class="help" id="points-help" aria-label="How points work">?</button></p></div>
+    )}
+    <ol class="ladder">
+      {LEVEL_TITLES.map((title, i) => (
+        <li class:list={[{ "ladder--on": user && myLevel >= i + 1 }]}>
+          <span class="ladder__badge">{user && myLevel >= i + 1 ? i + 1 : "🔒"}</span>
+          <span class="ladder__main"><strong>Level {i + 1} - {title}</strong>
+            <small>{dist[i]}% of members</small></span>
+        </li>
+      ))}
+    </ol>
+  </section>
+  <p class="updated">Last updated: {updated}</p>
+  <div class="boards">
+    {boards.map((b) => (
+      <section class="card board">
+        <h2>{b.title}</h2>
+        {b.rows.length === 0 && <p class="empty">No points yet.</p>}
+        <ol>
+          {b.rows.map((r, i) => (
+            <li class:list={[{ "row--me": user?.id === r.user_id }]}>
+              <span class:list={["rank", i < 3 && `rank--${i + 1}`]}>{i + 1}</span>
+              <span class="avatar">{initialsOf(r.display_name)}</span>
+              <span class="name">{r.display_name || "Member"}{r.is_owner === 1 && <span title="Owner"> 👑</span>}
+                {user?.id === r.user_id && <small class="you">You</small>}</span>
+              <strong class="pts">{b.plus && r.points > 0 ? `+${r.points}` : r.points}</strong>
+            </li>
+          ))}
+        </ol>
+      </section>
     ))}
   </div>
-  {me && (
-    <p class="me">You: Level {levelForPoints(me.total_points)} · {me.total_points} points total
-      {pointsToNextLevel(me.total_points) !== null &&
-        <> · {pointsToNextLevel(me.total_points)} points to level {levelForPoints(me.total_points) + 1}</>}
-    </p>
-  )}
-  {rows.length === 0 && <p class="empty">No points yet. Like, learn, finish a quest.</p>}
-  <ol class="board">
-    {rows.map((r, i) => (
-      <li class:list={["row", { "row--me": user?.id === r.user_id }]}>
-        <span class="rank">{i + 1}</span>
-        <span class="avatar">{initialsOf(r.display_name)}<i>{levelForPoints(r.total_points)}</i></span>
-        <span class="name">{r.display_name || "Member"}{r.is_owner === 1 && <span title="Owner"> 👑</span>}
-          <small>Level {levelForPoints(r.total_points)}</small></span>
-        <strong>{r.points}<small> pts</small></strong>
-      </li>
-    ))}
-  </ol>
+  <dialog class="points" id="points-dialog" aria-label="How points work">
+    <form method="dialog"><button class="points__close" aria-label="Close">✕</button></form>
+    <h2>Points</h2>
+    <p>Points are earned when other members like your posts and comments (1 like = 1 point),
+      when you finish a lesson (+2), and when a mentor approves your quest submission.</p>
+    <ul>
+      {LEVEL_THRESHOLDS.slice(1).map((t, i) => (
+        <li><span>Level {i + 2} - {LEVEL_TITLES[i + 1]}</span><strong>{t.toLocaleString("en-US")} points</strong></li>
+      ))}
+    </ul>
+    <form method="dialog"><button class="points__ok">OK</button></form>
+  </dialog>
 </CommunityLayout>
 
+<script>
+  const dlg = document.getElementById("points-dialog") as HTMLDialogElement | null;
+  document.getElementById("points-help")?.addEventListener("click", () => dlg?.showModal());
+  dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+</script>
+
 <style>
-  .periods { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
-  .period { padding: 8px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 24%, transparent); color: inherit; text-decoration: none; font-size: 14px; font-weight: 600; opacity: 0.75; }
-  .period--on { background: #3f5244; border-color: #3f5244; color: #fbf9f5; opacity: 1; }
-  .me { font-size: 14px; font-weight: 600; margin: 0 0 16px; }
+  .card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 20px; }
+  .top { display: grid; grid-template-columns: minmax(220px, 1fr) 2fr; gap: 28px; align-items: center; }
+  @media (max-width: 760px) { .top { grid-template-columns: 1fr; } }
+  .self { display: flex; gap: 16px; align-items: center; }
+  .ring { width: 88px; height: 88px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+  .self__avatar { position: relative; width: 70px; height: 70px; border-radius: 50%; display: grid; place-items: center; font-size: 22px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); border: 3px solid var(--color-bg, #fbf9f5); }
+  .self__avatar i { position: absolute; right: -4px; bottom: -4px; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 12px; font-style: normal; display: grid; place-items: center; border: 2px solid var(--color-bg, #fff); }
+  .self__name { font-size: 18px; }
+  .self__level { margin: 2px 0; color: #2563eb; font-weight: 650; font-size: 14.5px; }
+  .self__next { margin: 0; font-size: 13.5px; opacity: 0.75; display: flex; align-items: center; gap: 6px; }
+  .help { width: 18px; height: 18px; border-radius: 50%; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); background: none; color: inherit; font-size: 11px; cursor: pointer; display: grid; place-items: center; padding: 0; }
+  .ladder { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(5, auto); grid-auto-flow: column; gap: 10px 28px; }
+  @media (max-width: 520px) { .ladder { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-flow: row; } }
+  .ladder li { display: flex; gap: 12px; align-items: center; opacity: 0.55; }
+  .ladder--on { opacity: 1; }
+  .ladder__badge { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 750; font-size: 13px; background: color-mix(in srgb, currentColor 10%, transparent); flex: none; }
+  .ladder--on .ladder__badge { background: #f7ecc8; color: #1c1a18; }
+  .ladder__main strong { display: block; font-size: 14.5px; }
+  .ladder__main small { opacity: 0.65; font-size: 12.5px; }
+  .updated { font-size: 12.5px; font-style: italic; opacity: 0.6; margin: 12px 2px 16px; }
+  .boards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 900px) { .boards { grid-template-columns: 1fr; } }
+  .board h2 { margin: 0 0 14px; font-size: 16px; }
+  .board ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .board li { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 10px; }
+  .row--me { background: #f7ecc8; color: #1c1a18; }
+  .rank { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 750; font-size: 13px; opacity: 0.65; flex: none; }
+  .rank--1 { background: #f5c518; color: #1c1a18; opacity: 1; }
+  .rank--2 { background: #c9ccd1; color: #1c1a18; opacity: 1; }
+  .rank--3 { background: #d99a5c; color: #1c1a18; opacity: 1; }
+  .avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); flex: none; }
+  .name { flex: 1; min-width: 0; font-weight: 650; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .you { margin-left: 6px; font-size: 11px; font-weight: 750; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.65; }
+  .pts { color: #2563eb; font-size: 14.5px; }
+  .row--me .pts { color: #1d4ed8; }
   .empty { opacity: 0.65; }
-  .board { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-  .row { display: flex; align-items: center; gap: 14px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 12px 16px; }
-  .row--me { border-color: #3f5244; box-shadow: inset 0 0 0 1px #3f5244; }
-  .rank { width: 28px; text-align: center; font-weight: 750; opacity: 0.7; flex: none; }
-  .avatar { position: relative; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-size: 12.5px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); flex: none; }
-  .avatar i { position: absolute; right: -6px; bottom: -6px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 10px; font-style: normal; display: grid; place-items: center; border: 2px solid var(--color-bg, #fff); }
-  .name { flex: 1; min-width: 0; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .name small { display: block; font-weight: 500; font-size: 12px; opacity: 0.6; }
-  .row strong small { font-weight: 500; opacity: 0.6; }
+  .points { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 26px; width: min(420px, calc(100vw - 32px)); position: fixed; inset: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 32px); overflow-y: auto; }
+  .points::backdrop { background: rgba(20,18,16,0.55); }
+  .points h2 { margin: 0 0 10px; font-size: 20px; }
+  .points p { line-height: 1.55; font-size: 14.5px; }
+  .points ul { list-style: none; margin: 14px 0; padding: 0; }
+  .points li { display: flex; justify-content: space-between; padding: 7px 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); font-size: 14px; }
+  .points__close { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; cursor: pointer; }
+  .points__ok { width: 100%; padding: 11px; border: 0; border-radius: 9px; background: color-mix(in srgb, currentColor 12%, transparent); color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
 </style>

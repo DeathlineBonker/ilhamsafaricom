@@ -432,7 +432,17 @@ export function validEventTimes(startsAt: string, endsAt: string): boolean {
 // ---------- Gamification (Slice 7): points, levels, quests ----------
 // Skool: +1 per like received. Differentiation (owner): quest submissions
 // reviewed by a human mentor grant points; lessons grant small points.
-export const LEVEL_THRESHOLDS = [0, 5, 15, 30, 50, 80, 120, 180, 260] as const;
+// Skool-scale thresholds (verified live Clief Notes points modal).
+// Quest points are admin-set and larger than likes, so levels stay
+// meaningful even though quests accelerate progress.
+export const LEVEL_THRESHOLDS = [0, 5, 20, 65, 155, 515, 2015, 8015, 33015] as const;
+export const LEVEL_TITLES = [
+  "Footnote", "Margin", "Draft", "Bookmark", "Chapter",
+  "Index", "Volume", "Archive", "Canon",
+] as const;
+export function levelTitle(level: number): string {
+  return LEVEL_TITLES[Math.min(9, Math.max(1, level)) - 1];
+}
 export function levelForPoints(points: number): number {
   let level = 1;
   LEVEL_THRESHOLDS.forEach((t, i) => { if (points >= t) level = i + 1; });
