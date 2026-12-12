@@ -41,6 +41,23 @@ export const SETTINGS_SCHEMA = {
     label: "Xendit webhook verification token",
     description: "From Xendit Dashboard > Settings > Developers > Webhooks. Verifies x-callback-token on invoice callbacks.",
   },
+  mayarApiKey: {
+    type: "secret" as const,
+    label: "Mayar API key",
+    description: "Read & Write key from web.mayar.id/api-keys (sandbox: web.mayar.io). Stored encrypted, never shown again.",
+  },
+  mayarWebhookToken: {
+    type: "secret" as const,
+    label: "Mayar webhook token",
+    description: "Long random token you invent; Mayar does not sign webhooks, so it rides in the webhook URL (?provider=mayar&token=…).",
+  },
+  mayarApiBase: {
+    type: "string" as const,
+    label: "Mayar API base URL",
+    description: "Production https://api.mayar.id/hl/v2 — sandbox https://api.mayar.io/hl/v2 (key must match environment).",
+    placeholder: "https://api.mayar.id/hl/v2",
+    default: "https://api.mayar.id/hl/v2",
+  },
 };
 export const SETTINGS_KEYS = {
   apiToken: "apiToken",
@@ -51,6 +68,9 @@ export const SETTINGS_KEYS = {
   bankAccountName: "bankAccountName",
   xenditSecretKey: "xenditSecretKey",
   xenditWebhookToken: "xenditWebhookToken",
+  mayarApiKey: "mayarApiKey",
+  mayarWebhookToken: "mayarWebhookToken",
+  mayarApiBase: "mayarApiBase",
 } as const;
 export const ORDER_EXPIRY_HOURS = 24;
 // P1-7: a transfer landing within this window after expiry still pays

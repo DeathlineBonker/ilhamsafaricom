@@ -134,3 +134,39 @@ describe("xendit provider", () => {
     expect(seen.init.headers.Authorization).toStartWith("Basic ");
   });
 });
+
+import { createMayarPayment, isMayarPaidEvent, mayarWebhookOrderId, validateMayarPayment } from "../src/providers/mayar";
+describe("mayar provider", () => {
+  test("method only when configured", () => {
+    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, mayarConfigured: true }).map(m => m.id)).toEqual(["mayar"]);
+    expect(isPaymentMethodId("mayar")).toBe(true);
+  });
+  test("webhook event + order extraction", () => {
+    const wh = { event: "payment.received", data: { id: "tx1", amount: 99000, extraData: { orderId: "ord1" } } };
+    expect(isMayarPaidEvent(wh)).toBe(true);
+    expect(isMayarPaidEvent({ event: "payment.reminder" })).toBe(false);
+    expect(mayarWebhookOrderId(wh)).toBe("ord1");
+    expect(mayarWebhookOrderId({ event: "payment.received", data: {} })).toBeNull();
+  });
+  test("API re-check validation status/amount/invoice", () => {
+    const order = { total: 99000, provider_invoice_id: "pay1" };
+    expect(validateMayarPayment({ id: "pay1", status: "paid", amount: 99000 }, order)).toBe("pay1");
+    expect(validateMayarPayment({ id: "pay1", status: "unpaid", amount: 99000 }, order)).toBeNull();
+    expect(validateMayarPayment({ id: "pay1", status: "paid", amount: 1000 }, order)).toBeNull();
+    expect(validateMayarPayment({ id: "other", status: "paid", amount: 99000 }, order)).toBeNull();
+    expect(validateMayarPayment(null, order)).toBeNull();
+  });
+  test("create payment request shape", async () => {
+    let seen: any;
+    const fake = async (url: string, init: any) => { seen = { url, init };
+      return { ok: true, json: async () => ({ statusCode: 200, messages: "success", data: { id: "pay1", transactionId: "tx1", link: "https://x.myr.id/payments/abc" } }) }; };
+    const pay = await createMayarPayment("key123", "https://api.mayar.io/hl/v2", {
+      orderId: "ord1", amount: 99000, email: "a@b.c", name: "A", description: "Premium",
+      redirectUrl: "https://s/ok", expiresAt: "2026-12-13T00:00:00.000Z" }, fake as any);
+    expect(pay.link).toContain("myr.id");
+    expect(seen.url).toBe("https://api.mayar.io/hl/v2/payments/create");
+    const body = JSON.parse(seen.init.body);
+    expect(body.amount).toBe(99000); expect(body.extraData.orderId).toBe("ord1");
+    expect(seen.init.headers.Authorization).toBe("Bearer key123");
+  });
+});

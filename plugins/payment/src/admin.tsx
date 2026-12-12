@@ -114,6 +114,22 @@ function PaymentPage() {
           <button className="pay-btn pay-ghost" disabled={busy} onClick={() => void call("test-xendit")}>Test connection</button>
         </div>
       </div>
+      <div className="pay-card"><h2>Mayar<span className={`pay-status ${secretsSet.mayarApiKey ? "pay-ok" : "pay-off"}`}>
+        {secretsSet.mayarApiKey ? "connected" : "not connected"}</span></h2>
+        <p className="pay-muted">Register and complete KYC at mayar.id, create a Read &amp; Write
+          API key at web.mayar.id/api-keys, and invent a long random webhook token.
+          Sandbox: key from web.mayar.io + API base https://api.mayar.io/hl/v2.
+          Checkout shows Mayar only when key + token are saved.</p>
+        {secret("mayarApiKey", "Mayar API key (Read & Write)")}
+        {secret("mayarWebhookToken", "Mayar webhook token (invent a long random one)")}
+        {field("mayarApiBase", "Mayar API base URL", "https://api.mayar.id/hl/v2")}
+        <p className="pay-muted">Webhook URL for Mayar (Integration → Webhook):
+          <code>/api/payment?provider=mayar&amp;token=YOUR_TOKEN</code> on this site.</p>
+        <div className="pay-row">
+          <button className="pay-btn" disabled={busy} onClick={() => void save()}>Save settings</button>
+          <button className="pay-btn pay-ghost" disabled={busy} onClick={() => void call("test-mayar")}>Test connection</button>
+        </div>
+      </div>
       <div className="pay-card"><h2>Bank account shown at checkout</h2>
         {field("bankName", "Bank name", "BCA")}
         {field("bankAccountNumber", "Account number")}
@@ -132,7 +148,7 @@ function PaymentPage() {
           <th>Member</th><th>Product</th><th>Method</th><th>Total</th><th>Status</th><th>Created</th><th></th>
         </tr></thead><tbody>
           {orders.map((o) => <tr key={o.id}>
-            <td>{o.email || o.id.slice(0, 8)}</td><td>{o.product_title || o.tier}</td><td>{o.method === "manual-bank" ? "Manual bank" : o.method === "xendit" ? "Xendit" : "Moota"}</td><td>{idr(o.total)}</td>
+            <td>{o.email || o.id.slice(0, 8)}</td><td>{o.product_title || o.tier}</td><td>{o.method === "manual-bank" ? "Manual bank" : o.method === "xendit" ? "Xendit" : o.method === "mayar" ? "Mayar" : "Moota"}</td><td>{idr(o.total)}</td>
             <td className={`pay-badge pay-${o.status}`}>{o.status}</td>
             <td>{o.created_at.slice(0, 16).replace("T", " ")}</td>
             <td>{o.status !== "paid" &&
