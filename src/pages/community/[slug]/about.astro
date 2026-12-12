@@ -24,7 +24,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
   activeTab="about"
 >
   <div class="about-card">
-    {community.cover_url && <img class="about-cover" src={community.cover_url} alt="" />}
+    {community.cover_url && <img class="about-cover" src={community.cover_url} alt="" decoding="async" fetchpriority="high" />}
     <h2>{community.name}</h2>
     <p class="about-meta">
       {community.visibility === "private" ? "Private" : "Public"} · {memberCount} member{memberCount === 1 ? "" : "s"} · {priceLine}

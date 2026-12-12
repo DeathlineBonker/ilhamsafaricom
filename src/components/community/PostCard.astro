@@ -18,7 +18,7 @@ const ago = (iso: string) => {
 ---
 
 <article class:list={["post", { "post--pinned": post.pinned === 1 }]}>
-  {post.pinned === 1 && <span class="post__pin">📌 Pinned</span>}
+  {post.pinned === 1 && <span class="post__pin"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 17v5M9 3h6l1 7 3 3H5l3-3 1-7Z"/></svg> Pinned</span>}
   <header class="post__head">
     <span class="post__avatar">{initials}</span>
     <span>

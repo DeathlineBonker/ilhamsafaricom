@@ -167,7 +167,10 @@ let ready: Promise<void> | null = null;
 // Idempotent: safe on every request, runs the DDL once per Worker isolate.
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
-    for (const statement of [...DDL, ...FEED_DDL, ...TIER_DDL, ...INVITE_DDL, ...CLASSROOM_DDL, ...CLASSROOM_V2_DDL]) await db.prepare(statement).run();
+    // Parallel: CREATE IF NOT EXISTS statements are independent (SQLite
+    // allows FK references to not-yet-created tables); serial loop cost
+    // ~35 round trips on cold isolate.
+    await Promise.all([...DDL, ...FEED_DDL, ...TIER_DDL, ...INVITE_DDL, ...CLASSROOM_DDL, ...CLASSROOM_V2_DDL].map((statement) => db.prepare(statement).run()));
     // Slice 2 migration: trusted flag on memberships (guarded, idempotent).
     const cols = await db.prepare("PRAGMA table_info(community_memberships)").all<{ name: string }>();
     if (!(cols.results ?? []).some((c) => c.name === "tier")) {
@@ -208,6 +211,10 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     ]) await db.prepare(statement).run();
     await addColumn("community_lessons", "module_id", "module_id TEXT");
     await addColumn("community_lessons", "body_json", "body_json TEXT NOT NULL DEFAULT ''");
+    // Seed fixed tier slots once here so listTiers() is a pure read
+    // (it previously ran 3 INSERT writes on every page load).
+    await Promise.all(["standard", "premium", "vip"].map((slot) =>
+      db.prepare("INSERT OR IGNORE INTO community_tiers (community_id, slot) VALUES (?, ?)").bind(COMMUNITY_ID, slot).run()));
     const now = new Date().toISOString();
     await db
       .prepare(

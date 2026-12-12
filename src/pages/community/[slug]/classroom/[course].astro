@@ -14,7 +14,7 @@ import { Youtube } from "@tiptap/extension-youtube";
 import { renderToHTMLString } from "@tiptap/static-renderer";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
-import { getCourse, getCourseAdmin, listLessons, listModules } from "../../../../../plugins/community/src/classroom";
+import { getCourse, getCourseAdmin, getLessonBody, listLessons, listModules } from "../../../../../plugins/community/src/classroom";
 import { TIER_LABELS, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { checkAccess } from "../../../../../plugins/community/src/tiers";
@@ -37,12 +37,13 @@ const [memberCount, lessons, modules] = await Promise.all([
 const wanted = Astro.url.searchParams.get("lesson");
 const current = lessons.find((l) => l.id === wanted) ?? lessons[0] ?? null;
 const pct = course.lesson_count ? Math.round((course.done_count / course.lesson_count) * 100) : 0;
+const lessonBody = current ? await getLessonBody(current.id) : null;
 let lessonHtml = "";
-if (current?.body_json) {
+if (lessonBody?.body_json) {
   try {
     lessonHtml = renderToHTMLString({
       extensions: [StarterKit, Image, Table, TableRow, TableHeader, TableCell, TaskList, TaskItem, Highlight, TextAlign.configure({ types: ["heading", "paragraph"] }), Youtube],
-      content: JSON.parse(current.body_json),
+      content: JSON.parse(lessonBody.body_json),
     });
   } catch { lessonHtml = ""; }
 }
@@ -56,8 +57,8 @@ const groups = [
   isMember={!!user} role={user?.role ?? 0} activeTab="classroom">
   {!unlocked && (
     <div class="locked">
-      {course.cover_url && <img src={course.cover_url} alt="" />}
-      <p>🔒 Unlock with {TIER_LABELS[course.required_tier]}</p>
+      {course.cover_url && <img src={course.cover_url} alt="" decoding="async" />}
+      <p class="locked__label"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Unlock with {TIER_LABELS[course.required_tier]}</p>
       <h2>{course.title}</h2>
       <p class="desc">{course.description}</p>
       <a href={`${COMMUNITY_PATH}/plans`}>UNLOCK WITH {TIER_LABELS[course.required_tier].toUpperCase()}</a>
@@ -94,7 +95,7 @@ const groups = [
             )}
             {lessonHtml
               ? <div class="body" set:html={lessonHtml} />
-              : current.body && <div class="body plain">{current.body}</div>}
+              : lessonBody?.body && <div class="body plain">{lessonBody.body}</div>}
           </>
         ) : <p class="empty">No lessons yet.</p>}
       </section>
@@ -110,7 +111,10 @@ const groups = [
         headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
         body: JSON.stringify({ action: "toggle-progress", lesson_id: (btn as HTMLElement).dataset.lesson }),
       });
-      if (res.ok) location.reload();
+      if (res.ok) {
+        btn.classList.toggle("on");
+        (btn as HTMLElement).title = btn.classList.contains("on") ? "Completed" : "Mark as done";
+      }
     });
   });
 </script>
@@ -120,7 +124,7 @@ const groups = [
   .locked img { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 10px; filter: brightness(0.5); }
   .locked a { display: inline-block; margin-top: 12px; padding: 10px 22px; border-radius: 8px; background: #f5c518; color: #1c1a18; font-weight: 750; font-size: 13px; text-decoration: none; }
   .layout { display: grid; grid-template-columns: 240px 1fr; gap: 28px; align-items: start; }
-  @media (max-width: 760px) { .layout { grid-template-columns: 1fr; } }
+  @media (max-width: 760px) { .layout { grid-template-columns: 1fr; } .lesson { order: -1; } }
   .back { font-size: 13px; font-weight: 600; color: inherit; opacity: 0.6; text-decoration: none; }
   .side h2 { font-size: 19px; margin: 10px 0; }
   .bar { position: relative; height: 20px; border-radius: 999px; background: color-mix(in srgb, currentColor 10%, transparent); overflow: hidden; margin-bottom: 16px; }
@@ -133,7 +137,7 @@ const groups = [
   .lesson { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 24px; min-height: 300px; }
   .lesson__head { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
   .lesson h3 { margin: 0 0 16px; font-size: 23px; }
-  .done { flex: none; width: 34px; height: 34px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 35%, transparent); background: transparent; color: transparent; cursor: pointer; font-size: 16px; }
+  .done { flex: none; width: 40px; height: 40px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 35%, transparent); background: transparent; color: transparent; cursor: pointer; font-size: 16px; }
   .done:hover { color: color-mix(in srgb, currentColor 50%, transparent); }
   .done.on { background: #3f5244; border-color: #3f5244; color: #fff; }
   .lesson iframe { width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 12px; margin-bottom: 16px; }

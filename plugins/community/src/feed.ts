@@ -101,18 +101,14 @@ export async function listPosts(
     ? "p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL AND c.slug = ?"
     : "p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL";
   const binds = categorySlug ? [COMMUNITY_ID, categorySlug] : [COMMUNITY_ID];
-  const count = await db
-    .prepare(
+  const [count, rows] = await Promise.all([
+    db.prepare(
       `SELECT COUNT(*) AS n FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id WHERE ${where}`,
-    )
-    .bind(...binds)
-    .first<{ n: number }>();
-  const rows = await db
-    .prepare(
+    ).bind(...binds).first<{ n: number }>(),
+    db.prepare(
       `${POST_SELECT} WHERE ${where} ORDER BY p.pinned DESC, p.created_at DESC LIMIT ? OFFSET ?`,
-    )
-    .bind(...binds, perPage, (page - 1) * perPage)
-    .all<PostRow>();
+    ).bind(...binds, perPage, (page - 1) * perPage).all<PostRow>(),
+  ]);
   return { posts: rows.results ?? [], total: count?.n ?? 0 };
 }
 

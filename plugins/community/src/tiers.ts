@@ -6,14 +6,6 @@ import { logAdmin } from "./members";
 
 export async function listTiers(): Promise<TierRow[]> {
   const db = await getDb();
-  for (const slot of TIER_SLOTS) {
-    await db
-      .prepare(
-        "INSERT OR IGNORE INTO community_tiers (community_id, slot) VALUES (?, ?)",
-      )
-      .bind(COMMUNITY_ID, slot)
-      .run();
-  }
   const rows = await db
     .prepare(
       `SELECT t.slot, t.price_label, t.benefits, t.active,
@@ -109,6 +101,8 @@ export async function setOverride(
 }
 
 // The one access check every gated resource uses (courses, events, ...).
+// Single query: tier + override together (was 2 sequential queries, and
+// the classroom grid called it per course = N+1).
 export async function checkAccess(
   userId: string,
   requiredTier: TierSlot,
@@ -116,11 +110,28 @@ export async function checkAccess(
   resourceId: string,
 ): Promise<boolean> {
   const db = await getDb();
-  const override = await db
+  const row = await db
     .prepare(
-      "SELECT 1 AS x FROM community_overrides WHERE user_id = ? AND resource_type = ? AND resource_id = ?",
+      `SELECT m.tier AS tier,
+              EXISTS(SELECT 1 FROM community_overrides o
+                     WHERE o.user_id = ? AND o.resource_type = ? AND o.resource_id = ?) AS has_override
+       FROM community_memberships m
+       WHERE m.community_id = ? AND m.user_id = ? AND m.status = 'active'`,
     )
-    .bind(userId, resourceType, resourceId)
-    .first<{ x: number }>();
-  return canAccess(await memberTier(userId), requiredTier, !!override);
+    .bind(userId, resourceType, resourceId, COMMUNITY_ID, userId)
+    .first<{ tier: string; has_override: number }>();
+  const tier = (TIER_SLOTS as readonly string[]).includes(row?.tier ?? "")
+    ? (row!.tier as TierSlot) : "standard";
+  return canAccess(tier, requiredTier, !!row?.has_override);
+}
+
+// Batch: all override resource ids of one type for a user (grid pages
+// resolve access for N courses with this one query + memberTier).
+export async function overrideIds(userId: string, resourceType: string): Promise<Set<string>> {
+  const db = await getDb();
+  const rows = await db
+    .prepare("SELECT resource_id FROM community_overrides WHERE user_id = ? AND resource_type = ?")
+    .bind(userId, resourceType)
+    .all<{ resource_id: string }>();
+  return new Set((rows.results ?? []).map((r) => r.resource_id));
 }

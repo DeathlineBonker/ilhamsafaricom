@@ -15,7 +15,7 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
       <div>
         <strong>{c.author_name || "Member"}</strong>
         <p>{c.body}</p>
-        <span class="comment__meta">👍 {c.like_count}</span>
+        <span class="comment__meta"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> {c.like_count}</span>
         {canComment && (
           <button class="comment__reply" data-reply={c.id} type="button">Reply</button>
         )}
@@ -25,7 +25,7 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
             <div>
               <strong>{r.author_name || "Member"}</strong>
               <p>{r.body}</p>
-              <span class="comment__meta">👍 {r.like_count}</span>
+              <span class="comment__meta"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> {r.like_count}</span>
             </div>
           </div>
         ))}
@@ -67,8 +67,15 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
       }),
     });
     const out = (await res.json().catch(() => ({}))) as { status?: string; error?: string };
-    if (res.ok && out.status === "published") location.reload();
-    else {
+    if (res.ok && out.status === "published") {
+      const div = document.createElement("div");
+      div.className = "comment";
+      const p = document.createElement("p");
+      p.textContent = String(data.get("body") ?? "");
+      div.appendChild(p);
+      form.parentNode?.insertBefore(div, form);
+      form.reset();
+    } else {
       note.hidden = false;
       note.textContent = res.ok ? "Waiting for approval." : (out.error ?? "Failed.");
       if (res.ok) form.reset();

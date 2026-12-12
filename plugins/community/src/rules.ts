@@ -285,8 +285,8 @@ export interface LessonRow {
   course_id: string;
   module_id: string | null;
   title: string;
-  body: string;
-  body_json: string;
+  body?: string;
+  body_json?: string;
   video_url: string;
   done: number;
 }

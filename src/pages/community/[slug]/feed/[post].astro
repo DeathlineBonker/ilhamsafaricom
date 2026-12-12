@@ -32,14 +32,22 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   <p class="meta">{post.author_name || "Member"} · {date}{post.category_label ? ` · ${post.category_label}` : ""}</p>
   {post.body && <div class="body">{post.body}</div>}
   {user ? (
-    <button id="like" data-post={post.id} type="button">👍 <span>{post.like_count}</span></button>
+    <button id="like" data-post={post.id} type="button"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
   ) : (
-    <p class="meta">👍 {post.like_count} · <a href={`${COMMUNITY_PATH}/sign-in`}>Sign in to join the discussion</a></p>
+    <p class="meta"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> {post.like_count} · <a href={`${COMMUNITY_PATH}/sign-in`}>Sign in to join the discussion</a></p>
   )}
   {user && (user.id === post.author_id || (user.role ?? 0) >= 20) && (
     <button id="delete-post" data-post={post.id} type="button">Delete post</button>
   )}
   <CommentThread comments={comments} canComment={!!user} postId={post.id} />
+  <dialog id="delete-dialog" class="delete-dialog" aria-label="Delete this post?">
+    <p><strong>Delete this post?</strong></p>
+    <p class="meta">This cannot be undone.</p>
+    <form method="dialog" class="delete-dialog__row">
+      <button value="cancel">Cancel</button>
+      <button value="delete" class="delete-dialog__danger">Delete post</button>
+    </form>
+  </dialog>
 </CommunityLayout>
 
 <script>
@@ -55,7 +63,13 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   });
   const del = document.getElementById("delete-post") as HTMLButtonElement | null;
   del?.addEventListener("click", async () => {
-    if (!confirm("Delete this post?")) return;
+    const dlg = document.getElementById("delete-dialog") as HTMLDialogElement | null;
+    const confirmed = await new Promise<boolean>((resolve) => {
+      if (!dlg) return resolve(false);
+      dlg.showModal();
+      dlg.addEventListener("close", () => resolve(dlg.returnValue === "delete"), { once: true });
+    });
+    if (!confirmed) return;
     const res = await fetch("/api/community/feed", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
@@ -72,4 +86,9 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   .body { margin-top: 18px; font-size: 16px; line-height: 1.7; white-space: pre-wrap; max-width: 68ch; }
   #delete-post { margin: 20px 0 0 10px; padding: 7px 16px; border-radius: 999px; border: 1px solid rgba(192,57,43,.5); background: none; color: #c0392b; font: inherit; cursor: pointer; }
   #like { margin-top: 20px; padding: 7px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; font: inherit; cursor: pointer; }
+  .delete-dialog { background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 14px; padding: 22px; width: min(380px, calc(100vw - 32px)); }
+  .delete-dialog::backdrop { background: rgba(20,18,16,0.55); }
+  .delete-dialog__row { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+  .delete-dialog__row button { padding: 8px 16px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+  .delete-dialog__danger { background: #c0392b !important; border-color: #c0392b !important; color: #fff !important; }
 </style>

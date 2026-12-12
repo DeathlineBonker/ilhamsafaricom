@@ -5,7 +5,7 @@ import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community
 import { listCourses } from "../../../../../plugins/community/src/classroom";
 import { TIER_LABELS, canAccess } from "../../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
-import { checkAccess, memberTier } from "../../../../../plugins/community/src/tiers";
+import { memberTier, overrideIds } from "../../../../../plugins/community/src/tiers";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
@@ -13,16 +13,15 @@ const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const user = Astro.locals.user;
 if (user) await ensureMember(community.id, user);
-const [memberCount, courses, tier] = await Promise.all([
+const [memberCount, courses, tier, overrides] = await Promise.all([
   countMembers(community.id),
   listCourses(user?.id ?? null),
   user ? memberTier(user.id) : Promise.resolve("standard" as const),
+  user ? overrideIds(user.id, "course") : Promise.resolve(new Set<string>()),
 ]);
-const unlocked = await Promise.all(
-  courses.map(async (c) =>
-    user ? checkAccess(user.id, c.required_tier, "course", c.id) : canAccess(tier, c.required_tier, false),
-  ),
-);
+// Access for the whole grid from 2 queries total (was 2 per course).
+const unlocked = courses.map((c) =>
+  (user?.role ?? 0) >= 20 || canAccess(tier, c.required_tier, overrides.has(c.id)));
 const pct = (c: (typeof courses)[number]) =>
   c.lesson_count ? Math.round((c.done_count / c.lesson_count) * 100) : 0;
 ---
@@ -32,15 +31,37 @@ const pct = (c: (typeof courses)[number]) =>
   <div class="grid">
     {courses.map((course, i) => (
       <article class="course">
-        <a class="cover" href={`${COMMUNITY_PATH}/classroom/${course.id}`}>
-          {course.cover_url
-            ? <img src={course.cover_url} alt="" loading="lazy" class:list={{ dim: !unlocked[i] }} />
-            : <span class:list={["cover__blank", { dim: !unlocked[i] }]} />}
-          {!unlocked[i] && (
-            <span class="cover__lock">🔒<small>Unlock with {TIER_LABELS[course.required_tier]}</small></span>
-          )}
-        </a>
-        <a class="course__title" href={`${COMMUNITY_PATH}/classroom/${course.id}`}>{course.title}</a>
+        {unlocked[i] ? (
+          <a class="cover" href={`${COMMUNITY_PATH}/classroom/${course.id}`}>
+            {course.cover_url
+              ? <img src={course.cover_url} alt="" loading="lazy" decoding="async" />
+              : <span class="cover__blank" />}
+          </a>
+        ) : (
+          <button type="button" class="cover cover--locked" data-locked={course.id}
+            aria-haspopup="dialog" aria-label={`${course.title} — unlock with ${TIER_LABELS[course.required_tier]}`}>
+            {course.cover_url
+              ? <img src={course.cover_url} alt="" loading="lazy" decoding="async" class="dim" />
+              : <span class="cover__blank dim" />}
+            <span class="cover__lock">
+              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+              <small>Unlock with {TIER_LABELS[course.required_tier]}</small>
+            </span>
+          </button>
+        )}
+        {unlocked[i]
+          ? <a class="course__title" href={`${COMMUNITY_PATH}/classroom/${course.id}`}>{course.title}</a>
+          : <button type="button" class="course__title course__title--btn" data-locked={course.id}>{course.title}</button>}
+        {!unlocked[i] && (
+          <dialog class="locked-modal" id={`locked-${course.id}`} aria-label={course.title}>
+            {course.cover_url && <img src={course.cover_url} alt="" decoding="async" />}
+            <p class="locked-modal__label">Unlock with {TIER_LABELS[course.required_tier]}</p>
+            <h2>{course.title}</h2>
+            <p class="locked-modal__desc">{course.description}</p>
+            <a class="locked-modal__cta" href={`${COMMUNITY_PATH}/plans`}>UNLOCK WITH {TIER_LABELS[course.required_tier].toUpperCase()}</a>
+            <form method="dialog"><button class="locked-modal__close" aria-label="Close">✕</button></form>
+          </dialog>
+        )}
         <p class="course__desc">{course.description}</p>
         <div class="bar"><span style={`width:${pct(course)}%`}></span><em>{pct(course)}%</em></div>
       </article>
@@ -49,6 +70,15 @@ const pct = (c: (typeof courses)[number]) =>
   </div>
   {courses.length > 0 && <p class="count">1-{courses.length} of {courses.length}</p>}
 </CommunityLayout>
+<script>
+  document.querySelectorAll("[data-locked]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const dlg = document.getElementById(`locked-${(el as HTMLElement).dataset.locked}`) as HTMLDialogElement | null;
+      dlg?.showModal();
+      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); }, { once: true });
+    });
+  });
+</script>
 
 <style>
   .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
@@ -67,4 +97,14 @@ const pct = (c: (typeof courses)[number]) =>
   .bar span { position: absolute; inset: 0 auto 0 0; background: #3f5244; border-radius: 999px; }
   .bar em { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-size: 11.5px; font-style: normal; font-weight: 650; mix-blend-mode: difference; color: #fff; }
   .empty { opacity: 0.65; }
+  .cover--locked { width: 100%; border: 0; padding: 0; cursor: pointer; font: inherit; }
+  .course__title--btn { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; font: inherit; }
+  .locked-modal { background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 0 0 24px; width: min(440px, calc(100vw - 32px)); text-align: center; position: relative; }
+  .locked-modal::backdrop { background: rgba(20,18,16,0.55); }
+  .locked-modal img { width: 100%; aspect-ratio: 16/9; object-fit: cover; filter: brightness(0.55); display: block; }
+  .locked-modal__label { margin: 18px 24px 0; font-weight: 700; font-size: 14px; }
+  .locked-modal h2 { margin: 8px 24px 0; font-size: 21px; }
+  .locked-modal__desc { margin: 10px 24px 0; font-size: 14.5px; line-height: 1.55; opacity: 0.8; }
+  .locked-modal__cta { display: block; margin: 20px 24px 0; padding: 12px; border-radius: 8px; background: #f5c518; color: #1c1a18; font-weight: 750; font-size: 13px; letter-spacing: 0.04em; text-decoration: none; }
+  .locked-modal__close { position: absolute; top: 10px; right: 10px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(20,18,16,0.55); color: #fff; cursor: pointer; }
 </style>
