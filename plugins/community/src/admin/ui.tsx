@@ -1,7 +1,7 @@
 // Shared dashboard UI primitives (UI/UX refactor): one row pattern, one
 // badge pattern, destructive actions behind an overflow menu. Markup only;
 // all state and handlers stay in the tabs.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 export type BadgeVariant = "neutral" | "sage" | "gold" | "danger" | "muted";
@@ -56,15 +56,17 @@ export function Row({
   meta,
   actions,
   children,
+  selected,
 }: {
   title: ReactNode;
   badges?: ReactNode;
   meta?: ReactNode;
   actions?: ReactNode;
   children?: ReactNode;
+  selected?: boolean;
 }) {
   return (
-    <div className="cm-row">
+    <div className={`cm-row${selected ? " cm-row--selected" : ""}`}>
       <div className="cm-row-main">
         <div className="cm-row-title">
           <span>{title}</span>
@@ -125,4 +127,52 @@ export function OverflowMenu({ children }: { children: ReactNode }) {
       )}
     </div>
   );
+}
+
+/** Master-detail shell: list pane scrolls on its own, detail pane sticky.
+ *  Mobile: detail replaces list (Back button returns). */
+export function MasterDetail({ list, detail, hasDetail, onBack, detailTitle }: {
+  list: ReactNode; detail: ReactNode; hasDetail: boolean;
+  onBack: () => void; detailTitle?: ReactNode;
+}) {
+  return (
+    <div className={`cm-md${hasDetail ? " cm-md--detail" : ""}`}>
+      <div className="cm-md-list">{list}</div>
+      <div className="cm-md-detail">
+        {hasDetail ? (<>
+          <button type="button" className="cm-ghost cm-md-back" onClick={onBack}>← Back to list</button>
+          {detailTitle && <h3 className="cm-md-title">{detailTitle}</h3>}
+          {detail}
+        </>) : <EmptyState>Select an item to edit it here.</EmptyState>}
+      </div>
+    </div>
+  );
+}
+
+export interface ConfirmRequest { title: string; body?: string; confirmLabel: string; danger?: boolean }
+
+/** Custom confirm dialog replacing window.confirm/prompt (audit M2).
+ *  Usage: const [dialog, ask] = useConfirm(); if (await ask({...})) ...; render {dialog}. */
+export function useConfirm(): [ReactNode, (req: ConfirmRequest) => Promise<boolean>] {
+  const [req, setReq] = useState<ConfirmRequest | null>(null);
+  const resolveRef = useRef<((v: boolean) => void) | null>(null);
+  const ask = useCallback((r: ConfirmRequest) => new Promise<boolean>((resolve) => {
+    resolveRef.current = resolve; setReq(r);
+  }), []);
+  const done = (v: boolean) => { setReq(null); resolveRef.current?.(v); resolveRef.current = null; };
+  const dialog = req ? (
+    <div className="cm-dialog-backdrop" onClick={() => done(false)}>
+      <div className="cm-dialog" role="alertdialog" aria-modal="true" aria-label={req.title}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => { if (e.key === "Escape") done(false); }}>
+        <h3>{req.title}</h3>
+        {req.body && <p>{req.body}</p>}
+        <div className="cm-actions">
+          <button type="button" className={req.danger ? "cm-danger-solid" : ""} autoFocus onClick={() => done(true)}>{req.confirmLabel}</button>
+          <button type="button" className="cm-ghost" onClick={() => done(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+  return [dialog, ask];
 }

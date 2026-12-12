@@ -4,9 +4,12 @@ import { useEffect, useState } from "react";
 import { call } from "./api";
 import { MediaPicker } from "./MediaPicker";
 import type { Category, CommunitySummary } from "../rules";
-import { EmptyState, OverflowMenu, Row, SectionHeader } from "./ui";
+import { Badge, EmptyState, Row, SectionHeader, useConfirm } from "./ui";
 
-export function SettingsTab({ notify }: { notify: (msg: string) => void }) {
+export function SettingsTab({ notify, onDirtyChange }: {
+  notify: (msg: string) => void;
+  onDirtyChange: (dirty: boolean) => void;
+}) {
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -18,6 +21,15 @@ export function SettingsTab({ notify }: { notify: (msg: string) => void }) {
   const [newCategory, setNewCategory] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [deletingCat, setDeletingCat] = useState("");
+  const [dialog, ask] = useConfirm();
+  const dirty = !!summary && (
+    name !== summary.community.name || description !== summary.community.description ||
+    visibility !== summary.community.visibility || coverUrl !== summary.community.cover_url ||
+    joinMode !== summary.community.join_mode || moderation !== summary.community.moderation_default
+  );
+  useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
   useEffect(() => {
     void call<CommunitySummary>("summary", {})
@@ -53,8 +65,9 @@ export function SettingsTab({ notify }: { notify: (msg: string) => void }) {
 
   return (
     <>
+      {dialog}
       <div className="cm-card">
-        <SectionHeader title="Community settings" />
+        <SectionHeader title={<>Community settings{dirty && <> <Badge variant="gold">Unsaved</Badge></>}</>} />
         {summary && (
           <p className="cm-muted">/community/{summary.community.slug} · slug locked at setup · {summary.member_count} members</p>
         )}
@@ -105,14 +118,14 @@ export function SettingsTab({ notify }: { notify: (msg: string) => void }) {
             key={c.id}
             title={c.label}
             actions={
-              <OverflowMenu>
-                <button type="button" className="cm-danger" onClick={() => {
-                  if (!window.confirm(`Delete category "${c.label}"?`)) return;
-                  void call<Category[]>("categories", { action: "delete", id: c.id })
-                    .then(setCategories)
-                    .catch(() => setError("Could not delete category."));
-                }}>Delete category</button>
-              </OverflowMenu>
+              <button type="button" className="cm-danger" disabled={deletingCat === c.id} onClick={async () => {
+                if (!(await ask({ title: `Delete category "${c.label}"?`, body: "Posts in it become uncategorized. This cannot be undone.", confirmLabel: "Delete category", danger: true }))) return;
+                setDeletingCat(c.id);
+                try {
+                  setCategories(await call<Category[]>("categories", { action: "delete", id: c.id }));
+                  notify("Category deleted.");
+                } catch { setError("Could not delete category."); } finally { setDeletingCat(""); }
+              }}>Delete</button>
             }
           />
         ))}

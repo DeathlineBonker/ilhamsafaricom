@@ -214,3 +214,43 @@ export async function updateLesson(
   await db.prepare("UPDATE community_lessons SET title = ?, body_json = ?, video_url = ?, module_id = ? WHERE id = ?")
     .bind(input.title, input.body_json ?? "", input.video_url ?? "", input.module_id || null, id).run();
 }
+
+// Duplicate a course (draft copy, modules+lessons copied, no progress).
+export async function duplicateCourse(id: string): Promise<CourseRow[]> {
+  const db = await getDb();
+  const src = await db.prepare("SELECT * FROM community_courses WHERE id = ?").bind(id).first<any>();
+  if (!src) return listCoursesAdmin();
+  const newId = crypto.randomUUID(); const now = new Date().toISOString();
+  await db.prepare(
+    `INSERT INTO community_courses (id, community_id, title, description, cover_url, required_tier, sort_order, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_courses WHERE community_id = ?), 'draft', ?)`,
+  ).bind(newId, COMMUNITY_ID, `${src.title} (copy)`, src.description, src.cover_url, src.required_tier, COMMUNITY_ID, now).run();
+  const mods = (await db.prepare("SELECT * FROM community_modules WHERE course_id = ? ORDER BY sort_order, created_at").bind(id).all<any>()).results ?? [];
+  const modMap = new Map<string, string>();
+  for (const m of mods) {
+    const mid = crypto.randomUUID(); modMap.set(m.id, mid);
+    await db.prepare("INSERT INTO community_modules (id, community_id, course_id, title, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(mid, COMMUNITY_ID, newId, m.title, m.sort_order, now).run();
+  }
+  const less = (await db.prepare("SELECT * FROM community_lessons WHERE course_id = ? ORDER BY sort_order, created_at").bind(id).all<any>()).results ?? [];
+  for (const l of less) {
+    await db.prepare(
+      `INSERT INTO community_lessons (id, community_id, course_id, module_id, title, body, body_json, video_url, sort_order, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(crypto.randomUUID(), COMMUNITY_ID, newId, l.module_id ? modMap.get(l.module_id) ?? null : null,
+      l.title, l.body, l.body_json, l.video_url, l.sort_order, now).run();
+  }
+  return listCoursesAdmin();
+}
+
+export async function duplicateLesson(id: string): Promise<CourseRow[]> {
+  const db = await getDb();
+  const src = await db.prepare("SELECT * FROM community_lessons WHERE id = ?").bind(id).first<any>();
+  if (!src) return listCoursesAdmin();
+  await db.prepare(
+    `INSERT INTO community_lessons (id, community_id, course_id, module_id, title, body, body_json, video_url, sort_order, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_lessons WHERE course_id = ?), ?)`,
+  ).bind(crypto.randomUUID(), COMMUNITY_ID, src.course_id, src.module_id, `${src.title} (copy)`,
+    src.body, src.body_json, src.video_url, src.course_id, new Date().toISOString()).run();
+  return listCoursesAdmin();
+}

@@ -82,7 +82,7 @@ export function createPlugin() {
         input: tierInputSchema,
         permission: "plugins:manage",
         request: { body: "json" },
-        handler: async (ctx: { input: unknown }) => {
+        handler: async (ctx: any) => {
           const i = tierInputSchema.parse(ctx.input);
           const t = await tiers();
           if (i.action === "update" && i.slot)
@@ -145,6 +145,16 @@ export function createPlugin() {
           if (i.action === "update-course" && i.course_id && i.title)
             return c.updateCourse(i.course_id, { title: i.title, description: i.description, required_tier: i.required_tier ?? "standard", cover_url: i.cover_url, status: i.status });
           if (i.action === "delete-course" && i.course_id) return c.deleteCourse(i.course_id);
+          if (i.action === "duplicate-course" && i.course_id) {
+            const out = await c.duplicateCourse(i.course_id);
+            await (await members()).logAdmin(String(ctx.user?.id ?? ctx.user?.email ?? "admin"), "course.duplicate", i.course_id);
+            return out;
+          }
+          if (i.action === "duplicate-lesson" && i.lesson_id) {
+            const out = await c.duplicateLesson(i.lesson_id);
+            await (await members()).logAdmin(String(ctx.user?.id ?? ctx.user?.email ?? "admin"), "lesson.duplicate", i.lesson_id);
+            return out;
+          }
           if (i.action === "rename-module" && i.module_id && i.title) { await c.renameModule(i.module_id, i.title); return c.listModules(i.course_id ?? ""); }
           if (i.action === "delete-module" && i.module_id) { await c.deleteModule(i.module_id); return c.listModules(i.course_id ?? ""); }
           if (i.action === "reorder" && i.target && i.target_id && i.direction) {
