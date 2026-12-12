@@ -11,7 +11,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   onDirtyChange: (dirty: boolean) => void;
   summary?: CommunitySummary | null;
 }) {
-  const [summary, setSummary] = useState<CommunitySummary | null>(null);
+  const [summary, setSummary] = useState<(CommunitySummary & { viewer_role?: number; pending_confirmation?: Record<string,string> }) | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [visibility, setVisibility] = useState("public");
@@ -68,8 +68,12 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         name, description, visibility, cover_url: coverUrl,
         join_mode: joinMode, moderation_default: moderation,
       });
-      setSummary(data);
-      notify("Settings saved.");
+      setSummary(data as never);
+      if ((data as { pending_confirmation?: unknown }).pending_confirmation) {
+        setVisibility(summary?.community.visibility ?? visibility);
+        setJoinMode(summary?.community.join_mode ?? joinMode);
+        notify("Confirmation email sent — visibility/joining change applies only after you confirm from your inbox.");
+      } else notify("Settings saved.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save.");
     } finally {
@@ -96,14 +100,14 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         <div className="cm-form-grid">
           <div className="cm-field">
             <label>Visibility</label>
-            <select value={visibility} onChange={(e) => setVisibility(e.target.value)}>
+            <select value={visibility} disabled={(summary?.viewer_role ?? 50) < 50} onChange={(e) => setVisibility(e.target.value)}>
               <option value="public">Public — anyone can read the feed</option>
               <option value="private">Private — only members see inside</option>
             </select>
           </div>
           <div className="cm-field">
             <label>Joining</label>
-            <select value={joinMode} onChange={(e) => setJoinMode(e.target.value)}>
+            <select value={joinMode} disabled={(summary?.viewer_role ?? 50) < 50} onChange={(e) => setJoinMode(e.target.value)}>
               <option value="open">Open — anyone can join free</option>
               <option value="invite">Invite only</option>
             </select>
@@ -117,6 +121,9 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
             </select>
           </div>
         </div>
+        {(summary?.viewer_role ?? 50) < 50
+          ? <p className="cm-muted">Visibility and joining can only be changed by the community owner (Admin), with email confirmation.</p>
+          : <p className="cm-muted">Changing visibility or joining sends a confirmation email; it applies only after you confirm.</p>}
         <div className="cm-actions">
           <button type="button" disabled={busy || !summary} onClick={() => void save()}>
             {busy ? "Saving…" : "Save settings"}

@@ -28,6 +28,8 @@ import {
   tierInputSchema,
   updateInputSchema,
   validateCommunityUpdate,
+  canChangeCriticalSettings,
+  criticalChanges,
 } from "./rules";
 
 const store = () => import("./store");
@@ -51,7 +53,11 @@ export function createPlugin() {
         input: summaryInputSchema,
         permission: "plugins:manage",
         request: { body: "json" },
-        handler: async () => (await store()).getSummary(),
+        handler: async (ctx: any) => {
+          const st = await store();
+          const role = Math.max(ctx.user?.role ?? 0, ctx.user?.id ? await st.userStaffRole(String(ctx.user.id)) : 0);
+          return { ...(await st.getSummary()), viewer_role: role };
+        },
       },
       [OVERVIEW_ROUTE]: {
         input: summaryInputSchema,
@@ -72,9 +78,31 @@ export function createPlugin() {
         input: updateInputSchema,
         permission: "plugins:manage",
         request: { body: "json" },
-        handler: async (ctx: { input: unknown }) => {
+        handler: async (ctx: any) => {
           const update = validateCommunityUpdate(ctx.input);
-          return (await store()).updateCommunity(update);
+          const st = await store();
+          const current = (await st.getSummary()).community;
+          const critical = criticalChanges(current, update);
+          if (!Object.keys(critical).length) return st.updateCommunity(update);
+          // Visibility/joining: highest role only + emailed confirmation.
+          const role = Math.max(ctx.user?.role ?? 0, ctx.user?.id ? await st.userStaffRole(String(ctx.user.id)) : 0);
+          if (!canChangeCriticalSettings(role))
+            throw new Error("Only the community owner (Admin) can change visibility or joining.");
+          const email = String(ctx.user?.email ?? "");
+          if (!email) throw new Error("Your account has no email for confirmation.");
+          if (!ctx.email) throw new Error("Email is not configured yet. Set up Mailketing first.");
+          const token = await st.createSettingConfirmation(critical, String(ctx.user?.id ?? email), email);
+          const link = ctx.url(`/community/sdq/confirm-setting?token=${token}`);
+          const desc = Object.entries(critical).map(([k, v]) => `${k} -> ${v}`).join(", ");
+          await ctx.email.send({
+            to: email,
+            subject: "Confirm community setting change",
+            text: `Confirm this change (${desc}) within 30 minutes: ${link}\nIf you did not request it, ignore this email.`,
+            html: `<p>Confirm this change (<strong>${desc}</strong>) within 30 minutes.</p><p><a href="${link}">CONFIRM CHANGE</a></p><p>If you did not request it, ignore this email.</p>`,
+          });
+          // Non-critical fields save now; critical ones stay until confirmed.
+          const saved = await st.updateCommunity({ ...update, visibility: undefined, join_mode: undefined });
+          return { ...saved, pending_confirmation: critical };
         },
       },
       // Moderation is Editor-level (comments:moderate): a moderator does not

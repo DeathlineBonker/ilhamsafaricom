@@ -236,7 +236,7 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
 </script>
 
 <style>
-  .cm { max-width: 1240px; margin: 0 auto; padding: 18px 20px 96px; }
+  .cm { max-width: 1240px; margin: 0 auto; padding: 18px 20px 96px; box-sizing: border-box; overflow-x: clip; } .cm img, .cm video, .cm iframe { max-width: 100%; } .cm table { display: block; overflow-x: auto; }
   .cm__topbar { display: flex; justify-content: space-between; margin-bottom: 14px; }
   .cm__back { font-size: 13.5px; color: inherit; opacity: 0.65; text-decoration: none; font-weight: 600; }
   .cm__back:hover { opacity: 1; }

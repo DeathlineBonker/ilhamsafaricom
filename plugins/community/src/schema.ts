@@ -266,7 +266,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
@@ -409,6 +409,13 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
          created_at TEXT NOT NULL)`,
       "CREATE INDEX IF NOT EXISTS idx_community_reports_open ON community_reports (community_id, status, created_at)",
     ]) await db.prepare(statement).run();
+    // v7: critical-setting email confirmations (visibility/join mode).
+    await db.prepare(
+      `CREATE TABLE IF NOT EXISTS community_setting_confirmations (
+         id TEXT PRIMARY KEY, community_id TEXT NOT NULL, changes TEXT NOT NULL,
+         token_hash TEXT NOT NULL, requested_by TEXT NOT NULL, email TEXT NOT NULL,
+         expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL)`,
+    ).run();
     const now = new Date().toISOString();
     await db
       .prepare(

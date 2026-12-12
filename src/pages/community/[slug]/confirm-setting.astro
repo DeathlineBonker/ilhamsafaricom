@@ -1,0 +1,41 @@
+---
+// Critical setting confirmation: emailed link lands here; the change
+// applies only on POST by a signed-in Admin (role 50), so mail scanners
+// prefetching the link cannot trigger it. Token is single-use, 30 min.
+import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { getCommunityBySlug, peekSettingConfirmation, applySettingConfirmation } from "../../../../plugins/community/src/store";
+export const prerender = false;
+const community = await getCommunityBySlug(Astro.params.slug ?? COMMUNITY_SLUG);
+const user = Astro.locals.user;
+if (!community) return new Response("Not found", { status: 404 });
+if (!user) return Astro.redirect(`/community/${community.slug}/sign-in`);
+const token = Astro.url.searchParams.get("token") ?? "";
+let message = "";
+let pending = token ? await peekSettingConfirmation(token) : null;
+if (Astro.request.method === "POST") {
+  if ((user.role ?? 0) < 50) message = "Only the community owner (Admin) can confirm this change.";
+  else {
+    const applied = await applySettingConfirmation(token, user.id);
+    message = applied
+      ? `Applied: ${Object.entries(applied).map(([k, v]) => `${k} → ${v}`).join(", ")}.`
+      : "This confirmation link is expired or already used.";
+    pending = null;
+  }
+}
+---
+<CommunityLayout title="Confirm setting change" community={community} isMember={true} role={user.role ?? 0} activeTab="none" rail={false}>
+  <h2>Confirm setting change</h2>
+  {message && <p>{message}</p>}
+  {!message && !pending && <p>This confirmation link is expired or already used. Request the change again in Manage → Settings.</p>}
+  {pending && (
+    <>
+      <p>Requested change: <strong>{Object.entries(pending.changes).map(([k, v]) => `${k} → ${v}`).join(", ")}</strong></p>
+      <p>Current: visibility {community.visibility}, joining {community.join_mode}. This affects everyone immediately once confirmed.</p>
+      <form method="POST">
+        <button type="submit">Confirm change</button>
+      </form>
+    </>
+  )}
+  <p><a href={`/community/${community.slug}/manage#settings`}>Back to Manage → Settings</a></p>
+</CommunityLayout>

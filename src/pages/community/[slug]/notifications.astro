@@ -10,7 +10,8 @@ if (!community) return new Response("Not found", { status: 404 });
 if (!user) return Astro.redirect(`/community/${community.slug}/sign-in`);
 const member = await isMember(community.id, user.id);
 if (!member) return Astro.redirect(`/community/${community.slug}`);
-const items = await listNotifications(user.id);
+const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
+const { items, total, pages } = await listNotifications(user.id, page);
 const ago = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 ---
 <CommunityLayout title="Notifications" community={community} isMember={member} role={user.role ?? 0} activeTab="none">
@@ -28,6 +29,7 @@ const ago = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "n
             </li>
           ))}
         </ul>
+        {pages > 1 && <nav class="nt__pager">{page > 1 && <a href={`?page=${page - 1}`}>← Previous</a>}<span>{page} / {pages} · {total}</span>{page < pages && <a href={`?page=${page + 1}`}>Next →</a>}</nav>}
       </>
     )}
   <script>

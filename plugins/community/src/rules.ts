@@ -658,3 +658,24 @@ export function tiptapUrlsSafe(node: unknown): boolean {
   for (const child of n.content ?? []) if (!tiptapUrlsSafe(child)) return false;
   return true;
 }
+
+// Critical settings guard: only the highest role (EmDash Admin 50) may
+// change visibility/joining, and only via emailed confirmation.
+export const CRITICAL_SETTING_MIN_ROLE = 50;
+export function canChangeCriticalSettings(role: number): boolean {
+  return role >= CRITICAL_SETTING_MIN_ROLE;
+}
+export function criticalChanges(
+  current: { visibility: string; join_mode: string },
+  update: { visibility?: string; join_mode?: string },
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (update.visibility && update.visibility !== current.visibility) out.visibility = update.visibility;
+  if (update.join_mode && update.join_mode !== current.join_mode) out.join_mode = update.join_mode;
+  return out;
+}
+export function confirmationUsable(
+  row: { expires_at: string; used_at: string | null } | null, nowIso: string,
+): boolean {
+  return !!row && !row.used_at && row.expires_at > nowIso;
+}
