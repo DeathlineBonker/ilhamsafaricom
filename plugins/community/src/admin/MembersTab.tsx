@@ -4,9 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { MemberDetail, MemberListResult } from "../rules";
-import { Badge, EmptyState, OverflowMenu, SectionHeader, statusVariant } from "./ui";
+import { Badge, EmptyState, MasterDetail, OverflowMenu, SectionHeader, statusVariant, useConfirm } from "./ui";
 
-export function MembersTab({ notify }: { notify: (msg: string) => void }) {
+export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
+  notify: (msg: string) => void;
+  selection: string;
+  onSelect: (id: string) => void;
+  onDirtyChange: (dirty: boolean) => void;
+}) {
   const [search, setSearch] = useState("");
   const [tier, setTier] = useState("");
   const [status, setStatus] = useState("");
@@ -16,6 +21,9 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
   const [detail, setDetail] = useState<MemberDetail | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [dialog, ask] = useConfirm();
+  useEffect(() => { onDirtyChange(false); }, [onDirtyChange]);
 
   const query = useCallback(
     () => ({
@@ -47,24 +55,42 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
     return () => window.clearTimeout(t);
   }, [load, search]);
 
+  useEffect(() => {
+    if (!selection) { setDetail(null); return; }
+    if (detail?.user_id === selection) return;
+    void call<MemberDetail | null>("members", { action: "detail", user_id: selection })
+      .then(setDetail)
+      .catch(() => setError("Could not load member."));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selection]);
+
   const act = async (body: Record<string, unknown>, msg: string) => {
+    setBusy(String(body.action));
     try {
       const updated = await call<MemberDetail | null>("members", body);
       setDetail(updated); // null after Remove: membership deleted, close detail
+      if (!updated) onSelect("");
       notify(msg);
       void load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Action failed.");
+    } finally {
+      setBusy("");
     }
   };
 
   const assignTier = async (userId: string, slot: string, current?: string, name?: string) => {
     if (slot === current) return;
     // Guard instant-apply select (audit C10): confirm before changing a tier.
-    if (!window.confirm(`Change ${name || "this member"} from ${TIER_LABELS[current as keyof typeof TIER_LABELS] ?? current} to ${TIER_LABELS[slot as keyof typeof TIER_LABELS] ?? slot}?`)) {
+    if (!(await ask({
+      title: `Change tier for ${name || "this member"}?`,
+      body: `${TIER_LABELS[current as keyof typeof TIER_LABELS] ?? current} → ${TIER_LABELS[slot as keyof typeof TIER_LABELS] ?? slot}. Access changes immediately.`,
+      confirmLabel: "Change tier",
+    }))) {
       void load(); // reset the select to the real value
       return;
     }
+    setBusy(`tier:${userId}`);
     try {
       await call("tiers", { action: "assign", user_id: userId, slot });
       notify(`Tier set to ${TIER_LABELS[slot as keyof typeof TIER_LABELS]}.`);
@@ -74,10 +100,13 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
       void load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Assign failed.");
+    } finally {
+      setBusy("");
     }
   };
 
   const exportCsv = async () => {
+    setBusy("export");
     try {
       const { csv, count } = await call<{ csv: string; count: number }>("members", {
         ...query(),
@@ -92,6 +121,8 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
       notify(`Exported ${count} members.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Export failed.");
+    } finally {
+      setBusy("");
     }
   };
 
@@ -99,6 +130,7 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
 
   return (
     <div className="cm-card sec-members">
+      {dialog}
       <SectionHeader title={<>Members{result ? <span className="cm-muted"> ({result.total})</span> : ""}</>} />
       <div className="cm-filters">
         <input
@@ -123,9 +155,14 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
           <option value="oldest">Oldest first</option>
           <option value="name">Name</option>
         </select>
-        <button type="button" className="cm-secondary" onClick={() => void exportCsv()}>Export CSV</button>
+        <button type="button" className="cm-secondary" disabled={!!busy} onClick={() => void exportCsv()}>Export CSV</button>
       </div>
       {error && <p className="cm-error">{error}</p>}
+      <MasterDetail
+        hasDetail={!!detail}
+        detailTitle={detail ? (detail.display_name || detail.email || "Member") : undefined}
+        onBack={() => onSelect("")}
+        list={<>
       {loading && !result && <p className="cm-muted">Loading members…</p>}
       {result && result.members.length === 0 && (
         <EmptyState>No members match.</EmptyState>
@@ -143,7 +180,7 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
                 <td>{m.email || "—"}</td>
                 <td><Badge variant={statusVariant(m.status)}>{m.status}</Badge></td>
                 <td>
-                  <select value={m.tier} aria-label={`Tier for ${m.display_name || m.email}`} onChange={(e) => void assignTier(m.user_id, e.target.value, m.tier, m.display_name || m.email)}>
+                  <select value={m.tier} disabled={!!busy} aria-label={`Tier for ${m.display_name || m.email}`} onChange={(e) => void assignTier(m.user_id, e.target.value, m.tier, m.display_name || m.email)}>
                     {TIER_SLOTS.map((slot) => (
                       <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
                     ))}
@@ -155,11 +192,8 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
                   <button
                     type="button"
                     className="cm-ghost"
-                    onClick={() =>
-                      void call<MemberDetail | null>("members", { action: "detail", user_id: m.user_id })
-                        .then(setDetail)
-                        .catch(() => setError("Could not load member."))
-                    }
+                    disabled={!!busy}
+                    onClick={() => onSelect(m.user_id)}
                   >
                     Manage
                   </button>
@@ -177,8 +211,9 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
           <button type="button" className="cm-ghost" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>Next →</button>
         </p>
       )}
-      {detail && (
-        <div className="cm-tier">
+        </>}
+        detail={detail ? (
+        <div className="cm-tier" style={{ marginTop: 0 }}>
           <h3>
             {detail.display_name || detail.email || "Member"}
             <Badge variant={statusVariant(detail.status)}>{detail.status}</Badge>
@@ -213,14 +248,14 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
               Unban
             </button>
           )}
-          <button type="button" className="cm-ghost" onClick={() => setDetail(null)}>Close</button>
+          <button type="button" className="cm-ghost" onClick={() => onSelect("")}>Close</button>
           <OverflowMenu>
               {detail.status !== "banned" && (
                 <button
                   type="button"
                   className="cm-danger"
-                  onClick={() => {
-                    if (window.confirm("Ban this member? They keep their account but cannot post, comment, use tier access, or rejoin until you unban them."))
+                  onClick={async () => {
+                    if (await ask({ title: "Ban this member?", body: "They keep their account but cannot post, comment, use tier access, or rejoin until you unban them.", confirmLabel: "Ban member", danger: true }))
                       void act({ action: "status", user_id: detail.user_id, status: "banned" }, "Member banned.");
                   }}
                 >
@@ -231,8 +266,8 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
                 <button
                   type="button"
                   className="cm-danger"
-                  onClick={() => {
-                    if (window.confirm("Remove this member? Their membership and tier are deleted. They may sign up again later as a new Standard member. Use Ban instead to block them permanently."))
+                  onClick={async () => {
+                    if (await ask({ title: "Remove this member?", body: "Their membership and tier are deleted. They may sign up again later as a new Standard member. Use Ban instead to block them.", confirmLabel: "Remove member", danger: true }))
                       void act({ action: "status", user_id: detail.user_id, status: "removed" }, "Member removed.");
                   }}
                 >
@@ -242,7 +277,8 @@ export function MembersTab({ notify }: { notify: (msg: string) => void }) {
           </OverflowMenu>
           </div>
         </div>
-      )}
+        ) : null}
+      />
     </div>
   );
 }

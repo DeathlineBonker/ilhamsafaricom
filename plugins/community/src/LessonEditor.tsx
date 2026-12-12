@@ -135,6 +135,7 @@ export function LessonEditor({
   onChange: (json: string) => void;
 }) {
   const [linkUrl, setLinkUrl] = useState<string | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
   const [savedAt, setSavedAt] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
@@ -228,10 +229,7 @@ export function LessonEditor({
         {btn("Table", editor.isActive("table"), () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run())}
         {btn("Link", editor.isActive("link"), () => setLinkUrl(editor.getAttributes("link").href ?? ""))}
         {btn("Image", false, () => fileRef.current?.click(), "Upload image")}
-        {btn("Video", false, () => {
-          const url = window.prompt("YouTube URL");
-          if (url) editor.chain().focus().setYoutubeVideo({ src: url }).run();
-        }, "Embed YouTube")}
+        {btn("Video", false, () => setVideoUrl(""), "Embed YouTube")}
         {btn("↩", false, () => editor.chain().focus().undo().run(), "Undo")}
         {btn("↪", false, () => editor.chain().focus().redo().run(), "Redo")}
         {btn(preview ? "Edit" : "Preview", preview, () => setPreview(!preview))}
@@ -247,6 +245,21 @@ export function LessonEditor({
           }}
         />
       </div>
+      {videoUrl !== null && (
+        <div className="cm-toolbar" style={{ gap: 8 }}>
+          <input autoFocus value={videoUrl} placeholder="YouTube URL" style={{ flex: 1 }}
+            onChange={(e) => setVideoUrl(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && videoUrl) { e.preventDefault(); editor.chain().focus().setYoutubeVideo({ src: videoUrl }).run(); setVideoUrl(null); }
+              if (e.key === "Escape") setVideoUrl(null);
+            }} />
+          <button type="button" className="cm-tool" onMouseDown={(e) => {
+            e.preventDefault();
+            if (videoUrl) editor.chain().focus().setYoutubeVideo({ src: videoUrl }).run();
+            setVideoUrl(null);
+          }}>Embed</button>
+        </div>
+      )}
       {linkUrl !== null && (
         <div className="cm-toolbar" style={{ gap: 8 }}>
           <input

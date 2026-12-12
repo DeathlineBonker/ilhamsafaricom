@@ -124,4 +124,26 @@ export const css = `
 .cm-tabs button{white-space:nowrap}
 .cm-row{gap:8px}
 }
+
+.cm-md{display:grid;grid-template-columns:minmax(300px,420px) 1fr;gap:24px;align-items:start;margin-top:8px}
+.cm-md-list{max-height:calc(100vh - 220px);overflow-y:auto;padding-right:8px;scrollbar-gutter:stable}
+.cm-md-detail{position:sticky;top:16px;min-width:0}
+.cm-md-back{display:none}
+.cm-md-title{margin:0 0 8px;font-size:15px;font-weight:650}
+.cm-row--selected{background:var(--cm-linen);border-radius:8px;padding-left:8px;padding-right:8px}
+.cm-dialog-backdrop{position:fixed;inset:0;background:rgba(20,18,16,.45);z-index:60;display:flex;align-items:center;justify-content:center;padding:20px}
+.cm-dialog{background:var(--cm-paper);color:var(--cm-ink);border:1px solid var(--cm-hairline);border-radius:12px;padding:24px;max-width:420px;width:100%;box-shadow:0 16px 48px rgba(0,0,0,.25)}
+.cm-dialog h3{margin:0 0 8px;font-size:16px}
+.cm-dialog p{margin:0;color:var(--cm-graphite);font-size:14px}
+.cm-root button.cm-danger-solid{background:var(--cm-danger);color:#fff}
+.cm-inline-edit{display:flex;gap:6px;align-items:center}
+.cm-inline-edit input{flex:1}
+@media (max-width:860px){
+.cm-md{grid-template-columns:1fr}
+.cm-md-list{max-height:none;overflow:visible}
+.cm-md--detail .cm-md-list{display:none}
+.cm-md-detail{position:static;display:none}
+.cm-md--detail .cm-md-detail{display:block}
+.cm-md-back{display:inline-block;margin-bottom:8px}
+}
 `;

@@ -1,8 +1,9 @@
-// Community dashboard shell (Admin Depth C): tabs only; each tab is its own
-// component that loads its own data when opened. English only.
-import { useEffect, useState } from "react";
+// Community dashboard shell: tabs + URL state (#tab or #tab/<selection>,
+// pushState so Back works) + dirty guard on tab switch. English only.
+import { useEffect, useRef, useState } from "react";
 import { call } from "./admin/api";
 import { css } from "./admin/styles";
+import { useConfirm } from "./admin/ui";
 import { OverviewTab } from "./admin/OverviewTab";
 import { MembersTab } from "./admin/MembersTab";
 import { ClassroomTab } from "./admin/ClassroomTab";
@@ -18,65 +19,99 @@ const TABS = [
   ["settings", "Settings"],
 ] as const;
 
-function CommunityAdmin() {
-  const [tab, setTabState] = useState<string>(() => {
-    const hash = window.location.hash.replace("#", "");
-    return TABS.some(([id]) => id === hash) ? hash : "overview";
-  });
-  const setTab = (id: string) => {
-    setTabState(id);
-    window.history.replaceState(null, "", `#${id}`);
+function parseHash(): { tab: string; selection: string } {
+  const [tab, ...rest] = window.location.hash.replace("#", "").split("/");
+  return {
+    tab: TABS.some(([id]) => id === tab) ? tab : "overview",
+    selection: rest.join("/"),
   };
+}
+
+function CommunityAdmin() {
+  const [route, setRoute] = useState(parseHash);
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
   const [toast, setToast] = useState("");
+  const dirtyRef = useRef(false);
+  const [dialog, ask] = useConfirm();
   const notify = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast(""), 3200);
   };
+  const onDirtyChange = (dirty: boolean) => { dirtyRef.current = dirty; };
 
+  const navigate = (tab: string, selection = "") => {
+    window.history.pushState(null, "", `#${tab}${selection ? `/${selection}` : ""}`);
+    setRoute({ tab, selection });
+  };
+  const setTab = async (id: string) => {
+    if (id === route.tab) return;
+    if (dirtyRef.current && !(await ask({
+      title: "Discard unsaved changes?",
+      body: "You have unsaved edits in this tab. Switching tabs will lose them.",
+      confirmLabel: "Discard changes", danger: true,
+    }))) return;
+    dirtyRef.current = false;
+    navigate(id);
+  };
+  const onSelect = (selection: string) => navigate(route.tab, selection);
+
+  useEffect(() => {
+    const onHash = () => setRoute(parseHash());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
   useEffect(() => {
     void call<CommunitySummary>("summary", {}).then(setSummary).catch(() => undefined);
   }, []);
 
+  const slug = summary?.community.slug ?? "sdq";
+  const tabProps = { notify, onDirtyChange };
   return (
     <div className="cm-root">
       <style>{css}</style>
+      {dialog}
       <h1>Community</h1>
       <p className="cm-muted">
         {summary ? (
           <>
             {summary.member_count} member{summary.member_count === 1 ? "" : "s"} ·{" "}
-            <a href={`/community/${summary.community.slug}`} target="_blank" rel="noreferrer">
-              /community/{summary.community.slug} ↗
+            <a href={`/community/${slug}`} target="_blank" rel="noreferrer">
+              /community/{slug} ↗
             </a>{" "}
             (slug locked at setup)
           </>
         ) : "Loading…"}
       </p>
       <p className="cm-quicklinks">
-        <a href="/community/sdq" target="_blank" rel="noreferrer">View community ↗</a>
-        <a href="/community/sdq/classroom" target="_blank" rel="noreferrer">Classroom ↗</a>
-        <a href="/community/sdq/plans" target="_blank" rel="noreferrer">Plans ↗</a>
-        <a href="/community/sdq/about" target="_blank" rel="noreferrer">About ↗</a>
+        <a href={`/community/${slug}`} target="_blank" rel="noreferrer">View community ↗</a>
+        <a href={`/community/${slug}/classroom`} target="_blank" rel="noreferrer">Classroom ↗</a>
+        <a href={`/community/${slug}/plans`} target="_blank" rel="noreferrer">Plans ↗</a>
+        <a href={`/community/${slug}/about`} target="_blank" rel="noreferrer">About ↗</a>
       </p>
-      {toast && <p className="cm-toast">{toast}</p>}
-      <div className="cm-tabs">
+      {toast && <p className="cm-toast" role="status">{toast}</p>}
+      <div className="cm-tabs" role="tablist">
         {TABS.map(([id, label]) => (
           <button
             key={id}
             type="button"
-            className={tab === id ? "cm-tab--on" : ""}
-            onClick={() => setTab(id)}
+            role="tab"
+            aria-selected={route.tab === id}
+            className={route.tab === id ? "cm-tab--on" : ""}
+            onClick={() => void setTab(id)}
           >
             {label}
           </button>
         ))}
       </div>
-      {tab === "overview" && <OverviewTab notify={notify} />}
-      {tab === "members" && <MembersTab notify={notify} />}
-      {tab === "classroom" && <ClassroomTab notify={notify} />}
-      {tab === "plans" && <PlansTab notify={notify} />}
-      {tab === "settings" && <SettingsTab notify={notify} />}
+      {route.tab === "overview" && <OverviewTab notify={notify} />}
+      {route.tab === "members" && (
+        <MembersTab {...tabProps} selection={route.selection} onSelect={onSelect} />
+      )}
+      {route.tab === "classroom" && (
+        <ClassroomTab {...tabProps} selection={route.selection} onSelect={onSelect} />
+      )}
+      {route.tab === "plans" && <PlansTab {...tabProps} />}
+      {route.tab === "settings" && <SettingsTab {...tabProps} />}
     </div>
   );
 }

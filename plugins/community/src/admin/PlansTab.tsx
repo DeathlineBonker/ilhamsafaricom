@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { InviteRow, TierRow } from "../rules";
-import { Badge, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant } from "./ui";
+import { Badge, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm } from "./ui";
 
 interface InviteResult {
   invites: InviteRow[];
@@ -12,7 +12,10 @@ interface InviteResult {
   page: number;
 }
 
-export function PlansTab({ notify }: { notify: (msg: string) => void }) {
+export function PlansTab({ notify, onDirtyChange }: {
+  notify: (msg: string) => void;
+  onDirtyChange: (dirty: boolean) => void;
+}) {
   const [tiers, setTiers] = useState<TierRow[]>([]);
   const [saved, setSaved] = useState<Record<string, string>>({});
   const [invites, setInvites] = useState<InviteResult | null>(null);
@@ -24,6 +27,11 @@ export function PlansTab({ notify }: { notify: (msg: string) => void }) {
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [revoking, setRevoking] = useState("");
+  const [dialog, ask] = useConfirm();
+  const anyDirty = tiers.some((t) => saved[t.slot] !== JSON.stringify(t));
+  useEffect(() => { onDirtyChange(anyDirty); }, [anyDirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
   const loadInvites = useCallback(async (page = 1) => {
     try {
@@ -91,6 +99,7 @@ export function PlansTab({ notify }: { notify: (msg: string) => void }) {
 
   return (
     <>
+      {dialog}
       <div className="cm-card">
         <SectionHeader title="Plans" />
         {error && <p className="cm-error">{error}</p>}
@@ -215,14 +224,15 @@ export function PlansTab({ notify }: { notify: (msg: string) => void }) {
                 <button type="button" className="cm-ghost" onClick={() => {
                   void navigator.clipboard.writeText(link).then(() => notify("Invite link copied."));
                 }}>Copy link</button>
-                <OverflowMenu>
-                  <button type="button" className="cm-danger" onClick={() => {
-                    if (!window.confirm("Revoke this invite?")) return;
-                    void call<InviteResult>("invites", { action: "revoke", id: inv.id })
-                      .then(setInvites)
-                      .catch(() => setError("Revoke failed."));
-                  }}>Revoke invite</button>
-                </OverflowMenu>
+                <button type="button" className="cm-danger" disabled={revoking === inv.id} onClick={async () => {
+                  if (!(await ask({ title: "Revoke this invite?", body: "The link stops working immediately. This cannot be undone.", confirmLabel: "Revoke invite", danger: true }))) return;
+                  setRevoking(inv.id);
+                  try {
+                    await call<InviteResult>("invites", { action: "revoke", id: inv.id });
+                    await loadInvites(invites?.page ?? 1);
+                    notify("Invite revoked.");
+                  } catch { setError("Revoke failed."); } finally { setRevoking(""); }
+                }}>Revoke</button>
               </> : undefined}
             />
           );
