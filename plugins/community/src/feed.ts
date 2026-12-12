@@ -84,6 +84,9 @@ const POST_SELECT = `
          (p.author_id = (SELECT m2.user_id FROM community_memberships m2 WHERE m2.community_id = p.community_id AND m2.status = 'active' ORDER BY m2.joined_at ASC LIMIT 1)) AS author_is_owner,
          (SELECT COUNT(*) FROM community_comments cm WHERE cm.post_id = p.id AND cm.status = 'published' AND cm.deleted_at IS NULL) AS comment_count,
          (SELECT MAX(cm.created_at) FROM community_comments cm WHERE cm.post_id = p.id AND cm.status = 'published' AND cm.deleted_at IS NULL) AS last_comment_at,
+         COALESCE((SELECT m3.tier FROM community_memberships m3 WHERE m3.community_id = p.community_id AND m3.user_id = p.author_id), 'standard') AS author_tier,
+         (SELECT m3.joined_at FROM community_memberships m3 WHERE m3.community_id = p.community_id AND m3.user_id = p.author_id) AS author_joined_at,
+         COALESCE(pr.bio, '') AS author_bio,
          (SELECT GROUP_CONCAT(name, '|') FROM (
             SELECT DISTINCT COALESCE(cp.display_name, 'Member') AS name
             FROM community_comments cm
@@ -94,11 +97,20 @@ const POST_SELECT = `
   LEFT JOIN community_profiles pr ON pr.user_id = p.author_id
   LEFT JOIN community_categories c ON c.id = p.category_id`;
 
+export type FeedSort = "default" | "new" | "top";
+// Skool sort: Default = pinned first then recent activity order by post date;
+// New drops the pin; Top ranks by likes then comments.
+export const feedOrder = (sort: FeedSort) =>
+  sort === "new" ? "p.created_at DESC"
+  : sort === "top" ? "like_count DESC, comment_count DESC, p.created_at DESC"
+  : "p.pinned DESC, p.created_at DESC";
+
 export async function listPosts(
   categorySlug: string | null,
   page: number,
   perPage = 30,
   query: string | null = null,
+  sort: FeedSort = "default",
 ): Promise<{ posts: PostRow[]; total: number }> {
   const db = await getDb();
   const q = (query ?? "").trim().slice(0, 100);
@@ -113,7 +125,7 @@ export async function listPosts(
       `SELECT COUNT(*) AS n FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id WHERE ${where}`,
     ).bind(...binds).first<{ n: number }>(),
     db.prepare(
-      `${POST_SELECT} WHERE ${where} ORDER BY p.pinned DESC, p.created_at DESC LIMIT ? OFFSET ?`,
+      `${POST_SELECT} WHERE ${where} ORDER BY ${feedOrder(sort)} LIMIT ? OFFSET ?`,
     ).bind(...binds, perPage, (page - 1) * perPage).all<PostRow>(),
   ]);
   return { posts: rows.results ?? [], total: count?.n ?? 0 };

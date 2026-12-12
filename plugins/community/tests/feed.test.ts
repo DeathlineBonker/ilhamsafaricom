@@ -40,3 +40,17 @@ describe("linkify (Feed Depth)", () => {
     expect(createPostSchema.safeParse({ title: "t", image_url: "https://evil.example/x.png" }).success).toBe(false);
   });
 });
+
+import { feedOrder } from "../src/feed";
+import { reviewOrder } from "../src/reviews";
+describe("feed sort (Skool parity D)", () => {
+  test("default pins first, new drops pin, top ranks likes", () => {
+    expect(feedOrder("default")).toContain("p.pinned DESC");
+    expect(feedOrder("new")).toBe("p.created_at DESC");
+    expect(feedOrder("top")).toContain("like_count DESC");
+  });
+  test("review sort top vs recent", () => {
+    expect(reviewOrder("top")).toContain("r.rating DESC");
+    expect(reviewOrder("recent")).toBe("r.created_at DESC");
+  });
+});

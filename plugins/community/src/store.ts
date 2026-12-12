@@ -108,7 +108,7 @@ export async function updateCommunity(update: CommunityUpdate): Promise<Communit
 
 export async function railData() {
   const db = await getDb();
-  const [courses, avatars] = await Promise.all([
+  const [courses, avatars, admins] = await Promise.all([
     db.prepare("SELECT COUNT(*) AS n FROM community_courses WHERE community_id = ? AND status = 'published'")
       .bind(COMMUNITY_ID).first<{ n: number }>(),
     db.prepare(
@@ -116,9 +116,17 @@ export async function railData() {
        FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
        WHERE m.community_id = ? AND m.status = 'active' ORDER BY m.joined_at DESC LIMIT 8`,
     ).bind(COMMUNITY_ID).all<{ display_name: string }>(),
+    db.prepare(
+      `SELECT COUNT(*) AS n FROM community_memberships m
+       WHERE m.community_id = ? AND m.status = 'active'
+         AND (m.staff_role >= 20 OR m.user_id = (SELECT m2.user_id FROM community_memberships m2
+              WHERE m2.community_id = m.community_id AND m2.status = 'active'
+              ORDER BY m2.joined_at ASC LIMIT 1))`,
+    ).bind(COMMUNITY_ID).first<{ n: number }>(),
   ]);
   return {
     courses: courses?.n ?? 0,
+    admins: admins?.n ?? 0,
     avatar_names: (avatars.results ?? []).map((r) => r.display_name),
   };
 }
@@ -180,4 +188,49 @@ export async function adminLogPage(page = 1, actionFilter = "") {
      WHERE ${where} ORDER BY l.created_at DESC LIMIT 20 OFFSET ?`,
   ).bind(...binds, (p - 1) * 20).all();
   return { entries: rows.results ?? [], total, page: p, pages: Math.max(1, Math.ceil(total / 20)) };
+}
+
+// Skool parity D: owner = earliest active member (same rule as feed crown).
+export async function communityOwner(): Promise<{ user_id: string; display_name: string } | null> {
+  const db = await getDb();
+  return db.prepare(
+    `SELECT m.user_id, COALESCE(p.display_name, '') AS display_name
+     FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
+     WHERE m.community_id = ? AND m.status = 'active' ORDER BY m.joined_at ASC LIMIT 1`,
+  ).bind(COMMUNITY_ID).first<{ user_id: string; display_name: string }>();
+}
+
+export async function viewerMembership(userId: string) {
+  const db = await getDb();
+  return db.prepare(
+    `SELECT tier, joined_at, status,
+       (user_id = (SELECT m2.user_id FROM community_memberships m2
+        WHERE m2.community_id = community_memberships.community_id AND m2.status = 'active'
+        ORDER BY m2.joined_at ASC LIMIT 1)) AS is_owner
+     FROM community_memberships WHERE community_id = ? AND user_id = ?`,
+  ).bind(COMMUNITY_ID, userId).first<{ tier: string; joined_at: string; status: string; is_owner: number }>();
+}
+
+// Leave group (Settings modal): status='left' sticks because ensureMember
+// never reactivates an existing row; posts/progress are kept, tier resets.
+// Owner cannot leave their own community. Rejoin is explicit via /join.
+export async function leaveCommunity(userId: string): Promise<{ ok: boolean; error?: string }> {
+  const me = await viewerMembership(userId);
+  if (!me || me.status !== "active") return { ok: false, error: "Not a member" };
+  if (me.is_owner === 1) return { ok: false, error: "The owner cannot leave their own community" };
+  const db = await getDb();
+  await db.prepare(
+    "UPDATE community_memberships SET status = 'left', tier = 'standard' WHERE community_id = ? AND user_id = ?",
+  ).bind(COMMUNITY_ID, userId).run();
+  ensured.delete(`${COMMUNITY_ID}:${userId}`);
+  return { ok: true };
+}
+
+// Explicit rejoin from the join page reactivates a 'left' row only —
+// banned memberships are never reactivated here.
+export async function reactivateIfLeft(userId: string): Promise<void> {
+  const db = await getDb();
+  await db.prepare(
+    "UPDATE community_memberships SET status = 'active', joined_at = ? WHERE community_id = ? AND user_id = ? AND status = 'left'",
+  ).bind(new Date().toISOString(), COMMUNITY_ID, userId).run();
 }
