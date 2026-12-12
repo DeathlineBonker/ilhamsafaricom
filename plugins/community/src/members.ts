@@ -74,9 +74,14 @@ export async function memberDetail(userId: string): Promise<MemberDetail | null>
     .bind(COMMUNITY_ID, userId, COMMUNITY_ID, userId, userId)
     .first<{ posts: number; comments: number; lessons_done: number }>();
   const overrides = await db
-    .prepare("SELECT resource_type, resource_id FROM community_overrides WHERE community_id = ? AND user_id = ?")
+    .prepare(
+      `SELECT o.resource_type, o.resource_id, COALESCE(c.title, '') AS resource_title
+       FROM community_overrides o
+       LEFT JOIN community_courses c ON o.resource_type = 'course' AND c.id = o.resource_id
+       WHERE o.community_id = ? AND o.user_id = ? ORDER BY o.created_at`,
+    )
     .bind(COMMUNITY_ID, userId)
-    .all<{ resource_type: string; resource_id: string }>();
+    .all<{ resource_type: string; resource_id: string; resource_title: string }>();
   return {
     ...member,
     post_count: counts?.posts ?? 0,
@@ -137,13 +142,66 @@ export function membersCsv(rows: MemberRow[]): string {
   return lines.join("\n");
 }
 
+// Honest export (audit M12): every filtered member, fetched in chunks.
+// No silent cap; count returned equals rows in the CSV.
 export async function exportMembers(q: MemberQuery): Promise<{ csv: string; count: number }> {
   const db = await getDb();
   const { where, binds } = memberWhere(q);
-  const rows = await db
-    .prepare(`${SELECT} WHERE ${where} ORDER BY m.joined_at ASC LIMIT 10000`)
-    .bind(...binds)
-    .all<MemberRow>();
-  const list = rows.results ?? [];
+  const list: MemberRow[] = [];
+  const chunk = 5000;
+  for (let offset = 0; ; offset += chunk) {
+    const rows = await db
+      .prepare(`${SELECT} WHERE ${where} ORDER BY m.joined_at ASC LIMIT ? OFFSET ?`)
+      .bind(...binds, chunk, offset)
+      .all<MemberRow>();
+    const batch = rows.results ?? [];
+    list.push(...batch);
+    if (batch.length < chunk) break;
+  }
   return { csv: membersCsv(list), count: list.length };
+}
+
+// Pure: chunk an id list for IN(...) binds. Unit-tested.
+export function chunks<T>(items: T[], size = 400): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+export type BulkMemberAction = "tier" | "trust" | "untrust" | "ban" | "remove";
+
+// Bulk member actions (audit C8). Targets: explicit ids, or every member
+// matching the filter when allFiltered. One admin-log entry with the count.
+export async function bulkMembers(
+  actor: string,
+  opts: { ids?: string[]; allFiltered?: boolean; query: MemberQuery; action: BulkMemberAction; slot?: string },
+): Promise<{ count: number }> {
+  const db = await getDb();
+  let ids = [...new Set(opts.ids ?? [])];
+  if (opts.allFiltered) {
+    const { where, binds } = memberWhere(opts.query);
+    const rows = await db
+      .prepare(`SELECT m.user_id FROM community_memberships m
+        LEFT JOIN community_profiles p ON p.user_id = m.user_id WHERE ${where}`)
+      .bind(...binds)
+      .all<{ user_id: string }>();
+    ids = (rows.results ?? []).map((r) => r.user_id);
+  }
+  if (!ids.length) return { count: 0 };
+  for (const part of chunks(ids)) {
+    const ph = part.map(() => "?").join(",");
+    if (opts.action === "remove") {
+      await db.prepare(`DELETE FROM community_overrides WHERE community_id = ? AND user_id IN (${ph})`).bind(COMMUNITY_ID, ...part).run();
+      await db.prepare(`DELETE FROM community_memberships WHERE community_id = ? AND user_id IN (${ph})`).bind(COMMUNITY_ID, ...part).run();
+    } else {
+      const set =
+        opts.action === "tier" ? "tier = ?" :
+        opts.action === "ban" ? "status = 'banned'" :
+        `trusted = ${opts.action === "trust" ? 1 : 0}`;
+      const binds = opts.action === "tier" ? [opts.slot ?? "standard", COMMUNITY_ID, ...part] : [COMMUNITY_ID, ...part];
+      await db.prepare(`UPDATE community_memberships SET ${set} WHERE community_id = ? AND user_id IN (${ph})`).bind(...binds).run();
+    }
+  }
+  await logAdmin(actor, `member.bulk-${opts.action}${opts.action === "tier" ? `.${opts.slot}` : ""}`, `${ids.length} members`);
+  return { count: ids.length };
 }

@@ -245,9 +245,23 @@ export async function toggleLike(
 
 // ---------- Moderation ----------
 
+export interface QueueItem {
+  kind: "post" | "comment";
+  id: string;
+  author_id: string;
+  author_name: string;
+  title: string;
+  excerpt: string;
+  category_label: string | null;
+  post_id: string;
+  post_title: string;
+  created_at: string;
+}
+
 export interface ModerationQueue {
   posts: PostRow[];
   comments: (CommentRow & { post_title: string })[];
+  items: QueueItem[];
 }
 
 // Pure pagination math for the unified moderation queue. Unit-tested.
@@ -291,7 +305,7 @@ export async function moderationQueue(page = 1): Promise<ModerationQueue & { tot
   const comments = commentIds.length
     ? (await db.prepare(
         `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
-                cm.body, cm.status, cm.created_at, 0 AS like_count, p.title AS post_title
+                cm.body, cm.status, cm.created_at, 0 AS like_count, cm.post_id, p.title AS post_title
          FROM community_comments cm
          JOIN community_posts p ON p.id = cm.post_id
          LEFT JOIN community_profiles pr ON pr.user_id = cm.author_id
@@ -301,7 +315,21 @@ export async function moderationQueue(page = 1): Promise<ModerationQueue & { tot
   const order = new Map(rows.map((r, i) => [r.id, i]));
   posts.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
   comments.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
-  return { posts, comments, total, page: current, pages };
+  const postById = new Map(posts.map((p) => [p.id, p]));
+  const commentById = new Map(comments.map((c) => [c.id, c]));
+  const items: QueueItem[] = rows.flatMap((r): QueueItem[] => {
+    if (r.kind === "post") {
+      const p = postById.get(r.id);
+      return p ? [{ kind: "post" as const, id: p.id, author_id: p.author_id, author_name: p.author_name,
+        title: p.title, excerpt: p.body.slice(0, 240), category_label: p.category_label,
+        post_id: p.id, post_title: p.title, created_at: p.created_at }] : [];
+    }
+    const c = commentById.get(r.id);
+    return c ? [{ kind: "comment" as const, id: c.id, author_id: c.author_id, author_name: c.author_name,
+      title: c.body.slice(0, 120), excerpt: c.body.slice(0, 240), category_label: null,
+      post_id: (c as { post_id?: string }).post_id ?? "", post_title: c.post_title, created_at: c.created_at }] : [];
+  });
+  return { posts, comments, items, total, page: current, pages };
 }
 
 export async function moderate(
@@ -317,6 +345,9 @@ export async function moderate(
       )
       .bind(COMMUNITY_ID, targetId)
       .run();
+    // Trusting also approves everything of theirs still queued (audit M8).
+    await db.prepare("UPDATE community_posts SET status = 'published', updated_at = ? WHERE community_id = ? AND author_id = ? AND status = 'pending'").bind(now(), COMMUNITY_ID, targetId).run();
+    await db.prepare("UPDATE community_comments SET status = 'published' WHERE community_id = ? AND author_id = ? AND status = 'pending'").bind(COMMUNITY_ID, targetId).run();
   } else if (targetType === "post") {
     const sql =
       action === "approve"
@@ -336,6 +367,29 @@ export async function moderate(
       .run();
   }
   return moderationQueue();
+}
+
+// Bulk approve/hide for the queue (audit C8). Returns affected count.
+export async function moderateBulk(
+  action: "approve" | "hide",
+  items: { target_type: "post" | "comment"; target_id: string }[],
+): Promise<{ count: number }> {
+  const db = await getDb();
+  const status = action === "approve" ? "published" : "hidden";
+  let count = 0;
+  for (const kind of ["post", "comment"] as const) {
+    const ids = items.filter((i) => i.target_type === kind).map((i) => i.target_id);
+    for (let s = 0; s < ids.length; s += 400) {
+      const part = ids.slice(s, s + 400);
+      const ph = part.map(() => "?").join(",");
+      const table = kind === "post" ? "community_posts" : "community_comments";
+      const extra = kind === "post" ? ", updated_at = ?" : "";
+      const binds = kind === "post" ? [status, now(), ...part] : [status, ...part];
+      const res = await db.prepare(`UPDATE ${table} SET status = ?${extra} WHERE id IN (${ph}) AND status = 'pending'`).bind(...binds).run();
+      count += (res as { meta?: { changes?: number } }).meta?.changes ?? part.length;
+    }
+  }
+  return { count };
 }
 
 export async function deletePost(userId: string, role: number, postId: string): Promise<boolean> {

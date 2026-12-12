@@ -84,6 +84,7 @@ export async function setOverride(
   resourceType: string,
   resourceId: string,
   grant: boolean,
+  actor = "admin",
 ): Promise<TierRow[]> {
   const db = await getDb();
   if (grant) {
@@ -103,6 +104,7 @@ export async function setOverride(
       .bind(userId, resourceType, resourceId)
       .run();
   }
+  await logAdmin(actor, grant ? "member.override-grant" : "member.override-revoke", `${userId} ${resourceType}:${resourceId}`);
   return listTiers();
 }
 

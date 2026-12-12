@@ -34,11 +34,11 @@ export interface MemberDetail extends MemberRow {
   post_count: number;
   comment_count: number;
   lessons_done: number;
-  overrides: { resource_type: string; resource_id: string }[];
+  overrides: { resource_type: string; resource_id: string; resource_title?: string }[];
 }
 
 export const membersInputSchema = z.object({
-  action: z.enum(["list", "detail", "trusted", "status", "export"]),
+  action: z.enum(["list", "detail", "trusted", "status", "export", "bulk"]),
   search: z.string().trim().max(120).optional(),
   tier: z.enum(["standard", "premium", "vip"]).optional(),
   status: z.enum(["active", "banned", "removed"]).optional(),
@@ -47,6 +47,10 @@ export const membersInputSchema = z.object({
   page: z.number().int().min(1).max(100000).optional(),
   page_size: z.number().int().min(1).max(100).optional(),
   user_id: z.string().max(80).optional(),
+  ids: z.array(z.string().max(80)).max(100000).optional(),
+  all_filtered: z.boolean().optional(),
+  bulk_action: z.enum(["tier", "trust", "untrust", "ban", "remove"]).optional(),
+  slot: z.enum(["standard", "premium", "vip"]).optional(),
 });
 
 export interface CommunitySummary {
@@ -140,9 +144,13 @@ export const toggleLikeSchema = z.object({
 });
 
 export const moderationInputSchema = z.object({
-  action: z.enum(["approve", "hide", "pin", "unpin", "trust"]),
-  target_type: z.enum(["post", "comment", "member"]),
-  target_id: z.string().min(1).max(80),
+  action: z.enum(["approve", "hide", "pin", "unpin", "trust", "bulk-approve", "bulk-hide"]),
+  target_type: z.enum(["post", "comment", "member"]).optional(),
+  target_id: z.string().min(1).max(80).optional(),
+  items: z.array(z.object({
+    target_type: z.enum(["post", "comment"]),
+    target_id: z.string().min(1).max(80),
+  })).max(500).optional(),
 });
 
 export const categoryInputSchema = z.object({

@@ -36,3 +36,28 @@ describe("membersCsv", () => {
     expect(lines[1]).toContain(",premium,active,yes,");
   });
 });
+
+import { chunks } from "../src/members";
+import { membersInputSchema, moderationInputSchema } from "../src/rules";
+
+describe("chunks (bulk IN binds)", () => {
+  test("splits at size, keeps order, empty stays empty", () => {
+    expect(chunks([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
+    expect(chunks([], 400)).toEqual([]);
+    expect(chunks(Array.from({ length: 1000 }, (_, i) => i)).map((c) => c.length)).toEqual([400, 400, 200]);
+  });
+});
+
+describe("bulk input schemas", () => {
+  test("members bulk with ids and all_filtered", () => {
+    expect(membersInputSchema.parse({ action: "bulk", bulk_action: "ban", ids: ["a", "b"] }).bulk_action).toBe("ban");
+    expect(membersInputSchema.parse({ action: "bulk", bulk_action: "tier", slot: "vip", all_filtered: true, tier: "standard" }).all_filtered).toBe(true);
+  });
+  test("moderation bulk items", () => {
+    const parsed = moderationInputSchema.parse({
+      action: "bulk-approve",
+      items: [{ target_type: "post", target_id: "p1" }, { target_type: "comment", target_id: "c1" }],
+    });
+    expect(parsed.items).toHaveLength(2);
+  });
+});
