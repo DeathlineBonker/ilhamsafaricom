@@ -12,6 +12,7 @@ import {
   editComment,
   deleteComment,
   editPost,
+  moderate,
 } from "../../../../plugins/community/src/feed";
 import {
   createCommentSchema,
@@ -20,9 +21,10 @@ import {
   toggleLikeSchema,
 } from "../../../../plugins/community/src/rules";
 import { ensureMember, leaveCommunity } from "../../../../plugins/community/src/store";
+import { logAdmin } from "../../../../plugins/community/src/members";
 import { toggleProgress } from "../../../../plugins/community/src/classroom";
 import { setRsvp } from "../../../../plugins/community/src/events";
-import { submitQuest } from "../../../../plugins/community/src/gamification";
+import { reviewSubmission, submitQuest } from "../../../../plugins/community/src/gamification";
 import { submitReview } from "../../../../plugins/community/src/reviews";
 import { checkRateLimit, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
@@ -112,6 +114,26 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const b = body as { quest_id?: string; body?: string; link_url?: string };
       if (!b.quest_id) return json({ error: "Missing quest_id" }, 400);
       return json(await submitQuest(author, b.quest_id, b.body ?? "", b.link_url ?? ""));
+    }
+    if (body.action === "moderate") {
+      // Slice 4: staff moderation in place (feed/post page), same backend
+      // as the Manage queue. Server-side role check, never trust the UI.
+      if ((user.role ?? 0) < 20) return json({ error: "Staff only" }, 403);
+      const b = body as { mod_action?: string; target_type?: string; target_id?: string };
+      if (!["approve", "hide", "trust"].includes(b.mod_action ?? "")
+        || !["post", "comment", "member"].includes(b.target_type ?? "") || !b.target_id)
+        return json({ error: "Missing moderation target" }, 400);
+      await moderate(b.mod_action as never, b.target_type as never, b.target_id);
+      return json({ ok: true });
+    }
+    if (body.action === "review-quest") {
+      if ((user.role ?? 0) < 20) return json({ error: "Staff only" }, 403);
+      const b = body as { submission_id?: string; decision?: string; note?: string };
+      if (!b.submission_id || (b.decision !== "approved" && b.decision !== "rejected"))
+        return json({ error: "Missing submission or decision" }, 400);
+      const out = await reviewSubmission(user.id, b.submission_id, b.decision, String(b.note ?? "").slice(0, 1000));
+      await logAdmin(user.id, `quest.${b.decision}`, b.submission_id);
+      return json(out);
     }
     return json({ error: "Unknown action" }, 400);
   } catch (e) {

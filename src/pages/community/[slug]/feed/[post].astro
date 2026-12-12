@@ -12,8 +12,9 @@ const { slug, post: postId } = Astro.params;
 if (slug !== COMMUNITY_SLUG || !postId) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 const post = await getPost(postId);
-if (!community || !post || post.status !== "published") return communityNotFound();
 const user = Astro.locals.user;
+// Slice 4: staff open pending posts to moderate in place; members never see them.
+if (!community || !post || (post.status !== "published" && (user?.role ?? 0) < 20)) return communityNotFound();
 if (community.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const commentLimit = Math.min(500, Math.max(COMMENTS_PAGE,
@@ -38,6 +39,14 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   jsonLd={postJsonLd({ title: post.title, body: post.body, url: Astro.url.href, author: post.author_name, datePublished: post.created_at })}
 >
   <a class="back" href={COMMUNITY_PATH}>← Community</a>
+  {post.status !== "published" && (user?.role ?? 0) >= 20 && (
+    <div class="pending-bar">
+      <strong>Waiting for moderation</strong>
+      <button type="button" class="pending-bar__approve" data-mod="approve" data-id={post.id}>Approve</button>
+      <button type="button" data-mod="hide" data-id={post.id}>Hide</button>
+      <button type="button" data-mod="trust" data-kind="member" data-id={post.author_id}>Trust author</button>
+    </div>
+  )}
   <h2 class="title">{post.title}</h2>
   <p class="meta">{post.author_name || "Member"} · {date}{post.category_label ? ` · ${post.category_label}` : ""}{post.edited_at ? " · edited" : ""}</p>
   {post.image_url && <img class="post-image" src={post.image_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
@@ -87,6 +96,18 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
 </CommunityLayout>
 
 <script>
+  document.querySelectorAll("[data-mod]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const el = btn as HTMLButtonElement;
+      el.disabled = true;
+      const res = await fetch("/api/community/feed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ action: "moderate", mod_action: el.dataset.mod, target_type: el.dataset.kind ?? "post", target_id: el.dataset.id }),
+      });
+      if (res.ok) location.reload(); else el.disabled = false;
+    });
+  });
   const editForm = document.getElementById("edit-post") as HTMLFormElement | null;
   document.getElementById("edit-post-btn")?.addEventListener("click", () => {
     if (editForm) { editForm.hidden = !editForm.hidden; if (!editForm.hidden) editForm.querySelector("input")?.focus(); }
@@ -153,6 +174,9 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
 </script>
 
 <style>
+  .pending-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; border: 1.5px solid #f5c518; border-radius: 12px; padding: 12px 14px; margin-top: 14px; font-size: 14px; }
+  .pending-bar button { padding: 7px 15px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: none; color: inherit; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; }
+  .pending-bar__approve { background: #3f5244 !important; border-color: #3f5244 !important; color: #fbf9f5 !important; }
   .more-comments { font-size: 13.5px; opacity: 0.75; margin: 14px 0 0; }
   .more-comments a { color: #2563eb; font-weight: 650; }
   .back { font-size: 13.5px; font-weight: 600; color: inherit; opacity: 0.65; text-decoration: none; }

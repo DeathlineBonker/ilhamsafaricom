@@ -4,7 +4,7 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { listQuests } from "../../../../plugins/community/src/gamification";
+import { listQuests, listSubmissions } from "../../../../plugins/community/src/gamification";
 import { TIER_LABELS, canAccess } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { memberTier, overrideIds } from "../../../../plugins/community/src/tiers";
@@ -24,6 +24,9 @@ const [memberCount, quests, tier, overrides] = await Promise.all([
 ]);
 const unlocked = quests.map((q) =>
   !!user && ((user.role ?? 0) >= 20 || canAccess(tier, q.required_tier, overrides.has(q.id))));
+// Slice 4: mentor review queue right in the Quests tab (staff only).
+const reviewQueue = (user?.role ?? 0) >= 20
+  ? await listSubmissions("pending").catch(() => []) : [];
 const statusLabel: Record<string, string> = {
   pending: "In review", approved: "Approved · points earned", rejected: "Needs work — resubmit",
 };
@@ -31,6 +34,29 @@ const statusLabel: Record<string, string> = {
 
 <CommunityLayout title="Quests" community={community} memberCount={memberCount}
   isMember={!!user} role={user?.role ?? 0} activeTab="quests">
+  {(user?.role ?? 0) >= 20 && (
+    <div class="staff-bar">
+      <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#quests`}>Manage quests</a>
+    </div>
+  )}
+  {reviewQueue.length > 0 && (
+    <section class="review" aria-label="Quest submissions waiting for review">
+      <h2>Waiting for review ({reviewQueue.length})</h2>
+      {reviewQueue.map((sub) => (
+        <article class="review__item" data-review-item={sub.id}>
+          <p class="review__meta">{sub.quest_title} · +{sub.quest_points} pts · {sub.display_name || "Member"}</p>
+          {sub.body && <p class="review__body">{sub.body}</p>}
+          {sub.link_url && <p class="review__link"><a href={sub.link_url} target="_blank" rel="noopener noreferrer">{sub.link_url}</a></p>}
+          <form data-review-form={sub.id}>
+            <input name="note" maxlength="1000" placeholder="Note to member (optional)" aria-label="Note to member" />
+            <button type="submit" name="decision" value="approved" class="review__approve">Approve · +{sub.quest_points} pts</button>
+            <button type="submit" name="decision" value="rejected">Send back</button>
+            <span class="form-msg" role="status"></span>
+          </form>
+        </article>
+      ))}
+    </section>
+  )}
   {quests.length === 0 && <p class="empty">No quests yet.</p>}
   <div class="list">
     {quests.map((q, i) => (
@@ -70,6 +96,29 @@ const statusLabel: Record<string, string> = {
 </CommunityLayout>
 
 <script>
+  document.querySelectorAll<HTMLFormElement>("[data-review-form]").forEach((form) => {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const submitter = (e as SubmitEvent).submitter as HTMLButtonElement | null;
+      const msg = form.querySelector<HTMLElement>(".form-msg")!;
+      form.querySelectorAll("button").forEach((b) => ((b as HTMLButtonElement).disabled = true));
+      const res = await fetch("/api/community/feed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({
+          action: "review-quest", submission_id: form.dataset.reviewForm,
+          decision: submitter?.value ?? "approved",
+          note: String(new FormData(form).get("note") ?? ""),
+        }),
+      });
+      if (res.ok) location.reload();
+      else {
+        const out = (await res.json().catch(() => null)) as { error?: string } | null;
+        msg.textContent = out?.error ?? "Review failed";
+        form.querySelectorAll("button").forEach((b) => ((b as HTMLButtonElement).disabled = false));
+      }
+    });
+  });
   document.querySelectorAll<HTMLFormElement>("[data-quest-form]").forEach((form) => {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -100,6 +149,19 @@ const statusLabel: Record<string, string> = {
 </script>
 
 <style>
+  .staff-bar { margin-bottom: 16px; }
+  .staff-btn { padding: 9px 18px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); color: inherit; text-decoration: none; font-size: 14px; font-weight: 650; }
+  .review { border: 1.5px solid #f5c518; border-radius: 14px; padding: 16px 18px; margin-bottom: 18px; }
+  .review h2 { margin: 0 0 6px; font-size: 16px; }
+  .review__item { padding: 12px 0; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+  .review__meta { margin: 0; font-size: 13px; opacity: 0.7; font-weight: 650; }
+  .review__body { margin: 6px 0 0; font-size: 14.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .review__link { margin: 6px 0 0; overflow-wrap: anywhere; }
+  .review__link a { color: #2563eb; }
+  .review form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  .review input { flex: 1; min-width: 180px; font: inherit; padding: 9px 13px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; }
+  .review button { padding: 8px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: none; color: inherit; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; }
+  .review__approve { background: #3f5244 !important; border-color: #3f5244 !important; color: #fbf9f5 !important; }
   .empty { opacity: 0.65; }
   .list { display: flex; flex-direction: column; gap: 14px; }
   .quest { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 18px; }

@@ -360,6 +360,17 @@ export function queuePage(total: number, page: number, limit = 20) {
   return { pages, current, offset: (current - 1) * limit, hasNext: current < pages, hasPrev: current > 1 };
 }
 
+/** Staff badge counts: pending posts+comments and quest submissions. */
+export async function pendingCounts(): Promise<{ moderation: number; quests: number }> {
+  const db = await getDb();
+  const row = await db.prepare(
+    `SELECT (SELECT COUNT(*) FROM community_posts WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL)
+          + (SELECT COUNT(*) FROM community_comments WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL) AS moderation,
+            (SELECT COUNT(*) FROM community_quest_submissions WHERE community_id = ? AND status = 'pending') AS quests`,
+  ).bind(COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID).first<{ moderation: number; quests: number }>();
+  return { moderation: row?.moderation ?? 0, quests: row?.quests ?? 0 };
+}
+
 export async function moderationQueue(page = 1): Promise<ModerationQueue & { total: number; page: number; pages: number }> {
   const db = await getDb();
   const limit = 20;
