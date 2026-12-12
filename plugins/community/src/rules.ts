@@ -107,6 +107,8 @@ export interface PostRow {
   like_count: number;
   comment_count: number;
   created_at: string;
+  last_comment_at: string | null;
+  commenter_names: string | null;
 }
 
 export interface CommentRow {
