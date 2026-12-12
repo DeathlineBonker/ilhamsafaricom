@@ -174,9 +174,9 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-root ::selection{background:light-dark(rgba(63,82,68,.25),rgba(124,146,130,.35))}
 @media (prefers-reduced-motion:reduce){.cm-row,.cm-root button{transition:none}}
 @media (max-width:640px){.cm-window-body{padding:20px 16px 28px}.cm-window-head{padding:14px 16px}.cm-window-foot{padding:14px 16px}}
-`;
-
 .cm-danger-zone{margin-top:36px;padding:20px;border-radius:12px;background:rgba(192,57,43,.05);border:1px solid rgba(192,57,43,.18)}
 .cm-danger-zone h4{margin-top:0;padding-top:0;border-top:0;color:var(--cm-danger)}
 .cm-field-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .cm-field-row select{width:auto;min-width:200px}
+`;
+
