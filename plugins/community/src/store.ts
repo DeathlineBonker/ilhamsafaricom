@@ -89,6 +89,8 @@ export async function ensureMember(
       `INSERT OR IGNORE INTO community_profiles (user_id, display_name, updated_at) VALUES (?, ?, ?)`,
     ).bind(user.id, user.name ?? "", now).run(),
   ]);
+  // Phase 2 welcome email (queued, deduped per member, best-effort).
+  void import("./email").then((m) => m.sendWelcome(user)).catch(() => {});
   return "active";
 }
 

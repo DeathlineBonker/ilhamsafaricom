@@ -266,7 +266,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
@@ -460,6 +460,32 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // v11 share/mobile/post: one pinned comment per post (post author or
     // staff pins; NULL = none). Additive, existing posts unaffected.
     await addColumn("community_posts", "pinned_comment_id", "pinned_comment_id TEXT");
+    // v12 email notifications Phase 1+2: outbox queue (Mailketing sends
+    // one recipient per call), member prefs + hashed unsubscribe token,
+    // announcement broadcast brake. Tables before their indexes.
+    for (const statement of [
+      `CREATE TABLE IF NOT EXISTS community_email_outbox (
+         id TEXT PRIMARY KEY, community_id TEXT NOT NULL, user_id TEXT NOT NULL,
+         email TEXT NOT NULL, kind TEXT NOT NULL, category TEXT NOT NULL,
+         subject TEXT NOT NULL, html TEXT NOT NULL, text TEXT NOT NULL,
+         status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
+         dedupe_key TEXT NOT NULL UNIQUE, scheduled_at TEXT NOT NULL,
+         sent_at TEXT, last_error TEXT, created_at TEXT NOT NULL)`,
+      `CREATE TABLE IF NOT EXISTS community_notification_prefs (
+         community_id TEXT NOT NULL, user_id TEXT NOT NULL,
+         announcements INTEGER NOT NULL DEFAULT 1, quests INTEGER NOT NULL DEFAULT 1,
+         admin_alerts INTEGER NOT NULL DEFAULT 1, welcome INTEGER NOT NULL DEFAULT 1,
+         email_all INTEGER NOT NULL DEFAULT 1,
+         unsubscribe_token_hash TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL,
+         PRIMARY KEY (community_id, user_id))`,
+    ]) await db.prepare(statement).run();
+    for (const statement of [
+      "CREATE INDEX IF NOT EXISTS idx_community_email_outbox_drain ON community_email_outbox (community_id, status, scheduled_at)",
+      "CREATE INDEX IF NOT EXISTS idx_community_prefs_token ON community_notification_prefs (unsubscribe_token_hash)",
+    ]) await db.prepare(statement).run();
+    await addColumn("community", "broadcast_min_interval_hours", "broadcast_min_interval_hours INTEGER NOT NULL DEFAULT 72");
+    await addColumn("community", "last_broadcast_at", "last_broadcast_at TEXT");
+    await addColumn("community", "site_origin", "site_origin TEXT NOT NULL DEFAULT ''");
     const now = new Date().toISOString();
     await db
       .prepare(

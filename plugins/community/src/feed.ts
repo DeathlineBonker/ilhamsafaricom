@@ -263,8 +263,8 @@ async function memberTrust(userId: string): Promise<boolean> {
 
 export async function createPost(
   author: { id: string; role: number },
-  input: { title: string; body: string; category_slug?: string; image_url?: string },
-): Promise<{ id: string; slug: string; status: string }> {
+  input: { title: string; body: string; category_slug?: string; image_url?: string; email_members?: boolean; origin?: string },
+): Promise<{ id: string; slug: string; status: string; broadcast?: number }> {
   await assertCanWrite(author);
   await assertActionLevel(author, "post");
   const db = await getDb();
@@ -289,7 +289,17 @@ export async function createPost(
     )
     .bind(id, COMMUNITY_ID, author.id, categoryId, input.title, input.body, status, now(), now(), input.image_url ?? "", slug)
     .run();
-  return { id, slug, status };
+  // Admin announcement broadcast: staff opt-in per post, published only,
+  // frequency brake inside broadcastAnnouncement (-1 = brake blocked).
+  let broadcast: number | undefined;
+  if (input.email_members && author.role >= 20 && status === "published") {
+    const { broadcastAnnouncement } = await import("./email");
+    broadcast = await broadcastAnnouncement({
+      postId: id, slug, title: input.title, body: input.body,
+      authorId: author.id, origin: input.origin,
+    });
+  }
+  return { id, slug, status, broadcast };
 }
 
 export async function createComment(

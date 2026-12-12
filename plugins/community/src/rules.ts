@@ -160,6 +160,7 @@ export const createPostSchema = z.object({
   body: z.string().trim().max(10000).default(""),
   category_slug: z.string().trim().max(60).optional(),
   image_url: postImageUrlSchema,
+  email_members: z.boolean().optional(),
 });
 
 export const editPostSchema = z.object({

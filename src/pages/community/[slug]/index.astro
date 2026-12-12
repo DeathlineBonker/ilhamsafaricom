@@ -134,6 +134,11 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
           <option value="">No category</option>
           {categories.map((c) => <option value={c.slug}>{c.label}</option>)}
         </select>
+        {(user.role ?? 0) >= 20 && (
+          <label class="composer__broadcast">
+            <input type="checkbox" name="email_members" /> Email all members
+          </label>
+        )}
         <span class="composer__actions">
           <button type="button" id="composer-cancel">Cancel</button>
           <button type="submit">Post</button>
@@ -352,9 +357,17 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
         body: data.get("body") ?? "",
         category_slug: data.get("category_slug") || undefined,
         image_url: imageUrl || undefined,
+        email_members: data.get("email_members") === "on" || undefined,
       }),
     });
-    const out = (await res.json().catch(() => ({}))) as { id?: string; slug?: string; status?: string; error?: string };
+    const out = (await res.json().catch(() => ({}))) as { id?: string; slug?: string; status?: string; broadcast?: number; error?: string };
+    if (res.ok && out.broadcast === -1) {
+      note.hidden = false;
+      note.textContent = "Posted. Announcement email skipped: broadcast frequency limit reached.";
+    } else if (res.ok && typeof out.broadcast === "number") {
+      note.hidden = false;
+      note.textContent = `Posted. Announcement email queued for ${out.broadcast} members.`;
+    }
     if (res.ok && out.status === "published" && out.id && new URLSearchParams(location.search).get("category")) {
       location.reload(); return;
     }
@@ -404,7 +417,9 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
     border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent;
   }
   .composer__row[hidden] { display: none; }
-  .composer__row { display: flex; justify-content: space-between; gap: 12px; }
+  .composer__row { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .composer__broadcast { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; font-weight: 600; min-height: 44px; cursor: pointer; }
+  .composer__broadcast input { width: 20px; height: 20px; }
   .composer__row button { padding: 8px 20px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; background: #3f5244; color: #fbf9f5; } .composer__row button:disabled { opacity: 0.55; }
   .form-note { font-size: 13px; opacity: 0.75; }
   .pills-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; margin-bottom: 18px; }

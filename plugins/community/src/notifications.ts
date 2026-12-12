@@ -87,6 +87,10 @@ export async function reportContent(
        (id, community_id, reporter_id, target_type, target_id, reason, status, created_at)
      VALUES (?, ?, ?, ?, ?, ?, 'open', ?)`,
   ).bind(uid(), COMMUNITY_ID, reporter.id, targetType, targetId, reason.slice(0, 500), now()).run();
+  // Phase 2: admin alert (queued email + in-app kind 'report' now used).
+  void import("./email").then((m) => m.notifyReport({
+    reportKey: `${targetType}:${targetId}`, targetType, reporterId: reporter.id,
+  })).catch(() => {});
   return { ok: true };
 }
 

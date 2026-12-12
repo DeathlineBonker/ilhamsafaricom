@@ -49,6 +49,18 @@ export function createPlugin() {
     version: PLUGIN_VERSION,
     capabilities: ["email:send"],
     admin: { pages: [...ADMIN_PAGES] },
+    hooks: {
+      // Email outbox drain: Mailketing sends one recipient per call, so
+      // broadcasts queue and this cron sends a bounded batch each minute.
+      "plugin:activate": async (_event: unknown, ctx: any) => {
+        await ctx.cron?.schedule?.("email-outbox-drain", { schedule: "* * * * *" });
+      },
+      cron: async (event: any, ctx: any) => {
+        if (event?.name !== "email-outbox-drain" || !ctx.email) return;
+        const { drainOutbox } = await import("./email");
+        await drainOutbox((msg) => ctx.email.send(msg));
+      },
+    },
     routes: {
       [SUMMARY_ROUTE]: {
         input: summaryInputSchema,

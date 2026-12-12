@@ -260,8 +260,8 @@ export async function submitQuest(
   if (linkUrl && !/^https:\/\//.test(linkUrl)) throw new Error("Link must start with https://");
   const db = await getDb();
   const quest = await db.prepare(
-    "SELECT required_tier, status, points FROM community_quests WHERE id = ? AND community_id = ?",
-  ).bind(questId, COMMUNITY_ID).first<{ required_tier: string; status: string; points: number }>();
+    "SELECT title, required_tier, status, points FROM community_quests WHERE id = ? AND community_id = ?",
+  ).bind(questId, COMMUNITY_ID).first<{ title: string; required_tier: string; status: string; points: number }>();
   if (!quest || quest.status !== "published") throw new Error("Quest not found");
   if (user.role < 20) {
     const [tier, overrides] = await Promise.all([memberTier(user.id), overrideIds(user.id, "quest")]);
@@ -287,6 +287,14 @@ export async function submitQuest(
        (id, community_id, quest_id, user_id, body, link_url, status, points_snapshot, created_at)
      VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
   ).bind(id, COMMUNITY_ID, questId, user.id, body.trim(), linkUrl.trim(), quest.points, now()).run();
+  // Phase 2: mentor/admin alert (queued email, deduped per submission).
+  const profile = await db.prepare(
+    "SELECT display_name FROM community_profiles WHERE user_id = ?",
+  ).bind(user.id).first<{ display_name: string }>().catch(() => null);
+  void import("./email").then((m) => m.notifyQuestSubmission({
+    submissionId: id, questTitle: quest.title,
+    memberName: profile?.display_name ?? "", submitterId: user.id,
+  })).catch(() => {});
   return { id, status: "pending" };
 }
 
