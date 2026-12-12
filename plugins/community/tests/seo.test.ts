@@ -1,6 +1,6 @@
 // @ts-ignore bun:test types not installed
 import { describe, expect, test } from "bun:test";
-import { robotsFor, robotsTxt, communityJsonLd } from "../src/seo";
+import { robotsFor, robotsTxt, communityJsonLd, cacheControlFor } from "../src/seo";
 
 describe("seo visibility", () => {
   test("public indexable has no robots restriction", () => {
@@ -23,5 +23,16 @@ describe("seo visibility", () => {
     expect(communityJsonLd(base).aggregateRating).toBeUndefined();
     const withRating = communityJsonLd({ ...base, rating: { average: 4.666, count: 3 } });
     expect((withRating.aggregateRating as { ratingValue: number }).ratingValue).toBe(4.7);
+  });
+});
+
+describe("cache headers (P1)", () => {
+  test("anonymous public is shared-cacheable briefly", () => {
+    expect(cacheControlFor("public", false)).toContain("s-maxage=60");
+  });
+  test("logged-in and private are never stored", () => {
+    expect(cacheControlFor("public", true)).toBe("private, no-store");
+    expect(cacheControlFor("private", false)).toBe("private, no-store");
+    expect(cacheControlFor("private", true)).toBe("private, no-store");
   });
 });

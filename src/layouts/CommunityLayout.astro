@@ -78,7 +78,7 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
       {rail && railInfo && (
         <aside class="cm__rail">
           <div class="cm__card">
-            {community.cover_url && <img class="cm__cover" src={community.cover_url} alt="" loading="lazy" decoding="async" />}
+            {community.cover_url && <img class="cm__cover" src={community.cover_url} alt="" width="640" height="360" loading="lazy" decoding="async" />}
             <div class="cm__card-body">
             <p class="cm__card-name">{community.name}</p>
             <p class="cm__card-url">ilhamsafari.com{base}</p>

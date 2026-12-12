@@ -13,5 +13,5 @@ export const GET: APIRoute = async ({ url }) => {
     for (const p of posts) urls.push(`${url.origin}${COMMUNITY_PATH}/feed/${p.id}`);
   }
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${esc(u)}</loc></url>`).join("\n")}\n</urlset>\n`;
-  return new Response(xml, { headers: { "Content-Type": "application/xml" } });
+  return new Response(xml, { headers: { "Content-Type": "application/xml", "Cache-Control": "public, max-age=0, s-maxage=300, stale-while-revalidate=3600" } });
 };

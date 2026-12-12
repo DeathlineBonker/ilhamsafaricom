@@ -105,6 +105,14 @@ export const feedOrder = (sort: FeedSort) =>
   : sort === "top" ? "like_count DESC, comment_count DESC, p.created_at DESC"
   : "p.pinned DESC, p.created_at DESC";
 
+// FTS5 MATCH expression from raw user input: quoted prefix terms, ANDed.
+// Returns null when nothing searchable remains (caller falls back to LIKE).
+export function ftsQuery(raw: string): string | null {
+  const terms = raw.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
+  if (!terms.length) return null;
+  return terms.slice(0, 8).map((t) => `"${t}"*`).join(" AND ");
+}
+
 export async function listPosts(
   categorySlug: string | null,
   page: number,
@@ -114,12 +122,19 @@ export async function listPosts(
 ): Promise<{ posts: PostRow[]; total: number }> {
   const db = await getDb();
   const q = (query ?? "").trim().slice(0, 100);
+  const match = q ? ftsQuery(q) : null;
   const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+  // FTS5 index (schema v3) when the query has searchable terms; LIKE
+  // fallback for punctuation/short queries. Status/visibility filters
+  // still apply on the posts table, so FTS can never leak hidden posts.
+  const searchClause = !q ? ""
+    : match ? " AND p.id IN (SELECT post_id FROM community_posts_fts WHERE community_posts_fts MATCH ?)"
+    : " AND (p.title LIKE ? ESCAPE '\\' OR p.body LIKE ? ESCAPE '\\')";
   const where = "p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL"
-    + (categorySlug ? " AND c.slug = ?" : "")
-    + (q ? " AND (p.title LIKE ? ESCAPE '\\' OR p.body LIKE ? ESCAPE '\\')" : "");
+    + (categorySlug ? " AND c.slug = ?" : "") + searchClause;
   const binds: unknown[] = [COMMUNITY_ID,
-    ...(categorySlug ? [categorySlug] : []), ...(q ? [like, like] : [])];
+    ...(categorySlug ? [categorySlug] : []),
+    ...(q ? (match ? [match] : [like, like]) : [])];
   const [count, rows] = await Promise.all([
     db.prepare(
       `SELECT COUNT(*) AS n FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id WHERE ${where}`,
@@ -139,21 +154,41 @@ export async function getPost(id: string): Promise<PostRow | null> {
     .first<PostRow>();
 }
 
-export async function listComments(postId: string): Promise<CommentRow[]> {
+export const COMMENTS_PAGE = 50;
+// Paginated by top-level thread: first `limit` parents (chronological)
+// plus all their replies, so a viral post never renders 5,000 comments.
+// "Show more" grows the limit; total = top-level thread count.
+export async function listComments(
+  postId: string, limit = COMMENTS_PAGE,
+): Promise<{ comments: CommentRow[]; total: number; hasMore: boolean }> {
   const db = await getDb();
-  const rows = await db
-    .prepare(
-      `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
-              CASE WHEN cm.deleted_at IS NULL THEN cm.body ELSE '' END AS body, cm.status, cm.created_at, cm.deleted_at,
-              (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'comment' AND l.target_id = cm.id) AS like_count
-       FROM community_comments cm
-       LEFT JOIN community_profiles pr ON pr.user_id = cm.author_id
-       WHERE cm.post_id = ? AND cm.status = 'published' AND (cm.deleted_at IS NULL OR EXISTS (SELECT 1 FROM community_comments r WHERE r.parent_id = cm.id AND r.deleted_at IS NULL AND r.status = 'published'))
-       ORDER BY cm.created_at ASC`,
-    )
-    .bind(postId)
-    .all<CommentRow>();
-  return rows.results ?? [];
+  const capped = Math.min(500, Math.max(1, limit));
+  const visible = `cm.post_id = ? AND cm.status = 'published'
+    AND (cm.deleted_at IS NULL OR EXISTS (SELECT 1 FROM community_comments r
+      WHERE r.parent_id = cm.id AND r.deleted_at IS NULL AND r.status = 'published'))`;
+  const [totalRow, parents] = await Promise.all([
+    db.prepare(`SELECT COUNT(*) AS n FROM community_comments cm WHERE ${visible} AND cm.parent_id IS NULL`)
+      .bind(postId).first<{ n: number }>(),
+    db.prepare(`SELECT cm.id FROM community_comments cm WHERE ${visible} AND cm.parent_id IS NULL
+                ORDER BY cm.created_at ASC, cm.id ASC LIMIT ?`)
+      .bind(postId, capped).all<{ id: string }>(),
+  ]);
+  const parentIds = (parents.results ?? []).map((r) => r.id);
+  const total = totalRow?.n ?? 0;
+  if (!parentIds.length) return { comments: [], total, hasMore: false };
+  const ph = parentIds.map(() => "?").join(",");
+  const rows = await db.prepare(
+    `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
+            CASE WHEN cm.deleted_at IS NULL THEN cm.body ELSE '' END AS body, cm.status, cm.created_at, cm.deleted_at,
+            (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'comment' AND l.target_id = cm.id) AS like_count
+     FROM community_comments cm
+     LEFT JOIN community_profiles pr ON pr.user_id = cm.author_id
+     WHERE cm.post_id = ? AND cm.status = 'published'
+       AND (cm.id IN (${ph}) OR cm.parent_id IN (${ph}))
+       AND (cm.deleted_at IS NULL OR cm.parent_id IS NULL)
+     ORDER BY cm.created_at ASC, cm.id ASC`,
+  ).bind(postId, ...parentIds, ...parentIds).all<CommentRow>();
+  return { comments: rows.results ?? [], total, hasMore: total > parentIds.length };
 }
 
 // Banned/removed members lose write access; staff are never blocked here.

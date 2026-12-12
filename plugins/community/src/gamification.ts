@@ -70,26 +70,47 @@ export async function directoryCounts(): Promise<{ members: number; admins: numb
   return { members: row?.members ?? 0, admins: row?.admins ?? 0 };
 }
 
-export async function listDirectory(search = "", filter: DirectoryFilter = "members"): Promise<DirectoryMember[]> {
+export const DIRECTORY_PAGE = 50;
+// Paginated directory. Points come from one grouped aggregate (indexed),
+// and post/comment/lesson counts are computed only for the page's rows —
+// previously 4 correlated subqueries ran for every member before LIMIT.
+export async function listDirectory(
+  search = "", filter: DirectoryFilter = "members", page = 1, perPage = DIRECTORY_PAGE,
+): Promise<{ members: DirectoryMember[]; total: number; page: number; pages: number }> {
   const db = await getDb();
   const like = `%${search.replace(/[%_]/g, "")}%`;
-  const rows = await db.prepare(
-    `SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
-            COALESCE(pr.bio, '') AS bio, m.tier, m.joined_at,
-            COALESCE((SELECT SUM(points) FROM community_point_events pe
-                      WHERE pe.user_id = m.user_id AND pe.community_id = m.community_id), 0) AS points,
-            (SELECT COUNT(*) FROM community_posts p WHERE p.author_id = m.user_id AND p.deleted_at IS NULL) AS post_count,
-            (SELECT COUNT(*) FROM community_comments cm WHERE cm.author_id = m.user_id AND cm.deleted_at IS NULL) AS comment_count,
-            (SELECT COUNT(*) FROM community_progress pg WHERE pg.user_id = m.user_id) AS lessons_done,
-            (m.user_id = ${OWNER}) AS is_owner, m.staff_role
-     FROM community_memberships m
-     LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
-     WHERE m.community_id = ? AND m.status = 'active'
+  const size = Math.min(100, Math.max(1, perPage));
+  const where = `m.community_id = ? AND m.status = 'active'
        AND (? = 'members' OR m.staff_role >= 20 OR m.user_id = ${OWNER})
-       AND (? = '' OR COALESCE(pr.display_name, '') LIKE ?)
-     ORDER BY points DESC, m.joined_at ASC LIMIT 200`,
-  ).bind(COMMUNITY_ID, filter, search, like).all<DirectoryMember>();
-  return rows.results ?? [];
+       AND (? = '' OR COALESCE(pr.display_name, '') LIKE ?)`;
+  const binds = [COMMUNITY_ID, filter, search, like];
+  const totalRow = await db.prepare(
+    `SELECT COUNT(*) AS n FROM community_memberships m
+     LEFT JOIN community_profiles pr ON pr.user_id = m.user_id WHERE ${where}`,
+  ).bind(...binds).first<{ n: number }>();
+  const total = totalRow?.n ?? 0;
+  const pages = Math.max(1, Math.ceil(total / size));
+  const current = Math.min(Math.max(1, page), pages);
+  const rows = await db.prepare(
+    `SELECT page.user_id, page.display_name, page.bio, page.tier, page.joined_at,
+            page.points, page.is_owner, page.staff_role,
+            (SELECT COUNT(*) FROM community_posts p WHERE p.author_id = page.user_id AND p.deleted_at IS NULL) AS post_count,
+            (SELECT COUNT(*) FROM community_comments cm WHERE cm.author_id = page.user_id AND cm.deleted_at IS NULL) AS comment_count,
+            (SELECT COUNT(*) FROM community_progress pg WHERE pg.user_id = page.user_id) AS lessons_done
+     FROM (
+       SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
+              COALESCE(pr.bio, '') AS bio, m.tier, m.joined_at,
+              COALESCE(pe.points, 0) AS points,
+              (m.user_id = ${OWNER}) AS is_owner, m.staff_role
+       FROM community_memberships m
+       LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
+       LEFT JOIN (SELECT user_id, SUM(points) AS points FROM community_point_events
+                  WHERE community_id = ? GROUP BY user_id) pe ON pe.user_id = m.user_id
+       WHERE ${where}
+       ORDER BY points DESC, m.joined_at ASC LIMIT ? OFFSET ?
+     ) page`,
+  ).bind(COMMUNITY_ID, ...binds, size, (current - 1) * size).all<DirectoryMember>();
+  return { members: rows.results ?? [], total, page: current, pages };
 }
 
 export type LeaderboardPeriod = "7d" | "30d" | "all";

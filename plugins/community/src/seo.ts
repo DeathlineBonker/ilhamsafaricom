@@ -40,6 +40,14 @@ export function postJsonLd(o: { title: string; body: string; url: string; author
     datePublished: o.datePublished,
   };
 }
+// P1: HTTP cache for public pages. Only anonymous public renders are
+// shared-cacheable (logged-in pages carry composer/rail personalization);
+// private community is never stored by any cache.
+export function cacheControlFor(visibility: string, loggedIn: boolean): string {
+  return visibility === "private" || loggedIn
+    ? "private, no-store"
+    : "public, max-age=0, s-maxage=60, stale-while-revalidate=300";
+}
 export function robotsTxt(origin: string, visibility: string): string {
   const lines = ["User-agent: *"];
   if (visibility === "private") lines.push("Disallow: /community/");

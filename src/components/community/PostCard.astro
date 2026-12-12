@@ -43,7 +43,7 @@ const ago = (iso: string) => {
     </div>
     {post.image_url && (
       <a class="post__thumb" href={`${base}/feed/${post.id}`} aria-label={post.title}>
-        <img src={post.image_url} alt="" loading="lazy" decoding="async" />
+        <img src={post.image_url} alt="" width="264" height="264" loading="lazy" decoding="async" />
       </a>
     )}
   </div>

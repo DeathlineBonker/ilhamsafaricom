@@ -266,7 +266,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
@@ -359,6 +359,26 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
               'lesson:' || user_id || ':' || lesson_id, completed_at
        FROM community_progress`,
     ).bind(COMMUNITY_ID).run();
+    // P1: period leaderboard aggregation index + FTS5 post search.
+    // Standalone FTS table (post_id unindexed) kept in sync by triggers;
+    // search still filters status/visibility on community_posts itself.
+    for (const statement of [
+      "CREATE INDEX IF NOT EXISTS idx_community_points_period ON community_point_events (community_id, created_at, user_id)",
+      "CREATE VIRTUAL TABLE IF NOT EXISTS community_posts_fts USING fts5(post_id UNINDEXED, title, body)",
+      `CREATE TRIGGER IF NOT EXISTS trg_posts_fts_insert AFTER INSERT ON community_posts BEGIN
+         INSERT INTO community_posts_fts (post_id, title, body) VALUES (new.id, new.title, new.body); END`,
+      `CREATE TRIGGER IF NOT EXISTS trg_posts_fts_update AFTER UPDATE OF title, body ON community_posts BEGIN
+         DELETE FROM community_posts_fts WHERE post_id = old.id;
+         INSERT INTO community_posts_fts (post_id, title, body) VALUES (new.id, new.title, new.body); END`,
+      `CREATE TRIGGER IF NOT EXISTS trg_posts_fts_delete AFTER DELETE ON community_posts BEGIN
+         DELETE FROM community_posts_fts WHERE post_id = old.id; END`,
+    ]) await db.prepare(statement).run();
+    const ftsCount = await db.prepare("SELECT COUNT(*) AS n FROM community_posts_fts").first<{ n: number }>();
+    if ((ftsCount?.n ?? 0) === 0) {
+      await db.prepare(
+        "INSERT INTO community_posts_fts (post_id, title, body) SELECT id, title, body FROM community_posts",
+      ).run();
+    }
     const now = new Date().toISOString();
     await db
       .prepare(

@@ -1,6 +1,7 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import { initialStatus, slugifyCategory } from "../src/rules";
+import { ftsQuery } from "../src/feed";
 
 describe("initialStatus (first-time moderation)", () => {
   test("untrusted subscriber waits in the queue", () => {
@@ -52,5 +53,16 @@ describe("feed sort (Skool parity D)", () => {
   test("review sort top vs recent", () => {
     expect(reviewOrder("top")).toContain("r.rating DESC");
     expect(reviewOrder("recent")).toBe("r.created_at DESC");
+  });
+});
+
+describe("ftsQuery (P1 search)", () => {
+  test("terms become quoted prefix AND query", () => {
+    expect(ftsQuery("Deep Focus!")).toBe('"deep"* AND "focus"*');
+  });
+  test("injection/punctuation cannot break MATCH syntax", () => {
+    expect(ftsQuery('a" OR (b) NEAR')).toBe('"or"* AND "near"*');
+    expect(ftsQuery("!!! ?")).toBeNull();
+    expect(ftsQuery("x")).toBeNull();
   });
 });

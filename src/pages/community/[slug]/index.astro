@@ -9,6 +9,7 @@ import { TIER_LABELS, levelForPoints, levelTitle, pointsToNextLevel, type TierSl
 import { countMembers, ensureMember, getCommunityBySlug, isMember } from "../../../../plugins/community/src/store";
 import { redeemInvite } from "../../../../plugins/community/src/invites";
 import { nextEvent } from "../../../../plugins/community/src/events";
+import { cacheControlFor } from "../../../../plugins/community/src/seo";
 import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
 const { slug } = Astro.params;
@@ -17,6 +18,7 @@ const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 
 const user = Astro.locals.user;
+Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const privateGate = community.visibility === "private" && !user;
 if (user && (community.join_mode !== "invite" || (await isMember(community.id, user.id))
     || Astro.cookies.get("sdq_invite")?.value)) {

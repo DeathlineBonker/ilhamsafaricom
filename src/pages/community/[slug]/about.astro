@@ -5,13 +5,14 @@ import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/sr
 import { communityOwner, countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { listTiers } from "../../../../plugins/community/src/tiers";
 import { listReviews, type ReviewSort } from "../../../../plugins/community/src/reviews";
-import { communityJsonLd } from "../../../../plugins/community/src/seo";
+import { cacheControlFor, communityJsonLd } from "../../../../plugins/community/src/seo";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const user = Astro.locals.user;
+Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const reviewSort: ReviewSort = Astro.url.searchParams.get("sort") === "recent" ? "recent" : "top";
 const [memberCount, tiers, reviewData, owner] = await Promise.all([countMembers(community.id), listTiers(), listReviews(false, reviewSort).catch(() => ({ reviews: [], average: 0, count: 0 })), communityOwner().catch(() => null)]);
 const stars = (n: number) => "★".repeat(n) + "☆".repeat(5 - n);
@@ -36,7 +37,7 @@ const privateGate = community.visibility === "private" && !user;
     {!privateGate && reviewData.count > 0 && (
       <p class="about-rating"><span aria-hidden="true">{stars(Math.round(reviewData.average))}</span> {reviewData.average.toFixed(1)} · {reviewData.count} review{reviewData.count === 1 ? "" : "s"}</p>
     )}
-    {!privateGate && community.cover_url && <img class="about-cover" src={community.cover_url} alt="" decoding="async" fetchpriority="high" />}
+    {!privateGate && community.cover_url && <img class="about-cover" src={community.cover_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
     <p class="about-meta">
       {community.visibility === "private" ? "Private" : "Public"} · {memberCount} member{memberCount === 1 ? "" : "s"}{!privateGate && ` · ${priceLine}`}
     </p>

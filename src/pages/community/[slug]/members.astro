@@ -26,20 +26,24 @@ if (q) {
   if (!rl.success) return tooManyRequests(rl.retryAfter);
 }
 const filter: DirectoryFilter = Astro.url.searchParams.get("t") === "admin" ? "admins" : "members";
-const [counts, members] = await Promise.all([directoryCounts(), listDirectory(q, filter)]);
-const total = filter === "admins" ? counts.admins : counts.members;
+const pageParam = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
+const [counts, directory] = await Promise.all([directoryCounts(), listDirectory(q, filter, pageParam)]);
+const members = directory.members;
+const total = directory.total;
 const inviteUrl = new URL(`${COMMUNITY_PATH}/join`, Astro.url.origin).href;
 const initialsOf = (name: string) =>
   (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 const joined = (iso: string) =>
   new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-const pillHref = (t: string) => {
+const pillHref = (t: string, page = 1) => {
   const p = new URLSearchParams();
   if (t === "admin") p.set("t", "admin");
   if (q) p.set("q", q);
+  if (page > 1) p.set("page", String(page));
   const s = p.toString();
   return `${COMMUNITY_PATH}/members${s ? `?${s}` : ""}`;
 };
+const filterKey = filter === "admins" ? "admin" : "members";
 ---
 
 <CommunityLayout title="Members" community={community} memberCount={counts.members}
@@ -87,7 +91,13 @@ const pillHref = (t: string) => {
       })}
     </div>
   )}
-  <p class="showing">Showing {members.length} of {total} users</p>
+  <p class="showing">Showing {members.length} of {total} users{directory.pages > 1 && <> · Page {directory.page} of {directory.pages}</>}</p>
+  {directory.pages > 1 && (
+    <nav class="pager" aria-label="Member pages">
+      {directory.page > 1 && <a href={pillHref(filterKey, directory.page - 1)}>← Previous</a>}
+      {directory.page < directory.pages && <a href={pillHref(filterKey, directory.page + 1)}>Next →</a>}
+    </nav>
+  )}
   {members.map((m) => {
     const label = directoryRoleLabel(m.is_owner, m.staff_role);
     const level = levelForPoints(m.points);
@@ -160,6 +170,8 @@ const pillHref = (t: string) => {
   .role { color: #2563eb; font-size: 13px; font-weight: 600; }
   .row__bio { font-size: 14px; opacity: 0.82; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row__main small { opacity: 0.62; font-size: 12.5px; }
+  .pager { display: flex; justify-content: center; gap: 18px; margin-top: 12px; font-size: 14px; font-weight: 650; }
+  .pager a { color: #2563eb; text-decoration: none; }
   .showing { text-align: center; opacity: 0.6; font-size: 13px; margin: 16px 0 0; }
   .avatar { position: relative; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); flex: none; }
   .avatar i { position: absolute; right: -5px; bottom: -5px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 10.5px; font-style: normal; display: grid; place-items: center; border: 2px solid var(--color-bg, #fff); }
