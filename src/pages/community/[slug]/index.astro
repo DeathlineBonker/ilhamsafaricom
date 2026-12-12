@@ -32,7 +32,7 @@ const [memberCount, categories, feed] = await Promise.all([
 ]) as [number, Awaited<ReturnType<typeof listCategories>>, Awaited<ReturnType<typeof listPosts>>];
 const pages = Math.max(1, Math.ceil(feed.total / 30));
 const pageHref = (p: number) =>
-  `${COMMUNITY_PATH}?page=${p}${category ? `&category=${category}` : ""}`;
+  `${COMMUNITY_PATH}?page=${p}${category ? `&category=${encodeURIComponent(category)}` : ""}`;
 ---
 
 <CommunityLayout
@@ -63,7 +63,7 @@ const pageHref = (p: number) =>
   <nav class="pills" aria-label="Categories">
     <a href={COMMUNITY_PATH} class:list={["pill", { "pill--active": !category }]}>All</a>
     {categories.map((c) => (
-      <a href={`${COMMUNITY_PATH}?category=${c.slug}`} class:list={["pill", { "pill--active": category === c.slug }]}>
+      <a href={`${COMMUNITY_PATH}?category=${encodeURIComponent(c.slug)}`} class:list={["pill", { "pill--active": category === c.slug }]}>
         {c.label}
       </a>
     ))}
@@ -93,6 +93,9 @@ const pageHref = (p: number) =>
   });
   document.addEventListener("click", () =>
     document.querySelectorAll(".post__menu-pop").forEach((p) => ((p as HTMLElement).hidden = true)));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") document.querySelectorAll(".post__menu-pop").forEach((p) => ((p as HTMLElement).hidden = true));
+  });
   document.querySelectorAll("[data-pin-post]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
@@ -129,7 +132,11 @@ const pageHref = (p: number) =>
       }),
     });
     const out = (await res.json().catch(() => ({}))) as { id?: string; status?: string; error?: string };
+    if (res.ok && out.status === "published" && out.id && new URLSearchParams(location.search).get("category")) {
+      location.reload(); return;
+    }
     if (res.ok && out.status === "published" && out.id) {
+      document.querySelector(".empty")?.remove();
       // In-place prepend (was full location.reload + every query again).
       const card = document.createElement("article");
       card.style.cssText = "border:1px solid color-mix(in srgb, currentColor 14%, transparent);border-radius:14px;padding:16px 18px;margin-bottom:14px";
@@ -160,7 +167,7 @@ const pageHref = (p: number) =>
   }
   .composer__row[hidden] { display: none; }
   .composer__row { display: flex; justify-content: space-between; gap: 12px; }
-  .composer__row button { padding: 8px 20px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; }
+  .composer__row button { padding: 8px 20px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; background: #3f5244; color: #fbf9f5; } .composer__row button:disabled { opacity: 0.55; }
   .form-note { font-size: 13px; opacity: 0.75; }
   .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
   .pill { padding: 6px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 550; color: inherit; text-decoration: none; background: color-mix(in srgb, currentColor 7%, transparent); }

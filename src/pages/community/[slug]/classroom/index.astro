@@ -12,6 +12,7 @@ if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const user = Astro.locals.user;
+if (community.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 if (user) await ensureMember(community.id, user);
 const [memberCount, courses, tier, overrides] = await Promise.all([
   countMembers(community.id),
@@ -21,7 +22,7 @@ const [memberCount, courses, tier, overrides] = await Promise.all([
 ]);
 // Access for the whole grid from 2 queries total (was 2 per course).
 const unlocked = courses.map((c) =>
-  (user?.role ?? 0) >= 20 || canAccess(tier, c.required_tier, overrides.has(c.id)));
+  !!user && ((user.role ?? 0) >= 20 || canAccess(tier, c.required_tier, overrides.has(c.id))));
 const pct = (c: (typeof courses)[number]) =>
   c.lesson_count ? Math.round((c.done_count / c.lesson_count) * 100) : 0;
 ---

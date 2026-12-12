@@ -13,6 +13,7 @@ const user = Astro.locals.user;
 const [memberCount, tiers] = await Promise.all([countMembers(community.id), listTiers()]);
 const standard = tiers.find((t) => t.slot === "standard");
 const priceLine = standard && standard.active === 1 ? (standard.price_label || "Free") : "Paid";
+const privateGate = community.visibility === "private" && !user;
 ---
 
 <CommunityLayout
@@ -24,16 +25,15 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
   activeTab="about"
 >
   <div class="about-card">
-    {community.cover_url && <img class="about-cover" src={community.cover_url} alt="" decoding="async" fetchpriority="high" />}
+    {!privateGate && community.cover_url && <img class="about-cover" src={community.cover_url} alt="" decoding="async" fetchpriority="high" />}
     <div class="about-body">
     <h2>{community.name}</h2>
     <p class="about-meta">
-      {community.visibility === "private" ? "Private" : "Public"} · {memberCount} member{memberCount === 1 ? "" : "s"} · {priceLine}
+      {community.visibility === "private" ? "Private" : "Public"} · {memberCount} member{memberCount === 1 ? "" : "s"}{!privateGate && ` · ${priceLine}`}
     </p>
-    <p class="about-owner">By Ilham Safari</p>
-    <p class="about">{community.description}</p>
-    {!user && <a class="join" href={`${COMMUNITY_PATH}/join`}>Join</a>}
-    {user && <a class="join" href={`${COMMUNITY_PATH}/plans`}>See plans</a>}
+    {!privateGate && <p class="about-owner">By Ilham Safari</p>}
+    {!privateGate && <p class="about">{community.description}</p>}
+    {!user && <a class="join" href={`${COMMUNITY_PATH}/join`}>JOIN GROUP</a>}
     </div>
   </div>
 </CommunityLayout>
@@ -46,5 +46,5 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
   .about-meta { margin: 8px 0 0; font-size: 14px; opacity: 0.7; }
   .about-owner { margin: 10px 0 0; font-size: 14px; font-weight: 600; }
   .about { font-size: 16px; line-height: 1.65; max-width: 62ch; }
-  .join { display: inline-block; margin-top: 14px; padding: 9px 22px; border-radius: 8px; background: #1c1a18; color: #fbf9f5; text-decoration: none; font-weight: 650; }
+  .join { display: block; margin-top: 18px; padding: 13px; border-radius: 8px; background: #f5c518; color: #1c1a18; text-decoration: none; font-weight: 750; font-size: 14px; letter-spacing: 0.04em; text-align: center; }
 </style>

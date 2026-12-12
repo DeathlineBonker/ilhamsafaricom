@@ -12,6 +12,7 @@ const community = await getCommunityBySlug(slug);
 const post = await getPost(postId);
 if (!community || !post || post.status !== "published") return communityNotFound();
 const user = Astro.locals.user;
+if (community.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const [memberCount, comments] = await Promise.all([
   countMembers(community.id),
   listComments(post.id),
@@ -44,7 +45,7 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   {user && (user.id === post.author_id || (user.role ?? 0) >= 20) && (
     <button id="delete-post" data-post={post.id} type="button">Delete post</button>
   )}
-  <CommentThread comments={comments} canComment={!!user} postId={post.id} />
+  <CommentThread comments={comments} canComment={!!user} postId={post.id} viewerName={user?.name ?? ""} />
   <dialog id="delete-dialog" class="delete-dialog" aria-label="Delete this post?">
     <p><strong>Delete this post?</strong></p>
     <p class="meta">This cannot be undone.</p>
@@ -68,6 +69,8 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   });
   const btn = document.getElementById("like") as HTMLButtonElement | null;
   btn?.addEventListener("click", async () => {
+    if (btn.disabled) return;
+    btn.disabled = true;
     const res = await fetch("/api/community/feed", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
@@ -75,6 +78,7 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
     });
     const out = (await res.json().catch(() => null)) as { like_count?: number } | null;
     if (res.ok && out) (btn.querySelector("span") as HTMLElement).textContent = String(out.like_count);
+    btn.disabled = false;
   });
   const del = document.getElementById("delete-post") as HTMLButtonElement | null;
   del?.addEventListener("click", async () => {
@@ -85,12 +89,13 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
       dlg.addEventListener("close", () => resolve(dlg.returnValue === "delete"), { once: true });
     });
     if (!confirmed) return;
+    del.disabled = true;
     const res = await fetch("/api/community/feed", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
       body: JSON.stringify({ action: "delete-post", post_id: del.dataset.post }),
     });
-    if (res.ok) location.href = "/community/sdq";
+    if (res.ok) location.href = "/community/sdq"; else del.disabled = false;
   });
 </script>
 
@@ -100,6 +105,7 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   .meta { margin: 8px 0 0; font-size: 13px; opacity: 0.6; }
   .body { margin-top: 18px; font-size: 16px; line-height: 1.7; white-space: pre-wrap; max-width: 68ch; }
   #delete-post { margin: 20px 0 0 10px; padding: 7px 16px; border-radius: 999px; border: 1px solid rgba(192,57,43,.5); background: none; color: #c0392b; font: inherit; cursor: pointer; }
+  #pin-post { margin: 20px 0 0 10px; padding: 7px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; font: inherit; cursor: pointer; }
   #like { margin-top: 20px; padding: 7px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; font: inherit; cursor: pointer; }
   .delete-dialog { background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 14px; padding: 22px; width: min(380px, calc(100vw - 32px)); }
   .delete-dialog::backdrop { background: rgba(20,18,16,0.55); }

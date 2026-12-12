@@ -14,7 +14,8 @@ interface Props {
 const { community, heading, switchLabel, switchHref } = Astro.props;
 ---
 
-<Base title={`${heading} | ${community.name}`}>
+<Base title={`${heading} | ${community.name}`} chrome={false}>
+  <p class="auth__back"><a href="/">← ilhamsafari.com</a></p>
   <section class="auth">
     <div class="auth__card">
       <p class="auth__brand">{community.name}</p>
@@ -34,6 +35,8 @@ const { community, heading, switchLabel, switchHref } = Astro.props;
 </Base>
 
 <style>
+  .auth__back { max-width: 1240px; margin: 0 auto; padding: 18px 20px 0; font-size: 13.5px; font-weight: 600; }
+  .auth__back a { color: inherit; opacity: 0.65; text-decoration: none; }
   .auth {
     display: grid;
     place-items: start center;
