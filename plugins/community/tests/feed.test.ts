@@ -25,7 +25,7 @@ describe("slugifyCategory", () => {
   });
 });
 
-import { linkify, createPostSchema } from "../src/rules";
+import { linkify, createPostSchema, splitFirstLineTitle } from "../src/rules";
 describe("linkify (Feed Depth)", () => {
   test("wraps http(s) urls, trailing punctuation outside", () => {
     expect(linkify("see https://example.com/a.")).toContain('<a href="https://example.com/a"');
@@ -35,6 +35,17 @@ describe("linkify (Feed Depth)", () => {
     const out = linkify('<script>alert(1)</script> javascript:alert(1)');
     expect(out).not.toContain("<script>");
     expect(out).not.toContain("<a ");
+  });
+  test("paste embeds: image url inline, youtube iframe only when opted in", () => {
+    expect(linkify("https://cdn.example.com/a.png")).toContain("<img ");
+    const yt = "watch https://www.youtube.com/watch?v=dQw4w9WgXcQ now";
+    expect(linkify(yt)).not.toContain("<iframe");
+    expect(linkify(yt, { youtube: true })).toContain("youtube-nocookie.com/embed/dQw4w9WgXcQ");
+    expect(linkify("https://evil-youtube.com/watch?v=dQw4w9WgXcQ", { youtube: true })).not.toContain("<iframe");
+  });
+  test("first line is the title (one-box composer)", () => {
+    expect(splitFirstLineTitle("My title\nBody line\nmore")).toEqual({ title: "My title", body: "Body line\nmore" });
+    expect(splitFirstLineTitle("Only title")).toEqual({ title: "Only title", body: "" });
   });
   test("image_url only own media", () => {
     expect(createPostSchema.safeParse({ title: "t", image_url: "/api/community/media/community/abc-123.png" }).success).toBe(true);

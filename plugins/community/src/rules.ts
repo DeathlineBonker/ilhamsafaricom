@@ -172,12 +172,23 @@ export const editPostSchema = z.object({
 
 // Safe auto-link: escape everything first, then wrap http(s) URLs only.
 // Trailing punctuation stays outside the link. Output is HTML-safe.
-export function linkify(text: string): string {
+// First line = title, rest = body (one-box composer, audit v2 #1).
+export function splitFirstLineTitle(text: string): { title: string; body: string } {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const title = (lines.shift() ?? "").trim().slice(0, 200);
+  return { title, body: lines.join("\n").trim() };
+}
+export function linkify(text: string, opts: { youtube?: boolean } = {}): string {
   const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
   return esc.replace(/https?:\/\/[^\s<]+/g, (m) => {
     const trail = m.match(/[.,;:!?)]+$/)?.[0] ?? "";
     const url = trail ? m.slice(0, -trail.length) : m;
+    const yt = opts.youtube ? youtubeIdFromUrl(url.replace(/&amp;/g, "&")) : null;
+    if (yt)
+      return `<span style="display:block;aspect-ratio:16/9;margin:8px 0"><iframe src="https://www.youtube-nocookie.com/embed/${yt}" title="YouTube video" loading="lazy" allowfullscreen style="width:100%;height:100%;border:0;border-radius:10px"></iframe></span>${trail}`;
+    if (/\.(png|jpe?g|webp|gif)(\?[^\s]*)?$/i.test(url))
+      return `<img src="${url}" alt="" loading="lazy" style="display:block;max-width:100%;border-radius:10px;margin:8px 0" />${trail}`;
     return `<a href="${url}" target="_blank" rel="noopener noreferrer nofollow">${url}</a>${trail}`;
   });
 }

@@ -65,6 +65,8 @@ export function Row({
   onDragEnd,
   dragging,
   dropTarget,
+  arrangeKey,
+  onHandlePointerDown,
 }: {
   title: ReactNode;
   badges?: ReactNode;
@@ -80,6 +82,8 @@ export function Row({
   onDragEnd?: () => void;
   dragging?: boolean;
   dropTarget?: boolean;
+  arrangeKey?: string;
+  onHandlePointerDown?: (e: React.PointerEvent) => void;
 }) {
   return (
     <div
@@ -91,6 +95,7 @@ export function Row({
           e.preventDefault(); onClick();
         }
       } : undefined}
+      data-arrange={arrangeKey}
       draggable={draggable}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
@@ -99,6 +104,7 @@ export function Row({
     >
       <div className="cm-row-main">
         <div className="cm-row-title">
+          {draggable && <span className="cm-drag-handle" title="Drag to reorder" aria-hidden="true" onPointerDown={onHandlePointerDown}>⠿</span>}
           <span>{title}</span>
           {badges}
         </div>
