@@ -8,7 +8,7 @@ import {
   type CommentRow,
   type PostRow,
 } from "./rules";
-import { getDb } from "./store";
+import { assertActiveMember, getDb } from "./store";
 import { onLikeToggled } from "./gamification";
 
 const now = () => new Date().toISOString();
@@ -191,16 +191,8 @@ export async function listComments(
   return { comments: rows.results ?? [], total, hasMore: total > parentIds.length };
 }
 
-// Banned/removed members lose write access; staff are never blocked here.
-async function assertCanWrite(author: { id: string; role: number }): Promise<void> {
-  if (author.role >= 20) return;
-  const db = await getDb();
-  const row = await db
-    .prepare("SELECT status FROM community_memberships WHERE community_id = ? AND user_id = ?")
-    .bind(COMMUNITY_ID, author.id)
-    .first<{ status: string }>();
-  if (row && row.status !== "active") throw new Error("Your membership is not active.");
-}
+// P0: active membership required for every write (staff bypass inside).
+const assertCanWrite = assertActiveMember;
 
 // Community moderation setting (Admin Depth C): first_time | all | none.
 async function moderationStatus(
@@ -296,17 +288,32 @@ export async function createComment(
 }
 
 export async function toggleLike(
-  userId: string,
+  user: { id: string; role?: number },
   targetType: "post" | "comment",
   targetId: string,
 ): Promise<{ liked: boolean; like_count: number }> {
+  await assertActiveMember(user);
+  const userId = user.id;
   const db = await getDb();
+  // Only published, visible targets can be liked (no points for pending/
+  // hidden/deleted content). Un-liking stays allowed if it was hidden since.
+  const target = targetType === "post"
+    ? await db.prepare(
+        "SELECT 1 AS x FROM community_posts WHERE id = ? AND community_id = ? AND status = 'published' AND deleted_at IS NULL",
+      ).bind(targetId, COMMUNITY_ID).first<{ x: number }>()
+    : await db.prepare(
+        `SELECT 1 AS x FROM community_comments cm
+         JOIN community_posts p ON p.id = cm.post_id
+         WHERE cm.id = ? AND cm.community_id = ? AND cm.status = 'published'
+           AND cm.deleted_at IS NULL AND p.status = 'published' AND p.deleted_at IS NULL`,
+      ).bind(targetId, COMMUNITY_ID).first<{ x: number }>();
   const existing = await db
     .prepare(
       "SELECT 1 AS x FROM community_likes WHERE user_id = ? AND target_type = ? AND target_id = ?",
     )
     .bind(userId, targetType, targetId)
     .first<{ x: number }>();
+  if (!existing && !target) throw new Error("Post not found");
   if (existing) {
     await db
       .prepare(
@@ -518,6 +525,7 @@ export async function deletePost(userId: string, role: number, postId: string): 
 export async function editComment(userId: string, commentId: string, body: string): Promise<boolean> {
   const text = body.trim();
   if (!text || text.length > 2000) return false;
+  await assertActiveMember({ id: userId, role: 0 }).catch(() => { throw new Error("inactive"); });
   const db = await getDb();
   const row = await db.prepare("SELECT author_id FROM community_comments WHERE id = ? AND deleted_at IS NULL")
     .bind(commentId).first<{ author_id: string }>();
@@ -540,6 +548,7 @@ export async function editPost(
   userId: string,
   input: { post_id: string; title: string; body: string; image_url?: string },
 ): Promise<boolean> {
+  await assertActiveMember({ id: userId, role: 0 });
   const db = await getDb();
   const row = await db.prepare("SELECT author_id, image_url FROM community_posts WHERE id = ? AND deleted_at IS NULL")
     .bind(input.post_id).first<{ author_id: string; image_url: string }>();

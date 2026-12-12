@@ -5,9 +5,9 @@ import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import PostCard from "../../../components/community/PostCard.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
-import { TIER_LABELS, levelForPoints, levelTitle, pointsToNextLevel, type TierSlot } from "../../../../plugins/community/src/rules";
-import { countMembers, ensureMember, getCommunityBySlug, isMember } from "../../../../plugins/community/src/store";
-import { redeemInvite } from "../../../../plugins/community/src/invites";
+import { TIER_LABELS, levelForPoints, levelTitle, pointsToNextLevel, type TierSlot, canReadPublic } from "../../../../plugins/community/src/rules";
+import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { peekInvite, redeemInvite } from "../../../../plugins/community/src/invites";
 import { nextEvent } from "../../../../plugins/community/src/events";
 import { cacheControlFor } from "../../../../plugins/community/src/seo";
 import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
@@ -19,16 +19,21 @@ if (!community) return communityNotFound();
 
 const user = Astro.locals.user;
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
-const privateGate = community.visibility === "private" && !user;
-if (user && (community.join_mode !== "invite" || (await isMember(community.id, user.id))
-    || Astro.cookies.get("sdq_invite")?.value)) {
-  await ensureMember(community.id, user);
+// P0 gate: auto-join only public+open (ensureMember enforces); a valid
+// pending invite cookie is an explicit join. Private feed needs active
+// membership; banned/left read nothing.
+let memberStatus: string | null = null;
+if (user) {
   const pendingInvite = Astro.cookies.get("sdq_invite")?.value;
+  const inviteOk = pendingInvite ? await peekInvite(pendingInvite, user.email ?? "") : false;
+  memberStatus = await ensureMember(community.id, user, { explicitJoin: inviteOk });
   if (pendingInvite) {
-    await redeemInvite(pendingInvite, user);
+    if (inviteOk && memberStatus === "active") await redeemInvite(pendingInvite, user);
     Astro.cookies.delete("sdq_invite", { path: "/" });
   }
 }
+const privateGate = !canReadPublic(community, user, memberStatus);
+const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
 const category = Astro.url.searchParams.get("category");
 const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
 if (q) {
@@ -68,7 +73,7 @@ const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).s
   title={community.name}
   community={community}
   memberCount={memberCount}
-  isMember={!!user}
+  isMember={isActiveMember}
   role={user?.role ?? 0}
   activeTab="community"
   indexable={true}

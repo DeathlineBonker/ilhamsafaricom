@@ -2,7 +2,7 @@
 import AuthCard from "../../../components/community/AuthCard.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { redeemInvite } from "../../../../plugins/community/src/invites";
+import { peekInvite, redeemInvite } from "../../../../plugins/community/src/invites";
 import { ensureMember, getCommunityBySlug, isMember, reactivateIfLeft } from "../../../../plugins/community/src/store";
 import { TIER_LABELS } from "../../../../plugins/community/src/rules";
 import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
@@ -24,12 +24,17 @@ const planLabel = planParam && planParam in TIER_LABELS
 const inviteOnly = community.join_mode === "invite" && !invite;
 const user = Astro.locals.user;
 if (user) {
-  if (inviteOnly && !(await isMember(community.id, user.id))) {
-    return Astro.redirect(`${COMMUNITY_PATH}/about`);
-  }
-  await ensureMember(community.id, user);
+  // P0: explicit join only — open mode, staff, or a VALID invite. A bogus
+  // code never creates membership in a private/invite-only community,
+  // and banned accounts cannot rejoin through /join.
+  const inviteOk = invite ? await peekInvite(invite, user.email ?? "") : false;
+  const already = await isMember(community.id, user.id);
+  const mayJoin = already || (user.role ?? 0) >= 20 || community.join_mode !== "invite" || inviteOk;
+  if (!mayJoin) return Astro.redirect(`${COMMUNITY_PATH}/about`);
+  const status = await ensureMember(community.id, user, { explicitJoin: true });
+  if (status === "banned") return Astro.redirect(`${COMMUNITY_PATH}/about`);
   await reactivateIfLeft(user.id);
-  if (invite) await redeemInvite(invite, user);
+  if (invite && inviteOk) await redeemInvite(invite, user);
   return Astro.redirect(planLabel && planParam !== "standard" ? `${COMMUNITY_PATH}/plans` : COMMUNITY_PATH);
 }
 // Remember the invite across the Google sign-in round trip.

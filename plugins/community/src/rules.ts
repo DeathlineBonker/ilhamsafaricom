@@ -362,8 +362,47 @@ export function videoEmbedUrl(url: string): string | null {
 }
 
 // Private community: only signed-in users see inside; visitors get About only.
+// (Legacy helper; page gates use canReadPublic/canReadInside below, which
+// also require an ACTIVE membership — P0 security fix.)
 export function isPrivateGate(visibility: string, user: unknown): boolean {
   return visibility === "private" && !user;
+}
+
+// ---------- Membership gate (P0 security) ----------
+// Auto-join on page load only for a public, open community. Private or
+// invite-only communities require an explicit join (valid invite when
+// join_mode=invite); merely opening a tab must never create membership.
+export interface GateCommunity { visibility: string; join_mode: string }
+export type GateUser = { role?: number } | null | undefined;
+const isStaffGate = (user: GateUser) => (user?.role ?? 0) >= 20;
+export function autoJoinAllowed(c: GateCommunity): boolean {
+  return c.visibility !== "private" && c.join_mode !== "invite";
+}
+/** Feed/About read: public content is world-readable, private needs an
+ *  active membership; banned/left accounts read nothing while signed in. */
+export function canReadPublic(c: GateCommunity, user: GateUser, status: string | null): boolean {
+  if (isStaffGate(user)) return true;
+  if (status && status !== "active") return false;
+  if (c.visibility === "private") return status === "active";
+  return true;
+}
+/** Inside tabs (classroom/calendar/members/plans/quests/leaderboard/post):
+ *  private OR invite-only needs active membership; public+open stays
+ *  browsable, but banned/left are blocked everywhere. */
+export function canReadInside(c: GateCommunity, user: GateUser, status: string | null): boolean {
+  if (isStaffGate(user)) return true;
+  if (status && status !== "active") return false;
+  if (c.visibility === "private" || c.join_mode === "invite") return status === "active";
+  return true;
+}
+/** Every member write requires an active membership (staff bypass). */
+export function writeAllowed(role: number, status: string | null): boolean {
+  return role >= 20 || status === "active";
+}
+/** Paid checkout only ever upgrades: buying your current tier or a lower
+ *  one is a paid downgrade with no refund path — block it. */
+export function checkoutAllowed(currentTier: string, slot: string): boolean {
+  return tierRank(slot) > tierRank(currentTier);
 }
 export function relativeTime(iso: string, now = Date.now()): string {
   const diff = Math.max(0, now - new Date(iso).getTime());

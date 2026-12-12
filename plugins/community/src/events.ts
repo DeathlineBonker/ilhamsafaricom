@@ -3,7 +3,7 @@
 // hook that does not exist yet — RSVP data is stored so it can send later.
 import { COMMUNITY_ID } from "./constants";
 import { canAccess, validEventTimes, type EventInput, type EventRow } from "./rules";
-import { getDb } from "./store";
+import { assertActiveMember, getDb } from "./store";
 import { memberTier, overrideIds } from "./tiers";
 
 const SELECT = `SELECT e.id, e.title, e.description, e.starts_at, e.ends_at,
@@ -95,6 +95,7 @@ export async function deleteEvent(id: string): Promise<{ id: string; deleted: tr
 export async function setRsvp(
   userId: string, role: number, eventId: string, status: "going" | "not_going",
 ): Promise<{ status: string; going_count: number }> {
+  await assertActiveMember({ id: userId, role });
   const db = await getDb();
   const event = await db.prepare(
     "SELECT required_tier, status FROM community_events WHERE id = ? AND community_id = ?",

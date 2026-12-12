@@ -5,7 +5,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { leaderboard, levelDistribution, memberPoints } from "../../../../plugins/community/src/gamification";
-import { LEVEL_THRESHOLDS, LEVEL_TITLES, levelForPoints, levelTitle, pointsToNextLevel } from "../../../../plugins/community/src/rules";
+import { LEVEL_THRESHOLDS, LEVEL_TITLES, levelForPoints, levelTitle, pointsToNextLevel, canReadInside } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 
 const { slug } = Astro.params;
@@ -13,8 +13,9 @@ if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const user = Astro.locals.user;
-if (community.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-if (user) await ensureMember(community.id, user);
+const memberStatus = user ? await ensureMember(community.id, user) : null;
+if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
+const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
 const [memberCount, week, month, all, dist, myPoints] = await Promise.all([
   countMembers(community.id),
   leaderboard("7d", 10), leaderboard("30d", 10), leaderboard("all", 10),
@@ -37,7 +38,7 @@ const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "sho
 ---
 
 <CommunityLayout title="Leaderboards" community={community} memberCount={memberCount}
-  isMember={!!user} role={user?.role ?? 0} activeTab="leaderboard" rail={false}>
+  isMember={isActiveMember} role={user?.role ?? 0} activeTab="leaderboard" rail={false}>
   <section class="top card">
     {user ? (
       <div class="self">

@@ -1,7 +1,8 @@
 // Classroom data door (Slice 5).
 import { COMMUNITY_ID } from "./constants";
 import type { CourseRow, LessonRow, ModuleRow, TierSlot } from "./rules";
-import { getDb } from "./store";
+import { assertActiveMember, getDb } from "./store";
+import { checkAccess } from "./tiers";
 import { onLessonToggled } from "./gamification";
 
 export async function listCourses(userId: string | null): Promise<CourseRow[]> {
@@ -357,8 +358,21 @@ export async function deleteLesson(id: string): Promise<void> {
 
 export interface ProgressState { done: boolean; done_count: number; lesson_count: number; pct: number }
 
-export async function toggleProgress(userId: string, lessonId: string): Promise<ProgressState> {
+export async function toggleProgress(
+  user: { id: string; role?: number }, lessonId: string,
+): Promise<ProgressState> {
+  // P0: active member + real lesson in a published course they can access.
+  // Invented lesson ids must never mint progress/points.
+  await assertActiveMember(user);
+  const userId = user.id;
   const db = await getDb();
+  const lesson = await db.prepare(
+    `SELECT l.course_id, c.required_tier FROM community_lessons l
+     JOIN community_courses c ON c.id = l.course_id
+     WHERE l.id = ? AND l.community_id = ? AND c.community_id = ? AND c.status = 'published'`,
+  ).bind(lessonId, COMMUNITY_ID, COMMUNITY_ID)
+    .first<{ course_id: string; required_tier: TierSlot }>();
+  if (!lesson) throw new Error("Lesson not found");
   const existing = await db
     .prepare("SELECT 1 AS x FROM community_progress WHERE user_id = ? AND lesson_id = ?")
     .bind(userId, lessonId)
@@ -367,6 +381,9 @@ export async function toggleProgress(userId: string, lessonId: string): Promise<
     await db.prepare("DELETE FROM community_progress WHERE user_id = ? AND lesson_id = ?")
       .bind(userId, lessonId).run();
   } else {
+    if ((user.role ?? 0) < 20
+        && !(await checkAccess(userId, lesson.required_tier, "course", lesson.course_id)))
+      throw new Error("This course is for a higher tier");
     await db.prepare("INSERT INTO community_progress (user_id, lesson_id, completed_at) VALUES (?, ?, ?)")
       .bind(userId, lessonId, new Date().toISOString()).run();
   }

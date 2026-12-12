@@ -4,8 +4,8 @@ import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import CommentThread from "../../../../components/community/CommentThread.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { COMMENTS_PAGE, getPost, listComments } from "../../../../../plugins/community/src/feed";
-import { linkify } from "../../../../../plugins/community/src/rules";
-import { countMembers, getCommunityBySlug } from "../../../../../plugins/community/src/store";
+import { canReadInside, linkify } from "../../../../../plugins/community/src/rules";
+import { countMembers, getCommunityBySlug, membershipStatus } from "../../../../../plugins/community/src/store";
 import { cacheControlFor, postJsonLd } from "../../../../../plugins/community/src/seo";
 
 const { slug, post: postId } = Astro.params;
@@ -15,7 +15,9 @@ const post = await getPost(postId);
 const user = Astro.locals.user;
 // Slice 4: staff open pending posts to moderate in place; members never see them.
 if (!community || !post || (post.status !== "published" && (user?.role ?? 0) < 20)) return communityNotFound();
-if (community.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
+const memberStatus = user ? await membershipStatus(community.id, user.id) : null;
+if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
+const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const commentLimit = Math.min(500, Math.max(COMMENTS_PAGE,
   Number(Astro.url.searchParams.get("comments") ?? COMMENTS_PAGE) || COMMENTS_PAGE));
@@ -31,7 +33,7 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   title={post.title}
   community={community}
   memberCount={memberCount}
-  isMember={!!user}
+  isMember={isActiveMember}
   role={user?.role ?? 0}
   activeTab="community"
   indexable={true}

@@ -3,7 +3,7 @@ import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { listCourses } from "../../../../../plugins/community/src/classroom";
-import { TIER_LABELS, canAccess } from "../../../../../plugins/community/src/rules";
+import { TIER_LABELS, canAccess, canReadInside } from "../../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { memberTier, overrideIds } from "../../../../../plugins/community/src/tiers";
 
@@ -12,8 +12,9 @@ if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const user = Astro.locals.user;
-if (community.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-if (user) await ensureMember(community.id, user);
+const memberStatus = user ? await ensureMember(community.id, user) : null;
+if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
+const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
 const [memberCount, courses, tier, overrides] = await Promise.all([
   countMembers(community.id),
   listCourses(user?.id ?? null),
@@ -28,7 +29,7 @@ const pct = (c: (typeof courses)[number]) =>
 ---
 
 <CommunityLayout title="Classroom" community={community} memberCount={memberCount}
-  isMember={!!user} role={user?.role ?? 0} activeTab="classroom" rail={false}>
+  isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false}>
   {(user?.role ?? 0) >= 20 && (
     <div class="staff-bar">
       <a class="staff-btn staff-btn--primary" href={`${COMMUNITY_PATH}/manage#classroom/new`}>+ New course</a>

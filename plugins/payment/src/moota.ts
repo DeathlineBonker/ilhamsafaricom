@@ -30,17 +30,51 @@ export function parseMutations(payload: unknown): Mutation[] {
     .filter((m: Mutation) => m.amount > 0);
 }
 
+export interface MatchOptions {
+  /** Mutation ids already consumed by earlier paid orders (replay guard). */
+  usedMutationIds?: ReadonlySet<string>;
+  /** Configured receiving account; enforced when the mutation carries one. */
+  accountNumber?: string;
+}
+const digits = (s: string) => s.replace(/\D/g, "");
+/** Moota dates arrive as ISO or "YYYY-MM-DD HH:mm:ss"; NaN when unusable. */
+export function mutationTime(date?: string): number {
+  if (!date) return NaN;
+  const t = Date.parse(date.includes("T") ? date : date.replace(" ", "T"));
+  return t;
+}
+/** P0 replay guard: a mutation only pays an order created before it
+ *  (10 min clock skew) and not yet expired at mutation time. An old
+ *  mutation can therefore never pay a future order with the same total. */
+export function mutationInWindow(
+  order: { created_at?: string; expires_at?: string }, mutation: Mutation,
+): boolean {
+  if (!order.created_at) return true; // legacy/unit orders without window
+  const t = mutationTime(mutation.date);
+  if (!Number.isFinite(t)) return false;
+  if (t < Date.parse(order.created_at) - 10 * 60_000) return false;
+  if (order.expires_at && t > Date.parse(order.expires_at)) return false;
+  return true;
+}
+
 /** Credit mutations whose amount exactly equals an order total. */
-export function matchMutations<T extends { id: string; total: number }>(
+export function matchMutations<
+  T extends { id: string; total: number; created_at?: string; expires_at?: string },
+>(
   orders: T[],
   mutations: Mutation[],
+  opts: MatchOptions = {},
 ): { order: T; mutation: Mutation }[] {
   const credits = mutations.filter((m) => m.type === "CR");
-  const used = new Set<string>();
+  const used = new Set<string>(opts.usedMutationIds ?? []);
+  const account = opts.accountNumber ? digits(opts.accountNumber) : "";
   const out: { order: T; mutation: Mutation }[] = [];
   for (const order of orders) {
     const mutation = credits.find(
-      (m) => m.amount === order.total && !(m.mutation_id && used.has(m.mutation_id)),
+      (m) => m.amount === order.total
+        && !(m.mutation_id && used.has(m.mutation_id))
+        && mutationInWindow(order, m)
+        && !(account && m.account_number && digits(m.account_number) !== account),
     );
     if (mutation) {
       if (mutation.mutation_id) used.add(mutation.mutation_id);

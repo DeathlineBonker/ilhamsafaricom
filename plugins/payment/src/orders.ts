@@ -3,7 +3,9 @@
 // tier through the community plugin's own assignTier (same process/D1).
 import { getPluginSetting } from "emdash";
 import { COMMUNITY_ID } from "../../community/src/constants";
-import { assignTier, listTiers } from "../../community/src/tiers";
+import { assignTier, listTiers, memberTier } from "../../community/src/tiers";
+import { assertActiveMember, ensureMember } from "../../community/src/store";
+import { checkoutAllowed, tierRank } from "../../community/src/rules";
 import type { TierSlot } from "../../community/src/rules";
 import { MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS } from "./constants";
 import { fetchMutations, matchMutations, type Mutation } from "./moota";
@@ -33,6 +35,11 @@ const getDb = async () => {
   await db.prepare(
     "CREATE INDEX IF NOT EXISTS idx_payment_orders_user ON payment_orders (user_id, created_at)",
   ).run();
+  // P0: one mutation pays exactly one order, forever (replay guard).
+  await db.prepare(
+    `CREATE TABLE IF NOT EXISTS payment_mutations (
+       mutation_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, consumed_at TEXT NOT NULL)`,
+  ).run();
   return db;
 };
 
@@ -56,8 +63,17 @@ async function expireStale(db: any) {
 }
 
 /** Reuse the member's pending order for the tier, else create with a unique code. */
-export async function createOrder(user: { id: string; email?: string | null }, slot: TierSlot): Promise<Order> {
+export async function createOrder(
+  user: { id: string; email?: string | null; role?: number; name?: string | null }, slot: TierSlot,
+): Promise<Order> {
   if (slot === "standard") throw new Error("Standard is free — no payment needed.");
+  // P0: active members only (banned/left/non-member cannot checkout),
+  // and checkout only upgrades — never a paid downgrade/same-tier rebuy.
+  await ensureMember(COMMUNITY_ID, user);
+  await assertActiveMember(user);
+  const currentTier = await memberTier(user.id);
+  if (!checkoutAllowed(currentTier, slot))
+    throw new Error("You already have this plan or a higher one.");
   const tier = (await listTiers()).find((t) => t.slot === slot);
   if (!tier || tier.active !== 1) throw new Error("That plan is not available.");
   if (!tier.price_idr || tier.price_idr <= 0)
@@ -113,11 +129,23 @@ export async function listOrders(limit = 100): Promise<Order[]> {
 }
 
 async function markPaid(db: any, order: Order, mutationId: string | null, actor: string) {
+  // P0: claim the mutation atomically first; a replayed mutation_id
+  // (already consumed by another order) can never pay again.
+  if (mutationId) {
+    const claim = await db.prepare(
+      "INSERT OR IGNORE INTO payment_mutations (mutation_id, order_id, consumed_at) VALUES (?, ?, ?)",
+    ).bind(mutationId, order.id, new Date().toISOString()).run();
+    if ((claim.meta?.changes ?? 0) === 0) return false;
+  }
   const res = await db.prepare(
     "UPDATE payment_orders SET status = 'paid', paid_at = ?, mutation_id = ? WHERE id = ? AND status = 'pending'",
   ).bind(new Date().toISOString(), mutationId, order.id).run();
   if ((res.meta?.changes ?? 0) === 0) return false; // already paid/expired: idempotent
-  await assignTier(order.user_id, order.tier as TierSlot, actor);
+  // Never downgrade: an order created before an upgrade must not pull
+  // the member back down when it finally gets paid.
+  const currentTier = await memberTier(order.user_id);
+  if (tierRank(order.tier) > tierRank(currentTier))
+    await assignTier(order.user_id, order.tier as TierSlot, actor);
   return true;
 }
 
@@ -135,8 +163,22 @@ export async function applyMutations(mutations: Mutation[], actor = "moota"): Pr
   await expireStale(db);
   const rows = await db.prepare("SELECT * FROM payment_orders WHERE status = 'pending' ORDER BY created_at ASC LIMIT 500").all();
   const pending = (rows.results ?? []) as Order[];
+  // Replay guard inputs: already-consumed mutation ids + receiving account.
+  const candidateIds = mutations.map((m) => m.mutation_id).filter(Boolean) as string[];
+  const usedRows = candidateIds.length
+    ? await db.prepare(
+        `SELECT mutation_id FROM payment_mutations WHERE mutation_id IN (${candidateIds.map(() => "?").join(",")})`,
+      ).bind(...candidateIds).all()
+    : { results: [] };
+  const usedMutationIds = new Set<string>(
+    (usedRows.results ?? []).map((r: any) => r.mutation_id as string),
+  );
+  const settings = await paymentSettings().catch(() => null);
   let paid = 0;
-  for (const { order, mutation } of matchMutations(pending, mutations)) {
+  for (const { order, mutation } of matchMutations(pending, mutations, {
+    usedMutationIds,
+    accountNumber: settings?.bankAccountNumber || undefined,
+  })) {
     if (await markPaid(db, order, mutation.mutation_id ?? null, actor)) paid++;
   }
   return paid;

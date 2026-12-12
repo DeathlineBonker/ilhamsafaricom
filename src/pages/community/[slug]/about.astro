@@ -2,10 +2,11 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { communityOwner, countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { communityOwner, countMembers, getCommunityBySlug, membershipStatus } from "../../../../plugins/community/src/store";
 import { listTiers } from "../../../../plugins/community/src/tiers";
 import { listReviews, type ReviewSort } from "../../../../plugins/community/src/reviews";
 import { cacheControlFor, communityJsonLd } from "../../../../plugins/community/src/seo";
+import { canReadPublic } from "../../../../plugins/community/src/rules";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
@@ -14,18 +15,20 @@ if (!community) return communityNotFound();
 const user = Astro.locals.user;
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const reviewSort: ReviewSort = Astro.url.searchParams.get("sort") === "recent" ? "recent" : "top";
-const [memberCount, tiers, reviewData, owner] = await Promise.all([countMembers(community.id), listTiers(), listReviews(false, reviewSort).catch(() => ({ reviews: [], average: 0, count: 0 })), communityOwner().catch(() => null)]);
+const memberStatus = user ? await membershipStatus(community.id, user.id) : null;
+const privateGate = !canReadPublic(community, user, memberStatus);
+const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const [memberCount, tiers, reviewData, owner] = await Promise.all([countMembers(community.id), listTiers(), privateGate ? Promise.resolve({ reviews: [], average: 0, count: 0 }) : listReviews(false, reviewSort).catch(() => ({ reviews: [], average: 0, count: 0 })), privateGate ? Promise.resolve(null) : communityOwner().catch(() => null)]);
 const stars = (n: number) => "★".repeat(n) + "☆".repeat(5 - n);
 const standard = tiers.find((t) => t.slot === "standard");
 const priceLine = standard && standard.active === 1 ? (standard.price_label || "Free") : "Paid";
-const privateGate = community.visibility === "private" && !user;
 ---
 
 <CommunityLayout
   title="About"
   community={community}
   memberCount={memberCount}
-  isMember={!!user}
+  isMember={isActiveMember}
   role={user?.role ?? 0}
   activeTab="about"
   indexable={true}
@@ -57,7 +60,7 @@ const privateGate = community.visibility === "private" && !user;
           </nav>
         )}
       </div>
-      {user && (
+      {isActiveMember && (
         <button type="button" class="write-prompt" id="write-review-open">Write a review...</button>
       )}
       <div id="review-list">

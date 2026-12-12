@@ -1,7 +1,7 @@
 // Slice 8: member reviews on About (Skool pattern). One review per member,
 // editable by resubmitting; staff can hide from the dashboard.
 import { COMMUNITY_ID } from "./constants";
-import { getDb } from "./store";
+import { assertActiveMember, getDb } from "./store";
 
 export interface Review {
   id: string; user_id: string; author_name: string;
@@ -23,7 +23,9 @@ export async function listReviews(includeHidden = false, sort: ReviewSort = "top
   const average = visible.length ? visible.reduce((s, r) => s + r.rating, 0) / visible.length : 0;
   return { reviews, average, count: visible.length };
 }
-export async function submitReview(userId: string, rating: number, body: string) {
+export async function submitReview(user: { id: string; role?: number }, rating: number, body: string) {
+  await assertActiveMember(user);
+  const userId = user.id;
   const r = Math.round(rating);
   if (!(r >= 1 && r <= 5)) throw new Error("Rating must be 1-5");
   const text = body.trim().slice(0, 1000);

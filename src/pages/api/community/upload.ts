@@ -21,6 +21,15 @@ export const POST: APIRoute = async ({ request, locals }) => {
     return Response.json({ success: false, error: { message: "Sign in first" } }, { status: 401 });
   }
   const isStaff = (user.role ?? 0) >= 20;
+  // P0: banned/left/non-members cannot upload (staff exempt).
+  if (!isStaff) {
+    const { assertActiveMember } = await import("../../../../plugins/community/src/store");
+    try {
+      await assertActiveMember({ id: (user as { id?: string }).id ?? "", role: user.role ?? 0 });
+    } catch {
+      return Response.json({ success: false, error: { message: "Your membership is not active." } }, { status: 403 });
+    }
+  }
   if (request.headers.get("X-EmDash-Request") !== "1") {
     return Response.json({ success: false, error: { message: "CSRF" } }, { status: 403 });
   }

@@ -8,8 +8,7 @@ import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/sr
 import { directoryCounts, listDirectory, type DirectoryFilter } from "../../../../plugins/community/src/gamification";
 import {
   TIER_LABELS, directoryRoleLabel, levelForPoints, levelTitle, pointsToNextLevel,
-  type TierSlot,
-} from "../../../../plugins/community/src/rules";
+  type TierSlot, canReadInside } from "../../../../plugins/community/src/rules";
 import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
@@ -18,8 +17,9 @@ if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const user = Astro.locals.user;
-if (community.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-if (user) await ensureMember(community.id, user);
+const memberStatus = user ? await ensureMember(community.id, user) : null;
+if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
+const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
 const q = (Astro.url.searchParams.get("q") ?? "").slice(0, 80);
 if (q) {
   const rl = await checkRateLimit(await getEnv(), "search", clientIp(Astro.request));
@@ -48,7 +48,7 @@ const isStaff = (user?.role ?? 0) >= 20;
 ---
 
 <CommunityLayout title="Members" community={community} memberCount={counts.members}
-  isMember={!!user} role={user?.role ?? 0} activeTab="members">
+  isMember={isActiveMember} role={user?.role ?? 0} activeTab="members">
   <div class="toolbar">
     <nav class="pills" aria-label="Member filters">
       <a class:list={["pill", { "pill--active": filter === "members" }]} href={pillHref("members")}>

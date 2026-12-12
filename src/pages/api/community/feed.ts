@@ -68,16 +68,16 @@ export const POST: APIRoute = async ({ locals, request }) => {
     }
     if (body.action === "toggle-like") {
       const i = toggleLikeSchema.parse(body);
-      return json(await toggleLike(user.id, i.target_type, i.target_id));
+      return json(await toggleLike(author, i.target_type, i.target_id));
     }
     if (body.action === "submit-review") {
       const b = body as { rating?: number; body?: string };
-      return json(await submitReview(user.id, Number(b.rating), String(b.body ?? "")));
+      return json(await submitReview(author, Number(b.rating), String(b.body ?? "")));
     }
     if (body.action === "toggle-progress") {
       const lessonId = (body as { lesson_id?: string }).lesson_id;
       if (!lessonId) return json({ error: "Missing lesson_id" }, 400);
-      return json(await toggleProgress(user.id, lessonId));
+      return json(await toggleProgress(author, lessonId));
     }
     if (body.action === "delete-post") {
       const postId = (body as { post_id?: string }).post_id;
