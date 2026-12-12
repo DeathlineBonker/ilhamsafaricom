@@ -15,9 +15,9 @@ import { renderToHTMLString } from "@tiptap/static-renderer";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { getCourse, getCourseAdmin, getLessonBody, listLessons, listModules } from "../../../../../plugins/community/src/classroom";
-import { TIER_LABELS, canReadInside, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
+import { LEVEL_THRESHOLDS, canReadInside, gateLabel, resolveGate, truncateTextPreview, truncateTiptapPreview, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
-import { checkAccess } from "../../../../../plugins/community/src/tiers";
+import { gateContext } from "../../../../../plugins/community/src/tiers";
 
 const { slug, course: courseId } = Astro.params;
 if (slug !== COMMUNITY_SLUG || !courseId) return communityNotFound();
@@ -30,25 +30,49 @@ const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
 const course = (await getCourse(courseId, user?.id ?? null))
   ?? ((user?.role ?? 0) >= 20 ? await getCourseAdmin(courseId) : null);
 if (!community || !course) return communityNotFound();
-const unlocked = user ? (user.role ?? 0) >= 20 || await checkAccess(user.id, course.required_tier, "course", course.id) : false;
-const [memberCount, lessons, modules] = await Promise.all([
+const staff = (user?.role ?? 0) >= 20;
+const [memberCount, lessons, modules, ctx] = await Promise.all([
   countMembers(community.id),
-  unlocked ? listLessons(course.id, user?.id ?? null) : Promise.resolve([]),
-  unlocked ? listModules(course.id) : Promise.resolve([]),
+  listLessons(course.id, user?.id ?? null),
+  listModules(course.id),
+  gateContext(user?.id ?? null),
 ]);
+const moduleById = new Map(modules.map((m) => [m.id, m]));
+const gateFor = (lesson: (typeof lessons)[number]) => resolveGate(
+  [course, lesson.module_id ? moduleById.get(lesson.module_id) ?? {} : {}, lesson],
+  { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff,
+    override: ctx.overrides.has(`course:${course.id}`) || ctx.overrides.has(`lesson:${lesson.id}`) });
+const courseGate = resolveGate([course],
+  { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff,
+    override: ctx.overrides.has(`course:${course.id}`) });
 const wanted = Astro.url.searchParams.get("lesson");
 const current = lessons.find((l) => l.id === wanted) ?? lessons[0] ?? null;
 const pct = course.lesson_count ? Math.round((course.done_count / course.lesson_count) * 100) : 0;
+const currentGate = current ? gateFor(current) : courseGate;
 const lessonBody = current ? await getLessonBody(current.id) : null;
 let lessonHtml = "";
+let previewText = "";
 if (lessonBody?.body_json) {
   try {
+    const doc = JSON.parse(lessonBody.body_json);
+    // Denied readers get a server-truncated preview only — full body and
+    // video URL never enter their HTML (Medium fade, leak-proof).
     lessonHtml = renderToHTMLString({
       extensions: [StarterKit, Image, Table, TableRow, TableHeader, TableCell, TaskList, TaskItem, Highlight, TextAlign.configure({ types: ["heading", "paragraph"] }), Youtube],
-      content: JSON.parse(lessonBody.body_json),
+      content: currentGate.allowed ? doc : truncateTiptapPreview(doc),
     });
   } catch { lessonHtml = ""; }
 }
+if (!currentGate.allowed && lessonBody?.body) previewText = truncateTextPreview(lessonBody.body);
+const deny = currentGate.denyReason;
+const cta = deny === "login" ? { label: "Sign up free", href: `${COMMUNITY_PATH}/join` }
+  : deny === "join" ? { label: "Join community", href: `${COMMUNITY_PATH}/join` }
+  : deny === "tier:premium" ? { label: "Upgrade to Premium", href: `${COMMUNITY_PATH}/plans` }
+  : deny === "tier:vip" ? { label: "Upgrade to VIP", href: `${COMMUNITY_PATH}/plans` }
+  : deny ? { label: `Reach Level ${currentGate.gate.level}`, href: `${COMMUNITY_PATH}/leaderboard` }
+  : null;
+const levelTarget = LEVEL_THRESHOLDS[currentGate.gate.level - 1] ?? 0;
+const levelPct = levelTarget ? Math.min(100, Math.round((ctx.points / levelTarget) * 100)) : 100;
 // Same order as admin: modules (sections) first in sort_order, then
 // top-level lessons outside any module (Skool allows both), labeled.
 const groups = [
@@ -59,16 +83,16 @@ const groups = [
 
 <CommunityLayout title={course.title} community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false}>
-  {!unlocked && (
+  {!currentGate.allowed && lessons.length === 0 && (
     <div class="locked">
       {course.cover_url && <img src={course.cover_url} alt="" decoding="async" />}
-      <p class="locked__label"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Unlock with {TIER_LABELS[course.required_tier]}</p>
+      <p class="locked__label"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(courseGate.gate)}</p>
       <h2>{course.title}</h2>
       <p class="desc">{course.description}</p>
-      <a href={`${COMMUNITY_PATH}/plans`}>UNLOCK WITH {TIER_LABELS[course.required_tier].toUpperCase()}</a>
+      {cta && <a href={cta.href}>{cta.label.toUpperCase()}</a>}
     </div>
   )}
-  {unlocked && (
+  {(lessons.length > 0 || currentGate.allowed) && (
     <div class="layout">
       <aside class="side">
         <a class="back" href={`${COMMUNITY_PATH}/classroom`}>← Classroom</a>
@@ -91,7 +115,7 @@ const groups = [
               <a class:list={["side__lesson", "side__lesson--nested", { active: current?.id === lesson.id }]}
                  data-side-lesson={lesson.id}
                  href={`${COMMUNITY_PATH}/classroom/${course.id}?lesson=${lesson.id}`}>
-                <span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}
+                <span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}{!gateFor(lesson).allowed && <small class="side__lock">🔒 {gateLabel(gateFor(lesson).gate)}</small>}
               </a>
             ))}
           </details>
@@ -102,7 +126,7 @@ const groups = [
               <a class:list={["side__lesson", { active: current?.id === lesson.id }]}
                  data-side-lesson={lesson.id}
                  href={`${COMMUNITY_PATH}/classroom/${course.id}?lesson=${lesson.id}`}>
-                <span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}
+                <span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}{!gateFor(lesson).allowed && <small class="side__lock">🔒 {gateLabel(gateFor(lesson).gate)}</small>}
               </a>
             ))}
           </div>
@@ -113,15 +137,31 @@ const groups = [
           <>
             <div class="lesson__head">
               <h3>{current.title}</h3>
-              <button type="button" class:list={["done", { on: !!current.done }]} data-lesson={current.id}
-                title={current.done ? "Completed" : "Mark as done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true">✓</span><span data-done-label>{current.done ? "Completed" : "Mark as done"}</span></button>
+              {currentGate.allowed && <button type="button" class:list={["done", { on: !!current.done }]} data-lesson={current.id}
+                title={current.done ? "Completed" : "Mark as done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true">✓</span><span data-done-label>{current.done ? "Completed" : "Mark as done"}</span></button>}
             </div>
-            {videoEmbedUrl(current.video_url) && (
+            {currentGate.allowed && videoEmbedUrl(current.video_url) && (
               <iframe src={videoEmbedUrl(current.video_url)!} allowfullscreen loading="lazy" title={current.title}></iframe>
             )}
-            {lessonHtml
-              ? <div class="body" set:html={lessonHtml} />
-              : lessonBody?.body && <div class="body plain">{lessonBody.body}</div>}
+            {currentGate.allowed ? (
+              lessonHtml
+                ? <div class="body" set:html={lessonHtml} />
+                : lessonBody?.body && <div class="body plain">{lessonBody.body}</div>
+            ) : (
+              <div class="gate">
+                {lessonHtml
+                  ? <div class="body gate__preview" set:html={lessonHtml} />
+                  : previewText && <div class="body plain gate__preview">{previewText}</div>}
+                <div class="gate__fade" aria-hidden="true"></div>
+                <div class="gate__card">
+                  <p class="gate__label">🔒 {gateLabel(currentGate.gate)}</p>
+                  {deny?.startsWith("level:") && (
+                    <div class="gate__xp"><span style={`width:${levelPct}%`}></span><em>{ctx.points} / {levelTarget} XP</em></div>
+                  )}
+                  {cta && <a class="gate__cta" href={cta.href}>{cta.label}</a>}
+                </div>
+              </div>
+            )}
           </>
         ) : <p class="empty">No lessons yet.</p>}
       </section>
@@ -212,4 +252,14 @@ const groups = [
   .lesson .body ul[data-type="taskList"] li > label { margin-top: 4px; }
   .lesson .body table { border-collapse: collapse; width: 100%; }
   .lesson .body th, .lesson .body td { border: 1px solid rgba(127,127,127,.4); padding: 6px 10px; text-align: left; }
+  .side__lock { display: block; font-size: 11.5px; opacity: 0.65; margin-top: 2px; }
+  .gate { position: relative; }
+  .gate__preview { max-height: 340px; overflow: hidden; }
+  .gate__fade { height: 140px; margin-top: -140px; position: relative; background: linear-gradient(to bottom, transparent, var(--color-bg, #fbf9f5)); pointer-events: none; }
+  .gate__card { text-align: center; padding: 8px 16px 20px; }
+  .gate__label { font-weight: 700; margin: 0 0 12px; }
+  .gate__cta { display: inline-block; min-height: 44px; padding: 12px 26px; border-radius: 8px; background: #f5c518; color: #1c1a18; font-weight: 750; font-size: 14px; text-decoration: none; }
+  .gate__xp { position: relative; height: 20px; max-width: 320px; margin: 0 auto 14px; border-radius: 999px; background: color-mix(in srgb, currentColor 10%, transparent); overflow: hidden; }
+  .gate__xp span { position: absolute; inset: 0 auto 0 0; background: #3f5244; }
+  .gate__xp em { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11.5px; font-style: normal; font-weight: 650; mix-blend-mode: difference; color: #fff; }
 </style>

@@ -256,6 +256,75 @@ export const tierInputSchema = z.object({
   resource_id: z.string().trim().max(80).optional(),
 });
 
+
+// ---------- Conversion gate (Stage 1): one model, every surface ----------
+// gate_tier: free (visitor) | member (active member) | standard/premium/vip.
+// gate_level: 0-9 minimum XP level. gate_mode: inherit | custom; lesson
+// inherits module, module inherits course, course default member.
+export const GATE_TIERS = ["free", "member", "standard", "premium", "vip"] as const;
+export type GateTier = (typeof GATE_TIERS)[number];
+export interface EffectiveGate { tier: GateTier; level: number }
+export type GateDenyReason = "login" | "join" | "tier:premium" | "tier:vip" | `level:${number}`;
+export interface GateActor {
+  loggedIn: boolean; activeMember: boolean; tier: string;
+  level: number; staff?: boolean; override?: boolean;
+}
+export interface GateResult { allowed: boolean; gate: EffectiveGate; denyReason: GateDenyReason | null }
+const normGateTier = (v: string | null | undefined): GateTier =>
+  (GATE_TIERS as readonly string[]).includes(v ?? "") ? (v as GateTier) : "member";
+/** Nearest custom ancestor wins; chain is [course, module?, lesson?].
+ *  A course with no gate columns yet falls back to required_tier
+ *  (standard -> member, preserving pre-gate behavior). */
+export function effectiveGate(chain: (GateFields & { required_tier?: string })[]): EffectiveGate {
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const node = chain[i];
+    if (!node) continue;
+    if (node.gate_mode === "custom" || i === 0) {
+      const tier = node.gate_tier ? normGateTier(node.gate_tier)
+        : node.required_tier && node.required_tier !== "standard"
+          ? normGateTier(node.required_tier) : "member";
+      return { tier, level: Math.min(9, Math.max(0, node.gate_level ?? 0)) };
+    }
+  }
+  return { tier: "member", level: 0 };
+}
+export function gateLabel(gate: EffectiveGate): string {
+  const base = gate.tier === "free" ? "Free" : gate.tier === "member" ? "Members"
+    : TIER_LABELS[gate.tier as TierSlot];
+  return gate.level > 0 ? `${base} · Level ${gate.level}` : base;
+}
+/** Server-side entitlement: staff/override bypass; free passes visitors;
+ *  everything else needs an active member meeting tier AND level. */
+export function resolveGate(
+  chain: (GateFields & { required_tier?: string })[], actor: GateActor,
+): GateResult {
+  const gate = effectiveGate(chain);
+  if (actor.staff || actor.override) return { allowed: true, gate, denyReason: null };
+  if (gate.tier === "free" && gate.level === 0) return { allowed: true, gate, denyReason: null };
+  if (!actor.loggedIn) return { allowed: false, gate, denyReason: "login" };
+  if (!actor.activeMember) return { allowed: false, gate, denyReason: "join" };
+  if ((gate.tier === "premium" || gate.tier === "vip")
+      && tierRank(actor.tier) < tierRank(gate.tier))
+    return { allowed: false, gate, denyReason: `tier:${gate.tier}` };
+  if (actor.level < gate.level)
+    return { allowed: false, gate, denyReason: `level:${gate.level}` };
+  return { allowed: true, gate, denyReason: null };
+}
+/** Medium preview: first ~30% of top-level Tiptap blocks (min 2 where
+ *  possible, max 40%, never the whole body). Server-truncated: the full
+ *  body never reaches a denied reader's HTML. */
+export function truncateTiptapPreview<T extends { content?: unknown[] }>(doc: T, ratio = 0.3): T {
+  const blocks = Array.isArray(doc?.content) ? doc.content : [];
+  if (blocks.length <= 1) return { ...doc, content: blocks.slice(0, 1) };
+  const count = Math.min(blocks.length - 1,
+    Math.max(2, Math.min(Math.ceil(blocks.length * 0.4), Math.ceil(blocks.length * ratio))));
+  return { ...doc, content: blocks.slice(0, count) };
+}
+export function truncateTextPreview(text: string, ratio = 0.3): string {
+  if (!text) return "";
+  return text.slice(0, Math.max(1, Math.floor(text.length * ratio)));
+}
+
 // ---------- Invites (Slice 4) ----------
 
 export interface InviteRow {
@@ -304,7 +373,12 @@ export function inviteUsable(
 
 // ---------- Classroom (Slice 5) ----------
 
-export interface CourseRow {
+export interface GateFields {
+  gate_tier?: string | null;
+  gate_level?: number | null;
+  gate_mode?: string | null;
+}
+export interface CourseRow extends GateFields {
   id: string;
   title: string;
   description: string;
@@ -317,13 +391,13 @@ export interface CourseRow {
   completions: number;
 }
 
-export interface ModuleRow {
+export interface ModuleRow extends GateFields {
   id: string;
   course_id: string;
   title: string;
 }
 
-export interface LessonRow {
+export interface LessonRow extends GateFields {
   id: string;
   course_id: string;
   module_id: string | null;

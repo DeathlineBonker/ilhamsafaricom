@@ -3,9 +3,9 @@ import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { listCourses } from "../../../../../plugins/community/src/classroom";
-import { TIER_LABELS, canAccess, canReadInside } from "../../../../../plugins/community/src/rules";
+import { canReadInside, gateLabel, resolveGate } from "../../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
-import { memberTier, overrideIds } from "../../../../../plugins/community/src/tiers";
+import { gateContext } from "../../../../../plugins/community/src/tiers";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
@@ -15,15 +15,25 @@ const user = Astro.locals.user;
 const memberStatus = user ? await ensureMember(community.id, user) : null;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
-const [memberCount, courses, tier, overrides] = await Promise.all([
+const [memberCount, courses, ctx] = await Promise.all([
   countMembers(community.id),
   listCourses(user?.id ?? null),
-  user ? memberTier(user.id) : Promise.resolve("standard" as const),
-  user ? overrideIds(user.id, "course") : Promise.resolve(new Set<string>()),
+  gateContext(user?.id ?? null),
 ]);
-// Access for the whole grid from 2 queries total (was 2 per course).
-const unlocked = courses.map((c) =>
-  !!user && ((user.role ?? 0) >= 20 || canAccess(tier, c.required_tier, overrides.has(c.id))));
+const staff = (user?.role ?? 0) >= 20;
+const gates = courses.map((c) => resolveGate([c],
+  { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff,
+    override: ctx.overrides.has(`course:${c.id}`) }));
+const unlocked = gates.map((g) => g.allowed);
+const ctaFor = (i: number) => {
+  const d = gates[i].denyReason;
+  return d === "login" ? { label: "Sign up free", href: `${COMMUNITY_PATH}/join` }
+    : d === "join" ? { label: "Join community", href: `${COMMUNITY_PATH}/join` }
+    : d === "tier:premium" ? { label: "Upgrade to Premium", href: `${COMMUNITY_PATH}/plans` }
+    : d === "tier:vip" ? { label: "Upgrade to VIP", href: `${COMMUNITY_PATH}/plans` }
+    : d ? { label: `Reach Level ${gates[i].gate.level}`, href: `${COMMUNITY_PATH}/leaderboard` }
+    : null;
+};
 const pct = (c: (typeof courses)[number]) =>
   c.lesson_count ? Math.round((c.done_count / c.lesson_count) * 100) : 0;
 ---
@@ -47,13 +57,13 @@ const pct = (c: (typeof courses)[number]) =>
           </a>
         ) : (
           <button type="button" class="cover cover--locked" data-locked={course.id}
-            aria-haspopup="dialog" aria-label={`${course.title} — unlock with ${TIER_LABELS[course.required_tier]}`}>
+            aria-haspopup="dialog" aria-label={`${course.title} — ${gateLabel(gates[i].gate)}`}>
             {course.cover_url
               ? <img src={course.cover_url} alt="" loading="lazy" decoding="async" class="dim" />
               : <span class="cover__blank dim" />}
             <span class="cover__lock">
               <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-              <small>Unlock with {TIER_LABELS[course.required_tier]}</small>
+              <small>{gateLabel(gates[i].gate)}</small>
             </span>
           </button>
         )}
@@ -63,13 +73,14 @@ const pct = (c: (typeof courses)[number]) =>
         {!unlocked[i] && (
           <dialog class="locked-modal" id={`locked-${course.id}`} aria-label={course.title}>
             {course.cover_url && <img src={course.cover_url} alt="" decoding="async" />}
-            <p class="locked-modal__label">Unlock with {TIER_LABELS[course.required_tier]}</p>
+            <p class="locked-modal__label">🔒 {gateLabel(gates[i].gate)}</p>
             <h2>{course.title}</h2>
             <p class="locked-modal__desc">{course.description}</p>
-            <a class="locked-modal__cta" href={`${COMMUNITY_PATH}/plans`}>UNLOCK WITH {TIER_LABELS[course.required_tier].toUpperCase()}</a>
+            {ctaFor(i) && <a class="locked-modal__cta" href={ctaFor(i)!.href}>{ctaFor(i)!.label.toUpperCase()}</a>}
             <form method="dialog"><button class="locked-modal__close" aria-label="Close">✕</button></form>
           </dialog>
         )}
+        <p class="course__gate">{unlocked[i] && gates[i].gate.tier === "free" ? "Free" : gateLabel(gates[i].gate)}</p>
         <p class="course__desc">{course.description}</p>
         <div class="bar"><span style={`width:${pct(course)}%`}></span><em>{pct(course)}%</em></div>
         {(user?.role ?? 0) >= 20 && (
@@ -126,4 +137,5 @@ const pct = (c: (typeof courses)[number]) =>
   .locked-modal__desc { margin: 10px 24px 0; font-size: 14.5px; line-height: 1.55; opacity: 0.8; }
   .locked-modal__cta { display: block; margin: 20px 24px 0; padding: 12px; border-radius: 8px; background: #f5c518; color: #1c1a18; font-weight: 750; font-size: 13px; letter-spacing: 0.04em; text-decoration: none; }
   .locked-modal__close { position: absolute; top: 10px; right: 10px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(20,18,16,0.55); color: #fff; cursor: pointer; }
+  .course__gate { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, currentColor 9%, transparent); margin: 8px 0 0; }
 </style>

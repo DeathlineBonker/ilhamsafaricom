@@ -266,7 +266,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
@@ -415,6 +415,19 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
          id TEXT PRIMARY KEY, community_id TEXT NOT NULL, changes TEXT NOT NULL,
          token_hash TEXT NOT NULL, requested_by TEXT NOT NULL, email TEXT NOT NULL,
          expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL)`,
+    ).run();
+    // v8 conversion gate: gate fields on course/module/lesson. Existing
+    // courses keep behavior (gate from required_tier, standard -> member);
+    // modules/lessons inherit until Stage 2 admin controls set custom.
+    for (const table of ["community_courses", "community_modules", "community_lessons"]) {
+      await addColumn(table, "gate_tier", "gate_tier TEXT");
+      await addColumn(table, "gate_level", "gate_level INTEGER NOT NULL DEFAULT 0");
+      await addColumn(table, "gate_mode", `gate_mode TEXT NOT NULL DEFAULT '${table === "community_courses" ? "custom" : "inherit"}'`);
+    }
+    await db.prepare(
+      `UPDATE community_courses SET gate_tier = CASE required_tier
+         WHEN 'premium' THEN 'premium' WHEN 'vip' THEN 'vip' ELSE 'member' END
+       WHERE gate_tier IS NULL`,
     ).run();
     const now = new Date().toISOString();
     await db
