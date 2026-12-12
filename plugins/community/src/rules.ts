@@ -147,6 +147,7 @@ export interface CommentRow {
   like_count: number;
   created_at: string;
   deleted_at?: string | null;
+  pinned?: number;
 }
 
 // Only our own uploaded media may attach to a post (no hotlinking).
@@ -178,6 +179,33 @@ export function linkify(text: string): string {
     const url = trail ? m.slice(0, -trail.length) : m;
     return `<a href="${url}" target="_blank" rel="noopener noreferrer nofollow">${url}</a>${trail}`;
   });
+}
+
+// YouTube links in a post body become playable embeds on the detail page
+// (Skool pattern). Strict host/path + 11-char id validation: a lookalike
+// host or malformed id never reaches an iframe src.
+export function youtubeIdFromUrl(url: string): string | null {
+  let u: URL;
+  try { u = new URL(url); } catch { return null; }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+  const host = u.hostname.replace(/^www\.|^m\./, "");
+  let id: string | null = null;
+  if (host === "youtu.be") id = u.pathname.split("/")[1] ?? null;
+  else if (host === "youtube.com" || host === "youtube-nocookie.com") {
+    if (u.pathname === "/watch") id = u.searchParams.get("v");
+    else id = u.pathname.match(/^\/(?:shorts|live|embed|v)\/([^/?#]+)/)?.[1] ?? null;
+  }
+  return id && /^[\w-]{11}$/.test(id) ? id : null;
+}
+export function extractYouTubeIds(text: string, max = 3): string[] {
+  const ids: string[] = [];
+  for (const m of text.matchAll(/https?:\/\/[^\s<>"']+/g)) {
+    const clean = m[0].replace(/[.,;:!?)]+$/, "");
+    const id = youtubeIdFromUrl(clean);
+    if (id && !ids.includes(id)) ids.push(id);
+    if (ids.length >= max) break;
+  }
+  return ids;
 }
 
 export const createCommentSchema = z.object({
