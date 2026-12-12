@@ -103,9 +103,9 @@ const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).s
     <form id="composer">
       <div class="composer__head">
         <span class="composer__avatar">{(user.name || user.email || "?").split(" ").map((w: string) => w[0]).slice(0, 2).join("").toUpperCase()}</span>
-        <input name="title" placeholder="Write something" maxlength="200" required />
+        <input name="title" aria-label="Post title" placeholder="Write something" maxlength="200" required />
       </div>
-      <textarea name="body" rows="4" placeholder="Details (optional)" hidden></textarea>
+      <textarea name="body" aria-label="Post details" rows="4" placeholder="Details (optional)" hidden></textarea>
       <div class="composer__attach" hidden>
         <label class="composer__attach-btn">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-4.5-4.5L6 21"/></svg>
@@ -118,11 +118,14 @@ const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).s
         </span>
       </div>
       <div class="composer__row" hidden>
-        <select name="category_slug">
+        <select name="category_slug" aria-label="Post category">
           <option value="">No category</option>
           {categories.map((c) => <option value={c.slug}>{c.label}</option>)}
         </select>
-        <button type="submit">Post</button>
+        <span class="composer__actions">
+          <button type="button" id="composer-cancel">Cancel</button>
+          <button type="submit">Post</button>
+        </span>
       </div>
       <span class="form-note" hidden></span>
     </form>
@@ -159,7 +162,7 @@ const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).s
   <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={(user?.role ?? 0) >= 20} />)}</div>
   {privateGate ? (
     <p class="empty">This community is private. <a href={`${COMMUNITY_PATH}/join`}>Join</a> or <a href={`${COMMUNITY_PATH}/sign-in`}>sign in</a> to see inside.</p>
-  ) : feed.posts.length === 0 && <p class="empty">{q ? `No posts match “${q}”.` : "No posts yet."}</p>}
+  ) : feed.posts.length === 0 && <p class="empty">{q ? `No posts match “${q}”.` : "No posts yet — write the first one above."}</p>}
   {pages > 1 && (
     <nav class="pager">
       {page > 1 && <a href={pageHref(page - 1)}>Previous</a>}
@@ -248,6 +251,46 @@ const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).s
     imageUrl = "";
     if (fileInput) fileInput.value = "";
     if (preview) preview.hidden = true;
+  });
+  const collapseComposer = () => {
+    form?.reset();
+    form?.querySelectorAll("textarea, .composer__row, .composer__attach").forEach((el) => ((el as HTMLElement).hidden = true));
+    if (preview) preview.hidden = true;
+  };
+  document.getElementById("composer-cancel")?.addEventListener("click", collapseComposer);
+  form?.addEventListener("keydown", (e) => { if (e.key === "Escape") collapseComposer(); });
+  document.querySelectorAll("[data-like-post]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      const btn = el as HTMLButtonElement;
+      btn.disabled = true;
+      const res = await fetch("/api/community/feed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ action: "toggle-like", target_type: "post", target_id: btn.dataset.likePost }),
+      }).catch(() => null);
+      if (res?.ok) {
+        const data = await res.json() as { liked: boolean; like_count: number };
+        const count = btn.querySelector("[data-like-count]");
+        if (count) count.textContent = String(data.like_count);
+        btn.setAttribute("aria-pressed", data.liked ? "true" : "false");
+        btn.setAttribute("aria-label", `${data.liked ? "Unlike" : "Like"} post, ${data.like_count} likes`);
+      }
+      btn.disabled = false;
+    });
+  });
+  document.querySelectorAll("[data-report-post]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      const btn = el as HTMLButtonElement;
+      if (!confirm("Report this post to moderators?")) return;
+      btn.disabled = true;
+      const res = await fetch("/api/community/feed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ action: "report-content", target_type: "post", target_id: btn.dataset.reportPost, reason: "" }),
+      }).catch(() => null);
+      btn.textContent = res?.ok ? "Reported" : "Report";
+      btn.disabled = !!res?.ok;
+    });
   });
   let sending = false;
   form?.addEventListener("submit", async (e) => {

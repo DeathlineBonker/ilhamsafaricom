@@ -11,6 +11,7 @@ import { leaderboard } from "../../plugins/community/src/gamification";
 import { levelForPoints } from "../../plugins/community/src/rules";
 import { robotsFor } from "../../plugins/community/src/seo";
 import { pendingCounts } from "../../plugins/community/src/feed";
+import { unreadCount } from "../../plugins/community/src/notifications";
 
 interface Props {
   title: string;
@@ -25,7 +26,7 @@ interface Props {
   jsonLd?: Record<string, unknown> | null;
 }
 const { title, community, memberCount, isMember, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd } = Astro.props;
-const [railInfo, viewerTier, topMembers, viewer, pending] = await Promise.all([
+const [railInfo, viewerTier, topMembers, viewer, pending, unread] = await Promise.all([
   rail ? railData() : Promise.resolve(null),
   Astro.locals.user ? memberTier(Astro.locals.user.id) : Promise.resolve("standard" as const),
   rail ? leaderboard("30d", 5).catch(() => []) : Promise.resolve([]),
@@ -34,6 +35,7 @@ const [railInfo, viewerTier, topMembers, viewer, pending] = await Promise.all([
   (Astro.locals.user?.role ?? 0) >= 20
     ? pendingCounts().catch(() => ({ moderation: 0, quests: 0 }))
     : Promise.resolve({ moderation: 0, quests: 0 }),
+  Astro.locals.user ? unreadCount(Astro.locals.user.id) : Promise.resolve(0),
 ]);
 const inviteUrl = new URL(`${`/community/${community.slug}`}/join`, Astro.url.origin).href;
 const joinedLabel = viewer?.joined_at
@@ -64,6 +66,12 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
           <a class="cm__manage" href={`${base}/manage`}>Manage community</a>
         )}
       </div>
+      {isMember && (
+        <a class="cm__bell" href={`${base}/notifications`} aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10.3 21a2 2 0 0 0 3.4 0"/></svg>
+          {unread > 0 && <span class="cm__tab-badge">{unread}</span>}
+        </a>
+      )}
       {(isMember || hasLeft || isBanned) && (
         <button type="button" class="cm__signin" id="cm-signout">Sign out</button>
       )}
@@ -237,6 +245,8 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
   .cm__entry { display: flex; gap: 14px; align-items: center; }
   .cm__join { padding: 8px 18px; border-radius: 8px; background: currentColor; text-decoration: none; font-weight: 600; font-size: 14px; }
   a.cm__join { color: var(--color-bg, #fff); }
+  .cm__bell { position: relative; display: inline-flex; color: inherit; text-decoration: none; margin-right: 14px; vertical-align: middle; }
+  .cm__bell .cm__tab-badge { position: absolute; top: -7px; right: -12px; }
   .cm__signin { background: none; border: 0; cursor: pointer; font: inherit; color: inherit; text-decoration: none; font-size: 14px; font-weight: 550; }
   .cm__tab-badge { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: #c0392b; color: #fff; font-size: 11px; font-weight: 750; vertical-align: 2px; }
   .cm__rejoin { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 18px; padding: 14px 18px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 12px; }

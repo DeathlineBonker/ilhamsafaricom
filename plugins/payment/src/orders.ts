@@ -17,10 +17,13 @@ export interface Order {
   mutation_id: string | null; created_at: string; expires_at: string; paid_at: string | null;
 }
 
+let paymentReady: Promise<void> | null = null;
 const getDb = async () => {
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
   const db = env.DB as any;
   if (!db) throw new Error("Payment storage binding (DB) is unavailable");
+  // P2 DDL gate: create tables once per isolate, not on every request.
+  paymentReady ??= (async () => {
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS payment_orders (
        id TEXT PRIMARY KEY, community_id TEXT NOT NULL, user_id TEXT NOT NULL,
@@ -40,6 +43,8 @@ const getDb = async () => {
     `CREATE TABLE IF NOT EXISTS payment_mutations (
        mutation_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, consumed_at TEXT NOT NULL)`,
   ).run();
+  })().catch((e) => { paymentReady = null; throw e; });
+  await paymentReady;
   return db;
 };
 

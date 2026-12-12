@@ -27,6 +27,7 @@ import { toggleProgress } from "../../../../plugins/community/src/classroom";
 import { setRsvp } from "../../../../plugins/community/src/events";
 import { reviewSubmission, submitQuest, withdrawQuest } from "../../../../plugins/community/src/gamification";
 import { submitReview } from "../../../../plugins/community/src/reviews";
+import { markAllRead, reportContent } from "../../../../plugins/community/src/notifications";
 import { checkRateLimit, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
 export const prerender = false;
@@ -140,6 +141,15 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const out = await reviewSubmission(user.id, b.submission_id, b.decision, String(b.note ?? "").slice(0, 1000));
       await logAdmin(user.id, `quest.${b.decision}`, b.submission_id);
       return json(out);
+    }
+    if (body.action === "report-content") {
+      const b = body as { target_type?: string; target_id?: string; reason?: string };
+      if ((b.target_type !== "post" && b.target_type !== "comment") || !b.target_id)
+        return json({ error: "Missing report target" }, 400);
+      return json(await reportContent(author, b.target_type, b.target_id, String(b.reason ?? "")));
+    }
+    if (body.action === "mark-notifications-read") {
+      return json(await markAllRead(user.id));
     }
     return json({ error: "Unknown action" }, 400);
   } catch (e) {

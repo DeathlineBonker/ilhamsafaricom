@@ -216,7 +216,7 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
           <button type="submit" class="event-editor__save" data-editor-save>Save event</button>
         </div>
       </form>
-      <script type="application/json" id="event-editor-data" set:html={JSON.stringify(events)} />
+      <script type="application/json" id="event-editor-data" set:html={JSON.stringify(events).replace(/</g, '\\u003c')} />
     </dialog>
   )}
 </CommunityLayout>

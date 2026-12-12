@@ -625,3 +625,28 @@ export const questInputSchema = z.object({
   review_note: z.string().trim().max(500).optional(),
 });
 export type QuestInput = z.infer<typeof questInputSchema>;
+
+/** Only http(s) (and site-relative) URLs may be stored/rendered for
+ * lesson links, images and video embeds — blocks javascript:/data: XSS. */
+export function isSafeUrl(raw: string): boolean {
+  const url = (raw ?? "").trim();
+  if (!url) return true;
+  if (url.startsWith("/") && !url.startsWith("//")) return true;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch { return false; }
+}
+
+/** Walk Tiptap JSON and reject unsafe link/image URLs. */
+export function tiptapUrlsSafe(node: unknown): boolean {
+  if (!node || typeof node !== "object") return true;
+  const n = node as { attrs?: Record<string, unknown>; marks?: unknown[]; content?: unknown[] };
+  for (const key of ["href", "src"]) {
+    const v = n.attrs?.[key];
+    if (typeof v === "string" && !isSafeUrl(v)) return false;
+  }
+  for (const mark of n.marks ?? []) if (!tiptapUrlsSafe(mark)) return false;
+  for (const child of n.content ?? []) if (!tiptapUrlsSafe(child)) return false;
+  return true;
+}
