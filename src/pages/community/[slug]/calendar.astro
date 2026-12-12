@@ -70,7 +70,7 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
       <span class="cal-head__left">
         <a class="cal-today" href={`${COMMUNITY_PATH}/calendar${view === "list" ? "?cv=list" : ""}`}>Today</a>
         {isStaff && (
-          <a class="cal-add" href="/community/sdq/manage#events/new">+ Add event</a>
+          <button type="button" class="cal-add" data-add-event>+ Add event</button>
         )}
       </span>
       <span class="cal-head__center">
@@ -177,9 +177,47 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
           UNLOCK WITH {TIER_LABELS[e.required_tier].toUpperCase()}
         </a>
       )}
+      {isStaff && (
+        <div class="event-admin">
+          <button type="button" class="event-admin__btn" data-edit-event={e.id}>Edit event</button>
+          <button type="button" class="event-admin__btn event-admin__btn--danger" data-delete-event={e.id} data-title={e.title}>Delete</button>
+        </div>
+      )}
     </dialog>
     );
   })}
+
+  {isStaff && (
+    <dialog class="event-editor" id="event-editor" aria-label="Event editor">
+      <form method="dialog"><button class="event-modal__close" aria-label="Close">✕</button></form>
+      <h2 data-editor-title>New event</h2>
+      <form data-editor-form>
+        <input type="hidden" name="id" />
+        <label>Title<input name="title" maxlength="200" required placeholder="Weekly live session" /></label>
+        <label>Description<textarea name="description" rows="3"></textarea></label>
+        <div class="event-editor__grid">
+          <label>Starts<input type="datetime-local" name="starts" required /></label>
+          <label>Ends<input type="datetime-local" name="ends" required /></label>
+          <label>Timezone<select name="timezone">
+            {["Asia/Jakarta","Asia/Singapore","Asia/Kuala_Lumpur","Asia/Makassar","Asia/Jayapura","UTC","Asia/Tokyo","Europe/London","America/New_York","America/Los_Angeles"].map((tz) => <option value={tz}>{tz}</option>)}
+          </select></label>
+          <label>Required tier<select name="required_tier">
+            {Object.entries(TIER_LABELS).map(([slot, label]) => <option value={slot}>{label}</option>)}
+          </select></label>
+          <label>Location<input name="location" maxlength="300" placeholder="Online / place" /></label>
+          <label>Status<select name="status"><option value="published">Published</option><option value="draft">Draft</option></select></label>
+          <label>Join link<input name="join_url" maxlength="500" inputmode="url" placeholder="https://…" /></label>
+          <label>Cover image URL<input name="cover_url" maxlength="500" inputmode="url" placeholder="https://… (optional)" /></label>
+        </div>
+        <p class="event-editor__error" data-editor-error hidden></p>
+        <div class="event-editor__foot">
+          <button type="button" class="event-admin__btn" data-editor-cancel>Cancel</button>
+          <button type="submit" class="event-editor__save" data-editor-save>Save event</button>
+        </div>
+      </form>
+      <script type="application/json" id="event-editor-data" set:html={JSON.stringify(events)} />
+    </dialog>
+  )}
 </CommunityLayout>
 
 <script>
@@ -229,6 +267,98 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
       });
     });
   });
+
+  // Staff in-place editor (Admin-in-Community Slice 2): same plugin
+  // events API as Manage/dashboard; no navigation away from Calendar.
+  const editor = document.getElementById("event-editor") as HTMLDialogElement | null;
+  if (editor) {
+    const form = editor.querySelector("[data-editor-form]") as HTMLFormElement;
+    const titleEl = editor.querySelector("[data-editor-title]")!;
+    const errorEl = editor.querySelector("[data-editor-error]") as HTMLElement;
+    const saveBtn = editor.querySelector("[data-editor-save]") as HTMLButtonElement;
+    const all = JSON.parse(document.getElementById("event-editor-data")?.textContent ?? "[]");
+    const toLocal = (iso: string, tz: string) => {
+      const parts = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date(iso));
+      const g = (t: string) => parts.find((x) => x.type === t)?.value ?? "00";
+      return `${g("year")}-${g("month")}-${g("day")}T${g("hour")}:${g("minute")}`;
+    };
+    const fromLocal = (v: string, tz: string) => {
+      const guess = new Date(`${v}:00Z`).getTime();
+      const shown = new Date(toLocal(new Date(guess).toISOString(), tz) + ":00Z").getTime();
+      return new Date(guess - (shown - guess)).toISOString();
+    };
+    const set = (name: string, value: string) => {
+      const el = form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+      if (el) el.value = value;
+    };
+    const openEditor = (ev?: any) => {
+      form.reset(); errorEl.hidden = true;
+      const tz = ev?.timezone ?? "Asia/Singapore";
+      const start = ev ? new Date(ev.starts_at) : new Date(Date.now() + 86400000);
+      if (!ev) start.setMinutes(0, 0, 0);
+      const end = ev ? new Date(ev.ends_at) : new Date(start.getTime() + 3600000);
+      titleEl.textContent = ev ? "Edit event" : "New event";
+      set("id", ev?.id ?? ""); set("title", ev?.title ?? "");
+      set("description", ev?.description ?? "");
+      set("starts", toLocal(start.toISOString(), tz));
+      set("ends", toLocal(end.toISOString(), tz));
+      set("timezone", tz); set("required_tier", ev?.required_tier ?? "standard");
+      set("location", ev?.location ?? ""); set("join_url", ev?.join_url ?? "");
+      set("cover_url", ev?.cover_url ?? ""); set("status", ev?.status ?? "published");
+      document.querySelectorAll("dialog[open]").forEach((d) => (d as HTMLDialogElement).close());
+      editor.showModal();
+      (form.elements.namedItem("title") as HTMLInputElement).focus();
+    };
+    document.querySelector("[data-add-event]")?.addEventListener("click", () => openEditor());
+    document.querySelectorAll("[data-edit-event]").forEach((b) =>
+      b.addEventListener("click", () =>
+        openEditor(all.find((e: any) => e.id === (b as HTMLElement).dataset.editEvent))));
+    editor.querySelector("[data-editor-cancel]")?.addEventListener("click", () => editor.close());
+    const callEvents = async (body: unknown) => {
+      const res = await fetch("/_emdash/api/plugins/community/events", {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify(body),
+      });
+      const doc = await res.json().catch(() => null) as any;
+      if (!res.ok || !doc?.success) throw new Error(doc?.error?.message || `Request failed (${res.status})`);
+      return doc.data;
+    };
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (saveBtn.disabled) return;
+      const fd = new FormData(form);
+      const tz = String(fd.get("timezone"));
+      saveBtn.disabled = true; saveBtn.textContent = "Saving…"; errorEl.hidden = true;
+      try {
+        await callEvents({
+          action: fd.get("id") ? "update" : "create", id: fd.get("id") || undefined,
+          title: String(fd.get("title")).trim(), description: String(fd.get("description")),
+          starts_at: fromLocal(String(fd.get("starts")), tz),
+          ends_at: fromLocal(String(fd.get("ends")), tz),
+          timezone: tz, location: String(fd.get("location")),
+          join_url: String(fd.get("join_url")).trim(), cover_url: String(fd.get("cover_url")).trim(),
+          required_tier: String(fd.get("required_tier")), status: String(fd.get("status")),
+        });
+        location.reload();
+      } catch (err) {
+        errorEl.textContent = err instanceof Error ? err.message : "Save failed";
+        errorEl.hidden = false;
+        saveBtn.disabled = false; saveBtn.textContent = "Save event";
+      }
+    });
+    document.querySelectorAll("[data-delete-event]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        const el = b as HTMLElement;
+        if (!confirm(`Delete “${el.dataset.title}”? The event and its RSVPs are deleted.`)) return;
+        try {
+          await callEvents({ action: "delete", id: el.dataset.deleteEvent });
+          location.reload();
+        } catch (err) {
+          alert(err instanceof Error ? err.message : "Delete failed");
+        }
+      }));
+  }
 </script>
 
 <style>
@@ -299,4 +429,21 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
   .add-cal__menu a { padding: 10px 14px; color: inherit; text-decoration: none; font-size: 14px; font-weight: 600; }
   .add-cal__menu a:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
   .locked-modal__cta { display: block; margin: 20px 24px 0; padding: 12px; border-radius: 8px; background: #f5c518; color: #1c1a18; font-weight: 750; font-size: 13px; letter-spacing: 0.04em; text-align: center; text-decoration: none; }
+
+  .cal-add { border: 0; cursor: pointer; font: inherit; }
+  .event-admin { display: flex; gap: 8px; margin: 16px 24px 0; }
+  .event-admin__btn { font: inherit; font-size: 13.5px; font-weight: 650; padding: 7px 16px; border-radius: 999px; cursor: pointer; background: none; color: inherit; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); }
+  .event-admin__btn--danger { color: #d92d20; border-color: color-mix(in srgb, #d92d20 45%, transparent); }
+  .event-editor { margin: auto; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 24px; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); overflow: auto; position: relative; box-sizing: border-box; }
+  .event-editor::backdrop { background: rgba(20,18,16,0.55); }
+  .event-editor h2 { margin: 0 0 16px; font-size: 20px; }
+  .event-editor form[data-editor-form] { display: flex; flex-direction: column; gap: 12px; }
+  .event-editor label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 650; }
+  .event-editor input, .event-editor select, .event-editor textarea { font: inherit; font-weight: 400; padding: 9px 11px; border-radius: 9px; border: 1px solid color-mix(in srgb, currentColor 24%, transparent); background: transparent; color: inherit; box-sizing: border-box; width: 100%; }
+  .event-editor__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 560px) { .event-editor__grid { grid-template-columns: 1fr; } }
+  .event-editor__error { margin: 0; color: #d92d20; font-size: 13.5px; }
+  .event-editor__foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  .event-editor__save { font: inherit; font-size: 13.5px; font-weight: 700; padding: 8px 18px; border-radius: 999px; border: 0; cursor: pointer; background: #3f5244; color: #fbf9f5; }
+  .event-editor__save:disabled { opacity: 0.55; cursor: wait; }
 </style>
