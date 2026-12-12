@@ -47,7 +47,7 @@ export const membersInputSchema = z.object({
   page: z.number().int().min(1).max(100000).optional(),
   page_size: z.number().int().min(1).max(100).optional(),
   user_id: z.string().max(80).optional(),
-  ids: z.array(z.string().max(80)).max(100000).optional(),
+  ids: z.array(z.string().max(80)).max(500).optional(),
   all_filtered: z.boolean().optional(),
   bulk_action: z.enum(["tier", "trust", "untrust", "ban", "remove"]).optional(),
   slot: z.enum(["standard", "premium", "vip"]).optional(),

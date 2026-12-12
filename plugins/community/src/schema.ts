@@ -266,7 +266,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
@@ -335,6 +335,19 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // Skool parity B: staff role synced onto membership so the Members
     // directory can truthfully label/filter Admins (no users-table access).
     await addColumn("community_memberships", "staff_role", "staff_role INTEGER NOT NULL DEFAULT 0");
+    // P2: points aggregate (directory reads it instead of SUM over all
+    // point events) + upload registry for quota/orphan cleanup.
+    await addColumn("community_memberships", "points_total", "points_total INTEGER NOT NULL DEFAULT 0");
+    for (const statement of [
+      `CREATE TABLE IF NOT EXISTS community_uploads (
+         key TEXT PRIMARY KEY, user_id TEXT NOT NULL, bytes INTEGER NOT NULL DEFAULT 0,
+         created_at TEXT NOT NULL)`,
+      "CREATE INDEX IF NOT EXISTS idx_community_uploads_user ON community_uploads (user_id, created_at)",
+      `UPDATE community_memberships SET points_total = COALESCE((
+         SELECT SUM(points) FROM community_point_events pe
+         WHERE pe.community_id = community_memberships.community_id
+           AND pe.user_id = community_memberships.user_id), 0)`,
+    ]) await db.prepare(statement).run();
     // Seed fixed tier slots once here so listTiers() is a pure read
     // (it previously ran 3 INSERT writes on every page load).
     await Promise.all(["standard", "premium", "vip"].map((slot) =>

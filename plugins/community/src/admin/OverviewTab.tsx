@@ -293,6 +293,23 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
 
       {!moderatorOnly && (
         <div className="cm-card">
+          <SectionHeader title="Storage" />
+          <p className="cm-muted">Delete uploaded images older than 7 days that no post, course, event, or lesson references.</p>
+          <button type="button" className="cm-secondary" disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const r = await call<{ scanned: number; orphans: number; deleted: number }>("overview", { action: "cleanup-orphans" });
+                notify(`Scanned ${r.scanned} uploads, deleted ${r.deleted} orphans.`);
+              } catch { notify("Cleanup failed."); } finally { setBusy(false); }
+            }}>
+            Clean orphan uploads
+          </button>
+        </div>
+      )}
+
+      {!moderatorOnly && (
+        <div className="cm-card">
           <SectionHeader title={<>Admin actions{log ? <span className="cm-muted"> ({log.total})</span> : ""}</>} />
           <div className="cm-filters">
             <select aria-label="Filter by action" value={logFilter}

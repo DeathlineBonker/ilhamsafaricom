@@ -21,16 +21,28 @@ export async function awardPoints(
   userId: string, source: string, points: number, dedupeKey: string,
 ): Promise<void> {
   const db = await getDb();
-  await db.prepare(
+  const res = await db.prepare(
     `INSERT OR IGNORE INTO community_point_events
        (id, community_id, user_id, source, points, dedupe_key, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   ).bind(crypto.randomUUID(), COMMUNITY_ID, userId, source, points, dedupeKey, now()).run();
+  if ((res as { meta?: { changes?: number } }).meta?.changes) {
+    await db.prepare(
+      "UPDATE community_memberships SET points_total = points_total + ? WHERE community_id = ? AND user_id = ?",
+    ).bind(points, COMMUNITY_ID, userId).run();
+  }
 }
 
 export async function revokePoints(dedupeKey: string): Promise<void> {
   const db = await getDb();
+  const row = await db.prepare(
+    "SELECT user_id, points FROM community_point_events WHERE dedupe_key = ?",
+  ).bind(dedupeKey).first<{ user_id: string; points: number }>();
+  if (!row) return;
   await db.prepare("DELETE FROM community_point_events WHERE dedupe_key = ?").bind(dedupeKey).run();
+  await db.prepare(
+    "UPDATE community_memberships SET points_total = MAX(0, points_total - ?) WHERE community_id = ? AND user_id = ?",
+  ).bind(row.points, COMMUNITY_ID, row.user_id).run();
 }
 
 /** Like toggle hook: author earns +1, never for self-likes. */
@@ -100,16 +112,14 @@ export async function listDirectory(
      FROM (
        SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
               COALESCE(pr.bio, '') AS bio, m.tier, m.joined_at,
-              COALESCE(pe.points, 0) AS points,
+              m.points_total AS points,
               (m.user_id = ${OWNER}) AS is_owner, m.staff_role
        FROM community_memberships m
        LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
-       LEFT JOIN (SELECT user_id, SUM(points) AS points FROM community_point_events
-                  WHERE community_id = ? GROUP BY user_id) pe ON pe.user_id = m.user_id
        WHERE ${where}
        ORDER BY points DESC, m.joined_at ASC LIMIT ? OFFSET ?
      ) page`,
-  ).bind(COMMUNITY_ID, ...binds, size, (current - 1) * size).all<DirectoryMember>();
+  ).bind(...binds, size, (current - 1) * size).all<DirectoryMember>();
   return { members: rows.results ?? [], total, page: current, pages };
 }
 

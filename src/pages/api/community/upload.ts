@@ -51,8 +51,20 @@ export const POST: APIRoute = async ({ request, locals }) => {
   if (!matchesMagicBytes(new Uint8Array(bytes.slice(0, 512)), file.type)) {
     return Response.json({ success: false, error: { message: "File content does not match its image type" } }, { status: 400 });
   }
+  const userId = (user as { id?: string }).id ?? "unknown";
+  if (!isStaff) {
+    const { uploadQuotaExceeded } = await import("../../../../plugins/community/src/uploads");
+    if (await uploadQuotaExceeded(userId, file.size)) {
+      return Response.json(
+        { success: false, error: { message: "Daily upload limit reached (20 files / 50 MB)" } },
+        { status: 429 },
+      );
+    }
+  }
   const key = `community/${crypto.randomUUID()}.${ext}`;
   await media.put(key, bytes, { httpMetadata: { contentType: file.type } });
+  const { recordUpload } = await import("../../../../plugins/community/src/uploads");
+  await recordUpload(key, userId, file.size).catch(() => {});
   return Response.json({ success: true, data: { url: `/api/community/media/${key}` } });
 };
 
