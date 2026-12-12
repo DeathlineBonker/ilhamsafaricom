@@ -32,6 +32,8 @@ function CommunityAdmin() {
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
   const [toast, setToast] = useState("");
   const dirtyRef = useRef(false);
+  const routeRef = useRef(route);
+  routeRef.current = route;
   const [dialog, ask] = useConfirm();
   const notify = (msg: string) => {
     setToast(msg);
@@ -56,9 +58,27 @@ function CommunityAdmin() {
   const onSelect = (selection: string) => navigate(route.tab, selection);
 
   useEffect(() => {
-    const onHash = () => setRoute(parseHash());
+    const onHash = async () => {
+      const next = parseHash();
+      if (dirtyRef.current && !(await ask({
+        title: "Discard unsaved changes?",
+        body: "You have unsaved edits in this window. Leaving will lose them.",
+        confirmLabel: "Discard changes", danger: true,
+      }))) {
+        // Stay: restore the hash we were on without adding history.
+        window.history.pushState(null, "", `#${routeRef.current.tab}${routeRef.current.selection ? `/${routeRef.current.selection}` : ""}`);
+        return;
+      }
+      dirtyRef.current = false;
+      setRoute(next);
+    };
     window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    window.addEventListener("popstate", onHash);
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      window.removeEventListener("popstate", onHash);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
     void call<CommunitySummary>("summary", {}).then(setSummary).catch(() => undefined);

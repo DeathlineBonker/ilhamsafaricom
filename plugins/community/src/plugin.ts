@@ -137,14 +137,19 @@ export function createPlugin() {
         handler: async (ctx: any) => {
           const i = classroomInputSchema.parse(ctx.input);
           const c = await classroom();
-          if (i.action === "list-admin") return c.listCoursesAdmin();
-          if (i.action === "create-course" && i.title) {
-            await c.createCourse({ title: i.title, description: i.description, required_tier: i.required_tier ?? "standard", cover_url: i.cover_url, status: i.status });
-            return c.listCoursesAdmin();
-          }
+          if (i.action === "list-admin")
+            return c.listCoursesAdminPage({ search: i.search, status: i.status, tier: i.tier, page: i.page, page_size: i.page_size });
+          if (i.action === "get-course" && i.course_id) return c.getCourseAdmin(i.course_id);
+          if (i.action === "create-course" && i.title)
+            return c.createCourse({ title: i.title, description: i.description, required_tier: i.required_tier ?? "standard", cover_url: i.cover_url, status: i.status });
           if (i.action === "update-course" && i.course_id && i.title)
             return c.updateCourse(i.course_id, { title: i.title, description: i.description, required_tier: i.required_tier ?? "standard", cover_url: i.cover_url, status: i.status });
           if (i.action === "delete-course" && i.course_id) return c.deleteCourse(i.course_id);
+          if (i.action === "bulk-courses" && i.ids?.length && i.bulk_action) {
+            const out = await c.bulkCourses(i.ids, i.bulk_action);
+            await (await members()).logAdmin(String(ctx.user?.id ?? ctx.user?.email ?? "admin"), `course.bulk-${i.bulk_action}`, `${out.count} courses`);
+            return out;
+          }
           if (i.action === "duplicate-course" && i.course_id) {
             const out = await c.duplicateCourse(i.course_id);
             await (await members()).logAdmin(String(ctx.user?.id ?? ctx.user?.email ?? "admin"), "course.duplicate", i.course_id);
@@ -155,23 +160,23 @@ export function createPlugin() {
             await (await members()).logAdmin(String(ctx.user?.id ?? ctx.user?.email ?? "admin"), "lesson.duplicate", i.lesson_id);
             return out;
           }
-          if (i.action === "rename-module" && i.module_id && i.title) { await c.renameModule(i.module_id, i.title); return c.listModules(i.course_id ?? ""); }
-          if (i.action === "delete-module" && i.module_id) { await c.deleteModule(i.module_id); return c.listModules(i.course_id ?? ""); }
-          if (i.action === "reorder" && i.target && i.target_id && i.direction) {
-            await c.reorder(i.target, i.target_id, i.direction, i.course_id);
-            return c.listCoursesAdmin();
-          }
+          if (i.action === "rename-module" && i.module_id && i.title) { await c.renameModule(i.module_id, i.title); return { id: i.module_id }; }
+          if (i.action === "delete-module" && i.module_id) { await c.deleteModule(i.module_id); return { id: i.module_id, deleted: true }; }
+          if (i.action === "reorder" && i.target && i.target_id && (i.direction || i.before_id !== undefined))
+            return i.direction
+              ? c.reorder(i.target, i.target_id, i.direction, i.course_id)
+              : c.moveBefore(i.target, i.target_id, i.before_id ?? null, i.course_id);
           if (i.action === "create-lesson" && i.course_id && i.title)
             return c.createLesson({ course_id: i.course_id, module_id: i.module_id, title: i.title, body: i.body, body_json: i.body_json, video_url: i.video_url });
-          if (i.action === "delete-lesson" && i.lesson_id) { await c.deleteLesson(i.lesson_id); return c.listCoursesAdmin(); }
+          if (i.action === "delete-lesson" && i.lesson_id) { await c.deleteLesson(i.lesson_id); return { id: i.lesson_id, deleted: true }; }
           if (i.action === "create-module" && i.course_id && i.title) return c.createModule(i.course_id, i.title);
           if (i.action === "list-modules" && i.course_id) return c.listModules(i.course_id);
           if (i.action === "list-lessons" && i.course_id) return c.listLessons(i.course_id, null);
           if (i.action === "update-lesson" && i.lesson_id && i.title) {
             await c.updateLesson(i.lesson_id, { title: i.title, body_json: i.body_json, video_url: i.video_url, module_id: i.module_id });
-            return c.listCoursesAdmin();
+            return { id: i.lesson_id };
           }
-          return c.listCoursesAdmin();
+          return { ok: false };
         },
       },
       [MEMBERS_ROUTE]: {

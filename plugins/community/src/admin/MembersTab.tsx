@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { MemberDetail, MemberListResult } from "../rules";
-import { Badge, EmptyState, MasterDetail, OverflowMenu, SectionHeader, statusVariant, useConfirm } from "./ui";
+import { Badge, EditorWindow, EmptyState, OverflowMenu, SectionHeader, statusVariant, useConfirm } from "./ui";
 
 export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
   notify: (msg: string) => void;
@@ -158,11 +158,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
         <button type="button" className="cm-secondary" disabled={!!busy} onClick={() => void exportCsv()}>Export CSV</button>
       </div>
       {error && <p className="cm-error">{error}</p>}
-      <MasterDetail
-        hasDetail={!!detail}
-        detailTitle={detail ? (detail.display_name || detail.email || "Member") : undefined}
-        onBack={() => onSelect("")}
-        list={<>
+      <>
       {loading && !result && <p className="cm-muted">Loading members…</p>}
       {result && result.members.length === 0 && (
         <EmptyState>No members match.</EmptyState>
@@ -175,12 +171,13 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
           </thead>
           <tbody>
             {result.members.map((m) => (
-              <tr key={m.user_id}>
+              <tr key={m.user_id} className={`cm-clickable${m.user_id === selection ? " cm-row--selected" : ""}`}
+                onClick={() => onSelect(m.user_id)}>
                 <td>{m.display_name || "—"}</td>
                 <td>{m.email || "—"}</td>
                 <td><Badge variant={statusVariant(m.status)}>{m.status}</Badge></td>
                 <td>
-                  <select value={m.tier} disabled={!!busy} aria-label={`Tier for ${m.display_name || m.email}`} onChange={(e) => void assignTier(m.user_id, e.target.value, m.tier, m.display_name || m.email)}>
+                  <select value={m.tier} disabled={!!busy} onClick={(e) => e.stopPropagation()} aria-label={`Tier for ${m.display_name || m.email}`} onChange={(e) => void assignTier(m.user_id, e.target.value, m.tier, m.display_name || m.email)}>
                     {TIER_SLOTS.map((slot) => (
                       <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
                     ))}
@@ -193,7 +190,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                     type="button"
                     className="cm-ghost"
                     disabled={!!busy}
-                    onClick={() => onSelect(m.user_id)}
+                    onClick={(e) => { e.stopPropagation(); onSelect(m.user_id); }}
                   >
                     Manage
                   </button>
@@ -211,8 +208,12 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
           <button type="button" className="cm-ghost" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>Next →</button>
         </p>
       )}
-        </>}
-        detail={detail ? (
+        </>
+      {detail && (
+        <EditorWindow
+          title={detail.display_name || detail.email || "Member"}
+          onClose={() => onSelect("")}
+        >
         <div className="cm-tier" style={{ marginTop: 0 }}>
           <h3>
             {detail.display_name || detail.email || "Member"}
@@ -277,8 +278,8 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
           </OverflowMenu>
           </div>
         </div>
-        ) : null}
-      />
+        </EditorWindow>
+      )}
     </div>
   );
 }

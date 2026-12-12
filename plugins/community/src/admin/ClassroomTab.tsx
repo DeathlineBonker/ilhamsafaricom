@@ -1,6 +1,7 @@
-// Classroom tab: master-detail — course list left (own scroll), editor +
-// modules/lessons in sticky detail pane. URL selection, dirty guard,
-// confirm dialog, per-action busy. Server search/pagination is Stage 3.
+// Classroom tab (Stage 3): master-detail with server-side course
+// search/filter/pagination (25/page), bulk actions, drag reorder,
+// whole-row click. Mutations return minimal results; UI reloads the
+// current page only. Selected course stays loaded off-page via get-course.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "./api";
 import { MediaPicker } from "./MediaPicker";
@@ -8,7 +9,7 @@ import { LessonEditor } from "../LessonEditor";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { CourseRow, LessonRow, ModuleRow } from "../rules";
 import {
-  Badge, EmptyState, MasterDetail, OverflowMenu, Row, SectionHeader,
+  Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader,
   statusVariant, tierVariant, useConfirm,
 } from "./ui";
 
@@ -27,6 +28,19 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const [courses, setCourses] = useState<CourseRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [tierFilter, setTierFilter] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [selectedCourse, setSelectedCourse] = useState<CourseRow | null>(null);
+  const [dragId, setDragId] = useState("");
+  const [dropId, setDropId] = useState("");
+  const [moduleSearch, setModuleSearch] = useState("");
+  const [lessonSearch, setLessonSearch] = useState("");
   const [form, setForm] = useState<CourseForm | null>(null);
   const [formSaved, setFormSaved] = useState("");
   const [modules, setModules] = useState<ModuleRow[]>([]);
@@ -64,14 +78,47 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     return ok;
   };
 
+  const queryRef = useRef({ search: "", status: "", tier: "", page: 1 });
+  queryRef.current = { search, status: statusFilter, tier: tierFilter, page };
   const loadCourses = useCallback(async () => {
+    const q = queryRef.current;
+    setLoading(true);
     try {
-      setCourses(await call<CourseRow[]>("classroom", { action: "list-admin" }));
+      const out = await call<{ courses: CourseRow[]; total: number; page: number; pages: number }>(
+        "classroom",
+        { action: "list-admin", search: q.search || undefined, status: q.status || undefined,
+          tier: q.tier || undefined, page: q.page, page_size: 25 },
+      );
+      setCourses(out.courses);
+      setTotal(out.total);
+      setPages(out.pages);
+      if (out.page !== q.page) setPage(out.page);
+      const sel = selectedRef.current;
+      const onPage = out.courses.find((c) => c.id === sel);
+      if (onPage) setSelectedCourse(onPage);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load courses.");
+    } finally {
+      setLoading(false);
     }
   }, []);
-  useEffect(() => { void loadCourses(); }, [loadCourses]);
+  // Debounced reload when search/filters/page change.
+  useEffect(() => {
+    const t = setTimeout(() => { void loadCourses(); }, 300);
+    return () => clearTimeout(t);
+  }, [search, statusFilter, tierFilter, page, loadCourses]);
+  // Selected course may live on another page: fetch it directly.
+  useEffect(() => {
+    if (!selected) { setSelectedCourse(null); return; }
+    const onPage = courses.find((c) => c.id === selected);
+    if (onPage) { setSelectedCourse(onPage); return; }
+    let live = true;
+    void call<CourseRow | null>("classroom", { action: "get-course", course_id: selected })
+      .then((row) => { if (live && selectedRef.current === selected) setSelectedCourse(row); })
+      .catch(() => { if (live) setSelectedCourse(null); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected]);
 
   const loadDetail = useCallback(async (courseId: string) => {
     if (!courseId) { setModules([]); setLessons([]); return; }
@@ -83,20 +130,16 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
   }, []);
   useEffect(() => { void loadDetail(selected); }, [selected, loadDetail]);
 
-  const COURSE_ACTIONS = new Set([
-    "create-course", "update-course", "delete-course", "delete-lesson",
-    "update-lesson", "reorder", "duplicate-course", "duplicate-lesson",
-  ]);
-  const act = async (body: Record<string, unknown>, msg?: string): Promise<boolean> => {
+  const act = async (body: Record<string, unknown>, msg?: string): Promise<any> => {
     const key = `${body.action}:${body.course_id ?? body.lesson_id ?? body.module_id ?? body.target_id ?? ""}`;
     setBusy(key);
     try {
       setError("");
-      const out = await call<CourseRow[]>("classroom", body);
-      if (COURSE_ACTIONS.has(String(body.action)) && Array.isArray(out)) setCourses(out);
+      const out = await call<any>("classroom", body);
       if (msg) notify(msg);
+      await loadCourses();
       if (selectedRef.current) await loadDetail(selectedRef.current);
-      return true;
+      return out ?? true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Action failed.");
       return false;
@@ -117,16 +160,17 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
 
   const saveCourse = async () => {
     if (!form) return;
-    const ok = await act(
+    const wasNew = !form.id;
+    const result = await act(
       form.id
         ? { action: "update-course", course_id: form.id, ...form }
         : { action: "create-course", ...form },
       form.id ? "Course saved." : "Course created.",
     );
-    if (!ok) return;
+    if (!result) return;
     setFormSaved(JSON.stringify(form));
     setForm(null);
-    await loadCourses();
+    if (wasNew && result.id) onSelect(result.id);
   };
 
   const openLesson = async (lesson: LessonRow | "new") => {
@@ -154,6 +198,45 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
   const move = (target: string, targetId: string, direction: string) =>
     void act({ action: "reorder", target, target_id: targetId, direction, course_id: selected || undefined });
 
+  const toggleChecked = (id: string) =>
+    setChecked((prev) => { const next = new Set(prev); next.has(id) ? next.delete(id) : next.add(id); return next; });
+
+  const bulk = async (bulkAction: "publish" | "unpublish" | "delete") => {
+    const ids = [...checked];
+    if (!ids.length) return;
+    const label = bulkAction === "delete" ? "Delete" : bulkAction === "publish" ? "Publish" : "Unpublish";
+    if (!(await ask({
+      title: `${label} ${ids.length} course${ids.length === 1 ? "" : "s"}?`,
+      body: bulkAction === "delete"
+        ? "Their lessons, modules, and member progress will be permanently deleted. This cannot be undone."
+        : bulkAction === "publish"
+          ? "Members with the required tier will see these courses immediately."
+          : "Members will no longer see these courses. Progress is kept.",
+      confirmLabel: `${label} ${ids.length}`, danger: bulkAction === "delete",
+    }))) return;
+    if (await act({ action: "bulk-courses", ids, bulk_action: bulkAction },
+      `${ids.length} course${ids.length === 1 ? "" : "s"} ${bulkAction === "delete" ? "deleted" : bulkAction + "ed"}.`)) {
+      setChecked(new Set());
+      if (bulkAction === "delete" && ids.includes(selected)) onSelect("");
+    }
+  };
+
+  // HTML5 drag reorder: drop on a row = move before it; drop on list end = end.
+  const dragProps = (target: "course" | "module" | "lesson", id: string) => ({
+    draggable: !busy,
+    dragging: dragId === id,
+    dropTarget: dropId === id && dragId !== id,
+    onDragStart: () => setDragId(id),
+    onDragOver: (e: React.DragEvent) => { e.preventDefault(); setDropId(id); },
+    onDrop: () => {
+      const from = dragId;
+      setDragId(""); setDropId("");
+      if (from && from !== id)
+        void act({ action: "reorder", target, target_id: from, before_id: id, course_id: selected || undefined });
+    },
+    onDragEnd: () => { setDragId(""); setDropId(""); },
+  });
+
   const selectCourse = async (id: string) => {
     if (id === selected) return;
     if (!(await guardDirty())) return;
@@ -161,26 +244,68 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     onSelect(id);
   };
 
-  const selectedCourse = courses.find((c) => c.id === selected);
   const hasDetail = !!selectedCourse || !!form;
 
+  const allChecked = courses.length > 0 && courses.every((c) => checked.has(c.id));
   const list = (
     <>
-      {courses.length === 0 && <EmptyState>No courses yet.</EmptyState>}
+      <div className="cm-list-tools">
+        <input type="search" value={search} placeholder="Search courses…"
+          aria-label="Search courses"
+          onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+        <select value={statusFilter} aria-label="Filter by status"
+          onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
+          <option value="">All statuses</option>
+          <option value="published">Published</option>
+          <option value="draft">Draft</option>
+        </select>
+        <select value={tierFilter} aria-label="Filter by tier"
+          onChange={(e) => { setTierFilter(e.target.value); setPage(1); }}>
+          <option value="">All tiers</option>
+          {TIER_SLOTS.map((slot) => <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
+        </select>
+      </div>
+      {checked.size > 0 && (
+        <div className="cm-bulkbar" role="region" aria-label="Bulk actions">
+          <strong>{checked.size} selected</strong>
+          <button type="button" className="cm-secondary" disabled={!!busy} onClick={() => void bulk("publish")}>Publish</button>
+          <button type="button" className="cm-secondary" disabled={!!busy} onClick={() => void bulk("unpublish")}>Unpublish</button>
+          <button type="button" className="cm-danger" disabled={!!busy} onClick={() => void bulk("delete")}>Delete</button>
+          <button type="button" className="cm-ghost" onClick={() => setChecked(new Set())}>Clear</button>
+        </div>
+      )}
+      {courses.length > 0 && (
+        <label className="cm-check" style={{ marginTop: 8 }}>
+          <input type="checkbox" checked={allChecked}
+            onChange={(e) => setChecked(e.target.checked ? new Set(courses.map((c) => c.id)) : new Set())} />
+          Select this page ({courses.length} of {total})
+        </label>
+      )}
+      {loading && courses.length === 0 && <p className="cm-muted">Loading courses…</p>}
+      {!loading && courses.length === 0 && (
+        <EmptyState>{search || statusFilter || tierFilter ? "No courses match." : "No courses yet."}</EmptyState>
+      )}
       {courses.map((c) => (
         <Row
           key={c.id}
           selected={c.id === selected}
-          title={c.title}
+          onClick={() => void selectCourse(c.id)}
+          {...dragProps("course", c.id)}
+          title={<>
+            <input type="checkbox" className="cm-row-check" checked={checked.has(c.id)}
+              aria-label={`Select ${c.title}`}
+              onClick={(e) => e.stopPropagation()}
+              onChange={() => toggleChecked(c.id)} />
+            {c.title}
+          </>}
           badges={<>
             <Badge variant={tierVariant(c.required_tier)}>{TIER_LABELS[c.required_tier]}</Badge>
             <Badge variant={statusVariant(c.status)}>{c.status}</Badge>
           </>}
           meta={<>{c.lesson_count} lessons · {c.completions} completions</>}
-          actions={<>
+          actions={<span onClick={(e) => e.stopPropagation()}>
             <button type="button" className="cm-icon-btn" aria-label={`Move ${c.title} up`} disabled={!!busy} onClick={() => move("course", c.id, "up")}>↑</button>
             <button type="button" className="cm-icon-btn" aria-label={`Move ${c.title} down`} disabled={!!busy} onClick={() => move("course", c.id, "down")}>↓</button>
-            <button type="button" className="cm-ghost" disabled={!!busy} onClick={() => void selectCourse(c.id)}>Open</button>
             <OverflowMenu>
               <button type="button" className="cm-ghost" disabled={!!busy} onClick={() => void act({
                 action: "update-course", course_id: c.id, title: c.title, description: c.description,
@@ -203,9 +328,16 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
                 }
               }}>Delete course</button>
             </OverflowMenu>
-          </>}
+          </span>}
         />
       ))}
+      {pages > 1 && (
+        <p className="cm-pager">
+          <button type="button" className="cm-ghost" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)}>← Prev</button>
+          <span> Page {page} of {pages} · {total} courses </span>
+          <button type="button" className="cm-ghost" disabled={page >= pages || loading} onClick={() => setPage(page + 1)}>Next →</button>
+        </p>
+      )}
     </>
   );
 
@@ -257,9 +389,16 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
       {selectedCourse && (
         <div className="cm-tier">
           <h3>Modules & lessons</h3>
-          {modules.map((m) => (
+          {modules.length > 10 && (
+            <div className="cm-list-tools">
+              <input type="search" value={moduleSearch} placeholder="Search modules…"
+                aria-label="Search modules" onChange={(e) => setModuleSearch(e.target.value)} />
+            </div>
+          )}
+          {modules.filter((m) => !moduleSearch || m.title.toLowerCase().includes(moduleSearch.toLowerCase())).map((m) => (
             <Row
               key={m.id}
+              {...(moduleSearch ? {} : dragProps("module", m.id))}
               title={renamingModule?.id === m.id ? (
                 <span className="cm-inline-edit">
                   <input autoFocus value={renamingModule.title}
@@ -304,10 +443,17 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
             }}>Create module</button>
           </div>
 
+          {lessons.length > 10 && (
+            <div className="cm-list-tools">
+              <input type="search" value={lessonSearch} placeholder="Search lessons…"
+                aria-label="Search lessons" onChange={(e) => setLessonSearch(e.target.value)} />
+            </div>
+          )}
           {lessons.length === 0 && !editingLesson && <EmptyState>No lessons yet.</EmptyState>}
-          {lessons.map((l) => (
+          {lessons.filter((l) => !lessonSearch || l.title.toLowerCase().includes(lessonSearch.toLowerCase())).map((l) => (
             <Row
               key={l.id}
+              {...(lessonSearch ? {} : dragProps("lesson", l.id))}
               title={l.title}
               meta={l.module_id ? modules.find((m) => m.id === l.module_id)?.title : undefined}
               actions={<>
@@ -376,13 +522,15 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
         )}
       />
       {error && <p className="cm-error" role="alert">{error}</p>}
-      <MasterDetail
-        list={list}
-        detail={detail}
-        hasDetail={hasDetail}
-        detailTitle={selectedCourse?.title ?? (form ? "New course" : undefined)}
-        onBack={async () => { if (await guardDirty()) { setForm(null); onSelect(""); } }}
-      />
+      {list}
+      {hasDetail && (
+        <EditorWindow
+          title={selectedCourse?.title ?? "New course"}
+          onClose={async () => { if (await guardDirty()) { setForm(null); setEditingLesson(null); onSelect(""); } }}
+        >
+          {detail}
+        </EditorWindow>
+      )}
     </div>
   );
 }
