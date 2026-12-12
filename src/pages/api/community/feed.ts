@@ -51,7 +51,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
     if (body.action === "toggle-progress") {
       const lessonId = (body as { lesson_id?: string }).lesson_id;
       if (!lessonId) return json({ error: "Missing lesson_id" }, 400);
-      return json({ done: await toggleProgress(user.id, lessonId) });
+      return json(await toggleProgress(user.id, lessonId));
     }
     if (body.action === "delete-post") {
       const postId = (body as { post_id?: string }).post_id;

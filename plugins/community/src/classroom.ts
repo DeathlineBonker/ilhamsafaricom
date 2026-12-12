@@ -348,7 +348,9 @@ export async function deleteLesson(id: string): Promise<void> {
   await db.prepare("DELETE FROM community_lessons WHERE id = ?").bind(id).run();
 }
 
-export async function toggleProgress(userId: string, lessonId: string): Promise<boolean> {
+export interface ProgressState { done: boolean; done_count: number; lesson_count: number; pct: number }
+
+export async function toggleProgress(userId: string, lessonId: string): Promise<ProgressState> {
   const db = await getDb();
   const existing = await db
     .prepare("SELECT 1 AS x FROM community_progress WHERE user_id = ? AND lesson_id = ?")
@@ -357,11 +359,30 @@ export async function toggleProgress(userId: string, lessonId: string): Promise<
   if (existing) {
     await db.prepare("DELETE FROM community_progress WHERE user_id = ? AND lesson_id = ?")
       .bind(userId, lessonId).run();
-    return false;
+  } else {
+    await db.prepare("INSERT INTO community_progress (user_id, lesson_id, completed_at) VALUES (?, ?, ?)")
+      .bind(userId, lessonId, new Date().toISOString()).run();
   }
-  await db.prepare("INSERT INTO community_progress (user_id, lesson_id, completed_at) VALUES (?, ?, ?)")
-    .bind(userId, lessonId, new Date().toISOString()).run();
-  return true;
+  // Course totals so the lesson page can update bar/%/sidebar in place.
+  const row = await db
+    .prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = cur.course_id) AS lesson_count,
+         (SELECT COUNT(*) FROM community_progress p
+            JOIN community_lessons l ON l.id = p.lesson_id
+           WHERE p.user_id = ? AND l.course_id = cur.course_id) AS done_count
+       FROM community_lessons cur WHERE cur.id = ?`,
+    )
+    .bind(userId, lessonId)
+    .first<{ lesson_count: number; done_count: number }>();
+  const lesson_count = row?.lesson_count ?? 0;
+  const done_count = row?.done_count ?? 0;
+  return {
+    done: !existing,
+    done_count,
+    lesson_count,
+    pct: lesson_count ? Math.round((done_count / lesson_count) * 100) : 0,
+  };
 }
 
 export async function listModules(courseId: string): Promise<ModuleRow[]> {
