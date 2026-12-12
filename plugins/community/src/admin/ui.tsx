@@ -57,6 +57,14 @@ export function Row({
   actions,
   children,
   selected,
+  onClick,
+  draggable,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
+  dragging,
+  dropTarget,
 }: {
   title: ReactNode;
   badges?: ReactNode;
@@ -64,9 +72,25 @@ export function Row({
   actions?: ReactNode;
   children?: ReactNode;
   selected?: boolean;
+  onClick?: () => void;
+  draggable?: boolean;
+  onDragStart?: () => void;
+  onDragOver?: (e: React.DragEvent) => void;
+  onDrop?: () => void;
+  onDragEnd?: () => void;
+  dragging?: boolean;
+  dropTarget?: boolean;
 }) {
   return (
-    <div className={`cm-row${selected ? " cm-row--selected" : ""}`}>
+    <div
+      className={`cm-row${selected ? " cm-row--selected" : ""}${onClick ? " cm-row--clickable" : ""}${dragging ? " cm-row--dragging" : ""}${dropTarget ? " cm-row--drop" : ""}`}
+      onClick={onClick}
+      draggable={draggable}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
+    >
       <div className="cm-row-main">
         <div className="cm-row-title">
           <span>{title}</span>
@@ -129,21 +153,44 @@ export function OverflowMenu({ children }: { children: ReactNode }) {
   );
 }
 
-/** Master-detail shell: list pane scrolls on its own, detail pane sticky.
- *  Mobile: detail replaces list (Back button returns). */
-export function MasterDetail({ list, detail, hasDetail, onBack, detailTitle }: {
-  list: ReactNode; detail: ReactNode; hasDetail: boolean;
-  onBack: () => void; detailTitle?: ReactNode;
+/**
+ * EditorWindow (owner direction, 12 Dec 2026): one full-width list;
+ * editing opens a popup window per entry — ~880px by default, Expand
+ * toggles fullscreen, own scroll, close X / Escape / backdrop click.
+ * onClose is responsible for the dirty guard.
+ */
+export function EditorWindow({ title, onClose, children }: {
+  title: ReactNode; onClose: () => void; children: ReactNode;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [onClose]);
   return (
-    <div className={`cm-md${hasDetail ? " cm-md--detail" : ""}`}>
-      <div className="cm-md-list">{list}</div>
-      <div className="cm-md-detail">
-        {hasDetail ? (<>
-          <button type="button" className="cm-ghost cm-md-back" onClick={onBack}>← Back to list</button>
-          {detailTitle && <h3 className="cm-md-title">{detailTitle}</h3>}
-          {detail}
-        </>) : <EmptyState>Select an item to edit it here.</EmptyState>}
+    <div className="cm-window-backdrop" onClick={onClose}>
+      <div
+        className={`cm-window${expanded ? " cm-window--full" : ""}`}
+        role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : "Editor"}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="cm-window-head">
+          <h3 className="cm-window-title">{title}</h3>
+          <div className="cm-window-tools">
+            <button type="button" className="cm-ghost" aria-pressed={expanded}
+              onClick={() => setExpanded((v) => !v)}>
+              {expanded ? "Shrink" : "Expand"}
+            </button>
+            <button type="button" className="cm-icon-btn" aria-label="Close editor" onClick={onClose}>✕</button>
+          </div>
+        </div>
+        <div className="cm-window-body">{children}</div>
       </div>
     </div>
   );

@@ -43,19 +43,20 @@ export async function listLessons(courseId: string, userId: string | null): Prom
 
 export async function createCourse(input: {
   title: string; description?: string; required_tier: TierSlot; cover_url?: string; status?: string;
-}): Promise<CourseRow[]> {
+}): Promise<{ id: string }> {
   const db = await getDb();
+  const id = crypto.randomUUID();
   await db
     .prepare(
       `INSERT INTO community_courses (id, community_id, title, description, cover_url, required_tier, sort_order, status, created_at)
        VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_courses WHERE community_id = ?), ?, ?)`,
     )
-    .bind(crypto.randomUUID(), COMMUNITY_ID, input.title, input.description ?? "", input.cover_url ?? "", input.required_tier, COMMUNITY_ID, input.status ?? "published", new Date().toISOString())
+    .bind(id, COMMUNITY_ID, input.title, input.description ?? "", input.cover_url ?? "", input.required_tier, COMMUNITY_ID, input.status ?? "published", new Date().toISOString())
     .run();
-  return listCourses(null);
+  return { id };
 }
 
-export async function deleteCourse(id: string): Promise<CourseRow[]> {
+export async function deleteCourse(id: string): Promise<{ id: string; deleted: true }> {
   const db = await getDb();
   // No orphans: progress, lessons, and modules go with the course.
   await db.prepare(
@@ -64,43 +65,106 @@ export async function deleteCourse(id: string): Promise<CourseRow[]> {
   await db.prepare("DELETE FROM community_lessons WHERE course_id = ?").bind(id).run();
   await db.prepare("DELETE FROM community_modules WHERE course_id = ?").bind(id).run();
   await db.prepare("DELETE FROM community_courses WHERE id = ?").bind(id).run();
-  return listCoursesAdmin();
+  return { id, deleted: true };
 }
 
-// Admin list: every status, with completion stats (Admin Depth B).
-export async function listCoursesAdmin(): Promise<CourseRow[]> {
-  const db = await getDb();
-  const rows = await db
-    .prepare(
-      `SELECT c.id, c.title, c.description, c.cover_url, c.required_tier, c.status, c.sort_order,
+// Admin list (Stage 3): server-side search + status/tier filter + pagination.
+export interface CourseAdminQuery {
+  search?: string; status?: string; tier?: string; page?: number; page_size?: number;
+}
+export interface CourseAdminPage {
+  courses: CourseRow[]; total: number; page: number; pages: number; page_size: number;
+}
+
+// Pure: escape LIKE wildcards in user search. Unit-tested.
+export function escapeLike(q: string): string {
+  return q.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+// Pure: WHERE clause for the admin course list. Unit-tested.
+export function courseAdminWhere(q: CourseAdminQuery): { where: string; binds: unknown[] } {
+  const clauses = ["c.community_id = ?"];
+  const binds: unknown[] = [COMMUNITY_ID];
+  const search = (q.search ?? "").trim().toLowerCase();
+  if (search) {
+    clauses.push("(LOWER(c.title) LIKE ? ESCAPE '\\' OR LOWER(c.description) LIKE ? ESCAPE '\\')");
+    const like = `%${escapeLike(search)}%`;
+    binds.push(like, like);
+  }
+  if (q.status) { clauses.push("c.status = ?"); binds.push(q.status); }
+  if (q.tier) { clauses.push("c.required_tier = ?"); binds.push(q.tier); }
+  return { where: clauses.join(" AND "), binds };
+}
+
+// Pure: clamp a requested page into [1, pages]. Unit-tested.
+export function clampPage(total: number, page: number, pageSize: number): { page: number; pages: number } {
+  const pages = Math.max(1, Math.ceil(total / Math.max(1, pageSize)));
+  return { page: Math.min(Math.max(1, Math.floor(page) || 1), pages), pages };
+}
+
+const ADMIN_SELECT = `SELECT c.id, c.title, c.description, c.cover_url, c.required_tier, c.status, c.sort_order,
               (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
               0 AS done_count,
               (SELECT COUNT(*) FROM community_progress p
                  JOIN community_lessons l2 ON l2.id = p.lesson_id
                 WHERE l2.course_id = c.id) AS completions
-       FROM community_courses c WHERE c.community_id = ?
-       ORDER BY c.sort_order, c.created_at`,
-    )
-    .bind(COMMUNITY_ID)
+       FROM community_courses c`;
+
+export async function listCoursesAdminPage(q: CourseAdminQuery = {}): Promise<CourseAdminPage> {
+  const db = await getDb();
+  const { where, binds } = courseAdminWhere(q);
+  const pageSize = Math.min(100, Math.max(1, q.page_size ?? 25));
+  const totalRow = await db
+    .prepare(`SELECT COUNT(*) AS n FROM community_courses c WHERE ${where}`)
+    .bind(...binds)
+    .first<{ n: number }>();
+  const total = totalRow?.n ?? 0;
+  const { page, pages } = clampPage(total, q.page ?? 1, pageSize);
+  const rows = await db
+    .prepare(`${ADMIN_SELECT} WHERE ${where} ORDER BY c.sort_order, c.created_at, c.id LIMIT ? OFFSET ?`)
+    .bind(...binds, pageSize, (page - 1) * pageSize)
     .all<CourseRow>();
-  return rows.results ?? [];
+  return { courses: rows.results ?? [], total, page, pages, page_size: pageSize };
 }
 
 export async function getCourseAdmin(id: string): Promise<CourseRow | null> {
-  const courses = await listCoursesAdmin();
-  return courses.find((c) => c.id === id) ?? null;
+  const db = await getDb();
+  const row = await db
+    .prepare(`${ADMIN_SELECT} WHERE c.community_id = ? AND c.id = ?`)
+    .bind(COMMUNITY_ID, id)
+    .first<CourseRow>();
+  return row ?? null;
+}
+
+// Bulk publish/unpublish/delete for the checked rows on a page (Stage 3).
+export async function bulkCourses(
+  ids: string[],
+  action: "publish" | "unpublish" | "delete",
+): Promise<{ count: number }> {
+  const unique = [...new Set(ids)].slice(0, 100);
+  if (action === "delete") {
+    for (const id of unique) await deleteCourse(id);
+    return { count: unique.length };
+  }
+  const db = await getDb();
+  const marks = unique.map(() => "?").join(",");
+  await db
+    .prepare(`UPDATE community_courses SET status = ? WHERE community_id = ? AND id IN (${marks})`)
+    .bind(action === "publish" ? "published" : "draft", COMMUNITY_ID, ...unique)
+    .run();
+  return { count: unique.length };
 }
 
 export async function updateCourse(
   id: string,
   input: { title: string; description?: string; required_tier: TierSlot; cover_url?: string; status?: string },
-): Promise<CourseRow[]> {
+): Promise<{ id: string }> {
   const db = await getDb();
   await db
     .prepare("UPDATE community_courses SET title = ?, description = ?, required_tier = ?, cover_url = ?, status = COALESCE(?, status) WHERE id = ?")
     .bind(input.title, input.description ?? "", input.required_tier, input.cover_url ?? "", input.status ?? null, id)
     .run();
-  return listCoursesAdmin();
+  return { id };
 }
 
 // Pure: new id order after moving one item up/down. Unit-tested.
@@ -119,23 +183,118 @@ const REORDER_TABLES = {
   lesson: { table: "community_lessons", scope: "course_id" },
 } as const;
 
+type ReorderTarget = keyof typeof REORDER_TABLES;
+interface OrderRow { id: string; sort_order: number; created_at: string }
+
+// Pure: sort_order strictly between two neighbours (null = open end).
+// Returns null when the gap is exhausted and the scope must renormalize.
+// Unit-tested.
+export function fractionalOrder(before: number | null, after: number | null): number | null {
+  if (before === null && after === null) return 0;
+  if (before === null) return (after as number) - 1024;
+  if (after === null) return before + 1024;
+  if (after - before < 1e-6) return null;
+  return before + (after - before) / 2;
+}
+
+async function orderRow(db: Awaited<ReturnType<typeof getDb>>, cfg: (typeof REORDER_TABLES)[ReorderTarget], scopeValue: string, id: string): Promise<OrderRow | null> {
+  return (await db.prepare(
+    `SELECT id, sort_order, created_at FROM ${cfg.table} WHERE ${cfg.scope} = ? AND id = ?`,
+  ).bind(scopeValue, id).first<OrderRow>()) ?? null;
+}
+
+// Neighbour of `row` in one direction, ordered by (sort_order, created_at, id).
+async function neighbour(
+  db: Awaited<ReturnType<typeof getDb>>, cfg: (typeof REORDER_TABLES)[ReorderTarget], scopeValue: string,
+  row: OrderRow, direction: "up" | "down", excludeId: string,
+): Promise<OrderRow | null> {
+  const cmp = direction === "up" ? "<" : ">";
+  const ord = direction === "up" ? "DESC" : "ASC";
+  return (await db.prepare(
+    `SELECT id, sort_order, created_at FROM ${cfg.table}
+     WHERE ${cfg.scope} = ? AND id != ?
+       AND (sort_order ${cmp} ? OR (sort_order = ? AND (created_at ${cmp} ? OR (created_at = ? AND id ${cmp} ?))))
+     ORDER BY sort_order ${ord}, created_at ${ord}, id ${ord} LIMIT 1`,
+  ).bind(scopeValue, excludeId, row.sort_order, row.sort_order, row.created_at, row.created_at, row.id)
+    .first<OrderRow>()) ?? null;
+}
+
+// Rare fallback when fractional gaps / duplicate sort_orders are exhausted:
+// spread the whole scope out again (i * 1024). Normal moves never hit this.
+async function renormalize(db: Awaited<ReturnType<typeof getDb>>, cfg: (typeof REORDER_TABLES)[ReorderTarget], scopeValue: string): Promise<void> {
+  const rows = await db.prepare(
+    `SELECT id FROM ${cfg.table} WHERE ${cfg.scope} = ? ORDER BY sort_order, created_at, id`,
+  ).bind(scopeValue).all<{ id: string }>();
+  const list = rows.results ?? [];
+  for (let i = 0; i < list.length; i++) {
+    await db.prepare(`UPDATE ${cfg.table} SET sort_order = ? WHERE id = ?`).bind(i * 1024, list[i].id).run();
+  }
+}
+
+async function setOrder(db: Awaited<ReturnType<typeof getDb>>, cfg: (typeof REORDER_TABLES)[ReorderTarget], id: string, value: number): Promise<void> {
+  await db.prepare(`UPDATE ${cfg.table} SET sort_order = ? WHERE id = ?`).bind(value, id).run();
+}
+
+// Move one row up/down: ONE row updated (fractional midpoint past the
+// neighbour), never a whole-scope rewrite (audit C3).
 export async function reorder(
-  target: "course" | "module" | "lesson",
+  target: ReorderTarget,
   targetId: string,
   direction: "up" | "down",
   courseId?: string,
-): Promise<void> {
+): Promise<{ id: string; moved: boolean }> {
   const db = await getDb();
   const cfg = REORDER_TABLES[target];
   const scopeValue = target === "course" ? COMMUNITY_ID : (courseId ?? "");
-  const rows = await db
-    .prepare(`SELECT id FROM ${cfg.table} WHERE ${cfg.scope} = ? ORDER BY sort_order, created_at`)
-    .bind(scopeValue)
-    .all<{ id: string }>();
-  const order = movedOrder((rows.results ?? []).map((r) => r.id), targetId, direction);
-  for (let i = 0; i < order.length; i++) {
-    await db.prepare(`UPDATE ${cfg.table} SET sort_order = ? WHERE id = ?`).bind(i, order[i]).run();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const row = await orderRow(db, cfg, scopeValue, targetId);
+    if (!row) return { id: targetId, moved: false };
+    const near = await neighbour(db, cfg, scopeValue, row, direction, targetId);
+    if (!near) return { id: targetId, moved: false };
+    const beyond = await neighbour(db, cfg, scopeValue, near, direction, targetId);
+    const value = direction === "up"
+      ? fractionalOrder(beyond?.sort_order ?? null, near.sort_order)
+      : fractionalOrder(near.sort_order, beyond?.sort_order ?? null);
+    if (value === null || value === row.sort_order) { await renormalize(db, cfg, scopeValue); continue; }
+    await setOrder(db, cfg, targetId, value);
+    return { id: targetId, moved: true };
   }
+  return { id: targetId, moved: false };
+}
+
+// Drag-to-reorder: place targetId immediately before beforeId (null = end).
+// One row updated.
+export async function moveBefore(
+  target: ReorderTarget,
+  targetId: string,
+  beforeId: string | null,
+  courseId?: string,
+): Promise<{ id: string; moved: boolean }> {
+  if (beforeId === targetId) return { id: targetId, moved: false };
+  const db = await getDb();
+  const cfg = REORDER_TABLES[target];
+  const scopeValue = target === "course" ? COMMUNITY_ID : (courseId ?? "");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const row = await orderRow(db, cfg, scopeValue, targetId);
+    if (!row) return { id: targetId, moved: false };
+    let value: number | null;
+    if (beforeId === null) {
+      const last = await db.prepare(
+        `SELECT id, sort_order, created_at FROM ${cfg.table} WHERE ${cfg.scope} = ? AND id != ?
+         ORDER BY sort_order DESC, created_at DESC, id DESC LIMIT 1`,
+      ).bind(scopeValue, targetId).first<OrderRow>();
+      value = fractionalOrder(last?.sort_order ?? null, null);
+    } else {
+      const before = await orderRow(db, cfg, scopeValue, beforeId);
+      if (!before) return { id: targetId, moved: false };
+      const prev = await neighbour(db, cfg, scopeValue, before, "up", targetId);
+      value = fractionalOrder(prev?.sort_order ?? null, before.sort_order);
+    }
+    if (value === null) { await renormalize(db, cfg, scopeValue); continue; }
+    await setOrder(db, cfg, targetId, value);
+    return { id: targetId, moved: true };
+  }
+  return { id: targetId, moved: false };
 }
 
 export async function renameModule(id: string, title: string): Promise<void> {
@@ -151,16 +310,17 @@ export async function deleteModule(id: string): Promise<void> {
 
 export async function createLesson(input: {
   course_id: string; module_id?: string; title: string; body?: string; body_json?: string; video_url?: string;
-}): Promise<LessonRow[]> {
+}): Promise<{ id: string }> {
   const db = await getDb();
+  const id = crypto.randomUUID();
   await db
     .prepare(
       `INSERT INTO community_lessons (id, community_id, course_id, module_id, title, body, body_json, video_url, sort_order, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_lessons WHERE course_id = ?), ?)`,
     )
-    .bind(crypto.randomUUID(), COMMUNITY_ID, input.course_id, input.module_id ?? null, input.title, input.body ?? "", input.body_json ?? "", input.video_url ?? "", input.course_id, new Date().toISOString())
+    .bind(id, COMMUNITY_ID, input.course_id, input.module_id ?? null, input.title, input.body ?? "", input.body_json ?? "", input.video_url ?? "", input.course_id, new Date().toISOString())
     .run();
-  return listLessons(input.course_id, null);
+  return { id };
 }
 
 export async function deleteLesson(id: string): Promise<void> {
@@ -194,16 +354,17 @@ export async function listModules(courseId: string): Promise<ModuleRow[]> {
   return rows.results ?? [];
 }
 
-export async function createModule(courseId: string, title: string): Promise<ModuleRow[]> {
+export async function createModule(courseId: string, title: string): Promise<{ id: string }> {
   const db = await getDb();
+  const id = crypto.randomUUID();
   await db
     .prepare(
       `INSERT INTO community_modules (id, community_id, course_id, title, sort_order, created_at)
        VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_modules WHERE course_id = ?), ?)`,
     )
-    .bind(crypto.randomUUID(), COMMUNITY_ID, courseId, title, courseId, new Date().toISOString())
+    .bind(id, COMMUNITY_ID, courseId, title, courseId, new Date().toISOString())
     .run();
-  return listModules(courseId);
+  return { id };
 }
 
 export async function updateLesson(
@@ -216,10 +377,10 @@ export async function updateLesson(
 }
 
 // Duplicate a course (draft copy, modules+lessons copied, no progress).
-export async function duplicateCourse(id: string): Promise<CourseRow[]> {
+export async function duplicateCourse(id: string): Promise<{ id: string } | null> {
   const db = await getDb();
   const src = await db.prepare("SELECT * FROM community_courses WHERE id = ?").bind(id).first<any>();
-  if (!src) return listCoursesAdmin();
+  if (!src) return null;
   const newId = crypto.randomUUID(); const now = new Date().toISOString();
   await db.prepare(
     `INSERT INTO community_courses (id, community_id, title, description, cover_url, required_tier, sort_order, status, created_at)
@@ -240,17 +401,18 @@ export async function duplicateCourse(id: string): Promise<CourseRow[]> {
     ).bind(crypto.randomUUID(), COMMUNITY_ID, newId, l.module_id ? modMap.get(l.module_id) ?? null : null,
       l.title, l.body, l.body_json, l.video_url, l.sort_order, now).run();
   }
-  return listCoursesAdmin();
+  return { id: newId };
 }
 
-export async function duplicateLesson(id: string): Promise<CourseRow[]> {
+export async function duplicateLesson(id: string): Promise<{ id: string; course_id: string } | null> {
   const db = await getDb();
   const src = await db.prepare("SELECT * FROM community_lessons WHERE id = ?").bind(id).first<any>();
-  if (!src) return listCoursesAdmin();
+  if (!src) return null;
+  const newId = crypto.randomUUID();
   await db.prepare(
     `INSERT INTO community_lessons (id, community_id, course_id, module_id, title, body, body_json, video_url, sort_order, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_lessons WHERE course_id = ?), ?)`,
-  ).bind(crypto.randomUUID(), COMMUNITY_ID, src.course_id, src.module_id, `${src.title} (copy)`,
+  ).bind(newId, COMMUNITY_ID, src.course_id, src.module_id, `${src.title} (copy)`,
     src.body, src.body_json, src.video_url, src.course_id, new Date().toISOString()).run();
-  return listCoursesAdmin();
+  return { id: newId, course_id: src.course_id };
 }

@@ -277,7 +277,7 @@ export interface LessonRow {
 }
 
 export const classroomInputSchema = z.object({
-  action: z.enum(["list", "list-admin", "create-course", "update-course", "delete-course", "create-lesson", "delete-lesson", "create-module", "rename-module", "delete-module", "list-modules", "list-lessons", "update-lesson", "reorder", "duplicate-course", "duplicate-lesson"]),
+  action: z.enum(["list", "list-admin", "get-course", "create-course", "update-course", "delete-course", "bulk-courses", "create-lesson", "delete-lesson", "create-module", "rename-module", "delete-module", "list-modules", "list-lessons", "update-lesson", "reorder", "duplicate-course", "duplicate-lesson"]),
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(2000).optional(),
   required_tier: z.enum(TIER_SLOTS).optional(),
@@ -292,6 +292,14 @@ export const classroomInputSchema = z.object({
   target: z.enum(["course", "module", "lesson"]).optional(),
   target_id: z.string().max(80).optional(),
   direction: z.enum(["up", "down"]).optional(),
+  // Stage 3: admin list search/filter/pagination, drag reorder, bulk.
+  search: z.string().trim().max(200).optional(),
+  tier: z.enum(TIER_SLOTS).optional(),
+  page: z.number().int().min(1).max(100000).optional(),
+  page_size: z.number().int().min(1).max(100).optional(),
+  before_id: z.string().max(80).nullable().optional(),
+  ids: z.array(z.string().max(80)).max(100).optional(),
+  bulk_action: z.enum(["publish", "unpublish", "delete"]).optional(),
 });
 
 // YouTube/Vimeo watch URLs become embed URLs; anything else is rejected.
