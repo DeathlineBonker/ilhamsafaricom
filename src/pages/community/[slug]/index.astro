@@ -45,7 +45,10 @@ const pageHref = (p: number) =>
 >
   {user && (
     <form id="composer">
-      <input name="title" placeholder="Write something" maxlength="200" required />
+      <div class="composer__head">
+        <span class="composer__avatar">{(user.name || user.email || "?").split(" ").map((w: string) => w[0]).slice(0, 2).join("").toUpperCase()}</span>
+        <input name="title" placeholder="Write something" maxlength="200" required />
+      </div>
       <textarea name="body" rows="4" placeholder="Details (optional)" hidden></textarea>
       <div class="composer__row" hidden>
         <select name="category_slug">
@@ -129,6 +132,9 @@ const pageHref = (p: number) =>
   .pill--active { background: #1c1a18; }
   a.pill--active { color: #fbf9f5; }
   .empty { opacity: 0.65; }
+  .composer__head { display: flex; gap: 10px; align-items: center; }
+  .composer__head input { flex: 1; }
+  .composer__avatar { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); flex: none; }
   .pager { display: flex; gap: 16px; align-items: center; margin-top: 20px; font-size: 14px; }
   .pager a { color: inherit; font-weight: 600; }
 </style>

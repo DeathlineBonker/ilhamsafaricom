@@ -2,7 +2,6 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { TIER_LABELS } from "../../../../plugins/community/src/rules";
 import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { listTiers } from "../../../../plugins/community/src/tiers";
 
@@ -12,7 +11,8 @@ const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const user = Astro.locals.user;
 const [memberCount, tiers] = await Promise.all([countMembers(community.id), listTiers()]);
-const visible = tiers.filter((t) => t.active === 1);
+const standard = tiers.find((t) => t.slot === "standard");
+const priceLine = standard && standard.active === 1 ? (standard.price_label || "Free") : "Paid";
 ---
 
 <CommunityLayout
@@ -23,24 +23,25 @@ const visible = tiers.filter((t) => t.active === 1);
   role={user?.role ?? 0}
   activeTab="about"
 >
-  <p class="about">{community.description}</p>
-  <div class="tiers">
-    {visible.map((tier) => (
-      <div class="tier">
-        <strong>{TIER_LABELS[tier.slot]}</strong>
-        <span>{tier.price_label || (tier.slot === "standard" ? "Free" : "")}</span>
-        <ul>{tier.benefits.split("\n").filter(Boolean).map((b) => <li>✓ {b}</li>)}</ul>
-      </div>
-    ))}
+  <div class="about-card">
+    {community.cover_url && <img class="about-cover" src={community.cover_url} alt="" />}
+    <h2>{community.name}</h2>
+    <p class="about-meta">
+      {community.visibility === "private" ? "Private" : "Public"} · {memberCount} member{memberCount === 1 ? "" : "s"} · {priceLine}
+    </p>
+    <p class="about-owner">By Ilham Safari</p>
+    <p class="about">{community.description}</p>
+    {!user && <a class="join" href={`${COMMUNITY_PATH}/join`}>Join</a>}
+    {user && <a class="join" href={`${COMMUNITY_PATH}/plans`}>See plans</a>}
   </div>
-  {!user && <a class="join" href={`${COMMUNITY_PATH}/join`}>Join</a>}
 </CommunityLayout>
 
 <style>
-  .about { font-size: 16px; line-height: 1.65; max-width: 56ch; }
-  .tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-top: 22px; }
-  .tier { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; padding: 16px; }
-  .tier span { display: block; margin-top: 4px; font-weight: 700; }
-  .tier ul { margin: 10px 0 0; padding: 0; list-style: none; font-size: 13.5px; line-height: 1.9; opacity: 0.85; }
-  .join { display: inline-block; margin-top: 22px; padding: 9px 22px; border-radius: 8px; background: #1c1a18; color: #fbf9f5; text-decoration: none; font-weight: 650; }
+  .about-card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 22px; }
+  .about-cover { width: calc(100% + 44px); margin: -22px -22px 18px; aspect-ratio: 16/9; object-fit: cover; border-radius: 14px 14px 0 0; display: block; }
+  .about-card h2 { margin: 0; font-size: 24px; }
+  .about-meta { margin: 8px 0 0; font-size: 14px; opacity: 0.7; }
+  .about-owner { margin: 10px 0 0; font-size: 14px; font-weight: 600; }
+  .about { font-size: 16px; line-height: 1.65; max-width: 62ch; }
+  .join { display: inline-block; margin-top: 14px; padding: 9px 22px; border-radius: 8px; background: #1c1a18; color: #fbf9f5; text-decoration: none; font-weight: 650; }
 </style>

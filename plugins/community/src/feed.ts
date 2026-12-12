@@ -53,7 +53,14 @@ const POST_SELECT = `
          c.slug AS category_slug, c.label AS category_label,
          p.title, p.body, p.status, p.pinned, p.created_at,
          (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'post' AND l.target_id = p.id) AS like_count,
-         (SELECT COUNT(*) FROM community_comments cm WHERE cm.post_id = p.id AND cm.status = 'published' AND cm.deleted_at IS NULL) AS comment_count
+         (SELECT COUNT(*) FROM community_comments cm WHERE cm.post_id = p.id AND cm.status = 'published' AND cm.deleted_at IS NULL) AS comment_count,
+         (SELECT MAX(cm.created_at) FROM community_comments cm WHERE cm.post_id = p.id AND cm.status = 'published' AND cm.deleted_at IS NULL) AS last_comment_at,
+         (SELECT GROUP_CONCAT(name, '|') FROM (
+            SELECT DISTINCT COALESCE(cp.display_name, 'Member') AS name
+            FROM community_comments cm
+            LEFT JOIN community_profiles cp ON cp.user_id = cm.author_id
+            WHERE cm.post_id = p.id AND cm.status = 'published' AND cm.deleted_at IS NULL
+            ORDER BY cm.created_at DESC LIMIT 5)) AS commenter_names
   FROM community_posts p
   LEFT JOIN community_profiles pr ON pr.user_id = p.author_id
   LEFT JOIN community_categories c ON c.id = p.category_id`;

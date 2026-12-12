@@ -96,6 +96,26 @@ export async function updateCommunity(update: CommunityUpdate): Promise<Communit
   return getSummary();
 }
 
+export async function railData() {
+  const db = await getDb();
+  const courses = await db
+    .prepare("SELECT COUNT(*) AS n FROM community_courses WHERE community_id = ? AND status = 'published'")
+    .bind(COMMUNITY_ID)
+    .first<{ n: number }>();
+  const avatars = await db
+    .prepare(
+      `SELECT COALESCE(p.display_name, '') AS display_name
+       FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
+       WHERE m.community_id = ? AND m.status = 'active' ORDER BY m.joined_at DESC LIMIT 8`,
+    )
+    .bind(COMMUNITY_ID)
+    .all<{ display_name: string }>();
+  return {
+    courses: courses?.n ?? 0,
+    avatar_names: (avatars.results ?? []).map((r) => r.display_name),
+  };
+}
+
 export async function overviewStats() {
   const db = await getDb();
   const one = async (sql: string, ...binds: unknown[]) =>

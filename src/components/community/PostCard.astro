@@ -3,8 +3,18 @@ import type { PostRow } from "../../../plugins/community/src/rules";
 
 interface Props { post: PostRow; base: string }
 const { post, base } = Astro.props;
-const initials = (post.author_name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+const initialsOf = (name: string) =>
+  (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+const initials = initialsOf(post.author_name);
 const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+const commenters = (post.commenter_names ?? "").split("|").filter(Boolean).slice(0, 5);
+const ago = (iso: string) => {
+  const mins = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.round(hours / 24)}d ago`;
+};
 ---
 
 <article class:list={["post", { "post--pinned": post.pinned === 1 }]}>
@@ -19,8 +29,22 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   <a class="post__title" href={`${base}/feed/${post.id}`}>{post.title}</a>
   {post.body && <p class="post__body">{post.body}</p>}
   <footer class="post__foot">
-    <span>👍 {post.like_count}</span>
-    <span>💬 {post.comment_count}</span>
+    <span class="post__count">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg>
+      {post.like_count}
+    </span>
+    <a class="post__count" href={`${base}/feed/${post.id}`}>
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z"/></svg>
+      {post.comment_count}
+    </a>
+    {commenters.length > 0 && (
+      <span class="post__commenters">
+        {commenters.map((name) => <span title={name}>{initialsOf(name)}</span>)}
+      </span>
+    )}
+    {post.last_comment_at && (
+      <a class="post__new" href={`${base}/feed/${post.id}`}>New comment {ago(post.last_comment_at)}</a>
+    )}
   </footer>
 </article>
 
@@ -35,5 +59,10 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   .post__title { display: block; margin-top: 12px; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; color: inherit; text-decoration: none; }
   .post__title:hover { text-decoration: underline; text-underline-offset: 3px; }
   .post__body { margin: 6px 0 0; font-size: 14.5px; line-height: 1.55; opacity: 0.85; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .post__foot { display: flex; gap: 18px; margin-top: 14px; font-size: 13.5px; opacity: 0.75; }
+  .post__foot { display: flex; gap: 16px; align-items: center; margin-top: 14px; font-size: 13.5px; }
+  .post__count { display: inline-flex; gap: 6px; align-items: center; opacity: 0.75; color: inherit; text-decoration: none; }
+  .post__commenters { display: inline-flex; }
+  .post__commenters span { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 8.5px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); border: 2px solid var(--color-bg, #fff); margin-left: -6px; }
+  .post__commenters span:first-child { margin-left: 0; }
+  .post__new { margin-left: auto; font-size: 13px; color: #2563eb; text-decoration: none; }
 </style>
