@@ -115,9 +115,22 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
     <form id="composer">
       <div class="composer__head">
         <span class="composer__avatar">{(user.name || user.email || "?").split(" ").map((w: string) => w[0]).slice(0, 2).join("").toUpperCase()}</span>
-        <input name="title" aria-label="Post title" placeholder="Write something" maxlength="200" required />
+        <textarea name="content" aria-label="Write a post" rows="1" placeholder="Write something — first line is the title" required></textarea>
       </div>
-      <textarea name="body" aria-label="Post details" rows="4" placeholder="Details (optional)" hidden></textarea>
+      <p class="composer__hintline" hidden>First line = title. Paste a YouTube link, image, or link — it embeds. Type / for commands.</p>
+      <div class="composer__tools" hidden>
+        <button type="button" data-tool="image">🖼 Image</button>
+        <button type="button" data-tool="youtube">▶ YouTube</button>
+        <button type="button" data-tool="link">🔗 Link</button>
+        <button type="button" data-tool="mention">@ Mention</button>
+        <span class="composer__hint">Type / for commands</span>
+      </div>
+      <div class="slash-menu" hidden role="menu">
+        <button type="button" data-tool="image">/image — attach image</button>
+        <button type="button" data-tool="youtube">/youtube — embed video</button>
+        <button type="button" data-tool="link">/link — add link</button>
+        <button type="button" data-tool="mention">/mention — mention member/resource</button>
+      </div>
       <div class="composer__attach" hidden>
         <label class="composer__attach-btn">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-4.5-4.5L6 21"/></svg>
@@ -130,10 +143,14 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
         </span>
       </div>
       <div class="composer__row" hidden>
-        <select name="category_slug" aria-label="Post category">
-          <option value="">No category</option>
-          {categories.map((c) => <option value={c.slug}>{c.label}</option>)}
-        </select>
+        <span class="composer__cat">Posting in <strong>{category ? (categories.find((c) => c.slug === category)?.label ?? category) : "All"}</strong>
+          <input type="hidden" name="category_slug" value={category ?? ""} />
+          <button type="button" id="composer-cat-change">Change</button>
+          <select name="category_slug_alt" aria-label="Post category" hidden>
+            <option value="">No category</option>
+            {categories.map((c) => <option value={c.slug} selected={c.slug === category}>{c.label}</option>)}
+          </select>
+        </span>
         {(user.role ?? 0) >= 20 && (
           <label class="composer__broadcast">
             <input type="checkbox" name="email_members" /> Email all members
@@ -266,8 +283,10 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
     });
   });
   const form = document.getElementById("composer") as HTMLFormElement | null;
-  form?.querySelector("input")?.addEventListener("focus", () => {
-    form.querySelectorAll("textarea[hidden], .composer__row[hidden], .composer__attach[hidden]").forEach((el) => ((el as HTMLElement).hidden = false));
+  const contentEl = form?.querySelector("textarea[name=content]") as HTMLTextAreaElement | null;
+  contentEl?.addEventListener("focus", () => {
+    contentEl.rows = 5;
+    form?.querySelectorAll(".composer__row[hidden], .composer__attach[hidden], .composer__tools[hidden], .composer__hintline[hidden]").forEach((el) => ((el as HTMLElement).hidden = false));
   });
   let imageUrl = "";
   const fileInput = document.getElementById("composer-image") as HTMLInputElement | null;
@@ -286,7 +305,8 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   });
   const collapseComposer = () => {
     form?.reset();
-    form?.querySelectorAll("textarea, .composer__row, .composer__attach").forEach((el) => ((el as HTMLElement).hidden = true));
+    if (contentEl) contentEl.rows = 1;
+    form?.querySelectorAll(".composer__row, .composer__attach, .composer__tools, .slash-menu, .composer__hintline").forEach((el) => ((el as HTMLElement).hidden = true));
     if (preview) preview.hidden = true;
   };
   document.getElementById("composer-cancel")?.addEventListener("click", collapseComposer);
@@ -324,6 +344,35 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
       btn.disabled = !!res?.ok;
     });
   });
+  const bodyEl = contentEl;
+  const insertBody = (text: string) => { if (!bodyEl) return;
+    bodyEl.value = bodyEl.value.replace(/\/[a-z]*$/, "").trimEnd() + (bodyEl.value.trim() ? "\n" : "") + text + "\n"; bodyEl.focus(); };
+  // Paste = embed: image files upload in place; YouTube/link text stays
+  // in the body and renders as embed/link (extractYouTubeIds/linkify).
+  bodyEl?.addEventListener("paste", (e) => {
+    const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
+    if (!file || !fileInput) return;
+    e.preventDefault();
+    const dt = new DataTransfer(); dt.items.add(file); fileInput.files = dt.files;
+    fileInput.dispatchEvent(new Event("change"));
+  });
+  const runTool = (tool: string) => {
+    (form?.querySelector(".slash-menu") as HTMLElement | null)?.setAttribute("hidden", "");
+    if (tool === "image") fileInput?.click();
+    else if (tool === "youtube") { const u = prompt("Paste YouTube link"); if (u) insertBody(u.trim()); }
+    else if (tool === "link") { const u = prompt("Paste link"); if (u) insertBody(u.trim()); }
+    else if (tool === "mention") { const u = prompt("Mention who or what? (name or link)"); if (u) insertBody(u.startsWith("http") ? u.trim() : "@" + u.trim().replace(/^@/, "")); }
+  };
+  form?.querySelectorAll("[data-tool]").forEach((b) => b.addEventListener("click", () => runTool((b as HTMLElement).dataset.tool ?? "")));
+  bodyEl?.addEventListener("input", () => {
+    const menu = form?.querySelector(".slash-menu") as HTMLElement | null;
+    if (menu) menu.hidden = !/(^|\n)\/[a-z]*$/.test(bodyEl.value);
+  });
+  document.getElementById("composer-cat-change")?.addEventListener("click", (e) => {
+    const sel = form?.querySelector("select[name=category_slug_alt]") as HTMLSelectElement | null;
+    if (sel) { sel.hidden = false; sel.focus(); }
+    (e.currentTarget as HTMLElement).hidden = true;
+  });
   let sending = false;
   form?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -348,14 +397,17 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
       }
       imageUrl = upOut.data.url;
     }
+    const lines = String(data.get("content") ?? "").replace(/\r\n/g, "\n").split("\n");
+    const postTitle = (lines.shift() ?? "").trim().slice(0, 200);
+    const postBody = lines.join("\n").trim();
     const res = await fetch("/api/community/feed", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
       body: JSON.stringify({
         action: "create-post",
-        title: data.get("title"),
-        body: data.get("body") ?? "",
-        category_slug: data.get("category_slug") || undefined,
+        title: postTitle,
+        body: postBody,
+        category_slug: (data.get("category_slug_alt") ?? data.get("category_slug")) || undefined,
         image_url: imageUrl || undefined,
         email_members: data.get("email_members") === "on" || undefined,
       }),
@@ -378,10 +430,10 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
       card.style.cssText = "border:1px solid color-mix(in srgb, currentColor 14%, transparent);border-radius:14px;padding:16px 18px;margin-bottom:14px";
       const link = document.createElement("a");
       link.href = `/community/sdq/feed/${out.slug ?? out.id}`;
-      link.textContent = String(data.get("title") ?? "");
+      link.textContent = postTitle;
       link.style.cssText = "display:block;font-size:19px;font-weight:700;color:inherit;text-decoration:none";
       card.appendChild(link);
-      const bodyText = String(data.get("body") ?? "");
+      const bodyText = postBody;
       if (bodyText) { const p = document.createElement("p"); p.textContent = bodyText; card.appendChild(p); }
       if (imageUrl) { const img = document.createElement("img"); img.src = imageUrl; img.alt = ""; img.style.cssText = "width:100%;max-width:none;aspect-ratio:16/9;object-fit:cover;border-radius:10px;margin-top:10px"; card.appendChild(img); }
       const list = document.getElementById("feed-list"); if (list) list.insertBefore(card, list.firstChild);
@@ -421,6 +473,16 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   .composer__broadcast { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; font-weight: 600; min-height: 44px; cursor: pointer; }
   .composer__broadcast input { width: 20px; height: 20px; }
   .composer__row button { padding: 8px 20px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; background: #3f5244; color: #fbf9f5; } .composer__row button:disabled { opacity: 0.55; }
+  .composer__head textarea { flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: 12px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: none; color: inherit; resize: vertical; }
+  .composer__hintline { font-size: 12.5px; opacity: .6; margin: 6px 0 0; }
+  .composer__tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .composer__tools[hidden], .slash-menu[hidden] { display: none; }
+  .composer__tools button, .slash-menu button { min-height: 44px; padding: 8px 14px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+  .composer__hint { font-size: 12.5px; opacity: .55; }
+  .slash-menu { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+  .slash-menu button { text-align: left; border-radius: 10px; }
+  .composer__cat { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; flex-wrap: wrap; }
+  .composer__cat button { min-height: 44px; background: none; border: 0; color: #2563eb; font: inherit; font-weight: 650; cursor: pointer; }
   .form-note { font-size: 13px; opacity: 0.75; }
   .pills-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; margin-bottom: 18px; }
   .pills { display: flex; flex-wrap: wrap; gap: 8px; flex: 1; min-width: 0; }

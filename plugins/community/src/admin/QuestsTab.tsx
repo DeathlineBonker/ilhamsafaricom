@@ -8,9 +8,13 @@ interface Draft {
   id?: string; title: string; description: string; points: number;
   required_tier: TierSlot; status: "draft" | "published";
 }
-const blank = (): Draft => ({
-  title: "", description: "", points: 10, required_tier: "standard", status: "draft",
-});
+// Smart defaults (audit v2): reuse last points/tier.
+const blank = (): Draft => {
+  let last: Partial<Draft> = {};
+  try { last = JSON.parse(localStorage.getItem("sdq-last-quest") ?? "{}"); } catch { /* ignore */ }
+  return { title: "", description: "", points: last.points ?? 10,
+    required_tier: last.required_tier ?? "standard", status: "draft" };
+};
 
 export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
   notify: (msg: string) => void;
@@ -53,15 +57,18 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
   };
   const edit = (patch: Partial<Draft>) => { setDraft((d) => d && { ...d, ...patch }); setDirty(true); };
 
-  const save = async () => {
+  const save = async (publish = false) => {
     if (!draft || busy) return;
     setBusy(true); setError("");
     try {
       await call("quests", {
         action: draft.id ? "update" : "create", id: draft.id,
         title: draft.title.trim(), description: draft.description,
-        points: draft.points, required_tier: draft.required_tier, status: draft.status,
+        points: draft.points, required_tier: draft.required_tier,
+        status: publish ? "published" : draft.status,
       });
+      try { localStorage.setItem("sdq-last-quest", JSON.stringify(
+        { points: draft.points, required_tier: draft.required_tier })); } catch { /* ignore */ }
       setDirty(false); setDraft(null); onSelect("");
       notify(draft.id ? "Quest saved" : "Quest created");
       await load();
@@ -155,8 +162,11 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
             <span className="cm-muted">{dirty ? "Unsaved changes" : "Saved"}</span>
             <span className="cm-actions">
               <button type="button" className="cm-ghost" onClick={() => void close()}>Cancel</button>
-              <button type="button" disabled={busy || !draft.title.trim()} onClick={() => void save()}>
-                {busy ? "Saving…" : "Save quest"}
+              <button type="button" className="cm-ghost" disabled={busy || !draft.title.trim()} onClick={() => void save()}>
+                Save draft
+              </button>
+              <button type="button" disabled={busy || !draft.title.trim()} onClick={() => void save(true)}>
+                {busy ? "Saving…" : "Publish"}
               </button>
             </span>
           </>}>
@@ -183,14 +193,6 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
                 onChange={(e) => edit({ required_tier: e.target.value as TierSlot })}>
                 {(Object.keys(TIER_LABELS) as TierSlot[]).map((slot) =>
                   <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
-              </select>
-            </div>
-            <div className="cm-field">
-              <label>Status</label>
-              <select value={draft.status}
-                onChange={(e) => edit({ status: e.target.value as Draft["status"] })}>
-                <option value="draft">Draft</option>
-                <option value="published">Published</option>
               </select>
             </div>
           </div>

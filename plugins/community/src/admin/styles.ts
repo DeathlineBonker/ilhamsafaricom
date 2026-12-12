@@ -139,6 +139,10 @@ export const css = `
 .cm-row--clickable{cursor:pointer}
 .cm-row--clickable:hover{background:var(--cm-linen)}
 .cm-row--dragging{opacity:.45}
+.cm-drag-handle{cursor:grab;opacity:.6;font-size:20px;padding:12px 10px;margin:-12px 0;min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;touch-action:none}
+.cm-arrange-btn{min-width:44px;min-height:44px;font-size:18px}
+.cm-quick-add{display:flex;gap:8px;margin:8px 0}.cm-quick-add input{flex:1;min-height:44px}
+.cm-row[draggable=true]{cursor:grab}
 .cm-row--drop{box-shadow:inset 0 2px 0 #3F5244}
 .cm-list-tools{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0 8px;align-items:center}
 .cm-list-tools input[type=search]{flex:2;min-width:160px}

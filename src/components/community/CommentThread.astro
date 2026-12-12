@@ -1,5 +1,5 @@
 ---
-import { relativeTime, type CommentRow } from "../../../plugins/community/src/rules";
+import { linkify, relativeTime, type CommentRow } from "../../../plugins/community/src/rules";
 
 interface Props { comments: CommentRow[]; canComment: boolean; postId: string; viewerName?: string; viewerId?: string; viewerRole?: number; postAuthorId?: string;
   // Gate Stage 3: set when the comment minimum level locks this viewer.
@@ -17,7 +17,7 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
       <span class="comment__avatar">{initials(c.author_name)}</span>
       <div>
         <strong>{c.author_name || "Member"}</strong> <span class="comment__time">{relativeTime(c.created_at)}</span>{c.pinned === 1 && <span class="comment__pinned">📌 Pinned</span>}
-        <p>{c.deleted_at ? "This comment was deleted." : c.body}</p>
+        <p set:html={c.deleted_at ? "This comment was deleted." : linkify(c.body, { youtube: true })} />
         <button type="button" class="comment__meta comment__like" data-like-comment={c.id} aria-label="Like comment"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{c.like_count}</span></button>
         {canComment && !c.deleted_at && (
           <button class="comment__reply" data-reply={c.id} data-reply-name={c.author_name || "Member"} type="button">Reply</button>
@@ -30,7 +30,7 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
             <span class="comment__avatar">{initials(r.author_name)}</span>
             <div>
               <strong>{r.author_name || "Member"}</strong> <span class="comment__time">{relativeTime(r.created_at)}</span>
-              <p>{r.deleted_at ? "This comment was deleted." : r.body}</p>
+              <p set:html={r.deleted_at ? "This comment was deleted." : linkify(r.body, { youtube: true })} />
               <button type="button" class="comment__meta comment__like" data-like-comment={r.id} aria-label="Like comment"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{r.like_count}</span></button>
               {viewerId === r.author_id && !r.deleted_at && <button class="comment__reply" data-edit-comment={r.id} type="button">Edit</button>}
               {(viewerId === r.author_id || viewerRole >= 20) && !r.deleted_at && <button class="comment__reply" data-delete-comment={r.id} type="button">Delete</button>}
@@ -49,7 +49,19 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
   {canComment && (
     <form id="comment-form" data-post={postId} data-viewer={viewerName}>
       <input type="hidden" name="parent_id" />
-      <textarea name="body" rows="3" placeholder="Write a comment" required></textarea>
+      <textarea name="body" rows="3" placeholder="Write a comment — paste image/YouTube/link, type / for commands, Enter to send" required></textarea>
+      <div class="comment-tools">
+        <label>🖼 Image<input type="file" id="comment-image" accept="image/png,image/jpeg,image/webp,image/gif" hidden /></label>
+        <button type="button" data-ctool="youtube">▶ YouTube</button>
+        <button type="button" data-ctool="link">🔗 Link</button>
+        <button type="button" data-ctool="mention">@ Mention</button>
+      </div>
+      <div class="slash-menu" hidden>
+        <button type="button" data-ctool="image">/image — attach image</button>
+        <button type="button" data-ctool="youtube">/youtube — embed video</button>
+        <button type="button" data-ctool="link">/link — add link</button>
+        <button type="button" data-ctool="mention">/mention — mention</button>
+      </div>
       <span class="replying" hidden>Replying to <span class="replying__name"></span> <button type="button" id="reply-cancel">Cancel</button></span><button type="submit">Comment</button>
       <span class="form-note" hidden></span>
     </form>
@@ -88,6 +100,43 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
       if (res.ok && out) (el.querySelector("span") as HTMLElement).textContent = String(out.like_count);
       el.disabled = false;
     });
+  });
+  const cBody = form?.querySelector("textarea[name=body]") as HTMLTextAreaElement | null;
+  const cInsert = (t: string) => { if (!cBody) return;
+    cBody.value = cBody.value.replace(/\/[a-z]*$/, "").trimEnd() + (cBody.value.trim() ? "\n" : "") + t + "\n"; cBody.focus(); };
+  const cFile = document.getElementById("comment-image") as HTMLInputElement | null;
+  cFile?.addEventListener("change", async () => {
+    const file = cFile.files?.[0]; if (!file) return;
+    const up = new FormData(); up.append("file", file);
+    const r = await fetch("/api/community/upload", { method: "POST", headers: { "X-EmDash-Request": "1" }, body: up });
+    const out = (await r.json().catch(() => ({}))) as { data?: { url?: string } };
+    if (out.data?.url) cInsert(out.data.url);
+  });
+  form?.querySelectorAll("[data-ctool]").forEach((b) => b.addEventListener("click", () => {
+    const tool = (b as HTMLElement).dataset.ctool;
+    (form.querySelector(".slash-menu") as HTMLElement | null)?.setAttribute("hidden", "");
+    if (tool === "image") cFile?.click();
+    else { const u = prompt(tool === "mention" ? "Mention who or what?" : `Paste ${tool} link`);
+      if (u) cInsert(tool === "mention" && !u.startsWith("http") ? "@" + u.trim().replace(/^@/, "") : u.trim()); }
+  }));
+  cBody?.addEventListener("paste", async (e) => {
+    const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
+    if (!file) return; // pasted YouTube/link text renders as embed/link on save
+    e.preventDefault();
+    const up = new FormData(); up.append("file", file);
+    const r = await fetch("/api/community/upload", { method: "POST", headers: { "X-EmDash-Request": "1" }, body: up });
+    const out = (await r.json().catch(() => ({}))) as { data?: { url?: string } };
+    if (out.data?.url) cInsert(out.data.url);
+  });
+  cBody?.addEventListener("keydown", (e) => {
+    const menuOpen = !(form?.querySelector(".slash-menu") as HTMLElement | null)?.hidden;
+    if (e.key === "Enter" && !e.shiftKey && !menuOpen) {
+      e.preventDefault(); form?.requestSubmit();
+    }
+  });
+  cBody?.addEventListener("input", () => {
+    const menu = form?.querySelector(".slash-menu") as HTMLElement | null;
+    if (menu) menu.hidden = !/(^|\n)\/[a-z]*$/.test(cBody.value);
   });
   let sending = false;
   form?.addEventListener("submit", async (e) => {
@@ -182,6 +231,11 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
 </script>
 
 <style>
+  .comment-tools { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+  .comment-tools button, .comment-tools label, .slash-menu button { min-height: 44px; padding: 8px 14px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; }
+  .slash-menu { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+  .slash-menu[hidden] { display: none; }
+  .slash-menu button { text-align: left; border-radius: 10px; }
   .level-cta { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; padding: 16px 18px; }
   .level-cta p { margin: 0; font-size: 14.5px; line-height: 1.55; }
   .level-cta__actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px !important; }

@@ -34,16 +34,22 @@ interface Draft {
   timezone: string; location: string; join_url: string; cover_url: string;
   required_tier: TierSlot; status: "draft" | "published";
 }
+// Smart defaults (audit v2): reuse last timezone/tier/location/duration.
+const lastEvent = (): Partial<Draft> & { durationMin?: number } => {
+  try { return JSON.parse(localStorage.getItem("sdq-last-event") ?? "{}"); } catch { return {}; }
+};
 const blank = (): Draft => {
+  const last = lastEvent();
+  const tz = last.timezone && TIMEZONES.includes(last.timezone) ? last.timezone : "Asia/Singapore";
   const start = new Date(Date.now() + 86400000);
   start.setMinutes(0, 0, 0);
-  const end = new Date(start.getTime() + 3600000);
+  const end = new Date(start.getTime() + (last.durationMin ?? 60) * 60000);
   return {
     title: "", description: "",
-    starts: toLocalInput(start.toISOString(), "Asia/Singapore"),
-    ends: toLocalInput(end.toISOString(), "Asia/Singapore"),
-    timezone: "Asia/Singapore", location: "", join_url: "", cover_url: "",
-    required_tier: "standard", status: "draft",
+    starts: toLocalInput(start.toISOString(), tz),
+    ends: toLocalInput(end.toISOString(), tz),
+    timezone: tz, location: last.location ?? "", join_url: last.join_url ?? "", cover_url: "",
+    required_tier: last.required_tier ?? "standard", status: "draft",
   };
 };
 
@@ -87,7 +93,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
   };
   const edit = (patch: Partial<Draft>) => { setDraft((d) => d && { ...d, ...patch }); setDirty(true); };
 
-  const save = async () => {
+  const save = async (publish = false) => {
     if (!draft || busy) return;
     setBusy(true); setError("");
     try {
@@ -97,9 +103,14 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
         starts_at: fromLocalInput(draft.starts, draft.timezone),
         ends_at: fromLocalInput(draft.ends, draft.timezone),
         timezone: draft.timezone, location: draft.location, join_url: draft.join_url.trim(), cover_url: draft.cover_url.trim(),
-        required_tier: draft.required_tier, status: draft.status,
+        required_tier: draft.required_tier, status: publish ? "published" : draft.status,
       };
       await call("events", body);
+      try { localStorage.setItem("sdq-last-event", JSON.stringify({
+        timezone: draft.timezone, required_tier: draft.required_tier,
+        location: draft.location, join_url: draft.join_url,
+        durationMin: Math.max(15, Math.round((Date.parse(draft.ends) - Date.parse(draft.starts)) / 60000) || 60),
+      })); } catch { /* ignore */ }
       setDirty(false); setDraft(null); onSelect("");
       notify(draft.id ? "Event saved" : "Event created");
       await load();
@@ -150,8 +161,11 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
             <span className="cm-muted">{dirty ? "Unsaved changes" : "Saved"}</span>
             <span className="cm-actions">
               <button type="button" className="cm-ghost" onClick={() => void close()}>Cancel</button>
-              <button type="button" disabled={busy || !draft.title.trim()} onClick={() => void save()}>
-                {busy ? "Saving…" : "Save event"}
+              <button type="button" className="cm-ghost" disabled={busy || !draft.title.trim()} onClick={() => void save()}>
+                Save draft
+              </button>
+              <button type="button" disabled={busy || !draft.title.trim()} onClick={() => void save(true)}>
+                {busy ? "Saving…" : "Publish"}
               </button>
             </span>
           </>}>
@@ -169,7 +183,12 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
             <div className="cm-field">
               <label>Starts</label>
               <input type="datetime-local" value={draft.starts}
-                onChange={(e) => edit({ starts: e.target.value })} />
+                onChange={(e) => {
+                  const dur = Date.parse(draft.ends) - Date.parse(draft.starts);
+                  const ends = new Date(Date.parse(e.target.value) + (dur > 0 ? dur : 3600000));
+                  edit({ starts: e.target.value,
+                    ends: Number.isNaN(ends.getTime()) ? draft.ends : toLocalInput(ends.toISOString(), draft.timezone) });
+                }} />
             </div>
             <div className="cm-field">
               <label>Ends</label>
@@ -204,14 +223,6 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
               <label>Cover image URL</label>
               <input value={draft.cover_url} maxLength={500} inputMode="url"
                 onChange={(e) => edit({ cover_url: e.target.value })} placeholder="https://… (optional)" />
-            </div>
-            <div className="cm-field">
-              <label>Status</label>
-              <select value={draft.status}
-                onChange={(e) => edit({ status: e.target.value as Draft["status"] })}>
-                <option value="draft">Draft</option>
-                <option value="published">Published</option>
-              </select>
             </div>
           </div>
           {error && <p className="cm-error">{error}</p>}
