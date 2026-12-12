@@ -9,6 +9,7 @@ import {
   type PostRow,
 } from "./rules";
 import { getDb } from "./store";
+import { onLikeToggled } from "./gamification";
 
 const now = () => new Date().toISOString();
 const uid = () => crypto.randomUUID();
@@ -79,6 +80,8 @@ const POST_SELECT = `
          c.slug AS category_slug, c.label AS category_label,
          p.title, p.body, p.status, p.pinned, p.created_at,
          (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'post' AND l.target_id = p.id) AS like_count,
+         COALESCE((SELECT SUM(points) FROM community_point_events pe WHERE pe.user_id = p.author_id AND pe.community_id = p.community_id), 0) AS author_points,
+         (p.author_id = (SELECT m2.user_id FROM community_memberships m2 WHERE m2.community_id = p.community_id AND m2.status = 'active' ORDER BY m2.joined_at ASC LIMIT 1)) AS author_is_owner,
          (SELECT COUNT(*) FROM community_comments cm WHERE cm.post_id = p.id AND cm.status = 'published' AND cm.deleted_at IS NULL) AS comment_count,
          (SELECT MAX(cm.created_at) FROM community_comments cm WHERE cm.post_id = p.id AND cm.status = 'published' AND cm.deleted_at IS NULL) AS last_comment_at,
          (SELECT GROUP_CONCAT(name, '|') FROM (
@@ -262,6 +265,7 @@ export async function toggleLike(
     )
     .bind(targetType, targetId)
     .first<{ n: number }>();
+  await onLikeToggled(userId, targetType, targetId, !existing);
   return { liked: !existing, like_count: count?.n ?? 0 };
 }
 

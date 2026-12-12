@@ -2,6 +2,7 @@
 import { COMMUNITY_ID } from "./constants";
 import type { CourseRow, LessonRow, ModuleRow, TierSlot } from "./rules";
 import { getDb } from "./store";
+import { onLessonToggled } from "./gamification";
 
 export async function listCourses(userId: string | null): Promise<CourseRow[]> {
   const db = await getDb();
@@ -381,6 +382,7 @@ export async function toggleProgress(userId: string, lessonId: string): Promise<
     )
     .bind(userId, lessonId)
     .first<{ lesson_count: number; done_count: number }>();
+  await onLessonToggled(userId, lessonId, !existing);
   const lesson_count = row?.lesson_count ?? 0;
   const done_count = row?.done_count ?? 0;
   return {

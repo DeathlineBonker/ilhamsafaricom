@@ -194,6 +194,50 @@ const CALENDAR_DDL = [
      ON community_rsvps (event_id, status)`,
 ];
 
+const GAMIFICATION_DDL = [
+  `CREATE TABLE IF NOT EXISTS community_point_events (
+     id TEXT PRIMARY KEY,
+     community_id TEXT NOT NULL,
+     user_id TEXT NOT NULL,
+     source TEXT NOT NULL,
+     points INTEGER NOT NULL,
+     dedupe_key TEXT NOT NULL UNIQUE,
+     created_at TEXT NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_community_points_user
+     ON community_point_events (community_id, user_id, created_at)`,
+  `CREATE TABLE IF NOT EXISTS community_quests (
+     id TEXT PRIMARY KEY,
+     community_id TEXT NOT NULL REFERENCES community(id),
+     title TEXT NOT NULL,
+     description TEXT NOT NULL DEFAULT '',
+     points INTEGER NOT NULL DEFAULT 10,
+     required_tier TEXT NOT NULL DEFAULT 'standard',
+     status TEXT NOT NULL DEFAULT 'draft',
+     created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_community_quests_status
+     ON community_quests (community_id, status, created_at)`,
+  `CREATE TABLE IF NOT EXISTS community_quest_submissions (
+     id TEXT PRIMARY KEY,
+     community_id TEXT NOT NULL,
+     quest_id TEXT NOT NULL REFERENCES community_quests(id),
+     user_id TEXT NOT NULL,
+     body TEXT NOT NULL DEFAULT '',
+     link_url TEXT NOT NULL DEFAULT '',
+     status TEXT NOT NULL DEFAULT 'pending',
+     review_note TEXT NOT NULL DEFAULT '',
+     created_at TEXT NOT NULL,
+     reviewed_at TEXT,
+     reviewed_by TEXT
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_community_submissions_queue
+     ON community_quest_submissions (community_id, status, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_community_submissions_user
+     ON community_quest_submissions (quest_id, user_id, created_at)`,
+];
+
 let ready: Promise<void> | null = null;
 
 // Idempotent: safe on every request, runs the DDL once per Worker isolate.
@@ -204,7 +248,7 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // creation ahead of the new community_events/community_rsvps tables
     // (Slice 6), D1 rejected with "no such table", and every community
     // route 404'd. Existing tables masked this: their indexes never raced.
-    const all = [...DDL, ...FEED_DDL, ...TIER_DDL, ...INVITE_DDL, ...CLASSROOM_DDL, ...CLASSROOM_V2_DDL, ...CALENDAR_DDL];
+    const all = [...DDL, ...FEED_DDL, ...TIER_DDL, ...INVITE_DDL, ...CLASSROOM_DDL, ...CLASSROOM_V2_DDL, ...CALENDAR_DDL, ...GAMIFICATION_DDL];
     const isIndex = (s: string) => /^\s*CREATE INDEX/i.test(s);
     await Promise.all(all.filter((s) => !isIndex(s)).map((statement) => db.prepare(statement).run()));
     await Promise.all(all.filter(isIndex).map((statement) => db.prepare(statement).run()));
@@ -252,6 +296,26 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // (it previously ran 3 INSERT writes on every page load).
     await Promise.all(["standard", "premium", "vip"].map((slot) =>
       db.prepare("INSERT OR IGNORE INTO community_tiers (community_id, slot) VALUES (?, ?)").bind(COMMUNITY_ID, slot).run()));
+
+    // Slice 7 backfill: points for likes/progress that predate point events.
+    await db.prepare(
+      `INSERT OR IGNORE INTO community_point_events (id, community_id, user_id, source, points, dedupe_key, created_at)
+       SELECT 'bf-' || l.target_type || '-' || l.user_id || '-' || l.target_id, l.community_id,
+              CASE l.target_type WHEN 'post' THEN p.author_id ELSE cm.author_id END,
+              'like_' || l.target_type, 1,
+              'like_' || l.target_type || ':' || l.user_id || ':' || l.target_id, l.created_at
+       FROM community_likes l
+       LEFT JOIN community_posts p ON l.target_type = 'post' AND p.id = l.target_id
+       LEFT JOIN community_comments cm ON l.target_type = 'comment' AND cm.id = l.target_id
+       WHERE COALESCE(p.author_id, cm.author_id) IS NOT NULL
+         AND COALESCE(p.author_id, cm.author_id) != l.user_id`,
+    ).run();
+    await db.prepare(
+      `INSERT OR IGNORE INTO community_point_events (id, community_id, user_id, source, points, dedupe_key, created_at)
+       SELECT 'bf-lesson-' || user_id || '-' || lesson_id, ?, user_id, 'lesson', 2,
+              'lesson:' || user_id || ':' || lesson_id, completed_at
+       FROM community_progress`,
+    ).bind(COMMUNITY_ID).run();
     const now = new Date().toISOString();
     await db
       .prepare(

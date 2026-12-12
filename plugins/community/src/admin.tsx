@@ -10,6 +10,7 @@ const OverviewTab = lazy(() => import("./admin/OverviewTab").then((m) => ({ defa
 const MembersTab = lazy(() => import("./admin/MembersTab").then((m) => ({ default: m.MembersTab })));
 const ClassroomTab = lazy(() => import("./admin/ClassroomTab").then((m) => ({ default: m.ClassroomTab })));
 const EventsTab = lazy(() => import("./admin/EventsTab").then((m) => ({ default: m.EventsTab })));
+const QuestsTab = lazy(() => import("./admin/QuestsTab").then((m) => ({ default: m.QuestsTab })));
 const PlansTab = lazy(() => import("./admin/PlansTab").then((m) => ({ default: m.PlansTab })));
 const SettingsTab = lazy(() => import("./admin/SettingsTab").then((m) => ({ default: m.SettingsTab })));
 import type { CommunitySummary } from "./rules";
@@ -19,6 +20,7 @@ const TABS = [
   ["members", "Members"],
   ["classroom", "Classroom"],
   ["events", "Events"],
+  ["quests", "Quests"],
   ["plans", "Plans & Invites"],
   ["settings", "Settings"],
 ] as const;
@@ -132,6 +134,9 @@ function CommunityAdmin() {
         <a href={`/community/${slug}`} target="_blank" rel="noreferrer">View community ↗</a>
         <a href={`/community/${slug}/classroom`} target="_blank" rel="noreferrer">Classroom ↗</a>
         <a href={`/community/${slug}/calendar`} target="_blank" rel="noreferrer">Calendar ↗</a>
+        <a href={`/community/${slug}/members`} target="_blank" rel="noreferrer">Members ↗</a>
+        <a href={`/community/${slug}/quests`} target="_blank" rel="noreferrer">Quests ↗</a>
+        <a href={`/community/${slug}/leaderboard`} target="_blank" rel="noreferrer">Leaderboards ↗</a>
         <a href={`/community/${slug}/plans`} target="_blank" rel="noreferrer">Plans ↗</a>
         <a href={`/community/${slug}/about`} target="_blank" rel="noreferrer">About ↗</a>
       </p>
@@ -173,6 +178,12 @@ function CommunityAdmin() {
         <div hidden={route.tab !== "events"}>
           <EventsTab {...tabProps}
             selection={tabState.current.events?.selection ?? ""} onSelect={onSelect} />
+        </div>
+      )}
+      {visited.has("quests") && (
+        <div hidden={route.tab !== "quests"}>
+          <QuestsTab {...tabProps}
+            selection={tabState.current.quests?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
       {visited.has("plans") && (

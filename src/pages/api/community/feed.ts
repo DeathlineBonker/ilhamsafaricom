@@ -20,6 +20,7 @@ import {
 import { ensureMember } from "../../../../plugins/community/src/store";
 import { toggleProgress } from "../../../../plugins/community/src/classroom";
 import { setRsvp } from "../../../../plugins/community/src/events";
+import { submitQuest } from "../../../../plugins/community/src/gamification";
 
 export const prerender = false;
 
@@ -87,6 +88,11 @@ export const POST: APIRoute = async ({ locals, request }) => {
       if (!b.event_id || (b.status !== "going" && b.status !== "not_going"))
         return json({ error: "Missing event or status" }, 400);
       return json(await setRsvp(user.id, user.role ?? 10, b.event_id, b.status));
+    }
+    if (body.action === "submit-quest") {
+      const b = body as { quest_id?: string; body?: string; link_url?: string };
+      if (!b.quest_id) return json({ error: "Missing quest_id" }, 400);
+      return json(await submitQuest(author, b.quest_id, b.body ?? "", b.link_url ?? ""));
     }
     return json({ error: "Unknown action" }, 400);
   } catch (e) {

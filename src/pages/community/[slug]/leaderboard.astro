@@ -1,0 +1,69 @@
+---
+// Leaderboards (Slice 7), Skool pattern: 7-day / 30-day / all-time points.
+import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { communityNotFound } from "../../../../plugins/community/src/notfound";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { leaderboard, type LeaderboardPeriod } from "../../../../plugins/community/src/gamification";
+import { levelForPoints, pointsToNextLevel } from "../../../../plugins/community/src/rules";
+import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+
+const { slug } = Astro.params;
+if (slug !== COMMUNITY_SLUG) return communityNotFound();
+const community = await getCommunityBySlug(slug);
+if (!community) return communityNotFound();
+const user = Astro.locals.user;
+if (community.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
+if (user) await ensureMember(community.id, user);
+const raw = Astro.url.searchParams.get("period");
+const period: LeaderboardPeriod = raw === "7d" || raw === "all" ? raw : "30d";
+const [memberCount, rows] = await Promise.all([countMembers(community.id), leaderboard(period)]);
+const initialsOf = (name: string) =>
+  (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+const me = user ? rows.find((r) => r.user_id === user.id) : undefined;
+const tabs = [["7d", "7-day"], ["30d", "30-day"], ["all", "All-time"]] as const;
+---
+
+<CommunityLayout title="Leaderboards" community={community} memberCount={memberCount}
+  isMember={!!user} role={user?.role ?? 0} activeTab="leaderboard">
+  <div class="periods" role="tablist" aria-label="Period">
+    {tabs.map(([id, label]) => (
+      <a href={`${COMMUNITY_PATH}/leaderboard?period=${id}`} role="tab"
+        aria-selected={period === id} class:list={["period", { "period--on": period === id }]}>{label}</a>
+    ))}
+  </div>
+  {me && (
+    <p class="me">You: Level {levelForPoints(me.total_points)} · {me.total_points} points total
+      {pointsToNextLevel(me.total_points) !== null &&
+        <> · {pointsToNextLevel(me.total_points)} points to level {levelForPoints(me.total_points) + 1}</>}
+    </p>
+  )}
+  {rows.length === 0 && <p class="empty">No points yet. Like, learn, finish a quest.</p>}
+  <ol class="board">
+    {rows.map((r, i) => (
+      <li class:list={["row", { "row--me": user?.id === r.user_id }]}>
+        <span class="rank">{i + 1}</span>
+        <span class="avatar">{initialsOf(r.display_name)}<i>{levelForPoints(r.total_points)}</i></span>
+        <span class="name">{r.display_name || "Member"}{r.is_owner === 1 && <span title="Owner"> 👑</span>}
+          <small>Level {levelForPoints(r.total_points)}</small></span>
+        <strong>{r.points}<small> pts</small></strong>
+      </li>
+    ))}
+  </ol>
+</CommunityLayout>
+
+<style>
+  .periods { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+  .period { padding: 8px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 24%, transparent); color: inherit; text-decoration: none; font-size: 14px; font-weight: 600; opacity: 0.75; }
+  .period--on { background: #3f5244; border-color: #3f5244; color: #fbf9f5; opacity: 1; }
+  .me { font-size: 14px; font-weight: 600; margin: 0 0 16px; }
+  .empty { opacity: 0.65; }
+  .board { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .row { display: flex; align-items: center; gap: 14px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 12px 16px; }
+  .row--me { border-color: #3f5244; box-shadow: inset 0 0 0 1px #3f5244; }
+  .rank { width: 28px; text-align: center; font-weight: 750; opacity: 0.7; flex: none; }
+  .avatar { position: relative; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-size: 12.5px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); flex: none; }
+  .avatar i { position: absolute; right: -6px; bottom: -6px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 10px; font-style: normal; display: grid; place-items: center; border: 2px solid var(--color-bg, #fff); }
+  .name { flex: 1; min-width: 0; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .name small { display: block; font-weight: 500; font-size: 12px; opacity: 0.6; }
+  .row strong small { font-weight: 500; opacity: 0.6; }
+</style>

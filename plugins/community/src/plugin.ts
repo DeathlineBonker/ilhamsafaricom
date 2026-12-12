@@ -7,6 +7,7 @@ import {
   INVITES_ROUTE,
   MEMBERS_ROUTE,
   OVERVIEW_ROUTE,
+  QUESTS_ROUTE,
   MODERATE_ROUTE,
   MODERATION_ROUTE,
   PLUGIN_ID,
@@ -22,6 +23,7 @@ import {
   inviteInputSchema,
   membersInputSchema,
   moderationInputSchema,
+  questInputSchema,
   summaryInputSchema,
   tierInputSchema,
   updateInputSchema,
@@ -35,6 +37,7 @@ const invites = () => import("./invites");
 const classroom = () => import("./classroom");
 const members = () => import("./members");
 const events = () => import("./events");
+const gamification = () => import("./gamification");
 
 export function createPlugin() {
   return definePlugin({
@@ -236,6 +239,36 @@ export function createPlugin() {
             return out;
           }
           return e.listEventsAdmin();
+        },
+      },
+      [QUESTS_ROUTE]: {
+        input: questInputSchema,
+        permission: "plugins:manage",
+        request: { body: "json" },
+        handler: async (ctx: any) => {
+          const i = questInputSchema.parse(ctx.input);
+          const g = await gamification();
+          const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
+          if (i.action === "create") {
+            const out = await g.createQuest(i);
+            await (await members()).logAdmin(actor, "quest.create", out.id);
+            return out;
+          }
+          if (i.action === "update" && i.id) return g.updateQuest(i.id, i);
+          if (i.action === "delete" && i.id) {
+            const out = await g.deleteQuest(i.id);
+            await (await members()).logAdmin(actor, "quest.delete", i.id);
+            return out;
+          }
+          if (i.action === "review" && i.submission_id && i.decision) {
+            const out = await g.reviewSubmission(actor, i.submission_id, i.decision, i.review_note ?? "");
+            await (await members()).logAdmin(actor, `quest.${i.decision}`, i.submission_id);
+            return out;
+          }
+          const [quests, submissions] = await Promise.all([
+            g.listQuestsAdmin(), g.listSubmissions("pending"),
+          ]);
+          return { quests, submissions };
         },
       },
       [MEMBERS_ROUTE]: {
