@@ -122,6 +122,9 @@ export interface PostRow {
   commenter_names: string | null;
   author_points?: number;
   author_is_owner?: number;
+  author_tier?: string;
+  author_joined_at?: string | null;
+  author_bio?: string;
 }
 
 export interface CommentRow {

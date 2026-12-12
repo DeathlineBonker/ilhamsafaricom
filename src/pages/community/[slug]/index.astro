@@ -4,7 +4,8 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import PostCard from "../../../components/community/PostCard.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { listCategories, listPosts } from "../../../../plugins/community/src/feed";
+import { listCategories, listPosts, type FeedSort } from "../../../../plugins/community/src/feed";
+import { TIER_LABELS, levelForPoints, levelTitle, pointsToNextLevel, type TierSlot } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug, isMember } from "../../../../plugins/community/src/store";
 import { redeemInvite } from "../../../../plugins/community/src/invites";
 import { nextEvent } from "../../../../plugins/community/src/events";
@@ -28,14 +29,29 @@ if (user && (community.join_mode !== "invite" || (await isMember(community.id, u
 const category = Astro.url.searchParams.get("category");
 const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
 const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
+const sortParam = Astro.url.searchParams.get("sort");
+const sort: FeedSort = sortParam === "new" || sortParam === "top" ? sortParam : "default";
 const upcomingEvent = privateGate ? null : await nextEvent(user?.id ?? null).catch(() => null);
 const [memberCount, categories, feed] = await Promise.all([
   countMembers(community.id),
-  ...(privateGate ? [[], { posts: [], total: 0 }] : [listCategories(), listPosts(category, page, 30, q || null)]),
+  ...(privateGate ? [[], { posts: [], total: 0 }] : [listCategories(), listPosts(category, page, 30, q || null, sort)]),
 ]) as [number, Awaited<ReturnType<typeof listCategories>>, Awaited<ReturnType<typeof listPosts>>];
 const pages = Math.max(1, Math.ceil(feed.total / 30));
-const pageHref = (p: number) =>
-  `${COMMUNITY_PATH}?page=${p}${category ? `&category=${encodeURIComponent(category)}` : ""}${q ? `&q=${encodeURIComponent(q)}` : ""}`;
+const feedHref = (over: { page?: number; category?: string | null; sort?: FeedSort; q?: string | null }) => {
+  const params = new URLSearchParams();
+  const cat = over.category === undefined ? category : over.category;
+  const srt = over.sort ?? sort;
+  if (cat) params.set("category", cat);
+  const query = over.q === undefined ? q : over.q;
+  if (query) params.set("q", query);
+  if (srt !== "default") params.set("sort", srt);
+  if (over.page && over.page > 1) params.set("page", String(over.page));
+  const qs = params.toString();
+  return qs ? `${COMMUNITY_PATH}?${qs}` : COMMUNITY_PATH;
+};
+const pageHref = (p: number) => feedHref({ page: p });
+const authors = [...new Map(feed.posts.map((post) => [post.author_id, post])).values()];
+const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 ---
 
 <CommunityLayout
@@ -76,26 +92,34 @@ const pageHref = (p: number) =>
     </form>
   )}
   {upcomingEvent && (
-    <a class="event-banner" href={`${COMMUNITY_PATH}/calendar`}>
+    <p class="event-line">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
-      <span><strong>{upcomingEvent.title}</strong> · {new Intl.DateTimeFormat("en-GB", { timeZone: upcomingEvent.timezone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(upcomingEvent.starts_at))} · {upcomingEvent.going_count} going</span>
-      <span class="event-banner__cta">View calendar →</span>
-    </a>
+      <a href={`${COMMUNITY_PATH}/calendar`}><strong>{upcomingEvent.title}</strong></a>
+      <span>is happening {new Intl.DateTimeFormat("en-GB", { timeZone: upcomingEvent.timezone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(upcomingEvent.starts_at))} · {upcomingEvent.going_count} going</span>
+    </p>
   )}
   <form class="feed-search" method="get" role="search">
     {category && <input type="hidden" name="category" value={category} />}
+    {sort !== "default" && <input type="hidden" name="sort" value={sort} />}
     <input type="search" name="q" value={q} placeholder="Search posts" aria-label="Search posts" maxlength="100" />
     <button type="submit">Search</button>
-    {q && <a href={category ? `${COMMUNITY_PATH}?category=${encodeURIComponent(category)}` : COMMUNITY_PATH}>Clear</a>}
+    {q && <a href={feedHref({ q: null })}>Clear</a>}
   </form>
-  <nav class="pills" aria-label="Categories">
-    <a href={COMMUNITY_PATH} class:list={["pill", { "pill--active": !category }]}>All</a>
-    {categories.map((c) => (
-      <a href={`${COMMUNITY_PATH}?category=${encodeURIComponent(c.slug)}`} class:list={["pill", { "pill--active": category === c.slug }]}>
-        {c.label}
-      </a>
-    ))}
-  </nav>
+  <div class="pills-row">
+    <nav class="pills" aria-label="Categories">
+      <a href={feedHref({ category: null })} class:list={["pill", { "pill--active": !category }]}>All</a>
+      {categories.map((c) => (
+        <a href={feedHref({ category: c.slug })} class:list={["pill", { "pill--active": category === c.slug }]}>
+          {c.label}
+        </a>
+      ))}
+    </nav>
+    <nav class="sort" aria-label="Sort posts">
+      <a href={feedHref({ sort: "default" })} class:list={[{ "is-active": sort === "default" }]}>Default</a>
+      <a href={feedHref({ sort: "new" })} class:list={[{ "is-active": sort === "new" }]}>New</a>
+      <a href={feedHref({ sort: "top" })} class:list={[{ "is-active": sort === "top" }]}>Top</a>
+    </nav>
+  </div>
   <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={(user?.role ?? 0) >= 20} />)}</div>
   {privateGate ? (
     <p class="empty">This community is private. <a href={`${COMMUNITY_PATH}/join`}>Join</a> or <a href={`${COMMUNITY_PATH}/sign-in`}>sign in</a> to see inside.</p>
@@ -107,9 +131,31 @@ const pageHref = (p: number) =>
       {page < pages && <a href={pageHref(page + 1)}>Next</a>}
     </nav>
   )}
+  {authors.map((post) => {
+    const level = levelForPoints(post.author_points ?? 0);
+    const toNext = pointsToNextLevel(post.author_points ?? 0);
+    return (
+      <dialog class="profile" id={`author-${post.author_id}`} aria-label={post.author_name || "Member"}>
+        <form method="dialog"><button class="profile__close" aria-label="Close">✕</button></form>
+        <span class="profile__avatar">{initialsOf(post.author_name)}<i>{level}</i></span>
+        <h2>{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</h2>
+        <p class="profile__level">Level {level} - {levelTitle(level)}</p>
+        <p class="profile__meta">{post.author_points ?? 0} points{toNext !== null && <> · {toNext} {toNext === 1 ? "point" : "points"} to level up</>}</p>
+        <p class="profile__meta">{TIER_LABELS[(post.author_tier ?? "standard") as TierSlot] ?? post.author_tier}{post.author_joined_at && <> · Joined {new Date(post.author_joined_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</>}</p>
+        {post.author_bio && <p class="profile__bio">{post.author_bio}</p>}
+      </dialog>
+    );
+  })}
 </CommunityLayout>
 
 <script>
+  document.querySelectorAll("[data-author]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const dlg = document.getElementById(`author-${(el as HTMLElement).dataset.author}`) as HTMLDialogElement | null;
+      dlg?.showModal();
+      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); }, { once: true });
+    });
+  });
   // Staff post overflow: pin/unpin (Skool pattern), reload so pinned order applies.
   document.querySelectorAll(".post__menu-btn").forEach((btn) => {
     btn.addEventListener("click", (e) => {
@@ -229,7 +275,22 @@ const pageHref = (p: number) =>
   .composer__row { display: flex; justify-content: space-between; gap: 12px; }
   .composer__row button { padding: 8px 20px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; background: #3f5244; color: #fbf9f5; } .composer__row button:disabled { opacity: 0.55; }
   .form-note { font-size: 13px; opacity: 0.75; }
-  .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+  .pills-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; margin-bottom: 18px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; flex: 1; min-width: 0; }
+  .sort { display: flex; gap: 4px; }
+  .sort a { padding: 6px 12px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: inherit; text-decoration: none; opacity: 0.65; }
+  .sort a.is-active { background: #fdf3c4; color: #1c1a18; opacity: 1; }
+  .event-line { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; text-align: center; margin: 0 0 16px; font-size: 14px; }
+  .event-line a { color: inherit; }
+  .profile { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 30px 28px; width: min(420px, calc(100vw - 32px)); position: fixed; inset: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 32px); overflow-y: auto; text-align: center; }
+  .profile::backdrop { background: rgba(20,18,16,0.55); }
+  .profile__avatar { position: relative; width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; margin: 0 auto; font-size: 22px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); }
+  .profile__avatar i { position: absolute; right: -4px; bottom: -4px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 12px; font-style: normal; display: grid; place-items: center; border: 2px solid var(--color-bg, #fff); }
+  .profile h2 { margin: 14px 0 2px; font-size: 21px; overflow-wrap: anywhere; }
+  .profile__level { margin: 6px 0 0; color: #2563eb; font-weight: 650; font-size: 14.5px; }
+  .profile__meta { margin: 2px 0; font-size: 13.5px; opacity: 0.72; }
+  .profile__bio { font-size: 14.5px; line-height: 1.55; }
+  .profile__close { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; cursor: pointer; }
   .pill { padding: 6px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 550; color: inherit; text-decoration: none; background: color-mix(in srgb, currentColor 7%, transparent); }
   .pill--active { background: #1c1a18; }
   a.pill--active { color: #fbf9f5; }
@@ -250,6 +311,4 @@ const pageHref = (p: number) =>
   .feed-search a { color: inherit; font-size: 13.5px; font-weight: 600; }
   .pager { display: flex; gap: 16px; align-items: center; margin-top: 20px; font-size: 14px; }
   .pager a { color: inherit; font-weight: 600; }
-  .event-banner { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; padding: 12px 16px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; color: inherit; text-decoration: none; font-size: 14px; }
-  .event-banner__cta { margin-left: auto; font-weight: 700; white-space: nowrap; }
 </style>

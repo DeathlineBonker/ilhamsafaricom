@@ -2,9 +2,9 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { communityOwner, countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { listTiers } from "../../../../plugins/community/src/tiers";
-import { listReviews } from "../../../../plugins/community/src/reviews";
+import { listReviews, type ReviewSort } from "../../../../plugins/community/src/reviews";
 import { communityJsonLd } from "../../../../plugins/community/src/seo";
 
 const { slug } = Astro.params;
@@ -12,7 +12,8 @@ if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const user = Astro.locals.user;
-const [memberCount, tiers, reviewData] = await Promise.all([countMembers(community.id), listTiers(), listReviews().catch(() => ({ reviews: [], average: 0, count: 0 }))]);
+const reviewSort: ReviewSort = Astro.url.searchParams.get("sort") === "recent" ? "recent" : "top";
+const [memberCount, tiers, reviewData, owner] = await Promise.all([countMembers(community.id), listTiers(), listReviews(false, reviewSort).catch(() => ({ reviews: [], average: 0, count: 0 })), communityOwner().catch(() => null)]);
 const stars = (n: number) => "★".repeat(n) + "☆".repeat(5 - n);
 const standard = tiers.find((t) => t.slot === "standard");
 const priceLine = standard && standard.active === 1 ? (standard.price_label || "Free") : "Paid";
@@ -30,29 +31,50 @@ const privateGate = community.visibility === "private" && !user;
   jsonLd={communityJsonLd({ name: community.name, description: community.description, url: Astro.url.href, image: community.cover_url, memberCount, rating: reviewData.count ? { average: reviewData.average, count: reviewData.count } : null })}
 >
   <div class="about-card">
-    {!privateGate && community.cover_url && <img class="about-cover" src={community.cover_url} alt="" decoding="async" fetchpriority="high" />}
     <div class="about-body">
     <h2>{community.name}</h2>
+    {!privateGate && reviewData.count > 0 && (
+      <p class="about-rating"><span aria-hidden="true">{stars(Math.round(reviewData.average))}</span> {reviewData.average.toFixed(1)} · {reviewData.count} review{reviewData.count === 1 ? "" : "s"}</p>
+    )}
+    {!privateGate && community.cover_url && <img class="about-cover" src={community.cover_url} alt="" decoding="async" fetchpriority="high" />}
     <p class="about-meta">
       {community.visibility === "private" ? "Private" : "Public"} · {memberCount} member{memberCount === 1 ? "" : "s"}{!privateGate && ` · ${priceLine}`}
     </p>
-    {!privateGate && <p class="about-owner">By Ilham Safari</p>}
+    {!privateGate && owner?.display_name && <p class="about-owner">By {owner.display_name} <span title="Owner">👑</span></p>}
     {!privateGate && <p class="about">{community.description}</p>}
     {!user && <a class="join" href={`${COMMUNITY_PATH}/join`}>JOIN GROUP</a>}
     </div>
   </div>
   {!privateGate && (
     <section class="reviews">
-      <h3>Member reviews{reviewData.count > 0 && <span class="avg"> {stars(Math.round(reviewData.average))} {reviewData.average.toFixed(1)} ({reviewData.count})</span>}</h3>
-      {reviewData.reviews.map((r) => (
-        <article class="review">
-          <p class="review-head"><strong>{r.author_name || "Member"}</strong> <span aria-label={`${r.rating} of 5`}>{stars(r.rating)}</span></p>
-          {r.body && <p class="review-body">{r.body}</p>}
+      <div class="reviews-head">
+        <h3>{reviewData.count} review{reviewData.count === 1 ? "" : "s"}</h3>
+        {reviewData.count > 1 && (
+          <nav class="reviews-sort" aria-label="Sort reviews">
+            <a href="?sort=top" class:list={[{ "is-active": reviewSort === "top" }]}>Top</a>
+            <a href="?sort=recent" class:list={[{ "is-active": reviewSort === "recent" }]}>Recent</a>
+          </nav>
+        )}
+      </div>
+      {user && (
+        <button type="button" class="write-prompt" id="write-review-open">Write a review...</button>
+      )}
+      <div id="review-list">
+      {reviewData.reviews.map((r, i) => (
+        <article class="review" hidden={i >= 5}>
+          <span class="review-avatar">{(r.author_name || "M").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</span>
+          <div>
+            <p class="review-head"><strong>{r.author_name || "Member"}</strong> <span aria-label={`${r.rating} of 5`}>{stars(r.rating)}</span></p>
+            {r.body && <p class="review-body">{r.body}</p>}
+            <p class="review-date">{new Date(r.created_at).toLocaleDateString("en-GB", { month: "short", year: "numeric" })}</p>
+          </div>
         </article>
       ))}
+      </div>
       {reviewData.count === 0 && <p class="review-empty">No reviews yet.</p>}
+      {reviewData.reviews.length > 5 && <button type="button" class="see-more" id="reviews-more">See more</button>}
       {user && (
-        <form id="review-form">
+        <form id="review-form" hidden>
           <label>Your rating
             <select name="rating" required>
               <option value="5">★★★★★</option><option value="4">★★★★☆</option>
@@ -67,6 +89,16 @@ const privateGate = community.visibility === "private" && !user;
     </section>
   )}
   <script>
+    document.getElementById("write-review-open")?.addEventListener("click", (e) => {
+      (e.currentTarget as HTMLElement).hidden = true;
+      const form = document.getElementById("review-form") as HTMLFormElement;
+      form.hidden = false;
+      form.querySelector("textarea")?.focus();
+    });
+    document.getElementById("reviews-more")?.addEventListener("click", (e) => {
+      document.querySelectorAll("#review-list .review[hidden]").forEach((el) => ((el as HTMLElement).hidden = false));
+      (e.currentTarget as HTMLElement).hidden = true;
+    });
     document.getElementById("review-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const f = e.target as HTMLFormElement;
@@ -84,14 +116,27 @@ const privateGate = community.visibility === "private" && !user;
 <style>
   .about-card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; overflow: hidden; }
   .about-body { padding: 22px; }
-  .about-cover { width: 100%; max-width: none; aspect-ratio: 16/9; object-fit: cover; object-position: center; display: block; }
+  .about-cover { width: 100%; max-width: none; aspect-ratio: 16/9; object-fit: cover; object-position: center; display: block; border-radius: 12px; margin-top: 16px; }
+  .about-rating { margin: 6px 0 0; font-size: 14.5px; font-weight: 600; }
+  .about-rating span { color: #d9a514; letter-spacing: 2px; }
   .about-card h2 { margin: 0; font-size: 24px; }
   .about-meta { margin: 8px 0 0; font-size: 14px; opacity: 0.7; }
   .about-owner { margin: 10px 0 0; font-size: 14px; font-weight: 600; }
   .about { font-size: 16px; line-height: 1.65; max-width: 62ch; }
   .join { display: block; margin-top: 18px; padding: 13px; border-radius: 8px; background: #f5c518; color: #1c1a18; text-decoration: none; font-weight: 750; font-size: 14px; letter-spacing: 0.04em; text-align: center; }
   .reviews { margin-top: 18px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 22px; }
-  .reviews h3 { margin: 0 0 12px; font-size: 18px; }
+  .reviews-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .reviews h3 { margin: 0; font-size: 18px; }
+  .reviews-sort { display: flex; gap: 6px; }
+  .reviews-sort a { padding: 6px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: inherit; text-decoration: none; background: color-mix(in srgb, currentColor 7%, transparent); }
+  .reviews-sort a.is-active { background: #1c1a18; color: #fbf9f5; }
+  .write-prompt { display: block; width: 100%; text-align: left; padding: 12px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); color: inherit; opacity: 0.75; font: inherit; font-size: 14.5px; cursor: pointer; margin-bottom: 8px; }
+  .review { display: flex; gap: 12px; }
+  .review[hidden] { display: none; }
+  .review-avatar { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); flex: none; }
+  .review-date { margin: 4px 0 0; font-size: 12.5px; opacity: 0.6; }
+  .see-more { display: block; width: 100%; margin-top: 14px; padding: 10px; border-radius: 8px; border: 0; background: color-mix(in srgb, currentColor 9%, transparent); color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
+  #review-form[hidden] { display: none; }
   .avg { font-size: 14px; opacity: 0.75; font-weight: 600; }
   .review { padding: 10px 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
   .review-head { margin: 0; font-size: 14px; }

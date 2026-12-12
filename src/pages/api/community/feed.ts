@@ -19,7 +19,7 @@ import {
   editPostSchema,
   toggleLikeSchema,
 } from "../../../../plugins/community/src/rules";
-import { ensureMember } from "../../../../plugins/community/src/store";
+import { ensureMember, leaveCommunity } from "../../../../plugins/community/src/store";
 import { toggleProgress } from "../../../../plugins/community/src/classroom";
 import { setRsvp } from "../../../../plugins/community/src/events";
 import { submitQuest } from "../../../../plugins/community/src/gamification";
@@ -43,6 +43,10 @@ export const POST: APIRoute = async ({ locals, request }) => {
     | { action?: string }
     | null;
   if (!body?.action) return json({ error: "Missing action" }, 400);
+  if (body.action === "leave-community") {
+    const out = await leaveCommunity(user.id);
+    return json(out, out.ok ? 200 : 403);
+  }
   await ensureMember(COMMUNITY_ID, user);
   const author = { id: user.id, role: user.role ?? 10 };
   try {

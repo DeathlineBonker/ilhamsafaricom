@@ -7,13 +7,16 @@ export interface Review {
   id: string; user_id: string; author_name: string;
   rating: number; body: string; status: string; created_at: string;
 }
-export async function listReviews(includeHidden = false): Promise<{ reviews: Review[]; average: number; count: number }> {
+export type ReviewSort = "top" | "recent";
+export const reviewOrder = (sort: ReviewSort) =>
+  sort === "top" ? "r.rating DESC, r.created_at DESC" : "r.created_at DESC";
+export async function listReviews(includeHidden = false, sort: ReviewSort = "top"): Promise<{ reviews: Review[]; average: number; count: number }> {
   const db = await getDb();
   const rows = await db.prepare(
     `SELECT r.id, r.user_id, COALESCE(p.display_name,'') AS author_name, r.rating, r.body, r.status, r.created_at
      FROM community_reviews r LEFT JOIN community_profiles p ON p.user_id = r.user_id
      WHERE r.community_id = ? ${includeHidden ? "" : "AND r.status = 'visible'"}
-     ORDER BY r.created_at DESC LIMIT 100`,
+     ORDER BY ${reviewOrder(sort)} LIMIT 100`,
   ).bind(COMMUNITY_ID).all<Review>();
   const reviews = rows.results ?? [];
   const visible = reviews.filter((r) => r.status === "visible");

@@ -30,9 +30,9 @@ const ago = (iso: string) => {
   )}
   {post.pinned === 1 && <span class="post__pin"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 17v5M9 3h6l1 7 3 3H5l3-3 1-7Z"/></svg> Pinned</span>}
   <header class="post__head">
-    <span class="post__avatar">{initials}<i title={`Level ${levelForPoints(post.author_points ?? 0)}`}>{levelForPoints(post.author_points ?? 0)}</i></span>
+    <button type="button" class="post__avatar" data-author={post.author_id} aria-label={`View ${post.author_name || "Member"} profile`}>{initials}<i title={`Level ${levelForPoints(post.author_points ?? 0)}`}>{levelForPoints(post.author_points ?? 0)}</i></button>
     <span>
-      <strong class="post__author">{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</strong>
+      <button type="button" class="post__author" data-author={post.author_id}>{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</button>
       <span class="post__meta">{date}{post.category_label ? ` · ${post.category_label}` : ""}{post.edited_at ? " · edited" : ""}</span>
     </span>
   </header>
@@ -62,7 +62,7 @@ const ago = (iso: string) => {
       </span>
     )}
     {post.last_comment_at && (
-      <a class="post__new" href={`${base}/feed/${post.id}`}>New comment {ago(post.last_comment_at)}</a>
+      <a class="post__new" href={`${base}/feed/${post.id}`}>{Date.now() - new Date(post.last_comment_at).getTime() < 86400000 ? "New" : "Last"} comment {ago(post.last_comment_at)}</a>
     )}
   </footer>
 </article>
@@ -74,7 +74,9 @@ const ago = (iso: string) => {
   .post__head { display: flex; gap: 10px; align-items: center; }
   .post__avatar { position: relative; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); flex: none; }
   .post__avatar i { position: absolute; right: -6px; bottom: -6px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 10px; font-style: normal; display: grid; place-items: center; border: 2px solid var(--color-bg, #fff); }
-  .post__author { display: block; font-size: 14px; }
+  .post__author { display: block; font-size: 14px; font-weight: 700; background: none; border: 0; padding: 0; font-family: inherit; color: inherit; cursor: pointer; text-align: left; }
+  .post__author:hover { text-decoration: underline; text-underline-offset: 3px; }
+  button.post__avatar { border: 0; font-family: inherit; color: inherit; cursor: pointer; }
   .post__meta { display: block; font-size: 12px; opacity: 0.6; }
   .post__title { display: block; margin-top: 12px; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; color: inherit; text-decoration: none; }
   .post__title:hover { text-decoration: underline; text-underline-offset: 3px; }
