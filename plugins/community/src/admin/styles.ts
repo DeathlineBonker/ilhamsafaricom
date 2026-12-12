@@ -282,5 +282,28 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-root .cm-seg button{flex:1;padding:10px 6px}
 .cm-gate-effective{white-space:normal}
 }
+
+/* Mobile manage layer */
+@media(max-width:640px){
+.cm-root button{min-height:44px}
+.cm-root button.cm-ghost,.cm-root button.cm-danger{min-height:44px}
+.cm-root button.cm-icon-btn{width:44px;height:44px;min-height:44px}
+.cm-root button.cm-tool{width:44px;height:44px;min-height:44px}
+.cm-root button.cm-tool--label{width:auto}
+.cm-root .cm-module-toggle{width:44px;height:44px}
+.cm-menu button{min-height:44px}
+.cm-tabs button{min-height:44px;padding:12px 2px}
+.cm-root input:not([type=checkbox]):not([type=radio]),.cm-root select,.cm-root textarea{font-size:16px;min-height:44px}
+.cm-root td select{font-size:16px;min-height:44px}
+.cm-dialog-backdrop{padding:12px;align-items:flex-end}
+.cm-dialog{width:100%;max-height:calc(100dvh - 24px);overflow-y:auto;padding:22px 18px;border-radius:16px 16px 0 0}
+.cm-table-wrap{margin:0 -16px;padding:0 16px}
+.cm-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cm-section-head{flex-wrap:wrap}
+.cm-field-row select{min-width:0;flex:1}
+.cm-review input{min-width:0}
+.cm-filters input,.cm-filters select{flex:1 1 100%}
+}
+@media(max-width:400px){.cm-stats{grid-template-columns:1fr 1fr}.cm-root{padding:14px 8px 28px}}
 `;
 

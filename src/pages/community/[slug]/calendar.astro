@@ -447,4 +447,5 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
   .event-editor__foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
   .event-editor__save { font: inherit; font-size: 13.5px; font-weight: 700; padding: 8px 18px; border-radius: 999px; border: 0; cursor: pointer; background: #3f5244; color: #fbf9f5; }
   .event-editor__save:disabled { opacity: 0.55; cursor: wait; }
+@media(max-width:640px){.cal-toggle a{width:44px;height:44px}.cal-month a{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px}.cal-today,.cal-add{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.cal-chip{min-height:28px;padding:4px 3px}.cal-cell{min-height:72px}.event{flex-direction:column;align-items:stretch}.event__thumb{flex-basis:auto;width:100%}.event-modal,.event-editor{width:calc(100vw - 24px);max-height:calc(100dvh - 24px);overflow-y:auto}.event-modal__close{width:44px;height:44px}}
 </style>

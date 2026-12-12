@@ -82,5 +82,6 @@ const href = (t: string) => `${COMMUNITY_PATH}/search?q=${encodeURIComponent(q)}
     .sr__list { display: flex; flex-direction: column; gap: 12px; }
     .sr__row { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; color: inherit; text-decoration: none; }
     .sr__row span { opacity: .65; font-size: 14px; }
-  </style>
+  @media(max-width:640px){.sr__tabs{overflow-x:auto;flex-wrap:nowrap}.sr__tabs a{white-space:nowrap;min-height:44px;display:inline-flex;align-items:center;box-sizing:border-box}.sr__form button{min-height:44px}}
+</style>
 </CommunityLayout>
