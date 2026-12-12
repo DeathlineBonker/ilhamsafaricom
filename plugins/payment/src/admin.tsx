@@ -23,7 +23,7 @@ const css = `
 .pay-badge{font-weight:700}.pay-pending{color:#b7791f}.pay-paid{color:#1e8449}.pay-expired{opacity:.55}
 `;
 interface SettingsData { values: Record<string, string | null>; secretsSet: Record<string, boolean> }
-interface Order { id: string; email: string; tier: string; total: number; status: string; created_at: string; paid_at: string | null }
+interface Order { id: string; email: string; tier: string; total: number; status: string; method?: string; product_title?: string; created_at: string; paid_at: string | null }
 const idr = (n: number) => "Rp" + n.toLocaleString("id-ID");
 
 function PaymentPage() {
@@ -86,8 +86,8 @@ function PaymentPage() {
     <div className="pay-root"><style>{css}</style>
       <h1>Payment<span className={`pay-status ${secretsSet.apiToken ? "pay-ok" : "pay-off"}`}>
         {secretsSet.apiToken ? "Moota connected" : "Moota not connected"}</span></h1>
-      <p className="pay-muted">Members transfer the exact total (price + unique code). Moota mutation
-        matching marks the order paid and grants the tier automatically. Prices live in
+      <p className="pay-muted">Members pick a method at checkout: manual bank transfer (you confirm with
+        Mark paid) or, when connected, Moota automatic confirmation. Prices live in
         Community → Plans &amp; Invites (Price IDR).</p>
       <div className="pay-card"><h2>Moota</h2>
         {secret("apiToken", "Moota access token")}
@@ -116,10 +116,10 @@ function PaymentPage() {
             on that order — do not ask them to pay again.</p>}
         {orders.length === 0 ? <p className="pay-muted">No orders yet.</p> : (
         <div className="pay-table-wrap"><table className="pay-table"><thead><tr>
-          <th>Member</th><th>Tier</th><th>Total</th><th>Status</th><th>Created</th><th></th>
+          <th>Member</th><th>Product</th><th>Method</th><th>Total</th><th>Status</th><th>Created</th><th></th>
         </tr></thead><tbody>
           {orders.map((o) => <tr key={o.id}>
-            <td>{o.email || o.id.slice(0, 8)}</td><td>{o.tier}</td><td>{idr(o.total)}</td>
+            <td>{o.email || o.id.slice(0, 8)}</td><td>{o.product_title || o.tier}</td><td>{o.method === "manual-bank" ? "Manual bank" : "Moota"}</td><td>{idr(o.total)}</td>
             <td className={`pay-badge pay-${o.status}`}>{o.status}</td>
             <td>{o.created_at.slice(0, 16).replace("T", " ")}</td>
             <td>{o.status !== "paid" &&

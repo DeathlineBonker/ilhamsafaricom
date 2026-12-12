@@ -9,6 +9,8 @@ import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/sr
 import { TIER_LABELS, type TierSlot } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { getOrder, paymentSettings } from "../../../../plugins/payment/src/orders";
+import { availableMethods, PAYMENT_METHODS } from "../../../../plugins/payment/src/api";
+import { listTiers } from "../../../../plugins/community/src/tiers";
 import { formatIdr } from "../../../../plugins/payment/src/moota";
 
 const { slug } = Astro.params;
@@ -25,7 +27,10 @@ let order = orderId ? await getOrder(orderId) : null;
 if (order && order.user_id !== user.id && (user.role ?? 0) < 20) order = null;
 const confirmTier = !order && isActiveMember && (tierParam === "premium" || tierParam === "vip")
   ? (tierParam as TierSlot) : null;
-const [memberCount, settings] = await Promise.all([countMembers(community.id), paymentSettings()]);
+const [memberCount, settings, tiers] = await Promise.all([countMembers(community.id), paymentSettings(), listTiers()]);
+const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured });
+const confirmTierRow = confirmTier ? tiers.find((t) => t.slot === confirmTier) : null;
+const snapshot = order?.product_snapshot ? JSON.parse(order.product_snapshot) : null;
 ---
 <CommunityLayout title="Checkout" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user.role ?? 0} activeTab="none">
@@ -35,11 +40,24 @@ const [memberCount, settings] = await Promise.all([countMembers(community.id), p
   {confirmTier && (
     <div class="co-card">
       <p class="co-plan">{TIER_LABELS[confirmTier]} membership</p>
-      {settings.bankConfigured ? (
+      {confirmTierRow?.price_label && <p class="co-period">{confirmTierRow.price_label}</p>}
+      {confirmTierRow && confirmTierRow.price_idr > 0 && <p class="co-total">{formatIdr(confirmTierRow.price_idr)}</p>}
+      {confirmTierRow?.benefits && (
+        <ul class="co-benefits">{confirmTierRow.benefits.split("\n").filter(Boolean).map((b) => <li>✓ {b}</li>)}</ul>
+      )}
+      {methods.length ? (
         <>
-          <p class="co-note">You will get an exact transfer total (price + unique code)
-            and the bank account to pay. The order is valid for 24 hours; a late
-            transfer still counts for 72 hours after expiry.</p>
+          <p class="co-methods-label">Payment method</p>
+          <div class="co-methods" role="radiogroup" aria-label="Payment method">
+            {methods.map((m, i) => (
+              <label class="co-method">
+                <input type="radio" name="co-method" value={m.id} checked={i === 0} />
+                <span><strong>{m.label}</strong><small>{m.detail}</small></span>
+              </label>
+            ))}
+          </div>
+          <p class="co-note">You will get an exact transfer total (price + unique code).
+            The order is valid for 24 hours; a late transfer still counts for 72 hours after expiry.</p>
           <button class="co-btn" id="co-create" type="button" data-tier={confirmTier}>Create order</button>
         </>
       ) : <p class="co-error">Bank account is not configured yet. Contact the admin before paying — no order was created.</p>}
@@ -66,7 +84,8 @@ const [memberCount, settings] = await Promise.all([countMembers(community.id), p
   )}
   {order && order.status === "pending" && (
     <div class="co-card" id="co" data-order={order.id}>
-      <p class="co-plan">{TIER_LABELS[order.tier as TierSlot]} membership</p>
+      <p class="co-plan">{snapshot?.title ?? `${TIER_LABELS[order.tier as TierSlot]} membership`}</p>
+      {snapshot?.periodLabel && <p class="co-period">{snapshot.periodLabel}</p>}
       <p class="co-total">{formatIdr(order.total)}</p>
       <p class="co-note">Transfer the <strong>exact total</strong> above
         ({formatIdr(order.amount_idr)} + unique code {order.unique_code}).
@@ -78,9 +97,17 @@ const [memberCount, settings] = await Promise.all([countMembers(community.id), p
           <div><dt>Account name</dt><dd>{settings.bankAccountName}</dd></div>
         </dl>
       ) : <p class="co-error">Bank account is not configured yet. Contact the admin before paying.</p>}
-      <p class="co-note">Order expires {order.expires_at.slice(0, 16).replace("T", " ")} UTC.
-        After transferring, tap below — confirmation is automatic once the mutation arrives.</p>
-      <button class="co-btn" id="co-check" type="button">I have paid — check now</button>
+      <p class="co-note">Method: <strong>{PAYMENT_METHODS[order.method]?.label ?? order.method}</strong>.
+        Order expires {order.expires_at.slice(0, 16).replace("T", " ")} UTC.</p>
+      {order.method === "moota" ? (
+        <>
+          <p class="co-note">After transferring, tap below — confirmation is automatic once the mutation arrives.</p>
+          <button class="co-btn" id="co-check" type="button">I have paid — check now</button>
+        </>
+      ) : (
+        <p class="co-note">After transferring, keep your transfer proof. The admin confirms
+          manual payments and activates your plan — no need to transfer again.</p>
+      )}
       <p class="co-status" id="co-status" role="status"></p>
     </div>
   )}
@@ -115,7 +142,8 @@ const [memberCount, settings] = await Promise.all([countMembers(community.id), p
       const res = await fetch("/api/payment", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "create-order", tier: createBtn.dataset.tier }),
+        body: JSON.stringify({ action: "create-order", tier: createBtn.dataset.tier,
+          method: (document.querySelector('input[name="co-method"]:checked') as HTMLInputElement | null)?.value ?? "manual-bank" }),
       });
       const data = (await res.json()) as { order?: { id?: string }; error?: string };
       if (res.ok && data.order?.id) {
@@ -130,7 +158,12 @@ const [memberCount, settings] = await Promise.all([countMembers(community.id), p
 <style>
   .co-title{margin:0 0 20px;font-size:24px;font-weight:700;letter-spacing:-.02em}
   .co-card{border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;padding:24px;max-width:520px}
-  .co-plan{font-weight:700;margin:0}.co-total{font-size:34px;font-weight:800;margin:8px 0;letter-spacing:-.02em}
+  .co-plan{font-weight:700;margin:0}.co-period{opacity:.7;margin:4px 0 0;font-size:14px}
+  .co-benefits{list-style:none;padding:0;margin:12px 0;line-height:1.9;font-size:14px}
+  .co-methods-label{font-weight:700;margin:18px 0 8px}.co-methods{display:grid;gap:10px}
+  .co-method{display:flex;gap:12px;align-items:flex-start;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:12px;padding:14px;cursor:pointer}
+  .co-method:has(input:checked){border-color:#f5c518;outline:1px solid #f5c518}
+  .co-method small{display:block;opacity:.7;margin-top:2px;line-height:1.5}.co-total{font-size:34px;font-weight:800;margin:8px 0;letter-spacing:-.02em}
   .co-note{font-size:14px;opacity:.8;line-height:1.6}
   .co-bank{display:grid;gap:10px;margin:18px 0}
   .co-bank div{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent);padding-bottom:8px}
