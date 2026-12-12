@@ -29,6 +29,7 @@ import {
   updateInputSchema,
   validateCommunityUpdate,
   canChangeCriticalSettings,
+  canSetGate,
   criticalChanges,
 } from "./rules";
 
@@ -232,6 +233,20 @@ export function createPlugin() {
           if (i.action === "duplicate-lesson" && i.lesson_id) {
             const out = await c.duplicateLesson(i.lesson_id);
             await (await members()).logAdmin(String(ctx.user?.id ?? ctx.user?.email ?? "admin"), "lesson.duplicate", i.lesson_id);
+            return out;
+          }
+          if (i.action === "gate.set" && i.target && i.target_id) {
+            // Staff only (route already requires plugins:manage; this is
+            // defense in depth so a member can never set a gate).
+            const st = await store();
+            const role = Math.max(ctx.user?.role ?? 0, ctx.user?.id ? await st.userStaffRole(String(ctx.user.id)) : 0);
+            if (!canSetGate(role)) throw new Error("Only staff can change access gates.");
+            const out = await c.setGate(i.target, i.target_id,
+              { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_mode: i.gate_mode },
+              i.apply_to_children === true);
+            await (await members()).logAdmin(
+              String(ctx.user?.id ?? ctx.user?.email ?? "admin"), "gate.set",
+              `${i.target}:${i.target_id}`, c.gateSetDetail(i.target, out, out.children_updated));
             return out;
           }
           if (i.action === "move-lesson-module" && i.lesson_id) return c.moveLessonModule(i.lesson_id, i.module_id ?? null);

@@ -43,3 +43,21 @@ export function callCached<T>(
 export function invalidateCache(prefix: string): void {
   for (const key of cache.keys()) if (key.startsWith(prefix)) cache.delete(key);
 }
+
+// Gate Stage 2: one-click gate.set (staff-only server-side, audit logged).
+export interface GateSetRequest {
+  target: "course" | "module" | "lesson";
+  target_id: string;
+  gate_tier?: "free" | "member" | "standard" | "premium" | "vip";
+  gate_level?: number;
+  gate_mode?: "inherit" | "custom";
+  apply_to_children?: boolean;
+}
+export interface GateSetResponse {
+  id: string; target: string;
+  gate_tier: string | null; gate_level: number; gate_mode: string;
+  children_updated: number;
+}
+export function gateSetBody(req: GateSetRequest): Record<string, unknown> {
+  return { action: "gate.set", ...req };
+}

@@ -64,3 +64,79 @@ describe("escapeLike", () => {
     expect(escapeLike("a%b_c\\d")).toBe("a\\%b\\_c\\\\d");
   });
 });
+
+import { gateSetDetail } from "../src/classroom";
+import {
+  canSetGate, classroomInputSchema, effectiveGateWithSource, normalizeGateInput,
+  requiredTierForGate,
+} from "../src/rules";
+
+describe("gate.set normalization (Stage 2)", () => {
+  test("course is always custom; standard alias maps to member", () => {
+    expect(normalizeGateInput("course", { gate_mode: "inherit", gate_tier: "free" }))
+      .toEqual({ gate_tier: "free", gate_level: 0, gate_mode: "custom" });
+    expect(normalizeGateInput("course", { gate_tier: "standard", gate_level: 2 }))
+      .toEqual({ gate_tier: "member", gate_level: 2, gate_mode: "custom" });
+    expect(normalizeGateInput("course", {}).gate_tier).toBe("member");
+  });
+  test("inheritance reset clears tier and level", () => {
+    expect(normalizeGateInput("lesson", { gate_mode: "inherit", gate_tier: "vip", gate_level: 9 }))
+      .toEqual({ gate_tier: null, gate_level: 0, gate_mode: "inherit" });
+    expect(normalizeGateInput("module", { gate_mode: "custom", gate_tier: "premium", gate_level: 3 }))
+      .toEqual({ gate_tier: "premium", gate_level: 3, gate_mode: "custom" });
+  });
+  test("level clamps to 0-9", () => {
+    expect(normalizeGateInput("lesson", { gate_tier: "vip", gate_level: 42 }).gate_level).toBe(9);
+    expect(normalizeGateInput("lesson", { gate_tier: "vip", gate_level: -3 }).gate_level).toBe(0);
+  });
+  test("required_tier mirror", () => {
+    expect(requiredTierForGate("free")).toBe("standard");
+    expect(requiredTierForGate("member")).toBe("standard");
+    expect(requiredTierForGate("premium")).toBe("premium");
+    expect(requiredTierForGate("vip")).toBe("vip");
+    expect(requiredTierForGate(null)).toBe("standard");
+  });
+});
+
+describe("gate.set permission + schema", () => {
+  test("staff only: member cannot, Editor/mentor and Admin can", () => {
+    expect(canSetGate(0)).toBe(false);
+    expect(canSetGate(10)).toBe(false);
+    expect(canSetGate(20)).toBe(true);
+    expect(canSetGate(50)).toBe(true);
+  });
+  test("schema accepts gate.set, rejects bad tier/level", () => {
+    const ok = classroomInputSchema.parse({
+      action: "gate.set", target: "module", target_id: "m1",
+      gate_tier: "premium", gate_level: 3, gate_mode: "custom", apply_to_children: true,
+    });
+    expect(ok.gate_tier).toBe("premium");
+    expect(() => classroomInputSchema.parse({
+      action: "gate.set", target: "lesson", target_id: "l1", gate_level: 10,
+    })).toThrow();
+    expect(() => classroomInputSchema.parse({
+      action: "gate.set", target: "lesson", target_id: "l1", gate_tier: "gold",
+    })).toThrow();
+  });
+});
+
+describe("effective gate source label + audit detail", () => {
+  const course = { gate_tier: "premium", gate_level: 3, gate_mode: "custom" };
+  const inherit = { gate_tier: null, gate_level: 0, gate_mode: "inherit" };
+  test("source index names the ancestor the gate came from", () => {
+    expect(effectiveGateWithSource([course, inherit, inherit]))
+      .toEqual({ tier: "premium", level: 3, sourceIndex: 0 }); // from course
+    expect(effectiveGateWithSource([course,
+      { gate_tier: "vip", gate_level: 0, gate_mode: "custom" }, inherit]).sourceIndex).toBe(1);
+    expect(effectiveGateWithSource([course, inherit,
+      { gate_tier: "free", gate_level: 0, gate_mode: "custom" }]).sourceIndex).toBe(2);
+  });
+  test("audit detail is human-readable", () => {
+    expect(gateSetDetail("module",
+      { gate_tier: "premium", gate_level: 3, gate_mode: "custom" }, 4))
+      .toBe("module gate -> Premium · Level 3 (+4 lessons)");
+    expect(gateSetDetail("lesson",
+      { gate_tier: null, gate_level: 0, gate_mode: "inherit" }))
+      .toBe("lesson gate -> inherit");
+  });
+});

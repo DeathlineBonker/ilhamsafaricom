@@ -4,11 +4,11 @@
 // content (never an editor below the lesson list). Hash:
 // #classroom/<courseId>[/<lessonId>|/new].
 import { useCallback, useEffect, useRef, useState } from "react";
-import { call, invalidateCache } from "./api";
+import { call, gateSetBody, invalidateCache, type GateSetRequest } from "./api";
 import { MediaPicker } from "./MediaPicker";
 import { LessonEditor } from "../LessonEditor";
-import { TIER_LABELS, TIER_SLOTS } from "../rules";
-import type { CourseRow, LessonRow, ModuleRow } from "../rules";
+import { TIER_LABELS, TIER_SLOTS, effectiveGateWithSource, gateLabel } from "../rules";
+import type { CourseRow, GateFields, LessonRow, ModuleRow } from "../rules";
 import {
   Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, WindowTabs,
   statusVariant, tierVariant, useConfirm,
@@ -21,6 +21,100 @@ interface CourseForm {
 const emptyCourse: CourseForm = {
   id: "", title: "", description: "", required_tier: "premium", cover_url: "", status: "draft",
 };
+
+// Gate Stage 2: one-click gate control. Segmented Free·Members·Premium·VIP
+// (Members = gate_tier "member"), level stepper 0-9, Inherit toggle for
+// module/lesson (course is always custom). Every tap saves immediately via
+// gate.set; inherited state is greyed with its source label.
+const GATE_SEGMENTS = [
+  { value: "free", label: "Free" },
+  { value: "member", label: "Members" },
+  { value: "premium", label: "Premium" },
+  { value: "vip", label: "VIP" },
+] as const;
+
+function GateControl({ target, id, own, chain, sourceNames, busy, onSave }: {
+  target: "course" | "module" | "lesson";
+  id: string;
+  own: GateFields;
+  chain: GateFields[]; // ancestors + own (own last)
+  sourceNames: string[]; // parallel to chain, e.g. ["course", "module"]
+  busy: boolean;
+  onSave: (req: GateSetRequest) => Promise<boolean>;
+}) {
+  const allowInherit = target !== "course";
+  const [optimistic, setOptimistic] = useState<GateFields | null>(null);
+  const [applyChildren, setApplyChildren] = useState(false);
+  useEffect(() => {
+    if (optimistic
+      && (own.gate_tier ?? null) === (optimistic.gate_tier ?? null)
+      && (own.gate_level ?? 0) === (optimistic.gate_level ?? 0)
+      && (own.gate_mode ?? "") === (optimistic.gate_mode ?? "")) setOptimistic(null);
+  }, [own, optimistic]);
+  const shown = optimistic ?? own;
+  const eff = effectiveGateWithSource([...chain.slice(0, -1), shown]);
+  const inherited = allowInherit && shown.gate_mode !== "custom";
+  const effTier = eff.tier === "standard" ? "member" : eff.tier;
+  const source = eff.sourceIndex < chain.length - 1
+    ? ` (from ${sourceNames[eff.sourceIndex]})`
+    : allowInherit ? " (custom)" : "";
+
+  const save = async (next: GateFields) => {
+    setOptimistic(next);
+    const ok = await onSave({
+      target, target_id: id,
+      gate_tier: (next.gate_tier ?? undefined) as GateSetRequest["gate_tier"],
+      gate_level: next.gate_level ?? 0,
+      gate_mode: next.gate_mode === "inherit" ? "inherit" : "custom",
+      ...(target === "module" && applyChildren ? { apply_to_children: true } : {}),
+    });
+    if (!ok) setOptimistic(null);
+  };
+  const setCustom = (tier: string, level: number) =>
+    void save({ gate_tier: tier, gate_level: Math.min(9, Math.max(0, level)), gate_mode: "custom" });
+
+  return (
+    <div className={`cm-gate${inherited ? " cm-gate--inherited" : ""}`}
+      onClick={(e) => e.stopPropagation()}>
+      <div className="cm-seg" role="group" aria-label={`${target} access`}>
+        {GATE_SEGMENTS.map((seg) => (
+          <button key={seg.value} type="button" disabled={busy}
+            aria-pressed={effTier === seg.value}
+            className={effTier === seg.value ? "cm-seg--on" : ""}
+            onClick={() => setCustom(seg.value, eff.level)}>{seg.label}</button>
+        ))}
+      </div>
+      <div className="cm-stepper" role="group" aria-label="Minimum level">
+        <button type="button" disabled={busy || eff.level <= 0}
+          aria-label="Lower minimum level"
+          onClick={() => setCustom(effTier, eff.level - 1)}>−</button>
+        <span>Level {eff.level}</span>
+        <button type="button" disabled={busy || eff.level >= 9}
+          aria-label="Raise minimum level"
+          onClick={() => setCustom(effTier, eff.level + 1)}>+</button>
+      </div>
+      {allowInherit && (
+        <label className="cm-check-inline">
+          <input type="checkbox" checked={inherited} disabled={busy}
+            onChange={(e) => e.target.checked
+              ? void save({ gate_tier: null, gate_level: 0, gate_mode: "inherit" })
+              : setCustom(effTier, eff.level)} />
+          Inherit
+        </label>
+      )}
+      {target === "module" && (
+        <label className="cm-check-inline">
+          <input type="checkbox" checked={applyChildren} disabled={busy}
+            onChange={(e) => setApplyChildren(e.target.checked)} />
+          Apply to lessons
+        </label>
+      )}
+      <span className="cm-gate-effective" aria-live="polite">
+        Effective: {gateLabel({ tier: effTier, level: eff.level })}{source}
+      </span>
+    </div>
+  );
+}
 
 export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
   notify: (msg: string) => void;
@@ -48,6 +142,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
   const [lessons, setLessons] = useState<LessonRow[]>([]);
   const [moduleTitle, setModuleTitle] = useState("");
   const [collapsedModules, setCollapsedModules] = useState<Set<string>>(new Set());
+  const [openGateLesson, setOpenGateLesson] = useState("");
   const [renamingModule, setRenamingModule] = useState<{ id: string; title: string } | null>(null);
   const [editingLesson, setEditingLesson] = useState<LessonRow | "new" | null>(null);
   const [lessonTitle, setLessonTitle] = useState("");
@@ -163,6 +258,18 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     } finally {
       setBusy("");
     }
+  };
+
+  // One tap = one gate.set save + toast (act reloads list + detail).
+  const saveGate = async (req: GateSetRequest): Promise<boolean> => {
+    const label = req.gate_mode === "inherit" ? "inherited"
+      : gateLabel({
+          tier: (req.gate_tier === "standard" ? "member" : req.gate_tier ?? "member") as never,
+          level: req.gate_level ?? 0,
+        });
+    const out = await act(gateSetBody(req),
+      `Gate saved: ${label}${req.apply_to_children ? " (applied to lessons)" : ""}.`);
+    return !!out;
   };
 
   const openCourseForm = async (c: CourseRow | null) => {
@@ -354,7 +461,9 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
             {c.title}
           </>}
           badges={<>
-            <Badge variant={tierVariant(c.required_tier)}>{TIER_LABELS[c.required_tier]}</Badge>
+            <Badge variant={tierVariant(effectiveGateWithSource([c]).tier)}>
+              {gateLabel(effectiveGateWithSource([c]))}
+            </Badge>
             <Badge variant={statusVariant(c.status)}>{c.status}</Badge>
           </>}
           meta={<>{c.lesson_count} lessons · {c.completions} completions</>}
@@ -407,13 +516,23 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
         onChange={(e) => setForm({ ...form, description: e.target.value })} />
       <MediaPicker label="Cover image" value={form.cover_url}
         onChange={(url) => setForm({ ...form, cover_url: url })} />
-      <div className="cm-form-grid">
+      {form.id && selectedCourse?.id === form.id ? (
         <div className="cm-field">
-          <label>Required tier</label>
-          <select value={form.required_tier} onChange={(e) => setForm({ ...form, required_tier: e.target.value })}>
-            {TIER_SLOTS.map((slot) => <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
-          </select>
+          <label>Access gate (saves immediately)</label>
+          <GateControl target="course" id={form.id} own={selectedCourse}
+            chain={[selectedCourse]} sourceNames={["course"]}
+            busy={!!busy} onSave={saveGate} />
         </div>
+      ) : null}
+      <div className="cm-form-grid">
+        {!form.id && (
+          <div className="cm-field">
+            <label>Required tier</label>
+            <select value={form.required_tier} onChange={(e) => setForm({ ...form, required_tier: e.target.value })}>
+              {TIER_SLOTS.map((slot) => <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
+            </select>
+          </div>
+        )}
         <div className="cm-field">
           <label>Status</label>
           <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
@@ -425,13 +544,27 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     </div>
   );
 
-  const lessonRow = (l: LessonRow) => (
+  const lessonChain = (l: LessonRow): { chain: GateFields[]; names: string[] } => {
+    const mod = modules.find((m) => m.id === l.module_id);
+    return mod && selectedCourse
+      ? { chain: [selectedCourse, mod, l], names: ["course", "module", "lesson"] }
+      : { chain: [selectedCourse ?? {}, l], names: ["course", "lesson"] };
+  };
+
+  const lessonRow = (l: LessonRow) => {
+    const { chain, names } = lessonChain(l);
+    const eff = effectiveGateWithSource(chain);
+    return (
     <div className="cm-nested" key={l.id}>
       <Row
         onClick={() => void openLesson(l)}
         {...(lessonSearch ? {} : dragProps("lesson", l.id))}
         title={l.title}
+        badges={<Badge variant={tierVariant(eff.tier)}>{gateLabel(eff)}</Badge>}
         actions={<span onClick={(e) => e.stopPropagation()}>
+          <button type="button" className="cm-ghost" disabled={!!busy}
+            aria-expanded={openGateLesson === l.id}
+            onClick={() => setOpenGateLesson(openGateLesson === l.id ? "" : l.id)}>Gate</button>
           <button type="button" className="cm-icon-btn" aria-label={`Move ${l.title} up`} disabled={!!busy} onClick={() => move("lesson", l.id, "up")}>↑</button>
           <button type="button" className="cm-icon-btn" aria-label={`Move ${l.title} down`} disabled={!!busy} onClick={() => move("lesson", l.id, "down")}>↓</button>
           <button type="button" className="cm-ghost" disabled={!!busy} onClick={() => void openLesson(l)}>Edit</button>
@@ -450,13 +583,21 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
           </OverflowMenu>
         </span>}
       />
+      {openGateLesson === l.id && (
+        <GateControl target="lesson" id={l.id} own={l} chain={chain}
+          sourceNames={names} busy={!!busy} onSave={saveGate} />
+      )}
     </div>
-  );
+    );
+  };
 
   // Hierarchy 1:1 Skool: Course > Modules (sections) > Lessons nested
   // inside their module. Ungrouped lessons sit in their own section.
   const lessonsScreen = selectedCourse && (
     <div>
+      <GateControl target="course" id={selectedCourse.id} own={selectedCourse}
+        chain={[selectedCourse]} sourceNames={["course"]}
+        busy={!!busy} onSave={saveGate} />
       <div className="cm-list-tools" style={{ marginTop: 0 }}>
         <input value={moduleTitle} placeholder="New module title" aria-label="New module title"
           onChange={(e) => setModuleTitle(e.target.value)}
@@ -544,6 +685,9 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
                 </OverflowMenu>
               </span>
             </div>
+            <GateControl target="module" id={m.id} own={m}
+              chain={[selectedCourse, m]} sourceNames={["course", "module"]}
+              busy={!!busy} onSave={saveGate} />
             {!collapsed && (
               items.length > 0 ? items.map(lessonRow)
                 : <p className="cm-module-empty">No lessons in this module yet. Add one, or drag a lesson here.</p>
@@ -591,6 +735,15 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
           <input value={lessonVideo} onChange={(e) => setLessonVideo(e.target.value)} />
         </div>
       </div>
+      {editingLesson !== "new" && (
+        <div className="cm-field">
+          <label>Access gate (saves immediately)</label>
+          <GateControl target="lesson" id={editingLesson.id} own={editingLesson}
+            chain={lessonChain(editingLesson).chain}
+            sourceNames={lessonChain(editingLesson).names}
+            busy={!!busy} onSave={saveGate} />
+        </div>
+      )}
       <label>Lesson content</label>
       <LessonEditor
         key={editingLesson === "new" ? `new:${selected}` : editingLesson.id}

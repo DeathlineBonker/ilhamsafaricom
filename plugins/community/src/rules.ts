@@ -274,8 +274,11 @@ const normGateTier = (v: string | null | undefined): GateTier =>
   (GATE_TIERS as readonly string[]).includes(v ?? "") ? (v as GateTier) : "member";
 /** Nearest custom ancestor wins; chain is [course, module?, lesson?].
  *  A course with no gate columns yet falls back to required_tier
- *  (standard -> member, preserving pre-gate behavior). */
-export function effectiveGate(chain: (GateFields & { required_tier?: string })[]): EffectiveGate {
+ *  (standard -> member, preserving pre-gate behavior). sourceIndex is the
+ *  chain position the gate came from (admin "from course/module" label). */
+export function effectiveGateWithSource(
+  chain: (GateFields & { required_tier?: string })[],
+): EffectiveGate & { sourceIndex: number } {
   for (let i = chain.length - 1; i >= 0; i--) {
     const node = chain[i];
     if (!node) continue;
@@ -283,10 +286,41 @@ export function effectiveGate(chain: (GateFields & { required_tier?: string })[]
       const tier = node.gate_tier ? normGateTier(node.gate_tier)
         : node.required_tier && node.required_tier !== "standard"
           ? normGateTier(node.required_tier) : "member";
-      return { tier, level: Math.min(9, Math.max(0, node.gate_level ?? 0)) };
+      return { tier, level: Math.min(9, Math.max(0, node.gate_level ?? 0)), sourceIndex: i };
     }
   }
-  return { tier: "member", level: 0 };
+  return { tier: "member", level: 0, sourceIndex: 0 };
+}
+export function effectiveGate(chain: (GateFields & { required_tier?: string })[]): EffectiveGate {
+  const { tier, level } = effectiveGateWithSource(chain);
+  return { tier, level };
+}
+
+// ---------- Gate Stage 2: one-click admin gate.set ----------
+export type GateTarget = "course" | "module" | "lesson";
+export interface GateSetInput {
+  gate_tier?: string | null; gate_level?: number | null; gate_mode?: string | null;
+}
+export interface NormalizedGate { gate_tier: GateTier | null; gate_level: number; gate_mode: "inherit" | "custom" }
+/** Pure normalization for gate.set. Course is always custom (nothing to
+ *  inherit from); module/lesson inherit clears tier+level so the parent
+ *  gate is the single source. "standard" is the legacy alias of "member"
+ *  (segmented control shows Members). Level clamps to 0-9. */
+export function normalizeGateInput(target: GateTarget, input: GateSetInput): NormalizedGate {
+  if (target !== "course" && input.gate_mode === "inherit")
+    return { gate_tier: null, gate_level: 0, gate_mode: "inherit" };
+  const raw = input.gate_tier === "standard" ? "member" : input.gate_tier;
+  return {
+    gate_tier: normGateTier(raw),
+    gate_level: Math.min(9, Math.max(0, Math.floor(input.gate_level ?? 0))),
+    gate_mode: "custom",
+  };
+}
+/** Staff only (Editor/mentor role >= 20, same bar as every staff gate). */
+export function canSetGate(role: number): boolean { return role >= 20; }
+/** Legacy required_tier mirror of a course gate (filters/badges pre-gate). */
+export function requiredTierForGate(tier: GateTier | null): TierSlot {
+  return tier === "premium" || tier === "vip" ? tier : "standard";
 }
 export function gateLabel(gate: EffectiveGate): string {
   const base = gate.tier === "free" ? "Free" : gate.tier === "member" ? "Members"
@@ -409,7 +443,7 @@ export interface LessonRow extends GateFields {
 }
 
 export const classroomInputSchema = z.object({
-  action: z.enum(["list", "list-admin", "get-course", "create-course", "update-course", "delete-course", "bulk-courses", "create-lesson", "delete-lesson", "create-module", "rename-module", "delete-module", "list-modules", "list-lessons", "update-lesson", "reorder", "duplicate-course", "duplicate-lesson", "move-lesson-module"]),
+  action: z.enum(["list", "list-admin", "get-course", "create-course", "update-course", "delete-course", "bulk-courses", "create-lesson", "delete-lesson", "create-module", "rename-module", "delete-module", "list-modules", "list-lessons", "update-lesson", "reorder", "duplicate-course", "duplicate-lesson", "move-lesson-module", "gate.set"]),
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(2000).optional(),
   required_tier: z.enum(TIER_SLOTS).optional(),
@@ -432,6 +466,11 @@ export const classroomInputSchema = z.object({
   before_id: z.string().max(80).nullable().optional(),
   ids: z.array(z.string().max(80)).max(100).optional(),
   bulk_action: z.enum(["publish", "unpublish", "delete"]).optional(),
+  // Gate Stage 2: one-click gate.set (target/target_id name the row).
+  gate_tier: z.enum(GATE_TIERS).optional(),
+  gate_level: z.number().int().min(0).max(9).optional(),
+  gate_mode: z.enum(["inherit", "custom"]).optional(),
+  apply_to_children: z.boolean().optional(),
 });
 
 // YouTube/Vimeo watch URLs become embed URLs; anything else is rejected.
