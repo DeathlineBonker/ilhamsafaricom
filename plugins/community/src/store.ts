@@ -15,7 +15,7 @@ export const getDb = async (): Promise<D1DatabaseLike> => {
 export async function getCommunityBySlug(slug: string): Promise<Community | null> {
   const db = await getDb();
   return db
-    .prepare("SELECT id, slug, name, description, visibility FROM community WHERE slug = ?")
+    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default FROM community WHERE slug = ?")
     .bind(slug)
     .first<Community>();
 }
@@ -46,6 +46,15 @@ export async function ensureMember(communityId: string, user: MemberIdentity): P
     .run();
 }
 
+export async function isMember(communityId: string, userId: string): Promise<boolean> {
+  const db = await getDb();
+  const row = await db
+    .prepare("SELECT 1 AS x FROM community_memberships WHERE community_id = ? AND user_id = ? AND status = 'active'")
+    .bind(communityId, userId)
+    .first<{ x: number }>();
+  return !!row;
+}
+
 export async function countMembers(communityId: string): Promise<number> {
   const db = await getDb();
   const row = await db
@@ -60,7 +69,7 @@ export async function countMembers(communityId: string): Promise<number> {
 export async function getSummary(): Promise<CommunitySummary> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, visibility FROM community WHERE id = ?")
+    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default FROM community WHERE id = ?")
     .bind(COMMUNITY_ID)
     .first<Community>();
   if (!community) throw new Error("Community is not set up yet");
@@ -72,8 +81,52 @@ export async function getSummary(): Promise<CommunitySummary> {
 export async function updateCommunity(update: CommunityUpdate): Promise<CommunitySummary> {
   const db = await getDb();
   await db
-    .prepare("UPDATE community SET name = ?, description = ?, updated_at = ? WHERE id = ?")
-    .bind(update.name, update.description, new Date().toISOString(), COMMUNITY_ID)
+    .prepare(
+      `UPDATE community SET name = ?, description = ?,
+         visibility = COALESCE(?, visibility), cover_url = COALESCE(?, cover_url),
+         join_mode = COALESCE(?, join_mode), moderation_default = COALESCE(?, moderation_default),
+         updated_at = ? WHERE id = ?`,
+    )
+    .bind(
+      update.name, update.description, update.visibility ?? null, update.cover_url ?? null,
+      update.join_mode ?? null, update.moderation_default ?? null,
+      new Date().toISOString(), COMMUNITY_ID,
+    )
     .run();
   return getSummary();
+}
+
+export async function overviewStats() {
+  const db = await getDb();
+  const one = async (sql: string, ...binds: unknown[]) =>
+    (await db.prepare(sql).bind(...binds).first<{ n: number }>())?.n ?? 0;
+  const since = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
+  const tierRows = await db
+    .prepare("SELECT tier, COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active' GROUP BY tier")
+    .bind(COMMUNITY_ID)
+    .all<{ tier: string; n: number }>();
+  const recent = await db
+    .prepare(
+      `SELECT COALESCE(p.display_name, '') AS display_name, m.email, m.tier, m.joined_at
+       FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
+       WHERE m.community_id = ? ORDER BY m.joined_at DESC LIMIT 5`,
+    )
+    .bind(COMMUNITY_ID)
+    .all<{ display_name: string; email: string; tier: string; joined_at: string }>();
+  const log = await db
+    .prepare("SELECT actor, action, target, created_at FROM community_admin_log WHERE community_id = ? ORDER BY created_at DESC LIMIT 10")
+    .bind(COMMUNITY_ID)
+    .all<{ actor: string; action: string; target: string; created_at: string }>();
+  return {
+    member_count: await countMembers(COMMUNITY_ID),
+    waiting:
+      (await one("SELECT COUNT(*) AS n FROM community_posts WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL", COMMUNITY_ID)) +
+      (await one("SELECT COUNT(*) AS n FROM community_comments WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL", COMMUNITY_ID)),
+    courses: await one("SELECT COUNT(*) AS n FROM community_courses WHERE community_id = ?", COMMUNITY_ID),
+    active_invites: await one("SELECT COUNT(*) AS n FROM community_invites WHERE community_id = ? AND status = 'active'", COMMUNITY_ID),
+    tier_counts: Object.fromEntries((tierRows.results ?? []).map((r) => [r.tier, r.n])),
+    recent_members: recent.results ?? [],
+    joined_30d: await one("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND joined_at >= ?", COMMUNITY_ID, since),
+    admin_log: log.results ?? [],
+  };
 }

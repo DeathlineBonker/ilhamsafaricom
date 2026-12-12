@@ -144,4 +144,9 @@ const groups = [
   .body blockquote { border-left: 3px solid color-mix(in srgb, currentColor 30%, transparent); margin-left: 0; padding-left: 1em; opacity: 0.85; }
   .plain { white-space: pre-wrap; }
   .empty { opacity: 0.65; }
+  .lesson .body ul[data-type="taskList"] { list-style: none; padding-left: 0; }
+  .lesson .body ul[data-type="taskList"] li { display: flex; gap: 8px; align-items: flex-start; }
+  .lesson .body ul[data-type="taskList"] li > label { margin-top: 4px; }
+  .lesson .body table { border-collapse: collapse; width: 100%; }
+  .lesson .body th, .lesson .body td { border: 1px solid rgba(127,127,127,.4); padding: 6px 10px; text-align: left; }
 </style>

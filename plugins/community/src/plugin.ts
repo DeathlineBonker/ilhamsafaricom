@@ -5,6 +5,7 @@ import {
   CLASSROOM_ROUTE,
   INVITES_ROUTE,
   MEMBERS_ROUTE,
+  OVERVIEW_ROUTE,
   MODERATE_ROUTE,
   MODERATION_ROUTE,
   PLUGIN_ID,
@@ -45,6 +46,12 @@ export function createPlugin() {
         request: { body: "json" },
         handler: async () => (await store()).getSummary(),
       },
+      [OVERVIEW_ROUTE]: {
+        input: summaryInputSchema,
+        permission: "plugins:manage",
+        request: { body: "json" },
+        handler: async () => (await store()).overviewStats(),
+      },
       [UPDATE_ROUTE]: {
         input: updateInputSchema,
         permission: "plugins:manage",
@@ -60,7 +67,7 @@ export function createPlugin() {
         input: summaryInputSchema,
         permission: "comments:moderate",
         request: { body: "json" },
-        handler: async () => (await feed()).moderationQueue(),
+        handler: async (ctx: any) => (await feed()).moderationQueue(Number(ctx.input?.page ?? 1) || 1),
       },
       [MODERATE_ROUTE]: {
         input: moderationInputSchema,
@@ -100,6 +107,7 @@ export function createPlugin() {
               tier: i.tier ?? "standard",
               email: i.action === "email" ? i.email : undefined,
               max_uses: i.max_uses,
+              expires_days: i.expires_days,
             });
             if (i.action === "email" && i.email) {
               if (!ctx.email) throw new Error("Email is not configured yet. Set up Mailketing first.");
@@ -113,7 +121,7 @@ export function createPlugin() {
             }
             return inv.listInvites();
           }
-          return inv.listInvites();
+          return inv.listInvites(i);
         },
       },
       [CLASSROOM_ROUTE]: {
@@ -125,7 +133,7 @@ export function createPlugin() {
           const c = await classroom();
           if (i.action === "list-admin") return c.listCoursesAdmin();
           if (i.action === "create-course" && i.title) {
-            await c.createCourse({ title: i.title, description: i.description, required_tier: i.required_tier ?? "standard", cover_url: i.cover_url });
+            await c.createCourse({ title: i.title, description: i.description, required_tier: i.required_tier ?? "standard", cover_url: i.cover_url, status: i.status });
             return c.listCoursesAdmin();
           }
           if (i.action === "update-course" && i.course_id && i.title)

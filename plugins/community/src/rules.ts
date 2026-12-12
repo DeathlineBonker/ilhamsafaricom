@@ -8,6 +8,9 @@ export interface Community {
   name: string;
   description: string;
   visibility: string;
+  cover_url: string;
+  join_mode: string;
+  moderation_default: string;
 }
 
 export interface MemberRow {
@@ -56,7 +59,22 @@ export const summaryInputSchema = z.object({}).passthrough();
 export const updateInputSchema = z.object({
   name: z.string().trim().min(1).max(80),
   description: z.string().trim().max(500),
+  visibility: z.enum(["public", "private"]).optional(),
+  cover_url: z.string().trim().max(500).optional(),
+  join_mode: z.enum(["open", "invite"]).optional(),
+  moderation_default: z.enum(["first_time", "all", "none"]).optional(),
 });
+
+export interface OverviewStats {
+  member_count: number;
+  waiting: number;
+  courses: number;
+  active_invites: number;
+  tier_counts: Record<string, number>;
+  recent_members: { display_name: string; email: string; tier: string; joined_at: string }[];
+  joined_30d: number;
+  admin_log: { actor: string; action: string; target: string; created_at: string }[];
+}
 
 export type CommunityUpdate = z.infer<typeof updateInputSchema>;
 
@@ -171,6 +189,7 @@ export interface TierRow {
   price_label: string;
   benefits: string;
   active: number;
+  member_count: number;
 }
 
 export const tierInputSchema = z.object({
@@ -195,6 +214,7 @@ export interface InviteRow {
   uses: number;
   status: string;
   created_at: string;
+  expires_at: string | null;
 }
 
 export const inviteInputSchema = z.object({
@@ -203,14 +223,20 @@ export const inviteInputSchema = z.object({
   email: z.string().trim().email().max(254).optional(),
   max_uses: z.number().int().min(1).max(1000).optional(),
   id: z.string().max(80).optional(),
+  expires_days: z.number().int().min(1).max(365).optional(),
+  status: z.enum(["active", "revoked"]).optional(),
+  search: z.string().trim().max(120).optional(),
+  page: z.number().int().min(1).max(100000).optional(),
 });
 
 // Pure invite validity: active, uses left, email match when bound.
 export function inviteUsable(
-  invite: { status: string; uses: number; max_uses: number; email: string | null },
+  invite: { status: string; uses: number; max_uses: number; email: string | null; expires_at?: string | null },
   userEmail: string,
+  now: Date = new Date(),
 ): boolean {
   if (invite.status !== "active") return false;
+  if (invite.expires_at && new Date(invite.expires_at) <= now) return false;
   if (invite.uses >= invite.max_uses) return false;
   if (invite.email && invite.email.toLowerCase() !== userEmail.toLowerCase()) return false;
   return true;

@@ -42,15 +42,15 @@ export async function listLessons(courseId: string, userId: string | null): Prom
 }
 
 export async function createCourse(input: {
-  title: string; description?: string; required_tier: TierSlot; cover_url?: string;
+  title: string; description?: string; required_tier: TierSlot; cover_url?: string; status?: string;
 }): Promise<CourseRow[]> {
   const db = await getDb();
   await db
     .prepare(
       `INSERT INTO community_courses (id, community_id, title, description, cover_url, required_tier, sort_order, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_courses WHERE community_id = ?), 'published', ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_courses WHERE community_id = ?), ?, ?)`,
     )
-    .bind(crypto.randomUUID(), COMMUNITY_ID, input.title, input.description ?? "", input.cover_url ?? "", input.required_tier, COMMUNITY_ID, new Date().toISOString())
+    .bind(crypto.randomUUID(), COMMUNITY_ID, input.title, input.description ?? "", input.cover_url ?? "", input.required_tier, COMMUNITY_ID, input.status ?? "published", new Date().toISOString())
     .run();
   return listCourses(null);
 }

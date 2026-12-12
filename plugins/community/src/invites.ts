@@ -8,22 +8,44 @@ const code = () =>
     "abcdefghjkmnpqrstuvwxyz23456789"[b % 31],
   ).join("");
 
-export async function listInvites(): Promise<InviteRow[]> {
+export interface InviteQuery {
+  status?: string;
+  tier?: string;
+  search?: string;
+  page?: number;
+}
+
+export async function listInvites(q: InviteQuery = {}): Promise<{ invites: InviteRow[]; total: number; page: number }> {
   const db = await getDb();
+  const clauses = ["community_id = ?"];
+  const binds: unknown[] = [COMMUNITY_ID];
+  if (q.status) { clauses.push("status = ?"); binds.push(q.status); }
+  if (q.tier) { clauses.push("tier = ?"); binds.push(q.tier); }
+  if (q.search) {
+    clauses.push("(LOWER(COALESCE(email, '')) LIKE ? OR code LIKE ?)");
+    binds.push(`%${q.search.toLowerCase()}%`, `%${q.search.toLowerCase()}%`);
+  }
+  const where = clauses.join(" AND ");
+  const page = Math.max(1, q.page ?? 1);
+  const totalRow = await db
+    .prepare(`SELECT COUNT(*) AS n FROM community_invites WHERE ${where}`)
+    .bind(...binds)
+    .first<{ n: number }>();
   const rows = await db
     .prepare(
-      `SELECT id, code, tier, email, max_uses, uses, status, created_at
-       FROM community_invites WHERE community_id = ? ORDER BY created_at DESC LIMIT 50`,
+      `SELECT id, code, tier, email, max_uses, uses, status, created_at, expires_at
+       FROM community_invites WHERE ${where} ORDER BY created_at DESC LIMIT 25 OFFSET ?`,
     )
-    .bind(COMMUNITY_ID)
+    .bind(...binds, (page - 1) * 25)
     .all<InviteRow>();
-  return rows.results ?? [];
+  return { invites: rows.results ?? [], total: totalRow?.n ?? 0, page };
 }
 
 export async function createInvite(input: {
   tier: TierSlot;
   email?: string;
   max_uses?: number;
+  expires_days?: number;
 }): Promise<InviteRow> {
   const db = await getDb();
   const invite: InviteRow = {
@@ -35,18 +57,21 @@ export async function createInvite(input: {
     uses: 0,
     status: "active",
     created_at: new Date().toISOString(),
+    expires_at: input.expires_days
+      ? new Date(Date.now() + input.expires_days * 24 * 3600 * 1000).toISOString()
+      : null,
   };
   await db
     .prepare(
-      `INSERT INTO community_invites (id, community_id, code, tier, email, max_uses, uses, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 0, 'active', ?)`,
+      `INSERT INTO community_invites (id, community_id, code, tier, email, max_uses, uses, status, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, 'active', ?, ?)`,
     )
-    .bind(invite.id, COMMUNITY_ID, invite.code, invite.tier, invite.email, invite.max_uses, invite.created_at)
+    .bind(invite.id, COMMUNITY_ID, invite.code, invite.tier, invite.email, invite.max_uses, invite.created_at, invite.expires_at)
     .run();
   return invite;
 }
 
-export async function revokeInvite(id: string): Promise<InviteRow[]> {
+export async function revokeInvite(id: string) {
   const db = await getDb();
   await db.prepare("UPDATE community_invites SET status = 'revoked' WHERE id = ?").bind(id).run();
   return listInvites();
@@ -60,7 +85,7 @@ export async function redeemInvite(
   const db = await getDb();
   const invite = await db
     .prepare(
-      "SELECT id, code, tier, email, max_uses, uses, status, created_at FROM community_invites WHERE code = ?",
+      "SELECT id, code, tier, email, max_uses, uses, status, created_at, expires_at FROM community_invites WHERE code = ?",
     )
     .bind(inviteCode)
     .first<InviteRow>();

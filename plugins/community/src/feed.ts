@@ -119,6 +119,20 @@ async function assertCanWrite(author: { id: string; role: number }): Promise<voi
   if (row && row.status !== "active") throw new Error("Your membership is not active.");
 }
 
+// Community moderation setting (Admin Depth C): first_time | all | none.
+async function moderationStatus(author: { id: string; role: number }): Promise<"published" | "pending"> {
+  if (author.role >= 20) return "published";
+  const db = await getDb();
+  const row = await db
+    .prepare("SELECT moderation_default FROM community WHERE id = ?")
+    .bind(COMMUNITY_ID)
+    .first<{ moderation_default: string }>();
+  const mode = row?.moderation_default ?? "first_time";
+  if (mode === "none") return "published";
+  if (mode === "all") return "pending";
+  return initialStatus(await memberTrust(author.id), author.role) as "published" | "pending";
+}
+
 async function memberTrust(userId: string): Promise<boolean> {
   const db = await getDb();
   const row = await db
@@ -145,7 +159,7 @@ export async function createPost(
     categoryId = cat?.id ?? null;
   }
   const id = uid();
-  const status = initialStatus(await memberTrust(author.id), author.role);
+  const status = await moderationStatus(author);
   await db
     .prepare(
       `INSERT INTO community_posts (id, community_id, author_id, category_id, title, body, status, pinned, created_at, updated_at)
@@ -175,7 +189,7 @@ export async function createComment(
     parentId = parent.parent_id ?? parent.id;
   }
   const id = uid();
-  const status = initialStatus(await memberTrust(author.id), author.role);
+  const status = await moderationStatus(author);
   await db
     .prepare(
       `INSERT INTO community_comments (id, community_id, post_id, parent_id, author_id, body, status, created_at)
@@ -229,13 +243,22 @@ export interface ModerationQueue {
   comments: (CommentRow & { post_title: string })[];
 }
 
-export async function moderationQueue(): Promise<ModerationQueue> {
+export async function moderationQueue(page = 1): Promise<ModerationQueue & { total: number; page: number }> {
   const db = await getDb();
+  const limit = 20;
+  const offset = (Math.max(1, page) - 1) * limit;
+  const totalRow = await db
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM community_posts WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL)
+            + (SELECT COUNT(*) FROM community_comments WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL) AS n`,
+    )
+    .bind(COMMUNITY_ID, COMMUNITY_ID)
+    .first<{ n: number }>();
   const posts = await db
     .prepare(
-      `${POST_SELECT} WHERE p.community_id = ? AND p.status = 'pending' AND p.deleted_at IS NULL ORDER BY p.created_at ASC`,
+      `${POST_SELECT} WHERE p.community_id = ? AND p.status = 'pending' AND p.deleted_at IS NULL ORDER BY p.created_at ASC LIMIT ? OFFSET ?`,
     )
-    .bind(COMMUNITY_ID)
+    .bind(COMMUNITY_ID, limit, offset)
     .all<PostRow>();
   const comments = await db
     .prepare(
@@ -245,11 +268,16 @@ export async function moderationQueue(): Promise<ModerationQueue> {
        JOIN community_posts p ON p.id = cm.post_id
        LEFT JOIN community_profiles pr ON pr.user_id = cm.author_id
        WHERE cm.community_id = ? AND cm.status = 'pending' AND cm.deleted_at IS NULL
-       ORDER BY cm.created_at ASC`,
+       ORDER BY cm.created_at ASC LIMIT ? OFFSET ?`,
     )
-    .bind(COMMUNITY_ID)
+    .bind(COMMUNITY_ID, limit, offset)
     .all<CommentRow & { post_title: string }>();
-  return { posts: posts.results ?? [], comments: comments.results ?? [] };
+  return {
+    posts: posts.results ?? [],
+    comments: comments.results ?? [],
+    total: totalRow?.n ?? 0,
+    page: Math.max(1, page),
+  };
 }
 
 export async function moderate(

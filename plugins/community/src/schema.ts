@@ -188,6 +188,11 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       }
     };
     await addColumn("community_courses", "cover_url", "cover_url TEXT NOT NULL DEFAULT ''");
+    // Admin Depth C: community settings columns + posts author index.
+    await addColumn("community", "cover_url", "cover_url TEXT NOT NULL DEFAULT ''");
+    await addColumn("community", "join_mode", "join_mode TEXT NOT NULL DEFAULT 'open'");
+    await addColumn("community", "moderation_default", "moderation_default TEXT NOT NULL DEFAULT 'first_time'");
+    await db.prepare("CREATE INDEX IF NOT EXISTS idx_community_posts_author ON community_posts (community_id, author_id)").run();
     // Admin Depth A: indexes for member management at scale + admin action log.
     // Runs after the tier/trusted column migrations above.
     for (const statement of [
