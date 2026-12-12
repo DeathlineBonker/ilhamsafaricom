@@ -162,6 +162,38 @@ const CLASSROOM_V2_DDL = [
    )`,
 ];
 
+
+const CALENDAR_DDL = [
+  `CREATE TABLE IF NOT EXISTS community_events (
+     id TEXT PRIMARY KEY,
+     community_id TEXT NOT NULL REFERENCES community(id),
+     title TEXT NOT NULL,
+     description TEXT NOT NULL DEFAULT '',
+     starts_at TEXT NOT NULL,
+     ends_at TEXT NOT NULL,
+     timezone TEXT NOT NULL DEFAULT 'Asia/Singapore',
+     location TEXT NOT NULL DEFAULT '',
+     join_url TEXT NOT NULL DEFAULT '',
+     required_tier TEXT NOT NULL DEFAULT 'standard',
+     status TEXT NOT NULL DEFAULT 'draft',
+     created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_community_events_start
+     ON community_events (community_id, status, starts_at)`,
+  `CREATE TABLE IF NOT EXISTS community_rsvps (
+     community_id TEXT NOT NULL,
+     event_id TEXT NOT NULL REFERENCES community_events(id),
+     user_id TEXT NOT NULL,
+     status TEXT NOT NULL DEFAULT 'going',
+     created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL,
+     PRIMARY KEY (event_id, user_id)
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_community_rsvps_event
+     ON community_rsvps (event_id, status)`,
+];
+
 let ready: Promise<void> | null = null;
 
 // Idempotent: safe on every request, runs the DDL once per Worker isolate.
@@ -170,7 +202,7 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // Parallel: CREATE IF NOT EXISTS statements are independent (SQLite
     // allows FK references to not-yet-created tables); serial loop cost
     // ~35 round trips on cold isolate.
-    await Promise.all([...DDL, ...FEED_DDL, ...TIER_DDL, ...INVITE_DDL, ...CLASSROOM_DDL, ...CLASSROOM_V2_DDL].map((statement) => db.prepare(statement).run()));
+    await Promise.all([...DDL, ...FEED_DDL, ...TIER_DDL, ...INVITE_DDL, ...CLASSROOM_DDL, ...CLASSROOM_V2_DDL, ...CALENDAR_DDL].map((statement) => db.prepare(statement).run()));
     // Slice 2 migration: trusted flag on memberships (guarded, idempotent).
     const cols = await db.prepare("PRAGMA table_info(community_memberships)").all<{ name: string }>();
     if (!(cols.results ?? []).some((c) => c.name === "tier")) {

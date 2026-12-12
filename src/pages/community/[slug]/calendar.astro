@@ -1,0 +1,229 @@
+---
+// Calendar (Slice 6), Skool pattern: month grid + upcoming list, events
+// tier-gated at content level (tab always visible), RSVP in place.
+import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { communityNotFound } from "../../../../plugins/community/src/notfound";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { listEvents } from "../../../../plugins/community/src/events";
+import { TIER_LABELS, canAccess, monthCells } from "../../../../plugins/community/src/rules";
+import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { memberTier, overrideIds } from "../../../../plugins/community/src/tiers";
+
+const { slug } = Astro.params;
+if (slug !== COMMUNITY_SLUG) return communityNotFound();
+const community = await getCommunityBySlug(slug);
+if (!community) return communityNotFound();
+const user = Astro.locals.user;
+if (community.visibility === "private" && !user) return Astro.redirect(`${COMMUNITY_PATH}/about`);
+if (user) await ensureMember(community.id, user);
+
+const now = new Date();
+const monthParam = Astro.url.searchParams.get("month") ?? "";
+const [y, m] = /^\d{4}-\d{2}$/.test(monthParam)
+  ? monthParam.split("-").map(Number)
+  : [now.getUTCFullYear(), now.getUTCMonth() + 1];
+const cells = monthCells(y, m);
+const monthLabel = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })
+  .format(new Date(Date.UTC(y, m - 1, 1)));
+const shift = (d: number) => {
+  const t = new Date(Date.UTC(y, m - 1 + d, 1));
+  return `${COMMUNITY_PATH}/calendar?month=${t.toISOString().slice(0, 7)}`;
+};
+const todayKey = now.toISOString().slice(0, 10);
+
+const [memberCount, events, tier, overrides] = await Promise.all([
+  countMembers(community.id),
+  listEvents(user?.id ?? null),
+  user ? memberTier(user.id) : Promise.resolve("standard" as const),
+  user ? overrideIds(user.id, "event") : Promise.resolve(new Set<string>()),
+]);
+const unlocked = events.map((e) =>
+  !!user && ((user.role ?? 0) >= 20 || canAccess(tier, e.required_tier, overrides.has(e.id))));
+const byDay = new Map<string, number[]>();
+events.forEach((e, i) => {
+  const key = e.starts_at.slice(0, 10);
+  byDay.set(key, [...(byDay.get(key) ?? []), i]);
+});
+const upcoming = events
+  .map((e, i) => ({ e, i }))
+  .filter(({ e }) => new Date(e.ends_at) >= now);
+const fmtDay = (iso: string, tz: string) => new Intl.DateTimeFormat("en-GB", {
+  timeZone: tz, weekday: "short", day: "numeric", month: "short",
+}).format(new Date(iso));
+const fmtTime = (iso: string, tz: string) => new Intl.DateTimeFormat("en-GB", {
+  timeZone: tz, hour: "2-digit", minute: "2-digit", hour12: false,
+}).format(new Date(iso));
+---
+
+<CommunityLayout title="Calendar" community={community} memberCount={memberCount}
+  isMember={!!user} role={user?.role ?? 0} activeTab="calendar">
+  <div class="cal-head">
+    <h2>{monthLabel}</h2>
+    <span class="cal-nav">
+      <a href={shift(-1)} aria-label="Previous month">←</a>
+      <a href={`${COMMUNITY_PATH}/calendar`}>Today</a>
+      <a href={shift(1)} aria-label="Next month">→</a>
+    </span>
+  </div>
+  <div class="cal-grid" role="grid" aria-label={monthLabel}>
+    {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => <span class="cal-dow">{d}</span>)}
+    {cells.map((cell) => (
+      <div class:list={["cal-cell", { "cal-cell--out": !cell.inMonth, "cal-cell--today": cell.key === todayKey }]}>
+        <span class="cal-day">{cell.day}</span>
+        {(byDay.get(cell.key) ?? []).map((i) => (
+          <button type="button" class:list={["cal-chip", { "cal-chip--locked": !unlocked[i] }]}
+            data-event={events[i].id} title={events[i].title}>
+            {fmtTime(events[i].starts_at, events[i].timezone)} {events[i].title}
+          </button>
+        ))}
+      </div>
+    ))}
+  </div>
+
+  <h2 class="up-title">Upcoming</h2>
+  {upcoming.length === 0 && <p class="empty">No upcoming events.</p>}
+  <div class="up-list">
+    {upcoming.map(({ e, i }) => (
+      <article class="event">
+        <div class="event__date">
+          <strong>{new Intl.DateTimeFormat("en-GB", { timeZone: e.timezone, day: "numeric" }).format(new Date(e.starts_at))}</strong>
+          <small>{new Intl.DateTimeFormat("en-GB", { timeZone: e.timezone, month: "short" }).format(new Date(e.starts_at))}</small>
+        </div>
+        <div class="event__main">
+          <button type="button" class="event__title" data-event={e.id}>{e.title}</button>
+          <p class="event__meta">
+            {fmtDay(e.starts_at, e.timezone)} · {fmtTime(e.starts_at, e.timezone)}–{fmtTime(e.ends_at, e.timezone)} ({e.timezone})
+            {e.location && <> · {e.location}</>}
+            {" "}· <span data-going={e.id}>{e.going_count}</span> going
+          </p>
+          {e.description && <p class="event__desc">{e.description}</p>}
+          {unlocked[i] ? (
+            <div class="event__actions" data-rsvp={e.id}>
+              <button type="button" data-status="going" aria-pressed={e.my_rsvp === "going"}
+                class:list={["rsvp", { "rsvp--on": e.my_rsvp === "going" }]}>Going</button>
+              <button type="button" data-status="not_going" aria-pressed={e.my_rsvp === "not_going"}
+                class:list={["rsvp", { "rsvp--on": e.my_rsvp === "not_going" }]}>Not going</button>
+              {e.join_url && e.my_rsvp === "going" && (
+                <a class="join-link" href={e.join_url} target="_blank" rel="noreferrer">Join event ↗</a>
+              )}
+            </div>
+          ) : (
+            <button type="button" class="locked-cta" data-event={e.id}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+              Unlock with {TIER_LABELS[e.required_tier]}
+            </button>
+          )}
+        </div>
+      </article>
+    ))}
+  </div>
+
+  {events.map((e, i) => (
+    <dialog class="event-modal" id={`event-${e.id}`} aria-label={e.title}>
+      <form method="dialog"><button class="event-modal__close" aria-label="Close">✕</button></form>
+      <p class="event-modal__when">
+        {fmtDay(e.starts_at, e.timezone)} · {fmtTime(e.starts_at, e.timezone)}–{fmtTime(e.ends_at, e.timezone)} ({e.timezone})
+      </p>
+      <h2>{e.title}</h2>
+      {e.location && <p class="event-modal__meta">{e.location}</p>}
+      {e.description && <p class="event-modal__desc">{e.description}</p>}
+      <p class="event-modal__meta"><span data-going={e.id}>{e.going_count}</span> going</p>
+      {unlocked[i] ? (
+        <div class="event__actions" data-rsvp={e.id}>
+          <button type="button" data-status="going" aria-pressed={e.my_rsvp === "going"}
+            class:list={["rsvp", { "rsvp--on": e.my_rsvp === "going" }]}>Going</button>
+          <button type="button" data-status="not_going" aria-pressed={e.my_rsvp === "not_going"}
+            class:list={["rsvp", { "rsvp--on": e.my_rsvp === "not_going" }]}>Not going</button>
+          {e.join_url && <a class="join-link" href={e.join_url} target="_blank" rel="noreferrer">Join event ↗</a>}
+        </div>
+      ) : (
+        <a class="locked-modal__cta" href={`${COMMUNITY_PATH}/plans`}>
+          UNLOCK WITH {TIER_LABELS[e.required_tier].toUpperCase()}
+        </a>
+      )}
+    </dialog>
+  ))}
+</CommunityLayout>
+
+<script>
+  document.querySelectorAll("[data-event]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const dlg = document.getElementById(`event-${(el as HTMLElement).dataset.event}`) as HTMLDialogElement | null;
+      dlg?.showModal();
+      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); }, { once: true });
+    });
+  });
+  document.querySelectorAll("[data-rsvp]").forEach((group) => {
+    const eventId = (group as HTMLElement).dataset.rsvp!;
+    group.querySelectorAll<HTMLButtonElement>("button[data-status]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (btn.disabled) return;
+        group.querySelectorAll("button").forEach((b) => (b.disabled = true));
+        try {
+          const res = await fetch("/api/community/feed", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+            body: JSON.stringify({ action: "rsvp-event", event_id: eventId, status: btn.dataset.status }),
+          });
+          const data = (await res.json().catch(() => null)) as { error?: string; status?: string; going_count?: number } | null;
+          if (!res.ok) throw new Error(data?.error ?? "RSVP failed");
+          document.querySelectorAll(`[data-rsvp="${eventId}"] button[data-status]`).forEach((b) => {
+            const on = (b as HTMLElement).dataset.status === data?.status;
+            b.classList.toggle("rsvp--on", on);
+            b.setAttribute("aria-pressed", String(on));
+          });
+          document.querySelectorAll(`[data-going="${eventId}"]`).forEach((el) => {
+            el.textContent = String(data?.going_count);
+          });
+        } catch {
+          btn.textContent = "Try again";
+        } finally {
+          group.querySelectorAll("button").forEach((b) => (b.disabled = false));
+        }
+      });
+    });
+  });
+</script>
+
+<style>
+  .cal-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+  .cal-head h2 { margin: 0; font-size: 20px; }
+  .cal-nav { display: flex; gap: 14px; align-items: center; }
+  .cal-nav a { color: inherit; text-decoration: none; font-size: 14px; font-weight: 600; opacity: 0.75; }
+  .cal-nav a:hover { opacity: 1; }
+  .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-top: 16px; }
+  .cal-dow { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.55; padding: 0 4px; }
+  .cal-cell { min-height: 84px; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 10px; padding: 6px; display: flex; flex-direction: column; gap: 4px; overflow: hidden; }
+  .cal-cell--out { opacity: 0.38; }
+  .cal-cell--today { border-color: #3f5244; box-shadow: inset 0 0 0 1px #3f5244; }
+  .cal-day { font-size: 12.5px; font-weight: 650; }
+  .cal-chip { text-align: left; border: 0; cursor: pointer; font: inherit; font-size: 11.5px; font-weight: 600; padding: 3px 6px; border-radius: 6px; background: color-mix(in srgb, #3f5244 16%, transparent); color: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cal-chip--locked { background: color-mix(in srgb, currentColor 10%, transparent); opacity: 0.75; }
+  @media (max-width: 640px) { .cal-cell { min-height: 58px; padding: 4px; } .cal-chip { font-size: 10px; padding: 2px 4px; } }
+  .up-title { margin: 34px 0 14px; font-size: 20px; }
+  .empty { opacity: 0.65; }
+  .up-list { display: flex; flex-direction: column; gap: 12px; }
+  .event { display: flex; gap: 16px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 16px; }
+  .event__date { flex: 0 0 52px; text-align: center; border-right: 1px solid color-mix(in srgb, currentColor 12%, transparent); padding-right: 14px; }
+  .event__date strong { display: block; font-size: 24px; line-height: 1.1; }
+  .event__date small { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.6; }
+  .event__main { min-width: 0; flex: 1; }
+  .event__title { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; font-size: 16.5px; font-weight: 700; color: inherit; text-align: left; }
+  .event__meta { margin: 4px 0 0; font-size: 13.5px; opacity: 0.7; }
+  .event__desc { margin: 8px 0 0; font-size: 14px; line-height: 1.55; opacity: 0.85; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .event__actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+  .rsvp { font: inherit; font-size: 13.5px; font-weight: 650; padding: 7px 16px; border-radius: 999px; cursor: pointer; background: none; color: inherit; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); transition: background 150ms ease, color 150ms ease; }
+  .rsvp--on { background: #3f5244; border-color: #3f5244; color: #fbf9f5; }
+  .rsvp:disabled { opacity: 0.55; cursor: wait; }
+  @media (prefers-reduced-motion: reduce) { .rsvp { transition: none; } }
+  .join-link { font-size: 13.5px; font-weight: 650; color: inherit; }
+  .locked-cta { display: inline-flex; gap: 7px; align-items: center; margin-top: 12px; font: inherit; font-size: 13.5px; font-weight: 700; padding: 7px 16px; border-radius: 999px; cursor: pointer; background: #f5c518; color: #1c1a18; border: 0; }
+  .event-modal { background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 26px; width: min(460px, calc(100vw - 32px)); position: relative; }
+  .event-modal::backdrop { background: rgba(20,18,16,0.55); }
+  .event-modal h2 { margin: 6px 0 0; font-size: 21px; }
+  .event-modal__when { margin: 0; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.65; }
+  .event-modal__meta { margin: 8px 0 0; font-size: 14px; opacity: 0.75; }
+  .event-modal__desc { margin: 12px 0 0; font-size: 14.5px; line-height: 1.6; }
+  .event-modal__close { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; cursor: pointer; }
+  .locked-modal__cta { display: block; margin-top: 20px; padding: 12px; border-radius: 8px; background: #f5c518; color: #1c1a18; font-weight: 750; font-size: 13px; letter-spacing: 0.04em; text-align: center; text-decoration: none; }
+</style>

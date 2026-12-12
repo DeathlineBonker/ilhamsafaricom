@@ -342,3 +342,58 @@ export function relativeTime(iso: string, now = Date.now()): string {
   if (d < 30) return `${d}d ago`;
   return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
+
+// ---------- Calendar (Slice 6): Skool events, tier-gated like courses ----------
+
+export interface EventRow {
+  id: string;
+  title: string;
+  description: string;
+  starts_at: string;
+  ends_at: string;
+  timezone: string;
+  location: string;
+  join_url: string;
+  required_tier: TierSlot;
+  status: string;
+  going_count: number;
+  my_rsvp: string | null;
+}
+
+export const eventInputSchema = z.object({
+  action: z.enum(["list", "create", "update", "delete"]),
+  id: z.string().max(80).optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+  description: z.string().trim().max(4000).optional(),
+  starts_at: z.string().trim().max(40).optional(),
+  ends_at: z.string().trim().max(40).optional(),
+  timezone: z.string().trim().min(1).max(60).optional(),
+  location: z.string().trim().max(300).optional(),
+  join_url: z.string().trim().max(500).optional(),
+  required_tier: z.enum(TIER_SLOTS).optional(),
+  status: z.enum(["draft", "published"]).optional(),
+});
+export type EventInput = z.infer<typeof eventInputSchema>;
+
+// Pure month-grid cells (Mon-first, Skool/21st pattern): 42 cells covering
+// the month, each with its YYYY-MM-DD key in the event timezone-agnostic
+// UTC calendar the page groups by.
+export function monthCells(year: number, month: number): { key: string; day: number; inMonth: boolean }[] {
+  const first = new Date(Date.UTC(year, month - 1, 1));
+  const lead = (first.getUTCDay() + 6) % 7; // Monday = 0
+  const start = Date.UTC(year, month - 1, 1 - lead);
+  return Array.from({ length: 42 }, (_, i) => {
+    const d = new Date(start + i * 86400000);
+    return {
+      key: d.toISOString().slice(0, 10),
+      day: d.getUTCDate(),
+      inMonth: d.getUTCMonth() === month - 1,
+    };
+  });
+}
+
+export function validEventTimes(startsAt: string, endsAt: string): boolean {
+  const s = new Date(startsAt).getTime();
+  const e = new Date(endsAt).getTime();
+  return Number.isFinite(s) && Number.isFinite(e) && e > s;
+}

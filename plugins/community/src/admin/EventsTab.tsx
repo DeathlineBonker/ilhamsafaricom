@@ -1,0 +1,217 @@
+// Events tab (Slice 6): one-column list, EditorWindow per event.
+// Datetimes are entered as local wall time in the chosen timezone and
+// stored as UTC ISO; display converts back to that timezone.
+import { useEffect, useState } from "react";
+import { call } from "./api";
+import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm } from "./ui";
+import { TIER_LABELS, type EventRow, type TierSlot } from "../rules";
+
+const TIMEZONES = ["Asia/Jakarta", "Asia/Singapore", "Asia/Kuala_Lumpur", "Asia/Makassar", "Asia/Jayapura", "UTC", "Asia/Tokyo", "Europe/London", "America/New_York", "America/Los_Angeles"];
+
+// ISO -> datetime-local value in the event timezone.
+function toLocalInput(iso: string, tz: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hour12: false,
+  }).formatToParts(new Date(iso));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
+  return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
+}
+// datetime-local wall time in tz -> UTC ISO (offset via Intl round-trip).
+function fromLocalInput(value: string, tz: string): string {
+  const guess = new Date(`${value}:00Z`).getTime();
+  const shown = new Date(toLocalInput(new Date(guess).toISOString(), tz) + ":00Z").getTime();
+  return new Date(guess - (shown - guess)).toISOString();
+}
+const fmt = (iso: string, tz: string) =>
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone: tz, weekday: "short", day: "numeric", month: "short",
+    hour: "2-digit", minute: "2-digit", hour12: false,
+  }).format(new Date(iso));
+
+interface Draft {
+  id?: string; title: string; description: string; starts: string; ends: string;
+  timezone: string; location: string; join_url: string;
+  required_tier: TierSlot; status: "draft" | "published";
+}
+const blank = (): Draft => {
+  const start = new Date(Date.now() + 86400000);
+  start.setMinutes(0, 0, 0);
+  const end = new Date(start.getTime() + 3600000);
+  return {
+    title: "", description: "",
+    starts: toLocalInput(start.toISOString(), "Asia/Singapore"),
+    ends: toLocalInput(end.toISOString(), "Asia/Singapore"),
+    timezone: "Asia/Singapore", location: "", join_url: "",
+    required_tier: "standard", status: "draft",
+  };
+};
+
+export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
+  notify: (msg: string) => void;
+  onDirtyChange: (dirty: boolean) => void;
+  selection: string;
+  onSelect: (selection: string) => void;
+}) {
+  const [events, setEvents] = useState<EventRow[] | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [dialog, ask] = useConfirm();
+
+  const load = () => call<EventRow[]>("events", { action: "list" }).then(setEvents).catch((e) => setError(String(e.message ?? e)));
+  useEffect(() => { void load(); }, []);
+  useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
+
+  // URL selection (#events/<id> or #events/new) opens the window.
+  useEffect(() => {
+    if (!events || !selection) return;
+    if (selection === "new") { setDraft((d) => d ?? blank()); return; }
+    const found = events.find((e) => e.id === selection);
+    if (found) setDraft((d) => d?.id === found.id ? d : {
+      id: found.id, title: found.title, description: found.description,
+      starts: toLocalInput(found.starts_at, found.timezone),
+      ends: toLocalInput(found.ends_at, found.timezone),
+      timezone: found.timezone, location: found.location, join_url: found.join_url,
+      required_tier: found.required_tier, status: found.status === "published" ? "published" : "draft",
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [events, selection]);
+
+  const close = async () => {
+    if (dirty && !(await ask({
+      title: "Discard unsaved changes?", confirmLabel: "Discard changes", danger: true,
+    }))) return;
+    setDirty(false); setDraft(null); setError(""); onSelect("");
+  };
+  const edit = (patch: Partial<Draft>) => { setDraft((d) => d && { ...d, ...patch }); setDirty(true); };
+
+  const save = async () => {
+    if (!draft || busy) return;
+    setBusy(true); setError("");
+    try {
+      const body = {
+        action: draft.id ? "update" : "create", id: draft.id,
+        title: draft.title.trim(), description: draft.description,
+        starts_at: fromLocalInput(draft.starts, draft.timezone),
+        ends_at: fromLocalInput(draft.ends, draft.timezone),
+        timezone: draft.timezone, location: draft.location, join_url: draft.join_url.trim(),
+        required_tier: draft.required_tier, status: draft.status,
+      };
+      await call("events", body);
+      setDirty(false); setDraft(null); onSelect("");
+      notify(draft.id ? "Event saved" : "Event created");
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Save failed");
+    } finally { setBusy(false); }
+  };
+
+  const remove = async (event: EventRow) => {
+    if (!(await ask({
+      title: `Delete “${event.title}”?`,
+      body: "The event and its RSVPs are deleted. This cannot be undone.",
+      confirmLabel: "Delete event", danger: true,
+    }))) return;
+    await call("events", { action: "delete", id: event.id });
+    notify("Event deleted");
+    await load();
+  };
+
+  return (
+    <div className="cm-card">
+      {dialog}
+      <SectionHeader title="Events" action={
+        <button type="button" onClick={() => onSelect("new")}>New event</button>
+      } />
+      {error && !draft && <p className="cm-error">{error}</p>}
+      {events === null && <p className="cm-muted">Loading events…</p>}
+      {events?.length === 0 && <EmptyState>No events yet. Create the first live session.</EmptyState>}
+      {events?.map((event) => (
+        <Row key={event.id} onClick={() => onSelect(event.id)}
+          title={event.title}
+          badges={<>
+            <Badge variant={tierVariant(event.required_tier)}>{TIER_LABELS[event.required_tier]}</Badge>
+            <Badge variant={statusVariant(event.status)}>{event.status}</Badge>
+          </>}
+          meta={`${fmt(event.starts_at, event.timezone)} (${event.timezone}) · ${event.going_count} going${event.location ? ` · ${event.location}` : ""}`}
+          actions={
+            <OverflowMenu>
+              <button type="button" className="cm-ghost" onClick={() => onSelect(event.id)}>Edit event</button>
+              <button type="button" className="cm-ghost cm-danger" onClick={() => void remove(event)}>Delete event</button>
+            </OverflowMenu>
+          } />
+      ))}
+      {draft && (
+        <EditorWindow title={draft.id ? draft.title || "Edit event" : "New event"}
+          onClose={() => void close()}
+          footer={<>
+            <span className="cm-muted">{dirty ? "Unsaved changes" : "Saved"}</span>
+            <span className="cm-actions">
+              <button type="button" className="cm-ghost" onClick={() => void close()}>Cancel</button>
+              <button type="button" disabled={busy || !draft.title.trim()} onClick={() => void save()}>
+                {busy ? "Saving…" : "Save event"}
+              </button>
+            </span>
+          </>}>
+          <div className="cm-form-grid">
+            <div className="cm-field cm-field--wide">
+              <label>Title</label>
+              <input value={draft.title} maxLength={200} autoFocus
+                onChange={(e) => edit({ title: e.target.value })} placeholder="Weekly live session" />
+            </div>
+            <div className="cm-field cm-field--wide">
+              <label>Description</label>
+              <textarea rows={4} value={draft.description}
+                onChange={(e) => edit({ description: e.target.value })} />
+            </div>
+            <div className="cm-field">
+              <label>Starts</label>
+              <input type="datetime-local" value={draft.starts}
+                onChange={(e) => edit({ starts: e.target.value })} />
+            </div>
+            <div className="cm-field">
+              <label>Ends</label>
+              <input type="datetime-local" value={draft.ends}
+                onChange={(e) => edit({ ends: e.target.value })} />
+            </div>
+            <div className="cm-field">
+              <label>Timezone</label>
+              <select value={draft.timezone} onChange={(e) => edit({ timezone: e.target.value })}>
+                {TIMEZONES.map((tz) => <option key={tz} value={tz}>{tz}</option>)}
+              </select>
+            </div>
+            <div className="cm-field">
+              <label>Required tier</label>
+              <select value={draft.required_tier}
+                onChange={(e) => edit({ required_tier: e.target.value as TierSlot })}>
+                {(Object.keys(TIER_LABELS) as TierSlot[]).map((slot) =>
+                  <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
+              </select>
+            </div>
+            <div className="cm-field">
+              <label>Location</label>
+              <input value={draft.location} maxLength={300}
+                onChange={(e) => edit({ location: e.target.value })} placeholder="Online / place" />
+            </div>
+            <div className="cm-field">
+              <label>Join link</label>
+              <input value={draft.join_url} maxLength={500} inputMode="url"
+                onChange={(e) => edit({ join_url: e.target.value })} placeholder="https://…" />
+            </div>
+            <div className="cm-field">
+              <label>Status</label>
+              <select value={draft.status}
+                onChange={(e) => edit({ status: e.target.value as Draft["status"] })}>
+                <option value="draft">Draft</option>
+                <option value="published">Published</option>
+              </select>
+            </div>
+          </div>
+          {error && <p className="cm-error">{error}</p>}
+        </EditorWindow>
+      )}
+    </div>
+  );
+}
