@@ -174,6 +174,7 @@ const wordmarkLength = [...siteTitle].length;
 					}
 				</a>
 				<div class="nav__actions">
+					<button type="button" class="theme-toggle" aria-label="Switch to dark mode" title="Theme"><svg class="theme-toggle__moon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg><svg class="theme-toggle__sun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
 					<LocaleSwitch alternates={alternates} currentLocale={currentLocale} />
 					{navButtons.map((item) => (
 						<a
@@ -352,34 +353,8 @@ const wordmarkLength = [...siteTitle].length;
 					}
 				</div>
 				<div class="footer__legal">
-					<p>&copy; {year} {siteTitle}. All rights reserved.</p>
-					<div class="theme-switcher" role="group" aria-label="Theme">
-						<button
-							type="button"
-							class="theme-btn"
-							data-theme="light"
-							aria-pressed="false"
-							aria-label="Light mode">Light</button
-						>
-						<button
-							type="button"
-							class="theme-btn"
-							data-theme="dark"
-							aria-pressed="false"
-							aria-label="Dark mode">Dark</button
-						>
-						<button
-							type="button"
-							class="theme-btn"
-							data-theme="system"
-							aria-pressed="false"
-							aria-label="System theme">System</button
-						>
-					</div>
+					<p>&copy; {year} PT. ILHAM POLYMATH ORCHESTRA</p>
 					<SocialLinks />
-					<p class="footer__powered">
-						Powered by <a href="https://emdashcms.com">EmDash</a>
-					</p>
 				</div>
 			</div>
 			<div
@@ -395,47 +370,28 @@ const wordmarkLength = [...siteTitle].length;
 		<EmDashBodyEnd page={pageCtx} />
 
 		<script>
-			// Theme switcher
+			// Theme toggle: one button, light <-> dark (system until first tap)
 			const THEME_REGEX = /theme=([^;]+)/;
-			const themeBtns =
-				document.querySelectorAll<HTMLButtonElement>(".theme-btn");
 			const root = document.documentElement;
-
-			function setTheme(theme: string) {
+			const toggles = document.querySelectorAll<HTMLButtonElement>(".theme-toggle");
+			function effectiveDark() {
+				if (root.classList.contains("dark")) return true;
+				if (root.classList.contains("light")) return false;
+				return window.matchMedia("(prefers-color-scheme: dark)").matches;
+			}
+			function syncToggle() {
+				const dark = effectiveDark();
+				toggles.forEach((b) => b.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode"));
+			}
+			toggles.forEach((b) => b.addEventListener("click", () => {
+				const next = effectiveDark() ? "light" : "dark";
 				const secure = location.protocol === "https:" ? "; Secure" : "";
-				if (theme === "system") {
-					document.cookie = `theme=; path=/; max-age=0; SameSite=Lax${secure}`;
-					root.classList.remove("light", "dark");
-				} else {
-					document.cookie = `theme=${theme}; path=/; max-age=31536000; SameSite=Lax${secure}`;
-					root.classList.remove("light", "dark");
-					root.classList.add(theme);
-				}
-				updateActiveBtn(theme);
-			}
-
-			function updateActiveBtn(theme: string) {
-				themeBtns.forEach((btn) => {
-					const active = btn.dataset.theme === theme;
-					btn.classList.toggle("active", active);
-					btn.setAttribute("aria-pressed", String(active));
-				});
-			}
-
-			function getStoredTheme(): string {
-				const match = document.cookie.match(THEME_REGEX);
-				return match ? match[1] : "system";
-			}
-
-			// Initialize - apply stored theme on load
-			const storedTheme = getStoredTheme();
-			setTheme(storedTheme);
-
-			themeBtns.forEach((btn) => {
-				btn.addEventListener("click", () => {
-					setTheme(btn.dataset.theme || "system");
-				});
-			});
+				document.cookie = `theme=${next}; path=/; max-age=31536000; SameSite=Lax${secure}`;
+				root.classList.remove("light", "dark");
+				root.classList.add(next);
+				syncToggle();
+			}));
+			syncToggle();
 		</script>
 
 		<script>
@@ -1524,7 +1480,13 @@ const wordmarkLength = [...siteTitle].length;
 				text-decoration-color: currentColor;
 			}
 
-			.theme-switcher {
+			.theme-toggle { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 9999px; border: 1px solid var(--color-border); background: transparent; color: var(--color-text); cursor: pointer; }
+		.theme-toggle:hover { border-color: var(--color-border-strong); }
+		.theme-toggle__sun { display: none; }
+		:global(html.dark) .theme-toggle__sun { display: block; }
+		:global(html.dark) .theme-toggle__moon { display: none; }
+		@media (prefers-color-scheme: dark) { :global(html:not(.light)) .theme-toggle__sun { display: block; } :global(html:not(.light)) .theme-toggle__moon { display: none; } }
+		.theme-switcher {
 				display: inline-flex;
 				padding: 3px;
 				border-radius: var(--radius-full);
