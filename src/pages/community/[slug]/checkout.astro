@@ -28,7 +28,7 @@ if (order && order.user_id !== user.id && (user.role ?? 0) < 20) order = null;
 const confirmTier = !order && isActiveMember && (tierParam === "premium" || tierParam === "vip")
   ? (tierParam as TierSlot) : null;
 const [memberCount, settings, tiers] = await Promise.all([countMembers(community.id), paymentSettings(), listTiers()]);
-const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured });
+const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured });
 const confirmTierRow = confirmTier ? tiers.find((t) => t.slot === confirmTier) : null;
 const snapshot = order?.product_snapshot ? JSON.parse(order.product_snapshot) : null;
 ---
@@ -56,7 +56,7 @@ const snapshot = order?.product_snapshot ? JSON.parse(order.product_snapshot) : 
               </label>
             ))}
           </div>
-          <p class="co-note">Bank transfer uses an exact total (price + unique code); Xendit/Mayar/Stripe
+          <p class="co-note">Bank transfer uses an exact total (price + unique code); Xendit/Mayar/Stripe/SingaPay
             redirect you to a secure payment page. Orders are valid for 24 hours.</p>
           <button class="co-btn" id="co-create" type="button" data-tier={confirmTier}>Create order</button>
         </>
@@ -87,12 +87,12 @@ const snapshot = order?.product_snapshot ? JSON.parse(order.product_snapshot) : 
       <p class="co-plan">{snapshot?.title ?? `${TIER_LABELS[order.tier as TierSlot]} membership`}</p>
       {snapshot?.periodLabel && <p class="co-period">{snapshot.periodLabel}</p>}
       <p class="co-total">{formatIdr(order.total)}</p>
-      {order.method === "xendit" || order.method === "mayar" || order.method === "stripe" ? (
+      {order.method === "xendit" || order.method === "mayar" || order.method === "stripe" || order.method === "singapay" ? (
         <>
-          <p class="co-note">Pay securely with {order.method === "stripe" ? "Stripe (international card)" : order.method === "mayar" ? "Mayar (QRIS, virtual account, e-wallet)" : "Xendit (virtual account, QRIS, e-wallet, card)"}.
+          <p class="co-note">Pay securely with {PAYMENT_METHODS[order.method]?.label ?? order.method}.
             Your plan activates automatically after payment.</p>
           {order.provider_invoice_url
-            ? <a class="co-btn" href={order.provider_invoice_url}>Pay with {order.method === "stripe" ? "Stripe" : order.method === "mayar" ? "Mayar" : "Xendit"}</a>
+            ? <a class="co-btn" href={order.provider_invoice_url}>Pay with {order.method === "stripe" ? "Stripe" : order.method === "mayar" ? "Mayar" : order.method === "singapay" ? "SingaPay" : "Xendit"}</a>
             : <p class="co-error">Invoice is being prepared — refresh shortly.</p>}
         </>
       ) : (<>
@@ -109,7 +109,7 @@ const snapshot = order?.product_snapshot ? JSON.parse(order.product_snapshot) : 
       </>)}
       <p class="co-note">Method: <strong>{PAYMENT_METHODS[order.method]?.label ?? order.method}</strong>.
         Order expires {order.expires_at.slice(0, 16).replace("T", " ")} UTC.</p>
-      {order.method === "xendit" || order.method === "mayar" || order.method === "stripe" ? (
+      {order.method === "xendit" || order.method === "mayar" || order.method === "stripe" || order.method === "singapay" ? (
         <p class="co-note">Already paid? Confirmation is automatic — refresh this page shortly.</p>
       ) : order.method === "moota" ? (
         <>
@@ -170,19 +170,30 @@ const snapshot = order?.product_snapshot ? JSON.parse(order.product_snapshot) : 
 </script>
 <style>
   .co-title{margin:0 0 20px;font-size:24px;font-weight:700;letter-spacing:-.02em}
-  .co-card{border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;padding:24px;max-width:520px}
+  .co-card{border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;padding:24px;max-width:520px;width:100%;box-sizing:border-box}
   .co-plan{font-weight:700;margin:0}.co-period{opacity:.7;margin:4px 0 0;font-size:14px}
   .co-benefits{list-style:none;padding:0;margin:12px 0;line-height:1.9;font-size:14px}
   .co-methods-label{font-weight:700;margin:18px 0 8px}.co-methods{display:grid;gap:10px}
-  .co-method{display:flex;gap:12px;align-items:flex-start;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:12px;padding:14px;cursor:pointer}
+  .co-method{display:flex;gap:12px;align-items:flex-start;min-height:56px;box-sizing:border-box;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:12px;padding:14px;cursor:pointer}
+  .co-method input{width:20px;height:20px;flex:0 0 auto;margin-top:2px;accent-color:#b7791f}
+  .co-method:focus-within{outline:2px solid #f5c518;outline-offset:2px}
+  .co-method strong,.co-method small{overflow-wrap:anywhere}
   .co-method:has(input:checked){border-color:#f5c518;outline:1px solid #f5c518}
-  .co-method small{display:block;opacity:.7;margin-top:2px;line-height:1.5}.co-total{font-size:34px;font-weight:800;margin:8px 0;letter-spacing:-.02em}
+  .co-method small{display:block;opacity:.7;margin-top:2px;line-height:1.5}.co-total{font-size:clamp(28px,8vw,34px);overflow-wrap:anywhere;font-weight:800;margin:8px 0;letter-spacing:-.02em}
   .co-note{font-size:14px;opacity:.8;line-height:1.6}
   .co-bank{display:grid;gap:10px;margin:18px 0}
   .co-bank div{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent);padding-bottom:8px}
-  .co-bank dt{opacity:.65;font-size:13px}.co-bank dd{margin:0;font-weight:700}
-  .co-btn{display:inline-block;text-align:center;padding:12px 22px;border-radius:8px;border:0;cursor:pointer;
+  .co-bank dt{opacity:.65;font-size:13px;flex:0 0 auto}.co-bank dd{margin:0;font-weight:700;text-align:right;overflow-wrap:anywhere}
+  .co-btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;box-sizing:border-box;text-align:center;padding:12px 22px;border-radius:8px;border:0;cursor:pointer;
     font-size:14px;font-weight:750;text-decoration:none;background:#f5c518;color:#1c1a18;font:inherit}
   .co-btn:disabled{opacity:.5}.co-paid{font-size:22px;font-weight:800;color:#1e8449;margin:0 0 6px}
   .co-error{color:#c0392b;font-weight:600}.co-status{font-size:13px;opacity:.75}
+  @media (max-width:640px){
+    .co-title{font-size:22px}
+    .co-card{padding:18px 16px;border-radius:12px}
+    .co-btn{width:100%}
+    .co-bank div{flex-direction:column;gap:2px}
+    .co-bank dd{text-align:left}
+  }
+  @media (min-width:641px) and (max-width:1024px){.co-card{max-width:560px}}
 </style>
