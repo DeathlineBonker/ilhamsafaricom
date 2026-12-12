@@ -5,7 +5,8 @@ import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import PostCard from "../../../components/community/PostCard.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
-import { TIER_LABELS, levelForPoints, levelTitle, pointsToNextLevel, type TierSlot, canReadPublic } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, actionLevelAllowed, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, type TierSlot, canReadPublic } from "../../../../plugins/community/src/rules";
+import { memberLevel } from "../../../../plugins/community/src/gamification";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { peekInvite, redeemInvite } from "../../../../plugins/community/src/invites";
 import { nextEvent } from "../../../../plugins/community/src/events";
@@ -67,6 +68,10 @@ const authors = [...new Map(feed.posts.map((post) => [post.author_id, post])).va
 const pending = (user?.role ?? 0) >= 20 && !privateGate
   ? await moderationQueue(1).catch(() => null) : null;
 const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+// Gate Stage 3: post minimum level (default off); server enforces in feed.ts.
+const viewerLevel = user && !privateGate ? await memberLevel(user.id).catch(() => null) : null;
+const postMin = community.post_min_level ?? 0;
+const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, postMin);
 ---
 
 <CommunityLayout
@@ -100,7 +105,13 @@ const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).s
       )}
     </section>
   )}
-  {user && (
+  {user && !canPost && viewerLevel && (
+    <section class="level-cta">
+      <p><strong>Reach Level {postMin} to post</strong> — you are Level {viewerLevel.level} with {viewerLevel.points} points, {pointsToLevel(viewerLevel.points, postMin)} to go.</p>
+      <p class="level-cta__actions"><a href={`${COMMUNITY_PATH}/quests`}>Do a quest</a><a href={`${COMMUNITY_PATH}/leaderboard`}>See levels</a></p>
+    </section>
+  )}
+  {user && canPost && (
     <form id="composer">
       <div class="composer__head">
         <span class="composer__avatar">{(user.name || user.email || "?").split(" ").map((w: string) => w[0]).slice(0, 2).join("").toUpperCase()}</span>
@@ -368,6 +379,10 @@ const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).s
   .pending__actions button, .pending__actions a { padding: 7px 15px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: none; color: inherit; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; text-decoration: none; }
   .pending__approve { background: #3f5244 !important; border-color: #3f5244 !important; color: #fbf9f5 !important; }
   .pending__more { font-size: 13.5px; font-weight: 650; color: #2563eb; }
+  .level-cta { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; padding: 16px 18px; margin-bottom: 18px; }
+  .level-cta p { margin: 0; font-size: 14.5px; line-height: 1.55; }
+  .level-cta__actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px !important; }
+  .level-cta__actions a { padding: 10px 16px; min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; border-radius: 8px; background: #3f5244; color: #fbf9f5; font-weight: 650; font-size: 14px; text-decoration: none; }
   #composer { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
   #composer input, #composer textarea, #composer select {
     padding: 11px 14px; border-radius: 10px; font: inherit; color: inherit;

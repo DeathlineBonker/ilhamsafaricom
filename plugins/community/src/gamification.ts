@@ -6,12 +6,18 @@ import { COMMUNITY_ID } from "./constants";
 import {
   canAccess,
   levelForPoints,
+  levelProgress,
+  summarizeUnlocks,
   type DirectoryMember,
   type LeaderboardRow,
   type QuestInput,
   type QuestRow,
   type SubmissionRow,
+  type UnlockRow,
 } from "./rules";
+// levelForPoints (rules.ts, pure) is the single level source; re-exported
+// here so gamification surfaces import level math from one door.
+export { levelForPoints, levelProgress, levelTitle, pointsToNextLevel } from "./rules";
 import { assertActiveMember, getDb } from "./store";
 import { memberTier, overrideIds } from "./tiers";
 import { notify } from "./notifications";
@@ -354,4 +360,41 @@ export async function levelDistribution(): Promise<number[]> {
   for (const r of rows.results ?? []) counts[levelForPoints(r.points) - 1]++;
   const total = (rows.results ?? []).length;
   return counts.map((c) => (total ? Math.round((c / total) * 1000) / 10 : 0));
+}
+
+/** Viewer level + XP from the points_total aggregate (same source the
+ *  gate context trusts). Non-members read as Level 1, 0 points. */
+export async function memberLevel(userId: string | null) {
+  if (!userId) return levelProgress(0);
+  const db = await getDb();
+  const row = await db.prepare(
+    "SELECT points_total FROM community_memberships WHERE community_id = ? AND user_id = ? AND status = 'active'",
+  ).bind(COMMUNITY_ID, userId).first<{ points_total: number }>();
+  return levelProgress(row?.points_total ?? 0);
+}
+
+/** What each level unlocks: published content whose gate opens at that
+ *  level. Modules/lessons count only custom gates (inherited ones open
+ *  with their course, already counted there). */
+export async function levelUnlocks(): Promise<Record<number, string[]>> {
+  const db = await getDb();
+  const rows = await db.prepare(
+    `SELECT gate_level, 'course' AS kind, COUNT(*) AS n FROM community_courses
+       WHERE community_id = ? AND status = 'published' AND gate_level > 1 GROUP BY gate_level
+     UNION ALL
+     SELECT m.gate_level, 'module', COUNT(*) FROM community_modules m
+       JOIN community_courses c ON c.id = m.course_id AND c.status = 'published'
+       WHERE m.community_id = ? AND m.gate_mode = 'custom' AND m.gate_level > 1 GROUP BY m.gate_level
+     UNION ALL
+     SELECT l.gate_level, 'lesson', COUNT(*) FROM community_lessons l
+       JOIN community_courses c ON c.id = l.course_id AND c.status = 'published'
+       WHERE l.community_id = ? AND l.gate_mode = 'custom' AND l.gate_level > 1 GROUP BY l.gate_level
+     UNION ALL
+     SELECT gate_level, 'quest', COUNT(*) FROM community_quests
+       WHERE community_id = ? AND status = 'published' AND gate_level > 1 GROUP BY gate_level
+     UNION ALL
+     SELECT gate_level, 'event', COUNT(*) FROM community_events
+       WHERE community_id = ? AND status = 'published' AND gate_level > 1 GROUP BY gate_level`,
+  ).bind(COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID).all<UnlockRow>();
+  return summarizeUnlocks(rows.results ?? []);
 }

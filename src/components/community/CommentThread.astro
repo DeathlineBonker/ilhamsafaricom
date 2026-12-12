@@ -1,8 +1,10 @@
 ---
 import { relativeTime, type CommentRow } from "../../../plugins/community/src/rules";
 
-interface Props { comments: CommentRow[]; canComment: boolean; postId: string; viewerName?: string; viewerId?: string; viewerRole?: number }
-const { comments, canComment, postId, viewerName = "", viewerId = "", viewerRole = 0 } = Astro.props;
+interface Props { comments: CommentRow[]; canComment: boolean; postId: string; viewerName?: string; viewerId?: string; viewerRole?: number;
+  // Gate Stage 3: set when the comment minimum level locks this viewer.
+  commentLock?: { minLevel: number; level: number; points: number; pointsToGo: number } | null }
+const { comments, canComment, postId, viewerName = "", viewerId = "", viewerRole = 0, commentLock = null } = Astro.props;
 const top = comments.filter((c) => !c.parent_id);
 const replies = (id: string) => comments.filter((c) => c.parent_id === id);
 const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
@@ -36,6 +38,12 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
       </div>
     </div>
   ))}
+  {commentLock && (
+    <section class="level-cta">
+      <p><strong>Reach Level {commentLock.minLevel} to comment</strong> — you are Level {commentLock.level} with {commentLock.points} points, {commentLock.pointsToGo} to go.</p>
+      <p class="level-cta__actions"><a href="/community/sdq/quests">Do a quest</a><a href="/community/sdq/leaderboard">See levels</a></p>
+    </section>
+  )}
   {canComment && (
     <form id="comment-form" data-post={postId} data-viewer={viewerName}>
       <input type="hidden" name="parent_id" />
@@ -160,6 +168,10 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
 </script>
 
 <style>
+  .level-cta { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; padding: 16px 18px; }
+  .level-cta p { margin: 0; font-size: 14.5px; line-height: 1.55; }
+  .level-cta__actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px !important; }
+  .level-cta__actions a { padding: 10px 16px; min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; border-radius: 8px; background: #3f5244; color: #fbf9f5; font-weight: 650; font-size: 14px; text-decoration: none; }
   .comments { margin-top: 28px; display: flex; flex-direction: column; gap: 18px; }
   .comment { display: flex; gap: 10px; }
   .comment--reply { margin-top: 14px; position: relative; }

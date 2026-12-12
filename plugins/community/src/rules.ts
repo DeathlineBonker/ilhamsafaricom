@@ -11,6 +11,10 @@ export interface Community {
   cover_url: string;
   join_mode: string;
   moderation_default: string;
+  // Gate Stage 3: minimum XP level for actions/leaderboard (0 = off).
+  post_min_level: number;
+  comment_min_level: number;
+  leaderboard_min_level: number;
 }
 
 export interface MemberRow {
@@ -67,6 +71,9 @@ export const updateInputSchema = z.object({
   cover_url: z.string().trim().max(500).optional(),
   join_mode: z.enum(["open", "invite"]).optional(),
   moderation_default: z.enum(["first_time", "all", "none"]).optional(),
+  post_min_level: z.number().int().min(0).max(9).optional(),
+  comment_min_level: z.number().int().min(0).max(9).optional(),
+  leaderboard_min_level: z.number().int().min(0).max(9).optional(),
 });
 
 export interface OverviewStats {
@@ -581,6 +588,8 @@ export function safeErrorMessage(e: unknown, fallback: string): string {
   if (e instanceof Error && e.name === "ZodError")
     return "Please check your input and try again.";
   if (e instanceof Error && USER_FACING_ERRORS.has(e.message)) return e.message;
+  if (e instanceof Error && /^Reach Level [1-9] to (post|comment) — \d+ points? to go\.$/.test(e.message))
+    return e.message;
   return fallback;
 }
 export function relativeTime(iso: string, now = Date.now()): string {
@@ -702,6 +711,53 @@ export function levelForPoints(points: number): number {
 export function pointsToNextLevel(points: number): number | null {
   const next = LEVEL_THRESHOLDS[levelForPoints(points)];
   return next === undefined ? null : Math.max(0, next - points);
+}
+/** One progress shape for self card / rail / gate CTAs. */
+export function levelProgress(points: number) {
+  const level = levelForPoints(points);
+  const floor = LEVEL_THRESHOLDS[level - 1];
+  const ceil = LEVEL_THRESHOLDS[level] as number | undefined;
+  return {
+    points, level, title: levelTitle(level), floor, ceil: ceil ?? null,
+    toNext: ceil === undefined ? null : Math.max(0, ceil - points),
+    pct: ceil === undefined ? 100
+      : Math.min(100, Math.max(0, Math.round(((points - floor) / (ceil - floor)) * 100))),
+  };
+}
+// ---------- Gate Stage 3: level gates on actions + leaderboard ----------
+// Admin settings on the community row, default 0 = off (every member).
+// Staff (role >= 20) always bypass, same bar as every other gate.
+export function normalizeMinLevel(value: unknown): number {
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) ? Math.min(9, Math.max(0, n)) : 0;
+}
+export function actionLevelAllowed(role: number, level: number, minLevel: number): boolean {
+  return role >= 20 || normalizeMinLevel(minLevel) === 0 || level >= normalizeMinLevel(minLevel);
+}
+/** Points still needed to reach a gate level (0 when already there). */
+export function pointsToLevel(points: number, targetLevel: number): number {
+  const t = LEVEL_THRESHOLDS[Math.min(9, Math.max(1, targetLevel)) - 1];
+  return Math.max(0, t - points);
+}
+export function levelGateMessage(action: "post" | "comment", minLevel: number, points: number): string {
+  const need = pointsToLevel(points, minLevel);
+  return `Reach Level ${minLevel} to ${action} — ${need} point${need === 1 ? "" : "s"} to go.`;
+}
+export type UnlockKind = "course" | "module" | "lesson" | "quest" | "event";
+export interface UnlockRow { gate_level: number; kind: UnlockKind; n: number }
+const UNLOCK_PLURAL: Record<UnlockKind, string> = {
+  course: "courses", module: "modules", lesson: "lessons", quest: "quests", event: "events",
+};
+/** Ladder labels per level, e.g. { 2: ["1 course", "3 lessons"] }.
+ *  Level 0/1 gates open for everyone, so they are not "unlocks". */
+export function summarizeUnlocks(rows: UnlockRow[]): Record<number, string[]> {
+  const out: Record<number, string[]> = {};
+  for (const r of rows) {
+    const level = normalizeMinLevel(r.gate_level);
+    if (level <= 1 || r.n <= 0) continue;
+    (out[level] ??= []).push(r.n === 1 ? `1 ${r.kind}` : `${r.n} ${UNLOCK_PLURAL[r.kind]}`);
+  }
+  return out;
 }
 export interface DirectoryMember {
   user_id: string; display_name: string; bio: string; tier: string;

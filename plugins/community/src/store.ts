@@ -15,7 +15,7 @@ export const getDb = async (): Promise<D1DatabaseLike> => {
 export async function getCommunityBySlug(slug: string): Promise<Community | null> {
   const db = await getDb();
   return db
-    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default FROM community WHERE slug = ?")
+    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default, post_min_level, comment_min_level, leaderboard_min_level FROM community WHERE slug = ?")
     .bind(slug)
     .first<Community>();
 }
@@ -115,7 +115,7 @@ export async function countMembers(communityId: string): Promise<number> {
 export async function getSummary(): Promise<CommunitySummary> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default FROM community WHERE id = ?")
+    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default, post_min_level, comment_min_level, leaderboard_min_level FROM community WHERE id = ?")
     .bind(COMMUNITY_ID)
     .first<Community>();
   if (!community) throw new Error("Community is not set up yet");
@@ -131,11 +131,16 @@ export async function updateCommunity(update: CommunityUpdate): Promise<Communit
       `UPDATE community SET name = ?, description = ?,
          visibility = COALESCE(?, visibility), cover_url = COALESCE(?, cover_url),
          join_mode = COALESCE(?, join_mode), moderation_default = COALESCE(?, moderation_default),
+         post_min_level = COALESCE(?, post_min_level),
+         comment_min_level = COALESCE(?, comment_min_level),
+         leaderboard_min_level = COALESCE(?, leaderboard_min_level),
          updated_at = ? WHERE id = ?`,
     )
     .bind(
       update.name, update.description, update.visibility ?? null, update.cover_url ?? null,
       update.join_mode ?? null, update.moderation_default ?? null,
+      update.post_min_level ?? null, update.comment_min_level ?? null,
+      update.leaderboard_min_level ?? null,
       new Date().toISOString(), COMMUNITY_ID,
     )
     .run();

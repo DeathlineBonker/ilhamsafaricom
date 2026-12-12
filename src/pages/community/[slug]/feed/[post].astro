@@ -4,7 +4,8 @@ import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import CommentThread from "../../../../components/community/CommentThread.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { COMMENTS_PAGE, getPost, listComments } from "../../../../../plugins/community/src/feed";
-import { canReadInside, linkify } from "../../../../../plugins/community/src/rules";
+import { actionLevelAllowed, canReadInside, linkify, pointsToLevel } from "../../../../../plugins/community/src/rules";
+import { memberLevel } from "../../../../../plugins/community/src/gamification";
 import { countMembers, getCommunityBySlug, membershipStatus } from "../../../../../plugins/community/src/store";
 import { cacheControlFor, cleanText, postJsonLd } from "../../../../../plugins/community/src/seo";
 
@@ -26,6 +27,14 @@ const [memberCount, commentPage] = await Promise.all([
   listComments(post.id, commentLimit),
 ]);
 const comments = commentPage.comments;
+// Gate Stage 3: comment minimum level (default off); feed.ts enforces.
+const commentMin = community.comment_min_level ?? 0;
+const viewerLevel = user ? await memberLevel(user.id).catch(() => null) : null;
+const canComment = !!user && actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, commentMin);
+const commentLock = user && !canComment && viewerLevel
+  ? { minLevel: commentMin, level: viewerLevel.level, points: viewerLevel.points,
+      pointsToGo: pointsToLevel(viewerLevel.points, commentMin) }
+  : null;
 const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 ---
 
@@ -80,7 +89,7 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   {user && (user.id === post.author_id || (user.role ?? 0) >= 20) && (
     <button id="delete-post" data-post={post.id} type="button">Delete post</button>
   )}
-  <CommentThread comments={comments} canComment={!!user} postId={post.id} viewerName={user?.name ?? ""} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />
+  <CommentThread comments={comments} canComment={canComment} commentLock={commentLock} postId={post.id} viewerName={user?.name ?? ""} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />
   {commentPage.hasMore && (
     <p class="more-comments">
       Showing {comments.filter((c) => !c.parent_id).length} of {commentPage.total} comment threads ·

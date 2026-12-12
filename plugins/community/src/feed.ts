@@ -2,7 +2,10 @@
 // route, and plugin moderation routes call these functions only.
 import { COMMUNITY_ID } from "./constants";
 import {
+  actionLevelAllowed,
   initialStatus,
+  levelForPoints,
+  levelGateMessage,
   slugifyCategory,
   type Category,
   type CommentRow,
@@ -221,6 +224,28 @@ async function moderationStatus(
   return initialStatus(await memberTrust(author.id), author.role) as "published" | "pending";
 }
 
+// Gate Stage 3: optional post/comment minimum level (admin setting,
+// default 0 = off). Server-enforced here; composer CTA mirrors it.
+// Staff bypass. One query: setting + author's points aggregate.
+async function assertActionLevel(
+  author: { id: string; role: number }, action: "post" | "comment",
+): Promise<void> {
+  if (author.role >= 20) return;
+  const db = await getDb();
+  const col = action === "post" ? "post_min_level" : "comment_min_level";
+  const row = await db.prepare(
+    `SELECT c.${col} AS min_level, COALESCE(m.points_total, 0) AS points
+     FROM community c
+     LEFT JOIN community_memberships m
+       ON m.community_id = c.id AND m.user_id = ? AND m.status = 'active'
+     WHERE c.id = ?`,
+  ).bind(author.id, COMMUNITY_ID).first<{ min_level: number; points: number }>();
+  const minLevel = row?.min_level ?? 0;
+  const points = row?.points ?? 0;
+  if (!actionLevelAllowed(author.role, levelForPoints(points), minLevel))
+    throw new Error(levelGateMessage(action, minLevel, points));
+}
+
 async function memberTrust(userId: string): Promise<boolean> {
   const db = await getDb();
   const row = await db
@@ -237,6 +262,7 @@ export async function createPost(
   input: { title: string; body: string; category_slug?: string; image_url?: string },
 ): Promise<{ id: string; status: string }> {
   await assertCanWrite(author);
+  await assertActionLevel(author, "post");
   const db = await getDb();
   let categoryId: string | null = null;
   if (input.category_slug) {
@@ -263,6 +289,7 @@ export async function createComment(
   input: { post_id: string; parent_id?: string; body: string },
 ): Promise<{ id: string; status: string }> {
   await assertCanWrite(author);
+  await assertActionLevel(author, "comment");
   const db = await getDb();
   const post = await getPost(input.post_id);
   if (!post || post.status !== "published") throw new Error("Post not found");

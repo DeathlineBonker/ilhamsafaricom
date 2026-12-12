@@ -7,7 +7,7 @@ import type { Community } from "../../plugins/community/src/rules";
 import { memberTier } from "../../plugins/community/src/tiers";
 import { railData, viewerMembership } from "../../plugins/community/src/store";
 import { TIER_LABELS, type TierSlot } from "../../plugins/community/src/rules";
-import { leaderboard } from "../../plugins/community/src/gamification";
+import { leaderboard, memberLevel } from "../../plugins/community/src/gamification";
 import { levelForPoints } from "../../plugins/community/src/rules";
 import { robotsFor } from "../../plugins/community/src/seo";
 import { pendingCounts } from "../../plugins/community/src/feed";
@@ -26,7 +26,7 @@ interface Props {
   jsonLd?: Record<string, unknown> | null;
 }
 const { title, community, memberCount, isMember, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd } = Astro.props;
-const [railInfo, viewerTier, topMembers, viewer, pending, unread] = await Promise.all([
+const [railInfo, viewerTier, topMembers, viewer, pending, unread, viewerLevel] = await Promise.all([
   rail ? railData() : Promise.resolve(null),
   Astro.locals.user ? memberTier(Astro.locals.user.id) : Promise.resolve("standard" as const),
   rail ? leaderboard("30d", 5).catch(() => []) : Promise.resolve([]),
@@ -36,6 +36,7 @@ const [railInfo, viewerTier, topMembers, viewer, pending, unread] = await Promis
     ? pendingCounts().catch(() => ({ moderation: 0, quests: 0 }))
     : Promise.resolve({ moderation: 0, quests: 0 }),
   Astro.locals.user ? unreadCount(Astro.locals.user.id) : Promise.resolve(0),
+  Astro.locals.user ? memberLevel(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),
 ]);
 const inviteUrl = new URL(`${`/community/${community.slug}`}/join`, Astro.url.origin).href;
 const joinedLabel = viewer?.joined_at
@@ -129,6 +130,13 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
             {!isMember && !isBanned && <a class="cm__upgrade" href={`${base}/join`}>{hasLeft ? "REJOIN GROUP" : "JOIN GROUP"}</a>}
             {isMember && role >= 20 && <a class="cm__settings-btn" href={`${base}/plans`}>Plans</a>}
             {isMember && <button type="button" class="cm__settings-btn" id="cm-settings-open">Settings</button>}
+            {isMember && viewerLevel && (
+              <a class="cm__mylevel" href={`${base}/leaderboard`}>
+                <span>Level {viewerLevel.level} - {viewerLevel.title}</span>
+                <strong>{viewerLevel.points} points</strong>
+                {viewerLevel.toNext !== null && <small>{viewerLevel.toNext} to Level {viewerLevel.level + 1}</small>}
+              </a>
+            )}
             {topMembers.length > 0 && (
               <div class="cm__board">
                 <p class="cm__board-title">Leaderboard (30-day)</p>
@@ -165,6 +173,7 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
           <div class="cm__dialog-panel" data-settings-panel="membership" hidden>
             <h2>Membership</h2>
             <p>Plan: {TIER_LABELS[viewerTier as TierSlot] ?? viewerTier}</p>
+            {viewerLevel && <p>Level {viewerLevel.level} - {viewerLevel.title} · {viewerLevel.points} points{viewerLevel.toNext !== null ? ` · ${viewerLevel.toNext} to Level ${viewerLevel.level + 1}` : ""}</p>}
             {joinedLabel && <p>Member since {joinedLabel}</p>}
             <a class="cm__change-plan" href={`${base}/plans`}>CHANGE PLAN</a>
             {viewer?.is_owner === 1 ? (
@@ -290,6 +299,10 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
   .cm__board-avatar { position: relative; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 9.5px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); flex: none; }
   .cm__board-avatar i { position: absolute; right: -5px; bottom: -5px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 9px; font-style: normal; display: grid; place-items: center; border: 2px solid var(--color-bg, #fff); }
   .cm__board-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cm__mylevel { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-top: 16px; padding-top: 14px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); color: inherit; text-decoration: none; font-size: 13.5px; }
+  .cm__mylevel strong { color: #2563eb; }
+  .cm__mylevel small { opacity: 0.65; }
+  .cm__mylevel:hover span { text-decoration: underline; }
   .cm__upgrade { display: block; margin-top: 16px; text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; letter-spacing: 0.04em; text-decoration: none; background: #f5c518; color: #1c1a18; }
 </style>
 
