@@ -1,8 +1,9 @@
 ---
 import Base from "../../layouts/Base.astro";
 import type { Community } from "../../../plugins/community/src/rules";
-interface Props { community: Community; heading: string; switchLabel: string; switchHref: string; }
-const { community, heading, switchLabel, switchHref } = Astro.props;
+interface Props { community: Community; heading: string; switchLabel: string; switchHref: string; mode?: "sign-in" | "sign-up"; }
+const { community, heading, switchLabel, switchHref, mode = "sign-in" } = Astro.props;
+const isSignUp = mode === "sign-up";
 ---
 <Base title={`${heading} | ${community.name}`} chrome={false}>
   <p class="auth__back"><a href="/">← ilhamsafari.com</a></p>
@@ -17,10 +18,11 @@ const { community, heading, switchLabel, switchHref } = Astro.props;
           Continue with Google
         </a>
         <div class="auth__divider" aria-hidden="true"><span>or</span></div>
-        <form class="auth__email" data-magic-form>
+        <form class="auth__email" data-magic-form data-mode={mode}>
           <label class="auth__label" for="auth-email">Email</label>
           <input id="auth-email" name="email" type="email" required autocomplete="email" placeholder="you@example.com" />
-          <button type="submit">Send sign-in link</button>
+          {isSignUp && <p class="auth__hint">Email sign-up works for allowed domains (such as Gmail). If yours is allowed, you'll get a verification email to create your account.</p>}
+          <button type="submit">{isSignUp ? "Send sign-up link" : "Send sign-in link"}</button>
           <p class="auth__status" data-magic-status role="status" aria-live="polite"></p>
         </form>
         <p class="auth__legal">By continuing you agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.</p>
@@ -36,13 +38,20 @@ const { community, heading, switchLabel, switchHref } = Astro.props;
       const btn = form.querySelector("button") as HTMLButtonElement;
       const email = new FormData(form).get("email");
       btn.disabled = true; if (status) status.textContent = "Sending…";
+      const signUp = form.dataset.mode === "sign-up";
       try {
-        const res = await fetch("/_emdash/api/auth/magic-link/send", {
+        const res = await fetch(signUp ? "/_emdash/api/auth/signup/request" : "/_emdash/api/auth/magic-link/send", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
           body: JSON.stringify({ email }),
         });
-        if (status) status.textContent = res.ok ? "Check your inbox for the sign-in link." : "Could not send the link. Try Google instead.";
+        // Native signup response is deliberately generic (anti-enumeration):
+        // never promise an email — state the condition honestly.
+        if (status) status.textContent = res.ok
+          ? signUp
+            ? "If your email domain is allowed, you'll receive a verification email to finish creating your account."
+            : "Check your inbox for the sign-in link."
+          : "Could not send the link. Try Google instead.";
       } catch { if (status) status.textContent = "Could not send the link. Try Google instead."; }
       btn.disabled = false;
     });
@@ -66,6 +75,7 @@ const { community, heading, switchLabel, switchHref } = Astro.props;
   .auth__email input{height:46px;padding:0 14px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:10px;background:transparent;color:inherit;font:inherit}
   .auth__email button{height:46px;border:0;border-radius:10px;background:#f5c518;color:#1c1a18;font:inherit;font-weight:650;cursor:pointer}
   .auth__email button:disabled{opacity:.6}
+  .auth__hint{margin:0;font-size:12.5px;opacity:.65;line-height:1.45}
   .auth__status{margin:0;font-size:13.5px;min-height:1em}
   .auth__legal{margin:0;font-size:12.5px;opacity:.65;text-align:center}
   .auth__legal a{color:inherit}

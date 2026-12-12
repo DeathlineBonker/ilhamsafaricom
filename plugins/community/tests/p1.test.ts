@@ -114,6 +114,8 @@ describe("P1-7/10/14 flow wiring", () => {
   test("AuthCard offers email magic link + legal line, no paragraph", () => {
     const card = src("src/components/community/AuthCard.astro");
     expect(card).toContain("/_emdash/api/auth/magic-link/send");
+    expect(card).toContain("/_emdash/api/auth/signup/request");
+    expect(card).toContain("If your email domain is allowed");
     expect(card).toContain('href="/terms"');
     expect(card).not.toContain("work or school email");
   });
