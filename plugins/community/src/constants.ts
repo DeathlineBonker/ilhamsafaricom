@@ -23,5 +23,13 @@ export const COMMUNITY_NAME = "Self Dev Quest";
 export const COMMUNITY_DESCRIPTION =
   "A community for people building a normal, capable life: clear mind, honest work, steady growth.";
 export const COMMUNITY_PATH = `/community/${COMMUNITY_SLUG}`;
+// Gate Stage 4: canonical classroom URLs (copy-link + prev/next + mentions
+// later all build from these, never hand-assembled strings).
+export const coursePath = (courseId: string) =>
+  `${COMMUNITY_PATH}/classroom/${encodeURIComponent(courseId)}`;
+export const modulePath = (courseId: string, moduleId: string) =>
+  `${coursePath(courseId)}?module=${encodeURIComponent(moduleId)}`;
+export const lessonPath = (courseId: string, lessonId: string) =>
+  `${coursePath(courseId)}?lesson=${encodeURIComponent(lessonId)}`;
 export const SUBSCRIBER_ROLE = 10;
 export const STAFF_ROLE = 20;

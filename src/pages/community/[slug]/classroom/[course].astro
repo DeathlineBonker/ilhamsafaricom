@@ -13,8 +13,8 @@ import { TextAlign } from "@tiptap/extension-text-align";
 import { Youtube } from "@tiptap/extension-youtube";
 import { renderToHTMLString } from "@tiptap/static-renderer";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
-import { getCourse, getCourseAdmin, getLessonBody, listLessons, listModules } from "../../../../../plugins/community/src/classroom";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, coursePath, lessonPath, modulePath } from "../../../../../plugins/community/src/constants";
+import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, orderedLessons } from "../../../../../plugins/community/src/classroom";
 import { LEVEL_THRESHOLDS, canReadInside, gateLabel, resolveGate, truncateTextPreview, truncateTiptapPreview, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { gateContext } from "../../../../../plugins/community/src/tiers";
@@ -45,8 +45,15 @@ const gateFor = (lesson: (typeof lessons)[number]) => resolveGate(
 const courseGate = resolveGate([course],
   { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff,
     override: ctx.overrides.has(`course:${course.id}`) });
+// Reading order = sidebar order (modules first, ungrouped last) so
+// prev/next and "Lesson X of Y" match what the member sees.
+const ordered = orderedLessons(modules, lessons);
 const wanted = Astro.url.searchParams.get("lesson");
-const current = lessons.find((l) => l.id === wanted) ?? lessons[0] ?? null;
+const wantedModule = Astro.url.searchParams.get("module");
+const current = ordered.find((l) => l.id === wanted)
+  ?? ordered.find((l) => wantedModule && l.module_id === wantedModule)
+  ?? ordered[0] ?? null;
+const nav = lessonNeighbors(ordered, current?.id ?? null);
 const pct = course.lesson_count ? Math.round((course.done_count / course.lesson_count) * 100) : 0;
 const currentGate = current ? gateFor(current) : courseGate;
 const lessonBody = current ? await getLessonBody(current.id) : null;
@@ -96,7 +103,11 @@ const groups = [
     <div class="layout">
       <aside class="side">
         <a class="back" href={`${COMMUNITY_PATH}/classroom`}>← Classroom</a>
-        <h2>{course.title}</h2>
+        <div class="side__course">
+          <h2>{course.title}</h2>
+          <button type="button" class="copy" data-copy={coursePath(course.id)}
+            aria-label={`Copy link to course ${course.title}`} title="Copy course link">🔗</button>
+        </div>
         {(user?.role ?? 0) >= 20 && (
           <div class="staff-actions">
             <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}`}>Edit course</a>
@@ -110,24 +121,30 @@ const groups = [
             <summary class="group__title">
               <span>{group.title}</span>
               <small>{group.items.filter((l) => l.done).length}/{group.items.length}</small>
+              <button type="button" class="copy" data-copy={modulePath(course.id, group.id)}
+                aria-label={`Copy link to module ${group.title}`} title="Copy module link">🔗</button>
             </summary>
             {group.items.map((lesson) => (
-              <a class:list={["side__lesson", "side__lesson--nested", { active: current?.id === lesson.id }]}
-                 data-side-lesson={lesson.id}
-                 href={`${COMMUNITY_PATH}/classroom/${course.id}?lesson=${lesson.id}`}>
-                <span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}{!gateFor(lesson).allowed && <small class="side__lock">🔒 {gateLabel(gateFor(lesson).gate)}</small>}
-              </a>
+              <div class:list={["side__row", "side__row--nested", { active: current?.id === lesson.id }]}>
+                <a class="side__lesson" data-side-lesson={lesson.id} href={lessonPath(course.id, lesson.id)}>
+                  <span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}{!gateFor(lesson).allowed && <small class="side__lock">🔒 {gateLabel(gateFor(lesson).gate)}</small>}
+                </a>
+                <button type="button" class="copy" data-copy={lessonPath(course.id, lesson.id)}
+                  aria-label={`Copy link to lesson ${lesson.title}`} title="Copy lesson link">🔗</button>
+              </div>
             ))}
           </details>
         ) : (
           <div class="group">
             {group.title && <p class="group__title group__title--plain"><span>{group.title}</span><small>{group.items.filter((l) => l.done).length}/{group.items.length}</small></p>}
             {group.items.map((lesson) => (
-              <a class:list={["side__lesson", { active: current?.id === lesson.id }]}
-                 data-side-lesson={lesson.id}
-                 href={`${COMMUNITY_PATH}/classroom/${course.id}?lesson=${lesson.id}`}>
-                <span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}{!gateFor(lesson).allowed && <small class="side__lock">🔒 {gateLabel(gateFor(lesson).gate)}</small>}
-              </a>
+              <div class:list={["side__row", { active: current?.id === lesson.id }]}>
+                <a class="side__lesson" data-side-lesson={lesson.id} href={lessonPath(course.id, lesson.id)}>
+                  <span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}{!gateFor(lesson).allowed && <small class="side__lock">🔒 {gateLabel(gateFor(lesson).gate)}</small>}
+                </a>
+                <button type="button" class="copy" data-copy={lessonPath(course.id, lesson.id)}
+                  aria-label={`Copy link to lesson ${lesson.title}`} title="Copy lesson link">🔗</button>
+              </div>
             ))}
           </div>
         ))}
@@ -135,8 +152,11 @@ const groups = [
       <section class="lesson">
         {current ? (
           <>
+            <p class="lesson__pos">Lesson {nav.index + 1} of {nav.total}</p>
             <div class="lesson__head">
               <h3>{current.title}</h3>
+              <button type="button" class="copy copy--head" data-copy={lessonPath(course.id, current.id)}
+                aria-label={`Copy link to lesson ${current.title}`} title="Copy lesson link">🔗</button>
               {currentGate.allowed && <button type="button" class:list={["done", { on: !!current.done }]} data-lesson={current.id}
                 title={current.done ? "Completed" : "Mark as done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true">✓</span><span data-done-label>{current.done ? "Completed" : "Mark as done"}</span></button>}
             </div>
@@ -162,14 +182,65 @@ const groups = [
                 </div>
               </div>
             )}
+            <nav class="prevnext" aria-label="Lesson navigation">
+              {nav.prev ? (
+                <a class="prevnext__card" href={lessonPath(course.id, nav.prev.id)} data-prev-lesson rel="prev">
+                  <small>← Previous</small>
+                  <strong>{nav.prev.title}</strong>
+                  {!gateFor(nav.prev).allowed && <span class="prevnext__lock">🔒 {gateLabel(gateFor(nav.prev).gate)}</span>}
+                </a>
+              ) : <span class="prevnext__card prevnext__card--empty" aria-hidden="true"></span>}
+              {nav.next ? (
+                <a class="prevnext__card prevnext__card--next" href={lessonPath(course.id, nav.next.id)} data-next-lesson rel="next">
+                  <small>Next →</small>
+                  <strong>{nav.next.title}</strong>
+                  {!gateFor(nav.next).allowed && <span class="prevnext__lock">🔒 {gateLabel(gateFor(nav.next).gate)}</span>}
+                </a>
+              ) : (
+                <a class="prevnext__card prevnext__card--next" href={`${COMMUNITY_PATH}/classroom`}>
+                  <small>Finish →</small>
+                  <strong>Back to Classroom</strong>
+                </a>
+              )}
+            </nav>
           </>
         ) : <p class="empty">No lessons yet.</p>}
       </section>
     </div>
   )}
+  <p class="toast" data-copy-toast role="status" aria-live="polite" hidden>Link copied</p>
 </CommunityLayout>
 
 <script>
+  // Gate Stage 4: copy-link (course/module/lesson) with toast; module
+  // copy lives inside <summary>, so stop the toggle.
+  const toast = document.querySelector<HTMLElement>("[data-copy-toast]");
+  let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  document.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const url = new URL(btn.dataset.copy ?? "", location.origin).href;
+      try { await navigator.clipboard.writeText(url); }
+      catch { window.prompt("Copy this link:", url); return; }
+      if (toast) {
+        toast.hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { toast.hidden = true; }, 2000);
+      }
+    });
+  });
+  // ←/→ lesson navigation (never while typing or with modifiers).
+  document.addEventListener("keydown", (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target as HTMLElement | null;
+    if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+    const link = e.key === "ArrowLeft"
+      ? document.querySelector<HTMLAnchorElement>("[data-prev-lesson]")
+      : e.key === "ArrowRight"
+        ? document.querySelector<HTMLAnchorElement>("[data-next-lesson]")
+        : null;
+    if (link) location.href = link.href;
+  });
   document.querySelectorAll("[data-lesson]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
@@ -226,10 +297,26 @@ const groups = [
   details.group:not([open]) .group__title::before { content: "▸"; }
   .group__title span { flex: 1; }
   .group__title small { font-weight: 500; opacity: 0.55; }
-  .side__lesson--nested { margin-left: 18px; }
-  .side__lesson { display: block; padding: 7px 10px; border-radius: 8px; color: inherit; text-decoration: none; font-size: 14px; }
-  .side__lesson:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
-  .side__lesson.active { background: #f7ecc8; color: #1c1a18; font-weight: 600; }
+  .side__course { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
+  .side__row { display: flex; align-items: center; gap: 2px; border-radius: 8px; }
+  .side__row--nested { margin-left: 18px; }
+  .side__row:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+  .side__row.active { background: #f7ecc8; color: #1c1a18; font-weight: 600; }
+  .side__lesson { flex: 1; min-width: 0; display: block; padding: 10px; color: inherit; text-decoration: none; font-size: 14px; overflow-wrap: anywhere; }
+  .copy { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; font-size: 14px; opacity: 0.55; }
+  .copy:hover, .copy:focus-visible { opacity: 1; background: color-mix(in srgb, currentColor 9%, transparent); }
+  .group__title .copy { width: 36px; height: 36px; margin: -6px -8px -6px 0; }
+  .copy--head { margin-left: auto; }
+  .lesson__pos { margin: 0 0 6px; font-size: 12.5px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; opacity: 0.55; }
+  .prevnext { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 28px; }
+  .prevnext__card { display: flex; flex-direction: column; gap: 3px; min-height: 64px; justify-content: center; padding: 12px 16px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+  a.prevnext__card:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
+  .prevnext__card--next { text-align: right; align-items: end; }
+  .prevnext__card--empty { border: 0; }
+  .prevnext__card small { font-size: 12px; font-weight: 650; opacity: 0.6; }
+  .prevnext__lock { font-size: 11.5px; opacity: 0.65; }
+  @media (max-width: 560px) { .prevnext { grid-template-columns: 1fr; } .prevnext__card--empty { display: none; } .lesson { padding: 18px 16px; } }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 60; margin: 0; padding: 10px 18px; border-radius: 999px; background: #1c1a18; color: #fbf9f5; font-size: 13.5px; font-weight: 650; box-shadow: 0 8px 28px rgb(0 0 0 / 0.25); }
   .lesson { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 24px; min-height: 300px; }
   .lesson__head { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
   .lesson h3 { margin: 0 0 16px; font-size: 23px; }

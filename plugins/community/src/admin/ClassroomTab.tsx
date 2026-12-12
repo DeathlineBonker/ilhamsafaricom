@@ -8,6 +8,7 @@ import { call, gateSetBody, invalidateCache, type GateSetRequest } from "./api";
 import { MediaPicker } from "./MediaPicker";
 import { LessonEditor } from "../LessonEditor";
 import { TIER_LABELS, TIER_SLOTS, effectiveGateWithSource, gateLabel } from "../rules";
+import { coursePath, lessonPath, modulePath } from "../constants";
 import type { CourseRow, GateFields, LessonRow, ModuleRow } from "../rules";
 import {
   Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, WindowTabs,
@@ -122,6 +123,13 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
   onSelect: (id: string) => void;
   onDirtyChange: (dirty: boolean) => void;
 }) {
+  // Gate Stage 4: copy canonical course/module/lesson link (absolute URL,
+  // paste-ready for mentions/sharing). Clipboard fallback = prompt.
+  const copyLink = async (path: string) => {
+    const url = new URL(path, window.location.origin).href;
+    try { await navigator.clipboard.writeText(url); notify("Link copied."); }
+    catch { window.prompt("Copy this link:", url); }
+  };
   const [courses, setCourses] = useState<CourseRow[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -468,6 +476,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
           </>}
           meta={<>{c.lesson_count} lessons · {c.completions} completions</>}
           actions={<span onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="cm-icon-btn" aria-label={`Copy link to course ${c.title}`} title="Copy course link" onClick={() => void copyLink(coursePath(c.id))}>🔗</button>
             <button type="button" className="cm-icon-btn" aria-label={`Move ${c.title} up`} disabled={!!busy} onClick={() => move("course", c.id, "up")}>↑</button>
             <button type="button" className="cm-icon-btn" aria-label={`Move ${c.title} down`} disabled={!!busy} onClick={() => move("course", c.id, "down")}>↓</button>
             <OverflowMenu>
@@ -562,6 +571,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
         title={l.title}
         badges={<Badge variant={tierVariant(eff.tier)}>{gateLabel(eff)}</Badge>}
         actions={<span onClick={(e) => e.stopPropagation()}>
+          <button type="button" className="cm-icon-btn" aria-label={`Copy link to lesson ${l.title}`} title="Copy lesson link" onClick={() => void copyLink(lessonPath(selected, l.id))}>🔗</button>
           <button type="button" className="cm-ghost" disabled={!!busy}
             aria-expanded={openGateLesson === l.id}
             onClick={() => setOpenGateLesson(openGateLesson === l.id ? "" : l.id)}>Gate</button>
@@ -669,6 +679,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
                 <span className="cm-module-count">{lessons.filter((l) => l.module_id === m.id).length} lessons</span>
               </div>
               <span className="cm-row-actions" onClick={(e) => e.stopPropagation()}>
+                <button type="button" className="cm-icon-btn" aria-label={`Copy link to module ${m.title}`} title="Copy module link" onClick={() => void copyLink(modulePath(selected, m.id))}>🔗</button>
                 <button type="button" className="cm-ghost" disabled={!!busy}
                   onClick={() => void openLesson("new", m.id)}>Add lesson</button>
                 <button type="button" className="cm-icon-btn" aria-label={`Move ${m.title} up`} disabled={!!busy} onClick={() => move("module", m.id, "up")}>↑</button>
