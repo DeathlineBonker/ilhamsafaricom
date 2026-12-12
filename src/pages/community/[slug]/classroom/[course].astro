@@ -70,9 +70,22 @@ const groups = [
         <a class="back" href={`${COMMUNITY_PATH}/classroom`}>← Classroom</a>
         <h2>{course.title}</h2>
         <div class="bar" role="progressbar" aria-valuenow={pct} aria-valuemin="0" aria-valuemax="100" data-progress-bar><span style={`width:${pct}%`} data-progress-fill></span><em data-progress-pct>{pct}%</em></div>
-        {groups.map((group) => (
+        {groups.map((group) => group.title ? (
+          <details class="group" open={group.items.some((l) => l.id === current?.id)}>
+            <summary class="group__title">
+              <span>{group.title}</span>
+              <small>{group.items.filter((l) => l.done).length}/{group.items.length}</small>
+            </summary>
+            {group.items.map((lesson) => (
+              <a class:list={["side__lesson", "side__lesson--nested", { active: current?.id === lesson.id }]}
+                 data-side-lesson={lesson.id}
+                 href={`${COMMUNITY_PATH}/classroom/${course.id}?lesson=${lesson.id}`}>
+                <span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}
+              </a>
+            ))}
+          </details>
+        ) : (
           <div class="group">
-            {group.title && <p class="group__title">{group.title}</p>}
             {group.items.map((lesson) => (
               <a class:list={["side__lesson", { active: current?.id === lesson.id }]}
                  data-side-lesson={lesson.id}
@@ -150,7 +163,13 @@ const groups = [
   .bar span { position: absolute; inset: 0 auto 0 0; background: #3f5244; transition: width 200ms ease; }
   @media (prefers-reduced-motion: reduce) { .bar span { transition: none; } }
   .bar em { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-size: 11.5px; font-style: normal; font-weight: 650; mix-blend-mode: difference; color: #fff; }
-  .group__title { font-weight: 700; font-size: 14px; margin: 16px 0 6px; }
+  .group__title { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; margin: 16px 0 6px; cursor: pointer; list-style: none; }
+  .group__title::-webkit-details-marker { display: none; }
+  .group__title::before { content: "▾"; font-size: 11px; opacity: 0.55; }
+  details.group:not([open]) .group__title::before { content: "▸"; }
+  .group__title span { flex: 1; }
+  .group__title small { font-weight: 500; opacity: 0.55; }
+  .side__lesson--nested { margin-left: 18px; }
   .side__lesson { display: block; padding: 7px 10px; border-radius: 8px; color: inherit; text-decoration: none; font-size: 14px; }
   .side__lesson:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
   .side__lesson.active { background: #f7ecc8; color: #1c1a18; font-weight: 600; }
