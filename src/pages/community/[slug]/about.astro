@@ -1,4 +1,5 @@
 ---
+import ShareButton from "../../../components/community/ShareButton.astro";
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
@@ -49,6 +50,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
       <p class="about-meta">Visibility is {community.visibility === "private" ? "Private" : "Public"} — <a href={`${COMMUNITY_PATH}/manage#settings`}>change in Manage → Settings</a></p>
     )}
     {!privateGate && <p class="about">{community.description}</p>}
+    {!privateGate && <ShareButton url={`${Astro.url.origin}${COMMUNITY_PATH}/about`} title={community.name} medium="community" label="Share community" />}
     {!user && <a class="join" href={`${COMMUNITY_PATH}/join`}>JOIN GROUP</a>}
     </div>
   </div>

@@ -12,6 +12,7 @@ import { Highlight } from "@tiptap/extension-highlight";
 import { TextAlign } from "@tiptap/extension-text-align";
 import { Youtube } from "@tiptap/extension-youtube";
 import { renderToHTMLString } from "@tiptap/static-renderer";
+import ShareButton from "../../../../components/community/ShareButton.astro";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, coursePath, lessonPath, modulePath } from "../../../../../plugins/community/src/constants";
 import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, mentionLocks, orderedLessons } from "../../../../../plugins/community/src/classroom";
@@ -93,7 +94,7 @@ const groups = [
 ---
 
 <CommunityLayout title={course.title} community={community} memberCount={memberCount}
-  isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false}>
+  isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false} description={course.description} image={course.cover_url}>
   {!currentGate.allowed && lessons.length === 0 && (
     <div class="locked">
       {course.cover_url && <img src={course.cover_url} alt="" decoding="async" />}
@@ -111,6 +112,7 @@ const groups = [
           <h2>{course.title}</h2>
           <button type="button" class="copy" data-copy={coursePath(course.id)}
             aria-label={`Copy link to course ${course.title}`} title="Copy course link">🔗</button>
+          <ShareButton url={new URL(coursePath(course.id), Astro.url.origin).href} title={course.title} medium="course" />
         </div>
         {(user?.role ?? 0) >= 20 && (
           <div class="staff-actions">
