@@ -124,8 +124,22 @@ export function SettingsTab({ notify, onDirtyChange }: {
         <div className="cm-filters">
           <input aria-label="Search categories" placeholder="Search categories" value={catSearch}
             onChange={(e) => setCatSearch(e.target.value)} />
+          <input id="cm-cat" aria-label="New category" placeholder="New category" value={newCategory} maxLength={60}
+            onChange={(e) => setNewCategory(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && newCategory.trim()) {
+                void call<Category[]>("categories", { action: "create", label: newCategory })
+                  .then((rows) => { setCategories(rows); setNewCategory(""); notify("Category added."); })
+                  .catch(() => setError("Could not add category."));
+              }
+            }} />
+          <button type="button" className="cm-secondary" disabled={!newCategory.trim()} onClick={() => {
+            void call<Category[]>("categories", { action: "create", label: newCategory })
+              .then((rows) => { setCategories(rows); setNewCategory(""); notify("Category added."); })
+              .catch(() => setError("Could not add category."));
+          }}>Add category</button>
         </div>
-        {categories.length === 0 && <EmptyState>No categories yet. Add the first one below.</EmptyState>}
+        {categories.length === 0 && <EmptyState>No categories yet. Add the first one above.</EmptyState>}
         {categories
           .filter((c) => c.label.toLowerCase().includes(catSearch.trim().toLowerCase()))
           .map((c) => {
@@ -170,15 +184,6 @@ export function SettingsTab({ notify, onDirtyChange }: {
               />
             );
           })}
-        <div className="cm-filters">
-          <input id="cm-cat" aria-label="New category" placeholder="New category" value={newCategory} maxLength={60}
-            onChange={(e) => setNewCategory(e.target.value)} />
-          <button type="button" className="cm-secondary" disabled={!newCategory.trim()} onClick={() => {
-            void call<Category[]>("categories", { action: "create", label: newCategory })
-              .then((rows) => { setCategories(rows); setNewCategory(""); notify("Category added."); })
-              .catch(() => setError("Could not add category."));
-          }}>Add category</button>
-        </div>
       </div>
     </>
   );

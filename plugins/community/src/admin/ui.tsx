@@ -155,16 +155,25 @@ export function OverflowMenu({ children }: { children: ReactNode }) {
 
 /**
  * EditorWindow (owner direction, 12 Dec 2026): one full-width list;
- * editing opens a popup window per entry — ~880px by default, Expand
+ * editing opens a popup window per entry — ~920px by default, Expand
  * toggles fullscreen, own scroll, close X / Escape / backdrop click.
- * onClose is responsible for the dirty guard.
+ * Stage 6: nested levels REPLACE window content — pass onBack for a
+ * "← Back" header action (Escape/backdrop also go back first), footer
+ * for sticky actions, initialExpanded for writing surfaces.
+ * onClose/onBack are responsible for the dirty guard.
  */
-export function EditorWindow({ title, onClose, children }: {
-  title: ReactNode; onClose: () => void; children: ReactNode;
+export function EditorWindow({ title, onClose, onBack, backLabel = "Back", footer, initialExpanded = false, children }: {
+  title: ReactNode; onClose: () => void; onBack?: () => void; backLabel?: string;
+  footer?: ReactNode; initialExpanded?: boolean; children: ReactNode;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(initialExpanded);
+  const leave = onBack ?? onClose;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onKey = (e: KeyboardEvent) => {
+      // A confirm dialog or overflow menu on top owns Escape first.
+      if (document.querySelector(".cm-dialog-backdrop, .cm-menu")) return;
+      if (e.key === "Escape") leave();
+    };
     document.addEventListener("keydown", onKey);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -172,16 +181,23 @@ export function EditorWindow({ title, onClose, children }: {
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = prevOverflow;
     };
-  }, [onClose]);
+  }, [leave]);
   return (
-    <div className="cm-window-backdrop" onClick={onClose}>
+    <div className="cm-window-backdrop" onClick={leave}>
       <div
         className={`cm-window${expanded ? " cm-window--full" : ""}`}
         role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : "Editor"}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="cm-window-head">
-          <h3 className="cm-window-title">{title}</h3>
+          <div className="cm-window-heading">
+            {onBack && (
+              <button type="button" className="cm-ghost cm-window-back" onClick={onBack}>
+                ← {backLabel}
+              </button>
+            )}
+            <h3 className="cm-window-title">{title}</h3>
+          </div>
           <div className="cm-window-tools">
             <button type="button" className="cm-ghost" aria-pressed={expanded}
               onClick={() => setExpanded((v) => !v)}>
@@ -191,7 +207,24 @@ export function EditorWindow({ title, onClose, children }: {
           </div>
         </div>
         <div className="cm-window-body">{children}</div>
+        {footer && <div className="cm-window-foot">{footer}</div>}
       </div>
+    </div>
+  );
+}
+
+/** Tabs inside an EditorWindow: one level of content at a time. */
+export function WindowTabs({ tabs, active, onChange }: {
+  tabs: [string, string][]; active: string; onChange: (id: string) => void;
+}) {
+  return (
+    <div className="cm-window-tabs" role="tablist">
+      {tabs.map(([id, label]) => (
+        <button key={id} type="button" role="tab" aria-selected={active === id}
+          className={active === id ? "cm-tab--on" : ""} onClick={() => onChange(id)}>
+          {label}
+        </button>
+      ))}
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { CourseRow, MemberDetail, MemberListResult } from "../rules";
-import { Badge, EditorWindow, EmptyState, SectionHeader, statusVariant, tierVariant, useConfirm } from "./ui";
+import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm } from "./ui";
 
 export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
   notify: (msg: string) => void;
@@ -22,6 +22,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
   const [allFiltered, setAllFiltered] = useState(false);
   const [bulkTier, setBulkTier] = useState("premium");
   const [courseSearch, setCourseSearch] = useState("");
+  const [granting, setGranting] = useState(false);
   const [courseResults, setCourseResults] = useState<CourseRow[]>([]);
   const [result, setResult] = useState<MemberListResult | null>(null);
   const [detail, setDetail] = useState<MemberDetail | null>(null);
@@ -184,6 +185,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
       notify(grant ? `Access granted: ${title ?? "course"}.` : "Override revoked.");
       setCourseSearch("");
       setCourseResults([]);
+      setGranting(false);
       setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Override failed.");
@@ -344,7 +346,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
         </>
       {detail && (
         <EditorWindow title={detail.display_name || detail.email || "Member"} onClose={() => onSelect("")}>
-          <div className="cm-tier" style={{ marginTop: 0 }}>
+          <div>
             <h3>
               {detail.display_name || detail.email || "Member"}{" "}
               <Badge variant={statusVariant(detail.status)}>{detail.status}</Badge>
@@ -380,32 +382,61 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
             </div>
 
             <h4>Course overrides</h4>
-            <p className="cm-muted">Grant this member a course above their tier. Revoke any time.</p>
-            {detail.overrides.length === 0 && <p className="cm-muted">No overrides.</p>}
-            {detail.overrides.map((o) => (
-              <p key={`${o.resource_type}:${o.resource_id}`} className="cm-actions" style={{ marginTop: 6 }}>
-                <Badge variant="gold">{o.resource_type}</Badge>
-                <span>{o.resource_title || o.resource_id}</span>
-                <button type="button" className="cm-ghost" disabled={!!busy}
-                  onClick={() => void setOverride(o.resource_id, false)}>
-                  Revoke
-                </button>
-              </p>
-            ))}
-            <div className="cm-filters">
-              <input placeholder="Search a course to grant…" value={courseSearch}
-                onChange={(e) => void searchCourses(e.target.value)} />
-            </div>
-            {courseResults.map((c) => (
-              <p key={c.id} className="cm-actions" style={{ marginTop: 6 }}>
-                <span>{c.title}</span>
-                <Badge variant={tierVariant(c.required_tier)}>{TIER_LABELS[c.required_tier]}</Badge>
-                <button type="button" className="cm-secondary" disabled={!!busy}
-                  onClick={() => void setOverride(c.id, true, c.title)}>
-                  Grant access
-                </button>
-              </p>
-            ))}
+            {granting ? (
+              <div>
+                <p className="cm-muted">Search a course above this member's tier, then grant access. Revoke any time.</p>
+                <div className="cm-filters">
+                  <input placeholder="Search a course to grant…" value={courseSearch} autoFocus
+                    aria-label="Search a course to grant"
+                    onChange={(e) => void searchCourses(e.target.value)} />
+                  <button type="button" className="cm-ghost" onClick={() => {
+                    setGranting(false); setCourseSearch(""); setCourseResults([]);
+                  }}>← Back to overrides</button>
+                </div>
+                {courseSearch.trim() && courseResults.length === 0 && (
+                  <EmptyState>No courses match "{courseSearch}".</EmptyState>
+                )}
+                {courseResults.map((c) => (
+                  <Row
+                    key={c.id}
+                    title={c.title}
+                    badges={<Badge variant={tierVariant(c.required_tier)}>{TIER_LABELS[c.required_tier]}</Badge>}
+                    meta={<>{c.lesson_count} lessons</>}
+                    actions={(
+                      <button type="button" className="cm-secondary" disabled={!!busy}
+                        onClick={() => void setOverride(c.id, true, c.title)}>
+                        Grant access
+                      </button>
+                    )}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div>
+                {detail.overrides.length === 0 && (
+                  <EmptyState>No overrides. Grant a course above this member's tier when they need it.</EmptyState>
+                )}
+                {detail.overrides.map((o) => (
+                  <Row
+                    key={`${o.resource_type}:${o.resource_id}`}
+                    title={o.resource_title || o.resource_id}
+                    badges={<Badge variant="gold">{o.resource_type}</Badge>}
+                    actions={(
+                      <button type="button" className="cm-ghost" disabled={!!busy}
+                        onClick={() => void setOverride(o.resource_id, false)}>
+                        Revoke
+                      </button>
+                    )}
+                  />
+                ))}
+                <div className="cm-actions">
+                  <button type="button" className="cm-secondary" disabled={!!busy}
+                    onClick={() => setGranting(true)}>
+                    Grant course access
+                  </button>
+                </div>
+              </div>
+            )}
 
             <h4>Danger zone</h4>
             <p className="cm-muted">
