@@ -98,6 +98,8 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   ) : (
     <p class="meta"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> {post.like_count} · <a href={`${COMMUNITY_PATH}/sign-in`}>Sign in to join the discussion</a></p>
   )}
+  {(user && ((user.role ?? 0) >= 20 || user.id === post.author_id)) && (
+  <details class="post-menu"><summary aria-label="Post actions">⋯</summary><div class="post-menu__pop">
   {user && (user.role ?? 0) >= 20 && (
     <button id="pin-post" data-post={post.id} data-pinned={post.pinned === 1 ? "1" : "0"} type="button">
       {post.pinned === 1 ? "Unpin post" : "Pin post"}
@@ -109,6 +111,7 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   {user && (user.id === post.author_id || (user.role ?? 0) >= 20) && (
     <button id="delete-post" data-post={post.id} type="button">Delete post</button>
   )}
+  </div></details>)}
   </div>
   <CommentThread comments={comments} canComment={canComment} commentLock={commentLock} postId={post.id} viewerName={user?.name ?? ""} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} postAuthorId={post.author_id} />
   {commentPage.hasMore && (
@@ -269,4 +272,5 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
     .yt { max-width: none; border-radius: 12px; }
     .yt-lightbox { width: 100vw; max-height: 100dvh; border-radius: 0; }
   }
+.post-menu{position:relative;display:inline-block}.post-menu summary{cursor:pointer;list-style:none;padding:4px 8px}.post-menu__pop{position:absolute;right:0;top:100%;background:var(--cm-bg,#fff);border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:8px;padding:6px;display:flex;flex-direction:column;z-index:20;min-width:140px}.post-menu__pop button{text-align:left;background:none;border:0;padding:8px;cursor:pointer;color:inherit}
 </style>

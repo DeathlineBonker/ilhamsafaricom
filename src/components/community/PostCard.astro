@@ -22,16 +22,15 @@ const ago = (iso: string) => {
 ---
 
 <article class:list={["post", { "post--pinned": post.pinned === 1 }]}>
-  {canPin && (
-    <span class="post__menu">
+  <span class="post__menu">
       <button type="button" class="post__menu-btn" aria-label="Post actions" aria-haspopup="menu">···</button>
       <span class="post__menu-pop" role="menu" hidden>
-        <button type="button" role="menuitem" data-pin-post={post.id} data-pinned={post.pinned === 1 ? "1" : "0"}>
+        {canPin && <button type="button" role="menuitem" data-pin-post={post.id} data-pinned={post.pinned === 1 ? "1" : "0"}>
           {post.pinned === 1 ? "Unpin post" : "Pin post"}
-        </button>
+        </button>}
+        <button type="button" role="menuitem" data-report-post={post.id}>Report</button>
       </span>
     </span>
-  )}
   {post.pinned === 1 && <span class="post__pin"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 17v5M9 3h6l1 7 3 3H5l3-3 1-7Z"/></svg> Pinned</span>}
   <header class="post__head">
     <button type="button" class="post__avatar" data-author={post.author_id} aria-label={`View ${post.author_name || "Member"} profile`}>{initials}<i title={`Level ${levelForPoints(post.author_points ?? 0)}`}>{levelForPoints(post.author_points ?? 0)}</i></button>
@@ -57,7 +56,6 @@ const ago = (iso: string) => {
       <span data-like-count>{post.like_count}</span>
     </button>
     {shareable && <ShareButton url={`${Astro.url.origin}${href}`} title={post.title} medium="post" label="Share" />}
-    <button type="button" class="post__count post__report" data-report-post={post.id} aria-label="Report post to moderators">Report</button>
     <a class="post__count" href={href}>
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z"/></svg>
       {post.comment_count}
