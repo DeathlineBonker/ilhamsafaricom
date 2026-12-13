@@ -1,4 +1,5 @@
 ---
+import BackButton from "../../../../components/community/BackButton.astro";
 import StarterKit from "@tiptap/starter-kit";
 import { communityNotFound } from "../../../../../plugins/community/src/notfound";
 import Image from "@tiptap/extension-image";
@@ -107,7 +108,7 @@ const groups = [
   {(lessons.length > 0 || currentGate.allowed) && (
     <div class="layout">
       <aside class="side">
-        <a class="back" href={`${COMMUNITY_PATH}/classroom`}>← Classroom</a>
+        <BackButton href={`${COMMUNITY_PATH}/classroom`} label="Back to Classroom" />
         <div class="side__course">
           <h2>{course.title}</h2>
           <button type="button" class="copy" data-copy={coursePath(course.id)}
@@ -191,20 +192,20 @@ const groups = [
             <nav class="prevnext" aria-label="Lesson navigation">
               {nav.prev ? (
                 <a class="prevnext__card" href={lessonPath(course.id, nav.prev.id)} data-prev-lesson rel="prev">
-                  <small>← Previous</small>
+                  <small>Previous</small>
                   <strong>{nav.prev.title}</strong>
                   {!gateFor(nav.prev).allowed && <span class="prevnext__lock">🔒 {gateLabel(gateFor(nav.prev).gate)}</span>}
                 </a>
               ) : <span class="prevnext__card prevnext__card--empty" aria-hidden="true"></span>}
               {nav.next ? (
                 <a class="prevnext__card prevnext__card--next" href={lessonPath(course.id, nav.next.id)} data-next-lesson rel="next">
-                  <small>Next →</small>
+                  <small>Next</small>
                   <strong>{nav.next.title}</strong>
                   {!gateFor(nav.next).allowed && <span class="prevnext__lock">🔒 {gateLabel(gateFor(nav.next).gate)}</span>}
                 </a>
               ) : (
                 <a class="prevnext__card prevnext__card--next" href={`${COMMUNITY_PATH}/classroom`}>
-                  <small>Finish →</small>
+                  <small>Finish</small>
                   <strong>Back to Classroom</strong>
                 </a>
               )}

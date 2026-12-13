@@ -393,10 +393,10 @@ export function PlansTab({ notify, onDirtyChange, params }: {
         {invites && invites.total > 25 && (
           <p className="cm-pager">
             <button type="button" className="cm-ghost" disabled={invites.page <= 1}
-              onClick={() => void loadInvites(invites.page - 1)}>← Prev</button>
+              onClick={() => void loadInvites(invites.page - 1)} aria-label="Previous page">‹</button>
             <span> Page {invites.page} </span>
             <button type="button" className="cm-ghost" disabled={invites.page * 25 >= invites.total}
-              onClick={() => void loadInvites(invites.page + 1)}>Next →</button>
+              onClick={() => void loadInvites(invites.page + 1)} aria-label="Next page">›</button>
           </p>
         )}
       </div>

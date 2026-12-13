@@ -95,8 +95,8 @@ const isStaff = (user?.role ?? 0) >= 20;
   <p class="showing">Showing {members.length} of {total} users{directory.pages > 1 && <> · Page {directory.page} of {directory.pages}</>}</p>
   {directory.pages > 1 && (
     <nav class="pager" aria-label="Member pages">
-      {directory.page > 1 && <a href={pillHref(filterKey, directory.page - 1)}>← Previous</a>}
-      {directory.page < directory.pages && <a href={pillHref(filterKey, directory.page + 1)}>Next →</a>}
+      {directory.page > 1 && <a href={pillHref(filterKey, directory.page - 1)} aria-label="Previous page">‹</a>}
+      {directory.page < directory.pages && <a href={pillHref(filterKey, directory.page + 1)} aria-label="Next page">›</a>}
     </nav>
   )}
   {members.map((m) => {

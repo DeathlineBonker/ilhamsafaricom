@@ -240,7 +240,7 @@ export function EditorWindow({ title, onClose, onBack, backLabel = "Back", foote
           <div className="cm-window-heading">
             {onBack && (
               <button type="button" className="cm-ghost cm-window-back" onClick={onBack}>
-                ← {backLabel}
+                ‹ {backLabel}
               </button>
             )}
             <h3 className="cm-window-title">{title}</h3>

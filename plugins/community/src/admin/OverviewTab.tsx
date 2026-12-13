@@ -121,7 +121,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   if (!stats && !moderatorOnly) return <div>{error ? <p className="cm-error">{error}</p> : <Skeleton label="Loading overview…" />}</div>;
   const stat = (value: number, label: string, tab: string) => (
     <button type="button" className="cm-stat" onClick={() => onNavigate?.(tab)} title={`Open ${label}`}>
-      <strong>{value}</strong><span>{label} →</span>
+      <strong>{value}</strong><span>{label}</span>
     </button>
   );
 
@@ -148,7 +148,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
           {" — "}{stats.visibility === "private"
             ? "only active members can see inside; search engines are blocked."
             : "anyone can read the feed and About; both are indexable."}{" "}
-          <button type="button" className="cm-ghost" onClick={() => onNavigate?.("settings")}>Change in Settings →</button>
+          <button type="button" className="cm-ghost" onClick={() => onNavigate?.("settings")}>Settings</button>
         </p>
         {error && <p className="cm-error">{error}</p>}
       </div>}
@@ -220,10 +220,10 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
         {queue && queue.total > 20 && (
           <p className="cm-pager">
             <button type="button" className="cm-ghost" disabled={queue.page <= 1}
-              onClick={() => void load(queue.page - 1)}>← Prev</button>
+              onClick={() => void load(queue.page - 1)} aria-label="Previous page">‹</button>
             <span> Page {queue.page} of {queue.pages} </span>
             <button type="button" className="cm-ghost" disabled={queue.page >= queue.pages}
-              onClick={() => void load(queue.page + 1)}>Next →</button>
+              onClick={() => void load(queue.page + 1)} aria-label="Next page">›</button>
           </p>
         )}
       </div>
@@ -349,10 +349,10 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
           {log && log.total > 20 && (
             <p className="cm-pager">
               <button type="button" className="cm-ghost" disabled={log.page <= 1}
-                onClick={() => void loadLog(log.page - 1)}>← Prev</button>
+                onClick={() => void loadLog(log.page - 1)} aria-label="Previous page">‹</button>
               <span> Page {log.page} of {log.pages} </span>
               <button type="button" className="cm-ghost" disabled={log.page >= log.pages}
-                onClick={() => void loadLog(log.page + 1)}>Next →</button>
+                onClick={() => void loadLog(log.page + 1)} aria-label="Next page">›</button>
             </p>
           )}
         </div>

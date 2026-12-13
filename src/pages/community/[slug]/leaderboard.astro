@@ -48,7 +48,7 @@ const boards = [
   { title: "Leaderboard (30-day)", rows: month, plus: true },
   { title: "Leaderboard (all-time)", rows: all, plus: false },
 ];
-const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "Asia/Singapore" });
 ---
 
 <CommunityLayout title="Leaderboards" community={community} memberCount={memberCount}

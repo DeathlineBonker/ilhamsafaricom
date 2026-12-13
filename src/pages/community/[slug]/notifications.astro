@@ -46,7 +46,7 @@ const ago = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "n
             </li>
           ))}
         </ul>
-        {pages > 1 && <nav class="nt__pager">{page > 1 && <a href={`?page=${page - 1}`}>← Previous</a>}<span>{page} / {pages} · {total}</span>{page < pages && <a href={`?page=${page + 1}`}>Next →</a>}</nav>}
+        {pages > 1 && <nav class="nt__pager">{page > 1 && <a href={`?page=${page - 1}`} aria-label="Previous page">‹</a>}<span>{page} / {pages} · {total}</span>{page < pages && <a href={`?page=${page + 1}`} aria-label="Next page">›</a>}</nav>}
       </>
     )}
   <script>

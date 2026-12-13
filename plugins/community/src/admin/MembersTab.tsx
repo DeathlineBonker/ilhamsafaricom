@@ -347,9 +347,9 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
       )}
       {result && totalPages > 1 && (
         <p className="cm-pager">
-          <button type="button" className="cm-ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>← Prev</button>
+          <button type="button" className="cm-ghost" disabled={page <= 1} onClick={() => setPage(page - 1)} aria-label="Previous page">‹</button>
           <span> Page {page} of {totalPages} </span>
-          <button type="button" className="cm-ghost" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>Next →</button>
+          <button type="button" className="cm-ghost" disabled={page >= totalPages} onClick={() => setPage(page + 1)} aria-label="Next page">›</button>
         </p>
       )}
         </>
@@ -436,7 +436,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                     Grant access
                   </button>
                   <button type="button" className="cm-ghost" onClick={() => setGranting(false)}>
-                    ← Back to overrides
+                    Back to overrides
                   </button>
                 </div>
               </div>

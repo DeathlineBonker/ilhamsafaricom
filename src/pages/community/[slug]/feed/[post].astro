@@ -1,4 +1,5 @@
 ---
+import BackButton from "../../../../components/community/BackButton.astro";
 import { communityNotFound } from "../../../../../plugins/community/src/notfound";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import ShareButton from "../../../../components/community/ShareButton.astro";
@@ -57,7 +58,7 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   description={community.visibility !== "private" && post.status === "published" ? cleanText(post.body, 160) || post.title : undefined}
   jsonLd={community.visibility !== "private" && post.status === "published" ? postJsonLd({ title: post.title, body: post.body, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`, author: post.author_name, datePublished: post.created_at, dateModified: post.edited_at, commentCount: post.comment_count, likeCount: post.like_count, communityName: community.name, communityUrl: `${Astro.url.origin}${COMMUNITY_PATH}`, image: post.image_url || community.cover_url || undefined }) : null}
 >
-  <a class="back" href={COMMUNITY_PATH}>← Community</a>
+  <BackButton href={COMMUNITY_PATH} label="Back to Community" />
   {post.status !== "published" && (user?.role ?? 0) >= 20 && (
     <div class="pending-bar">
       <strong>Waiting for moderation</strong>

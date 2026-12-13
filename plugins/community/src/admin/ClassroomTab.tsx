@@ -562,9 +562,9 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
       ))}
       {pages > 1 && (
         <p className="cm-pager">
-          <button type="button" className="cm-ghost" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)}>← Prev</button>
+          <button type="button" className="cm-ghost" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)} aria-label="Previous page">‹</button>
           <span> Page {page} of {pages} · {total} courses </span>
-          <button type="button" className="cm-ghost" disabled={page >= pages || loading} onClick={() => setPage(page + 1)}>Next →</button>
+          <button type="button" className="cm-ghost" disabled={page >= pages || loading} onClick={() => setPage(page + 1)} aria-label="Next page">›</button>
         </p>
       )}
     </>
@@ -879,7 +879,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
       <SectionHeader
         title="Classroom"
         action={!form && (<>
-          <a className="cm-ghost" href={`${COMMUNITY_PATH}/classroom`}>← View classroom</a>
+          <a className="cm-ghost" href={`${COMMUNITY_PATH}/classroom`}>View classroom</a>
           <button type="button" className="cm-secondary" disabled={!!busy} onClick={() => void openCourseForm(null)}>New course</button>
         </>)}
       />

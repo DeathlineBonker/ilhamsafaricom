@@ -27,7 +27,7 @@ if (Astro.request.method === "POST") {
 <CommunityLayout title="Confirm setting change" community={community} isMember={true} role={user.role ?? 0} activeTab="none" rail={false}>
   <h2>Confirm setting change</h2>
   {message && <p>{message}</p>}
-  {!message && !pending && <p>This confirmation link is expired or already used. Request the change again in Manage → Settings.</p>}
+  {!message && !pending && <p>This confirmation link is expired or already used. Request the change again in Manage settings.</p>}
   {pending && (
     <>
       <p>Requested change: <strong>{Object.entries(pending.changes).map(([k, v]) => `${k} → ${v}`).join(", ")}</strong></p>
@@ -37,5 +37,5 @@ if (Astro.request.method === "POST") {
       </form>
     </>
   )}
-  <p><a href={`/community/${community.slug}/manage#settings`}>Back to Manage → Settings</a></p>
+  <p><a href={`/community/${community.slug}/manage#settings`}>Manage settings</a></p>
 </CommunityLayout>
