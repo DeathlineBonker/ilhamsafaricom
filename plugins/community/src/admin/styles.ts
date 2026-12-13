@@ -315,9 +315,6 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-review input{min-width:0}
 .cm-filters input,.cm-filters select{flex:1 1 100%}
 }
-/* UI cut: secondary row actions quiet until hover/focus */
-.cm-root tr .cm-ghost,.cm-root li .cm-ghost{opacity:.55}
-.cm-root tr:hover .cm-ghost,.cm-root li:hover .cm-ghost,.cm-root .cm-ghost:focus-visible{opacity:1}
 @media(max-width:400px){.cm-stats{grid-template-columns:1fr 1fr}.cm-root{padding:14px 8px 28px}}
 `;
 

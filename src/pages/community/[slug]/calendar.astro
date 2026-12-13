@@ -179,10 +179,10 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
         </a>
       )}
       {isStaff && (
-        <details class="event-admin"><summary aria-label="Event actions">⋯</summary>
+        <div class="event-admin">
           <button type="button" class="event-admin__btn" data-edit-event={e.id}>Edit event</button>
           <button type="button" class="event-admin__btn event-admin__btn--danger" data-delete-event={e.id} data-title={e.title}>Delete</button>
-        </details>
+        </div>
       )}
     </dialog>
     );

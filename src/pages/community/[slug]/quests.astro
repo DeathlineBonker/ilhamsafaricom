@@ -73,7 +73,7 @@ const statusLabel: Record<string, string> = {
         </p>
         {q.my_status === "pending" && q.my_submission_id && (
           <p class="quest__note">In review. Changed your mind?
-            <details class="quest__menu"><summary aria-label="Submission actions">⋯</summary><button type="button" class="quest__withdraw" data-withdraw={q.my_submission_id}>Withdraw submission</button></details>
+            <button type="button" class="quest__withdraw" data-withdraw={q.my_submission_id}>Withdraw submission</button>
             <span class="form-msg" role="status"></span></p>
         )}
         {q.my_status === "rejected" && q.my_note && <p class="quest__note">Mentor: {q.my_note}</p>}
