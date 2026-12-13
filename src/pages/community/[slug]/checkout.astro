@@ -176,16 +176,16 @@ const snapshot = order?.product_snapshot ? JSON.parse(order.product_snapshot) : 
   .co-methods-label{font-weight:700;margin:18px 0 8px}.co-methods{display:grid;gap:10px}
   .co-method{display:flex;gap:12px;align-items:flex-start;min-height:56px;box-sizing:border-box;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:12px;padding:14px;cursor:pointer}
   .co-method input{width:20px;height:20px;flex:0 0 auto;margin-top:2px;accent-color:#b7791f}
-  .co-method:focus-within{outline:2px solid #f5c518;outline-offset:2px}
+  .co-method:focus-within{outline:2px solid var(--color-highlight);outline-offset:2px}
   .co-method strong,.co-method small{overflow-wrap:anywhere}
-  .co-method:has(input:checked){border-color:#f5c518;outline:1px solid #f5c518}
+  .co-method:has(input:checked){border-color:var(--color-highlight);outline:1px solid var(--color-highlight)}
   .co-method small{display:block;opacity:.7;margin-top:2px;line-height:1.5}.co-total{font-size:clamp(28px,8vw,34px);overflow-wrap:anywhere;font-weight:800;margin:8px 0;letter-spacing:-.02em}
   .co-note{font-size:14px;opacity:.8;line-height:1.6}
   .co-bank{display:grid;gap:10px;margin:18px 0}
   .co-bank div{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent);padding-bottom:8px}
   .co-bank dt{opacity:.65;font-size:13px;flex:0 0 auto}.co-bank dd{margin:0;font-weight:700;text-align:right;overflow-wrap:anywhere}
   .co-btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;box-sizing:border-box;text-align:center;padding:12px 22px;border-radius:8px;border:0;cursor:pointer;
-    font-size:14px;font-weight:750;text-decoration:none;background:#f5c518;color:#1c1a18;font:inherit}
+    font-size:14px;font-weight:750;text-decoration:none;background:var(--color-highlight);color:#1c1a18;font:inherit}
   .co-btn:disabled{opacity:.5}.co-paid{font-size:22px;font-weight:800;color:#1e8449;margin:0 0 6px}
   .co-error{color:#c0392b;font-weight:600}.co-status{font-size:13px;opacity:.75}
   @media (max-width:640px){

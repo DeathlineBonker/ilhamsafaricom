@@ -194,7 +194,7 @@ export function CommunityDashboardNotice() {
       <p style={{ marginTop: 20 }}>
         <a href={`${COMMUNITY_PATH}/manage`}
           style={{ display: "inline-block", padding: "11px 22px", borderRadius: 999,
-            background: "#f5c518", color: "#1c1a18", fontWeight: 700, textDecoration: "none" }}>
+            background: "var(--color-highlight)", color: "#1c1a18", fontWeight: 700, textDecoration: "none" }}>
           Manage in community
         </a>
       </p>
