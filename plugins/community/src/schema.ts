@@ -266,7 +266,28 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
+
+// v13 production bootstrap: the community row must exist before anything
+// that references it. Tier seeding below inserts community_tiers rows
+// with a foreign key to community(id); on a fresh database the old order
+// (community seeded last, after tiers) failed the FK check, so
+// ensureSchema threw on every request and /community/sdq 404'd forever.
+// INSERT OR IGNORE does not bypass foreign-key failures. Idempotent, so
+// it also heals a database whose schema_version is current but whose
+// community row is missing.
+async function seedCommunity(db: D1DatabaseLike): Promise<void> {
+  const now = new Date().toISOString();
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO community (id, slug, name, description, visibility, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'public', ?, ?)`,
+    )
+    .bind(COMMUNITY_ID, COMMUNITY_SLUG, COMMUNITY_NAME, COMMUNITY_DESCRIPTION, now, now)
+    .run();
+  await Promise.all(["standard", "premium", "vip"].map((slot) =>
+    db.prepare("INSERT OR IGNORE INTO community_tiers (community_id, slot) VALUES (?, ?)").bind(COMMUNITY_ID, slot).run()));
+}
 
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
   ready ??= (async () => {
@@ -276,7 +297,10 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     const versionRow = await db
       .prepare("SELECT value FROM community_schema_meta WHERE key = 'schema_version'")
       .first<{ value: string }>();
-    if (Number(versionRow?.value ?? 0) >= SCHEMA_VERSION) return;
+    if (Number(versionRow?.value ?? 0) >= SCHEMA_VERSION) {
+      await seedCommunity(db);
+      return;
+    }
     // Two parallel waves: tables first, then indexes. Index DDL is NOT
     // independent of its table — firing everything at once raced index
     // creation ahead of the new community_events/community_rsvps tables
@@ -286,6 +310,28 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     const isIndex = (s: string) => /^\s*CREATE INDEX/i.test(s);
     await Promise.all(all.filter((s) => !isIndex(s)).map((statement) => db.prepare(statement).run()));
     await Promise.all(all.filter(isIndex).map((statement) => db.prepare(statement).run()));
+    // Parent row first: every later seed/backfill may reference it.
+    await seedCommunity(db);
+    // Minimal starter categories, only when none exist (a fresh
+    // production database); never resurrects categories an admin deleted
+    // once any category remains.
+    const categoryCount = await db
+      .prepare("SELECT COUNT(*) AS n FROM community_categories WHERE community_id = ?")
+      .bind(COMMUNITY_ID)
+      .first<{ n: number }>();
+    if ((categoryCount?.n ?? 0) === 0) {
+      const starters: Array<[string, string]> = [
+        ["announcements", "Announcements"],
+        ["introductions", "Introductions"],
+        ["general-discussion", "General discussion"],
+        ["wins", "Wins"],
+        ["ask-ilham", "Ask Ilham"],
+      ];
+      await Promise.all(starters.map(([slug, label], i) =>
+        db.prepare(
+          "INSERT OR IGNORE INTO community_categories (id, community_id, slug, label, sort_order) VALUES (?, ?, ?, ?, ?)",
+        ).bind(`${COMMUNITY_ID}-${slug}`, COMMUNITY_ID, slug, label, i + 1).run()));
+    }
     // Slice 2 migration: trusted flag on memberships (guarded, idempotent).
     const cols = await db.prepare("PRAGMA table_info(community_memberships)").all<{ name: string }>();
     if (!(cols.results ?? []).some((c) => c.name === "tier")) {
@@ -351,10 +397,8 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
          WHERE pe.community_id = community_memberships.community_id
            AND pe.user_id = community_memberships.user_id), 0)`,
     ]) await db.prepare(statement).run();
-    // Seed fixed tier slots once here so listTiers() is a pure read
-    // (it previously ran 3 INSERT writes on every page load).
-    await Promise.all(["standard", "premium", "vip"].map((slot) =>
-      db.prepare("INSERT OR IGNORE INTO community_tiers (community_id, slot) VALUES (?, ?)").bind(COMMUNITY_ID, slot).run()));
+    // Fixed tier slots are seeded by seedCommunity() above, so
+    // listTiers() stays a pure read.
 
     // Slice 7 backfill: points for likes/progress that predate point events.
     await db.prepare(
@@ -486,14 +530,6 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     await addColumn("community", "broadcast_min_interval_hours", "broadcast_min_interval_hours INTEGER NOT NULL DEFAULT 72");
     await addColumn("community", "last_broadcast_at", "last_broadcast_at TEXT");
     await addColumn("community", "site_origin", "site_origin TEXT NOT NULL DEFAULT ''");
-    const now = new Date().toISOString();
-    await db
-      .prepare(
-        `INSERT OR IGNORE INTO community (id, slug, name, description, visibility, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'public', ?, ?)`,
-      )
-      .bind(COMMUNITY_ID, COMMUNITY_SLUG, COMMUNITY_NAME, COMMUNITY_DESCRIPTION, now, now)
-      .run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

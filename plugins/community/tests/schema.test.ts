@@ -40,6 +40,43 @@ describe("ensureSchema", () => {
   test("creates tables before indexes (no DDL race on new tables)", async () => {
     await expect(ensureSchema(fakeDb())).resolves.toBeUndefined();
   });
+
+  // Regression (production bootstrap): tier/category seeds reference
+  // community(id) by foreign key, but the community row was seeded last.
+  // On a fresh database D1 rejected the tier insert (INSERT OR IGNORE
+  // does not bypass FK failures), ensureSchema threw on every request,
+  // and /community/sdq 404'd. Fake D1 enforces that FK order.
+  test("seeds community before tier/category rows on a fresh database", async () => {
+    __resetSchemaReadyForTests();
+    let communitySeeded = false;
+    const base = fakeDb();
+    const db: D1DatabaseLike = {
+      prepare(query: string) {
+        const stmt = base.prepare(query) as never as {
+          bind: (...v: unknown[]) => unknown;
+          first: () => Promise<unknown>;
+          all: () => Promise<unknown>;
+          run: () => Promise<unknown>;
+        };
+        const wrapped = {
+          bind: (...v: unknown[]) => { stmt.bind(...v); return wrapped; },
+          first: () => stmt.first(),
+          all: () => stmt.all(),
+          run: async () => {
+            if (/INSERT OR IGNORE INTO community \(/i.test(query)) communitySeeded = true;
+            if (/INSERT OR IGNORE INTO community_(tiers|categories)/i.test(query) && !communitySeeded) {
+              throw new Error("FOREIGN KEY constraint failed");
+            }
+            return stmt.run();
+          },
+        };
+        return wrapped as never;
+      },
+    };
+    await expect(ensureSchema(db)).resolves.toBeUndefined();
+    expect(communitySeeded).toBe(true);
+    __resetSchemaReadyForTests();
+  });
 });
 
 describe("schema_version gate", () => {
@@ -59,8 +96,11 @@ describe("schema_version gate", () => {
       },
     };
     await ensureSchema(db);
-    // Only the meta table create + version select; no DDL waves, no backfill.
-    expect(statements.length).toBe(2);
+    // Meta create + version select + idempotent community/tier seed only;
+    // no DDL waves, no backfill. The seed heals a current-version
+    // database whose community row is missing.
+    expect(statements.length).toBe(6);
+    expect(statements.some((q) => q.includes("INSERT OR IGNORE INTO community ("))).toBe(true);
     expect(statements.some((q) => q.includes("community_point_events"))).toBe(false);
     __resetSchemaReadyForTests();
   });
