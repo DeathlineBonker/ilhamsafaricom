@@ -12,6 +12,17 @@ import { emailInboxDescriptor } from "./plugins/email-inbox/src/index.ts";
 import { communityDescriptor } from "./plugins/community/src/index.ts";
 import { paymentDescriptor } from "./plugins/payment/src/index.ts";
 
+// Canonical public origin per deploy environment (workflows set SITE_ENV at
+// build time). EmDash siteUrl pins OAuth/login redirects, CSRF origin and
+// passkey origin to one hostname; without it the request hostname decides,
+// and the host-only session cookie breaks across apex/www/workers.dev.
+const siteUrl =
+	process.env.SITE_ENV === "production"
+		? "https://ilhamsafari.com"
+		: process.env.SITE_ENV === "staging"
+			? "https://dev.ilhamsafari.com"
+			: undefined;
+
 export default defineConfig({
 	output: "server",
 	// Bilingual site: English is the default (no URL prefix), Indonesian
