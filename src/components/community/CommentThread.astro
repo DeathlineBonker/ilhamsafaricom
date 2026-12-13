@@ -197,7 +197,7 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
   .comment--reply { margin-top: 14px; position: relative; }
   .comment--reply::before { content: ""; position: absolute; left: -26px; top: -14px; bottom: 50%; width: 18px; border-left: 2px solid color-mix(in srgb, currentColor 16%, transparent); border-bottom: 2px solid color-mix(in srgb, currentColor 16%, transparent); border-bottom-left-radius: 10px; }
   .comment__time { font-size: 12px; opacity: 0.55; margin-left: 6px; }
-  .comment__pinned { font-size: 11.5px; font-weight: 700; margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: #fdf3c4; color: #1c1a18; }
+  .comment__pinned { font-size: 11.5px; font-weight: 700; margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface)); color: var(--color-text); }
   @media (max-width: 640px) {
     .comments { gap: 20px; }
     .comment__reply, .comment__like { min-height: 44px; display: inline-flex; align-items: center; }
