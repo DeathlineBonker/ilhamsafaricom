@@ -1,6 +1,7 @@
 // Shared PostCard actions (feed + search): overflow menu, pin/unpin,
 // edit link is plain navigation, delete, report, like. One implementation
 // so every card menu behaves the same, pinned or not.
+import { clearMenuPosition, placeMenu } from "./menu-position";
 async function postAction(body: Record<string, unknown>): Promise<Response | null> {
   return fetch("/api/community/feed", {
     method: "POST",
@@ -10,19 +11,32 @@ async function postAction(body: Record<string, unknown>): Promise<Response | nul
 }
 
 export function initPostCardActions(): void {
+  const closeAll = (except?: HTMLElement | null) =>
+    document.querySelectorAll(".post__menu-pop").forEach((p) => {
+      if (p !== except) { (p as HTMLElement).hidden = true; clearMenuPosition(p as HTMLElement); }
+    });
   document.querySelectorAll(".post__menu-btn").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       const pop = btn.parentElement?.querySelector(".post__menu-pop") as HTMLElement | null;
-      document.querySelectorAll(".post__menu-pop").forEach((p) => { if (p !== pop) (p as HTMLElement).hidden = true; });
-      if (pop) pop.hidden = !pop.hidden;
+      closeAll(pop);
+      if (!pop) return;
+      pop.hidden = !pop.hidden;
+      // Fixed + clamped: escapes the shell's overflow-x clip and can
+      // never slide past either viewport edge, pinned offset or not.
+      if (!pop.hidden) placeMenu(btn as HTMLElement, pop, "end");
+      else clearMenuPosition(pop);
     });
   });
-  document.addEventListener("click", () =>
-    document.querySelectorAll(".post__menu-pop").forEach((p) => ((p as HTMLElement).hidden = true)));
+  document.addEventListener("click", () => closeAll());
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") document.querySelectorAll(".post__menu-pop").forEach((p) => ((p as HTMLElement).hidden = true));
+    if (e.key === "Escape") closeAll();
   });
+  // A fixed menu must not detach from its trigger on scroll/resize.
+  document.addEventListener("scroll", (e) => {
+    if (!(e.target as HTMLElement)?.closest?.(".post__menu-pop")) closeAll();
+  }, true);
+  window.addEventListener("resize", () => closeAll());
   document.querySelectorAll("[data-pin-post]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
