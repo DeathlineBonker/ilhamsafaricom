@@ -406,3 +406,21 @@ export async function levelUnlocks(): Promise<Record<number, string[]>> {
   ).bind(COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID).all<UnlockRow>();
   return summarizeUnlocks(rows.results ?? []);
 }
+
+/** One directory member by user id (MCP get_member_profile). Same fields
+ *  as listDirectory rows; never includes email. */
+export async function directoryMember(userId: string): Promise<DirectoryMember | null> {
+  const db = await getDb();
+  return db.prepare(
+    `SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
+            COALESCE(pr.bio, '') AS bio, m.tier, m.joined_at,
+            m.points_total AS points,
+            (m.user_id = ${OWNER}) AS is_owner, m.staff_role,
+            (SELECT COUNT(*) FROM community_posts p WHERE p.author_id = m.user_id AND p.deleted_at IS NULL) AS post_count,
+            (SELECT COUNT(*) FROM community_comments cm WHERE cm.author_id = m.user_id AND cm.deleted_at IS NULL) AS comment_count,
+            (SELECT COUNT(*) FROM community_progress pg WHERE pg.user_id = m.user_id) AS lessons_done
+     FROM community_memberships m
+     LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
+     WHERE m.community_id = ? AND m.status = 'active' AND m.user_id = ?`,
+  ).bind(COMMUNITY_ID, userId).first<DirectoryMember>();
+}

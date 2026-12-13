@@ -1,7 +1,7 @@
 // Plain shared values only; plugin.ts runs in the Worker and never imports index.ts.
 // Slice 1 (entry & identity): one community, slug locked at setup, English only.
 export const PLUGIN_ID = "community";
-export const PLUGIN_VERSION = "0.1.0";
+export const PLUGIN_VERSION = "0.2.0";
 export const ADMIN_PAGES = [{ path: "/community", label: "Community", icon: "users" }] as const;
 export const SUMMARY_ROUTE = "summary";
 export const UPDATE_ROUTE = "update";

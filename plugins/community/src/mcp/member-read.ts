@@ -1,0 +1,409 @@
+// MCP member read tools (Contract 1): thin handlers over existing domain
+// functions. Gates mirror the web pages exactly; sensitive fields are
+// filtered in guard.ts. No handler here writes data or auto-joins.
+import { COMMUNITY_PATH, coursePath, postPath } from "../constants";
+import {
+  addToCalendarLinks, directoryRoleLabel, gateLabel, levelForPoints,
+  resolveGate, truncateTextPreview, truncateTiptapPreview,
+} from "../rules";
+import { listCategories, listComments, listPosts, getPost } from "../feed";
+import {
+  getCourse, getCourseAdmin, getLessonBody, getLessonWithCourse,
+  listCourses, listLessons, listModules, orderedLessons,
+} from "../classroom";
+import { listEvents } from "../events";
+import {
+  directoryMember, leaderboard, levelDistribution, listDirectory,
+  listQuests, memberLevel,
+} from "../gamification";
+import { listNotifications, unreadCount } from "../notifications";
+import { listReviews } from "../reviews";
+import { listTiers } from "../tiers";
+import { getPrefs } from "../email";
+import { checkRateLimit, getEnv } from "../ratelimit";
+import { viewerMembership } from "../store";
+import {
+  assertActiveMemberCaller, assertCanReadInside, assertCanReadPublic,
+  fail, gateActor, publicComment, publicCourse, publicEvent, publicEvents,
+  publicLesson, publicMember, publicPost, type Caller,
+} from "./guard";
+
+const pages = (total: number, perPage: number) =>
+  Math.max(1, Math.ceil(total / perPage));
+
+async function visiblePost(c: Caller, idOrSlug: string) {
+  assertCanReadInside(c);
+  const post = await getPost(idOrSlug);
+  if (!post || (post.status !== "published" && !c.staff))
+    fail("NOT_FOUND", "Post not found.");
+  return post!;
+}
+
+export const memberReadHandlers = {
+  async get_my_profile(c: Caller, _input: unknown, ctx: any) {
+    const [membership, level, prefs] = await Promise.all([
+      viewerMembership(c.userId),
+      memberLevel(c.userId),
+      getPrefs(c.userId),
+    ]);
+    const { admin_alerts: _adminAlerts, ...memberPrefs } = prefs;
+    return {
+      ok: true,
+      user_id: c.userId,
+      display_name: ctx?.user?.name ?? "",
+      role: c.role,
+      is_staff: c.staff,
+      is_member: !!membership,
+      membership_status: membership?.status ?? null,
+      tier: membership?.tier ?? null,
+      joined_at: membership?.joined_at ?? null,
+      is_owner: membership?.is_owner === 1,
+      points: level.points,
+      level: level.level,
+      level_title: level.title,
+      email_preferences: c.staff ? prefs : memberPrefs,
+    };
+  },
+
+  async get_my_level(c: Caller) {
+    return { ok: true, ...(await memberLevel(c.userId)) };
+  },
+
+  async list_categories(c: Caller) {
+    assertCanReadPublic(c);
+    return { ok: true, categories: await listCategories() };
+  },
+
+  async list_posts(c: Caller, input: any) {
+    assertCanReadPublic(c);
+    const page = input.page ?? 1;
+    const { posts, total } = await listPosts(
+      input.category ?? null, page, 30, input.q ?? null, input.sort ?? "default",
+    );
+    return {
+      ok: true,
+      posts: posts.map(publicPost),
+      total,
+      page,
+      per_page: 30,
+      pages: pages(total, 30),
+      has_next: page * 30 < total,
+    };
+  },
+
+  async get_post(c: Caller, input: any) {
+    const post = await visiblePost(c, input.slug ?? input.id);
+    return { ok: true, post: publicPost(post) };
+  },
+
+  async list_comments(c: Caller, input: any) {
+    const post = await visiblePost(c, input.post_id);
+    const limit = input.limit ?? 50;
+    const { comments, total, hasMore } = await listComments(post.id, limit);
+    return {
+      ok: true,
+      post_id: post.id,
+      comments: comments.map(publicComment),
+      total_threads: total,
+      limit,
+      has_more: hasMore,
+    };
+  },
+
+  async search_community(c: Caller, input: any) {
+    assertCanReadPublic(c);
+    const rl = await checkRateLimit(await getEnv(), "search", `user:${c.userId}`);
+    if (!rl.success)
+      fail("RATE_LIMITED", "Too many searches. Please wait a moment and try again.");
+    const q = String(input.q).trim().slice(0, 100);
+    const type = input.type ?? "community";
+    if (type === "classroom") {
+      const needle = q.toLowerCase();
+      const courses = (await listCourses(c.userId))
+        .filter((course) =>
+          `${course.title} ${course.description}`.toLowerCase().includes(needle))
+        .map((course) => publicCourse(course, c));
+      return { ok: true, type, q, courses, total: courses.length };
+    }
+    if (type === "members") {
+      assertActiveMemberCaller(c);
+      // Directory search matches display name only; member email is never
+      // searched or returned through MCP.
+      const { members, total } = await listDirectory(q, "members", 1, 20);
+      return {
+        ok: true, type, q, total,
+        members: members.map((m) => publicMember({ ...m })),
+      };
+    }
+    const { posts, total } = await listPosts(null, 1, 20, q);
+    return { ok: true, type, q, posts: posts.map(publicPost), total };
+  },
+
+  async list_reviews(c: Caller, input: any) {
+    assertCanReadPublic(c);
+    const result = await listReviews(false, input.sort ?? "top", input.page ?? 1);
+    return { ok: true, ...result, per_page: 20 };
+  },
+
+  async list_courses(c: Caller) {
+    assertCanReadInside(c);
+    const courses = await listCourses(c.userId);
+    return { ok: true, courses: courses.map((course) => publicCourse(course, c)) };
+  },
+
+  async get_course(c: Caller, input: any) {
+    assertCanReadInside(c);
+    const course = (await getCourse(input.course_id, c.userId))
+      ?? (c.staff ? await getCourseAdmin(input.course_id) : null);
+    if (!course) fail("NOT_FOUND", "Course not found.");
+    const [modules, lessons] = await Promise.all([
+      listModules(course!.id),
+      listLessons(course!.id, c.userId),
+    ]);
+    const moduleById = new Map(modules.map((m) => [m.id, m]));
+    const ordered = orderedLessons(modules, lessons);
+    const orderIndex = new Map(ordered.map((l, i) => [l.id, i]));
+    return {
+      ok: true,
+      course: publicCourse(course!, c),
+      modules: modules.map((m) => ({ id: m.id, course_id: m.course_id, title: m.title })),
+      lessons: ordered.map((lesson) => {
+        const i = orderIndex.get(lesson.id) ?? 0;
+        return {
+          ...publicLesson(course!, moduleById.get(lesson.module_id ?? ""), lesson, c),
+          prev_lesson_id: i > 0 ? ordered[i - 1].id : null,
+          next_lesson_id: i < ordered.length - 1 ? ordered[i + 1].id : null,
+        };
+      }),
+    };
+  },
+
+  async get_lesson(c: Caller, input: any) {
+    assertCanReadInside(c);
+    const found = await getLessonWithCourse(input.lesson_id);
+    if (!found || (found.course.status !== "published" && !c.staff))
+      fail("NOT_FOUND", "Lesson not found.");
+    const { lesson, course, module } = found!;
+    const gate = resolveGate(
+      [course, module ?? {}, lesson],
+      gateActor(
+        c,
+        c.gate.overrides.has(`course:${course.id}`) ||
+          c.gate.overrides.has(`lesson:${lesson.id}`),
+      ),
+    );
+    const body = await getLessonBody(lesson.id);
+    const base = {
+      id: lesson.id,
+      course_id: course.id,
+      course_title: course.title,
+      module_id: lesson.module_id,
+      title: lesson.title,
+      gate: gate.gate,
+      gate_label: gateLabel(gate.gate),
+      allowed: gate.allowed,
+    };
+    if (gate.allowed) {
+      return {
+        ok: true,
+        lesson: {
+          ...base,
+          body: body?.body ?? "",
+          body_json: body?.body_json ?? "",
+          ...(lesson.video_url ? { video_url: lesson.video_url } : {}),
+        },
+      };
+    }
+    // Denied: server-truncated preview only; full body and video_url
+    // never leave the server (same rule as the course page).
+    let previewJson = "";
+    if (body?.body_json) {
+      try {
+        previewJson = JSON.stringify(truncateTiptapPreview(JSON.parse(body.body_json)));
+      } catch { previewJson = ""; }
+    }
+    const deny = gate.denyReason;
+    const cta = deny === "join"
+      ? { label: "Join community", path: `${COMMUNITY_PATH}/join` }
+      : deny === "tier:premium"
+        ? { label: "Upgrade to Premium", path: `${COMMUNITY_PATH}/plans` }
+        : deny === "tier:vip"
+          ? { label: "Upgrade to VIP", path: `${COMMUNITY_PATH}/plans` }
+          : deny
+            ? { label: `Reach Level ${gate.gate.level}`, path: `${COMMUNITY_PATH}/leaderboard` }
+            : null;
+    return {
+      ok: true,
+      lesson: {
+        ...base,
+        deny_reason: deny,
+        cta,
+        preview: truncateTextPreview(body?.body ?? ""),
+        preview_json: previewJson,
+      },
+    };
+  },
+
+  async list_events(c: Caller) {
+    assertCanReadInside(c);
+    const events = await listEvents(c.userId);
+    return { ok: true, events: await publicEvents(events, c) };
+  },
+
+  async get_event(c: Caller, input: any) {
+    assertCanReadInside(c);
+    const event = (await listEvents(c.userId)).find((e) => e.id === input.event_id);
+    if (!event) fail("NOT_FOUND", "Event not found.");
+    return { ok: true, event: await publicEvent(event!, c) };
+  },
+
+  async get_event_calendar_links(c: Caller, input: any) {
+    assertCanReadInside(c);
+    const event = (await listEvents(c.userId)).find((e) => e.id === input.event_id);
+    if (!event) fail("NOT_FOUND", "Event not found.");
+    const visible = await publicEvent(event!, c);
+    // Calendar links embed join_url in details: build them from the
+    // filtered row so a locked event never leaks its join link.
+    const links = addToCalendarLinks({
+      ...event!,
+      join_url: "join_url" in visible ? String(visible.join_url) : "",
+    });
+    return { ok: true, event_id: event!.id, allowed: visible.allowed, links };
+  },
+
+  async list_quests(c: Caller) {
+    assertCanReadInside(c);
+    const quests = await listQuests(c.userId);
+    return {
+      ok: true,
+      quests: quests.map((q) => ({
+        id: q.id,
+        title: q.title,
+        description: q.description,
+        points: q.points,
+        required_tier: q.required_tier,
+        created_at: q.created_at,
+        submission_count: q.submission_count,
+        approved_count: q.approved_count,
+        my_status: q.my_status,
+        my_note: q.my_note,
+        my_submission_id: q.my_submission_id ?? null,
+      })),
+    };
+  },
+
+  async get_leaderboard(c: Caller, input: any) {
+    assertCanReadInside(c);
+    const minLevel = c.community.leaderboard_min_level ?? 0;
+    if (!c.staff && minLevel > 0 && c.gate.level < minLevel)
+      fail("FORBIDDEN", `Reach Level ${minLevel} to view the leaderboard.`);
+    const period = input.period ?? "30d";
+    const limit = Math.min(50, Math.max(1, input.limit ?? 10));
+    const [rows, distribution] = await Promise.all([
+      leaderboard(period, limit),
+      levelDistribution(),
+    ]);
+    return {
+      ok: true,
+      period,
+      limit,
+      entries: rows.map((r, i) => ({
+        rank: i + 1,
+        user_id: r.user_id,
+        display_name: r.display_name,
+        tier: r.tier,
+        points: r.points,
+        total_points: r.total_points,
+        level: levelForPoints(r.total_points),
+        is_owner: r.is_owner === 1,
+      })),
+      level_distribution: distribution,
+    };
+  },
+
+  async list_members(c: Caller, input: any) {
+    assertCanReadInside(c);
+    const type = input.type === "admin" ? "admins" : "members";
+    const result = await listDirectory(input.q ?? "", type, input.page ?? 1, 50);
+    return {
+      ok: true,
+      members: result.members.map((m) => ({
+        ...publicMember({ ...m }),
+        level: levelForPoints(m.points),
+        is_owner: m.is_owner === 1,
+        role_label: directoryRoleLabel(m.is_owner, m.staff_role),
+      })),
+      total: result.total,
+      page: result.page,
+      pages: result.pages,
+      per_page: 50,
+    };
+  },
+
+  async get_member_profile(c: Caller, input: any) {
+    assertCanReadInside(c);
+    const member = await directoryMember(input.user_id);
+    if (!member) fail("NOT_FOUND", "Member not found.");
+    return {
+      ok: true,
+      member: {
+        ...publicMember({ ...member! }),
+        level: levelForPoints(member!.points),
+        is_owner: member!.is_owner === 1,
+        role_label: directoryRoleLabel(member!.is_owner, member!.staff_role),
+      },
+    };
+  },
+
+  async list_plans(c: Caller) {
+    assertCanReadInside(c);
+    return {
+      ok: true,
+      plans: await listTiers(),
+      viewer_tier: c.activeMember ? c.gate.tier : null,
+    };
+  },
+
+  async list_notifications(c: Caller, input: any) {
+    assertActiveMemberCaller(c);
+    const [result, unread] = await Promise.all([
+      listNotifications(c.userId, input.page ?? 1),
+      unreadCount(c.userId),
+    ]);
+    return { ok: true, ...result, per_page: 30, unread_count: unread };
+  },
+
+  async get_email_preferences(c: Caller) {
+    assertActiveMemberCaller(c);
+    const prefs = await getPrefs(c.userId);
+    if (c.staff) return { ok: true, preferences: prefs };
+    const { admin_alerts: _adminAlerts, ...memberPrefs } = prefs;
+    return { ok: true, preferences: memberPrefs };
+  },
+
+  async get_share_link(c: Caller, input: any, ctx: any) {
+    assertCanReadInside(c);
+    const absolute = (path: string) =>
+      typeof ctx?.url === "function" ? ctx.url(path) : path;
+    if (input.target_type === "community") {
+      return {
+        ok: true,
+        target_type: "community",
+        title: c.community.name,
+        url: absolute(COMMUNITY_PATH),
+        path: COMMUNITY_PATH,
+      };
+    }
+    if (input.target_type === "course") {
+      const course = await getCourse(String(input.id), c.userId);
+      if (!course) fail("NOT_FOUND", "Course not found.");
+      const path = coursePath(course!.id);
+      return { ok: true, target_type: "course", id: course!.id, title: course!.title, url: absolute(path), path };
+    }
+    const post = await visiblePost(c, String(input.id));
+    const path = postPath(post.slug ?? post.id);
+    return { ok: true, target_type: "post", id: post.id, title: post.title, url: absolute(path), path };
+  },
+};
+
+export type MemberReadTool = keyof typeof memberReadHandlers;

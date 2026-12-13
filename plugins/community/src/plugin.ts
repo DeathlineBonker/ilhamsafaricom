@@ -33,6 +33,8 @@ import {
   criticalChanges,
 } from "./rules";
 
+import { memberReadRoutes, memberReadTools } from "./mcp/tools";
+
 const store = () => import("./store");
 const feed = () => import("./feed");
 const tiers = () => import("./tiers");
@@ -370,7 +372,11 @@ export function createPlugin() {
           return f.listCategories();
         },
       },
+      // MCP member read tools (Contract 1): one thin private route per
+      // tool under mcp/<tool>; see src/mcp/tools.ts.
+      ...memberReadRoutes(),
     },
+    mcp: { tools: memberReadTools() },
   } as never);
 }
 export default createPlugin;

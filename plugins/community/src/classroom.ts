@@ -669,3 +669,28 @@ export async function mentionLocks(
   }
   return locked;
 }
+
+/** One lesson with its course/module rows, for gate resolution outside the
+ *  course page (MCP get_lesson). Body is fetched separately, after gate. */
+export async function getLessonWithCourse(lessonId: string): Promise<{
+  lesson: LessonRow; course: CourseRow; module: ModuleRow | null;
+} | null> {
+  const db = await getDb();
+  const lesson = await db.prepare(
+    `SELECT id, course_id, module_id, title, video_url, gate_tier, gate_level, gate_mode, 0 AS done
+     FROM community_lessons WHERE id = ?`,
+  ).bind(lessonId).first<LessonRow>();
+  if (!lesson) return null;
+  const course = await db.prepare(
+    `SELECT id, title, description, cover_url, required_tier, gate_tier, gate_level, gate_mode, status,
+            sort_order, 0 AS lesson_count, 0 AS done_count, 0 AS completions
+     FROM community_courses WHERE id = ? AND community_id = ?`,
+  ).bind(lesson.course_id, COMMUNITY_ID).first<CourseRow>();
+  if (!course) return null;
+  const module = lesson.module_id
+    ? await db.prepare(
+        "SELECT id, course_id, title, gate_tier, gate_level, gate_mode FROM community_modules WHERE id = ?",
+      ).bind(lesson.module_id).first<ModuleRow>()
+    : null;
+  return { lesson, course, module: module ?? null };
+}
