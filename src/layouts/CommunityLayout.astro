@@ -11,6 +11,7 @@ import { levelForPoints } from "../../plugins/community/src/rules";
 import { robotsFor } from "../../plugins/community/src/seo";
 import { pendingCounts } from "../../plugins/community/src/feed";
 import ShareButton from "../components/community/ShareButton.astro";
+import BackButton from "../components/community/BackButton.astro";
 import { unreadCount } from "../../plugins/community/src/notifications";
 
 interface Props {
@@ -58,7 +59,7 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
 <Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.description} image={isPrivate ? community.cover_url || null : image || community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false}>
   <section class="cm">
     <div class="cm__topbar">
-      <a class="cm__back" href="/">← ilhamsafari.com</a>
+      <BackButton href="/" label="Back to ilhamsafari.com" />
     </div>
     <div class="cm__head">
       <div>
@@ -162,8 +163,6 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
 <style>
   .cm { max-width: 1240px; margin: 0 auto; padding: 18px 20px 96px; box-sizing: border-box; overflow-x: clip; } .cm img, .cm video, .cm iframe { max-width: 100%; } .cm table { display: block; overflow-x: auto; }
   .cm__topbar { display: flex; justify-content: space-between; margin-bottom: 14px; }
-  .cm__back { font-size: 13.5px; color: inherit; opacity: 0.65; text-decoration: none; font-weight: 600; }
-  .cm__back:hover { opacity: 1; }
   .cm__head { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
   .cm__name { margin: 0; font-size: 26px; font-weight: 650; letter-spacing: -0.02em; display: inline; }
   .cm__badge { margin-left: 10px; font-size: 12px; font-weight: 650; padding: 3px 9px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); vertical-align: middle; }
@@ -234,7 +233,6 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
     .cm__bell{width:44px;height:44px;align-items:center;justify-content:center}
     .cm__head-right{gap:4px}
     .cm__join,.cm__signin{display:inline-flex;align-items:center;min-height:44px}
-    .cm__back{display:inline-flex;align-items:center;min-height:44px}
     .cm__tab{padding:12px 2px;min-height:44px;box-sizing:border-box}
     .cm__tabs{gap:18px;-webkit-overflow-scrolling:touch}
     .cm button,.cm summary{min-height:44px}
