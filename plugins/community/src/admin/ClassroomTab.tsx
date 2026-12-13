@@ -9,7 +9,7 @@ import { MediaPicker } from "./MediaPicker";
 import { WysiwygField } from "./WysiwygField";
 import { LessonEditor } from "../LessonEditor";
 import { TIER_LABELS, TIER_SLOTS, effectiveGateWithSource, gateLabel } from "../rules";
-import { coursePath, lessonPath, modulePath } from "../constants";
+import { COMMUNITY_PATH, coursePath, lessonPath, modulePath } from "../constants";
 import type { CourseRow, GateFields, LessonRow, ModuleRow } from "../rules";
 import {
   Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, WindowTabs,
@@ -323,7 +323,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     lessonCreatedId.current = "";
     setEditingLesson(lesson);
     const vals = lesson === "new"
-      ? ["", "", "", ""]
+      ? ["", "", modules[0]?.id ?? "", ""]
       : [lesson.title, lesson.video_url, lesson.module_id ?? "", lesson.body_json ?? ""];
     [setLessonTitle, setLessonVideo, setLessonModule, setLessonJson].forEach((fn, i) => fn(vals[i]));
     setLessonSaved(JSON.stringify(vals));
@@ -842,21 +842,20 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
 
   const windowFooter = editingLesson ? (
     <>
-      <span className="cm-foot-note">{lessonDirty ? "Autosaving…" : "Saved automatically"}</span>
+      <span className="cm-foot-note">{!lessonTitle.trim() ? "" : lessonDirty ? "Autosaving…" : "Saved automatically"}</span>
       <button type="button" disabled={!lessonTitle.trim() || !!busy} onClick={() => void saveLesson()}>
         Done
       </button>
     </>
   ) : form ? (
     <>
-      <span className="cm-foot-note">{formDirty ? "Autosaving…" : "Saved automatically"}</span>
+      <span className="cm-foot-note">{!form.title.trim() ? "" : formDirty ? "Autosaving…" : "Saved automatically"}</span>
       <button type="button" className="cm-ghost" disabled={!!busy} onClick={async () => {
         if (!formDirty || await ask({
           title: "Discard unsaved changes?", body: "Your edits here are not saved yet.",
           confirmLabel: "Discard changes", danger: true,
         })) {
-          if (form.id) setForm(JSON.parse(formSaved) as CourseForm);
-          else { setForm(null); onSelect(""); }
+          setForm(null); onSelect("");
         }
       }}>Cancel</button>
       {form.status === "published"
@@ -879,9 +878,10 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
       {dialog}
       <SectionHeader
         title="Classroom"
-        action={!form && (
+        action={!form && (<>
+          <a className="cm-ghost" href={`${COMMUNITY_PATH}/classroom`}>← View classroom</a>
           <button type="button" className="cm-secondary" disabled={!!busy} onClick={() => void openCourseForm(null)}>New course</button>
-        )}
+        </>)}
       />
       {error && <p className="cm-error" role="alert">{error}</p>}
       {list}

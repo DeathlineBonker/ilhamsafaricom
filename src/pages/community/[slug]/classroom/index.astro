@@ -42,7 +42,6 @@ const pct = (c: (typeof courses)[number]) =>
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false}>
   {(user?.role ?? 0) >= 20 && (
     <div class="staff-bar">
-      <a class="staff-btn staff-btn--primary" href={`${COMMUNITY_PATH}/manage#classroom/new`}>+ New course</a>
       <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#classroom`}>Manage classroom</a>
     </div>
   )}
@@ -83,15 +82,9 @@ const pct = (c: (typeof courses)[number]) =>
         <p class="course__gate">{unlocked[i] && gates[i].gate.tier === "free" ? "Free" : gateLabel(gates[i].gate)}</p>
         <p class="course__desc">{course.description}</p>
         <div class="bar"><span style={`width:${pct(course)}%`}></span><em>{pct(course)}%</em></div>
-        {(user?.role ?? 0) >= 20 && (
-          <div class="staff-row">
-            <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}`}>Edit course</a>
-            <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}/new`}>+ Add lesson</a>
-          </div>
-        )}
       </article>
     ))}
-    {courses.length === 0 && <p class="empty">No courses yet.{(user?.role ?? 0) >= 20 && <> <a href={`${COMMUNITY_PATH}/manage#classroom/new`}>Create the first course</a></>}</p>}
+    {courses.length === 0 && <p class="empty">No courses yet.</p>}
   </div>
   {courses.length > 0 && <p class="count">1-{courses.length} of {courses.length}</p>}
 </CommunityLayout>
@@ -108,9 +101,6 @@ const pct = (c: (typeof courses)[number]) =>
 <style>
   .staff-bar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
   .staff-btn { padding: 6px 2px; color: inherit; opacity:.75; text-decoration: none; font-size: 14px; font-weight: 650; } .staff-btn:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
-  .staff-btn--primary { background: #f5c518; border-color: #f5c518; color: #1c1a18; }
-  .staff-row { display: flex; gap: 14px; margin-top: 12px; font-size: 13.5px; font-weight: 650; }
-  .staff-row a { color: #2563eb; text-decoration: none; }
   .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
   @media (max-width: 900px) { .grid { grid-template-columns: repeat(2, 1fr); } }
   @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
