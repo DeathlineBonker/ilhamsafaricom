@@ -37,7 +37,7 @@ const shift = (d: number) => {
 };
 const viewHref = (v: string) =>
   `${COMMUNITY_PATH}/calendar?month=${monthKey}${v === "list" ? "&cv=list" : ""}`;
-const todayKey = now.toISOString().slice(0, 10);
+const todayKey = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Singapore",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
 
 const [memberCount, events, tier, overrides] = await Promise.all([
   countMembers(community.id),

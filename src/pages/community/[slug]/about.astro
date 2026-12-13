@@ -47,7 +47,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
     </p>
     {!privateGate && owner?.display_name && <p class="about-owner">By {owner.display_name} <span title="Owner">👑</span></p>}
     {(user?.role ?? 0) >= 20 && (
-      <p class="about-meta">Visibility is {community.visibility === "private" ? "Private" : "Public"} — <a href={`${COMMUNITY_PATH}/manage#settings`}>change in Manage → Settings</a></p>
+      <p class="about-meta">Visibility is {community.visibility === "private" ? "Private" : "Public"} — <a href={`${COMMUNITY_PATH}/manage#settings`}>Manage settings</a></p>
     )}
     {!privateGate && <p class="about">{community.description}</p>}
     {!privateGate && <ShareButton url={`${Astro.url.origin}${COMMUNITY_PATH}/about`} title={community.name} medium="community" label="Share community" />}
