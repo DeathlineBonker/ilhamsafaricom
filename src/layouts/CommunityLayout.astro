@@ -81,9 +81,6 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
           {unread > 0 && <span class="cm__tab-badge">{unread}</span>}
         </a>
       )}
-      {(isMember || hasLeft || isBanned) && (
-        <a class="cm__signin" href="/">← ilhamsafari.com</a>
-      )}
       {!isMember && !hasLeft && !isBanned && (
         <div class="cm__entry">
           <a class="cm__join" href={`${base}/join`}>Join</a>

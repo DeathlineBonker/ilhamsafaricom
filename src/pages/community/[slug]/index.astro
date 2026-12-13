@@ -375,7 +375,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   .pending__title { margin: 4px 0 0; font-weight: 700; overflow-wrap: anywhere; }
   .pending__excerpt { margin: 4px 0 0; font-size: 14px; opacity: 0.8; overflow-wrap: anywhere; }
   .pending__actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
-  .pending__actions button, .pending__actions a { padding: 7px 15px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: none; color: inherit; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; text-decoration: none; }
+  .pending__actions button, .pending__actions a { padding: 6px 2px; border: 0; background: none; color: inherit; opacity:.75; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; text-decoration: none; }
   .pending__approve { background: #3f5244 !important; border-color: #3f5244 !important; color: #fbf9f5 !important; }
   .pending__more { font-size: 13.5px; font-weight: 650; color: #2563eb; }
   .level-cta { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; padding: 16px 18px; margin-bottom: 18px; }

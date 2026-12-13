@@ -92,6 +92,7 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
       <span class="edit-post__note" hidden></span>
     </form>
   )}
+  <div class="post-actions">
   {user ? (
     <button id="like" data-post={post.id} type="button"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
   ) : (
@@ -108,6 +109,7 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   {user && (user.id === post.author_id || (user.role ?? 0) >= 20) && (
     <button id="delete-post" data-post={post.id} type="button">Delete post</button>
   )}
+  </div>
   <CommentThread comments={comments} canComment={canComment} commentLock={commentLock} postId={post.id} viewerName={user?.name ?? ""} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} postAuthorId={post.author_id} />
   {commentPage.hasMore && (
     <p class="more-comments">
@@ -226,8 +228,8 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
 
 <style>
   .pending-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; border: 1.5px solid #f5c518; border-radius: 12px; padding: 12px 14px; margin-top: 14px; font-size: 14px; }
-  .pending-bar button { padding: 7px 15px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: none; color: inherit; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; }
-  .pending-bar__approve { background: #3f5244 !important; border-color: #3f5244 !important; color: #fbf9f5 !important; }
+  .pending-bar button { padding: 6px 4px; border: 0; background: none; color: inherit; opacity:.75; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; } .pending-bar button:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
+  .pending-bar__approve { opacity:1 !important; }
   .more-comments { font-size: 13.5px; opacity: 0.75; margin: 14px 0 0; }
   .more-comments a { color: #2563eb; font-weight: 650; }
   .back { font-size: 13.5px; font-weight: 600; color: inherit; opacity: 0.65; text-decoration: none; }
@@ -242,11 +244,11 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   .edit-post__row button { padding: 8px 18px; border-radius: 8px; font: inherit; font-weight: 650; cursor: pointer; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; }
   .edit-post__row button[type="submit"] { background: #3f5244; color: #fbf9f5; border: 0; }
   .edit-post__note { font-size: 13px; color: #c0392b; }
-  #edit-post-btn { margin: 20px 0 0 10px; padding: 7px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; font: inherit; cursor: pointer; }
   .body { margin-top: 18px; font-size: 16px; line-height: 1.7; white-space: pre-wrap; max-width: 68ch; }
-  #delete-post { margin: 20px 0 0 10px; padding: 7px 16px; border-radius: 999px; border: 1px solid rgba(192,57,43,.5); background: none; color: #c0392b; font: inherit; cursor: pointer; }
-  #pin-post { margin: 20px 0 0 10px; padding: 7px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; font: inherit; cursor: pointer; }
-  #like { margin-top: 20px; padding: 7px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; font: inherit; cursor: pointer; }
+  .post-actions{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:14px}
+  .post-actions button{display:inline-flex;gap:6px;align-items:center;min-height:44px;padding:4px 2px;border:0;background:none;color:inherit;opacity:.75;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
+  .post-actions button:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
+  #delete-post{color:#c0392b}
   .delete-dialog { background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 14px; padding: 22px; width: min(380px, calc(100vw - 32px)); }
   .delete-dialog::backdrop { background: rgba(20,18,16,0.55); }
   .delete-dialog__row { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
@@ -263,7 +265,7 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   @media (max-width: 640px) {
     .title { font-size: 23px; }
     .post-image { border-radius: 12px; }
-    #like, #pin-post, #edit-post-btn, #delete-post { min-height: 44px; margin-left: 0; margin-right: 8px; }
+    .post-actions{gap:14px}
     .yt { max-width: none; border-radius: 12px; }
     .yt-lightbox { width: 100vw; max-height: 100dvh; border-radius: 0; }
   }
