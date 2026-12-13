@@ -63,7 +63,7 @@ const isStaff = (user?.role ?? 0) >= 20;
   <form class="search" method="get">
     {filter === "admins" && <input type="hidden" name="t" value="admin" />}
     <input type="search" name="q" value={q} placeholder="Search members" aria-label="Search members" />
-    <button type="submit">Search</button>
+    
     {q && <a class="clear" href={pillHref(filter === "admins" ? "admin" : "members")}>Clear</a>}
   </form>
   {members.length === 0 ? (
