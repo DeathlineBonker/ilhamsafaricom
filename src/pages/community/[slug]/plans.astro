@@ -4,7 +4,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, canReadInside } from "../../../../plugins/community/src/rules";
-import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { countMembers, ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
 import { listTiers, memberTier } from "../../../../plugins/community/src/tiers";
 import { cacheControlFor } from "../../../../plugins/community/src/seo";
 
@@ -17,11 +17,18 @@ Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility
 const memberStatus = user ? await ensureMember(community.id, user) : null;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
-const [memberCount, tiers, current] = await Promise.all([
+const [memberCount, tiers, current, viewer] = await Promise.all([
   countMembers(community.id),
   listTiers(),
   user ? memberTier(user.id) : Promise.resolve("standard" as const),
+  user ? viewerMembership(user.id).catch(() => null) : Promise.resolve(null),
 ]);
+const joinedLabel = viewer?.joined_at
+  ? new Date(viewer.joined_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+  : "";
+// Leave group lives here (the rail Settings popup is gone); invite
+// lives on Members (INVITE). The owner cannot leave.
+const canLeave = isActiveMember && !!viewer && viewer.is_owner !== 1;
 const visible = tiers.filter((t) => t.active === 1);
 ---
 
@@ -56,8 +63,44 @@ const visible = tiers.filter((t) => t.active === 1);
       </div>
     ))}
   </div>
-  {user && <p class="plans-foot">You're currently on {TIER_LABELS[current]}.</p>}
+  {user && <p class="plans-foot">You're currently on {TIER_LABELS[current]}{joinedLabel ? ` · Member since ${joinedLabel}` : ""}.</p>}
+  {isActiveMember && viewer?.is_owner === 1 && <p class="plans-foot">You own this community.</p>}
+  {canLeave && (
+    <section class="leave" aria-label="Leave group">
+      <button type="button" class="leave__btn" id="leave-open">LEAVE GROUP</button>
+      <div id="leave-confirm" hidden>
+        <p>Leave {community.name}? Your posts stay. You can rejoin anytime.</p>
+        <button type="button" class="leave__yes" id="leave-yes">Yes, leave</button>
+        <button type="button" class="leave__cancel" id="leave-no">Cancel</button>
+        <p id="leave-msg" role="status"></p>
+      </div>
+    </section>
+  )}
 </CommunityLayout>
+
+<script>
+  document.getElementById("leave-open")?.addEventListener("click", () => {
+    (document.getElementById("leave-confirm") as HTMLElement).hidden = false;
+  });
+  document.getElementById("leave-no")?.addEventListener("click", () => {
+    (document.getElementById("leave-confirm") as HTMLElement).hidden = true;
+  });
+  document.getElementById("leave-yes")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    btn.disabled = true;
+    const res = await fetch("/api/community/feed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "leave-community" }),
+    });
+    if (res.ok) location.href = location.pathname.split("/").slice(0, 3).join("/") + "/about";
+    else {
+      const out = (await res.json().catch(() => ({}))) as { error?: string };
+      document.getElementById("leave-msg")!.textContent = out.error ?? "Could not leave.";
+      btn.disabled = false;
+    }
+  });
+</script>
 
 <style>
   .staff-bar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
@@ -72,5 +115,11 @@ const visible = tiers.filter((t) => t.active === 1);
   .plan__current { text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); opacity: 0.7; }
   .plans-foot { margin-top: 18px; font-size: 14px; opacity: 0.7; }
   .plan__join { text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; text-decoration: none; background: #f5c518; color: #1c1a18; }
-@media(max-width:640px){.plan{padding:18px}.plan__join,.plan__current{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}.staff-btn{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}}
+  .leave { margin-top: 28px; padding-top: 20px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+  .leave__btn { padding: 10px 2px; border: 0; background: none; color: #c0392b; font: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0.03em; cursor: pointer; }
+  #leave-confirm p { font-size: 14.5px; }
+  .leave__yes { padding: 10px 16px; border-radius: 8px; border: 0; background: #c0392b; color: #fff; font: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0.03em; cursor: pointer; }
+  .leave__cancel { margin-left: 8px; padding: 10px 16px; border-radius: 8px; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
+  #leave-msg { color: #c0392b; }
+@media(max-width:640px){.plan{padding:18px}.leave__btn,.leave__yes,.leave__cancel{min-height:44px}.plan__join,.plan__current{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}.staff-btn{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}}
 </style>

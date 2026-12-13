@@ -164,7 +164,7 @@ tr.cm-clickable{cursor:pointer}
 tr.cm-clickable:hover td{background:var(--cm-linen)}
 tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-window-backdrop{position:fixed;inset:0;background:rgba(20,18,16,.45);z-index:60;display:flex;align-items:center;justify-content:center;padding:20px}
-.cm-window{background:var(--cm-paper);color:var(--cm-ink);width:min(920px,100%);max-height:90vh;display:flex;flex-direction:column;border-radius:14px;border:1px solid var(--cm-hairline);box-shadow:0 24px 64px rgba(0,0,0,.28)}
+.cm-window{background:var(--cm-paper);color:var(--cm-ink);width:min(920px,100%);max-height:calc(100dvh - 40px);display:flex;flex-direction:column;border-radius:14px;border:1px solid var(--cm-hairline);box-shadow:0 24px 64px rgba(0,0,0,.28)}
 .cm-window--full{width:100%;height:100%;max-height:none;border-radius:0}
 .cm-window-backdrop:has(.cm-window--full){padding:0}
 .cm-window-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 24px;border-bottom:1px solid var(--cm-hairline);flex-shrink:0}
@@ -222,7 +222,8 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-pickrow-sub{display:block;color:var(--cm-graphite);font-size:13px;font-weight:400;margin-top:3px;line-height:1.5}
 .cm-dialog .cm-pickrow{margin-top:12px;align-items:flex-start}
 .cm-dialog .cm-pickrow input{margin-top:3px}
-.cm-dialog{width:min(460px,100%)}
+.cm-dialog{width:min(460px,100%);max-height:calc(100dvh - 40px);overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box}
+.cm-dialog .cm-actions{position:sticky;bottom:0;background:var(--cm-paper);padding:12px 0}
 .cm-dialog-backdrop{position:fixed;inset:0;background:rgba(20,18,16,.45);z-index:70;display:flex;align-items:center;justify-content:center;padding:20px}
 .cm-dialog{background:var(--cm-paper);color:var(--cm-ink);border-radius:14px;border:1px solid var(--cm-hairline);box-shadow:0 24px 64px rgba(0,0,0,.28);padding:26px 28px}
 .cm-dialog h3{margin:0 0 8px;font-size:17px;font-weight:650}

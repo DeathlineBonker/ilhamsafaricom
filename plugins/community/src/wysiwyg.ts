@@ -40,6 +40,23 @@ export function youtubeId(url: string): string | null {
   return id && /^[\w-]{11}$/.test(id) ? id : null;
 }
 
+export type SlashPlacement = "above" | "below";
+
+/**
+ * Slash popup placement: above the input by default, but flip below
+ * when there is not enough room above (composer near the top of the
+ * viewport) and below has more room.
+ */
+export function slashPlacement(
+  spaceAbove: number,
+  spaceBelow: number,
+  popHeight: number,
+  gap = 6,
+): SlashPlacement {
+  if (popHeight + gap <= spaceAbove) return "above";
+  return spaceBelow > spaceAbove ? "below" : "above";
+}
+
 const isImageUrl = (url: string) =>
   /\.(png|jpe?g|webp|gif)(\?[^\s]*)?$/i.test(url) ||
   /^\/api\/community\/media\/community\/[A-Za-z0-9-]+\.(png|jpg|webp|gif)$/.test(url);
@@ -63,6 +80,7 @@ function injectStyles() {
 .wys__chip{display:inline-block;padding:1px 9px;border-radius:999px;background:color-mix(in srgb,currentColor 10%,transparent);font-weight:650}
 .wys__pop{position:absolute;left:8px;right:8px;bottom:calc(100% + 6px);z-index:30;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:12px;background:var(--color-bg,#fbf9f5);box-shadow:0 12px 32px rgba(20,18,16,.18);padding:6px;max-height:min(320px,60dvh);overflow-y:auto}
 .wys__pop[hidden]{display:none}
+.wys__pop--below{bottom:auto;top:calc(100% + 6px)}
 .wys__pop button{display:flex;gap:10px;align-items:baseline;width:100%;text-align:left;padding:11px 12px;min-height:44px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;cursor:pointer}
 .wys__pop button.is-active,.wys__pop button:hover{background:color-mix(in srgb,currentColor 8%,transparent)}
 .wys__pop b{font-size:14.5px}.wys__pop small{opacity:.6;font-size:13px}
@@ -233,7 +251,23 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     range.setEnd(node, sel.anchorOffset);
     range.deleteContents();
   };
-  const closePop = () => { pop.hidden = true; pop.replaceChildren(); };
+  const closePop = () => {
+    pop.hidden = true; pop.replaceChildren();
+    pop.classList.remove("wys__pop--below"); pop.style.maxHeight = "";
+  };
+  // Flip below the input when the space above cannot hold the popup;
+  // cap its height to the chosen side so it never leaves the viewport.
+  const placePop = () => {
+    if (pop.hidden) return;
+    pop.style.maxHeight = "";
+    const rect = root.getBoundingClientRect();
+    const spaceAbove = rect.top;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const side = slashPlacement(spaceAbove, spaceBelow, pop.offsetHeight);
+    pop.classList.toggle("wys__pop--below", side === "below");
+    const available = (side === "below" ? spaceBelow : spaceAbove) - 12;
+    pop.style.maxHeight = `${Math.max(120, Math.min(320, available))}px`;
+  };
   const askInline = (label: string, placeholder: string, done: (v: string) => void) => {
     pop.replaceChildren();
     const form = document.createElement("form");
@@ -251,6 +285,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     });
     pop.appendChild(form);
     pop.hidden = false;
+    placePop();
     input.focus();
   };
   const runCommand = (id: string) => {
@@ -286,6 +321,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
       return b;
     }));
     pop.hidden = false;
+    placePop();
   };
 
   file.addEventListener("change", async () => {
@@ -372,6 +408,8 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     // Plain text paste: strip formatting by inserting text only.
     else if (text) { e.preventDefault(); insertText(e.clipboardData?.getData("text") ?? ""); }
   });
+  window.addEventListener("resize", placePop);
+  document.addEventListener("scroll", placePop, { capture: true, passive: true });
   box.addEventListener("blur", () => setTimeout(() => { if (!pop.contains(document.activeElement)) closePop(); }, 120));
 
   setText(initial.trim());

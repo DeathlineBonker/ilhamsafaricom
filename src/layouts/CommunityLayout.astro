@@ -6,7 +6,6 @@ import Base from "./Base.astro";
 import type { Community } from "../../plugins/community/src/rules";
 import { memberTier } from "../../plugins/community/src/tiers";
 import { railData, viewerMembership } from "../../plugins/community/src/store";
-import { TIER_LABELS, type TierSlot } from "../../plugins/community/src/rules";
 import { leaderboard, memberLevel } from "../../plugins/community/src/gamification";
 import { levelForPoints } from "../../plugins/community/src/rules";
 import { robotsFor } from "../../plugins/community/src/seo";
@@ -44,10 +43,6 @@ const [railInfo, viewerTier, topMembers, viewer, pending, unread, viewerLevel] =
   Astro.locals.user ? unreadCount(Astro.locals.user.id) : Promise.resolve(0),
   Astro.locals.user ? memberLevel(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),
 ]);
-const inviteUrl = new URL(`${`/community/${community.slug}`}/join`, Astro.url.origin).href;
-const joinedLabel = viewer?.joined_at
-  ? new Date(viewer.joined_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
-  : "";
 const initialsOf = (name: string) =>
   (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 const base = `/community/${community.slug}`;
@@ -133,8 +128,6 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
             )}
             {showUpgrade && <a class="cm__upgrade" href={`${base}/plans`}>UPGRADE</a>}
             {!isMember && !isBanned && <a class="cm__upgrade" href={`${base}/join`}>{hasLeft ? "REJOIN GROUP" : "JOIN GROUP"}</a>}
-            {isMember && role >= 20 && <a class="cm__settings-btn" href={`${base}/plans`}>Plans</a>}
-            {isMember && <button type="button" class="cm__settings-btn" id="cm-settings-open" aria-label="Settings" title="Settings"><span aria-hidden="true">⚙</span> Settings</button>}
             {isMember && viewerLevel && (
               <a class="cm__mylevel" href={`${base}/leaderboard`}>
                 <span>Level {viewerLevel.level} - {viewerLevel.title}</span>
@@ -160,88 +153,10 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
         </aside>
       )}
     </div>
-    {isMember && (
-      <dialog class="cm__dialog" id="cm-settings" aria-label="Settings">
-        <form method="dialog"><button class="cm__dialog-close" aria-label="Close">✕</button></form>
-        <div class="cm__dialog-grid">
-          <nav class="cm__dialog-nav" aria-label="Settings sections">
-            <button type="button" data-settings-tab="invite" class="is-active">Invite</button>
-            <button type="button" data-settings-tab="membership">Membership</button>
-          </nav>
-          <div class="cm__dialog-panel" data-settings-panel="invite">
-            <h2>Invite people to {community.name}</h2>
-            <div class="cm__invite-row">
-              <input readonly value={inviteUrl} id="cm-invite-url" aria-label="Invite link" />
-              <button type="button" id="cm-invite-copy">COPY</button>
-            </div>
-          </div>
-          <div class="cm__dialog-panel" data-settings-panel="membership" hidden>
-            <h2>Membership</h2>
-            <p>Plan: {TIER_LABELS[viewerTier as TierSlot] ?? viewerTier}</p>
-            {viewerLevel && <p>Level {viewerLevel.level} - {viewerLevel.title} · {viewerLevel.points} points{viewerLevel.toNext !== null ? ` · ${viewerLevel.toNext} to Level ${viewerLevel.level + 1}` : ""}</p>}
-            {joinedLabel && <p>Member since {joinedLabel}</p>}
-            <a class="cm__change-plan" href={`${base}/plans`}>CHANGE PLAN</a>
-            {viewer?.is_owner === 1 ? (
-              <p class="cm__owner-note">You own this community.</p>
-            ) : (
-              <>
-                <button type="button" class="cm__leave" id="cm-leave">LEAVE GROUP</button>
-                <div id="cm-leave-confirm" hidden>
-                  <p>Leave {community.name}? Your posts stay. You can rejoin anytime.</p>
-                  <button type="button" class="cm__leave" id="cm-leave-yes">Yes, leave</button>
-                  <button type="button" class="cm__cancel" id="cm-leave-no">Cancel</button>
-                  <p id="cm-leave-msg" role="status"></p>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      </dialog>
-    )}
   </section>
 </Base>
 <script>
   import "../../plugins/community/src/wysiwyg";
-  const settingsDlg = document.getElementById("cm-settings") as HTMLDialogElement | null;
-  document.getElementById("cm-settings-open")?.addEventListener("click", () => settingsDlg?.showModal());
-  settingsDlg?.addEventListener("click", (e) => { if (e.target === settingsDlg) settingsDlg.close(); });
-  document.querySelectorAll("[data-settings-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const tab = (btn as HTMLElement).dataset.settingsTab;
-      document.querySelectorAll("[data-settings-tab]").forEach((b) => b.classList.toggle("is-active", b === btn));
-      document.querySelectorAll("[data-settings-panel]").forEach((panel) => {
-        (panel as HTMLElement).hidden = (panel as HTMLElement).dataset.settingsPanel !== tab;
-      });
-    });
-  });
-  document.getElementById("cm-invite-copy")?.addEventListener("click", async (e) => {
-    const input = document.getElementById("cm-invite-url") as HTMLInputElement;
-    const btn = e.currentTarget as HTMLButtonElement;
-    try { await navigator.clipboard.writeText(input.value); btn.textContent = "COPIED"; }
-    catch { input.select(); document.execCommand("copy"); btn.textContent = "COPIED"; }
-    setTimeout(() => (btn.textContent = "COPY"), 2000);
-  });
-  document.getElementById("cm-leave")?.addEventListener("click", () => {
-    (document.getElementById("cm-leave-confirm") as HTMLElement).hidden = false;
-  });
-  document.getElementById("cm-leave-no")?.addEventListener("click", () => {
-    (document.getElementById("cm-leave-confirm") as HTMLElement).hidden = true;
-  });
-  document.getElementById("cm-leave-yes")?.addEventListener("click", async (e) => {
-    const btn = e.currentTarget as HTMLButtonElement;
-    btn.disabled = true;
-    const res = await fetch("/api/community/feed", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-      body: JSON.stringify({ action: "leave-community" }),
-    });
-    if (res.ok) location.href = location.pathname.split("/").slice(0, 3).join("/") + "/about";
-    else {
-      const out = (await res.json().catch(() => ({}))) as { error?: string };
-      document.getElementById("cm-leave-msg")!.textContent = out.error ?? "Could not leave.";
-      btn.disabled = false;
-    }
-  });
 </script>
 
 <style>
@@ -311,30 +226,6 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
 </style>
 
 <style>
-  .cm__settings-btn { display: inline-flex; align-items: center; gap: 6px; width: auto; margin-top: 12px; padding: 7px 12px; border-radius: 8px; border: 0; font: inherit; font-size: 13px; font-weight: 700; letter-spacing: 0.03em; cursor: pointer; background: color-mix(in srgb, currentColor 9%, transparent); color: inherit; text-decoration: none; box-sizing: border-box; }
-  .cm__dialog { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 0; width: min(640px, calc(100vw - 32px)); position: fixed; inset: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 32px); overflow-y: auto; }
-  .cm__dialog::backdrop { background: rgba(20,18,16,0.55); }
-  .cm__dialog-close { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; cursor: pointer; z-index: 1; }
-  .cm__dialog-grid { display: grid; grid-template-columns: 150px 1fr; min-height: 300px; }
-  .cm__dialog-nav { display: flex; flex-direction: column; gap: 4px; padding: 22px 12px; border-right: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
-  .cm__dialog-nav button { text-align: left; padding: 9px 12px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: 14px; font-weight: 600; color: inherit; cursor: pointer; }
-  .cm__dialog-nav button.is-active { background: #fdf3c4; color: #1c1a18; }
-  .cm__dialog-panel { padding: 24px 26px; }
-  .cm__dialog-panel h2 { margin: 0 0 14px; font-size: 18px; padding-right: 36px; }
-  .cm__dialog-panel p { font-size: 14.5px; margin: 6px 0; }
-  .cm__invite-row { display: flex; gap: 8px; }
-  .cm__invite-row input { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; font: inherit; font-size: 13.5px; }
-  .cm__invite-row button, .cm__change-plan { padding: 10px 16px; border-radius: 8px; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; font: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0.03em; cursor: pointer; text-decoration: none; display: inline-block; }
-  .cm__change-plan { margin-top: 14px; }
-  .cm__leave { display: block; margin-top: 18px; padding: 10px 16px; border-radius: 8px; border: 0; background: none; color: #c0392b; font: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0.03em; cursor: pointer; }
-  #cm-leave-confirm .cm__leave { display: inline-block; background: #c0392b; color: #fff; margin-top: 8px; }
-  .cm__cancel { margin-left: 8px; padding: 10px 16px; border-radius: 8px; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
-  .cm__owner-note { opacity: 0.65; margin-top: 16px; }
-  @media (max-width: 560px) {
-    .cm__dialog-grid { grid-template-columns: 1fr; }
-    .cm__dialog-nav { flex-direction: row; border-right: 0; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); padding: 16px 12px 10px; }
-  }
-
   /* Mobile all-surfaces layer (360/390/768 audit) */
   .cm__search-icon{display:none}
   @media (max-width:820px){ .cm__grid{gap:20px} }
@@ -348,12 +239,8 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
     .cm__tabs{gap:18px;-webkit-overflow-scrolling:touch}
     .cm button,.cm summary{min-height:44px}
     .cm input:not([type=checkbox]):not([type=radio]),.cm select,.cm textarea{font-size:16px;min-height:44px;box-sizing:border-box;max-width:100%}
-    .cm__dialog-close{width:44px;height:44px}
-    .cm__dialog{width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}
-    .cm__dialog-panel{padding:20px 18px}
-    .cm__invite-row{flex-wrap:wrap}.cm__invite-row input{flex:1 1 180px}
     .cm__stats a{min-height:44px}
-    .cm__upgrade,.cm__settings-btn{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}
+    .cm__upgrade{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}
     .cm table{max-width:100%}
     .cm pre{overflow-x:auto;max-width:100%}
     .cm__card-body{padding:16px}

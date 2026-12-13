@@ -71,6 +71,13 @@ const SlashCommands = Extension.create({
           let items: typeof SLASH_ITEMS = [];
           let selected = 0;
           let commandFn: ((item: (typeof SLASH_ITEMS)[number]) => void) | null = null;
+          const place = (rect: DOMRect | null | undefined) => {
+            if (!el || !rect) return;
+            el.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - el.offsetWidth - 8))}px`;
+            const below = rect.bottom + 6;
+            const fitsBelow = below + el.offsetHeight <= window.innerHeight - 8;
+            el.style.top = `${fitsBelow || rect.top - el.offsetHeight - 6 < 8 ? below : rect.top - el.offsetHeight - 6}px`;
+          };
           const paint = () => {
             if (!el) return;
             el.innerHTML = items
@@ -94,17 +101,15 @@ const SlashCommands = Extension.create({
               el = document.createElement("div");
               el.style.cssText =
                 "position:fixed;z-index:9999;background:#fff;color:#1c1a18;border:1px solid rgba(127,127,127,.4);border-radius:10px;padding:6px;box-shadow:0 10px 32px rgba(0,0,0,.2);font-size:13.5px;min-width:180px";
-              const rect = props.clientRect?.();
-              if (rect) { el.style.left = `${rect.left}px`; el.style.top = `${rect.bottom + 6}px`; }
               document.body.appendChild(el);
               paint();
+              place(props.clientRect?.());
             },
             onUpdate: (props: any) => {
               items = props.items;
               commandFn = props.command;
-              const rect = props.clientRect?.();
-              if (el && rect) { el.style.left = `${rect.left}px`; el.style.top = `${rect.bottom + 6}px`; }
               paint();
+              place(props.clientRect?.());
             },
             onKeyDown: (props: any) => {
               if (props.event.key === "ArrowDown") { selected = Math.min(selected + 1, items.length - 1); paint(); return true; }

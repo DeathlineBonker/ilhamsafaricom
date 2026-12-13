@@ -10,7 +10,41 @@ async function postAction(body: Record<string, unknown>): Promise<Response | nul
   }).catch(() => null);
 }
 
+export type PostCardClick = "ignore" | "open" | "new-tab";
+
+/**
+ * Whole-card click decision (Skool pattern): clicking anywhere on the
+ * card opens the post, except nested interactive elements (links,
+ * like/share/author/category/menu buttons) which keep their own
+ * action, and except a text selection the reader is making.
+ */
+export function postCardClickAction(input: {
+  interactive: boolean;
+  hasSelection: boolean;
+  modifier: boolean;
+}): PostCardClick {
+  if (input.interactive || input.hasSelection) return "ignore";
+  return input.modifier ? "new-tab" : "open";
+}
+
+const INTERACTIVE_SELECTOR =
+  "a, button, input, select, textarea, label, summary, [role='menu'], .share";
+
 export function initPostCardActions(): void {
+  // Delegated so cards prepended after posting behave the same.
+  document.addEventListener("click", (e) => {
+    const target = e.target as HTMLElement;
+    const card = target.closest<HTMLElement>(".post[data-post-href]");
+    const href = card?.dataset.postHref;
+    if (!card || !href) return;
+    const action = postCardClickAction({
+      interactive: !!target.closest(INTERACTIVE_SELECTOR),
+      hasSelection: !!window.getSelection()?.toString(),
+      modifier: e.metaKey || e.ctrlKey || e.shiftKey,
+    });
+    if (action === "open") location.href = href;
+    else if (action === "new-tab") window.open(href, "_blank", "noopener");
+  });
   const closeAll = (except?: HTMLElement | null) =>
     document.querySelectorAll(".post__menu-pop").forEach((p) => {
       if (p !== except) { (p as HTMLElement).hidden = true; clearMenuPosition(p as HTMLElement); }
