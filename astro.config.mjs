@@ -115,6 +115,7 @@ export default defineConfig({
 			},
 		}),
 		emdash({
+			...(siteUrl ? { siteUrl } : {}),
 			database: d1({ binding: "DB", session: "auto", coalesce: true }),
 			storage: r2({ binding: "MEDIA" }),
 			plugins: [connectedAppsDescriptor, mailketingDescriptor, emailInboxDescriptor, communityDescriptor, paymentDescriptor],
