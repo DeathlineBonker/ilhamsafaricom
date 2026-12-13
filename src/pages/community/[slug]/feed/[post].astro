@@ -131,6 +131,30 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
 </CommunityLayout>
 
 <script>
+  import { clearMenuPosition, placeMenu } from "../../../../../plugins/community/src/menu-position";
+  // Post ⋯ menu: fixed + viewport-clamped on open (escapes the shell's
+  // overflow-x clip; the old absolute menu rendered clipped at the
+  // left edge), and it closes like a menu should — item click,
+  // outside click, Escape, scroll, resize.
+  const postMenu = document.querySelector(".post-menu") as HTMLDetailsElement | null;
+  const postMenuPop = postMenu?.querySelector(".post-menu__pop") as HTMLElement | null;
+  const postMenuSummary = postMenu?.querySelector("summary") as HTMLElement | null;
+  postMenu?.addEventListener("toggle", () => {
+    if (!postMenuPop || !postMenuSummary) return;
+    if (postMenu.open) placeMenu(postMenuSummary, postMenuPop, "start");
+    else clearMenuPosition(postMenuPop);
+  });
+  postMenuPop?.addEventListener("click", () => { if (postMenu) postMenu.open = false; });
+  document.addEventListener("click", (e) => {
+    if (postMenu?.open && !postMenu.contains(e.target as Node)) postMenu.open = false;
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && postMenu?.open) { postMenu.open = false; postMenuSummary?.focus(); }
+  });
+  document.addEventListener("scroll", (e) => {
+    if (postMenu?.open && !postMenuPop?.contains(e.target as Node)) postMenu.open = false;
+  }, true);
+  window.addEventListener("resize", () => { if (postMenu?.open) postMenu.open = false; });
   document.querySelectorAll("[data-mod]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
