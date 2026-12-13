@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { AdminLogEntry, OverviewStats } from "../rules";
-import { Badge, EditorWindow, EmptyState, Row, SectionHeader, tierVariant, useConfirm } from "./ui";
+import { Badge, EditorWindow, EmptyState, Row, SectionHeader, tierVariant, useConfirm, Skeleton } from "./ui";
 
 interface QueueItem {
   kind: "post" | "comment";
@@ -118,7 +118,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
     }
   };
 
-  if (!stats && !moderatorOnly) return <div className="cm-card"><p className="cm-muted">Loading overview…</p>{error && <p className="cm-error">{error}</p>}</div>;
+  if (!stats && !moderatorOnly) return <div>{error ? <p className="cm-error">{error}</p> : <Skeleton label="Loading overview…" />}</div>;
   const stat = (value: number, label: string, tab: string) => (
     <button type="button" className="cm-stat" onClick={() => onNavigate?.(tab)} title={`Open ${label}`}>
       <strong>{value}</strong><span>{label} →</span>

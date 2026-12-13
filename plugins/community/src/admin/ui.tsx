@@ -4,6 +4,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
+export function Skeleton({ label = "Loading…" }: { label?: string }) {
+  return (
+    <div className="cm-skeleton" role="status" aria-label={label}>
+      <span className="cm-skeleton__bar cm-skeleton__bar--title" />
+      <span className="cm-skeleton__bar" />
+      <span className="cm-skeleton__bar cm-skeleton__bar--short" />
+      <span className="cm-skeleton__card" />
+    </div>
+  );
+}
+
 export type BadgeVariant = "neutral" | "sage" | "gold" | "danger" | "muted";
 
 export function Badge({

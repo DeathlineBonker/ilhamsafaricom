@@ -147,6 +147,11 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   document.getElementById("edit-post-btn")?.addEventListener("click", () => {
     if (editForm) { editForm.hidden = !editForm.hidden; if (!editForm.hidden) editForm.querySelector("input")?.focus(); }
   });
+  if (editForm && new URLSearchParams(location.search).get("edit") === "1") {
+    editForm.hidden = false;
+    editForm.querySelector("input")?.focus();
+    editForm.scrollIntoView({ block: "center" });
+  }
   document.getElementById("edit-post-cancel")?.addEventListener("click", () => { if (editForm) editForm.hidden = true; });
   editForm?.addEventListener("submit", async (e) => {
     e.preventDefault();

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { call, callCached } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { CourseRow, MemberDetail, MemberListResult } from "../rules";
-import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm } from "./ui";
+import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 
 export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
   notify: (msg: string) => void;
@@ -286,7 +286,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
         </div>
       )}
       <>
-      {loading && !result && <p className="cm-muted">Loading members…</p>}
+      {loading && !result && <Skeleton label="Loading members…" />}
       {result && result.members.length === 0 && (
         <EmptyState>No members match.</EmptyState>
       )}

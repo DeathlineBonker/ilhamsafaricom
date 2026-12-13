@@ -2,8 +2,10 @@
 import { levelForPoints, linkify, type PostRow } from "../../../plugins/community/src/rules";
 import ShareButton from "./ShareButton.astro";
 
-interface Props { post: PostRow; base: string; canPin?: boolean; shareable?: boolean }
-const { post, base, canPin = false, shareable = false } = Astro.props;
+interface Props { post: PostRow; base: string; canPin?: boolean; shareable?: boolean; viewerId?: string; viewerRole?: number }
+const { post, base, canPin = false, shareable = false, viewerId = "", viewerRole = 0 } = Astro.props;
+const isAuthor = !!viewerId && viewerId === post.author_id;
+const canDelete = isAuthor || viewerRole >= 20;
 const href = `${base}/feed/${post.slug ?? post.id}`;
 const initialsOf = (name: string) =>
   (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
@@ -28,7 +30,9 @@ const ago = (iso: string) => {
         {canPin && <button type="button" role="menuitem" data-pin-post={post.id} data-pinned={post.pinned === 1 ? "1" : "0"}>
           {post.pinned === 1 ? "Unpin post" : "Pin post"}
         </button>}
-        <button type="button" role="menuitem" data-report-post={post.id}>Report</button>
+        {isAuthor && <a role="menuitem" href={`${href}?edit=1`}>Edit post</a>}
+        {canDelete && <button type="button" role="menuitem" class="post__menu-danger" data-delete-post={post.id}>Delete post</button>}
+        {!isAuthor && <button type="button" role="menuitem" data-report-post={post.id}>Report</button>}
       </span>
     </span>
   {post.pinned === 1 && <span class="post__pin"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 17v5M9 3h6l1 7 3 3H5l3-3 1-7Z"/></svg> Pinned</span>}
@@ -99,8 +103,9 @@ const ago = (iso: string) => {
   .post__menu-btn:hover { opacity: 1; background: color-mix(in srgb, currentColor 8%, transparent); }
   .post__menu-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 150px; padding: 6px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); background: var(--color-bg, #fff); box-shadow: 0 10px 30px rgba(0,0,0,0.14); }
   .post__menu-pop[hidden] { display: none; }
-  .post__menu-pop button { display: block; width: 100%; text-align: left; background: none; border: 0; cursor: pointer; font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 7px; color: inherit; }
-  .post__menu-pop button:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+  .post__menu-pop button, .post__menu-pop a { display: block; text-decoration: none; box-sizing: border-box; width: 100%; text-align: left; background: none; border: 0; cursor: pointer; font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 7px; color: inherit; }
+  .post__menu-pop button:hover, .post__menu-pop a:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+  .post__menu-pop .post__menu-danger { color: #c0392b; }
   .post__main { display: flex; gap: 16px; align-items: flex-start; }
   .post__text { flex: 1; min-width: 0; }
   .post__thumb { flex: none; width: 132px; margin-top: 12px; }

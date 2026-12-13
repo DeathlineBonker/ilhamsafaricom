@@ -20,6 +20,13 @@ export const css = `
 }
 .cm-root h1{font-size:20px;font-weight:650;margin:0 0 4px;letter-spacing:-.01em}
 .cm-muted{color:var(--cm-graphite);font-size:13px;margin:0}
+.cm-skeleton{display:flex;flex-direction:column;gap:12px;padding:28px 0}
+.cm-skeleton__bar{display:block;height:14px;border-radius:7px;background:var(--cm-linen);animation:cm-pulse 1.4s ease-in-out infinite}
+.cm-skeleton__bar--title{width:38%;height:20px}
+.cm-skeleton__bar--short{width:62%}
+.cm-skeleton__card{display:block;height:120px;border-radius:14px;border:1px solid var(--cm-hairline);background:var(--cm-linen);opacity:.55;animation:cm-pulse 1.4s ease-in-out infinite}
+@keyframes cm-pulse{0%,100%{opacity:.45}50%{opacity:.9}}
+@media (prefers-reduced-motion:reduce){.cm-skeleton__bar,.cm-skeleton__card{animation:none}}
 .cm-root a{color:var(--cm-sage);text-decoration:none}
 .cm-root a:hover{text-decoration:underline}
 .cm-card{border:1px solid var(--cm-hairline);border-radius:14px;padding:28px;margin-top:28px;background:light-dark(rgba(244,240,232,.35),rgba(35,34,30,.35))}

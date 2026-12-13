@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { call } from "./api";
 import { WysiwygField } from "./WysiwygField";
-import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm } from "./ui";
+import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 import { TIER_LABELS, type QuestRow, type SubmissionRow, type TierSlot } from "../rules";
 
 interface Draft {
@@ -113,7 +113,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
         <button type="button" onClick={() => onSelect("new")}>New quest</button>
       } />
       {error && !draft && <p className="cm-error">{error}</p>}
-      {quests === null && <p className="cm-muted">Loading quests…</p>}
+      {quests === null && <Skeleton label="Loading quests…" />}
       {quests?.length === 0 && <EmptyState>No quests yet. Create the first challenge.</EmptyState>}
       {quests?.map((quest) => (
         <Row key={quest.id} onClick={() => onSelect(quest.id)}

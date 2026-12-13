@@ -21,6 +21,23 @@ await ensureMember(community.id, user);
 
 <CommunityLayout title="Manage" community={community} isMember={true}
   role={user.role ?? 0} activeTab="manage" rail={false}>
-  <CommunityAdmin client:only="react" />
+  <CommunityAdmin client:only="react">
+    <div slot="fallback" class="manage-skeleton" role="status" aria-label="Loading Manage…">
+      <span class="manage-skeleton__tabs"></span>
+      <span class="manage-skeleton__bar manage-skeleton__bar--title"></span>
+      <span class="manage-skeleton__bar"></span>
+      <span class="manage-skeleton__card"></span>
+    </div>
+  </CommunityAdmin>
+  <style>
+    .manage-skeleton { display: flex; flex-direction: column; gap: 12px; max-width: 1120px; margin: 0 auto; padding: 4px 0 64px; }
+    .manage-skeleton span { display: block; border-radius: 10px; background: color-mix(in srgb, currentColor 10%, transparent); animation: manage-pulse 1.4s ease-in-out infinite; }
+    .manage-skeleton__tabs { height: 40px; width: min(560px, 100%); }
+    .manage-skeleton__bar { height: 14px; }
+    .manage-skeleton__bar--title { width: 38%; height: 20px; margin-top: 16px; }
+    .manage-skeleton__card { height: 160px; border-radius: 14px; }
+    @keyframes manage-pulse { 0%,100% { opacity: .45; } 50% { opacity: .9; } }
+    @media (prefers-reduced-motion: reduce) { .manage-skeleton span { animation: none; } }
+  </style>
   <noscript><p>Manage needs JavaScript.</p></noscript>
 </CommunityLayout>
