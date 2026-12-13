@@ -90,7 +90,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
               <option value="3">★★★☆☆</option><option value="2">★★☆☆☆</option><option value="1">★☆☆☆☆</option>
             </select>
           </label>
-          <textarea name="body" rows="3" maxlength="1000" placeholder="What has this community done for you?"></textarea>
+          <div data-wys data-name="body" data-hint data-label="Your review" data-placeholder="What has this community done for you?"></div>
           <button type="submit">Post review</button>
           <p id="review-msg" role="status"></p>
         </form>
@@ -102,7 +102,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
       (e.currentTarget as HTMLElement).hidden = true;
       const form = document.getElementById("review-form") as HTMLFormElement;
       form.hidden = false;
-      form.querySelector("textarea")?.focus();
+      form.querySelector<HTMLElement>(".wys__box")?.focus();
     });
     document.getElementById("reviews-more")?.addEventListener("click", (e) => {
       document.querySelectorAll("#review-list .review[hidden]").forEach((el) => ((el as HTMLElement).hidden = false));

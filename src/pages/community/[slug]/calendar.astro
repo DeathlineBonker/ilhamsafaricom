@@ -7,7 +7,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listEvents } from "../../../../plugins/community/src/events";
-import { TIER_LABELS, addToCalendarLinks, canAccess, monthCells, canReadInside } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, addToCalendarLinks, canAccess, monthCells, canReadInside, linkify } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { memberTier, overrideIds } from "../../../../plugins/community/src/tiers";
 
@@ -151,7 +151,7 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
         <small>{e.timezone}</small>
       </p>
       {e.location && <p class="event-modal__meta">{e.location}</p>}
-      {e.description && <p class="event-modal__desc">{e.description}</p>}
+      {e.description && <p class="event-modal__desc" set:html={linkify(e.description, { youtube: true })} />}
       <p class="event-modal__meta"><span data-going={e.id}>{e.going_count}</span> going</p>
       {unlocked[i] ? (
         <>
@@ -195,7 +195,7 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
       <form data-editor-form>
         <input type="hidden" name="id" />
         <label>Title<input name="title" maxlength="200" required placeholder="Weekly live session" /></label>
-        <label>Description<textarea name="description" rows="3"></textarea></label>
+        <div class="event-editor__desc">Description<div data-wys data-name="description" data-hint data-label="Event description" data-placeholder="What is this event about?"></div></div>
         <div class="event-editor__grid">
           <label>Starts<input type="datetime-local" name="starts" required /></label>
           <label>Ends<input type="datetime-local" name="ends" required /></label>
@@ -222,6 +222,7 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
 </CommunityLayout>
 
 <script>
+  import { initWysiwyg } from "../../../../plugins/community/src/wysiwyg";
   // Visitor timezone line (Skool: "5:11pm Makassar time" under the month).
   const tzEl = document.querySelector("[data-tz-line]");
   if (tzEl) {
@@ -274,6 +275,8 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
   const editor = document.getElementById("event-editor") as HTMLDialogElement | null;
   if (editor) {
     const form = editor.querySelector("[data-editor-form]") as HTMLFormElement;
+    const descEl = form.querySelector("[data-wys]") as HTMLElement | null;
+    const descEditor = descEl ? initWysiwyg(descEl) : null;
     const titleEl = editor.querySelector("[data-editor-title]")!;
     const errorEl = editor.querySelector("[data-editor-error]") as HTMLElement;
     const saveBtn = editor.querySelector("[data-editor-save]") as HTMLButtonElement;
@@ -300,7 +303,7 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
       const end = ev ? new Date(ev.ends_at) : new Date(start.getTime() + 3600000);
       titleEl.textContent = ev ? "Edit event" : "New event";
       set("id", ev?.id ?? ""); set("title", ev?.title ?? "");
-      set("description", ev?.description ?? "");
+      descEditor?.setText(ev?.description ?? "");
       set("starts", toLocal(start.toISOString(), tz));
       set("ends", toLocal(end.toISOString(), tz));
       set("timezone", tz); set("required_tier", ev?.required_tier ?? "standard");

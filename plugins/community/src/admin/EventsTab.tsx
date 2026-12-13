@@ -3,6 +3,7 @@
 // stored as UTC ISO; display converts back to that timezone.
 import { useEffect, useState } from "react";
 import { call } from "./api";
+import { WysiwygField } from "./WysiwygField";
 import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm } from "./ui";
 import { TIER_LABELS, type EventRow, type TierSlot } from "../rules";
 
@@ -177,8 +178,8 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
             </div>
             <div className="cm-field cm-field--wide">
               <label>Description</label>
-              <textarea rows={4} value={draft.description}
-                onChange={(e) => edit({ description: e.target.value })} />
+              <WysiwygField label="Event description" placeholder="What is this event about? Type / for commands"
+                value={draft.description} onChange={(description) => edit({ description })} />
             </div>
             <div className="cm-field">
               <label>Starts</label>

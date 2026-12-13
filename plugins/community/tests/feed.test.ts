@@ -38,6 +38,9 @@ describe("linkify (Feed Depth)", () => {
   });
   test("paste embeds: image url inline, youtube iframe only when opted in", () => {
     expect(linkify("https://cdn.example.com/a.png")).toContain("<img ");
+    // WYSIWYG inline upload: relative media URL renders as image too.
+    expect(linkify("/api/community/media/community/abc-123.png")).toContain('<img src="/api/community/media/community/abc-123.png"');
+    expect(linkify("/api/community/media/community/../secret.png")).not.toContain("<img ");
     const yt = "watch https://www.youtube.com/watch?v=dQw4w9WgXcQ now";
     expect(linkify(yt)).not.toContain("<iframe");
     expect(linkify(yt, { youtube: true })).toContain("youtube-nocookie.com/embed/dQw4w9WgXcQ");
