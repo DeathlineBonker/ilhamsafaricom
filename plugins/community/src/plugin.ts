@@ -33,6 +33,8 @@ import {
   criticalChanges,
 } from "./rules";
 
+import { memberReadRoutes, memberReadTools } from "./mcp/tools";
+
 const store = () => import("./store");
 const feed = () => import("./feed");
 const tiers = () => import("./tiers");
