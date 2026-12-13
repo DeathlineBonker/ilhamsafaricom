@@ -162,7 +162,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
       <a href={feedHref({ sort: "top" })} class:list={[{ "is-active": sort === "top" }]}>Top</a>
     </nav>
   </div>
-  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={(user?.role ?? 0) >= 20} shareable={community.visibility !== "private"} />)}</div>
+  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={(user?.role ?? 0) >= 20} shareable={community.visibility !== "private"} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />)}</div>
   {privateGate ? (
     <p class="empty">This community is private. <a href={`${COMMUNITY_PATH}/join`}>Join</a> or <a href={`${COMMUNITY_PATH}/sign-in`}>sign in</a> to see inside.</p>
   ) : feed.posts.length === 0 && <p class="empty">{q ? `No posts match “${q}”.` : "No posts yet — write the first one above."}</p>}
@@ -192,6 +192,8 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
 
 <script>
   import { initWysiwyg } from "../../../../plugins/community/src/wysiwyg";
+  import { initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
+  initPostCardActions();
   // Skool event strip: live countdown ("is happening in 14 minutes").
   document.querySelectorAll("[data-event-countdown]").forEach((el) => {
     const starts = new Date(el.getAttribute("data-starts") || "").getTime();
@@ -211,32 +213,6 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
       const dlg = document.getElementById(`author-${(el as HTMLElement).dataset.author}`) as HTMLDialogElement | null;
       dlg?.showModal();
       dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); }, { once: true });
-    });
-  });
-  // Staff post overflow: pin/unpin (Skool pattern), reload so pinned order applies.
-  document.querySelectorAll(".post__menu-btn").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const pop = btn.parentElement?.querySelector(".post__menu-pop") as HTMLElement | null;
-      document.querySelectorAll(".post__menu-pop").forEach((p) => { if (p !== pop) (p as HTMLElement).hidden = true; });
-      if (pop) pop.hidden = !pop.hidden;
-    });
-  });
-  document.addEventListener("click", () =>
-    document.querySelectorAll(".post__menu-pop").forEach((p) => ((p as HTMLElement).hidden = true)));
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") document.querySelectorAll(".post__menu-pop").forEach((p) => ((p as HTMLElement).hidden = true));
-  });
-  document.querySelectorAll("[data-pin-post]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const el = btn as HTMLButtonElement;
-      el.disabled = true;
-      const res = await fetch("/api/community/feed", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "pin-post", post_id: el.dataset.pinPost, pinned: el.dataset.pinned !== "1" }),
-      });
-      if (res.ok) location.reload(); else el.disabled = false;
     });
   });
   document.querySelectorAll("[data-mod]").forEach((btn) => {
@@ -264,39 +240,6 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   };
   document.getElementById("composer-cancel")?.addEventListener("click", collapseComposer);
   form?.addEventListener("keydown", (e) => { if (e.key === "Escape") collapseComposer(); });
-  document.querySelectorAll("[data-like-post]").forEach((el) => {
-    el.addEventListener("click", async () => {
-      const btn = el as HTMLButtonElement;
-      btn.disabled = true;
-      const res = await fetch("/api/community/feed", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "toggle-like", target_type: "post", target_id: btn.dataset.likePost }),
-      }).catch(() => null);
-      if (res?.ok) {
-        const data = await res.json() as { liked: boolean; like_count: number };
-        const count = btn.querySelector("[data-like-count]");
-        if (count) count.textContent = String(data.like_count);
-        btn.setAttribute("aria-pressed", data.liked ? "true" : "false");
-        btn.setAttribute("aria-label", `${data.liked ? "Unlike" : "Like"} post, ${data.like_count} likes`);
-      }
-      btn.disabled = false;
-    });
-  });
-  document.querySelectorAll("[data-report-post]").forEach((el) => {
-    el.addEventListener("click", async () => {
-      const btn = el as HTMLButtonElement;
-      if (!confirm("Report this post to moderators?")) return;
-      btn.disabled = true;
-      const res = await fetch("/api/community/feed", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "report-content", target_type: "post", target_id: btn.dataset.reportPost, reason: "" }),
-      }).catch(() => null);
-      btn.textContent = res?.ok ? "Reported" : "Report";
-      btn.disabled = !!res?.ok;
-    });
-  });
   document.getElementById("composer-cat-change")?.addEventListener("click", (e) => {
     const sel = form?.querySelector("select[name=category_slug_alt]") as HTMLSelectElement | null;
     if (sel) { sel.hidden = false; sel.focus(); }

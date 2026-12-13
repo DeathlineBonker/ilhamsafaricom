@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { call } from "./api";
 import { WysiwygField } from "./WysiwygField";
-import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm } from "./ui";
+import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 import { TIER_LABELS, type EventRow, type TierSlot } from "../rules";
 
 const TIMEZONES = ["Asia/Jakarta", "Asia/Singapore", "Asia/Kuala_Lumpur", "Asia/Makassar", "Asia/Jayapura", "UTC", "Asia/Tokyo", "Europe/London", "America/New_York", "America/Los_Angeles"];
@@ -138,7 +138,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
         <button type="button" onClick={() => onSelect("new")}>New event</button>
       } />
       {error && !draft && <p className="cm-error">{error}</p>}
-      {events === null && <p className="cm-muted">Loading events…</p>}
+      {events === null && <Skeleton label="Loading events…" />}
       {events?.length === 0 && <EmptyState>No events yet. Create the first live session.</EmptyState>}
       {events?.map((event) => (
         <Row key={event.id} onClick={() => onSelect(event.id)}

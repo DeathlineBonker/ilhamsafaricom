@@ -3,7 +3,7 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { call } from "./admin/api";
 import { css } from "./admin/styles";
-import { useConfirm } from "./admin/ui";
+import { Skeleton, useConfirm } from "./admin/ui";
 // Lazy tabs: Overview no longer pays for Classroom+Tiptap bundle upfront;
 // each tab chunk loads on first visit (keep-alive after that).
 const OverviewTab = lazy(() => import("./admin/OverviewTab").then((m) => ({ default: m.OverviewTab })));
@@ -134,7 +134,7 @@ export function CommunityAdmin() {
           </button>
         ))}
       </div>
-      <Suspense fallback={<p className="cm-muted">Loading…</p>}>
+      <Suspense fallback={<Skeleton label="Loading tab…" />}>
       {visited.has("overview") && (
         <div hidden={route.tab !== "overview"}>
           <OverviewTab notify={notify} moderatorOnly={moderatorOnly}

@@ -58,7 +58,7 @@ const href = (t: string) => `${COMMUNITY_PATH}/search?q=${encodeURIComponent(q)}
   {!q && <p class="sr__empty">Search posts, courses{isActiveMember ? " and members" : ""}.</p>}
   {q && tab === "community" && (feed.posts.length === 0
     ? <p class="sr__empty">0 results for "{q}"</p>
-    : <div class="sr__list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} />)}</div>)}
+    : <div class="sr__list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={(user?.role ?? 0) >= 20} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />)}</div>)}
   {q && tab === "classroom" && (courses.length === 0
     ? <p class="sr__empty">0 results for "{q}"</p>
     : <div class="sr__list">{courses.map((c) => (
@@ -85,3 +85,7 @@ const href = (t: string) => `${COMMUNITY_PATH}/search?q=${encodeURIComponent(q)}
   @media(max-width:640px){.sr__tabs{overflow-x:auto;flex-wrap:nowrap}.sr__tabs a{white-space:nowrap;min-height:44px;display:inline-flex;align-items:center;box-sizing:border-box}.sr__form button{min-height:44px}}
 </style>
 </CommunityLayout>
+<script>
+  import { initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
+  initPostCardActions();
+</script>

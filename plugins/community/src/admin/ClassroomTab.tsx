@@ -13,8 +13,7 @@ import { coursePath, lessonPath, modulePath } from "../constants";
 import type { CourseRow, GateFields, LessonRow, ModuleRow } from "../rules";
 import {
   Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, WindowTabs,
-  statusVariant, tierVariant, useConfirm,
-} from "./ui";
+  statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 
 interface CourseForm {
   id: string; title: string; description: string;
@@ -509,7 +508,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
           Select this page ({courses.length} of {total})
         </label>
       )}
-      {loading && courses.length === 0 && <p className="cm-muted">Loading courses…</p>}
+      {loading && courses.length === 0 && <Skeleton label="Loading courses…" />}
       {!loading && courses.length === 0 && (
         <EmptyState>{search || statusFilter || tierFilter ? "No courses match." : "No courses yet."}</EmptyState>
       )}

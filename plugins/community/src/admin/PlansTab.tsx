@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { InviteRow, TierRow } from "../rules";
-import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm } from "./ui";
+import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 
 interface InviteResult {
   invites: InviteRow[];
@@ -139,7 +139,7 @@ export function PlansTab({ notify, onDirtyChange, params }: {
       <div className="cm-card">
         <SectionHeader title="Plans" />
         {error && <p className="cm-error">{error}</p>}
-        {tiers.length === 0 && <EmptyState>Loading plans…</EmptyState>}
+        {tiers.length === 0 && <Skeleton label="Loading plans…" />}
         {tiers.map((tier) => {
           const dirty = saved[tier.slot] !== JSON.stringify(tier);
           const benefitCount = tier.benefits.split("\n").filter((l) => l.trim()).length;
