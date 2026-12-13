@@ -1,6 +1,7 @@
 // Quests tab (Slice 7): quest list + EditorWindow, mentor review queue.
 import { useEffect, useState } from "react";
 import { call } from "./api";
+import { WysiwygField } from "./WysiwygField";
 import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm } from "./ui";
 import { TIER_LABELS, type QuestRow, type SubmissionRow, type TierSlot } from "../rules";
 
@@ -179,8 +180,8 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
             </div>
             <div className="cm-field cm-field--wide">
               <label>What must they make? (description)</label>
-              <textarea rows={5} value={draft.description}
-                onChange={(e) => edit({ description: e.target.value })} />
+              <WysiwygField label="Quest description" placeholder="What must they make? Type / for commands"
+                value={draft.description} onChange={(description) => edit({ description })} />
             </div>
             <div className="cm-field">
               <label>Points on approval</label>

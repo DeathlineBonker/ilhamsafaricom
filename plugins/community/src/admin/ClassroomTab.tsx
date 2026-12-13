@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call, gateSetBody, invalidateCache, type GateSetRequest } from "./api";
 import { MediaPicker } from "./MediaPicker";
+import { WysiwygField } from "./WysiwygField";
 import { LessonEditor } from "../LessonEditor";
 import { TIER_LABELS, TIER_SLOTS, effectiveGateWithSource, gateLabel } from "../rules";
 import { coursePath, lessonPath, modulePath } from "../constants";
@@ -578,8 +579,8 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
       <input value={form.title} maxLength={200} autoFocus={!form.id}
         onChange={(e) => setForm({ ...form, title: e.target.value })} />
       <label>Description</label>
-      <textarea rows={3} value={form.description} maxLength={2000}
-        onChange={(e) => setForm({ ...form, description: e.target.value })} />
+      <WysiwygField label="Course description" placeholder="What will members learn? Type / for commands"
+        value={form.description} onChange={(description) => setForm({ ...form, description })} />
       <MediaPicker label="Cover image" value={form.cover_url}
         onChange={(url) => setForm({ ...form, cover_url: url })} />
       <p className="cm-muted">Access gate lives on the Modules &amp; lessons tab — one place. Changes autosave; Publish makes it visible.</p>

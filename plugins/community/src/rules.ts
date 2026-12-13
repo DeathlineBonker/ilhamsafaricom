@@ -181,7 +181,11 @@ export function splitFirstLineTitle(text: string): { title: string; body: string
 export function linkify(text: string, opts: { youtube?: boolean } = {}): string {
   const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
-  return esc.replace(/https?:\/\/[^\s<]+/g, (m) => {
+  // Uploaded media is a relative URL; render it as an image too, so an
+  // image inserted inline in the WYSIWYG composer shows in the post.
+  const withMedia = esc.replace(/\/api\/community\/media\/community\/[A-Za-z0-9-]+\.(?:png|jpg|webp|gif)/g,
+    (m) => `<img src="${m}" alt="" loading="lazy" style="display:block;max-width:100%;border-radius:10px;margin:8px 0" />`);
+  return withMedia.replace(/https?:\/\/[^\s<]+/g, (m) => {
     const trail = m.match(/[.,;:!?)]+$/)?.[0] ?? "";
     const url = trail ? m.slice(0, -trail.length) : m;
     const yt = opts.youtube ? youtubeIdFromUrl(url.replace(/&amp;/g, "&")) : null;

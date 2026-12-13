@@ -82,7 +82,7 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
         </a>
       )}
       {(isMember || hasLeft || isBanned) && (
-        <button type="button" class="cm__signin" id="cm-signout">Sign out</button>
+        <a class="cm__signin" href="/">← ilhamsafari.com</a>
       )}
       {!isMember && !hasLeft && !isBanned && (
         <div class="cm__entry">
@@ -204,6 +204,7 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
   </section>
 </Base>
 <script>
+  import "../../plugins/community/src/wysiwyg";
   const settingsDlg = document.getElementById("cm-settings") as HTMLDialogElement | null;
   document.getElementById("cm-settings-open")?.addEventListener("click", () => settingsDlg?.showModal());
   settingsDlg?.addEventListener("click", (e) => { if (e.target === settingsDlg) settingsDlg.close(); });
@@ -244,12 +245,6 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
       btn.disabled = false;
     }
   });
-  document.getElementById("cm-signout")?.addEventListener("click", async () => {
-    await fetch("/_emdash/api/auth/logout?redirect=/", {
-      method: "POST", headers: { "X-EmDash-Request": "1" },
-    });
-    location.href = "/";
-  });
 </script>
 
 <style>
@@ -273,8 +268,8 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
   .cm__tab-badge { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: #c0392b; color: #fff; font-size: 11px; font-weight: 750; vertical-align: 2px; }
   .cm__rejoin { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 18px; padding: 14px 18px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 12px; }
   .cm__rejoin p { margin: 0; font-size: 14.5px; }
-  .cm__tabs { display: flex; gap: 22px; margin-top: 22px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
-  .cm__tab { padding: 8px 2px; color: inherit; opacity: 0.6; text-decoration: none; font-size: 15px; font-weight: 550; }
+  .cm__tabs { display: flex; gap: 22px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; margin-top: 22px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
+  .cm__tab { padding: 8px 2px; white-space: nowrap; flex: none; color: inherit; opacity: 0.6; text-decoration: none; font-size: 15px; font-weight: 550; }
   .cm__tab--active { opacity: 1; font-weight: 700; box-shadow: inset 0 -3px 0 currentColor; }
   .cm__grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 32px; margin-top: 24px; align-items: start; }
   .cm__grid--full { grid-template-columns: minmax(0, 1fr); }

@@ -84,7 +84,7 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   {user && user.id === post.author_id && (
     <form id="edit-post" hidden data-post-id={post.id}>
       <input name="title" value={post.title} maxlength="200" required aria-label="Post title" />
-      <textarea name="body" rows="6" maxlength="10000" aria-label="Post body">{post.body}</textarea>
+      <div data-wys data-name="body" data-hint data-label="Post body" data-placeholder="Write…">{post.body}</div>
       <div class="edit-post__row">
         <button type="button" id="edit-post-cancel">Cancel</button>
         <button type="submit">Save changes</button>

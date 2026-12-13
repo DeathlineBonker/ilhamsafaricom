@@ -5,7 +5,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listQuests, listSubmissions } from "../../../../plugins/community/src/gamification";
-import { TIER_LABELS, canAccess, canReadInside } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, canAccess, canReadInside, linkify } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { memberTier, overrideIds } from "../../../../plugins/community/src/tiers";
 
@@ -66,7 +66,7 @@ const statusLabel: Record<string, string> = {
           <h2>{q.title}</h2>
           <span class="quest__points">+{q.points} pts</span>
         </div>
-        {q.description && <p class="quest__desc">{q.description}</p>}
+        {q.description && <p class="quest__desc" set:html={linkify(q.description, { youtube: true })} />}
         <p class="quest__meta">
           {TIER_LABELS[q.required_tier]} · {q.approved_count} completed
           {q.my_status && <> · <strong>{statusLabel[q.my_status] ?? q.my_status}</strong></>}
@@ -88,8 +88,7 @@ const statusLabel: Record<string, string> = {
           <details class="submit" open={q.my_status === "rejected"}>
             <summary>{q.my_status === "pending" ? "Update submission" : "Submit your work"}</summary>
             <form data-quest-form={q.id}>
-              <textarea name="body" rows="4" maxlength="4000"
-                placeholder="What did you make? Paste your work or describe it…"></textarea>
+              <div data-wys data-name="body" data-hint data-label="Your submission" data-placeholder="What did you make? Paste your work or describe it…"></div>
               <input name="link_url" type="url" maxlength="500" placeholder="Link to your work (https://…)" />
               <button type="submit">Submit for review</button>
               <span class="form-msg" role="status"></span>
