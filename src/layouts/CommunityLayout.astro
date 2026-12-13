@@ -122,9 +122,9 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
             <p class="cm__card-desc">{community.description}</p>
             {community.visibility !== "private" && <ShareButton url={new URL(base + "/about", Astro.url.origin).href} title={community.name} medium="community" label="Share community" />}
             <div class="cm__stats">
-              <span><strong>{memberCount ?? railInfo.members}</strong><small>Members</small></span>
-              <span><strong>{railInfo.admins}</strong><small>Admins</small></span>
-              <span><strong>{railInfo.courses}</strong><small>Courses</small></span>
+              <a href={`${base}/members`}><strong>{memberCount ?? railInfo.members}</strong><small>Members</small></a>
+              <a href={`${base}/members?t=admin`}><strong>{railInfo.admins}</strong><small>Admins</small></a>
+              <a href={`${base}/classroom`}><strong>{railInfo.courses}</strong><small>Courses</small></a>
             </div>
             {railInfo.avatar_names.length > 0 && (
               <div class="cm__avatars">
@@ -133,6 +133,7 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
             )}
             {showUpgrade && <a class="cm__upgrade" href={`${base}/plans`}>UPGRADE</a>}
             {!isMember && !isBanned && <a class="cm__upgrade" href={`${base}/join`}>{hasLeft ? "REJOIN GROUP" : "JOIN GROUP"}</a>}
+            {isMember && role >= 20 && <a class="cm__settings-btn" href={`${base}/plans`}>Plans</a>}
             {isMember && <button type="button" class="cm__settings-btn" id="cm-settings-open" aria-label="Settings" title="Settings"><span aria-hidden="true">⚙</span> Settings</button>}
             {isMember && viewerLevel && (
               <a class="cm__mylevel" href={`${base}/leaderboard`}>
@@ -151,6 +152,7 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
                     <strong>{m.points}</strong>
                   </div>
                 ))}
+                <a class="cm__settings" href={`${base}/leaderboard`}>See all leaderboards</a>
               </div>
             )}
             </div>
@@ -284,9 +286,9 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
   .cm__cover { width: 100%; max-width: none; aspect-ratio: 16/9; object-fit: cover; object-position: center; display: block; }
   .cm__card-url { margin: 2px 0 0; font-size: 12.5px; opacity: 0.55; }
   .cm__stats { display: flex; margin-top: 16px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); padding-top: 14px; }
-  .cm__stats span { flex: 1; text-align: center; color: inherit; text-decoration: none; }
-  .cm__stats span + span { border-left: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
-  .cm__stats span:hover strong { text-decoration: underline; }
+  .cm__stats a { flex: 1; text-align: center; color: inherit; text-decoration: none; }
+  .cm__stats a + a { border-left: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+  .cm__stats a:hover strong { text-decoration: underline; }
   .cm__stats strong { display: block; font-size: 15px; }
   .cm__stats small { font-size: 11.5px; opacity: 0.6; }
   .cm__avatars { display: flex; margin-top: 14px; }
@@ -350,7 +352,7 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
     .cm__dialog{width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}
     .cm__dialog-panel{padding:20px 18px}
     .cm__invite-row{flex-wrap:wrap}.cm__invite-row input{flex:1 1 180px}
-    .cm__stats span{min-height:44px}
+    .cm__stats a{min-height:44px}
     .cm__upgrade,.cm__settings-btn{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}
     .cm table{max-width:100%}
     .cm pre{overflow-x:auto;max-width:100%}

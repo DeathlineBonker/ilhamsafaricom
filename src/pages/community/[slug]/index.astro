@@ -147,6 +147,12 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
       <span>· {upcomingEvent.going_count} going</span>
     </p>
   )}
+  <form class="feed-search" method="get" role="search">
+    {category && <input type="hidden" name="category" value={category} />}
+    {sort !== "default" && <input type="hidden" name="sort" value={sort} />}
+    <input type="search" name="q" value={q} placeholder="Search posts" aria-label="Search posts" maxlength="100" />
+    {q && <a href={feedHref({ q: null })}>Clear</a>}
+  </form>
   <div class="pills-row">
     <nav class="pills" aria-label="Categories">
       <a href={feedHref({ category: null })} class:list={["pill", { "pill--active": !category }]}>All</a>
