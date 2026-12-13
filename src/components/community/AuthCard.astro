@@ -1,12 +1,13 @@
 ---
 import Base from "../../layouts/Base.astro";
 import type { Community } from "../../../plugins/community/src/rules";
+import BackButton from "./BackButton.astro";
 interface Props { community: Community; heading: string; switchLabel?: string; switchHref?: string; mode?: "sign-in" | "sign-up"; }
 const { community, heading, switchLabel, switchHref, mode = "sign-in" } = Astro.props;
 const isSignUp = mode === "sign-up";
 ---
 <Base title={`${heading} | ilhamsafari.com`} chrome={false}>
-  <p class="auth__back"><a href="/" aria-label="Back to ilhamsafari.com">←</a></p>
+  <p class="auth__back"><BackButton href="/" label="Back to ilhamsafari.com" /></p>
   <section class="auth">
     <div class="auth__card">
       {community.cover_url && <img class="auth__cover" src={community.cover_url} alt="" width="800" height="450" />}
@@ -59,7 +60,6 @@ const isSignUp = mode === "sign-up";
 </Base>
 <style>
   .auth__back{max-width:1240px;margin:0 auto;padding:18px 20px 0;font-size:13.5px;font-weight:600}
-  .auth__back a{color:inherit;opacity:.65;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;font-size:18px}
   .auth{display:grid;place-items:start center;padding:56px 20px 96px}
   .auth__card{width:100%;max-width:400px;border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:16px;overflow:hidden}
   .auth__cover{width:100%;aspect-ratio:16/9;object-fit:cover;display:block}
@@ -81,5 +81,5 @@ const isSignUp = mode === "sign-up";
   .auth__legal a{color:inherit}
   .auth__switch{font-size:14px;color:inherit;opacity:.7;text-decoration:none;text-align:center}
   .auth__switch:hover{opacity:1;text-decoration:underline;text-underline-offset:4px}
-@media(max-width:640px){.auth{padding:28px 14px 64px}.auth__body{padding:22px 18px}.auth__email input{font-size:16px}.auth__switch,.auth__back a{display:inline-flex;align-items:center;min-height:44px}}
+@media(max-width:640px){.auth{padding:28px 14px 64px}.auth__body{padding:22px 18px}.auth__email input{font-size:16px}.auth__switch{display:inline-flex;align-items:center;min-height:44px}}
 </style>
