@@ -23,7 +23,7 @@ const ago = (iso: string) => {
 };
 ---
 
-<article class:list={["post", { "post--pinned": post.pinned === 1 }]}>
+<article class:list={["post", { "post--pinned": post.pinned === 1 }]} data-post-href={href}>
   <span class="post__menu">
       <button type="button" class="post__menu-btn" aria-label="Post actions" aria-haspopup="menu">···</button>
       <span class="post__menu-pop" role="menu" hidden>
@@ -45,7 +45,10 @@ const ago = (iso: string) => {
   </header>
   <div class="post__main">
     <div class="post__text">
-      <a class="post__title" href={href}>{post.title}</a>
+      <div class="post__title-row">
+        <a class="post__title" href={href}>{post.title}</a>
+        {shareable && <ShareButton url={`${Astro.url.origin}${href}`} title={post.title} medium="post" label="Share" />}
+      </div>
       {post.body && <p class="post__body" set:html={linkify(post.body)} />}
     </div>
     {post.image_url && (
@@ -59,7 +62,6 @@ const ago = (iso: string) => {
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg>
       <span data-like-count>{post.like_count}</span>
     </button>
-    {shareable && <ShareButton url={`${Astro.url.origin}${href}`} title={post.title} medium="post" label="Share" />}
     <a class="post__count" href={href}>
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z"/></svg>
       {post.comment_count}
@@ -88,8 +90,11 @@ const ago = (iso: string) => {
   .post__meta { display: block; font-size: 12px; font-weight: 600; opacity: 0.6; }
   .post__meta a { color: inherit; text-decoration: none; }
   .post__meta a:hover { text-decoration: underline; text-underline-offset: 3px; }
-  .post__foot .share__btn { min-height: 36px; padding: 4px 12px; font-size: 13px; }
-  .post__title { display: block; margin-top: 12px; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; color: inherit; text-decoration: none; }
+  .post[data-post-href] { cursor: pointer; }
+  .post__title-row { display: flex; gap: 12px; align-items: flex-start; margin-top: 12px; }
+  .post__title-row .share { flex: none; margin-top: -6px; }
+  .post__title-row .share__btn { min-height: 36px; padding: 4px 2px; font-size: 13px; }
+  .post__title { display: block; flex: 1; min-width: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; color: inherit; text-decoration: none; }
   .post__title:hover { text-decoration: underline; text-underline-offset: 3px; }
   .post__body { margin: 6px 0 0; font-size: 14.5px; line-height: 1.55; opacity: 0.85; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .post__foot { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-top: 14px; font-size: 13.5px; }
@@ -101,7 +106,7 @@ const ago = (iso: string) => {
   .post--pinned .post__menu { right: 86px; }
   .post__menu-btn { background: none; border: 0; cursor: pointer; font-size: 18px; line-height: 1; padding: 6px 8px; color: inherit; opacity: 0.6; border-radius: 8px; }
   .post__menu-btn:hover { opacity: 1; background: color-mix(in srgb, currentColor 8%, transparent); }
-  .post__menu-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 150px; padding: 6px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); background: var(--color-bg, #fff); box-shadow: 0 10px 30px rgba(0,0,0,0.14); }
+  .post__menu-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 150px; max-height: calc(100dvh - 24px); overflow-y: auto; padding: 6px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); background: var(--color-bg, #fff); box-shadow: 0 10px 30px rgba(0,0,0,0.14); }
   .post__menu-pop[hidden] { display: none; }
   .post__menu-pop button, .post__menu-pop a { display: block; text-decoration: none; box-sizing: border-box; width: 100%; text-align: left; background: none; border: 0; cursor: pointer; font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 7px; color: inherit; }
   .post__menu-pop button:hover, .post__menu-pop a:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
@@ -113,12 +118,13 @@ const ago = (iso: string) => {
   .post__body a { color: #2563eb; word-break: break-all; }
   @media (max-width: 640px) {
     .post { padding: 14px; margin-bottom: 12px; border-radius: 16px; }
-    .post__title { font-size: 17px; margin-top: 10px; }
+    .post__title { font-size: 17px; }
+    .post__title-row { margin-top: 10px; }
     .post__body { font-size: 14px; }
     .post__thumb { width: 80px; margin-top: 10px; }
     .post__main { gap: 12px; }
     .post__foot { gap: 8px 14px; margin-top: 12px; }
-    .post__foot .share__btn { min-height: 44px; }
+    .post__title-row .share__btn { min-height: 44px; }
     .post__count { min-height: 44px; }
     .post__new { margin-left: 0; width: 100%; }
   }

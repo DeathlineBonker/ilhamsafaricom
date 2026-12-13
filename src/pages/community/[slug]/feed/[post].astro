@@ -66,8 +66,10 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
       <button type="button" data-mod="trust" data-kind="member" data-id={post.author_id}>Trust author</button>
     </div>
   )}
-  <h2 class="title">{post.title}</h2>
-  {community.visibility !== "private" && post.status === "published" && <ShareButton url={`${Astro.url.origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`} title={post.title} medium="post" />}
+  <div class="title-row">
+    <h2 class="title">{post.title}</h2>
+    {community.visibility !== "private" && post.status === "published" && <ShareButton url={`${Astro.url.origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`} title={post.title} medium="post" />}
+  </div>
   <p class="meta">{post.author_name || "Member"} · {date}{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${COMMUNITY_PATH}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</p>
   {post.image_url && <img class="post-image" src={post.image_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
   {post.body && <div class="body" set:html={linkify(post.body)} />}
@@ -237,6 +239,8 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   });
   const ytDlg = document.getElementById("yt-lightbox") as HTMLDialogElement | null;
   const ytFrame = ytDlg?.querySelector(".yt-lightbox__frame") as HTMLElement | null;
+  let ytTrigger: HTMLElement | null = null;
+  let prevOverflow = "";
   document.querySelectorAll("[data-yt]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (!ytDlg || !ytFrame) return;
@@ -249,13 +253,23 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
       iframe.allow = "accelerometer; autoplay; encrypted-media; picture-in-picture";
       iframe.allowFullscreen = true;
       ytFrame.appendChild(iframe);
+      ytTrigger = btn as HTMLElement;
+      prevOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
       ytDlg.showModal();
+      (ytDlg.querySelector(".yt-lightbox__close") as HTMLElement | null)?.focus();
     });
   });
   const closeYt = () => { if (ytFrame) ytFrame.innerHTML = ""; ytDlg?.close(); };
   ytDlg?.querySelector(".yt-lightbox__close")?.addEventListener("click", closeYt);
   ytDlg?.addEventListener("click", (e) => { if (e.target === ytDlg) closeYt(); });
-  ytDlg?.addEventListener("close", () => { if (ytFrame) ytFrame.innerHTML = ""; });
+  // Every close path (button, backdrop, Escape) restores scroll + focus.
+  ytDlg?.addEventListener("close", () => {
+    if (ytFrame) ytFrame.innerHTML = "";
+    document.body.style.overflow = prevOverflow;
+    ytTrigger?.focus();
+    ytTrigger = null;
+  });
 </script>
 
 <style>
@@ -265,7 +279,9 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   .more-comments { font-size: 13.5px; opacity: 0.75; margin: 14px 0 0; }
   .more-comments a { color: #2563eb; font-weight: 650; }
   .back { font-size: 13.5px; font-weight: 600; color: inherit; opacity: 0.65; text-decoration: none; }
-  .title { margin: 14px 0 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
+  .title-row { display: flex; gap: 16px; align-items: flex-start; margin-top: 14px; }
+  .title-row .share { flex: none; margin-top: 2px; }
+  .title { flex: 1; min-width: 0; margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
   .meta { margin: 8px 0 0; font-size: 13px; opacity: 0.6; }
   .post-image { width: 100%; max-width: none; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 14px; margin-top: 18px; display: block; }
   .body a { color: #2563eb; word-break: break-all; }
@@ -281,25 +297,30 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   .post-actions button{display:inline-flex;gap:6px;align-items:center;min-height:44px;padding:4px 2px;border:0;background:none;color:inherit;opacity:.75;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
   .post-actions button:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
   #delete-post{color:#c0392b}
-  .delete-dialog { background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 14px; padding: 22px; width: min(380px, calc(100vw - 32px)); }
+  .delete-dialog { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 14px; padding: 22px; width: min(380px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; }
   .delete-dialog::backdrop { background: rgba(20,18,16,0.55); }
-  .delete-dialog__row { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+  .delete-dialog__row { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; padding-top: 12px; background: var(--color-bg, #fbf9f5); }
   .delete-dialog__row button { padding: 8px 16px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
   .delete-dialog__danger { background: #c0392b !important; border-color: #c0392b !important; color: #fff !important; }
   .yt { position: relative; display: block; width: 100%; max-width: 720px; margin-top: 18px; padding: 0; border: 0; border-radius: 14px; overflow: hidden; cursor: pointer; background: #000; aspect-ratio: 16 / 9; }
   .yt img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: .92; }
   .yt__play { position: absolute; inset: 0; display: grid; place-items: center; font-size: 30px; color: #fff; text-shadow: 0 2px 14px rgba(0,0,0,.6); }
-  .yt-lightbox { border: 0; padding: 0; background: #000; width: min(960px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); border-radius: 14px; overflow: hidden; position: relative; }
-  .yt-lightbox::backdrop { background: rgba(10,9,8,.82); }
-  .yt-lightbox__frame { aspect-ratio: 16 / 9; }
+  /* Near-fullscreen, centered (Skool pattern): as wide as the viewport
+     allows while the 16/9 frame still fits the viewport height. */
+  .yt-lightbox { border: 0; padding: 0; background: #000; width: min(96vw, calc(96dvh * 16 / 9)); max-width: 96vw; max-height: 96dvh; margin: auto; border-radius: 14px; overflow: visible; }
+  .yt-lightbox::backdrop { background: rgba(10,9,8,.92); }
+  .yt-lightbox__frame { width: 100%; height: 100%; max-height: 96dvh; aspect-ratio: 16 / 9; border-radius: inherit; overflow: hidden; }
   .yt-lightbox__frame iframe { width: 100%; height: 100%; border: 0; display: block; }
-  .yt-lightbox__close { position: absolute; top: 8px; right: 8px; z-index: 1; width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(0,0,0,.55); color: #fff; font-size: 17px; cursor: pointer; }
+  /* Close sits at the viewport corner, not the (possibly letterboxed) frame. */
+  .yt-lightbox__close { position: fixed; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); z-index: 2; width: 48px; height: 48px; border-radius: 50%; border: 0; background: rgba(0,0,0,.55); color: #fff; font-size: 18px; cursor: pointer; }
+  .yt-lightbox__close:hover, .yt-lightbox__close:focus-visible { background: rgba(0,0,0,.85); }
   @media (max-width: 640px) {
     .title { font-size: 23px; }
     .post-image { border-radius: 12px; }
     .post-actions{gap:14px}
     .yt { max-width: none; border-radius: 12px; }
-    .yt-lightbox { width: 100vw; max-height: 100dvh; border-radius: 0; }
+    .yt-lightbox { width: min(100vw, calc(100dvh * 16 / 9)); max-width: 100vw; max-height: 100dvh; border-radius: 0; }
+    .yt-lightbox__frame { max-height: 100dvh; }
   }
 .post-menu{position:relative;display:inline-block}.post-menu summary{cursor:pointer;list-style:none;padding:4px 8px;min-height:44px;display:inline-flex;align-items:center}.post-menu summary::-webkit-details-marker{display:none}.post-menu__pop{position:absolute;left:0;box-shadow:0 10px 30px rgba(0,0,0,.14);top:100%;background:var(--cm-bg,#fff);border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:8px;padding:6px;display:flex;flex-direction:column;z-index:20;min-width:140px}.post-menu__pop button{text-align:left;background:none;border:0;padding:8px;cursor:pointer;color:inherit}
 </style>

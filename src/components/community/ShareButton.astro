@@ -45,7 +45,12 @@ const intents = [
       // ancestors (shell overflow-x clip, rail card overflow hidden)
       // and never extends past the left edge from a left-side trigger.
       // Mobile keeps the CSS bottom sheet.
-      if (window.innerWidth > 640) placeMenu(btn, menu, "start");
+      // Triggers on the right half (post title row) align the menu to
+      // their right edge; left-side triggers open rightward.
+      if (window.innerWidth > 640) {
+        const rect = btn.getBoundingClientRect();
+        placeMenu(btn, menu, rect.right > window.innerWidth / 2 ? "end" : "start");
+      }
       (menu.querySelector("button:not([hidden]), a") as HTMLElement | null)?.focus();
     };
     btn.addEventListener("click", () => { menu.hidden ? open() : close(); });
