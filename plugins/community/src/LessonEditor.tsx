@@ -76,14 +76,15 @@ const SlashCommands = Extension.create({
             el.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - el.offsetWidth - 8))}px`;
             const below = rect.bottom + 6;
             const fitsBelow = below + el.offsetHeight <= window.innerHeight - 8;
-            el.style.top = `${fitsBelow || rect.top - el.offsetHeight - 6 < 8 ? below : rect.top - el.offsetHeight - 6}px`;
+            const top = fitsBelow || rect.top - el.offsetHeight - 6 < 8 ? below : rect.top - el.offsetHeight - 6;
+            el.style.top = `${Math.min(Math.max(8, top), Math.max(8, window.innerHeight - el.offsetHeight - 8))}px`;
           };
           const paint = () => {
             if (!el) return;
             el.innerHTML = items
               .map(
                 (i, idx) =>
-                  `<div data-idx="${idx}" style="padding:7px 12px;cursor:pointer;border-radius:6px;${idx === selected ? "background:rgba(127,127,127,.25)" : ""}">${i.title}</div>`,
+                  `<div data-idx="${idx}" style="display:flex;align-items:center;min-height:44px;padding:10px 12px;box-sizing:border-box;cursor:pointer;border-radius:6px;${idx === selected ? "background:rgba(127,127,127,.25)" : ""}">${i.title}</div>`,
               )
               .join("");
             el.querySelectorAll("[data-idx]").forEach((node) => {
@@ -100,7 +101,7 @@ const SlashCommands = Extension.create({
               commandFn = props.command;
               el = document.createElement("div");
               el.style.cssText =
-                "position:fixed;z-index:9999;background:#fff;color:#1c1a18;border:1px solid rgba(127,127,127,.4);border-radius:10px;padding:6px;box-shadow:0 10px 32px rgba(0,0,0,.2);font-size:13.5px;min-width:180px";
+                "position:fixed;z-index:9999;background:var(--color-bg,#fbf9f5);color:inherit;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:10px;padding:6px;box-shadow:0 10px 32px rgba(0,0,0,.2);font-size:13.5px;min-width:min(180px,calc(100vw - 16px));max-width:calc(100vw - 16px);max-height:min(320px,60dvh);overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box";
               document.body.appendChild(el);
               paint();
               place(props.clientRect?.());

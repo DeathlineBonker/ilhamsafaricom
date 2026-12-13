@@ -3,6 +3,7 @@
 // all state and handlers stay in the tabs.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { placeMenu, clearMenuPosition } from "../menu-position";
 
 export function Skeleton({ label = "Loading…" }: { label?: string }) {
   return (
@@ -138,6 +139,28 @@ export function EmptyState({ children }: { children: ReactNode }) {
 export function OverflowMenu({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // Fixed + viewport-clamped placement (menu-position.ts, same as the
+  // post/share menus) so the menu cannot clip at a screen or window edge.
+  useEffect(() => {
+    if (!open || !triggerRef.current || !menuRef.current) return;
+    const menu = menuRef.current;
+    placeMenu(triggerRef.current, menu, "end");
+    const close = () => setOpen(false);
+    // Scrolling inside the menu itself must not close it.
+    const onScroll = (e: Event) => {
+      if (!menu.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", onScroll, true);
+      clearMenuPosition(menu);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -159,6 +182,7 @@ export function OverflowMenu({ children }: { children: ReactNode }) {
     <div className="cm-menu-wrap" ref={ref}>
       <button
         type="button"
+        ref={triggerRef}
         className="cm-icon-btn"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -168,7 +192,7 @@ export function OverflowMenu({ children }: { children: ReactNode }) {
         ⋯
       </button>
       {open && (
-        <div className="cm-menu" role="menu" onClick={() => setOpen(false)}>
+        <div className="cm-menu" role="menu" ref={menuRef} onClick={() => setOpen(false)}>
           {children}
         </div>
       )}
