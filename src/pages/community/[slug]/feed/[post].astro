@@ -252,6 +252,10 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
       iframe.title = "YouTube video";
       iframe.allow = "accelerometer; autoplay; encrypted-media; picture-in-picture";
       iframe.allowFullscreen = true;
+      // Inline size too: this iframe is created in JS, so it never gets
+      // Astro's scoped-style class and a scoped `iframe {}` rule cannot
+      // reach it (that left it at the 300x150 default, top-left).
+      iframe.style.cssText = "position:absolute;inset:0;width:100%;height:100%;border:0;display:block";
       ytFrame.appendChild(iframe);
       ytTrigger = btn as HTMLElement;
       prevOverflow = document.body.style.overflow;
@@ -309,8 +313,9 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
      allows while the 16/9 frame still fits the viewport height. */
   .yt-lightbox { border: 0; padding: 0; background: #000; width: min(96vw, calc(96dvh * 16 / 9)); max-width: 96vw; max-height: 96dvh; margin: auto; border-radius: 14px; overflow: visible; }
   .yt-lightbox::backdrop { background: rgba(10,9,8,.92); }
-  .yt-lightbox__frame { width: 100%; height: 100%; max-height: 96dvh; aspect-ratio: 16 / 9; border-radius: inherit; overflow: hidden; }
-  .yt-lightbox__frame iframe { width: 100%; height: 100%; border: 0; display: block; }
+  .yt-lightbox__frame { position: relative; width: 100%; max-height: 96dvh; aspect-ratio: 16 / 9; border-radius: inherit; overflow: hidden; }
+  /* :global — the iframe is JS-created and carries no Astro scope class. */
+  .yt-lightbox__frame :global(iframe) { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
   /* Close sits at the viewport corner, not the (possibly letterboxed) frame. */
   .yt-lightbox__close { position: fixed; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); z-index: 2; width: 48px; height: 48px; border-radius: 50%; border: 0; background: rgba(0,0,0,.55); color: #fff; font-size: 18px; cursor: pointer; }
   .yt-lightbox__close:hover, .yt-lightbox__close:focus-visible { background: rgba(0,0,0,.85); }
