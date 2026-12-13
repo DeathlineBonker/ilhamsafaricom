@@ -411,8 +411,8 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
   .event__meta { margin: 4px 0 0; font-size: 13.5px; opacity: 0.7; }
   @media (max-width: 640px) { .event__thumb { flex-basis: 92px; } }
   .event__actions { display: flex; gap: 8px; align-items: center; margin-top: 14px; flex-wrap: wrap; }
-  .rsvp { font: inherit; font-size: 13.5px; font-weight: 650; padding: 7px 16px; border-radius: 999px; cursor: pointer; background: none; color: inherit; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); transition: background 150ms ease, color 150ms ease; }
-  .rsvp--on { background: #3f5244; border-color: #3f5244; color: #fbf9f5; }
+  .rsvp { font: inherit; font-size: 13.5px; font-weight: 650; padding: 6px 2px; cursor: pointer; background: none; color: inherit; opacity:.75; border: 0; }
+  .rsvp--on { opacity:1; text-decoration:underline; text-underline-offset:4px; text-decoration-thickness:2px; }
   .rsvp:disabled { opacity: 0.55; cursor: wait; }
   @media (prefers-reduced-motion: reduce) { .rsvp { transition: none; } }
   .join-link { font-size: 13.5px; font-weight: 650; color: inherit; }
@@ -436,7 +436,7 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
 
   .cal-add { border: 0; cursor: pointer; font: inherit; }
   .event-admin { display: flex; gap: 8px; margin: 16px 24px 0; }
-  .event-admin__btn { font: inherit; font-size: 13.5px; font-weight: 650; padding: 7px 16px; border-radius: 999px; cursor: pointer; background: none; color: inherit; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); }
+  .event-admin__btn { font: inherit; font-size: 13.5px; font-weight: 650; padding: 6px 2px; cursor: pointer; background: none; color: inherit; opacity:.75; border: 0; }
   .event-admin__btn--danger { color: #d92d20; border-color: color-mix(in srgb, #d92d20 45%, transparent); }
   .event-editor { margin: auto; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 24px; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); overflow: auto; position: relative; box-sizing: border-box; }
   .event-editor::backdrop { background: rgba(20,18,16,0.55); }
