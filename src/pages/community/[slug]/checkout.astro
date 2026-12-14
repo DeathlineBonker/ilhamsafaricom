@@ -99,6 +99,7 @@ const invalidOrder = !!orderId && !order;
   {order && order.status === "pending" && (
     <div class="co-card" id="co" data-order={order.id}>
       <p class="co-plan">{snapshot?.title ?? `${TIER_LABELS[orderTier]} membership`}</p>
+      <p class="co-status-label"><strong>Status: Pending</strong> — waiting for your payment. Your access activates after payment is confirmed.</p>
       {snapshot?.periodLabel && <p class="co-period">{snapshot.periodLabel}</p>}
       <p class="co-total">{formatIdr(order.total)}</p>
       {order.method === "xendit" || order.method === "mayar" || order.method === "stripe" || order.method === "singapay" ? (

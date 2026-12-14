@@ -213,12 +213,12 @@ function PaymentPage() {
             <td>{o.method === "manual-bank" ? "Manual bank" : o.method === "xendit" ? "Xendit" : o.method === "mayar" ? "Mayar" : o.method === "stripe" ? "Stripe" : o.method === "singapay" ? "SingaPay" : "Moota"}</td>
             <td>{money(o)}</td>
             <td className={`pay-badge pay-${o.status}`}>{o.status}</td>
-            <td>{o.status === "paid" || o.status === "refunded" ? <>
+            <td>
               <span className={`pay-badge pay-ful-${o.fulfillment_status ?? "pending"}`}>
                 {o.fulfillment_status ?? "pending"}</span>
               {o.fulfillment_status === "failed" && o.fulfillment_error &&
                 <span className="pay-sub">{o.fulfillment_error}</span>}
-            </> : "—"}</td>
+            </td>
             <td>{o.created_at.slice(0, 16).replace("T", " ")}</td>
             <td><div className="pay-actions">
               {(o.status === "pending" || o.status === "expired") &&
@@ -229,7 +229,7 @@ function PaymentPage() {
                 <button className="pay-btn pay-ghost" disabled={busy}
                   onClick={() => { if (window.confirm("Cancel this pending order? The buyer will need a new order to pay."))
                     void call("cancel", o.id); }}>Cancel</button>}
-              {o.status === "paid" && o.fulfillment_status !== "done" &&
+              {o.status === "paid" && o.fulfillment_status === "failed" &&
                 <button className="pay-btn pay-ghost" disabled={busy}
                   onClick={() => void call("retry-fulfillment", o.id)}>Retry fulfillment</button>}
               {o.status === "paid" &&

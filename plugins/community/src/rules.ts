@@ -306,6 +306,24 @@ export function effectiveEntitlement(
   return best;
 }
 
+/** Ordered access segments from now: current tier until its expiry,
+ *  then the fallback tier that takes over, etc. Lets Plans say
+ *  "VIP until 2027-01-13, then Premium until 2027-01-20". */
+export function entitlementTimeline(
+  grants: EntitlementGrant[], now = new Date(),
+): EffectiveEntitlement[] {
+  const segments: EffectiveEntitlement[] = [];
+  let cursor = now;
+  for (let i = 0; i < 8; i++) {
+    const eff = effectiveEntitlement(grants, cursor);
+    if (eff.tier === "standard") break;
+    segments.push(eff);
+    if (eff.expires_at === null) break;
+    cursor = new Date(new Date(eff.expires_at).getTime() + 1000);
+  }
+  return segments;
+}
+
 /** Expiry for a new grant: same-tier renewals stack on the latest active
  *  same-tier expiry; other tiers start now (a lower grant recorded while
  *  a higher tier is active still counts from today — it is fallback

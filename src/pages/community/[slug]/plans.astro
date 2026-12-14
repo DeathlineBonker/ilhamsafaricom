@@ -5,7 +5,7 @@ import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, canReadInside, durationLabel } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
-import { listOffers, listTiers, memberTier, trialClaimed } from "../../../../plugins/community/src/tiers";
+import { listOffers, listTiers, memberEntitlementTimeline, memberTier, trialClaimed } from "../../../../plugins/community/src/tiers";
 import { cacheControlFor } from "../../../../plugins/community/src/seo";
 
 const { slug } = Astro.params;
@@ -17,14 +17,18 @@ Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility
 const memberStatus = user ? await ensureMember(community.id, user) : null;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
-const [memberCount, tiers, current, viewer, offers, trialUsed] = await Promise.all([
+const [memberCount, tiers, current, viewer, offers, trialUsed, timeline] = await Promise.all([
   countMembers(community.id),
   listTiers(),
   user ? memberTier(user.id) : Promise.resolve("standard" as const),
   user ? viewerMembership(user.id).catch(() => null) : Promise.resolve(null),
   listOffers(true).catch(() => []),
   user ? trialClaimed(user.id).catch(() => true) : Promise.resolve(true),
+  user ? memberEntitlementTimeline(user.id).catch(() => []) : Promise.resolve([]),
 ]);
+const timelineLabel = timeline.map((seg, i) =>
+  `${i === 0 ? "" : "then "}${TIER_LABELS[seg.tier]}${seg.expires_at ? ` until ${seg.expires_at.slice(0,10)}` : " lifetime"}`,
+).join(", ");
 const joinedLabel = viewer?.joined_at
   ? new Date(viewer.joined_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
   : "";
@@ -78,7 +82,7 @@ const RANK = { standard: 0, premium: 1, vip: 2 } as const;
   {user && isActiveMember && current === "standard" && !trialUsed && viewer?.is_owner !== 1 && (
     <div class="plans-foot"><button type="button" id="trial-btn" class="plan__join">Try Premium free for 7 days</button> <span id="trial-msg" role="status"></span><p>No card, no auto-charge. After 7 days you return to Standard unless you choose a Premium offer above.</p></div>
   )}
-  {user && <p class="plans-foot">You're currently on {TIER_LABELS[current]}{joinedLabel ? ` · Member since ${joinedLabel}` : ""}.</p>}
+  {user && <p class="plans-foot">You're currently on {TIER_LABELS[current]}{timeline.length > 1 ? ` — ${timelineLabel}` : ""}{joinedLabel ? ` · Member since ${joinedLabel}` : ""}.</p>}
   {isActiveMember && viewer?.is_owner === 1 && <p class="plans-foot">You own this community.</p>}
   {canLeave && (
     <section class="leave" aria-label="Leave group">

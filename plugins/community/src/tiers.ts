@@ -1,7 +1,7 @@
 // Tier data door (Slice 3). Fixed Skool slots: standard, premium, vip.
 import { COMMUNITY_ID } from "./constants";
 import {
-  TIER_SLOTS, canAccess, effectiveEntitlement, grantExpiry, levelForPoints,
+  TIER_SLOTS, canAccess, effectiveEntitlement, entitlementTimeline, grantExpiry, levelForPoints,
   requireExplicitDuration, tierRank,
   type EffectiveEntitlement, type EntitlementGrant, type OfferRow, type TierRow, type TierSlot,
 } from "./rules";
@@ -209,6 +209,11 @@ export async function memberEntitlement(userId: string): Promise<EffectiveEntitl
     return { tier: "standard", expires_at: null, active: false };
   const tier = (TIER_SLOTS as readonly string[]).includes(row.tier) ? row.tier as TierSlot : "standard";
   return { tier, expires_at: tier === "standard" ? null : row.tier_expires_at, active: true };
+}
+
+/** Access segments for display: current tier, then fallback tiers. */
+export async function memberEntitlementTimeline(userId: string): Promise<EffectiveEntitlement[]> {
+  return entitlementTimeline(await loadGrants(userId));
 }
 
 export async function memberTier(userId: string): Promise<TierSlot> {
