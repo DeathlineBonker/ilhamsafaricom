@@ -1,5 +1,6 @@
 ---
 import { linkify, relativeTime, type CommentRow } from "../../../plugins/community/src/rules";
+import Avatar from "./Avatar.astro";
 
 interface Props { comments: CommentRow[]; canComment: boolean; postId: string; viewerName?: string; viewerId?: string; viewerRole?: number; postAuthorId?: string;
   // Gate Stage 3: set when the comment minimum level locks this viewer.
@@ -8,13 +9,12 @@ const { comments, canComment, postId, viewerName = "", viewerId = "", viewerRole
 const canPin = viewerId !== "" && (viewerId === postAuthorId || viewerRole >= 20);
 const top = comments.filter((c) => !c.parent_id);
 const replies = (id: string) => comments.filter((c) => c.parent_id === id);
-const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 ---
 
 <section class="comments" data-post={postId}>
   {top.map((c) => (
     <div class="comment">
-      <span class="comment__avatar">{initials(c.author_name)}</span>
+      <Avatar name={c.author_name} avatarUrl={c.author_avatar_url} size={32} />
       <div>
         <strong>{c.author_name || "Member"}</strong> <span class="comment__time">{relativeTime(c.created_at)}</span>{c.pinned === 1 && <span class="comment__pinned">📌 Pinned</span>}
         <p data-raw={c.deleted_at ? "" : c.body} set:html={c.deleted_at ? "This comment was deleted." : linkify(c.body, { youtube: true })} />
@@ -27,7 +27,7 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
         {canPin && !c.deleted_at && <button class="comment__reply" data-pin-comment={c.id} data-pinned={c.pinned === 1 ? "1" : "0"} type="button">{c.pinned === 1 ? "Unpin" : "Pin"}</button>}
         {replies(c.id).map((r) => (
           <div class="comment comment--reply">
-            <span class="comment__avatar">{initials(r.author_name)}</span>
+            <Avatar name={r.author_name} avatarUrl={r.author_avatar_url} size={32} />
             <div>
               <strong>{r.author_name || "Member"}</strong> <span class="comment__time">{relativeTime(r.created_at)}</span>
               <p data-raw={r.deleted_at ? "" : r.body} set:html={r.deleted_at ? "This comment was deleted." : linkify(r.body, { youtube: true })} />
@@ -58,6 +58,7 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
 
 <script>
   import { initWysiwyg } from "../../../plugins/community/src/wysiwyg";
+  import { linkify as renderRich } from "../../../plugins/community/src/richtext";
   const form = document.getElementById("comment-form") as HTMLFormElement | null;
   document.querySelectorAll("[data-reply]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -118,7 +119,7 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
       const who = document.createElement("strong");
       who.textContent = form.dataset.viewer || "You";
       const para = document.createElement("p");
-      para.textContent = editor?.getText() ?? String(data.get("body") ?? "");
+      para.innerHTML = renderRich(editor?.getText() ?? String(data.get("body") ?? ""), { youtube: true });
       const inner = document.createElement("div");
       inner.appendChild(who); inner.appendChild(para);
       div.appendChild(inner);
@@ -204,7 +205,6 @@ const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 
     #comment-form textarea { font-size: 16px; }
     #comment-form button[type="submit"] { min-height: 48px; padding: 10px 22px; }
   }
-  .comment__avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); flex: none; }
   .comment strong { font-size: 14px; }
   .comment p { margin: 3px 0; font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; }
   .comment__meta { font-size: 12.5px; opacity: 0.65; }

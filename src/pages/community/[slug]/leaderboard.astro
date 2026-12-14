@@ -2,6 +2,8 @@
 // Leaderboards, Skool 1:1: no rail, self card + level ladder, three
 // period cards side by side (top 10, medals), points explainer modal.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import Avatar from "../../../components/community/Avatar.astro";
+import { avatarUrlFromIdentity } from "../../../../plugins/community/src/rules";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { leaderboard, levelDistribution, levelUnlocks, memberLevel } from "../../../../plugins/community/src/gamification";
@@ -38,8 +40,6 @@ for (const [min, label] of [
 ] as const) {
   if (min > 1) (ladderUnlocks[min] ??= []).push(label);
 }
-const initialsOf = (name: string) =>
-  (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 const myLevel = me.level;
 const toNext = me.toNext;
 const ringPct = me.pct;
@@ -57,7 +57,7 @@ const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "sho
     {user ? (
       <div class="self">
         <span class="ring" style={`background: conic-gradient(#2563eb ${ringPct}%, color-mix(in srgb, currentColor 14%, transparent) 0)`}>
-          <span class="self__avatar">{initialsOf(user.name ?? "Member")}<i>{myLevel}</i></span>
+          <Avatar name={user.name ?? "Member"} avatarUrl={avatarUrlFromIdentity(user)} size={70} level={myLevel} />
         </span>
         <div>
           <strong class="self__name">{user.name || "Member"}</strong>
@@ -114,7 +114,7 @@ const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "sho
           {b.rows.map((r, i) => (
             <li class:list={[{ "row--me": user?.id === r.user_id }]}>
               <span class:list={["rank", i < 3 && `rank--${i + 1}`]}>{i + 1}</span>
-              <span class="avatar">{initialsOf(r.display_name)}</span>
+              <Avatar name={r.display_name} avatarUrl={r.avatar_url} size={34} />
               <span class="name">{r.display_name || "Member"}{r.is_owner === 1 && <span title="Owner"> 👑</span>}
                 {user?.id === r.user_id && <small class="you">You</small>}</span>
               <strong class="pts">{b.plus && r.points > 0 ? `+${r.points}` : r.points}</strong>
@@ -151,8 +151,6 @@ const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "sho
   @media (max-width: 760px) { .top { grid-template-columns: 1fr; } }
   .self { display: flex; gap: 16px; align-items: center; }
   .ring { width: 88px; height: 88px; border-radius: 50%; display: grid; place-items: center; flex: none; }
-  .self__avatar { position: relative; width: 70px; height: 70px; border-radius: 50%; display: grid; place-items: center; font-size: 22px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); border: 3px solid var(--color-bg, #fbf9f5); }
-  .self__avatar i { position: absolute; right: -4px; bottom: -4px; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 12px; font-style: normal; display: grid; place-items: center; border: 2px solid var(--color-bg, #fff); }
   .self__name { font-size: 18px; }
   .self__level { margin: 2px 0; color: #2563eb; font-weight: 650; font-size: 14.5px; }
   .self__next { margin: 0; font-size: 13.5px; opacity: 0.75; display: flex; align-items: center; gap: 6px; }
@@ -183,7 +181,6 @@ const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "sho
   .rank--1 { background: var(--color-highlight); color: #1c1a18; opacity: 1; }
   .rank--2 { background: #c9ccd1; color: #1c1a18; opacity: 1; }
   .rank--3 { background: #d99a5c; color: #1c1a18; opacity: 1; }
-  .avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); flex: none; }
   .name { flex: 1; min-width: 0; font-weight: 650; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .you { margin-left: 6px; font-size: 11px; font-weight: 750; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.65; }
   .pts { color: #2563eb; font-size: 14.5px; }

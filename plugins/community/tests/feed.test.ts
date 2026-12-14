@@ -25,7 +25,7 @@ describe("slugifyCategory", () => {
   });
 });
 
-import { linkify, createPostSchema, splitFirstLineTitle } from "../src/rules";
+import { linkify, createPostSchema, postDisplay, richExcerpt, splitFirstLineTitle } from "../src/rules";
 describe("linkify (Feed Depth)", () => {
   test("wraps http(s) urls, trailing punctuation outside", () => {
     expect(linkify("see https://example.com/a.")).toContain('<a href="https://example.com/a"');
@@ -49,6 +49,35 @@ describe("linkify (Feed Depth)", () => {
   test("first line is the title (one-box composer)", () => {
     expect(splitFirstLineTitle("My title\nBody line\nmore")).toEqual({ title: "My title", body: "Body line\nmore" });
     expect(splitFirstLineTitle("Only title")).toEqual({ title: "Only title", body: "" });
+  });
+  test("media/URL first line never becomes the title (owner bug)", () => {
+    const media = "/api/community/media/community/abc-123.png";
+    expect(splitFirstLineTitle(`${media}\ntest`)).toEqual({ title: "test", body: media });
+    expect(splitFirstLineTitle(`https://www.youtube.com/watch?v=dQw4w9WgXcQ\nWatch this`))
+      .toEqual({ title: "Watch this", body: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" });
+    expect(splitFirstLineTitle("https://example.com/a\n@henry\nReal title\nbody"))
+      .toEqual({ title: "Real title", body: "https://example.com/a\n@henry\nbody" });
+    expect(splitFirstLineTitle(media)).toEqual({ title: "Photo post", body: media });
+    expect(splitFirstLineTitle("https://youtu.be/dQw4w9WgXcQ"))
+      .toEqual({ title: "Video post", body: "https://youtu.be/dQw4w9WgXcQ" });
+    expect(splitFirstLineTitle("")).toEqual({ title: "", body: "" });
+  });
+  test("legacy media-title posts display as image + real title", () => {
+    const media = "/api/community/media/community/abc-123.png";
+    expect(postDisplay(media, "test")).toEqual({ title: "test", body: media });
+    expect(linkify(postDisplay(media, "test").body)).toContain(`<img src="${media}"`);
+    expect(postDisplay(media, "")).toEqual({ title: "Photo post", body: media });
+    expect(postDisplay("Normal", "body")).toEqual({ title: "Normal", body: "body" });
+  });
+  test("bold/italic/mention render, still escape-first", () => {
+    const out = linkify("**hi** and *there* @henry <script>x</script>");
+    expect(out).toContain("<strong>hi</strong>");
+    expect(out).toContain("<em>there</em>");
+    expect(out).toContain("@henry</span>");
+    expect(out).not.toContain("<script>");
+    expect(linkify("mail a@b.example")).not.toContain("<span");
+    expect(richExcerpt("/api/community/media/community/abc-123.png\n**Hello** world"))
+      .toBe("Hello world");
   });
   test("image_url only own media", () => {
     expect(createPostSchema.safeParse({ title: "t", image_url: "/api/community/media/community/abc-123.png" }).success).toBe(true);

@@ -7,6 +7,8 @@ import {
   levelForPoints,
   levelGateMessage,
   slugifyCategory,
+  postDisplay,
+  richExcerpt,
   slugifyPostTitle,
   type Category,
   type CommentRow,
@@ -82,6 +84,7 @@ export async function deleteCategory(id: string): Promise<Category[]> {
 
 const POST_SELECT = `
   SELECT p.id, p.slug, p.author_id, COALESCE(pr.display_name, '') AS author_name,
+         COALESCE(pr.avatar_url, '') AS author_avatar_url,
          c.slug AS category_slug, c.label AS category_label,
          p.title, p.body, p.status, p.pinned, p.created_at, p.image_url, p.edited_at,
          (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'post' AND l.target_id = p.id) AS like_count,
@@ -93,11 +96,21 @@ const POST_SELECT = `
          (SELECT m3.joined_at FROM community_memberships m3 WHERE m3.community_id = p.community_id AND m3.user_id = p.author_id) AS author_joined_at,
          COALESCE(pr.bio, '') AS author_bio,
          (SELECT GROUP_CONCAT(name, '|') FROM (
-            SELECT DISTINCT COALESCE(cp.display_name, 'Member') AS name
+            SELECT COALESCE(cp.display_name, 'Member') AS name,
+                   COALESCE(cp.avatar_url, '') AS avatar_url
             FROM community_comments cm
             LEFT JOIN community_profiles cp ON cp.user_id = cm.author_id
             WHERE cm.post_id = p.id AND cm.status = 'published' AND cm.deleted_at IS NULL
-            ORDER BY cm.created_at DESC LIMIT 5)) AS commenter_names
+            GROUP BY cm.author_id
+            ORDER BY MAX(cm.created_at) DESC, cm.author_id LIMIT 5)) AS commenter_names,
+         (SELECT GROUP_CONCAT(avatar_url, '|') FROM (
+            SELECT COALESCE(cp.display_name, 'Member') AS name,
+                   COALESCE(cp.avatar_url, '') AS avatar_url
+            FROM community_comments cm
+            LEFT JOIN community_profiles cp ON cp.user_id = cm.author_id
+            WHERE cm.post_id = p.id AND cm.status = 'published' AND cm.deleted_at IS NULL
+            GROUP BY cm.author_id
+            ORDER BY MAX(cm.created_at) DESC, cm.author_id LIMIT 5)) AS commenter_avatars
   FROM community_posts p
   LEFT JOIN community_profiles pr ON pr.user_id = p.author_id
   LEFT JOIN community_categories c ON c.id = p.category_id`;
@@ -186,6 +199,7 @@ export async function listComments(
   const ph = parentIds.map(() => "?").join(",");
   const rows = await db.prepare(
     `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
+            COALESCE(pr.avatar_url, '') AS author_avatar_url,
             CASE WHEN cm.deleted_at IS NULL THEN cm.body ELSE '' END AS body, cm.status, cm.created_at, cm.deleted_at,
             (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'comment' AND l.target_id = cm.id) AS like_count,
             (cm.id = (SELECT pinned_comment_id FROM community_posts WHERE id = cm.post_id)) AS pinned
@@ -468,6 +482,7 @@ export async function moderationQueue(page = 1): Promise<ModerationQueue & { tot
   const comments = commentIds.length
     ? (await db.prepare(
         `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
+                COALESCE(pr.avatar_url, '') AS author_avatar_url,
                 CASE WHEN cm.deleted_at IS NULL THEN cm.body ELSE '' END AS body, cm.status, cm.created_at, cm.deleted_at, 0 AS like_count, cm.post_id, p.title AS post_title
          FROM community_comments cm
          JOIN community_posts p ON p.id = cm.post_id
@@ -483,14 +498,18 @@ export async function moderationQueue(page = 1): Promise<ModerationQueue & { tot
   const items: QueueItem[] = rows.flatMap((r): QueueItem[] => {
     if (r.kind === "post") {
       const p = postById.get(r.id);
-      return p ? [{ kind: "post" as const, id: p.id, author_id: p.author_id, author_name: p.author_name,
-        title: p.title, excerpt: p.body.slice(0, 240), category_label: p.category_label,
-        post_id: p.id, post_title: p.title, created_at: p.created_at }] : [];
+      if (!p) return [];
+      const d = postDisplay(p.title, p.body);
+      return [{ kind: "post" as const, id: p.id, author_id: p.author_id, author_name: p.author_name,
+        title: d.title, excerpt: d.body.slice(0, 240), category_label: p.category_label,
+        post_id: p.id, post_title: d.title, created_at: p.created_at }];
     }
     const c = commentById.get(r.id);
     return c ? [{ kind: "comment" as const, id: c.id, author_id: c.author_id, author_name: c.author_name,
-      title: c.body.slice(0, 120), excerpt: c.body.slice(0, 240), category_label: null,
-      post_id: (c as { post_id?: string }).post_id ?? "", post_title: c.post_title, created_at: c.created_at }] : [];
+      title: richExcerpt(c.body, 120) || postDisplay(c.body.split("\n")[0] ?? "", "").title,
+      excerpt: c.body.slice(0, 240), category_label: null,
+      post_id: (c as { post_id?: string }).post_id ?? "",
+      post_title: postDisplay(c.post_title, "").title, created_at: c.created_at }] : [];
   });
   return { posts, comments, items, total, page: current, pages };
 }

@@ -21,6 +21,7 @@ export interface MemberRow {
   user_id: string;
   email: string;
   display_name: string;
+  avatar_url?: string;
   status: string;
   joined_at: string;
   tier: string;
@@ -84,7 +85,7 @@ export interface OverviewStats {
   visibility: string;
   active_invites: number;
   tier_counts: Record<string, number>;
-  recent_members: { user_id: string; display_name: string; email: string; tier: string; joined_at: string }[];
+  recent_members: { user_id: string; display_name: string; avatar_url?: string; email: string; tier: string; joined_at: string }[];
   joined_30d: number;
   admin_log: AdminLogEntry[];
 }
@@ -117,6 +118,7 @@ export interface PostRow {
   slug?: string | null;
   author_id: string;
   author_name: string;
+  author_avatar_url?: string;
   category_slug: string | null;
   category_label: string | null;
   title: string;
@@ -130,6 +132,7 @@ export interface PostRow {
   created_at: string;
   last_comment_at: string | null;
   commenter_names: string | null;
+  commenter_avatars?: string | null;
   author_points?: number;
   author_is_owner?: number;
   author_tier?: string;
@@ -142,6 +145,7 @@ export interface CommentRow {
   parent_id: string | null;
   author_id: string;
   author_name: string;
+  author_avatar_url?: string;
   body: string;
   status: ContentStatus;
   like_count: number;
@@ -170,59 +174,9 @@ export const editPostSchema = z.object({
   image_url: postImageUrlSchema,
 });
 
-// Safe auto-link: escape everything first, then wrap http(s) URLs only.
-// Trailing punctuation stays outside the link. Output is HTML-safe.
-// First line = title, rest = body (one-box composer, audit v2 #1).
-export function splitFirstLineTitle(text: string): { title: string; body: string } {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
-  const title = (lines.shift() ?? "").trim().slice(0, 200);
-  return { title, body: lines.join("\n").trim() };
-}
-export function linkify(text: string, opts: { youtube?: boolean } = {}): string {
-  const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-  // Uploaded media is a relative URL; render it as an image too, so an
-  // image inserted inline in the WYSIWYG composer shows in the post.
-  const withMedia = esc.replace(/\/api\/community\/media\/community\/[A-Za-z0-9-]+\.(?:png|jpg|webp|gif)/g,
-    (m) => `<img src="${m}" alt="" loading="lazy" style="display:block;max-width:100%;border-radius:10px;margin:8px 0" />`);
-  return withMedia.replace(/https?:\/\/[^\s<]+/g, (m) => {
-    const trail = m.match(/[.,;:!?)]+$/)?.[0] ?? "";
-    const url = trail ? m.slice(0, -trail.length) : m;
-    const yt = opts.youtube ? youtubeIdFromUrl(url.replace(/&amp;/g, "&")) : null;
-    if (yt)
-      return `<span style="display:block;aspect-ratio:16/9;margin:8px 0"><iframe src="https://www.youtube-nocookie.com/embed/${yt}" title="YouTube video" loading="lazy" allowfullscreen style="width:100%;height:100%;border:0;border-radius:10px"></iframe></span>${trail}`;
-    if (/\.(png|jpe?g|webp|gif)(\?[^\s]*)?$/i.test(url))
-      return `<img src="${url}" alt="" loading="lazy" style="display:block;max-width:100%;border-radius:10px;margin:8px 0" />${trail}`;
-    return `<a href="${url}" target="_blank" rel="noopener noreferrer nofollow">${url}</a>${trail}`;
-  });
-}
-
-// YouTube links in a post body become playable embeds on the detail page
-// (Skool pattern). Strict host/path + 11-char id validation: a lookalike
-// host or malformed id never reaches an iframe src.
-export function youtubeIdFromUrl(url: string): string | null {
-  let u: URL;
-  try { u = new URL(url); } catch { return null; }
-  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
-  const host = u.hostname.replace(/^www\.|^m\./, "");
-  let id: string | null = null;
-  if (host === "youtu.be") id = u.pathname.split("/")[1] ?? null;
-  else if (host === "youtube.com" || host === "youtube-nocookie.com") {
-    if (u.pathname === "/watch") id = u.searchParams.get("v");
-    else id = u.pathname.match(/^\/(?:shorts|live|embed|v)\/([^/?#]+)/)?.[1] ?? null;
-  }
-  return id && /^[\w-]{11}$/.test(id) ? id : null;
-}
-export function extractYouTubeIds(text: string, max = 3): string[] {
-  const ids: string[] = [];
-  for (const m of text.matchAll(/https?:\/\/[^\s<>"']+/g)) {
-    const clean = m[0].replace(/[.,;:!?)]+$/, "");
-    const id = youtubeIdFromUrl(clean);
-    if (id && !ids.includes(id)) ids.push(id);
-    if (ids.length >= max) break;
-  }
-  return ids;
-}
+// Rich-text capture/render rules live in richtext.ts (pure, client-safe);
+// re-exported here so existing imports keep working.
+export { extractYouTubeIds, isEmbedLine, linkify, postDisplay, richExcerpt, splitFirstLineTitle, youtubeIdFromUrl } from "./richtext";
 
 export const createCommentSchema = z.object({
   post_id: z.string().min(1).max(80),
@@ -813,7 +767,7 @@ export function summarizeUnlocks(rows: UnlockRow[]): Record<number, string[]> {
   return out;
 }
 export interface DirectoryMember {
-  user_id: string; display_name: string; bio: string; tier: string;
+  user_id: string; display_name: string; avatar_url?: string; bio: string; tier: string;
   joined_at: string; points: number; post_count: number;
   comment_count: number; lessons_done: number; is_owner: number; staff_role: number;
 }
@@ -828,7 +782,7 @@ export function isDirectoryAdmin(isOwner: number, staffRole: number): boolean {
 }
 
 export interface LeaderboardRow {
-  user_id: string; display_name: string; tier: string;
+  user_id: string; display_name: string; avatar_url?: string; tier: string;
   points: number; total_points: number; is_owner: number;
 }
 export interface QuestRow {
@@ -836,6 +790,7 @@ export interface QuestRow {
   required_tier: TierSlot; status: string; created_at: string;
   submission_count: number; approved_count: number;
   my_status: string | null; my_note: string | null; my_submission_id?: string | null;
+  my_body?: string | null; my_link_url?: string | null;
 }
 export interface SubmissionRow {
   id: string; quest_id: string; quest_title: string; quest_points: number;
@@ -866,6 +821,42 @@ export function isSafeUrl(raw: string): boolean {
     const parsed = new URL(url);
     return parsed.protocol === "https:" || parsed.protocol === "http:";
   } catch { return false; }
+}
+
+/** Profile photos (Google sign-in): only a plain https URL may be stored
+ *  in community_profiles.avatar_url or rendered as an <img src>. Anything
+ *  else (http, data:, javascript:, credentials-in-URL, over-long) -> "".
+ *  Returns the trimmed URL when valid so callers store/render one form. */
+export function safeAvatarUrl(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const url = raw.trim();
+  if (!url || url.length > 500) return "";
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return "";
+    return url;
+  } catch { return ""; }
+}
+
+/** Defensively read a profile photo off an auth identity. EmDash's
+ *  locals.user is @emdash-cms/auth `User` with `avatarUrl` (Google OAuth
+ *  maps the OIDC `picture` claim onto it at account creation); the other
+ *  spellings cover other providers/shapes so a rename never breaks sync.
+ *  Always returns a safeAvatarUrl()-validated string ("" when absent). */
+export function avatarUrlFromIdentity(user: unknown): string {
+  if (!user || typeof user !== "object") return "";
+  const u = user as Record<string, unknown>;
+  for (const key of ["avatarUrl", "avatar_url", "picture", "image", "photoURL", "photo_url"]) {
+    const value = u[key];
+    const direct = safeAvatarUrl(value);
+    if (direct) return direct;
+    if (value && typeof value === "object") {
+      const nested = value as Record<string, unknown>;
+      const fromNested = safeAvatarUrl(nested.src) || safeAvatarUrl(nested.url);
+      if (fromNested) return fromNested;
+    }
+  }
+  return "";
 }
 
 /** Walk Tiptap JSON and reject unsafe link/image URLs. */

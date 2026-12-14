@@ -1,7 +1,7 @@
 // The one door to community data (data layer B: plugin-owned D1 tables).
 // Astro pages and plugin routes both go through here; no SQL anywhere else.
 import { COMMUNITY_ID } from "./constants";
-import { autoJoinAllowed, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
+import { autoJoinAllowed, avatarUrlFromIdentity, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
 import { ensureSchema, type D1DatabaseLike } from "./schema";
 
 export const getDb = async (): Promise<D1DatabaseLike> => {
@@ -25,6 +25,14 @@ export interface MemberIdentity {
   email?: string | null;
   name?: string | null;
   role?: number;
+  // Profile photo from the auth provider. EmDash locals.user carries
+  // `avatarUrl` (Google `picture`); other spellings are read defensively
+  // by avatarUrlFromIdentity(). Every ensureMember caller passes
+  // locals.user straight through, so sync happens centrally here.
+  avatarUrl?: string | null;
+  avatar_url?: string | null;
+  picture?: string | null;
+  image?: string | { src?: string | null; url?: string | null } | null;
 }
 
 export async function membershipStatus(communityId: string, userId: string): Promise<string | null> {
@@ -64,6 +72,19 @@ export async function ensureMember(
   ).bind(user.id, communityId).first<{ visibility: string; join_mode: string; status: string | null }>();
   if (!row) return null;
   const now = new Date().toISOString();
+  // Sync the Google/provider photo into community_profiles.avatar_url:
+  // insert for a new profile, update only when we have a non-empty,
+  // changed, https-validated URL (never blank out a stored photo, never
+  // touch a member-edited display_name on conflict).
+  const avatarUrl = avatarUrlFromIdentity(user);
+  const profileUpsert = db.prepare(
+    `INSERT INTO community_profiles (user_id, display_name, avatar_url, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       avatar_url = excluded.avatar_url, updated_at = excluded.updated_at
+     WHERE excluded.avatar_url <> ''
+       AND community_profiles.avatar_url <> excluded.avatar_url`,
+  ).bind(user.id, user.name ?? "", avatarUrl, now);
   if (row.status) {
     // Existing member (any status): keep staff_role/profile truthful only.
     await Promise.all([
@@ -72,9 +93,7 @@ export async function ensureMember(
             "UPDATE community_memberships SET staff_role = ? WHERE community_id = ? AND user_id = ? AND staff_role <> ?",
           ).bind(user.role, communityId, user.id, user.role).run()]
         : []),
-      db.prepare(
-        `INSERT OR IGNORE INTO community_profiles (user_id, display_name, updated_at) VALUES (?, ?, ?)`,
-      ).bind(user.id, user.name ?? "", now).run(),
+      profileUpsert.run(),
     ]);
     return row.status;
   }
@@ -85,9 +104,7 @@ export async function ensureMember(
       `INSERT OR IGNORE INTO community_memberships (id, community_id, user_id, email, status, joined_at, staff_role)
        VALUES (?, ?, ?, ?, 'active', ?, ?)`,
     ).bind(`${communityId}:${user.id}`, communityId, user.id, user.email ?? "", now, user.role ?? 0).run(),
-    db.prepare(
-      `INSERT OR IGNORE INTO community_profiles (user_id, display_name, updated_at) VALUES (?, ?, ?)`,
-    ).bind(user.id, user.name ?? "", now).run(),
+    profileUpsert.run(),
   ]);
   // Phase 2 welcome email (queued, deduped per member, best-effort).
   void import("./email").then((m) => m.sendWelcome(user)).catch(() => {});
@@ -155,10 +172,11 @@ export async function railData() {
     db.prepare("SELECT COUNT(*) AS n FROM community_courses WHERE community_id = ? AND status = 'published'")
       .bind(COMMUNITY_ID).first<{ n: number }>(),
     db.prepare(
-      `SELECT COALESCE(p.display_name, '') AS display_name
+      `SELECT COALESCE(p.display_name, '') AS display_name,
+              COALESCE(p.avatar_url, '') AS avatar_url
        FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
        WHERE m.community_id = ? AND m.status = 'active' ORDER BY m.joined_at DESC LIMIT 8`,
-    ).bind(COMMUNITY_ID).all<{ display_name: string }>(),
+    ).bind(COMMUNITY_ID).all<{ display_name: string; avatar_url: string }>(),
     db.prepare(
       `SELECT COUNT(*) AS n FROM community_memberships m
        WHERE m.community_id = ? AND m.status = 'active'
@@ -173,7 +191,7 @@ export async function railData() {
     members: members?.n ?? 0,
     courses: courses?.n ?? 0,
     admins: admins?.n ?? 0,
-    avatar_names: (avatars.results ?? []).map((r) => r.display_name),
+    avatars: avatars.results ?? [],
   };
 }
 
@@ -188,10 +206,11 @@ export async function overviewStats() {
       db.prepare("SELECT tier, COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active' GROUP BY tier")
         .bind(COMMUNITY_ID).all<{ tier: string; n: number }>(),
       db.prepare(
-        `SELECT m.user_id, COALESCE(p.display_name, '') AS display_name, m.email, m.tier, m.joined_at
+        `SELECT m.user_id, COALESCE(p.display_name, '') AS display_name,
+                COALESCE(p.avatar_url, '') AS avatar_url, m.email, m.tier, m.joined_at
          FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
          WHERE m.community_id = ? ORDER BY m.joined_at DESC LIMIT 5`,
-      ).bind(COMMUNITY_ID).all<{ user_id: string; display_name: string; email: string; tier: string; joined_at: string }>(),
+      ).bind(COMMUNITY_ID).all<{ user_id: string; display_name: string; avatar_url: string; email: string; tier: string; joined_at: string }>(),
       adminLogPage(1, ""),
       countMembers(COMMUNITY_ID),
       one("SELECT COUNT(*) AS n FROM community_posts WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL", COMMUNITY_ID),
@@ -241,13 +260,14 @@ export async function adminLogPage(page = 1, actionFilter = "") {
 }
 
 // Skool parity D: owner = earliest active member (same rule as feed crown).
-export async function communityOwner(): Promise<{ user_id: string; display_name: string } | null> {
+export async function communityOwner(): Promise<{ user_id: string; display_name: string; avatar_url: string } | null> {
   const db = await getDb();
   return db.prepare(
-    `SELECT m.user_id, COALESCE(p.display_name, '') AS display_name
+    `SELECT m.user_id, COALESCE(p.display_name, '') AS display_name,
+            COALESCE(p.avatar_url, '') AS avatar_url
      FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
      WHERE m.community_id = ? AND m.status = 'active' ORDER BY m.joined_at ASC LIMIT 1`,
-  ).bind(COMMUNITY_ID).first<{ user_id: string; display_name: string }>();
+  ).bind(COMMUNITY_ID).first<{ user_id: string; display_name: string; avatar_url: string }>();
 }
 
 export async function viewerMembership(userId: string) {

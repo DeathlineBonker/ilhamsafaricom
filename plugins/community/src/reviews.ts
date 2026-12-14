@@ -4,7 +4,7 @@ import { COMMUNITY_ID } from "./constants";
 import { assertActiveMember, getDb } from "./store";
 
 export interface Review {
-  id: string; user_id: string; author_name: string;
+  id: string; user_id: string; author_name: string; author_avatar_url?: string;
   rating: number; body: string; status: string; created_at: string;
 }
 export type ReviewSort = "top" | "recent";
@@ -18,7 +18,8 @@ export async function listReviews(includeHidden = false, sort: ReviewSort = "top
     db.prepare(`SELECT COUNT(*) AS n, COALESCE(AVG(rating),0) AS avg FROM community_reviews r WHERE r.community_id = ? AND r.status = 'visible'`)
       .bind(COMMUNITY_ID).first<{ n: number; avg: number }>(),
     db.prepare(
-      `SELECT r.id, r.user_id, COALESCE(p.display_name,'') AS author_name, r.rating, r.body, r.status, r.created_at
+      `SELECT r.id, r.user_id, COALESCE(p.display_name,'') AS author_name,
+              COALESCE(p.avatar_url,'') AS author_avatar_url, r.rating, r.body, r.status, r.created_at
        FROM community_reviews r LEFT JOIN community_profiles p ON p.user_id = r.user_id
        WHERE ${where} ORDER BY ${reviewOrder(sort)}, r.id LIMIT ? OFFSET ?`,
     ).bind(COMMUNITY_ID, REVIEWS_PER_PAGE, (Math.max(1, page) - 1) * REVIEWS_PER_PAGE).all<Review>(),

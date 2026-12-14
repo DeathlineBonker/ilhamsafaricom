@@ -11,6 +11,8 @@ import { leaderboard, memberLevel } from "../../plugins/community/src/gamificati
 import { robotsFor } from "../../plugins/community/src/seo";
 import { pendingCounts } from "../../plugins/community/src/feed";
 import { unreadCount } from "../../plugins/community/src/notifications";
+import Avatar from "../components/community/Avatar.astro";
+import { avatarUrlFromIdentity } from "../../plugins/community/src/rules";
 
 interface Props {
   title: string;
@@ -82,7 +84,7 @@ const isBanned = !isMember && viewerStatus === "banned";
       {Astro.locals.user && (
         <details class="cm__me">
           <summary aria-label="Your account">
-            <span class="cm__me-avatar">{initialsOf(Astro.locals.user.name || Astro.locals.user.email || "Member")}</span>
+            <Avatar name={Astro.locals.user.name || Astro.locals.user.email || "Member"} avatarUrl={avatarUrlFromIdentity(Astro.locals.user)} size={38} />
           </summary>
           <div class="cm__me-menu">
             <p class="cm__me-name">{Astro.locals.user.name || Astro.locals.user.email}</p>
@@ -143,9 +145,9 @@ const isBanned = !isMember && viewerStatus === "banned";
               <span aria-hidden="true">|</span>
               <a href={`${base}/classroom`}><strong>{railInfo.courses}</strong> Courses</a>
             </p>
-            {railInfo.avatar_names.length > 0 && (
+            {railInfo.avatars.length > 0 && (
               <div class="cm__avatars">
-                {railInfo.avatar_names.map((name) => <span title={name}>{initialsOf(name)}</span>)}
+                {railInfo.avatars.map((a) => <Avatar name={a.display_name} avatarUrl={a.avatar_url} size={30} title={a.display_name} />)}
               </div>
             )}
             {showUpgrade && <a class="cm__upgrade" href={`${base}/plans`}>{upgradeLabel}</a>}
@@ -157,7 +159,7 @@ const isBanned = !isMember && viewerStatus === "banned";
               <p class="cm__board-title">Leaderboard (30-day)</p>
               <ol>
                 {railBoard.map((row, i) => (
-                  <li><span class="cm__board-rank">{i + 1}</span><span class="cm__board-name">{row.display_name || "Member"}</span><span class="cm__board-pts">+{row.points}</span></li>
+                  <li><span class="cm__board-rank">{i + 1}</span><Avatar name={row.display_name} avatarUrl={row.avatar_url} size={24} /><span class="cm__board-name">{row.display_name || "Member"}</span><span class="cm__board-pts">+{row.points}</span></li>
                 ))}
               </ol>
               <a class="cm__board-all" href={`${base}/leaderboard`}>See all leaderboards</a>
@@ -206,7 +208,6 @@ const isBanned = !isMember && viewerStatus === "banned";
   .cm__me{position:relative}
   .cm__me summary{list-style:none;cursor:pointer}
   .cm__me summary::-webkit-details-marker{display:none}
-  .cm__me-avatar{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:color-mix(in srgb,currentColor 14%,transparent);font-size:12.5px;font-weight:750}
   .cm__me-menu{position:absolute;right:0;top:48px;z-index:40;min-width:230px;padding:8px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;background:var(--color-surface,#fff);box-shadow:0 16px 40px rgb(0 0 0/.16);display:flex;flex-direction:column}
   .cm__me-name{margin:4px 10px 8px;font-size:13.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .cm__signout-note{margin:4px 10px;font-size:13px;color:#c0392b} .cm__me-menu a,.cm__me-menu button{display:flex;align-items:center;min-height:40px;padding:0 10px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-size:14px;font-weight:550;text-align:left;text-decoration:none;cursor:pointer;width:100%;box-sizing:border-box}
@@ -247,9 +248,7 @@ const isBanned = !isMember && viewerStatus === "banned";
   .cm__card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; overflow: hidden; }
   .cm__card-body { padding: 18px; }
   .cm__cover { width: 100%; max-width: none; aspect-ratio: 16/9; object-fit: cover; object-position: center; display: block; }
-  .cm__avatars { display: flex; margin-top: 14px; }
-  .cm__avatars span { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); border: 2px solid var(--color-bg, #fff); margin-left: -7px; }
-  .cm__avatars span:first-child { margin-left: 0; }
+  .cm__avatars { display: flex; margin-top: 14px; --avatar-overlap: -7px; --avatar-ring: 2px solid var(--color-bg, #fff); }
   .cm__card-desc { margin: 0; font-size: 14px; opacity: 0.75; line-height: 1.5; }
   .cm__upgrade { display: block; margin-top: 16px; text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; letter-spacing: 0.04em; text-decoration: none; background: var(--color-highlight); color: #1c1a18; }
 </style>
