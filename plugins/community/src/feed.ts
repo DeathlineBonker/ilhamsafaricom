@@ -15,7 +15,7 @@ import {
   type PostRow,
 } from "./rules";
 import { assertActiveMember, getDb } from "./store";
-import { ownerUserIdSql } from "./schema";
+import { effectiveTierSql, ownerUserIdSql } from "./schema";
 import { onLikeToggled } from "./gamification";
 import { notify } from "./notifications";
 
@@ -93,7 +93,9 @@ const POST_SELECT = `
          (p.author_id = ${ownerUserIdSql("p.community_id")}) AS author_is_owner,
          (SELECT COUNT(*) FROM community_comments cm WHERE cm.post_id = p.id AND cm.status = 'published' AND cm.deleted_at IS NULL) AS comment_count,
          (SELECT MAX(cm.created_at) FROM community_comments cm WHERE cm.post_id = p.id AND cm.status = 'published' AND cm.deleted_at IS NULL) AS last_comment_at,
-         COALESCE((SELECT m3.tier FROM community_memberships m3 WHERE m3.community_id = p.community_id AND m3.user_id = p.author_id), 'standard') AS author_tier,
+         (CASE WHEN EXISTS(SELECT 1 FROM community_memberships m3
+                WHERE m3.community_id = p.community_id AND m3.user_id = p.author_id AND m3.status = 'active')
+           THEN ${effectiveTierSql("p.community_id", "p.author_id")} ELSE 'standard' END) AS author_tier,
          (SELECT m3.joined_at FROM community_memberships m3 WHERE m3.community_id = p.community_id AND m3.user_id = p.author_id) AS author_joined_at,
          COALESCE(pr.bio, '') AS author_bio,
          (SELECT GROUP_CONCAT(name, '|') FROM (

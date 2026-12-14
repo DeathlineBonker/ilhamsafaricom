@@ -1,9 +1,11 @@
-// Payment plugin public contract (Stage 1 foundation).
+// Payment plugin public contract.
 // Selling plugins (community tiers today; shop/courses later) own product,
-// price, benefits, period and discount. They hand payment a snapshot;
-// payment owns providers, checkout rendering data, verification, and the
-// idempotent confirmation back. EmDash has no inter-plugin RPC, and these
-// are native plugins in one codebase, so the contract is a typed import —
+// price, benefits, period and discount. They hand payment a snapshot via
+// createOrderForProduct (orders.ts); payment owns providers, verification,
+// order state, and dispatching fulfillment back through the confirmation
+// handler the selling plugin registered. Payment knows nothing about
+// tiers, offers or members. EmDash has no inter-plugin RPC, and these are
+// native plugins in one codebase, so the contract is a typed import —
 // not a monkey patch.
 export interface ProductSnapshot {
   sourcePlugin: string;
@@ -16,11 +18,16 @@ export interface ProductSnapshot {
   durationDays?: number | null;
   offerId?: string;
   amountIdr: number;
+  /** ISO 4217. Only "IDR" is supported by the current providers. */
+  currency?: string;
   compareAtIdr?: number;
   discountLabel?: string;
 }
 
 export type PaymentMethodId = "manual-bank" | "moota" | "xendit" | "mayar" | "stripe" | "singapay";
+
+export type OrderStatus = "pending" | "paid" | "expired" | "cancelled" | "refunded";
+export type FulfillmentStatus = "pending" | "done" | "failed";
 
 export interface PaymentMethod {
   id: PaymentMethodId;
@@ -42,37 +49,37 @@ export const PAYMENT_METHODS: Record<PaymentMethodId, PaymentMethod> = {
   "manual-bank": {
     id: "manual-bank",
     label: "Bank transfer (manual confirmation)",
-    detail: "Transfer the exact total. The admin confirms your payment and activates your plan.",
+    detail: "Transfer the exact total. The admin confirms your payment and activates your purchase.",
     automatic: false,
   },
   xendit: {
     id: "xendit",
     label: "Xendit (VA, QRIS, e-wallet, card)",
-    detail: "Pay on Xendit's secure page. Your plan activates automatically after payment.",
+    detail: "Pay on Xendit's secure page. Payment activates your purchase automatically.",
     automatic: true,
   },
   mayar: {
     id: "mayar",
     label: "Mayar (QRIS, VA, e-wallet)",
-    detail: "Pay on Mayar's secure page. Your plan activates automatically after payment.",
+    detail: "Pay on Mayar's secure page. Payment activates your purchase automatically.",
     automatic: true,
   },
   stripe: {
     id: "stripe",
     label: "Stripe (international card)",
-    detail: "Pay by card on Stripe's secure page. Your plan activates automatically after payment.",
+    detail: "Pay by card on Stripe's secure page. Payment activates your purchase automatically.",
     automatic: true,
   },
   singapay: {
     id: "singapay",
     label: "SingaPay (QRIS, VA, e-wallet, card)",
-    detail: "Pay on SingaPay's secure page. Your plan activates automatically after payment.",
+    detail: "Pay on SingaPay's secure page. Payment activates your purchase automatically.",
     automatic: true,
   },
   moota: {
     id: "moota",
     label: "Bank transfer (automatic confirmation)",
-    detail: "Transfer the exact total. Your payment is detected automatically within minutes.",
+    detail: "Transfer the exact total. Your payment is detected automatically within minutes and activates your purchase.",
     automatic: true,
   },
 };
@@ -93,38 +100,267 @@ export function isPaymentMethodId(v: unknown): v is PaymentMethodId {
   return v === "manual-bank" || v === "moota" || v === "xendit" || v === "mayar" || v === "stripe" || v === "singapay";
 }
 
+/** Hosted-page providers charge the exact amount; bank transfer methods
+ *  need a unique code appended so a mutation can be matched to one order. */
+export function isHostedMethod(method: PaymentMethodId): boolean {
+  return method === "xendit" || method === "mayar" || method === "stripe" || method === "singapay";
+}
+
+export function uniqueCodeFor(method: PaymentMethodId, rand: () => number = Math.random): number {
+  return isHostedMethod(method) ? 0 : 1 + Math.floor(rand() * 999);
+}
+
 export function validateSnapshot(s: ProductSnapshot): ProductSnapshot {
-  if (!s.sourcePlugin.trim() || !s.productRef.trim() || !s.title.trim())
+  if (!s.sourcePlugin?.trim() || !s.productRef?.trim() || !s.title?.trim())
     throw new Error("Product snapshot is incomplete.");
   if (!Number.isInteger(s.amountIdr) || s.amountIdr <= 0)
     throw new Error("Product price is not set yet. Contact the admin.");
+  const currency = (s.currency ?? "IDR").trim().toUpperCase();
+  // Every provider integration here charges IDR; accepting another
+  // currency would silently charge the IDR amount under a foreign label.
+  if (currency !== "IDR")
+    throw new Error(`Currency ${currency || "(empty)"} is not supported yet — orders are charged in IDR.`);
   return {
     ...s,
+    sourcePlugin: s.sourcePlugin.trim(),
+    productRef: s.productRef.trim(),
+    title: s.title.trim(),
+    currency,
     benefits: (s.benefits ?? []).map((b) => b.trim()).filter(Boolean).slice(0, 20),
   };
 }
+
+// --- Generic order creation input -------------------------------------------
+
+export interface OrderBuyer {
+  /** Selling plugin's user id; omit/null for a guest checkout. */
+  userId?: string | null;
+  email?: string | null;
+  name?: string | null;
+}
+
+export interface CreateOrderInput {
+  buyer: OrderBuyer;
+  snapshot: ProductSnapshot;
+  method?: PaymentMethodId;
+  /** Where hosted providers send the buyer back. Absolute http(s) URL or
+   *  site-relative path ("/checkout?order={order_id}"). The literal
+   *  "{order_id}" placeholder is substituted at redirect time, since the
+   *  caller cannot know the id before creation. Stored on the order. */
+  returnUrl?: string | null;
+  /** Opaque selling-plugin data, handed back to the confirmation handler. */
+  metadata?: Record<string, unknown>;
+  /** Reuse the still-pending order with this key instead of creating a
+   *  duplicate (retired and recreated if method/product/price changed).
+   *  Callers should pass a stable key per buyer+product. */
+  dedupeKey?: string | null;
+}
+
+export interface NormalizedCreateOrderInput {
+  buyer: { userId: string | null; email: string; name: string };
+  snapshot: ProductSnapshot;
+  method: PaymentMethodId;
+  returnUrl: string | null;
+  metadata: Record<string, unknown>;
+  dedupeKey: string | null;
+}
+
+const MAX_METADATA_BYTES = 8192;
+
+export function validateReturnUrl(v: string | null | undefined): string | null {
+  const url = (v ?? "").trim();
+  if (!url) return null;
+  if (url.length > 2048) throw new Error("Return URL is too long.");
+  if (url.startsWith("/")) {
+    // Site-relative only; "//host" would be a protocol-relative open redirect.
+    if (url.startsWith("//") || url.startsWith("/\\"))
+      throw new Error("Return URL must be an http(s) URL or a site-relative path.");
+    return url;
+  }
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { throw new Error("Return URL is not a valid URL."); }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
+    throw new Error("Return URL must be an http(s) URL or a site-relative path.");
+  return url;
+}
+
+export function normalizeCreateOrderInput(input: CreateOrderInput): NormalizedCreateOrderInput {
+  const snapshot = validateSnapshot(input.snapshot);
+  const method = input.method ?? "manual-bank";
+  if (!isPaymentMethodId(method)) throw new Error("That payment method is not available yet. Pick another method.");
+  const userId = input.buyer?.userId?.trim() || null;
+  const email = (input.buyer?.email ?? "").trim();
+  const name = (input.buyer?.name ?? "").trim().slice(0, 200);
+  // Fulfillment needs someone to fulfill for: a known user or an email.
+  if (!userId && !email) throw new Error("Buyer needs a user id or an email address.");
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    throw new Error("Buyer email address looks invalid.");
+  const metadata = input.metadata ?? {};
+  if (typeof metadata !== "object" || Array.isArray(metadata))
+    throw new Error("Order metadata must be a plain object.");
+  let metadataJson: string;
+  try { metadataJson = JSON.stringify(metadata); }
+  catch { throw new Error("Order metadata is not JSON-serializable."); }
+  if (metadataJson.length > MAX_METADATA_BYTES)
+    throw new Error("Order metadata is too large.");
+  const dedupeKey = input.dedupeKey?.trim() || null;
+  if (dedupeKey && dedupeKey.length > 200) throw new Error("Dedupe key is too long.");
+  return {
+    buyer: { userId, email, name },
+    snapshot, method,
+    returnUrl: validateReturnUrl(input.returnUrl),
+    metadata, dedupeKey,
+  };
+}
+
+/** What to do with a still-pending order found by dedupe key. Reuse only
+ *  when it would charge exactly what the caller now asks; a method switch
+ *  (or product/price change) retires it so the buyer never pays a stale
+ *  total or through a method they no longer picked. */
+export function dedupeDecision(
+  existing: { method: string; amount_idr: number; source_plugin: string; product_ref: string } | null,
+  want: { method: PaymentMethodId; amountIdr: number; sourcePlugin: string; productRef: string },
+): "create" | "reuse" | "retire" {
+  if (!existing) return "create";
+  const same = existing.method === want.method
+    && existing.amount_idr === want.amountIdr
+    && existing.source_plugin === want.sourcePlugin
+    && existing.product_ref === want.productRef;
+  return same ? "reuse" : "retire";
+}
+
+// --- Order state transitions (pure; orders.ts enforces them in SQL) ---------
+
+export function canCancelOrder(status: OrderStatus): boolean {
+  return status === "pending";
+}
+export function canRefundOrder(status: OrderStatus): boolean {
+  return status === "paid";
+}
+export function canRetryFulfillment(order: { status: OrderStatus; fulfillment_status?: string | null }): boolean {
+  return order.status === "paid"
+    && (order.fulfillment_status === "failed" || order.fulfillment_status === "pending");
+}
+
+/** Payment admin is an EmDash-admin surface, not a selling-plugin one. */
+export const PAYMENT_ADMIN_MIN_ROLE = 50;
+export function isPaymentAdmin(user: { id?: unknown; role?: unknown } | null | undefined): boolean {
+  return !!user?.id && typeof user.role === "number" && user.role >= PAYMENT_ADMIN_MIN_ROLE;
+}
+
+// --- Stored-row helpers ------------------------------------------------------
+
+/** Legacy rows (and generic orders on a pre-A1 database, where the legacy
+ *  NOT NULL columns force '' placeholders) read back with nulls. */
+export function nullableId(v: string | null | undefined): string | null {
+  const s = (v ?? "").trim();
+  return s ? s : null;
+}
+
+export function parseMetadata(json: string | null | undefined): Record<string, unknown> {
+  try {
+    const v = JSON.parse(json || "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  } catch { return {}; }
+}
+
+export function parseSnapshot(json: string | null | undefined): ProductSnapshot | null {
+  try {
+    const v = JSON.parse(json || "{}");
+    if (!v || typeof v !== "object" || !v.sourcePlugin || !v.productRef) return null;
+    return v as ProductSnapshot;
+  } catch { return null; }
+}
+
+/** Hosted-provider return target: the caller's stored return_url (absolute
+ *  as-is, site-relative resolved against origin), else the legacy community
+ *  checkout path so pre-A1 orders still land somewhere sensible. */
+export function resolveReturnUrl(
+  order: { id: string; return_url?: string | null }, origin: string,
+): string {
+  const stored = (order.return_url ?? "").trim()
+    .replaceAll("{order_id}", encodeURIComponent(order.id));
+  if (stored.startsWith("/")) return `${origin.replace(/\/$/, "")}${stored}`;
+  if (stored) return stored;
+  return `${origin.replace(/\/$/, "")}/community/sdq/checkout?order=${order.id}`;
+}
+
+export function orderDescription(order: { product_title?: string | null }): string {
+  return order.product_title?.trim() || "Purchase";
+}
+
+// --- Fulfillment -------------------------------------------------------------
 
 export interface ConfirmedOrder {
   id: string;
   sourcePlugin: string;
   productRef: string;
-  userId: string;
+  /** Null for guest orders. */
+  userId: string | null;
+  buyerEmail: string;
+  buyerName: string;
+  snapshot: ProductSnapshot | null;
+  metadata: Record<string, unknown>;
+  currency: string;
   amountIdr: number;
   total: number;
   method: PaymentMethodId;
 }
 
+/** Build the handler payload from a stored order row, tolerating legacy
+ *  rows that predate snapshot/metadata/currency columns. */
+export function confirmedOrderFromRow(row: {
+  id: string; source_plugin?: string | null; product_ref?: string | null;
+  tier?: string | null; user_id?: string | null; email?: string | null;
+  buyer_name?: string | null; product_title?: string | null;
+  product_snapshot?: string | null; metadata?: string | null;
+  currency?: string | null; amount_idr: number; total: number;
+  method: PaymentMethodId; offer_id?: string | null; duration_days?: number | null;
+}): ConfirmedOrder {
+  const sourcePlugin = row.source_plugin?.trim() || "community";
+  const productRef = row.product_ref?.trim() || row.tier?.trim() || "";
+  const snapshot = parseSnapshot(row.product_snapshot) ?? (productRef ? {
+    sourcePlugin, productRef,
+    title: row.product_title?.trim() || "Purchase",
+    benefits: [], amountIdr: row.amount_idr,
+    offerId: row.offer_id ?? undefined, durationDays: row.duration_days ?? null,
+    currency: row.currency?.trim() || "IDR",
+  } : null);
+  return {
+    id: row.id, sourcePlugin, productRef,
+    userId: nullableId(row.user_id),
+    buyerEmail: row.email ?? "",
+    buyerName: row.buyer_name ?? "",
+    snapshot,
+    metadata: parseMetadata(row.metadata),
+    currency: row.currency?.trim() || "IDR",
+    amountIdr: row.amount_idr, total: row.total, method: row.method,
+  };
+}
+
 type ConfirmationHandler = (order: ConfirmedOrder, actor: string) => Promise<void>;
 const handlers = new Map<string, ConfirmationHandler>();
 
-/** Selling plugins register once; handlers MUST be idempotent. */
+/** Selling plugins register once, keyed by snapshot.sourcePlugin.
+ *  Handlers MUST be idempotent: fulfillment can be retried by an admin,
+ *  and a retry may race the original dispatch. */
 export function registerConfirmationHandler(sourcePlugin: string, handler: ConfirmationHandler) {
   handlers.set(sourcePlugin, handler);
 }
 
-export async function dispatchConfirmation(order: ConfirmedOrder, actor: string): Promise<boolean> {
+export type DispatchResult = { ok: true } | { ok: false; error: string };
+
+/** The single fulfillment path. Never throws: a missing handler or a
+ *  handler error is reported so the order can be marked
+ *  fulfillment_status='failed' (the payment itself still stands). */
+export async function dispatchConfirmation(order: ConfirmedOrder, actor: string): Promise<DispatchResult> {
   const handler = handlers.get(order.sourcePlugin);
-  if (!handler) return false;
-  await handler(order, actor);
-  return true;
+  if (!handler)
+    return { ok: false, error: `No confirmation handler registered for source plugin "${order.sourcePlugin}".` };
+  try {
+    await handler(order, actor);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
 }

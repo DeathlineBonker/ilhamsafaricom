@@ -126,6 +126,14 @@ const isStaff = (user?.role ?? 0) >= 20;
                 ))}
               </select>
             </label>
+            <label>
+              Duration
+              <select data-tier-duration={m.user_id} aria-label="Grant duration">
+                <option value="30" selected>30 days</option>
+                <option value="365">365 days</option>
+                <option value="lifetime">Lifetime</option>
+              </select>
+            </label>
             <a class="profile__manage" href={`${COMMUNITY_PATH}/manage#members/${m.user_id}`}>Manage member</a>
             <p class="profile__tier-status" data-tier-status={m.user_id} role="status"></p>
           </div>
@@ -156,7 +164,12 @@ const isStaff = (user?.role ?? 0) >= 20;
       // Confirm before changing a (possibly paid) tier — a stray click on
       // this instant-apply select must not silently grant/revoke access.
       const label = sel.options[sel.selectedIndex]?.text ?? sel.value;
-      if (!window.confirm(`Change this member's tier to ${label}?`)) {
+      const durSel = document.querySelector(`[data-tier-duration="${sel.dataset.tierAssign}"]`) as HTMLSelectElement | null;
+      const durationDays = durSel?.value === "lifetime" ? null : Number(durSel?.value ?? 30);
+      const durLabel = durationDays === null ? "lifetime" : `${durationDays} days`;
+      if (!window.confirm(sel.value === "standard"
+        ? "Reset this member to Standard? All paid access is revoked."
+        : `Grant ${label} for ${durLabel}? A lower grant never removes higher active access.`)) {
         sel.value = previous;
         return;
       }
@@ -165,7 +178,7 @@ const isStaff = (user?.role ?? 0) >= 20;
         const res = await fetch("/_emdash/api/plugins/community/tiers", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-          body: JSON.stringify({ action: "assign", user_id: sel.dataset.tierAssign, slot: sel.value }),
+          body: JSON.stringify({ action: "assign", user_id: sel.dataset.tierAssign, slot: sel.value, duration_days: durationDays }),
         });
         const doc = (await res.json().catch(() => null)) as { success?: boolean; error?: { message?: string } } | null;
         if (!res.ok || !doc?.success) throw new Error(doc?.error?.message || `Request failed (${res.status})`);

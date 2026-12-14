@@ -3,7 +3,7 @@
 // approved by a human mentor (+quest.points, the differentiation).
 // Every award is deduped by dedupe_key; un-like/un-done removes the event.
 import { COMMUNITY_ID } from "./constants";
-import { ownerUserIdSql } from "./schema";
+import { effectiveTierSql, ownerUserIdSql } from "./schema";
 import {
   canAccess,
   levelForPoints,
@@ -120,7 +120,7 @@ export async function listDirectory(
      FROM (
        SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
               COALESCE(pr.avatar_url, '') AS avatar_url,
-              COALESCE(pr.bio, '') AS bio, m.tier, m.joined_at,
+              COALESCE(pr.bio, '') AS bio, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier, m.joined_at,
               m.points_total AS points,
               (m.user_id = ${OWNER}) AS is_owner, m.staff_role
        FROM community_memberships m
@@ -146,7 +146,7 @@ export async function leaderboard(period: LeaderboardPeriod, limit = 50): Promis
     : new Date(Date.now() - (period === "7d" ? 7 : 30) * 86400000).toISOString();
   const rows = await db.prepare(
     `SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
-            COALESCE(pr.avatar_url, '') AS avatar_url, m.tier,
+            COALESCE(pr.avatar_url, '') AS avatar_url, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier,
             COALESCE(SUM(CASE WHEN pe.created_at >= ? THEN pe.points ELSE 0 END), 0) AS points,
             COALESCE(SUM(pe.points), 0) AS total_points,
             (m.user_id = ${OWNER}) AS is_owner
@@ -420,7 +420,7 @@ export async function directoryMember(userId: string): Promise<DirectoryMember |
   return db.prepare(
     `SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
             COALESCE(pr.avatar_url, '') AS avatar_url,
-            COALESCE(pr.bio, '') AS bio, m.tier, m.joined_at,
+            COALESCE(pr.bio, '') AS bio, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier, m.joined_at,
             m.points_total AS points,
             (m.user_id = ${OWNER}) AS is_owner, m.staff_role,
             (SELECT COUNT(*) FROM community_posts p WHERE p.author_id = m.user_id AND p.deleted_at IS NULL) AS post_count,

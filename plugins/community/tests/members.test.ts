@@ -15,7 +15,8 @@ describe("memberWhere", () => {
   });
   test("tier, status, trusted combine", () => {
     const { where, binds } = memberWhere({ tier: "premium", status: "banned", trusted: true });
-    expect(where).toContain("m.tier = ?");
+    expect(where).toContain("community_entitlement_grants"); // entitlement-honest tier filter
+    expect(where).not.toContain("m.tier = ?");
     expect(where).toContain("m.status = ?");
     expect(where).toContain("m.trusted = ?");
     expect(binds).toEqual(["sdq", "premium", "banned", 1]);

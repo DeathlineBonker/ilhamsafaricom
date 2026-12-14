@@ -21,6 +21,11 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [allFiltered, setAllFiltered] = useState(false);
   const [bulkTier, setBulkTier] = useState("premium");
+  // Explicit grant duration for assign + bulk tier (A2): 30d default,
+  // lifetime only when deliberately picked — never silent.
+  const [grantDuration, setGrantDuration] = useState("30");
+  const grantDurationDays = grantDuration === "lifetime" ? null : Number(grantDuration);
+  const grantDurationLabel = grantDuration === "lifetime" ? "lifetime" : `${grantDuration} days`;
   const [courseSearch, setCourseSearch] = useState("");
   const [granting, setGranting] = useState(false);
   const [allCourses, setAllCourses] = useState<CourseRow[] | null>(null);
@@ -110,7 +115,9 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
     // Guard instant-apply select (audit C10): confirm before changing a tier.
     if (!(await ask({
       title: `Change tier for ${name || "this member"}?`,
-      body: `${TIER_LABELS[current as keyof typeof TIER_LABELS] ?? current} → ${TIER_LABELS[slot as keyof typeof TIER_LABELS] ?? slot}. Access changes immediately.`,
+      body: slot === "standard"
+        ? `${TIER_LABELS[current as keyof typeof TIER_LABELS] ?? current} → Standard. All paid access is revoked immediately.`
+        : `Grant ${TIER_LABELS[slot as keyof typeof TIER_LABELS] ?? slot} for ${grantDurationLabel}. A lower grant never removes higher active access — use Revoke plan to reset.`,
       confirmLabel: "Change tier",
     }))) {
       void load(); // reset the select to the real value
@@ -118,8 +125,8 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
     }
     setBusy(`tier:${userId}`);
     try {
-      await call("tiers", { action: "assign", user_id: userId, slot });
-      notify(`Tier set to ${TIER_LABELS[slot as keyof typeof TIER_LABELS]}.`);
+      await call("tiers", { action: "assign", user_id: userId, slot, duration_days: grantDurationDays });
+      notify(slot === "standard" ? "Tier reset to Standard." : `${TIER_LABELS[slot as keyof typeof TIER_LABELS]} granted for ${grantDurationLabel}.`);
       if (detail?.user_id === userId) {
         setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: userId }));
       }
@@ -151,6 +158,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
         action: "bulk",
         bulk_action: action,
         slot: action === "tier" ? bulkTier : undefined,
+        duration_days: action === "tier" ? grantDurationDays : undefined,
         ids: allFiltered ? undefined : [...checked],
         all_filtered: allFiltered || undefined,
         ...filter(),
@@ -258,6 +266,13 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
           <option value="oldest">Oldest first</option>
           <option value="name">Name</option>
         </select>
+        <label className="cm-muted">Grant duration{" "}
+          <select value={grantDuration} onChange={(e) => setGrantDuration(e.target.value)} aria-label="Access duration for tier grants">
+            <option value="30">30 days</option>
+            <option value="365">365 days</option>
+            <option value="lifetime">Lifetime</option>
+          </select>
+        </label>
         <button type="button" className="cm-secondary" disabled={!!busy || !result?.total} onClick={() => void exportCsv()}>Export CSV{result ? ` (${result.total})` : ""}</button>
       </div>
       {error && <p className="cm-error">{error}</p>}
@@ -274,8 +289,15 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
               <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
             ))}
           </select>
+          <select value={grantDuration} onChange={(e) => setGrantDuration(e.target.value)} aria-label="Bulk grant duration">
+            <option value="30">30 days</option>
+            <option value="365">365 days</option>
+            <option value="lifetime">Lifetime</option>
+          </select>
           <button type="button" className="cm-secondary" disabled={!!busy}
-            onClick={() => void bulk("tier", `Set tier to ${TIER_LABELS[bulkTier as keyof typeof TIER_LABELS]} for`)}>
+            onClick={() => void bulk("tier", bulkTier === "standard"
+              ? "Reset tier to Standard for"
+              : `Grant ${TIER_LABELS[bulkTier as keyof typeof TIER_LABELS]} (${grantDurationLabel}) to`)}>
             Apply tier
           </button>
           <button type="button" className="cm-secondary" disabled={!!busy} onClick={() => void bulk("trust", "Trust")}>Trust</button>
@@ -375,6 +397,12 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                 {TIER_SLOTS.map((slot) => (
                   <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
                 ))}
+              </select>
+              <select value={grantDuration} disabled={!!busy} aria-label="Grant duration"
+                onChange={(e) => setGrantDuration(e.target.value)}>
+                <option value="30">30 days</option>
+                <option value="365">365 days</option>
+                <option value="lifetime">Lifetime</option>
               </select>
               <button type="button" className="cm-secondary" disabled={!!busy}
                 onClick={() => void act(

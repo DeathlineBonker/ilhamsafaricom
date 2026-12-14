@@ -1,30 +1,68 @@
-// Orders door. Payment plugin owns orders + provider verification; the
-// community plugin owns tiers. On paid, we confirm back by granting the
-// tier through the community plugin's own assignTier (same process/D1).
+// Orders door. Payment plugin owns orders + provider verification and is
+// product-agnostic: selling plugins create orders from a snapshot
+// (createOrderForProduct) and fulfill paid orders through the confirmation
+// handler they registered in api.ts. Payment never grants anything itself.
 import { getPluginSetting } from "emdash";
-import { COMMUNITY_ID } from "../../community/src/constants";
-import { grantTier, listOffers, listTiers, memberTier } from "../../community/src/tiers";
-import { assertActiveMember, ensureMember } from "../../community/src/store";
-import { checkoutAllowed, durationLabel, tierRank } from "../../community/src/rules";
-import type { TierSlot } from "../../community/src/rules";
 import { LATE_PAYMENT_GRACE_HOURS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS } from "./constants";
 import { fetchMutations, matchMutations, type Mutation } from "./moota";
-import { availableMethods, dispatchConfirmation, validateSnapshot, type PaymentMethodId, type ProductSnapshot } from "./api";
+import {
+  availableMethods, canCancelOrder, canRefundOrder, canRetryFulfillment,
+  confirmedOrderFromRow, dedupeDecision, dispatchConfirmation, isHostedMethod,
+  normalizeCreateOrderInput, nullableId, orderDescription, resolveReturnUrl,
+  uniqueCodeFor, type CreateOrderInput, type FulfillmentStatus,
+  type OrderStatus, type PaymentMethodId,
+} from "./api";
 import { createXenditInvoice, testXendit, validateXenditCallback, type XenditCallback } from "./providers/xendit";
 import { createMayarPayment, getMayarPayment, isMayarPaidEvent, mayarWebhookOrderId, testMayar, validateMayarPayment, MAYAR_DEFAULT_BASE, type MayarWebhook } from "./providers/mayar";
 import { createStripeCheckoutSession, stripeEventOrderId, testStripe, validateStripeEvent, type StripeEvent } from "./providers/stripe";
 import { createSingaPayPaymentLink, singapayWebhookRefs, testSingaPay, validateSingaPayWebhook, SINGAPAY_DEFAULT_BASE, type SingaPayConfig, type SingaPayWebhook } from "./providers/singapay";
-import { TIER_LABELS } from "../../community/src/rules";
+
+export type { CreateOrderInput } from "./api";
 
 export interface Order {
-  id: string; community_id: string; user_id: string; email: string;
-  tier: string; amount_idr: number; unique_code: number; total: number;
-  status: "pending" | "paid" | "expired"; provider: string;
+  id: string;
+  /** Legacy community columns: null on generic orders ('' in a pre-A1 DB
+   *  whose NOT NULL constraint cannot be dropped in SQLite; see getDb). */
+  community_id: string | null;
+  /** Null for guest orders. */
+  user_id: string | null;
+  email: string;
+  buyer_name: string;
+  tier: string | null;
+  amount_idr: number; unique_code: number; total: number;
+  currency: string;
+  status: OrderStatus; provider: string;
   source_plugin: string; product_ref: string; product_title: string;
   product_snapshot: string; method: PaymentMethodId;
+  /** JSON object string: opaque selling-plugin data. */
+  metadata: string;
+  return_url: string | null;
+  dedupe_key: string | null;
+  fulfillment_status: FulfillmentStatus;
+  fulfillment_error: string | null;
   mutation_id: string | null; created_at: string; expires_at: string; paid_at: string | null;
   provider_invoice_id?: string | null; provider_invoice_url?: string | null;
   offer_id?: string | null; duration_days?: number | null;
+}
+
+/** Normalize a raw DB row: legacy '' placeholders become null, and columns
+ *  added by later migrations get their defaults for very old rows. */
+function rowToOrder(row: any): Order {
+  if (!row) return row;
+  return {
+    ...row,
+    community_id: nullableId(row.community_id),
+    user_id: nullableId(row.user_id),
+    tier: nullableId(row.tier),
+    email: row.email ?? "",
+    buyer_name: row.buyer_name ?? "",
+    currency: row.currency?.trim() || "IDR",
+    metadata: row.metadata ?? "{}",
+    return_url: row.return_url ?? null,
+    dedupe_key: row.dedupe_key ?? null,
+    fulfillment_status: row.fulfillment_status ?? "pending",
+    fulfillment_error: row.fulfillment_error ?? null,
+  } as Order;
 }
 
 let paymentReady: Promise<void> | null = null;
@@ -34,12 +72,27 @@ const getDb = async () => {
   if (!db) throw new Error("Payment storage binding (DB) is unavailable");
   // P2 DDL gate: create tables once per isolate, not on every request.
   paymentReady ??= (async () => {
+  // Fresh installs get the generic schema: legacy community_id/user_id/tier
+  // are nullable. Existing databases keep their NOT NULL legacy columns
+  // (SQLite cannot drop a NOT NULL constraint without a table rebuild), so
+  // generic orders write '' placeholders there and rowToOrder reads them
+  // back as null. All A1 columns below are additive.
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS payment_orders (
-       id TEXT PRIMARY KEY, community_id TEXT NOT NULL, user_id TEXT NOT NULL,
-       email TEXT NOT NULL DEFAULT '', tier TEXT NOT NULL,
+       id TEXT PRIMARY KEY, community_id TEXT, user_id TEXT,
+       email TEXT NOT NULL DEFAULT '', buyer_name TEXT NOT NULL DEFAULT '',
+       tier TEXT,
        amount_idr INTEGER NOT NULL, unique_code INTEGER NOT NULL, total INTEGER NOT NULL,
+       currency TEXT NOT NULL DEFAULT 'IDR',
        status TEXT NOT NULL DEFAULT 'pending', provider TEXT NOT NULL DEFAULT 'moota',
+       source_plugin TEXT NOT NULL DEFAULT 'community',
+       product_ref TEXT NOT NULL DEFAULT '', product_title TEXT NOT NULL DEFAULT '',
+       product_snapshot TEXT NOT NULL DEFAULT '{}',
+       method TEXT NOT NULL DEFAULT 'moota',
+       metadata TEXT NOT NULL DEFAULT '{}', return_url TEXT, dedupe_key TEXT,
+       fulfillment_status TEXT NOT NULL DEFAULT 'pending', fulfillment_error TEXT,
+       provider_invoice_id TEXT, provider_invoice_url TEXT,
+       offer_id TEXT, duration_days INTEGER,
        mutation_id TEXT, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, paid_at TEXT)`,
   ).run();
   await db.prepare(
@@ -53,8 +106,8 @@ const getDb = async () => {
     `CREATE TABLE IF NOT EXISTS payment_mutations (
        mutation_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, consumed_at TEXT NOT NULL)`,
   ).run();
-  // Stage 1: product snapshot + chosen method (additive, old orders keep
-  // provider='moota' and get method backfilled from it).
+  // Additive columns for databases created before each stage; old orders
+  // keep provider='moota' and get method backfilled from its default.
   const cols = await db.prepare("PRAGMA table_info(payment_orders)").all();
   const names = new Set((cols.results ?? []).map((r: any) => r.name));
   for (const [name, ddl] of [
@@ -67,8 +120,29 @@ const getDb = async () => {
     ["provider_invoice_url", "TEXT"],
     ["offer_id", "TEXT"],
     ["duration_days", "INTEGER"],
-  ] as const) if (!names.has(name))
+    // A1 generic core.
+    ["currency", "TEXT NOT NULL DEFAULT 'IDR'"],
+    ["metadata", "TEXT NOT NULL DEFAULT '{}'"],
+    ["return_url", "TEXT"],
+    ["dedupe_key", "TEXT"],
+    ["fulfillment_status", "TEXT NOT NULL DEFAULT 'pending'"],
+    ["fulfillment_error", "TEXT"],
+    ["buyer_name", "TEXT NOT NULL DEFAULT ''"],
+  ] as const) if (!names.has(name)) {
     await db.prepare(`ALTER TABLE payment_orders ADD COLUMN ${name} ${ddl}`).run();
+    if (name === "fulfillment_status") {
+      // One-time backfill, only when the column is first added: orders
+      // already paid under the old direct-grant flow were fulfilled.
+      // (Running this on every boot would mask genuinely pending
+      // fulfillment after a crash between payment and dispatch.)
+      await db.prepare(
+        "UPDATE payment_orders SET fulfillment_status = 'done' WHERE status = 'paid'",
+      ).run();
+    }
+  }
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_payment_orders_dedupe ON payment_orders (dedupe_key, status)",
+  ).run();
   })().catch((e) => { paymentReady = null; throw e; });
   await paymentReady;
   return db;
@@ -106,82 +180,95 @@ async function expireStale(db: any) {
   ).bind(new Date().toISOString()).run();
 }
 
-/** Reuse the member's pending order for the tier, else create with a unique code. */
-export async function createOrder(
-  user: { id: string; email?: string | null; role?: number; name?: string | null }, slot: TierSlot,
-  method: PaymentMethodId = "manual-bank", offerId?: string,
-): Promise<Order> {
-  if (slot === "standard") throw new Error("Standard is free — no payment needed.");
-  // P0: active members only (banned/left/non-member cannot checkout),
-  // and checkout only upgrades — never a paid downgrade/same-tier rebuy.
-  await ensureMember(COMMUNITY_ID, user);
-  await assertActiveMember(user);
-  const currentTier = await memberTier(user.id);
-  if (!checkoutAllowed(currentTier, slot))
-    throw new Error("You already have this plan or a higher one.");
-  const tier = (await listTiers()).find((t) => t.slot === slot);
-  if (!tier || tier.active !== 1) throw new Error("That plan is not available.");
-  const offers = (await listOffers(true)).filter((o) => o.tier === slot && o.price_idr > 0);
-  const offer = offerId ? offers.find((o) => o.id === offerId) : offers[0];
-  if (!offer) throw new Error("Online payment price is not set for this plan yet. Contact the admin.");
-  const priceIdr = offer.price_idr;
-  // P1-7: never create an order the member cannot pay — no bank account
-  // configured means no order, not an order plus an error afterwards.
+/**
+ * Create (or dedupe-reuse) a pending order for any product snapshot.
+ * The selling plugin has already decided the buyer may buy this at this
+ * price; payment validates the snapshot, that the method is configured,
+ * and allocates a clash-free total for bank-transfer methods.
+ */
+export async function createOrderForProduct(input: CreateOrderInput): Promise<Order> {
+  const { buyer, snapshot, method, returnUrl, metadata, dedupeKey } =
+    normalizeCreateOrderInput(input);
   const settings = await paymentSettings();
-  if (method !== "xendit" && method !== "mayar" && method !== "stripe" && method !== "singapay" && !settings.bankConfigured)
+  // P1-7: never create an order the buyer cannot pay — no bank account
+  // configured means no order, not an order plus an error afterwards.
+  if (!isHostedMethod(method) && !settings.bankConfigured)
     throw new Error("Bank account is not configured yet. Contact the admin before paying.");
   const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured });
   if (!methods.some((m) => m.id === method))
     throw new Error("That payment method is not available yet. Pick another method.");
-  const snapshot: ProductSnapshot = validateSnapshot({
-    sourcePlugin: "community", productRef: slot,
-    title: `${TIER_LABELS[slot]} membership`,
-    benefits: (tier.benefits ?? "").split("\n"),
-    periodLabel: durationLabel(offer.duration_days), durationDays: offer.duration_days, offerId: offer.id,
-    amountIdr: priceIdr,
-  });
   const db = await getDb();
   await expireStale(db);
-  const existing = await db.prepare(
-    "SELECT * FROM payment_orders WHERE user_id = ? AND tier = ? AND offer_id = ? AND status = 'pending' ORDER BY created_at DESC",
-  ).bind(user.id, slot, offer.id).first();
-  if (existing && existing.method === method) return existing as Order;
-  if (existing) // method switch: retire the old pending order first
-    await db.prepare("UPDATE payment_orders SET status='expired' WHERE id=? AND status='pending'")
-      .bind(existing.id).run();
+  if (dedupeKey) {
+    const existingRow = await db.prepare(
+      "SELECT * FROM payment_orders WHERE dedupe_key = ? AND status = 'pending' ORDER BY created_at DESC",
+    ).bind(dedupeKey).first();
+    const decision = dedupeDecision(existingRow, {
+      method, amountIdr: snapshot.amountIdr,
+      sourcePlugin: snapshot.sourcePlugin, productRef: snapshot.productRef,
+    });
+    if (decision === "reuse") {
+      // Same charge: refresh the caller-owned fields and hand it back.
+      await db.prepare(
+        `UPDATE payment_orders SET email = ?, buyer_name = ?, return_url = ?,
+           metadata = ?, product_title = ?, product_snapshot = ?
+         WHERE id = ? AND status = 'pending'`,
+      ).bind(buyer.email, buyer.name, returnUrl, JSON.stringify(metadata),
+        snapshot.title, JSON.stringify(snapshot), existingRow.id).run();
+      return rowToOrder(await db.prepare("SELECT * FROM payment_orders WHERE id = ?")
+        .bind(existingRow.id).first());
+    }
+    if (decision === "retire") // method/product/price switch: retire first
+      await db.prepare("UPDATE payment_orders SET status='expired' WHERE id=? AND status='pending'")
+        .bind(existingRow.id).run();
+  }
   // Unique code 1..999, total must not collide with another pending order.
   for (let attempt = 0; attempt < 50; attempt++) {
-    const code = method === "xendit" || method === "mayar" || method === "stripe" || method === "singapay" ? 0 : 1 + Math.floor(Math.random() * 999);
-    const total = priceIdr + code;
-    // P1-7: totals of recently-expired orders stay reserved through the
-    // late-payment grace window, so a late transfer can only ever match
-    // its own order, never a new order that reused the total.
+    const code = uniqueCodeFor(method);
+    const total = snapshot.amountIdr + code;
+    // P1-7: totals of recently-expired (or admin-cancelled) orders stay
+    // reserved through the late-payment grace window, so a late transfer
+    // can only ever match its own order, never a new order that reused
+    // the total.
     const graceCutoff = new Date(Date.now() - LATE_PAYMENT_GRACE_HOURS * 3600_000).toISOString();
-    const clash = method === "xendit" || method === "mayar" || method === "stripe" || method === "singapay" ? null : await db.prepare(
+    const clash = isHostedMethod(method) ? null : await db.prepare(
       `SELECT 1 AS x FROM payment_orders WHERE total = ?
-         AND (status = 'pending' OR (status = 'expired' AND expires_at > ?))`,
+         AND (status = 'pending'
+              OR (status IN ('expired', 'cancelled') AND expires_at > ?))`,
     ).bind(total, graceCutoff).first();
     if (clash) continue;
     const now = new Date();
     const order: Order = {
-      id: crypto.randomUUID(), community_id: COMMUNITY_ID, user_id: user.id,
-      email: user.email ?? "", tier: slot, amount_idr: priceIdr, offer_id: offer.id, duration_days: offer.duration_days,
-      unique_code: code, total, status: "pending", provider: method,
+      id: crypto.randomUUID(), community_id: null, user_id: buyer.userId,
+      email: buyer.email, buyer_name: buyer.name, tier: null,
+      amount_idr: snapshot.amountIdr, offer_id: snapshot.offerId ?? null,
+      duration_days: snapshot.durationDays ?? null,
+      unique_code: code, total, currency: snapshot.currency ?? "IDR",
+      status: "pending", provider: method,
       source_plugin: snapshot.sourcePlugin, product_ref: snapshot.productRef,
       product_title: snapshot.title, product_snapshot: JSON.stringify(snapshot), method,
+      metadata: JSON.stringify(metadata), return_url: returnUrl, dedupe_key: dedupeKey,
+      fulfillment_status: "pending", fulfillment_error: null,
       mutation_id: null, created_at: now.toISOString(),
       expires_at: new Date(now.getTime() + ORDER_EXPIRY_HOURS * 3600_000).toISOString(),
       paid_at: null,
     };
+    // Legacy NOT NULL columns (community_id/tier/user_id on a pre-A1 DB)
+    // get '' placeholders; rowToOrder reads them back as null.
     await db.prepare(
-      `INSERT INTO payment_orders (id, community_id, user_id, email, tier, amount_idr,
-         unique_code, total, status, provider, mutation_id, created_at, expires_at, paid_at,
-         source_plugin, product_ref, product_title, product_snapshot, method, offer_id, duration_days)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(order.id, order.community_id, order.user_id, order.email, order.tier,
-      order.amount_idr, order.unique_code, order.total, order.provider,
-      order.created_at, order.expires_at, order.source_plugin, order.product_ref,
-      order.product_title, order.product_snapshot, order.method, order.offer_id, order.duration_days).run();
+      `INSERT INTO payment_orders (id, community_id, user_id, email, buyer_name, tier,
+         amount_idr, unique_code, total, currency, status, provider, mutation_id,
+         created_at, expires_at, paid_at, source_plugin, product_ref, product_title,
+         product_snapshot, method, offer_id, duration_days, metadata, return_url,
+         dedupe_key, fulfillment_status, fulfillment_error)
+       VALUES (?, '', ?, ?, ?, '', ?, ?, ?, ?, 'pending', ?, NULL, ?, ?, NULL,
+         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL)`,
+    ).bind(order.id, order.user_id ?? "", order.email, order.buyer_name,
+      order.amount_idr, order.unique_code, order.total, order.currency,
+      order.provider, order.created_at, order.expires_at, order.source_plugin,
+      order.product_ref, order.product_title, order.product_snapshot,
+      order.method, order.offer_id, order.duration_days, order.metadata,
+      order.return_url, order.dedupe_key).run();
     return order;
   }
   throw new Error("Could not allocate a unique payment amount. Try again shortly.");
@@ -190,7 +277,8 @@ export async function createOrder(
 export async function getOrder(id: string): Promise<Order | null> {
   const db = await getDb();
   await expireStale(db);
-  return (await db.prepare("SELECT * FROM payment_orders WHERE id = ?").bind(id).first()) as Order | null;
+  const row = await db.prepare("SELECT * FROM payment_orders WHERE id = ?").bind(id).first();
+  return row ? rowToOrder(row) : null;
 }
 
 export async function listOrders(limit = 100): Promise<Order[]> {
@@ -200,7 +288,22 @@ export async function listOrders(limit = 100): Promise<Order[]> {
   const rows = await db.prepare(
     "SELECT * FROM payment_orders ORDER BY created_at DESC LIMIT ?",
   ).bind(limit).all();
-  return (rows.results ?? []) as Order[];
+  return (rows.results ?? []).map(rowToOrder);
+}
+
+/** Dispatch fulfillment for a paid order and record the outcome. The
+ *  payment stands either way; failure is stored for admin retry. */
+async function runFulfillment(db: any, order: Order, actor: string): Promise<void> {
+  const result = await dispatchConfirmation(confirmedOrderFromRow(order), actor);
+  if (result.ok) {
+    await db.prepare(
+      "UPDATE payment_orders SET fulfillment_status = 'done', fulfillment_error = NULL WHERE id = ?",
+    ).bind(order.id).run();
+  } else {
+    await db.prepare(
+      "UPDATE payment_orders SET fulfillment_status = 'failed', fulfillment_error = ? WHERE id = ?",
+    ).bind(result.error.slice(0, 500), order.id).run();
+  }
 }
 
 async function markPaid(db: any, order: Order, mutationId: string | null, actor: string) {
@@ -213,21 +316,16 @@ async function markPaid(db: any, order: Order, mutationId: string | null, actor:
     if ((claim.meta?.changes ?? 0) === 0) return false;
   }
   // P1-7 recovery: pending OR expired can become paid (late transfer /
-  // admin mark-paid on an expired order); paid stays terminal.
+  // admin mark-paid on an expired order); paid/cancelled/refunded are
+  // terminal for payment. Fulfillment starts pending and is dispatched
+  // exactly here — the one path every provider/admin confirmation takes.
   const res = await db.prepare(
-    "UPDATE payment_orders SET status = 'paid', paid_at = ?, mutation_id = ? WHERE id = ? AND status IN ('pending', 'expired')",
+    `UPDATE payment_orders SET status = 'paid', paid_at = ?, mutation_id = ?,
+       fulfillment_status = 'pending', fulfillment_error = NULL
+     WHERE id = ? AND status IN ('pending', 'expired')`,
   ).bind(new Date().toISOString(), mutationId, order.id).run();
-  if ((res.meta?.changes ?? 0) === 0) return false; // already paid/expired: idempotent
-  // Never downgrade: an order created before an upgrade must not pull
-  // the member back down when it finally gets paid.
-  const currentTier = await memberTier(order.user_id);
-  if (tierRank(order.tier) >= tierRank(currentTier))
-    await grantTier(order.user_id, order.tier as TierSlot, order.duration_days ?? null, actor);
-  await dispatchConfirmation({
-    id: order.id, sourcePlugin: order.source_plugin || "community",
-    productRef: order.product_ref || order.tier, userId: order.user_id,
-    amountIdr: order.amount_idr, total: order.total, method: order.method,
-  }, actor).catch(() => false);
+  if ((res.meta?.changes ?? 0) === 0) return false; // already paid/terminal: idempotent
+  await runFulfillment(db, { ...order, status: "paid" }, actor);
   return true;
 }
 
@@ -235,14 +333,63 @@ export async function adminMarkPaid(id: string, actor: string): Promise<Order | 
   const db = await getDb();
   const order = await getOrder(id);
   if (!order) return null;
-  // Admin recovery path: expired orders can be marked paid too (member
-  // transferred late / Moota missed it) — grants the tier, no new order.
+  // Admin recovery path: expired orders can be marked paid too (buyer
+  // transferred late / Moota missed it) — fulfills, no new order.
   if (order.status === "pending" || order.status === "expired")
     await markPaid(db, order, null, actor);
+  else if (canRetryFulfillment(order))
+    // Already paid but fulfillment failed/never ran: Mark paid doubles
+    // as the retry so a paid-without-grant order is never stuck.
+    await runFulfillment(db, order, actor);
+  else if (order.status === "cancelled" || order.status === "refunded")
+    throw new Error(`A ${order.status} order cannot be marked paid.`);
   return getOrder(id);
 }
 
-/** Match credit mutations against pending orders; grant tiers for matches. */
+/** Re-dispatch fulfillment for a paid order whose handler failed or
+ *  never ran (e.g. no handler was registered when payment landed). */
+export async function adminRetryFulfillment(id: string, actor: string): Promise<Order | null> {
+  const db = await getDb();
+  const order = await getOrder(id);
+  if (!order) return null;
+  if (!canRetryFulfillment(order))
+    throw new Error(order.status !== "paid"
+      ? "Only a paid order can be fulfilled."
+      : "This order is already fulfilled.");
+  await runFulfillment(db, order, actor);
+  return getOrder(id);
+}
+
+/** Cancel a still-pending order. Its total stays reserved through the
+ *  late-payment grace window (see createOrderForProduct clash check). */
+export async function adminCancelOrder(id: string, _actor: string): Promise<Order | null> {
+  const db = await getDb();
+  const order = await getOrder(id);
+  if (!order) return null;
+  if (!canCancelOrder(order.status))
+    throw new Error(`Only a pending order can be cancelled (this one is ${order.status}).`);
+  await db.prepare(
+    "UPDATE payment_orders SET status = 'cancelled' WHERE id = ? AND status = 'pending'",
+  ).bind(id).run();
+  return getOrder(id);
+}
+
+/** Mark a paid order refunded. Bookkeeping only: no provider refund call
+ *  is made, and revoking whatever fulfillment granted is the selling
+ *  plugin's responsibility — the admin must do both out of band. */
+export async function adminRefundOrder(id: string, _actor: string): Promise<Order | null> {
+  const db = await getDb();
+  const order = await getOrder(id);
+  if (!order) return null;
+  if (!canRefundOrder(order.status))
+    throw new Error(`Only a paid order can be refunded (this one is ${order.status}).`);
+  await db.prepare(
+    "UPDATE payment_orders SET status = 'refunded' WHERE id = ? AND status = 'paid'",
+  ).bind(id).run();
+  return getOrder(id);
+}
+
+/** Match credit mutations against pending orders; fulfill matches. */
 export async function applyMutations(mutations: Mutation[], actor = "moota"): Promise<number> {
   const db = await getDb();
   await expireStale(db);
@@ -254,7 +401,7 @@ export async function applyMutations(mutations: Mutation[], actor = "moota"): Pr
       WHERE status = 'pending' OR (status = 'expired' AND expires_at > ?)
       ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at ASC LIMIT 500`,
   ).bind(graceCutoff).all();
-  const pending = (rows.results ?? []) as Order[];
+  const pending = (rows.results ?? []).map(rowToOrder);
   // Replay guard inputs: already-consumed mutation ids + receiving account.
   const candidateIds = mutations.map((m) => m.mutation_id).filter(Boolean) as string[];
   const usedRows = candidateIds.length
@@ -267,7 +414,7 @@ export async function applyMutations(mutations: Mutation[], actor = "moota"): Pr
   );
   const settings = await paymentSettings().catch(() => null);
   let paid = 0;
-  for (const { order, mutation } of matchMutations(pending, mutations, {
+  for (const { order, mutation } of matchMutations<Order>(pending, mutations, {
     usedMutationIds,
     accountNumber: settings?.bankAccountNumber || undefined,
     lateGraceMs: LATE_PAYMENT_GRACE_HOURS * 3600_000,
@@ -277,7 +424,7 @@ export async function applyMutations(mutations: Mutation[], actor = "moota"): Pr
   return paid;
 }
 
-/** Poll Moota now (admin "Check payments" + member "I have paid"). */
+/** Poll Moota now (admin "Check payments" + buyer "I have paid"). */
 export async function checkPayments(): Promise<{ checked: boolean; paid: number; message: string }> {
   const settings = await paymentSettings();
   if (!settings.configured)
@@ -303,10 +450,10 @@ export async function xenditInvoiceForOrder(order: Order, origin: string): Promi
   if (order.provider_invoice_url) return order.provider_invoice_url;
   const settings = await paymentSettings();
   if (!settings.xenditConfigured) throw new Error("Xendit is not configured yet. Contact the admin.");
-  const back = `${origin}/community/sdq/checkout?order=${order.id}`;
+  const back = resolveReturnUrl(order, origin);
   const invoice = await createXenditInvoice(settings.xenditSecretKey, {
     externalId: order.id, amount: order.total, payerEmail: order.email,
-    description: order.product_title || `${order.tier} membership`,
+    description: orderDescription(order),
     successUrl: back, failureUrl: back,
   });
   const db = await getDb();
@@ -345,9 +492,9 @@ export async function mayarPaymentForOrder(order: Order, origin: string, name = 
   if (!settings.mayarConfigured) throw new Error("Mayar is not configured yet. Contact the admin.");
   const payment = await createMayarPayment(settings.mayarApiKey, settings.mayarApiBase, {
     orderId: order.id, amount: order.total, email: order.email,
-    name: name || order.email || "Member",
-    description: order.product_title || `${order.tier} membership`,
-    redirectUrl: `${origin}/community/sdq/checkout?order=${order.id}`,
+    name: name || order.buyer_name || order.email || "Customer",
+    description: orderDescription(order),
+    redirectUrl: resolveReturnUrl(order, origin),
     expiresAt: order.expires_at,
   });
   const db = await getDb();
@@ -357,7 +504,7 @@ export async function mayarPaymentForOrder(order: Order, origin: string, name = 
 }
 
 /** Mayar webhook: token checked by route; here we re-check via API before
- *  granting (Mayar does not sign payloads), amount-matched + replay-guarded. */
+ *  fulfilling (Mayar does not sign payloads), amount-matched + replay-guarded. */
 export async function applyMayarWebhook(wh: MayarWebhook): Promise<boolean> {
   if (!isMayarPaidEvent(wh)) return false;
   const db = await getDb();
@@ -396,10 +543,10 @@ export async function stripeCheckoutForOrder(order: Order, origin: string): Prom
   if (order.provider_invoice_url) return order.provider_invoice_url;
   const settings = await paymentSettings();
   if (!settings.stripeConfigured) throw new Error("Stripe is not configured yet. Contact the admin.");
-  const back = `${origin}/community/sdq/checkout?order=${order.id}`;
+  const back = resolveReturnUrl(order, origin);
   const session = await createStripeCheckoutSession(settings.stripeSecretKey, {
     orderId: order.id, amountIdr: order.total, email: order.email,
-    productName: order.product_title || `${order.tier} membership`,
+    productName: orderDescription(order),
     successUrl: back, cancelUrl: back, expiresAt: order.expires_at,
   });
   const db = await getDb();
@@ -437,12 +584,12 @@ export async function singapayLinkForOrder(order: Order, origin: string, name = 
   if (order.provider_invoice_url) return order.provider_invoice_url;
   const settings = await paymentSettings();
   if (!settings.singapayConfigured) throw new Error("SingaPay is not configured yet. Contact the admin.");
-  const back = `${origin}/community/sdq/checkout?order=${order.id}`;
+  const back = resolveReturnUrl(order, origin);
   const link = await createSingaPayPaymentLink(settings.singapay, {
     orderId: order.id, amount: order.total,
-    description: order.product_title || `${order.tier} membership`,
+    description: orderDescription(order),
     successUrl: back, expiredUrl: back, expiresAt: order.expires_at,
-    customerName: name, customerEmail: order.email,
+    customerName: name || order.buyer_name, customerEmail: order.email,
   });
   const db = await getDb();
   await db.prepare("UPDATE payment_orders SET provider_invoice_id=?, provider_invoice_url=? WHERE id=?")

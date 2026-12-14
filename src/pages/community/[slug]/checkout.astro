@@ -34,6 +34,11 @@ const methods = availableMethods({ bankConfigured: settings.bankConfigured, moot
 const confirmTierRow = confirmTier ? tiers.find((t) => t.slot === confirmTier) : null;
 let snapshot: { title?: string; periodLabel?: string } | null = null;
 try { snapshot = order?.product_snapshot ? JSON.parse(order.product_snapshot) : null; } catch { snapshot = null; }
+// Generic orders (A1/A2) carry the tier in metadata/product_ref, not the
+// legacy tier column; legacy orders still read from the column.
+let orderMeta: { tier?: string } = {};
+try { orderMeta = order?.metadata ? JSON.parse(order.metadata) : {}; } catch { orderMeta = {}; }
+const orderTier = (order?.tier ?? orderMeta.tier ?? order?.product_ref ?? "premium") as TierSlot;
 const knownStatus = order && ["paid", "expired", "pending"].includes(order.status);
 const invalidOrder = !!orderId && !order;
 ---
@@ -73,7 +78,9 @@ const invalidOrder = !!orderId && !order;
   )}
   {order && order.status === "paid" && (
     <div class="co-card"><p class="co-paid">Paid ✓</p>
-      <p>Your {TIER_LABELS[order.tier as TierSlot]} membership is active.</p>
+      {order.fulfillment_status === "failed"
+        ? <p>Payment received. Activating your {TIER_LABELS[orderTier]} membership needs an admin retry — contact the admin with this order link; do not pay again.</p>
+        : <p>Your {TIER_LABELS[orderTier]} membership is active.</p>}
       <a class="co-btn" href={COMMUNITY_PATH}>Go to community</a></div>
   )}
   {order && order.status === "expired" && (
@@ -85,13 +92,13 @@ const invalidOrder = !!orderId && !order;
         proof; they can mark this order paid and activate your membership.</p>
       <button class="co-btn" id="co-check" type="button">I already paid — check now</button>
       <p class="co-status" id="co-status" role="status"></p>
-      <p class="co-note">Not paid yet? <a href={`${COMMUNITY_PATH}/checkout?tier=${order.tier}`}>Create a new order</a>
+      <p class="co-note">Not paid yet? <a href={`${COMMUNITY_PATH}/checkout?tier=${orderTier}`}>Create a new order</a>
         (new exact total).</p>
     </div>
   )}
   {order && order.status === "pending" && (
     <div class="co-card" id="co" data-order={order.id}>
-      <p class="co-plan">{snapshot?.title ?? `${TIER_LABELS[order.tier as TierSlot]} membership`}</p>
+      <p class="co-plan">{snapshot?.title ?? `${TIER_LABELS[orderTier]} membership`}</p>
       {snapshot?.periodLabel && <p class="co-period">{snapshot.periodLabel}</p>}
       <p class="co-total">{formatIdr(order.total)}</p>
       {order.method === "xendit" || order.method === "mayar" || order.method === "stripe" || order.method === "singapay" ? (

@@ -5,8 +5,15 @@ import { COMMUNITY_ID } from "../../../plugins/community/src/constants";
 import { ensureMember } from "../../../plugins/community/src/store";
 import { TIER_SLOTS, safeErrorMessage, type TierSlot } from "../../../plugins/community/src/rules";
 import {
-  applyMayarWebhook, applyMutations, applySingaPayWebhook, applyStripeEvent, applyXenditCallback, checkPayments, createOrder, getOrder, mayarPaymentForOrder, paymentSettings, singapayLinkForOrder, stripeCheckoutForOrder, xenditInvoiceForOrder,
+  applyMayarWebhook, applyMutations, applySingaPayWebhook, applyStripeEvent, applyXenditCallback, checkPayments, getOrder, mayarPaymentForOrder, paymentSettings, singapayLinkForOrder, stripeCheckoutForOrder, xenditInvoiceForOrder,
 } from "../../../plugins/payment/src/orders";
+// Community adapter: importing it registers the fulfillment handler in
+// this isolate (webhooks confirm here), and order creation goes through
+// it so payment stays product-agnostic (A1/A2).
+import {
+  communityOrderView, createCommunityOrder, registerCommunityPaymentHandler,
+} from "../../../plugins/community/src/payment-adapter";
+registerCommunityPaymentHandler();
 import { verifyCallbackToken } from "../../../plugins/payment/src/providers/xendit";
 import { verifyStripeSignature } from "../../../plugins/payment/src/providers/stripe";
 import { verifySingaPayWebhook } from "../../../plugins/payment/src/providers/singapay";
@@ -125,24 +132,24 @@ export const POST: APIRoute = async ({ locals, request }) => {
         return json({ error: "Unknown plan" }, 400);
       if (!isPaymentMethodId(body.method ?? "manual-bank"))
         return json({ error: "Unknown payment method" }, 400);
-      const order = await createOrder(user, body.tier as TierSlot, (body.method ?? "manual-bank") as any, body.offer_id);
+      const order = await createCommunityOrder(user, body.tier as TierSlot, (body.method ?? "manual-bank") as any, body.offer_id);
       if (order.method === "xendit") {
         const redirect = await xenditInvoiceForOrder(order, new URL(request.url).origin);
-        return json({ order, redirect });
+        return json({ order: communityOrderView(order), redirect });
       }
       if (order.method === "stripe") {
         const redirect = await stripeCheckoutForOrder(order, new URL(request.url).origin);
-        return json({ order, redirect });
+        return json({ order: communityOrderView(order), redirect });
       }
       if (order.method === "singapay") {
         const redirect = await singapayLinkForOrder(order, new URL(request.url).origin, user.name ?? "");
-        return json({ order, redirect });
+        return json({ order: communityOrderView(order), redirect });
       }
       if (order.method === "mayar") {
         const redirect = await mayarPaymentForOrder(order, new URL(request.url).origin, user.name ?? "");
-        return json({ order, redirect });
+        return json({ order: communityOrderView(order), redirect });
       }
-      return json({ order });
+      return json({ order: communityOrderView(order) });
     }
     if (body.action === "start-trial") {
       const { claimTrial } = await import("../../../plugins/community/src/tiers");
@@ -167,7 +174,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
           checkError = "Payment check is temporarily unavailable. Your transfer is not lost — try again shortly, or contact the admin.";
         }
       }
-      return json({ order: await getOrder(body.order_id), ...(checkError ? { check_error: checkError } : {}) });
+      const fresh = await getOrder(body.order_id);
+      return json({ order: fresh ? communityOrderView(fresh) : fresh, ...(checkError ? { check_error: checkError } : {}) });
     }
     return json({ error: "Unknown action" }, 400);
   } catch (e) {

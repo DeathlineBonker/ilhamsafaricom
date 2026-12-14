@@ -61,6 +61,9 @@ export const membersInputSchema = z.object({
   all_filtered: z.boolean().optional(),
   bulk_action: z.enum(["tier", "trust", "untrust", "ban", "remove"]).optional(),
   slot: z.enum(["standard", "premium", "vip"]).optional(),
+  // Explicit grant duration for bulk tier: days, or null = lifetime.
+  // Required (not defaulted) when bulk_action is "tier" for a paid slot.
+  duration_days: z.number().int().positive().max(3650).nullable().optional(),
 });
 
 export interface CommunitySummary {
@@ -267,6 +270,85 @@ export function stackedExpiry(currentTier: string, currentExpiry: string | null,
   return new Date(base.getTime() + durationDays * 86400000).toISOString();
 }
 export const durationLabel = (d: number | null) => d === null ? "Lifetime access" : `${d} days access`;
+
+// ---------- Entitlement grants (A2): one explicit-duration grant model ----
+// Every paid-tier grant is a row (community_entitlement_grants): tier +
+// expiry (null = lifetime, only ever when explicitly chosen). Effective
+// tier = highest-rank grant still active, so a timed VIP grant expiring
+// falls back to a lifetime Premium grant instead of Standard, and
+// granting a lower tier never downgrades a higher active one.
+export interface EntitlementGrant {
+  tier: string;
+  expires_at: string | null;
+  revoked_at?: string | null;
+}
+export interface EffectiveEntitlement { tier: TierSlot; expires_at: string | null }
+
+const grantActive = (g: EntitlementGrant, now: Date): boolean =>
+  !g.revoked_at && tierRank(g.tier) > 0
+  && (g.expires_at === null || new Date(g.expires_at).getTime() > now.getTime());
+
+export function effectiveEntitlement(
+  grants: EntitlementGrant[], now = new Date(),
+): EffectiveEntitlement {
+  let best: EffectiveEntitlement = { tier: "standard", expires_at: null };
+  for (const g of grants) {
+    if (!grantActive(g, now)) continue;
+    const rank = tierRank(g.tier);
+    if (rank > tierRank(best.tier)) {
+      best = { tier: g.tier as TierSlot, expires_at: g.expires_at };
+    } else if (rank === tierRank(best.tier) && best.expires_at !== null) {
+      // Same tier: lifetime wins, else the latest expiry.
+      if (g.expires_at === null || g.expires_at > best.expires_at)
+        best = { tier: best.tier, expires_at: g.expires_at };
+    }
+  }
+  return best;
+}
+
+/** Expiry for a new grant: same-tier renewals stack on the latest active
+ *  same-tier expiry; other tiers start now (a lower grant recorded while
+ *  a higher tier is active still counts from today — it is fallback
+ *  cover, not deferred time). Lifetime is null, explicitly. */
+export function grantExpiry(
+  grants: EntitlementGrant[], slot: string, durationDays: number | null, now = new Date(),
+): string | null {
+  if (durationDays === null) return null;
+  let base = now.getTime();
+  for (const g of grants) {
+    if (g.tier !== slot || !grantActive(g, now) || g.expires_at === null) continue;
+    base = Math.max(base, new Date(g.expires_at).getTime());
+  }
+  return new Date(base + durationDays * 86400000).toISOString();
+}
+
+/** No silent lifetime: a grant duration must be chosen — positive days
+ *  or explicit null (lifetime). Undefined/invalid throws. */
+export function requireExplicitDuration(v: unknown): number | null {
+  if (v === null) return null;
+  if (typeof v === "number" && Number.isInteger(v) && v > 0 && v <= 3650) return v;
+  throw new Error("Choose an access duration (30 days, 365 days, or lifetime).");
+}
+
+/** Whether redeeming an invite grant adds anything. Not needed when a
+ *  lifetime grant already covers the invite tier, or a higher timed
+ *  grant covers the invite's whole window (the lower grant would never
+ *  become effective). Same-tier timed invites stack, so they count. */
+export function inviteGrantNeeded(
+  grants: EntitlementGrant[], slot: string, durationDays: number | null, now = new Date(),
+): boolean {
+  if (tierRank(slot) === 0) return false;
+  const active = grants.filter((g) => grantActive(g, now));
+  if (active.some((g) => g.expires_at === null && tierRank(g.tier) >= tierRank(slot)))
+    return false;
+  if (durationDays !== null) {
+    const newExpiry = now.getTime() + durationDays * 86400000;
+    if (active.some((g) => tierRank(g.tier) > tierRank(slot)
+      && g.expires_at !== null && new Date(g.expires_at).getTime() >= newExpiry))
+      return false;
+  }
+  return true;
+}
 export interface TierRow {
   slot: TierSlot;
   price_label: string;
@@ -405,6 +487,9 @@ export interface InviteRow {
   status: string;
   created_at: string;
   expires_at: string | null;
+  // Access duration granted on redeem: days, or null = lifetime.
+  // Legacy invites (pre-A2) read null: they were a lifetime promise.
+  duration_days: number | null;
 }
 
 export const inviteInputSchema = z.object({
@@ -415,6 +500,9 @@ export const inviteInputSchema = z.object({
   max_uses: z.number().int().min(1).max(1000).optional(),
   id: z.string().max(80).optional(),
   expires_days: z.number().int().min(1).max(365).optional(),
+  // Explicit access duration for a paid-tier invite (null = lifetime);
+  // required on create/email for premium/vip, never silently lifetime.
+  duration_days: z.number().int().positive().max(3650).nullable().optional(),
   status: z.enum(["active", "revoked"]).optional(),
   search: z.string().trim().max(120).optional(),
   page: z.number().int().min(1).max(100000).optional(),
@@ -606,10 +694,13 @@ const USER_FACING_ERRORS = new Set([
   "Write your submission or add a link", "Your membership is not active.",
   "Standard is free — no payment needed.", "That plan is not available.",
   "You already have this plan or a higher one.",
+  "You already have lifetime access to this plan.",
   "Online payment price is not set for this plan yet. Contact the admin.",
   "Bank account is not configured yet. Contact the admin before paying.",
   "Could not allocate a unique payment amount. Try again shortly.",
   "Only email invites can be resent",
+  "Choose an access duration (30 days, 365 days, or lifetime).",
+  "That member is not active.",
 ]);
 export function safeErrorMessage(e: unknown, fallback: string): string {
   if (e instanceof Error && e.name === "ZodError")

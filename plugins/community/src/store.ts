@@ -2,7 +2,7 @@
 // Astro pages and plugin routes both go through here; no SQL anywhere else.
 import { COMMUNITY_ID } from "./constants";
 import { avatarUrlFromIdentity, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
-import { ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
+import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
 
 export const getDb = async (): Promise<D1DatabaseLike> => {
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
@@ -11,6 +11,16 @@ export const getDb = async (): Promise<D1DatabaseLike> => {
   await ensureSchema(db);
   return db;
 };
+
+/** Admin audit log entry. Lives in store (not members) so tiers.ts can
+ *  log entitlement grants without a tiers <-> members import cycle. */
+export async function logAdmin(actor: string, action: string, target: string, detail = ""): Promise<void> {
+  const db = await getDb();
+  await db
+    .prepare("INSERT INTO community_admin_log (id, community_id, actor, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(crypto.randomUUID(), COMMUNITY_ID, actor, action, target, detail, new Date().toISOString())
+    .run();
+}
 
 export async function getCommunityBySlug(slug: string): Promise<Community | null> {
   const db = await getDb();
@@ -211,11 +221,12 @@ export async function overviewStats() {
   // All independent: one parallel wave instead of 9 sequential round trips.
   const [tierRows, recent, log, memberCount, pendingPosts, pendingComments, courses, activeInvites, joined30d, coursesPublished, visRow] =
     await Promise.all([
-      db.prepare("SELECT tier, COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active' GROUP BY tier")
+      db.prepare(`SELECT ${effectiveTierSql("m.community_id", "m.user_id")} AS tier, COUNT(*) AS n
+        FROM community_memberships m WHERE m.community_id = ? AND m.status = 'active' GROUP BY tier`)
         .bind(COMMUNITY_ID).all<{ tier: string; n: number }>(),
       db.prepare(
         `SELECT m.user_id, COALESCE(p.display_name, '') AS display_name,
-                COALESCE(p.avatar_url, '') AS avatar_url, m.email, m.tier, m.joined_at
+                COALESCE(p.avatar_url, '') AS avatar_url, m.email, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier, m.joined_at
          FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
          WHERE m.community_id = ? ORDER BY m.joined_at DESC LIMIT 5`,
       ).bind(COMMUNITY_ID).all<{ user_id: string; display_name: string; avatar_url: string; email: string; tier: string; joined_at: string }>(),
@@ -318,7 +329,13 @@ export async function transferOwnership(
 export async function viewerMembership(userId: string) {
   const db = await getDb();
   return db.prepare(
-    `SELECT (CASE WHEN tier_expires_at IS NOT NULL AND tier_expires_at <= datetime('now') THEN 'standard' ELSE tier END) AS tier, tier_expires_at, joined_at, status, onboarded_at,
+    `SELECT (CASE WHEN status = 'active'
+         THEN ${effectiveTierSql("community_memberships.community_id", "community_memberships.user_id")}
+         ELSE 'standard' END) AS tier,
+       (CASE WHEN status = 'active'
+         THEN ${effectiveTierExpirySql("community_memberships.community_id", "community_memberships.user_id")}
+         ELSE NULL END) AS tier_expires_at,
+       joined_at, status, onboarded_at,
        (user_id = ${ownerUserIdSql("community_memberships.community_id")}) AS is_owner
      FROM community_memberships WHERE community_id = ? AND user_id = ?`,
   ).bind(COMMUNITY_ID, userId).first<{ tier: string; tier_expires_at: string|null; joined_at: string; status: string; onboarded_at: string|null; is_owner: number }>();
@@ -332,6 +349,10 @@ export async function leaveCommunity(userId: string): Promise<{ ok: boolean; err
   if (!me || me.status !== "active") return { ok: false, error: "Not a member" };
   if (me.is_owner === 1) return { ok: false, error: "The owner cannot leave their own community" };
   const db = await getDb();
+  // Leaving ends paid access: revoke every grant, mirror back to Standard.
+  await db.prepare(
+    "UPDATE community_entitlement_grants SET revoked_at = ? WHERE community_id = ? AND user_id = ? AND revoked_at IS NULL",
+  ).bind(new Date().toISOString(), COMMUNITY_ID, userId).run();
   await db.prepare(
     "UPDATE community_memberships SET status = 'left', tier = 'standard', tier_expires_at = NULL WHERE community_id = ? AND user_id = ?",
   ).bind(COMMUNITY_ID, userId).run();
