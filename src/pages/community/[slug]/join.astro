@@ -37,15 +37,15 @@ if (user && Astro.request.method === "POST") {
   const inviteOk = invite ? await peekInvite(invite, user.email ?? "") : false;
   const already = await isMember(community.id, user.id);
   const mayJoin = already || (user.role ?? 0) >= 20 || community.join_mode !== "invite" || inviteOk;
-  if (!mayJoin) return Astro.redirect(`${COMMUNITY_PATH}/about`);
+  if (!mayJoin) return Astro.redirect(`${COMMUNITY_PATH}/about?notice=join-unavailable`);
   const status = await ensureMember(community.id, user, { explicitJoin: true });
-  if (status === "banned") return Astro.redirect(`${COMMUNITY_PATH}/about`);
+  if (status === "banned") return Astro.redirect(`${COMMUNITY_PATH}/about?notice=join-unavailable`);
   await reactivateIfLeft(user.id);
   if (invite && inviteOk) await redeemInvite(invite, user);
   return Astro.redirect(planLabel && planParam !== "standard" ? `${COMMUNITY_PATH}/plans` : `${COMMUNITY_PATH}?welcome=1`);
 }
 const alreadyMember = user ? await isMember(community.id, user.id) : false;
-if (alreadyMember) return Astro.redirect(COMMUNITY_PATH);
+if (alreadyMember) return Astro.redirect(`${COMMUNITY_PATH}?notice=already-member`);
 // Remember the invite across the Google sign-in round trip.
 if (invite) {
   Astro.cookies.set("sdq_invite", invite, {

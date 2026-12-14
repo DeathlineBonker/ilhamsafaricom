@@ -82,8 +82,6 @@ export function PlansTab({ notify, onDirtyChange, params }: {
     if (tier.price_label.length > 40) return "Price label is too long (max 40).";
     const lines = tier.benefits.split("\n").map((l) => l.trim()).filter(Boolean);
     if (lines.some((l) => l.length > 120)) return "Each benefit must be 120 characters or less.";
-    if (tier.active && tier.slot !== "standard" && !tier.price_label.trim())
-      return "Paid tiers need a price label before they can be active.";
     return "";
   };
 
@@ -136,6 +134,12 @@ export function PlansTab({ notify, onDirtyChange, params }: {
 
   const patch = (slot: string, fields: Partial<TierRow>) =>
     setTiers(tiers.map((t) => (t.slot === slot ? { ...t, ...fields } : t)));
+  const offerSummary = (slot: string): string => {
+    if (slot === "standard") return "Free";
+    const active = offers.filter((o) => o.tier === slot && o.active === 1 && o.price_idr > 0);
+    if (!active.length) return "No offers yet — add duration + price";
+    return active.map((o) => `${o.duration_days === null ? "Lifetime" : `${o.duration_days} days`} · Rp${o.price_idr.toLocaleString("id-ID")}`).join(" · ");
+  };
 
   return (
     <>
@@ -157,7 +161,7 @@ export function PlansTab({ notify, onDirtyChange, params }: {
                 {!tier.active && <Badge variant="muted">Hidden</Badge>}
                 {dirty && <Badge variant="gold">Unsaved changes</Badge>}
               </>}
-              meta={<>{tier.price_label || "Free"} · {benefitCount} benefit{benefitCount === 1 ? "" : "s"}</>}
+              meta={<>{offerSummary(tier.slot)} · {benefitCount} benefit{benefitCount === 1 ? "" : "s"}</>}
               actions={(
                 <button type="button" className="cm-ghost"
                   onClick={(e) => { e.stopPropagation(); setEditingSlot(tier.slot); }}>
@@ -204,12 +208,7 @@ export function PlansTab({ notify, onDirtyChange, params }: {
             </p>
             <div className="cm-plan-grid">
               <div>
-                <label>Price label</label>
-                <input value={tier.price_label} maxLength={40} placeholder="Free"
-                  onChange={(e) => patch(tier.slot, { price_label: e.target.value })} />
-                <label>Price (IDR, for online payment)</label>
-                <input type="number" min={0} step={1000} value={tier.price_idr ?? 0}
-                  onChange={(e) => patch(tier.slot, { price_idr: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} />
+                <p className="cm-muted">Pricing comes from access offers below — duration + price, no monthly label.</p>
                 <label>Benefits</label>
                 {benefits.map((line, i) => (
                   <div key={i} className="cm-benefit-row">
@@ -235,11 +234,14 @@ export function PlansTab({ notify, onDirtyChange, params }: {
                 </label>
                 {tier.slot !== "standard" && (<div>
                   <label>Access offers (owner only)</label>
+                  {offers.filter(o=>o.tier===tier.slot).length===0 && <p className="cm-muted">No offers yet — add duration + price below. Members cannot buy this plan until an offer exists.</p>}
                   {offers.filter(o=>o.tier===tier.slot).map(o=>(
                     <p key={o.id}>{o.duration_days===null?"Lifetime":`${o.duration_days} days`} · Rp{o.price_idr.toLocaleString("id-ID")} {o.active?"":"(inactive)"}
                     {o.active===1 && <button type="button" className="cm-ghost" onClick={async()=>{const r=await call<any>("tiers",{action:"offer-delete",offer_id:o.id});setOffers(r.offers);}}>Deactivate</button>}</p>
                   ))}
+                  <label>Duration (days, or "lifetime")</label>
                   <input aria-label="Duration days or lifetime" value={offerDays} onChange={e=>setOfferDays(e.target.value)} placeholder="30, 365, or lifetime" />
+                  <label>Price (IDR)</label>
                   <input aria-label="Offer price IDR" type="number" min={0} step={1000} value={offerPrice} onChange={e=>setOfferPrice(Math.max(0,Math.floor(Number(e.target.value)||0)))} />
                   <button type="button" className="cm-ghost" onClick={async()=>{
                     const d = offerDays.trim().toLowerCase()==="lifetime" ? null : Math.max(1,Math.floor(Number(offerDays)||30));
@@ -250,7 +252,7 @@ export function PlansTab({ notify, onDirtyChange, params }: {
               </div>
               <div className="cm-plan-preview" aria-label="Preview">
                 <strong>{TIER_LABELS[tier.slot]}</strong>
-                <p className="cm-plan-price">{tier.price_label || "Free"}</p>
+                <p className="cm-plan-price">{offerSummary(tier.slot)}</p>
                 <ul>
                   {benefits.filter(Boolean).map((line, i) => <li key={i}>✓ {line}</li>)}
                 </ul>

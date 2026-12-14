@@ -54,7 +54,7 @@ const RANK = { standard: 0, premium: 1, vip: 2 } as const;
     {visible.map((tier) => (
       <div class="plan">
         <p class="plan__name">{TIER_LABELS[tier.slot]}</p>
-        <p class="plan__price">{tier.slot === "standard" ? "Free" : ""}</p>
+        <p class="plan__price">{tier.slot === "standard" ? "Free" : offers.filter(o=>o.tier===tier.slot&&o.price_idr>0).map(o=>`${durationLabel(o.duration_days)} · Rp${o.price_idr.toLocaleString("id-ID")}`).join(" · ")}</p>
         <ul class="plan__benefits">
           {tier.benefits.split("\n").filter(Boolean).map((b) => <li>✓ {b}</li>)}
         </ul>
@@ -67,14 +67,16 @@ const RANK = { standard: 0, premium: 1, vip: 2 } as const;
           <span class="plan__current" title="Downgrades are handled by the admin so paid time is not lost">DOWNGRADE VIA ADMIN</span>
         ) : user && isActiveMember && tier.slot !== "standard" && !offers.some(o=>o.tier===tier.slot&&o.price_idr>0) ? (
           <span class="plan__current" title="This plan has no price set yet">CONTACT ADMIN TO SWITCH</span>
-        ) : user && isActiveMember ? null : (
+        ) : user && isActiveMember ? null : tier.slot !== "standard" && !offers.some(o=>o.tier===tier.slot&&o.price_idr>0) ? (
+          <span class="plan__current" title="This plan is not on sale yet">COMING SOON — CONTACT ADMIN</span>
+        ) : (
           <a class="plan__join" href={`${COMMUNITY_PATH}/join?plan=${tier.slot}`}>JOIN {TIER_LABELS[tier.slot].toUpperCase()}</a>
         )}
       </div>
     ))}
   </div>
-  {user && isActiveMember && current === "standard" && !trialUsed && (
-    <p class="plans-foot"><button type="button" id="trial-btn" class="plan__join">Try Premium free for 7 days</button> <span id="trial-msg" role="status"></span></p>
+  {user && isActiveMember && current === "standard" && !trialUsed && viewer?.is_owner !== 1 && (
+    <div class="plans-foot"><button type="button" id="trial-btn" class="plan__join">Try Premium free for 7 days</button> <span id="trial-msg" role="status"></span><p>No card, no auto-charge. After 7 days you return to Standard unless you choose a Premium offer above.</p></div>
   )}
   {user && <p class="plans-foot">You're currently on {TIER_LABELS[current]}{joinedLabel ? ` · Member since ${joinedLabel}` : ""}.</p>}
   {isActiveMember && viewer?.is_owner === 1 && <p class="plans-foot">You own this community.</p>}

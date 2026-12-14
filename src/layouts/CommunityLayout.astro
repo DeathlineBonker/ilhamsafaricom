@@ -55,6 +55,12 @@ const upgradeLabel = viewerTier === "premium" ? "UPGRADE TO VIP" : "UPGRADE";
 const viewerStatus = viewer?.status ?? null;
 const hasLeft = !isMember && viewerStatus === "left";
 const isBanned = !isMember && viewerStatus === "banned";
+const NOTICES: Record<string,string> = {
+  "manage-staff": "Manage is for community staff only, so we brought you back here.",
+  "already-member": "You are already a member — welcome back.",
+  "join-unavailable": "Joining is not available for this account right now. Contact the admin if you think this is a mistake.",
+};
+const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
 ---
 
 <Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.description} image={isPrivate ? community.cover_url || null : image || community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false}>
@@ -106,6 +112,7 @@ const isBanned = !isMember && viewerStatus === "banned";
       </div>
     </div>
     )}
+    {notice && <div class="cm__rejoin" role="status"><p>{notice}</p></div>}
     {hasLeft && (
       <div class="cm__rejoin" role="status">
         <p>You left {community.name}. Your posts and progress are kept.</p>
