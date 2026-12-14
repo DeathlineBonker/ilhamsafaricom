@@ -338,3 +338,24 @@ export async function outboxStats() {
   ).bind(COMMUNITY_ID).all<{ status: string; n: number }>();
   return Object.fromEntries((rows.results ?? []).map((r) => [r.status, r.n]));
 }
+
+export async function sweepTierExpiryReminders(): Promise<number> {
+  const db = await getDb(); let n = 0;
+  for (const days of [7, 1]) {
+    const rows = await db.prepare(
+      `SELECT user_id, email, tier, tier_expires_at FROM community_memberships
+       WHERE community_id=? AND status='active' AND tier_expires_at IS NOT NULL
+       AND tier_expires_at > datetime('now', ?) AND tier_expires_at <= datetime('now', ?)`)
+      .bind(COMMUNITY_ID, `+${days-1} days`, `+${days} days`).all<any>();
+    for (const r of rows.results ?? []) n += await enqueueEmails({
+      kind: "tier-expiring", category: "welcome", transactional: true,
+      recipients: [{ user_id: r.user_id, email: r.email }],
+      content: { subject: `Your ${r.tier} access ends in ${days} day${days>1?"s":""}`,
+        heading: "Your access is ending soon",
+        body: `Your ${r.tier} access ends on ${String(r.tier_expires_at).slice(0,10)}. Renew to keep it — buying again stacks on your remaining time.`,
+        ctaLabel: "Renew access", ctaPath: `${COMMUNITY_PATH}/plans` },
+      dedupePrefix: `tier-expiring:${days}:${String(r.tier_expires_at).slice(0,10)}`,
+    });
+  }
+  return n;
+}

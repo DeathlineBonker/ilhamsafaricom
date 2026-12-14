@@ -120,6 +120,7 @@ describe("explicit owner (v14)", () => {
     expect(sql).toContain("SELECT c.owner_user_id FROM community c WHERE c.id = m.community_id");
     expect(sql.indexOf("owner_user_id")).toBeLessThan(sql.indexOf("ORDER BY m2.joined_at"));
     expect(sql).toContain("status = 'active'");
+    expect(sql).toContain("staff_role >= 50"); // fallback owner is EmDash Admin only
   });
 
   test("migration adds column and backfills earliest active member", async () => {

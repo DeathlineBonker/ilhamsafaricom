@@ -3,9 +3,9 @@
 // tier through the community plugin's own assignTier (same process/D1).
 import { getPluginSetting } from "emdash";
 import { COMMUNITY_ID } from "../../community/src/constants";
-import { assignTier, listTiers, memberTier } from "../../community/src/tiers";
+import { grantTier, listOffers, listTiers, memberTier } from "../../community/src/tiers";
 import { assertActiveMember, ensureMember } from "../../community/src/store";
-import { checkoutAllowed, tierRank } from "../../community/src/rules";
+import { checkoutAllowed, durationLabel, tierRank } from "../../community/src/rules";
 import type { TierSlot } from "../../community/src/rules";
 import { LATE_PAYMENT_GRACE_HOURS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS } from "./constants";
 import { fetchMutations, matchMutations, type Mutation } from "./moota";
@@ -24,6 +24,7 @@ export interface Order {
   product_snapshot: string; method: PaymentMethodId;
   mutation_id: string | null; created_at: string; expires_at: string; paid_at: string | null;
   provider_invoice_id?: string | null; provider_invoice_url?: string | null;
+  offer_id?: string | null; duration_days?: number | null;
 }
 
 let paymentReady: Promise<void> | null = null;
@@ -64,6 +65,8 @@ const getDb = async () => {
     ["method", "TEXT NOT NULL DEFAULT 'moota'"],
     ["provider_invoice_id", "TEXT"],
     ["provider_invoice_url", "TEXT"],
+    ["offer_id", "TEXT"],
+    ["duration_days", "INTEGER"],
   ] as const) if (!names.has(name))
     await db.prepare(`ALTER TABLE payment_orders ADD COLUMN ${name} ${ddl}`).run();
   })().catch((e) => { paymentReady = null; throw e; });
@@ -106,7 +109,7 @@ async function expireStale(db: any) {
 /** Reuse the member's pending order for the tier, else create with a unique code. */
 export async function createOrder(
   user: { id: string; email?: string | null; role?: number; name?: string | null }, slot: TierSlot,
-  method: PaymentMethodId = "manual-bank",
+  method: PaymentMethodId = "manual-bank", offerId?: string,
 ): Promise<Order> {
   if (slot === "standard") throw new Error("Standard is free — no payment needed.");
   // P0: active members only (banned/left/non-member cannot checkout),
@@ -118,8 +121,10 @@ export async function createOrder(
     throw new Error("You already have this plan or a higher one.");
   const tier = (await listTiers()).find((t) => t.slot === slot);
   if (!tier || tier.active !== 1) throw new Error("That plan is not available.");
-  if (!tier.price_idr || tier.price_idr <= 0)
-    throw new Error("Online payment price is not set for this plan yet. Contact the admin.");
+  const offers = (await listOffers(true)).filter((o) => o.tier === slot && o.price_idr > 0);
+  const offer = offerId ? offers.find((o) => o.id === offerId) : offers[0];
+  if (!offer) throw new Error("Online payment price is not set for this plan yet. Contact the admin.");
+  const priceIdr = offer.price_idr;
   // P1-7: never create an order the member cannot pay — no bank account
   // configured means no order, not an order plus an error afterwards.
   const settings = await paymentSettings();
@@ -132,14 +137,14 @@ export async function createOrder(
     sourcePlugin: "community", productRef: slot,
     title: `${TIER_LABELS[slot]} membership`,
     benefits: (tier.benefits ?? "").split("\n"),
-    periodLabel: tier.price_label || undefined,
-    amountIdr: tier.price_idr,
+    periodLabel: durationLabel(offer.duration_days), durationDays: offer.duration_days, offerId: offer.id,
+    amountIdr: priceIdr,
   });
   const db = await getDb();
   await expireStale(db);
   const existing = await db.prepare(
-    "SELECT * FROM payment_orders WHERE user_id = ? AND tier = ? AND status = 'pending' ORDER BY created_at DESC",
-  ).bind(user.id, slot).first();
+    "SELECT * FROM payment_orders WHERE user_id = ? AND tier = ? AND offer_id = ? AND status = 'pending' ORDER BY created_at DESC",
+  ).bind(user.id, slot, offer.id).first();
   if (existing && existing.method === method) return existing as Order;
   if (existing) // method switch: retire the old pending order first
     await db.prepare("UPDATE payment_orders SET status='expired' WHERE id=? AND status='pending'")
@@ -147,7 +152,7 @@ export async function createOrder(
   // Unique code 1..999, total must not collide with another pending order.
   for (let attempt = 0; attempt < 50; attempt++) {
     const code = method === "xendit" || method === "mayar" || method === "stripe" || method === "singapay" ? 0 : 1 + Math.floor(Math.random() * 999);
-    const total = tier.price_idr + code;
+    const total = priceIdr + code;
     // P1-7: totals of recently-expired orders stay reserved through the
     // late-payment grace window, so a late transfer can only ever match
     // its own order, never a new order that reused the total.
@@ -160,7 +165,7 @@ export async function createOrder(
     const now = new Date();
     const order: Order = {
       id: crypto.randomUUID(), community_id: COMMUNITY_ID, user_id: user.id,
-      email: user.email ?? "", tier: slot, amount_idr: tier.price_idr,
+      email: user.email ?? "", tier: slot, amount_idr: priceIdr, offer_id: offer.id, duration_days: offer.duration_days,
       unique_code: code, total, status: "pending", provider: method,
       source_plugin: snapshot.sourcePlugin, product_ref: snapshot.productRef,
       product_title: snapshot.title, product_snapshot: JSON.stringify(snapshot), method,
@@ -171,12 +176,12 @@ export async function createOrder(
     await db.prepare(
       `INSERT INTO payment_orders (id, community_id, user_id, email, tier, amount_idr,
          unique_code, total, status, provider, mutation_id, created_at, expires_at, paid_at,
-         source_plugin, product_ref, product_title, product_snapshot, method)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+         source_plugin, product_ref, product_title, product_snapshot, method, offer_id, duration_days)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(order.id, order.community_id, order.user_id, order.email, order.tier,
       order.amount_idr, order.unique_code, order.total, order.provider,
       order.created_at, order.expires_at, order.source_plugin, order.product_ref,
-      order.product_title, order.product_snapshot, order.method).run();
+      order.product_title, order.product_snapshot, order.method, order.offer_id, order.duration_days).run();
     return order;
   }
   throw new Error("Could not allocate a unique payment amount. Try again shortly.");
@@ -216,8 +221,8 @@ async function markPaid(db: any, order: Order, mutationId: string | null, actor:
   // Never downgrade: an order created before an upgrade must not pull
   // the member back down when it finally gets paid.
   const currentTier = await memberTier(order.user_id);
-  if (tierRank(order.tier) > tierRank(currentTier))
-    await assignTier(order.user_id, order.tier as TierSlot, actor);
+  if (tierRank(order.tier) >= tierRank(currentTier))
+    await grantTier(order.user_id, order.tier as TierSlot, order.duration_days ?? null, actor);
   await dispatchConfirmation({
     id: order.id, sourcePlugin: order.source_plugin || "community",
     productRef: order.product_ref || order.tier, userId: order.user_id,

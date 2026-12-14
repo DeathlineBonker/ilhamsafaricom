@@ -11,7 +11,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   onDirtyChange: (dirty: boolean) => void;
   summary?: CommunitySummary | null;
 }) {
-  const [summary, setSummary] = useState<(CommunitySummary & { viewer_role?: number; pending_confirmation?: Record<string,string> }) | null>(null);
+  const [summary, setSummary] = useState<(CommunitySummary & { viewer_role?: number; is_owner?: boolean; viewer_id?: string; pending_confirmation?: Record<string,string> }) | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [visibility, setVisibility] = useState("public");
@@ -28,6 +28,8 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [deletingCat, setDeletingCat] = useState("");
   const [catSearch, setCatSearch] = useState("");
   const [renaming, setRenaming] = useState("");
+  const [admins, setAdmins] = useState<{user_id:string;email:string;display_name:string;staff_role?:number;is_owner?:number}[]>([]);
+  useEffect(()=>{ void call<any>("members",{action:"list",page_size:100}).then(r=>setAdmins((r.members??[]).filter((m:any)=>(m.staff_role??0)>=50))).catch(()=>{}); },[]);
   const [renameLabel, setRenameLabel] = useState("");
   const [dialog, ask] = useConfirm();
   const dirty = !!summary && (
@@ -250,6 +252,20 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
             );
           })}
       </div>
+      {summary?.is_owner && (
+      <div className="cm-card">
+        <SectionHeader title="Ownership" />
+        <p className="cm-muted">You are the community owner. Transfer only to an EmDash Admin (role 50); you stay an admin afterwards.</p>
+        {admins.filter(a=>!a.is_owner).map(a=>(
+          <p key={a.user_id}>{a.display_name || a.email} ({a.email})
+            <button type="button" className="cm-danger" onClick={async()=>{
+              if(!(await ask({title:"Transfer ownership?",body:`${a.email} becomes owner. This cannot be undone by you.`,confirmLabel:"Transfer ownership",danger:true})))return;
+              try{ await call("members",{action:"transfer-owner",user_id:a.user_id}); notify("Ownership transferred."); }
+              catch(e){ setError(e instanceof Error?e.message:"Transfer failed."); }
+            }}>Make owner</button></p>
+        ))}
+        {admins.filter(a=>!a.is_owner).length===0 && <p className="cm-muted">No other EmDash Admin to transfer to.</p>}
+      </div>)}
     </>
   );
 }

@@ -56,12 +56,12 @@ describe("P0-3 write gate", () => {
 });
 
 describe("P0-5 checkout only upgrades", () => {
-  test("no paid downgrade or same-tier rebuy", () => {
+  test("no paid downgrade; same-tier renewal stacks", () => {
     expect(checkoutAllowed("standard", "premium")).toBe(true);
     expect(checkoutAllowed("standard", "vip")).toBe(true);
     expect(checkoutAllowed("premium", "vip")).toBe(true);
-    expect(checkoutAllowed("premium", "premium")).toBe(false);
+    expect(checkoutAllowed("premium", "premium")).toBe(true); // renewal stacks
     expect(checkoutAllowed("vip", "premium")).toBe(false);
-    expect(checkoutAllowed("vip", "vip")).toBe(false);
+    expect(checkoutAllowed("vip", "vip")).toBe(true);
   });
 });

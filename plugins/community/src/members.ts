@@ -2,6 +2,7 @@
 // so the dashboard stays usable at 10,000 members. One data door, like store.ts.
 import { COMMUNITY_ID } from "./constants";
 import { currentOwnerId, getDb } from "./store";
+import { ownerUserIdSql } from "./schema";
 import type { MemberDetail, MemberListResult, MemberRow } from "./rules";
 
 export interface MemberQuery {
@@ -37,7 +38,7 @@ export function memberWhere(q: MemberQuery): { where: string; binds: unknown[] }
 
 const SELECT = `SELECT m.user_id, m.email, COALESCE(p.display_name, '') AS display_name,
   COALESCE(p.avatar_url, '') AS avatar_url,
-  m.status, m.joined_at, m.tier, m.trusted
+  m.status, m.joined_at, (CASE WHEN m.tier_expires_at IS NOT NULL AND m.tier_expires_at <= datetime('now') THEN 'standard' ELSE m.tier END) AS tier, m.tier_expires_at, m.staff_role, (m.user_id = ${ownerUserIdSql("m.community_id")}) AS is_owner, m.trusted
   FROM community_memberships m
   LEFT JOIN community_profiles p ON p.user_id = m.user_id`;
 
@@ -205,7 +206,7 @@ export async function bulkMembers(
       await db.prepare(`DELETE FROM community_memberships WHERE community_id = ? AND user_id IN (${ph})`).bind(COMMUNITY_ID, ...part).run();
     } else {
       const set =
-        opts.action === "tier" ? "tier = ?" :
+        opts.action === "tier" ? "tier = ?, tier_expires_at = NULL" :
         opts.action === "ban" ? "status = 'banned'" :
         `trusted = ${opts.action === "trust" ? 1 : 0}`;
       const binds = opts.action === "tier" ? [opts.slot ?? "standard", COMMUNITY_ID, ...part] : [COMMUNITY_ID, ...part];

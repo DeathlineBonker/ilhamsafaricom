@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
-import type { InviteRow, TierRow } from "../rules";
+import type { InviteRow, OfferRow, TierRow } from "../rules";
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 
 interface InviteResult {
@@ -19,6 +19,9 @@ export function PlansTab({ notify, onDirtyChange, params }: {
 }) {
   const initial = new URLSearchParams(params ?? "");
   const [tiers, setTiers] = useState<TierRow[]>([]);
+  const [offers, setOffers] = useState<OfferRow[]>([]);
+  const [offerDays, setOfferDays] = useState("30");
+  const [offerPrice, setOfferPrice] = useState(0);
   const [saved, setSaved] = useState<Record<string, string>>({});
   const [invites, setInvites] = useState<InviteResult | null>(null);
   const [inviteTier, setInviteTier] = useState("premium");
@@ -62,8 +65,9 @@ export function PlansTab({ notify, onDirtyChange, params }: {
   }, [filterStatus, search]);
 
   useEffect(() => {
-    void call<TierRow[]>("tiers", { action: "list" })
-      .then((rows) => {
+    void call<{ tiers: TierRow[]; offers: OfferRow[] }>("tiers", { action: "list" })
+      .then(({ tiers: rows, offers }) => {
+        setOffers(offers ?? []);
         setTiers(rows);
         setSaved(Object.fromEntries(rows.map((t) => [t.slot, JSON.stringify(t)])));
       })
@@ -96,7 +100,7 @@ export function PlansTab({ notify, onDirtyChange, params }: {
       if (!ok) return;
     }
     try {
-      const rows = await call<TierRow[]>("tiers", {
+      const { tiers: rows } = await call<{ tiers: TierRow[] }>("tiers", {
         action: "update", slot: tier.slot,
         price_label: tier.price_label, price_idr: tier.price_idr ?? 0, benefits: tier.benefits, active: tier.active === 1,
       });
@@ -229,6 +233,19 @@ export function PlansTab({ notify, onDirtyChange, params }: {
                     onChange={(e) => patch(tier.slot, { active: e.target.checked ? 1 : 0 })} />
                   {" "}Active (shown on the plans page)
                 </label>
+                {tier.slot !== "standard" && (<div>
+                  <label>Access offers (owner only)</label>
+                  {offers.filter(o=>o.tier===tier.slot).map(o=>(
+                    <p key={o.id}>{o.duration_days===null?"Lifetime":`${o.duration_days} days`} · Rp{o.price_idr.toLocaleString("id-ID")} {o.active?"":"(inactive)"}
+                    {o.active===1 && <button type="button" className="cm-ghost" onClick={async()=>{const r=await call<any>("tiers",{action:"offer-delete",offer_id:o.id});setOffers(r.offers);}}>Deactivate</button>}</p>
+                  ))}
+                  <input aria-label="Duration days or lifetime" value={offerDays} onChange={e=>setOfferDays(e.target.value)} placeholder="30, 365, or lifetime" />
+                  <input aria-label="Offer price IDR" type="number" min={0} step={1000} value={offerPrice} onChange={e=>setOfferPrice(Math.max(0,Math.floor(Number(e.target.value)||0)))} />
+                  <button type="button" className="cm-ghost" onClick={async()=>{
+                    const d = offerDays.trim().toLowerCase()==="lifetime" ? null : Math.max(1,Math.floor(Number(offerDays)||30));
+                    const r=await call<any>("tiers",{action:"offer-upsert",slot:tier.slot,duration_days:d,price_idr:offerPrice,active:true});
+                    setOffers(r.offers); notify("Offer saved.");}}>Add offer</button>
+                </div>)}
                 {dirty && tierError(tier) && <p className="cm-error">{tierError(tier)}</p>}
               </div>
               <div className="cm-plan-preview" aria-label="Preview">

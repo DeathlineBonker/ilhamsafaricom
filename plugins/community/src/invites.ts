@@ -140,7 +140,7 @@ export async function redeemInvite(
     .run() as { meta?: { changes?: number } };
   if (!claim.meta?.changes) return null;
   await db
-    .prepare("UPDATE community_memberships SET tier = ? WHERE community_id = ? AND user_id = ?")
+    .prepare("UPDATE community_memberships SET tier = ?, tier_expires_at = NULL WHERE community_id = ? AND user_id = ?")
     .bind(invite.tier, COMMUNITY_ID, user.id)
     .run();
   return invite.tier;

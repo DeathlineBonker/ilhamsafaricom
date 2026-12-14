@@ -112,7 +112,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
   if (!user) return json({ error: "Sign in first" }, 401);
   if (request.headers.get("X-EmDash-Request") !== "1")
     return json({ error: "Missing required header" }, 403);
-  let body: { action?: string; tier?: string; order_id?: string; method?: string };
+  let body: { action?: string; tier?: string; order_id?: string; method?: string; offer_id?: string };
   try { body = JSON.parse(raw); } catch { return json({ error: "Invalid JSON" }, 400); }
   await ensureMember(COMMUNITY_ID, user);
   try {
@@ -125,7 +125,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
         return json({ error: "Unknown plan" }, 400);
       if (!isPaymentMethodId(body.method ?? "manual-bank"))
         return json({ error: "Unknown payment method" }, 400);
-      const order = await createOrder(user, body.tier as TierSlot, (body.method ?? "manual-bank") as any);
+      const order = await createOrder(user, body.tier as TierSlot, (body.method ?? "manual-bank") as any, body.offer_id);
       if (order.method === "xendit") {
         const redirect = await xenditInvoiceForOrder(order, new URL(request.url).origin);
         return json({ order, redirect });
@@ -143,6 +143,11 @@ export const POST: APIRoute = async ({ locals, request }) => {
         return json({ order, redirect });
       }
       return json({ order });
+    }
+    if (body.action === "start-trial") {
+      const { claimTrial } = await import("../../../plugins/community/src/tiers");
+      const expiry = await claimTrial(user.id, "premium", 7);
+      return json({ ok: true, tier: "premium", tier_expires_at: expiry });
     }
     if (body.action === "check-order" && body.order_id) {
       // Each check polls Moota: throttle so spam-clicks cannot amplify.

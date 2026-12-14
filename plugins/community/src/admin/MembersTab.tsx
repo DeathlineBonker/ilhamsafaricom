@@ -317,7 +317,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                       });
                     }} />
                 </td>
-                <td>{m.display_name || "—"}</td>
+                <td>{m.display_name || "—"}{m.is_owner ? " 👑 Owner" : (m.staff_role??0)>=20 ? " (Admin)" : ""}</td>
                 <td>{m.email || "—"}</td>
                 <td><Badge variant={statusVariant(m.status)}>{m.status}</Badge></td>
                 <td>
@@ -361,9 +361,10 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
               <Badge variant={statusVariant(detail.status)}>{detail.status}</Badge>
               <Badge variant={tierVariant(detail.tier)}>{TIER_LABELS[detail.tier as keyof typeof TIER_LABELS] ?? detail.tier}</Badge>
               {detail.trusted ? <Badge variant="sage">Trusted</Badge> : null}
+              {detail.is_owner ? <Badge variant="sage">Owner</Badge> : (detail.staff_role??0)>=20 ? <Badge variant="muted">Admin</Badge> : null}
             </h3>
             <p className="cm-muted" style={{ marginTop: 4 }}>
-              {detail.email} · joined {detail.joined_at.slice(0, 10)}
+              {detail.email} · joined {detail.joined_at.slice(0, 10)}{detail.tier!=='standard' ? detail.tier_expires_at ? ` · access until ${detail.tier_expires_at.slice(0,10)}` : ' · Lifetime access' : ''}
               {" · "}{detail.post_count} posts · {detail.comment_count} comments · {detail.lessons_done} lessons done
             </p>
 
@@ -382,6 +383,12 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                 )}>
                 {detail.trusted ? "Remove trust" : "Trust member"}
               </button>
+              {detail.tier !== "standard" && (
+                <button type="button" className="cm-danger" disabled={!!busy}
+                  onClick={async () => { if (await ask({title:"Revoke paid access?",body:"Tier returns to Standard immediately (refund is manual).",confirmLabel:"Revoke access",danger:true})) { await call("tiers",{action:"revoke-tier",user_id:detail.user_id}); notify("Access revoked."); } }}>
+                  Revoke plan
+                </button>
+              )}
               {detail.status === "banned" && (
                 <button type="button" className="cm-secondary" disabled={!!busy}
                   onClick={() => void act({ action: "status", user_id: detail.user_id, status: "active" }, "Member unbanned.")}>

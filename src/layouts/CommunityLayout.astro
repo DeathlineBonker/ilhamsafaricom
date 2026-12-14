@@ -48,7 +48,7 @@ const [railInfo, railBoard, viewerTier, viewer, pending, unread, viewerLevel] = 
 const initialsOf = (name: string) =>
   (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 const base = `/community/${community.slug}`;
-const showUpgrade = !!isMember && viewerTier !== "vip";
+const showUpgrade = !!isMember && viewerTier !== "vip" && viewer?.is_owner !== 1;
 const upgradeLabel = viewerTier === "premium" ? "UPGRADE TO VIP" : "UPGRADE";
 // P1-10 truthful UI: a signed-in account that left (or was banned) is
 // NOT a member — show Rejoin / suspended, never Join+Sign-in as if new.
@@ -91,7 +91,7 @@ const isBanned = !isMember && viewerStatus === "banned";
             {isMember && <a href={`${base}/notifications`}>Notifications{unread > 0 ? ` (${unread})` : ""}</a>}
             {isMember && <a href={`${base}/leaderboard`}>Your level & points</a>}
             {showUpgrade && <a href={`${base}/plans`}>Upgrade plan</a>}
-            {role >= 20 && <a href={`${base}/manage`}>Manage community</a>}
+            {(role >= 20 || viewer?.is_owner === 1) && <a href={`${base}/manage`}>Manage community</a>}
             <a href="/">Back to ilhamsafari.com</a>
             <form id="cm-signout"><button type="submit">Sign out</button><p class="cm__signout-note" role="alert" hidden></p></form>
           </div>

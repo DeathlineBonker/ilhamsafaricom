@@ -1,7 +1,7 @@
 // The one door to community data (data layer B: plugin-owned D1 tables).
 // Astro pages and plugin routes both go through here; no SQL anywhere else.
 import { COMMUNITY_ID } from "./constants";
-import { autoJoinAllowed, avatarUrlFromIdentity, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
+import { avatarUrlFromIdentity, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
 import { ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
 
 export const getDb = async (): Promise<D1DatabaseLike> => {
@@ -90,7 +90,7 @@ export async function ensureMember(
     await Promise.all([
       // Claim explicit ownership if unset (fresh DB): first active
       // member to arrive becomes owner; atomic, never overwrites.
-      ...(row.status === "active"
+      ...(row.status === "active" && (user.role ?? 0) >= 50
         ? [db.prepare(
             "UPDATE community SET owner_user_id = ? WHERE id = ? AND owner_user_id IS NULL",
           ).bind(user.id, communityId).run()]
@@ -104,7 +104,7 @@ export async function ensureMember(
     ]);
     return row.status;
   }
-  const mayCreate = opts.explicitJoin || (user.role ?? 0) >= 20 || autoJoinAllowed(row);
+  const mayCreate = opts.explicitJoin || (user.role ?? 0) >= 20; // no silent auto-join: explicit JOIN click (staff ensure for Manage)
   if (!mayCreate) return null;
   await Promise.all([
     db.prepare(
@@ -113,7 +113,7 @@ export async function ensureMember(
     ).bind(`${communityId}:${user.id}`, communityId, user.id, user.email ?? "", now, user.role ?? 0).run(),
     profileUpsert.run(),
   ]);
-  await db.prepare(
+  if ((user.role ?? 0) >= 50) await db.prepare(
     "UPDATE community SET owner_user_id = ? WHERE id = ? AND owner_user_id IS NULL",
   ).bind(user.id, communityId).run();
   // Phase 2 welcome email (queued, deduped per member, best-effort).
@@ -298,10 +298,12 @@ export async function transferOwnership(
   if (newOwnerId === ownerId) return { ok: true, owner_user_id: ownerId };
   const db = await getDb();
   const target = await db.prepare(
-    "SELECT status FROM community_memberships WHERE community_id = ? AND user_id = ?",
-  ).bind(COMMUNITY_ID, newOwnerId).first<{ status: string }>();
+    "SELECT status, staff_role FROM community_memberships WHERE community_id = ? AND user_id = ?",
+  ).bind(COMMUNITY_ID, newOwnerId).first<{ status: string; staff_role: number }>();
   if (!target || target.status !== "active")
     return { ok: false, error: "New owner must be an active member" };
+  if ((target.staff_role ?? 0) < 50)
+    return { ok: false, error: "New owner must be an EmDash Admin (role 50)" };
   // Guard on the owner we checked, so a concurrent transfer cannot be
   // silently overwritten by a stale actor.
   const res = await db.prepare(
@@ -316,10 +318,10 @@ export async function transferOwnership(
 export async function viewerMembership(userId: string) {
   const db = await getDb();
   return db.prepare(
-    `SELECT tier, joined_at, status,
+    `SELECT (CASE WHEN tier_expires_at IS NOT NULL AND tier_expires_at <= datetime('now') THEN 'standard' ELSE tier END) AS tier, tier_expires_at, joined_at, status, onboarded_at,
        (user_id = ${ownerUserIdSql("community_memberships.community_id")}) AS is_owner
      FROM community_memberships WHERE community_id = ? AND user_id = ?`,
-  ).bind(COMMUNITY_ID, userId).first<{ tier: string; joined_at: string; status: string; is_owner: number }>();
+  ).bind(COMMUNITY_ID, userId).first<{ tier: string; tier_expires_at: string|null; joined_at: string; status: string; onboarded_at: string|null; is_owner: number }>();
 }
 
 // Leave group (Settings modal): status='left' sticks because ensureMember
@@ -331,7 +333,7 @@ export async function leaveCommunity(userId: string): Promise<{ ok: boolean; err
   if (me.is_owner === 1) return { ok: false, error: "The owner cannot leave their own community" };
   const db = await getDb();
   await db.prepare(
-    "UPDATE community_memberships SET status = 'left', tier = 'standard' WHERE community_id = ? AND user_id = ?",
+    "UPDATE community_memberships SET status = 'left', tier = 'standard', tier_expires_at = NULL WHERE community_id = ? AND user_id = ?",
   ).bind(COMMUNITY_ID, userId).run();
   return { ok: true };
 }

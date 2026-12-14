@@ -23,7 +23,7 @@ export function ownerUserIdSql(communityIdExpr: string): string {
   return `COALESCE(
     (SELECT c.owner_user_id FROM community c WHERE c.id = ${communityIdExpr}),
     (SELECT m2.user_id FROM community_memberships m2
-      WHERE m2.community_id = ${communityIdExpr} AND m2.status = 'active'
+      WHERE m2.community_id = ${communityIdExpr} AND m2.status = 'active' AND m2.staff_role >= 50
       ORDER BY m2.joined_at ASC, m2.user_id ASC LIMIT 1))`;
 }
 
@@ -284,7 +284,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;
 
 // v13 production bootstrap: the community row must exist before anything
 // that references it. Tier seeding below inserts community_tiers rows
@@ -562,6 +562,22 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
          ORDER BY m.joined_at ASC, m.user_id ASC LIMIT 1)
        WHERE owner_user_id IS NULL`,
     ).run();
+    // v15 foundation: prepaid entitlement + trial + onboarding.
+    await addColumn("community_memberships", "tier_expires_at", "tier_expires_at TEXT");
+    await addColumn("community_memberships", "onboarded_at", "onboarded_at TEXT");
+    for (const statement of [
+      `CREATE TABLE IF NOT EXISTS community_tier_offers (
+         id TEXT PRIMARY KEY, community_id TEXT NOT NULL, tier TEXT NOT NULL,
+         duration_days INTEGER, price_idr INTEGER NOT NULL DEFAULT 0,
+         active INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 0)`,
+      "CREATE INDEX IF NOT EXISTS idx_tier_offers ON community_tier_offers (community_id, tier, active)",
+      `CREATE TABLE IF NOT EXISTS community_trial_claims (
+         user_id TEXT PRIMARY KEY, tier TEXT NOT NULL, claimed_at TEXT NOT NULL)`,
+      // Seed lifetime offers from current prices (grandfather selling behaviour).
+      `INSERT OR IGNORE INTO community_tier_offers (id, community_id, tier, duration_days, price_idr, active)
+       SELECT community_id || ':' || slot || ':lifetime', community_id, slot, NULL, price_idr, active
+       FROM community_tiers WHERE price_idr > 0 AND slot != 'standard'`,
+    ]) await db.prepare(statement).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

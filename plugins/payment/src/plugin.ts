@@ -23,6 +23,9 @@ export function createPlugin() {
         handler: async (ctx: any) => {
           const o = await orders();
           const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
+          const { currentOwnerId } = await import("../../community/src/store");
+          if (!ctx.user?.id || String(ctx.user.id) !== (await currentOwnerId()))
+            throw new Error("Only the community owner can manage billing/orders");
           if (ctx.input?.action === "check") return o.checkPayments();
           if (ctx.input?.action === "test") return o.testConnection();
           if (ctx.input?.action === "test-xendit") return o.testXenditConnection();
