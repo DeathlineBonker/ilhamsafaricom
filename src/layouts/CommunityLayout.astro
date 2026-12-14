@@ -25,8 +25,9 @@ interface Props {
   jsonLd?: Record<string, unknown> | null;
   image?: string | null;
   hideRailMobile?: boolean;
+  focus?: boolean;
 }
-const { title, community, memberCount, isMember, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd, image, hideRailMobile = false } = Astro.props;
+const { title, community, memberCount, isMember, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd, image, hideRailMobile = false, focus = false } = Astro.props;
 // Entitlement: private community meta never carries page content (post body,
 // course copy) into OG/description, even for a signed-in member view.
 const isPrivate = community.visibility === "private";
@@ -53,7 +54,8 @@ const isBanned = !isMember && viewerStatus === "banned";
 ---
 
 <Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.description} image={isPrivate ? community.cover_url || null : image || community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false}>
-  <section class="cm">
+  <section class:list={["cm", { "cm--focus": focus }]}>
+    {!focus && (
     <div class="cm__head">
       <a class="cm__identity" href={base} aria-label={`${community.name} home`}>
         {community.cover_url
@@ -99,6 +101,7 @@ const isBanned = !isMember && viewerStatus === "banned";
       )}
       </div>
     </div>
+    )}
     {hasLeft && (
       <div class="cm__rejoin" role="status">
         <p>You left {community.name}. Your posts and progress are kept.</p>
@@ -110,6 +113,7 @@ const isBanned = !isMember && viewerStatus === "banned";
         <p>Your membership is suspended. Contact the admin if you think this is a mistake.</p>
       </div>
     )}
+    {!focus && (
     <nav class="cm__tabs" aria-label="Community">
       <a href={base} class:list={["cm__tab", { "cm__tab--active": activeTab === "community" }]}>Community{pending.moderation > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation} waiting for moderation`}>{pending.moderation}</span>}</a>
       <a href={`${base}/classroom`} class:list={["cm__tab", { "cm__tab--active": activeTab === "classroom" }]}>Classroom</a>
@@ -119,6 +123,7 @@ const isBanned = !isMember && viewerStatus === "banned";
       <a href={`${base}/leaderboard`} class:list={["cm__tab", { "cm__tab--active": activeTab === "leaderboard" }]}>Leaderboards</a>
       <a href={`${base}/about`} class:list={["cm__tab", { "cm__tab--active": activeTab === "about" }]}>About</a>
     </nav>
+    )}
     <div class:list={["cm__grid", { "cm__grid--full": !rail, "cm__grid--focus": hideRailMobile }]}>
       <main class="cm__main"><slot /></main>
       {rail && railInfo && (
@@ -164,6 +169,7 @@ const isBanned = !isMember && viewerStatus === "banned";
 </script>
 
 <style>
+  .cm--focus { padding-top: 28px; } .cm--focus .cm__grid { margin-top: 0; }
   .cm { max-width: 1240px; margin: 0 auto; padding: 18px 20px 96px; box-sizing: border-box; overflow-x: clip; } .cm img, .cm video, .cm iframe { max-width: 100%; } .cm table { display: block; overflow-x: auto; }
   
   .cm__head{display:flex;align-items:center;gap:16px}
