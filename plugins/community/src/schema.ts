@@ -10,6 +10,23 @@ export type D1Prepared = {
 };
 export type D1DatabaseLike = { prepare(query: string): D1Prepared };
 
+/**
+ * SQL fragment resolving the community owner for a community-id
+ * expression (e.g. "m.community_id"). Explicit owner_user_id wins;
+ * the earliest-joined active member is only the fallback while
+ * owner_user_id is NULL (fresh database before anyone claims it).
+ * Before v14 ownership was ALWAYS the earliest member, so it could
+ * silently shift when that member left or was removed, and there was
+ * no way to say who the owner actually is.
+ */
+export function ownerUserIdSql(communityIdExpr: string): string {
+  return `COALESCE(
+    (SELECT c.owner_user_id FROM community c WHERE c.id = ${communityIdExpr}),
+    (SELECT m2.user_id FROM community_memberships m2
+      WHERE m2.community_id = ${communityIdExpr} AND m2.status = 'active'
+      ORDER BY m2.joined_at ASC, m2.user_id ASC LIMIT 1))`;
+}
+
 const DDL = [
   `CREATE TABLE IF NOT EXISTS community (
      id TEXT PRIMARY KEY,
@@ -17,6 +34,7 @@ const DDL = [
      name TEXT NOT NULL,
      description TEXT NOT NULL DEFAULT '',
      visibility TEXT NOT NULL DEFAULT 'public',
+     owner_user_id TEXT,
      created_at TEXT NOT NULL,
      updated_at TEXT NOT NULL
    )`,
@@ -266,7 +284,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 // v13 production bootstrap: the community row must exist before anything
 // that references it. Tier seeding below inserts community_tiers rows
@@ -530,6 +548,20 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     await addColumn("community", "broadcast_min_interval_hours", "broadcast_min_interval_hours INTEGER NOT NULL DEFAULT 72");
     await addColumn("community", "last_broadcast_at", "last_broadcast_at TEXT");
     await addColumn("community", "site_origin", "site_origin TEXT NOT NULL DEFAULT ''");
+    // v14 explicit owner: owner_user_id replaces "earliest member is
+    // owner" derivation. Backfill preserves current behavior exactly
+    // (earliest active member becomes the explicit owner); afterwards
+    // ownership only changes via transferOwnership(). NULL stays only
+    // when no active member exists yet — ensureMember claims it for
+    // the first active member, reads fall back to earliest meanwhile.
+    await addColumn("community", "owner_user_id", "owner_user_id TEXT");
+    await db.prepare(
+      `UPDATE community SET owner_user_id = (
+         SELECT m.user_id FROM community_memberships m
+         WHERE m.community_id = community.id AND m.status = 'active'
+         ORDER BY m.joined_at ASC, m.user_id ASC LIMIT 1)
+       WHERE owner_user_id IS NULL`,
+    ).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

@@ -3,6 +3,7 @@
 // approved by a human mentor (+quest.points, the differentiation).
 // Every award is deduped by dedupe_key; un-like/un-done removes the event.
 import { COMMUNITY_ID } from "./constants";
+import { ownerUserIdSql } from "./schema";
 import {
   canAccess,
   levelForPoints,
@@ -73,9 +74,8 @@ export async function onLessonToggled(userId: string, lessonId: string, done: bo
   else await revokePoints(key);
 }
 
-const OWNER = `(SELECT m2.user_id FROM community_memberships m2
-  WHERE m2.community_id = m.community_id AND m2.status = 'active'
-  ORDER BY m2.joined_at ASC LIMIT 1)`;
+// Explicit owner (v14), earliest-active fallback only while unset.
+const OWNER = ownerUserIdSql("m.community_id");
 
 export type DirectoryFilter = "members" | "admins";
 

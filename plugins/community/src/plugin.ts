@@ -352,6 +352,13 @@ export function createPlugin() {
           if (i.action === "detail" && i.user_id) return m.memberDetail(i.user_id);
           if (i.action === "trusted" && i.user_id) return m.setTrusted(actor, i.user_id, i.trusted === true);
           if (i.action === "status" && i.user_id && i.status) return m.setStatus(actor, i.user_id, i.status);
+          if (i.action === "transfer-owner" && i.user_id) {
+            // Owner-only: transferOwnership rejects anyone but the
+            // current explicit owner (staff role alone is not enough).
+            const out = await (await store()).transferOwnership(actor, i.user_id);
+            if (!out.ok) throw new Error(out.error ?? "Transfer failed");
+            return out;
+          }
           if (i.action === "export") return m.exportMembers(i);
           if (i.action === "bulk" && i.bulk_action)
             return m.bulkMembers(actor, { ids: i.ids, allFiltered: i.all_filtered, query: i, action: i.bulk_action, slot: i.slot });

@@ -112,3 +112,21 @@ describe("schema_version gate", () => {
     expect(src).toContain("ON community_likes (target_type, target_id)");
   });
 });
+
+describe("explicit owner (v14)", () => {
+  test("ownerUserIdSql prefers owner_user_id, earliest only as fallback", async () => {
+    const { ownerUserIdSql } = await import("../src/schema");
+    const sql = ownerUserIdSql("m.community_id");
+    expect(sql).toContain("SELECT c.owner_user_id FROM community c WHERE c.id = m.community_id");
+    expect(sql.indexOf("owner_user_id")).toBeLessThan(sql.indexOf("ORDER BY m2.joined_at"));
+    expect(sql).toContain("status = 'active'");
+  });
+
+  test("migration adds column and backfills earliest active member", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../src/schema.ts", import.meta.url), "utf8");
+    expect(src).toContain('addColumn("community", "owner_user_id", "owner_user_id TEXT")');
+    expect(src).toContain("UPDATE community SET owner_user_id = (");
+    expect(src).toContain("WHERE owner_user_id IS NULL");
+  });
+});

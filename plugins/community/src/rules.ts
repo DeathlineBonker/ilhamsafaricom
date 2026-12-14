@@ -15,6 +15,8 @@ export interface Community {
   post_min_level: number;
   comment_min_level: number;
   leaderboard_min_level: number;
+  // v14: explicit owner; null only before the first active member.
+  owner_user_id: string | null;
 }
 
 export interface MemberRow {
@@ -43,7 +45,7 @@ export interface MemberDetail extends MemberRow {
 }
 
 export const membersInputSchema = z.object({
-  action: z.enum(["list", "detail", "trusted", "status", "export", "bulk"]),
+  action: z.enum(["list", "detail", "trusted", "status", "export", "bulk", "transfer-owner"]),
   search: z.string().trim().max(120).optional(),
   tier: z.enum(["standard", "premium", "vip"]).optional(),
   status: z.enum(["active", "banned", "removed"]).optional(),

@@ -1,7 +1,7 @@
 // Member management (Admin Depth A): server-side search/filter/sort/pagination
 // so the dashboard stays usable at 10,000 members. One data door, like store.ts.
 import { COMMUNITY_ID } from "./constants";
-import { getDb } from "./store";
+import { currentOwnerId, getDb } from "./store";
 import type { MemberDetail, MemberListResult, MemberRow } from "./rules";
 
 export interface MemberQuery {
@@ -119,6 +119,10 @@ export async function setTrusted(actor: string, userId: string, trusted: boolean
 //   as a fresh Standard member. Posts/comments/progress history are kept.
 export async function setStatus(actor: string, userId: string, status: string): Promise<MemberDetail | null> {
   const db = await getDb();
+  // The explicit owner can never be banned/removed out from under the
+  // community; transfer ownership first.
+  if (status !== "active" && userId === (await currentOwnerId()))
+    throw new Error("The community owner cannot be banned or removed; transfer ownership first");
   if (status === "removed") {
     await db.prepare("DELETE FROM community_overrides WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
     await db.prepare("DELETE FROM community_memberships WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
@@ -187,6 +191,11 @@ export async function bulkMembers(
       .bind(...binds)
       .all<{ user_id: string }>();
     ids = (rows.results ?? []).map((r) => r.user_id);
+  }
+  // Bulk ban/remove never touches the explicit owner.
+  if (opts.action === "ban" || opts.action === "remove") {
+    const ownerId = await currentOwnerId();
+    if (ownerId) ids = ids.filter((id) => id !== ownerId);
   }
   if (!ids.length) return { count: 0 };
   for (const part of chunks(ids)) {
