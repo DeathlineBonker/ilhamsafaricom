@@ -431,3 +431,15 @@ export async function directoryMember(userId: string): Promise<DirectoryMember |
      WHERE m.community_id = ? AND m.status = 'active' AND m.user_id = ?`,
   ).bind(COMMUNITY_ID, userId).first<DirectoryMember>();
 }
+
+/** Own-profile activity counts: published posts + comments. */
+export async function memberActivityCounts(userId: string) {
+  const db = await getDb();
+  const [posts, comments] = await Promise.all([
+    db.prepare("SELECT COUNT(*) AS n FROM community_posts WHERE community_id = ? AND author_id = ? AND deleted_at IS NULL")
+      .bind(COMMUNITY_ID, userId).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM community_comments WHERE community_id = ? AND author_id = ? AND status = 'published' AND deleted_at IS NULL")
+      .bind(COMMUNITY_ID, userId).first<{ n: number }>(),
+  ]);
+  return { posts: posts?.n ?? 0, comments: comments?.n ?? 0 };
+}

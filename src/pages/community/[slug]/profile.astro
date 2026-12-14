@@ -1,0 +1,76 @@
+---
+// Own profile: one identity card, nothing else competing (Skool pattern).
+import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import Avatar from "../../../components/community/Avatar.astro";
+import { communityNotFound } from "../../../../plugins/community/src/notfound";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { TIER_LABELS, avatarUrlFromIdentity, type TierSlot } from "../../../../plugins/community/src/rules";
+import { memberActivityCounts, memberLevel } from "../../../../plugins/community/src/gamification";
+import { memberTier } from "../../../../plugins/community/src/tiers";
+import { countMembers, ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
+
+const { slug } = Astro.params;
+if (slug !== COMMUNITY_SLUG) return communityNotFound();
+const community = await getCommunityBySlug(slug);
+if (!community) return communityNotFound();
+const user = Astro.locals.user;
+if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/profile`)}`);
+const memberStatus = await ensureMember(community.id, user);
+const isActiveMember = memberStatus === "active" || (user.role ?? 0) >= 20;
+const [memberCount, level, tier, viewer, activity] = await Promise.all([
+  countMembers(community.id),
+  memberLevel(user.id),
+  memberTier(user.id),
+  viewerMembership(user.id).catch(() => null),
+  memberActivityCounts(user.id).catch(() => ({ posts: 0, comments: 0 })),
+]);
+const name = user.name || user.email || "Member";
+const joinedLabel = viewer?.joined_at
+  ? new Date(viewer.joined_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+  : "";
+---
+
+<CommunityLayout title="Profile" community={community} memberCount={memberCount}
+  isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false}>
+  <section class="profile-card">
+    <Avatar name={name} avatarUrl={avatarUrlFromIdentity(user)} size={112} level={level.level} />
+    <h1>{name}{viewer?.is_owner === 1 && <span title="Owner"> 👑</span>}</h1>
+    <p class="profile-card__level">Level {level.level} - {level.title}</p>
+    <p class="profile-card__meta">{level.points} points{level.toNext !== null && <> · {level.toNext} {level.toNext === 1 ? "point" : "points"} to level up</>}</p>
+    <div class="profile-card__bar" role="progressbar" aria-valuenow={level.pct} aria-valuemin="0" aria-valuemax="100" aria-label="Progress to next level">
+      <span style={`width:${level.pct}%`}></span>
+    </div>
+    <dl class="profile-card__facts">
+      <div><dt>Plan</dt><dd>{TIER_LABELS[tier as TierSlot]}</dd></div>
+      {joinedLabel && <div><dt>Member since</dt><dd>{joinedLabel}</dd></div>}
+      <div><dt>Posts</dt><dd>{activity.posts}</dd></div>
+      <div><dt>Comments</dt><dd>{activity.comments}</dd></div>
+      {user.email && <div><dt>Email</dt><dd>{user.email}</dd></div>}
+    </dl>
+    <nav class="profile-card__links" aria-label="Profile">
+      <a href={`${COMMUNITY_PATH}/notifications`}>Notifications</a>
+      <a href={`${COMMUNITY_PATH}/plans`}>{tier === "vip" ? "Your plan" : "Upgrade plan"}</a>
+      <a href={`${COMMUNITY_PATH}/leaderboard`}>Leaderboards</a>
+    </nav>
+  </section>
+</CommunityLayout>
+
+<style>
+  .profile-card { max-width: 480px; margin: 24px auto 0; padding: 36px 32px 28px; text-align: center;
+    border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 16px;
+    display: flex; flex-direction: column; align-items: center; }
+  .profile-card h1 { margin: 16px 0 2px; font-size: 24px; overflow-wrap: anywhere; }
+  .profile-card__level { margin: 4px 0 0; font-weight: 700; font-size: 15px; }
+  .profile-card__meta { margin: 2px 0 0; font-size: 13.5px; opacity: 0.72; }
+  .profile-card__bar { width: 100%; height: 8px; margin-top: 16px; border-radius: 999px;
+    background: color-mix(in srgb, currentColor 10%, transparent); overflow: hidden; }
+  .profile-card__bar span { display: block; height: 100%; background: #3f5244; border-radius: 999px; }
+  .profile-card__facts { width: 100%; margin: 24px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 16px 12px; text-align: left; }
+  .profile-card__facts dt { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.55; }
+  .profile-card__facts dd { margin: 2px 0 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+  .profile-card__links { width: 100%; margin-top: 28px; display: flex; flex-direction: column; }
+  .profile-card__links a { display: flex; align-items: center; justify-content: center; min-height: 48px;
+    border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+    color: inherit; text-decoration: none; font-size: 15px; font-weight: 600; }
+  .profile-card__links a:hover { text-decoration: underline; text-underline-offset: 3px; }
+</style>

@@ -87,7 +87,8 @@ const isBanned = !isMember && viewerStatus === "banned";
             <Avatar name={Astro.locals.user.name || Astro.locals.user.email || "Member"} avatarUrl={avatarUrlFromIdentity(Astro.locals.user)} size={38} />
           </summary>
           <div class="cm__me-menu">
-            <p class="cm__me-name">{Astro.locals.user.name || Astro.locals.user.email}</p>
+            <a class="cm__me-name" href={`${base}/profile`}>{Astro.locals.user.name || Astro.locals.user.email}</a>
+            <a href={`${base}/profile`}>Profile</a>
             {isMember && <a href={`${base}/notifications`}>Notifications{unread > 0 ? ` (${unread})` : ""}</a>}
             {isMember && <a href={`${base}/leaderboard`}>Your level & points</a>}
             {showUpgrade && <a href={`${base}/plans`}>Upgrade plan</a>}
@@ -209,7 +210,7 @@ const isBanned = !isMember && viewerStatus === "banned";
   .cm__me summary{list-style:none;cursor:pointer}
   .cm__me summary::-webkit-details-marker{display:none}
   .cm__me-menu{position:absolute;right:0;top:48px;z-index:40;min-width:230px;padding:8px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;background:var(--color-surface,#fff);box-shadow:0 16px 40px rgb(0 0 0/.16);display:flex;flex-direction:column}
-  .cm__me-name{margin:4px 10px 8px;font-size:13.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cm__me-name{margin:4px 10px 8px;color:inherit;text-decoration:none;font-size:13.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .cm__me-name:hover{text-decoration:underline}
   .cm__signout-note{margin:4px 10px;font-size:13px;color:#c0392b} .cm__me-menu a,.cm__me-menu button{display:flex;align-items:center;min-height:40px;padding:0 10px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-size:14px;font-weight:550;text-align:left;text-decoration:none;cursor:pointer;width:100%;box-sizing:border-box}
   .cm__me-menu a:hover,.cm__me-menu button:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
   .cm__stats-line{display:flex;gap:7px;align-items:baseline;margin:14px 0 0;font-size:13.5px;opacity:.85}
