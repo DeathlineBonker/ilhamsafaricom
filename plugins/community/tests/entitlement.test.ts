@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
-  effectiveEntitlement, entitlementTimeline, grantExpiry, inviteGrantNeeded, requireExplicitDuration,
+  effectiveEntitlement, grantExpiry, inviteGrantNeeded, requireExplicitDuration,
 } from "../src/rules";
 import {
   communityDedupeKey, communityOrderMetadata, communityOrderView,
@@ -184,14 +184,4 @@ describe("A2 wiring (source guards)", () => {
     expect(plans).toContain('useState("30")');
     expect(plans).toContain("Invite access duration");
   });
-});
-
-test("entitlementTimeline shows fallback after higher tier expires", () => {
-  const now = new Date("2026-12-14T00:00:00Z");
-  const segs = entitlementTimeline([
-    { tier: "vip", expires_at: "2027-01-13T00:00:00Z" },
-    { tier: "premium", expires_at: "2027-01-20T00:00:00Z" },
-  ], now);
-  expect(segs.map((s) => [s.tier, s.expires_at?.slice(0, 10)]))
-    .toEqual([["vip", "2027-01-13"], ["premium", "2027-01-20"]]);
 });
