@@ -28,6 +28,12 @@
 			"bucket_name": "ilhamsafaricom-staging-media",
 		},
 	],
+	// SSO tickets for mcp.ilhamsafari.com (src/pages/sso/[app].ts), staging
+	// namespace here. Separate from this site's own SESSION binding, which
+	// stays untouched; production points at the MCP worker's SESSION_KV.
+	"kv_namespaces": [
+		{ "binding": "MCP_SSO_KV", "id": "44115d67476b40f7a2f13af6a48f2a04" },
+	],
 	// Co-editing rooms, one Durable Object per entry being edited
 	"durable_objects": {
 		"bindings": [{ "name": "EMDASH_ROOMS", "class_name": "EmDashRoom" }],
@@ -67,6 +73,11 @@
 					"bucket_name": "ilhamsafaricom-staging-media",
 				},
 			],
+			// Staging SSO tickets go to the old staging session KV, never the
+			// production namespace the live MCP worker reads.
+			"kv_namespaces": [
+				{ "binding": "MCP_SSO_KV", "id": "44115d67476b40f7a2f13af6a48f2a04" },
+			],
 		},
 		"production": {
 			"name": "ilhamsafaricom-production",
@@ -99,6 +110,11 @@
 					"binding": "MEDIA",
 					"bucket_name": "ilhamsafaricom-production-media",
 				},
+			],
+			// Same namespace the github-mcp-worker reads as SESSION_KV
+			// (ilhamsafari-sessions-prod). Separate from this site's SESSION.
+			"kv_namespaces": [
+				{ "binding": "MCP_SSO_KV", "id": "76a0e969da1e4d80aff9873f0ecbe2bf" },
 			],
 		},
 	},
