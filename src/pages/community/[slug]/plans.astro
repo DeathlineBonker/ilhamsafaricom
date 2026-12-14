@@ -41,6 +41,9 @@ const joinedLabel = viewer?.joined_at
 const canLeave = isActiveMember && !!viewer && viewer.is_owner !== 1;
 const visible = tiers.filter((t) => t.active === 1);
 const RANK = { standard: 0, premium: 1, vip: 2 } as const;
+const tierOffers = (slot: string) => offers.filter(o=>o.tier===slot&&o.price_idr>0).sort((a,b)=>(a.duration_days??Infinity)-(b.duration_days??Infinity));
+const periodLabel = (d: number|null) => d===null ? "Lifetime" : d===365 ? "1 year" : `${d} days`;
+const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend ${TIER_LABELS[slot]}` : RANK[slot]>RANK[current] ? `Upgrade to ${TIER_LABELS[slot]}` : `Downgrade to ${TIER_LABELS[slot]}`;
 ---
 
 <CommunityLayout
@@ -62,20 +65,32 @@ const RANK = { standard: 0, premium: 1, vip: 2 } as const;
     {visible.map((tier) => (
       <div class="plan">
         <p class="plan__name">{TIER_LABELS[tier.slot]}</p>
-        <p class="plan__price">{tier.slot === "standard" ? "Free" : offers.filter(o=>o.tier===tier.slot&&o.price_idr>0).map(o=>`${durationLabel(o.duration_days)} · Rp${o.price_idr.toLocaleString("id-ID")}`).join(" · ")}</p>
+        <p class="plan__price">{tier.slot === "standard" ? "Free" : tierOffers(tier.slot).length ? `From Rp${Math.min(...tierOffers(tier.slot).map(o=>o.price_idr)).toLocaleString("id-ID")}` : "Coming soon"}</p>
         <ul class="plan__benefits">
           {(benefits?.[tier.slot]?.lines ?? []).map((b) => <li>✓ {b}</li>)}
           {tier.benefits.split("\n").filter(Boolean).map((b) => <li>✓ {b}</li>)}
         </ul>
-        {user && isActiveMember && tier.slot !== "standard" && plan?.pending_tier !== tier.slot && offers.filter(o=>o.tier===tier.slot&&o.price_idr>0).map(o=>(
-          <a class="plan__join" href={`${COMMUNITY_PATH}/checkout?tier=${tier.slot}&offer=${o.id}`}>{current===tier.slot?"EXTEND":RANK[tier.slot]>RANK[current]?"UPGRADE":"DOWNGRADE"} · {durationLabel(o.duration_days)} · Rp{o.price_idr.toLocaleString("id-ID")}</a>
-        ))}
+        {user && isActiveMember && tier.slot !== "standard" && plan?.pending_tier !== tier.slot && tierOffers(tier.slot).length > 0 && (
+          <form class="plan__offer-form" method="get" action={`${COMMUNITY_PATH}/checkout`}>
+            <input type="hidden" name="tier" value={tier.slot} />
+            <div class="plan__periods" role="radiogroup" aria-label={`${TIER_LABELS[tier.slot]} period`}>
+              {tierOffers(tier.slot).map((o,i)=>(
+                <label class="plan__period">
+                  <input type="radio" name="offer" value={o.id} checked={i===0} />
+                  <span class="plan__period-name">{periodLabel(o.duration_days)}</span>
+                  <span class="plan__period-price">Rp{o.price_idr.toLocaleString("id-ID")}</span>
+                </label>
+              ))}
+            </div>
+            <button type="submit" class="plan__join plan__cta">{ctaLabel(tier.slot)}</button>
+          </form>
+        )}
         {user && isActiveMember && current === tier.slot ? (
           <span class="plan__current">CURRENT PLAN{plan?.expires_at ? ` · until ${plan.expires_at.slice(0,10)}` : tier.slot!=="standard" ? " · Lifetime" : ""}{plan?.read_only ? " · read-only grace" : ""}</span>
         ) : user && isActiveMember && plan?.pending_tier === tier.slot ? (
           <span class="plan__current">SCHEDULED · from {plan.pending_starts_at?.slice(0,10)}</span>
         ) : user && isActiveMember && tier.slot === "standard" && current !== "standard" ? (
-          <button type="button" class="plan__join" id="downgrade-standard">DOWNGRADE TO STANDARD</button>
+          <button type="button" class="plan__join" id="downgrade-standard">Downgrade to Standard</button>
         ) : user && isActiveMember && tier.slot !== "standard" && !offers.some(o=>o.tier===tier.slot&&o.price_idr>0) ? (
           <span class="plan__current" title="This plan has no price set yet">CONTACT ADMIN TO SWITCH</span>
         ) : user && isActiveMember ? null : tier.slot !== "standard" && !offers.some(o=>o.tier===tier.slot&&o.price_idr>0) ? (
@@ -170,6 +185,15 @@ const RANK = { standard: 0, premium: 1, vip: 2 } as const;
   .plan__benefits { margin: 14px 0 20px; padding: 0; list-style: none; font-size: 14px; line-height: 1.9; opacity: 0.85; flex: 1; }
   .plan__current { text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); opacity: 0.7; }
   .plans-foot { margin-top: 18px; font-size: 14px; opacity: 0.7; }
+  .plan__offer-form { display:flex; flex-direction:column; gap:10px; margin-top:4px; }
+  .plan__periods { display:flex; flex-wrap:wrap; gap:6px; }
+  .plan__period { flex:1 1 auto; display:flex; flex-direction:column; align-items:center; gap:1px; padding:7px 8px; border:1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius:999px; cursor:pointer; font-size:12.5px; line-height:1.25; white-space:nowrap; }
+  .plan__period input { position:absolute; opacity:0; pointer-events:none; }
+  .plan__period:has(input:checked) { background:color-mix(in srgb, currentColor 88%, transparent); color:var(--color-bg, #fff); border-color:transparent; }
+  .plan__period:has(input:focus-visible) { outline:2px solid var(--color-highlight); outline-offset:2px; }
+  .plan__period-name { font-weight:700; }
+  .plan__period-price { opacity:.75; font-size:11.5px; }
+  .plan__cta { border:0; cursor:pointer; font:inherit; white-space:nowrap; }
   .plan__join { text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; text-decoration: none; background: var(--color-highlight); color: #1c1a18; }
   .leave { margin-top: 28px; padding-top: 20px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
   .leave__btn { padding: 10px 2px; border: 0; background: none; color: #c0392b; font: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0.03em; cursor: pointer; }
