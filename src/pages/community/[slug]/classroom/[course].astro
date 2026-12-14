@@ -122,6 +122,11 @@ const groups = [
           </details>
         )}
         <div class="bar" role="progressbar" aria-valuenow={pct} aria-valuemin="0" aria-valuemax="100" data-progress-bar><span style={`width:${pct}%`} data-progress-fill></span><em data-progress-pct>{pct}%</em></div>
+        <details class="outline" open data-outline>
+          <summary class="outline__summary">
+            <span>Course outline</span>
+            <small>{course.done_count}/{course.lesson_count} done</small>
+          </summary>
         {groups.map((group) => group.id ? (
           <details class="group" open={group.items.some((l) => l.id === current?.id)}>
             <summary class="group__title">
@@ -148,6 +153,7 @@ const groups = [
             ))}
           </div>
         ))}
+        </details>
       </aside>
       <section class="lesson">
         {current ? (
@@ -208,6 +214,14 @@ const groups = [
 </CommunityLayout>
 
 <script>
+  // Mobile: outline starts collapsed so the lesson is the first thing
+  // read; the summary stays reachable above it. Desktop stays open.
+  const outline = document.querySelector<HTMLDetailsElement>("[data-outline]");
+  const outlineMq = matchMedia("(max-width: 760px)");
+  if (outline) {
+    outline.open = !outlineMq.matches;
+    outlineMq.addEventListener("change", (e) => { outline.open = !e.matches; });
+  }
   // ←/→ lesson navigation (never while typing or with modifiers).
   document.addEventListener("keydown", (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -261,7 +275,17 @@ const groups = [
   .locked img { width: 100%; max-width: none; aspect-ratio: 16/9; object-fit: cover; object-position: center; border-radius: 10px; filter: brightness(0.5); }
   .locked a { display: inline-block; margin-top: 12px; padding: 10px 22px; border-radius: 8px; background: var(--color-highlight); color: #1c1a18; font-weight: 750; font-size: 13px; text-decoration: none; }
   .layout { display: grid; grid-template-columns: 240px 1fr; gap: 28px; align-items: start; }
-  @media (max-width: 760px) { .layout { grid-template-columns: 1fr; } .lesson { order: -1; } }
+  @media (max-width: 760px) { .layout { grid-template-columns: 1fr; gap: 14px; } .side h2 { font-size: 17px; margin: 6px 0; } .bar { margin-bottom: 8px; } }
+  .outline__summary { display: none; }
+  @media (max-width: 760px) {
+    .outline { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; padding: 0 12px; }
+    .outline__summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; font-weight: 700; font-size: 14.5px; cursor: pointer; list-style: none; }
+    .outline__summary::-webkit-details-marker { display: none; }
+    .outline__summary::after { content: "▸"; opacity: 0.55; font-size: 12px; }
+    .outline[open] .outline__summary::after { content: "▾"; }
+    .outline__summary small { font-weight: 500; opacity: 0.55; margin-left: auto; }
+    .outline[open] { padding-bottom: 10px; }
+  }
   .staff-menu{position:relative;margin:-44px 0 8px auto;width:44px}.staff-menu summary{width:44px;height:44px;display:grid;place-items:center;cursor:pointer;list-style:none;font-size:22px;border-radius:50%}.staff-menu summary::-webkit-details-marker{display:none}.staff-menu summary:hover,.staff-menu summary:focus-visible{background:color-mix(in srgb,currentColor 8%,transparent)}.staff-menu__list{position:absolute;right:0;top:48px;z-index:20;min-width:180px;padding:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:12px;background:var(--color-surface);box-shadow:0 12px 32px rgb(0 0 0/.14);display:flex;flex-direction:column}.staff-menu__list a{min-height:44px;display:flex;align-items:center;padding:0 12px;border-radius:8px;color:inherit;text-decoration:none;font-size:14px;font-weight:600}.staff-menu__list a:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
   .back { font-size: 13px; font-weight: 600; color: inherit; opacity: 0.6; text-decoration: none; }
   .side h2 { font-size: 19px; margin: 10px 0; }

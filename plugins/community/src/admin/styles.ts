@@ -317,5 +317,22 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-filters input,.cm-filters select{flex:1 1 100%}
 }
 @media(max-width:400px){.cm-stats{grid-template-columns:1fr 1fr}.cm-root{padding:14px 8px 28px}}
+
+/* Responsive contract: window tabs scroll, tables never bleed the
+   page sideways, checkbox rows keep a real tap target. */
+.cm-window-tabs{overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.cm-window-tabs::-webkit-scrollbar{display:none}
+.cm-window-tabs button{flex:none;white-space:nowrap;scroll-snap-align:start}
+.cm-window-tabs{scroll-snap-type:x proximity}
+.cm-table-wrap{max-width:100%;overscroll-behavior-x:contain}
+@media(max-width:640px){
+.cm-window-tabs{gap:18px;margin-inline:-16px;padding-inline:16px}
+.cm-window-tabs button{min-height:44px;padding:12px 2px}
+.cm-table-wrap{margin:0;padding:0}
+.cm-root input[type=checkbox],.cm-root input[type=radio]{width:22px;height:22px}
+.cm-check,.cm-check-inline,.cm-pickrow{min-height:44px}
+.cm-root td:first-child,.cm-root th:first-child{min-width:44px}
+.cm-root .cm-row-check{margin-right:6px}
+}
 `;
 

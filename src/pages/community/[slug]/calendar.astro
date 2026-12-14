@@ -104,13 +104,23 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
             <span class:list={["cal-day", { "cal-day--today": cell.key === todayKey }]}>{cell.day}</span>
             {(byDay.get(cell.key) ?? []).map((i) => (
               <button type="button" class:list={["cal-chip", { "cal-chip--locked": !unlocked[i] }]}
-                data-event={events[i].id} title={events[i].title}>
+                data-event={events[i].id} title={events[i].title}
+                aria-label={`${events[i].title}, ${fmtDay(events[i].starts_at, events[i].timezone)} ${fmtTime(events[i].starts_at, events[i].timezone)}`}>
                 {fmtTime(events[i].starts_at, events[i].timezone)} - {events[i].title}
               </button>
             ))}
           </div>
         ))}
       </div>
+      <section class="cal-agenda" aria-label={`Events in ${monthLabel}`}>
+        <h3>{monthLabel}</h3>
+        {monthEvents.length === 0 ? <p class="empty">No events this month.</p> : monthEvents.map(({ e, i }) => (
+          <button type="button" class="cal-agenda__item" data-event={e.id}>
+            <span class="cal-agenda__when">{fmtDay(e.starts_at, e.timezone)} · {fmtTime(e.starts_at, e.timezone)}</span>
+            <span class="cal-agenda__title">{e.title}{!unlocked[i] && <> 🔒</>}</span>
+          </button>
+        ))}
+      </section>
     ) : monthEvents.length === 0 ? (
       <p class="empty">No events</p>
     ) : (
@@ -464,4 +474,20 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
   .event-editor__save { font: inherit; font-size: 13.5px; font-weight: 700; padding: 8px 18px; border-radius: 999px; border: 0; cursor: pointer; background: #3f5244; color: #fbf9f5; }
   .event-editor__save:disabled { opacity: 0.55; cursor: wait; }
 @media(max-width:640px){.cal-toggle a{width:44px;height:44px}.cal-month a{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px}.cal-today,.cal-add{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.cal-chip{min-height:28px;padding:4px 3px}.cal-cell{min-height:72px}.event{flex-direction:column;align-items:stretch}.event__thumb{flex-basis:auto;width:100%}.event-modal,.event-editor{width:calc(100vw - 24px);max-height:calc(100dvh - 24px);overflow-y:auto}.event-modal__close{width:44px;height:44px}.event-editor__foot button{min-height:44px}}
+
+  .cal-agenda { display: none; }
+  @media (max-width: 640px) {
+    .cal-head { grid-template-columns: 1fr auto; }
+    .cal-head__center { order: 3; grid-column: 1 / -1; align-items: center; }
+    .cal-cell { min-height: 52px; flex-direction: row; flex-wrap: wrap; align-content: flex-start; justify-content: center; column-gap: 3px; }
+    .cal-day { flex-basis: 100%; text-align: center; align-self: auto; }
+    .cal-chip { position: relative; width: 8px; height: 8px; min-height: 8px; padding: 0; border-radius: 50%; background: #175cd3; color: transparent; font-size: 0; overflow: hidden; flex: none; }
+    .cal-chip--locked { background: color-mix(in srgb, currentColor 45%, transparent); }
+    .cal-chip::after { content: ""; position: absolute; inset: -12px -5px; }
+    .cal-agenda { display: block; margin-top: 16px; }
+    .cal-agenda h3 { margin: 0 0 8px; font-size: 15px; }
+    .cal-agenda__item { display: flex; flex-direction: column; gap: 1px; width: 100%; min-height: 44px; box-sizing: border-box; text-align: left; padding: 9px 2px; border: 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); background: none; color: inherit; font: inherit; cursor: pointer; }
+    .cal-agenda__when { font-size: 12.5px; opacity: 0.65; }
+    .cal-agenda__title { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
+  }
 </style>

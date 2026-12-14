@@ -51,13 +51,15 @@ type PeriodKey = typeof PERIODS[number]["key"];
 const offerFor = (slot: string, period: PeriodKey) =>
   tierOffers(slot).find((o) => o.duration_days === PERIODS.find((x) => x.key === period)!.days) ?? null;
 const rp = (n: number) => `Rp${n.toLocaleString("id-ID")}`;
-const priceLabel = (slot: string, period: PeriodKey) => {
-  if (slot === "standard") return "Free";
+// Structured price: big figure + quiet period line, so annual never
+// wraps mid-figure on a phone ("Rp40.833/mo" / "Rp490.000/year").
+const priceLabel = (slot: string, period: PeriodKey): { main: string; sub?: string } => {
+  if (slot === "standard") return { main: "Free" };
   const o = offerFor(slot, period);
-  if (!o) return period === "annual" ? "Not available annually" : period === "lifetime" ? "Not available as lifetime" : "Not available monthly";
-  if (period === "monthly") return `${rp(o.price_idr)} / 30 days`;
-  if (period === "annual") return `${rp(Math.round(o.price_idr / 12))}/mo · ${rp(o.price_idr)}/year`;
-  return `${rp(o.price_idr)} once · lifetime`;
+  if (!o) return { main: period === "annual" ? "Not available annually" : period === "lifetime" ? "Not available as lifetime" : "Not available monthly" };
+  if (period === "monthly") return { main: rp(o.price_idr), sub: "/ 30 days" };
+  if (period === "annual") return { main: `${rp(Math.round(o.price_idr / 12))}/mo`, sub: `${rp(o.price_idr)}/year` };
+  return { main: rp(o.price_idr), sub: "once · lifetime" };
 };
 const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend ${TIER_LABELS[slot]}` : RANK[slot]>RANK[current] ? `Upgrade to ${TIER_LABELS[slot]}` : `Downgrade to ${TIER_LABELS[slot]}`;
 ---
@@ -89,9 +91,12 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
       <div class:list={["plan", tier.slot === "premium" && "plan--popular"]}>
         {tier.slot === "premium" && <span class="plan__badge">Most popular</span>}
         <p class="plan__name">{TIER_LABELS[tier.slot]}</p>
-        {PERIODS.map((period, i) => (
-          <p class="plan__price" data-period-price={period.key} hidden={i !== 0}>{priceLabel(tier.slot, period.key)}</p>
-        ))}
+        {PERIODS.map((period, i) => { const price = priceLabel(tier.slot, period.key); return (
+          <p class="plan__price" data-period-price={period.key} hidden={i !== 0}>
+            <span class="plan__price-main">{price.main}</span>
+            {price.sub && <span class="plan__price-sub">{price.sub}</span>}
+          </p>
+        ); })}
         <ul class="plan__benefits">
           {(benefits?.[tier.slot]?.lines ?? []).map((b) => <li>✓ {b}</li>)}
           {tier.benefits.split("\n").filter(Boolean).map((b) => <li>✓ {b}</li>)}
@@ -246,6 +251,8 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
   .plan { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; }
   .plan__name { margin: 0; font-weight: 700; font-size: 17px; }
   .plan__price { margin: 6px 0 0; font-size: 22px; font-weight: 700; }
+  .plan__price-main { display: block; overflow-wrap: anywhere; }
+  .plan__price-sub { display: block; margin-top: 1px; font-size: 13.5px; font-weight: 600; opacity: 0.65; }
   .plan__benefits { margin: 14px 0 20px; padding: 0; list-style: none; font-size: 14px; line-height: 1.9; opacity: 0.85; flex: 1; }
   .plan__current { text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); opacity: 0.7; }
   .plans-foot { margin-top: 18px; font-size: 14px; opacity: 0.7; }
@@ -267,5 +274,10 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
   .leave__yes { padding: 10px 16px; border-radius: 8px; border: 0; background: #c0392b; color: #fff; font: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0.03em; cursor: pointer; }
   .leave__cancel { margin-left: 8px; padding: 10px 16px; border-radius: 8px; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
   #leave-msg { color: #c0392b; }
-@media(max-width:640px){.plan{padding:18px}.leave__btn,.leave__yes,.leave__cancel{min-height:44px}.plan__join,.plan__current{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}.staff-btn{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}}
+@media(max-width:640px){
+  .billing-toggle{display:flex;width:100%;box-sizing:border-box}
+  .billing-toggle__btn{flex:1;justify-content:center;padding:8px 4px;font-size:13px;gap:5px;min-height:44px}
+  .billing-toggle__btn[data-period-btn="annual"]{flex:1.55}
+  .billing-toggle__badge{font-size:10px;padding:2px 5px;white-space:nowrap}
+  .plan{padding:18px}.leave__btn,.leave__yes,.leave__cancel{min-height:44px}.plan__join,.plan__current{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}.staff-btn{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}}
 </style>

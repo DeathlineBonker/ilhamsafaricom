@@ -45,7 +45,7 @@ const joinedLabel = viewer?.joined_at
       {joinedLabel && <div><dt>Member since</dt><dd>{joinedLabel}</dd></div>}
       <div><dt>Posts</dt><dd>{activity.posts}</dd></div>
       <div><dt>Comments</dt><dd>{activity.comments}</dd></div>
-      {user.email && <div><dt>Email</dt><dd>{user.email}</dd></div>}
+      {user.email && <div class="profile-card__fact--wide"><dt>Email</dt><dd>{user.email}</dd></div>}
     </dl>
     <nav class="profile-card__links" aria-label="Profile">
       <a href={`${COMMUNITY_PATH}/notifications`}>Notifications</a>
@@ -73,4 +73,11 @@ const joinedLabel = viewer?.joined_at
     border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
     color: inherit; text-decoration: none; font-size: 15px; font-weight: 600; }
   .profile-card__links a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+  .profile-card__fact--wide { grid-column: 1 / -1; }
+  @media (max-width: 640px) {
+    .profile-card { padding: 24px 18px 20px; margin-top: 12px; border-radius: 14px; }
+    .profile-card h1 { font-size: 21px; }
+    .profile-card__facts { gap: 14px 10px; margin-top: 20px; }
+  }
 </style>
