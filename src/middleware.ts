@@ -15,6 +15,7 @@ const ADMIN_HTML = /^\/_emdash\/admin(\/|$)/;
 const AUTH_PAGES = /^\/_emdash\/admin\/(login|signup)(\/|$)/;
 // Keep in sync with src/pages/sso/[app].ts.
 const MCP_SSO_RETURN_COOKIE = "mcp_sso_return";
+const RETURN_TO_COOKIE = "sdq_return_to";
 const SSO_LANDING_PAGES = new Set([
   COMMUNITY_PATH,
   `${COMMUNITY_PATH}/`,
@@ -47,6 +48,14 @@ export const onRequest = defineMiddleware(async (context, next) => {
       ].join("; "),
     });
     return new Response(null, { status: 302, headers });
+  }
+  const returnTo = user && isSsoLandingPage(pathname) ? context.cookies.get(RETURN_TO_COOKIE)?.value ?? "" : "";
+  if (returnTo.startsWith("/") && !returnTo.startsWith("//") && returnTo !== pathname) {
+    const secure = context.url.protocol === "https:";
+    return new Response(null, { status: 302, headers: new Headers({
+      Location: returnTo,
+      "Set-Cookie": [`${RETURN_TO_COOKIE}=`, "Path=/", "Max-Age=0", "HttpOnly", "SameSite=Lax", ...(secure ? ["Secure"] : [])].join("; "),
+    }) });
   }
   if (user?.role === SUBSCRIBER_ROLE && ADMIN_HTML.test(pathname) && !AUTH_PAGES.test(pathname)) {
     return context.redirect(COMMUNITY_PATH, 302);

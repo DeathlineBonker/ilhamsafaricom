@@ -32,7 +32,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
   isMember={isActiveMember}
   role={user?.role ?? 0}
   activeTab="about"
-  indexable={true}
+  indexable={community.visibility === "public"}
   jsonLd={privateGate ? null : communityJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}/about`, image: community.cover_url, memberCount, rating: reviewData.count ? { average: reviewData.average, count: reviewData.count } : null, reviews: reviewData.reviews.filter((r) => r.status === 'visible').map((r) => ({ author: r.author_name, rating: r.rating, body: r.body, datePublished: r.created_at })) })}
 >
   <div class="about-card">
@@ -51,7 +51,11 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
     )}
     {!privateGate && <p class="about">{community.description}</p>}
     {!privateGate && <ShareButton url={`${Astro.url.origin}${COMMUNITY_PATH}/about`} title={community.name} medium="community" label="Share community" />}
-    {!user && <a class="join" href={`${COMMUNITY_PATH}/join`}>JOIN GROUP</a>}
+    {memberStatus === "banned" ? (
+      <p class="about-meta">Your membership is suspended. Contact the admin if you think this is a mistake.</p>
+    ) : !isActiveMember && (
+      <a class="join" href={`${COMMUNITY_PATH}/join`}>{memberStatus === "left" ? "REJOIN GROUP" : "JOIN GROUP"}</a>
+    )}
     </div>
   </div>
   {!privateGate && (

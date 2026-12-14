@@ -30,6 +30,7 @@ const joinedLabel = viewer?.joined_at
 // lives on Members (INVITE). The owner cannot leave.
 const canLeave = isActiveMember && !!viewer && viewer.is_owner !== 1;
 const visible = tiers.filter((t) => t.active === 1);
+const RANK = { standard: 0, premium: 1, vip: 2 } as const;
 ---
 
 <CommunityLayout
@@ -55,10 +56,16 @@ const visible = tiers.filter((t) => t.active === 1);
         <ul class="plan__benefits">
           {tier.benefits.split("\n").filter(Boolean).map((b) => <li>✓ {b}</li>)}
         </ul>
-        {user && current === tier.slot ? (
+        {user && isActiveMember && current === tier.slot ? (
           <span class="plan__current">CURRENT PLAN</span>
+        ) : user && isActiveMember && RANK[tier.slot] < RANK[current] ? (
+          <span class="plan__current" title="Downgrades are handled by the admin so paid time is not lost">DOWNGRADE VIA ADMIN</span>
+        ) : user && isActiveMember && tier.price_idr <= 0 ? (
+          <span class="plan__current" title="This plan has no price set yet">CONTACT ADMIN TO SWITCH</span>
+        ) : user && isActiveMember ? (
+          <a class="plan__join" href={`${COMMUNITY_PATH}/checkout?tier=${tier.slot}`}>UPGRADE TO {TIER_LABELS[tier.slot].toUpperCase()}</a>
         ) : (
-          <a class="plan__join" href={user && tier.price_idr > 0 ? `${COMMUNITY_PATH}/checkout?tier=${tier.slot}` : `${COMMUNITY_PATH}/join?plan=${tier.slot}`}>JOIN {TIER_LABELS[tier.slot].toUpperCase()}</a>
+          <a class="plan__join" href={`${COMMUNITY_PATH}/join?plan=${tier.slot}`}>JOIN {TIER_LABELS[tier.slot].toUpperCase()}</a>
         )}
       </div>
     ))}
