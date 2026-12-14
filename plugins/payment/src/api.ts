@@ -13,6 +13,8 @@ export interface ProductSnapshot {
   benefits: string[];
   /** e.g. "1 year — 2 months free"; owned by the selling plugin. */
   periodLabel?: string;
+  durationDays?: number | null;
+  offerId?: string;
   amountIdr: number;
   compareAtIdr?: number;
   discountLabel?: string;

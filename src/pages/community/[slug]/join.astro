@@ -30,7 +30,7 @@ if (returnTo) signInParams.set("returnTo", returnTo);
 if (planParam) signInParams.set("plan", planParam);
 const signInQs = signInParams.toString();
 const user = Astro.locals.user;
-if (user) {
+if (user && Astro.request.method === "POST") {
   // P0: explicit join only — open mode, staff, or a VALID invite. A bogus
   // code never creates membership in a private/invite-only community,
   // and banned accounts cannot rejoin through /join.
@@ -42,8 +42,10 @@ if (user) {
   if (status === "banned") return Astro.redirect(`${COMMUNITY_PATH}/about`);
   await reactivateIfLeft(user.id);
   if (invite && inviteOk) await redeemInvite(invite, user);
-  return Astro.redirect(planLabel && planParam !== "standard" ? `${COMMUNITY_PATH}/plans` : COMMUNITY_PATH);
+  return Astro.redirect(planLabel && planParam !== "standard" ? `${COMMUNITY_PATH}/plans` : `${COMMUNITY_PATH}?welcome=1`);
 }
+const alreadyMember = user ? await isMember(community.id, user.id) : false;
+if (alreadyMember) return Astro.redirect(COMMUNITY_PATH);
 // Remember the invite across the Google sign-in round trip.
 if (invite) {
   Astro.cookies.set("sdq_invite", invite, {
@@ -54,7 +56,11 @@ if (invite) {
 }
 ---
 
-{inviteOnly ? (
+{user ? (
+  <AuthCard community={community} heading="Join the community" notice={`One click and you are in${planLabel ? ` — then pick your ${planLabel} access` : ""}.`}>
+    <form method="POST"><button type="submit" style="width:100%;padding:14px;background:#111;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer">JOIN GROUP</button></form>
+  </AuthCard>
+) : inviteOnly ? (
   <AuthCard community={community} heading="Invite only" switchLabel="Sign in"
     switchHref={`${COMMUNITY_PATH}/sign-in${signInQs ? `?${signInQs}` : ""}`} notice="This community is invite only. If you have an invite link, open it to join." />
 ) : (

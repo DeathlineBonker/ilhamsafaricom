@@ -27,6 +27,9 @@ export interface MemberRow {
   status: string;
   joined_at: string;
   tier: string;
+  tier_expires_at?: string | null;
+  staff_role?: number;
+  is_owner?: number;
   trusted: number;
 }
 
@@ -251,6 +254,19 @@ export function canAccess(
   return hasOverride || tierRank(memberTier) >= tierRank(requiredTier);
 }
 
+export interface OfferRow { id: string; tier: TierSlot; duration_days: number | null; price_idr: number; active: number; sort_order: number }
+export function effectiveTier(tier: string, expiresAt: string | null | undefined, now = new Date()): TierSlot {
+  const t = (TIER_SLOTS as readonly string[]).includes(tier) ? tier as TierSlot : "standard";
+  if (t === "standard" || !expiresAt) return t;
+  return new Date(expiresAt).getTime() > now.getTime() ? t : "standard";
+}
+export function stackedExpiry(currentTier: string, currentExpiry: string | null, slot: string, durationDays: number | null, now = new Date()): string | null {
+  if (durationDays === null) return null;
+  if (currentTier !== "standard" && !currentExpiry) return null; // lifetime never shortened
+  const base = currentTier === slot && currentExpiry && new Date(currentExpiry) > now ? new Date(currentExpiry) : now;
+  return new Date(base.getTime() + durationDays * 86400000).toISOString();
+}
+export const durationLabel = (d: number | null) => d === null ? "Lifetime access" : `${d} days access`;
 export interface TierRow {
   slot: TierSlot;
   price_label: string;
@@ -261,7 +277,7 @@ export interface TierRow {
 }
 
 export const tierInputSchema = z.object({
-  action: z.enum(["list", "update", "assign", "override", "revoke"]),
+  action: z.enum(["list", "update", "assign", "override", "revoke", "offer-upsert", "offer-delete", "revoke-tier"]),
   slot: z.enum(TIER_SLOTS).optional(),
   price_label: z.string().trim().max(40).optional(),
   price_idr: z.number().int().min(0).max(100_000_000).optional(),
@@ -270,6 +286,8 @@ export const tierInputSchema = z.object({
   user_id: z.string().max(80).optional(),
   resource_type: z.string().trim().max(40).optional(),
   resource_id: z.string().trim().max(80).optional(),
+  offer_id: z.string().max(80).optional(),
+  duration_days: z.number().int().positive().max(3650).nullable().optional(),
 });
 
 
@@ -539,7 +557,7 @@ export function writeAllowed(role: number, status: string | null): boolean {
 /** Paid checkout only ever upgrades: buying your current tier or a lower
  *  one is a paid downgrade with no refund path — block it. */
 export function checkoutAllowed(currentTier: string, slot: string): boolean {
-  return tierRank(slot) > tierRank(currentTier);
+  return tierRank(slot) >= tierRank(currentTier) && slot !== "standard";
 }
 /** Invite redeem is never a ban/leave bypass: active members only (P1-8). */
 export function inviteRedeemAllowed(status: string | null | undefined): boolean {

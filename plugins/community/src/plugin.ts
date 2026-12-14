@@ -59,7 +59,8 @@ export function createPlugin() {
       },
       cron: async (event: any, ctx: any) => {
         if (event?.name !== "email-outbox-drain" || !ctx.email) return;
-        const { drainOutbox } = await import("./email");
+        const { drainOutbox, sweepTierExpiryReminders } = await import("./email");
+        await sweepTierExpiryReminders().catch(()=>0);
         await drainOutbox((msg) => ctx.email.send(msg));
       },
     },
@@ -71,7 +72,7 @@ export function createPlugin() {
         handler: async (ctx: any) => {
           const st = await store();
           const role = Math.max(ctx.user?.role ?? 0, ctx.user?.id ? await st.userStaffRole(String(ctx.user.id)) : 0);
-          return { ...(await st.getSummary()), viewer_role: role };
+          return { ...(await st.getSummary()), viewer_role: role, viewer_id: String(ctx.user?.id ?? ""), is_owner: !!ctx.user?.id && String(ctx.user.id) === (await st.currentOwnerId()) };
         },
       },
       [OVERVIEW_ROUTE]: {
@@ -149,13 +150,22 @@ export function createPlugin() {
         handler: async (ctx: any) => {
           const i = tierInputSchema.parse(ctx.input);
           const t = await tiers();
+          const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
+          const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await (await store()).currentOwnerId());
+          if ((i.action === "update" || i.action === "offer-upsert" || i.action === "offer-delete") && !isOwner)
+            throw new Error("Only the community owner can change billing/plans");
+          if (i.action === "offer-upsert" && i.slot && i.price_idr !== undefined)
+            return { tiers: await t.listTiers(), offers: await t.upsertOffer({ id: i.offer_id, tier: i.slot, duration_days: i.duration_days ?? null, price_idr: i.price_idr, active: i.active }, actor) };
+          if (i.action === "offer-delete" && i.offer_id)
+            return { tiers: await t.listTiers(), offers: await t.deleteOffer(i.offer_id, actor) };
+          if (i.action === "revoke-tier" && i.user_id) return t.revokeTier(i.user_id, actor);
           if (i.action === "update" && i.slot)
             return t.updateTier(i.slot, i);
           if (i.action === "assign" && i.slot && i.user_id)
             return t.assignTier(i.user_id, i.slot, String(ctx.user?.id ?? ctx.user?.email ?? "admin"));
           if ((i.action === "override" || i.action === "revoke") && i.user_id && i.resource_type && i.resource_id)
             return t.setOverride(i.user_id, i.resource_type, i.resource_id, i.action === "override", String(ctx.user?.id ?? ctx.user?.email ?? "admin"));
-          return t.listTiers();
+          return { tiers: await t.listTiers(), offers: await t.listOffers() };
         },
       },
       [INVITES_ROUTE]: {

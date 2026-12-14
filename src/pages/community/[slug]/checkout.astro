@@ -6,11 +6,11 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { TIER_LABELS, type TierSlot } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, durationLabel, type TierSlot } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { getOrder, paymentSettings } from "../../../../plugins/payment/src/orders";
 import { availableMethods, PAYMENT_METHODS } from "../../../../plugins/payment/src/api";
-import { listTiers } from "../../../../plugins/community/src/tiers";
+import { listOffers, listTiers } from "../../../../plugins/community/src/tiers";
 import { formatIdr } from "../../../../plugins/payment/src/moota";
 
 const { slug } = Astro.params;
@@ -27,7 +27,9 @@ let order = orderId ? await getOrder(orderId) : null;
 if (order && order.user_id !== user.id && (user.role ?? 0) < 20) order = null;
 const confirmTier = !order && isActiveMember && (tierParam === "premium" || tierParam === "vip")
   ? (tierParam as TierSlot) : null;
-const [memberCount, settings, tiers] = await Promise.all([countMembers(community.id), paymentSettings(), listTiers()]);
+const [memberCount, settings, tiers, offers] = await Promise.all([countMembers(community.id), paymentSettings(), listTiers(), listOffers(true).catch(()=>[])]);
+const offerParam = Astro.url.searchParams.get("offer");
+const confirmOffer = confirmTier ? offers.find(o=>o.tier===confirmTier && o.price_idr>0 && (!offerParam || o.id===offerParam)) ?? null : null;
 const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured });
 const confirmTierRow = confirmTier ? tiers.find((t) => t.slot === confirmTier) : null;
 let snapshot: { title?: string; periodLabel?: string } | null = null;
@@ -45,8 +47,8 @@ const invalidOrder = !!orderId && !order;
   {confirmTier && (
     <div class="co-card">
       <p class="co-plan">{TIER_LABELS[confirmTier]} membership</p>
-      {confirmTierRow?.price_label && <p class="co-period">{confirmTierRow.price_label}</p>}
-      {confirmTierRow && confirmTierRow.price_idr > 0 && <p class="co-total">{formatIdr(confirmTierRow.price_idr)}</p>}
+      {confirmOffer && <p class="co-period">{durationLabel(confirmOffer.duration_days)}</p>}
+      {confirmOffer && <p class="co-total">{formatIdr(confirmOffer.price_idr)}</p>}
       {confirmTierRow?.benefits && (
         <ul class="co-benefits">{confirmTierRow.benefits.split("\n").filter(Boolean).map((b) => <li>✓ {b}</li>)}</ul>
       )}
@@ -63,7 +65,7 @@ const invalidOrder = !!orderId && !order;
           </div>
           <p class="co-note">Bank transfer uses an exact total (price + unique code); Xendit/Mayar/Stripe/SingaPay
             redirect you to a secure payment page. Orders are valid for 24 hours.</p>
-          <button class="co-btn" id="co-create" type="button" data-tier={confirmTier}>Create order</button>
+          <button class="co-btn" id="co-create" type="button" data-tier={confirmTier} data-offer={confirmOffer?.id}>Create order</button>
         </>
       ) : <p class="co-error">No payment method is configured yet. Contact the admin before paying — no order was created.</p>}
       <p class="co-status" id="co-create-status" role="status"></p>
@@ -159,7 +161,7 @@ const invalidOrder = !!orderId && !order;
       const res = await fetch("/api/payment", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "create-order", tier: createBtn.dataset.tier,
+        body: JSON.stringify({ action: "create-order", tier: createBtn.dataset.tier, offer_id: createBtn.dataset.offer,
           method: (document.querySelector('input[name="co-method"]:checked') as HTMLInputElement | null)?.value ?? "manual-bank" }),
       });
       const data = (await res.json()) as { order?: { id?: string }; redirect?: string; error?: string };
