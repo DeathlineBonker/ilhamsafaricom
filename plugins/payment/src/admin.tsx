@@ -34,11 +34,19 @@ const css = `
   .pay-row .pay-btn{flex:1 1 140px}
   .pay-table td .pay-btn{min-height:44px;white-space:nowrap}
 }
-@media (min-width:641px) and (max-width:1024px){.pay-root{padding:20px}}.pay-pending{color:#b7791f}.pay-paid{color:#1e8449}.pay-expired{opacity:.55}
+@media (min-width:641px) and (max-width:1024px){.pay-root{padding:20px}}.pay-pending{color:#b7791f}.pay-paid{color:#1e8449}.pay-expired{opacity:.55}.pay-cancelled{opacity:.55}.pay-refunded{color:#7d3c98}.pay-ful-done{color:#1e8449}.pay-ful-failed{color:#c0392b}.pay-ful-pending{color:#b7791f}.pay-sub{display:block;opacity:.65;font-size:12px;overflow-wrap:anywhere}.pay-actions{display:flex;gap:6px;flex-wrap:wrap}
 `;
 interface SettingsData { values: Record<string, string | null>; secretsSet: Record<string, boolean> }
-interface Order { id: string; email: string; tier: string; total: number; status: string; method?: string; product_title?: string; created_at: string; paid_at: string | null }
-const idr = (n: number) => "Rp" + n.toLocaleString("id-ID");
+interface Order {
+  id: string; email: string; buyer_name?: string; tier?: string | null;
+  total: number; currency?: string; status: string; method?: string;
+  source_plugin?: string; product_ref?: string; product_title?: string;
+  fulfillment_status?: string; fulfillment_error?: string | null;
+  created_at: string; paid_at: string | null;
+}
+const money = (o: Order) => (!o.currency || o.currency === "IDR")
+  ? "Rp" + o.total.toLocaleString("id-ID")
+  : `${o.currency} ${o.total.toLocaleString("id-ID")}`;
 
 function PaymentPage() {
   const [loading, setLoading] = React.useState(true);
@@ -100,9 +108,10 @@ function PaymentPage() {
     <div className="pay-root"><style>{css}</style>
       <h1>Payment<span className={`pay-status ${secretsSet.apiToken ? "pay-ok" : "pay-off"}`}>
         {secretsSet.apiToken ? "Moota connected" : "Moota not connected"}</span></h1>
-      <p className="pay-muted">Members pick a method at checkout: manual bank transfer (you confirm with
-        Mark paid) or, when connected, Moota automatic confirmation. Prices live in
-        Community → Plans &amp; Invites (Price IDR).</p>
+      <p className="pay-muted">Buyers pick a method at checkout: manual bank transfer (you confirm with
+        Mark paid) or, when connected, automatic confirmation via Moota or a hosted
+        provider. Products and prices live in the selling plugin; payment only
+        collects and confirms.</p>
       <div className="pay-card"><h2>Moota</h2>
         {secret("apiToken", "Moota access token")}
         {secret("webhookSecret", "Moota webhook secret")}
@@ -189,21 +198,45 @@ function PaymentPage() {
       <div className="pay-card"><h2>Orders ({orders.length})</h2>
         {orders.some((o) => o.status === "expired") &&
           <p className="pay-err">Recovery: {orders.filter((o) => o.status === "expired").length} expired
-            order(s). Late transfers match automatically for 72h after expiry; if a member
+            order(s). Late transfers match automatically for 72h after expiry; if a buyer
             paid and it still shows expired, verify the transfer and use Mark paid (recovery)
             on that order — do not ask them to pay again.</p>}
         {orders.length === 0 ? <p className="pay-muted">No orders yet.</p> : (
         <div className="pay-table-wrap"><table className="pay-table"><thead><tr>
-          <th>Member</th><th>Product</th><th>Method</th><th>Total</th><th>Status</th><th>Created</th><th></th>
+          <th>Buyer</th><th>Source / Product</th><th>Method</th><th>Total</th><th>Status</th><th>Fulfillment</th><th>Created</th><th></th>
         </tr></thead><tbody>
           {orders.map((o) => <tr key={o.id}>
-            <td>{o.email || o.id.slice(0, 8)}</td><td>{o.product_title || o.tier}</td><td>{o.method === "manual-bank" ? "Manual bank" : o.method === "xendit" ? "Xendit" : o.method === "mayar" ? "Mayar" : o.method === "stripe" ? "Stripe" : o.method === "singapay" ? "SingaPay" : "Moota"}</td><td>{idr(o.total)}</td>
+            <td>{o.buyer_name || o.email || o.id.slice(0, 8)}
+              {o.buyer_name && o.email && <span className="pay-sub">{o.email}</span>}</td>
+            <td>{o.product_title || o.product_ref || o.tier || "Purchase"}
+              <span className="pay-sub">{o.source_plugin || "community"}{o.product_ref ? ` · ${o.product_ref}` : ""}</span></td>
+            <td>{o.method === "manual-bank" ? "Manual bank" : o.method === "xendit" ? "Xendit" : o.method === "mayar" ? "Mayar" : o.method === "stripe" ? "Stripe" : o.method === "singapay" ? "SingaPay" : "Moota"}</td>
+            <td>{money(o)}</td>
             <td className={`pay-badge pay-${o.status}`}>{o.status}</td>
+            <td>{o.status === "paid" || o.status === "refunded" ? <>
+              <span className={`pay-badge pay-ful-${o.fulfillment_status ?? "pending"}`}>
+                {o.fulfillment_status ?? "pending"}</span>
+              {o.fulfillment_status === "failed" && o.fulfillment_error &&
+                <span className="pay-sub">{o.fulfillment_error}</span>}
+            </> : "—"}</td>
             <td>{o.created_at.slice(0, 16).replace("T", " ")}</td>
-            <td>{o.status !== "paid" &&
-              <button className="pay-btn pay-ghost" disabled={busy}
-                onClick={() => void call("mark-paid", o.id)}>
-                {o.status === "expired" ? "Mark paid (recovery)" : "Mark paid"}</button>}</td>
+            <td><div className="pay-actions">
+              {(o.status === "pending" || o.status === "expired") &&
+                <button className="pay-btn pay-ghost" disabled={busy}
+                  onClick={() => void call("mark-paid", o.id)}>
+                  {o.status === "expired" ? "Mark paid (recovery)" : "Mark paid"}</button>}
+              {o.status === "pending" &&
+                <button className="pay-btn pay-ghost" disabled={busy}
+                  onClick={() => { if (window.confirm("Cancel this pending order? The buyer will need a new order to pay."))
+                    void call("cancel", o.id); }}>Cancel</button>}
+              {o.status === "paid" && o.fulfillment_status !== "done" &&
+                <button className="pay-btn pay-ghost" disabled={busy}
+                  onClick={() => void call("retry-fulfillment", o.id)}>Retry fulfillment</button>}
+              {o.status === "paid" &&
+                <button className="pay-btn pay-ghost" disabled={busy}
+                  onClick={() => { if (window.confirm("Mark this order refunded? This only records the refund — it does not send money back or revoke access."))
+                    void call("refund", o.id); }}>Refund</button>}
+            </div></td>
           </tr>)}
         </tbody></table></div>)}
       </div>

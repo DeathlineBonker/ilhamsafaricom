@@ -284,7 +284,32 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 15;
+export const SCHEMA_VERSION = 16;
+
+/**
+ * SQL fragments for the effective (entitlement-aware) tier of a member
+ * (A2). Highest-rank active grant wins; an expired timed higher grant
+ * falls back to a still-active lower grant (e.g. lifetime Premium under
+ * a timed VIP), never straight to Standard while a grant remains.
+ * Expiry compares against an ISO-formatted now: SQLite datetime('now')
+ * uses a space separator, which string-compares wrong against the
+ * ISO 'T...Z' expiries we store. Callers pass column expressions, e.g.
+ * effectiveTierSql("m.community_id", "m.user_id").
+ */
+const grantOrder = `ORDER BY CASE g.tier WHEN 'vip' THEN 2 WHEN 'premium' THEN 1 ELSE 0 END DESC,
+       (g.expires_at IS NULL) DESC, g.expires_at DESC LIMIT 1`;
+const grantWhere = (communityExpr: string, userExpr: string) =>
+  `g.community_id = ${communityExpr} AND g.user_id = ${userExpr}
+     AND g.revoked_at IS NULL
+     AND (g.expires_at IS NULL OR g.expires_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))`;
+export function effectiveTierSql(communityExpr: string, userExpr: string): string {
+  return `COALESCE((SELECT g.tier FROM community_entitlement_grants g
+     WHERE ${grantWhere(communityExpr, userExpr)} ${grantOrder}), 'standard')`;
+}
+export function effectiveTierExpirySql(communityExpr: string, userExpr: string): string {
+  return `(SELECT g.expires_at FROM community_entitlement_grants g
+     WHERE ${grantWhere(communityExpr, userExpr)} ${grantOrder})`;
+}
 
 // v13 production bootstrap: the community row must exist before anything
 // that references it. Tier seeding below inserts community_tiers rows
@@ -578,6 +603,39 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
        SELECT community_id || ':' || slot || ':lifetime', community_id, slot, NULL, price_idr, active
        FROM community_tiers WHERE price_idr > 0 AND slot != 'standard'`,
     ]) await db.prepare(statement).run();
+    // v16 entitlement grants (A2): one explicit-duration grant row per
+    // paid-tier grant (payment/invite/assign/bulk/trial), so a timed
+    // higher tier expiring falls back to a lifetime lower tier instead
+    // of Standard. Memberships tier/tier_expires_at become a mirror of
+    // the effective grant; reads resolve through the grants table.
+    // source_ref makes fulfillment idempotent (one grant per order).
+    for (const statement of [
+      `CREATE TABLE IF NOT EXISTS community_entitlement_grants (
+         id TEXT PRIMARY KEY, community_id TEXT NOT NULL, user_id TEXT NOT NULL,
+         tier TEXT NOT NULL, duration_days INTEGER, expires_at TEXT,
+         source TEXT NOT NULL DEFAULT 'admin', source_ref TEXT,
+         actor TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, revoked_at TEXT)`,
+      "CREATE INDEX IF NOT EXISTS idx_entitlement_grants_user ON community_entitlement_grants (community_id, user_id, revoked_at, expires_at)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_entitlement_grants_source_ref ON community_entitlement_grants (source, source_ref) WHERE source_ref IS NOT NULL",
+    ]) await db.prepare(statement).run();
+    // Invite access duration: days, or NULL = lifetime. Existing invites
+    // keep NULL — they were issued as a lifetime promise (grandfathered);
+    // new invites must choose explicitly in the API/UI.
+    await addColumn("community_invites", "duration_days", "duration_days INTEGER");
+    // Backfill one grant per member holding a paid tier today, preserving
+    // expiry exactly (NULL expiry = the lifetime they already have).
+    // Deterministic id + source_ref make this idempotent across retries;
+    // members already granted under A2 are untouched.
+    await db.prepare(
+      `INSERT OR IGNORE INTO community_entitlement_grants
+         (id, community_id, user_id, tier, duration_days, expires_at, source, source_ref, actor, created_at)
+       SELECT 'backfill:' || community_id || ':' || user_id, community_id, user_id,
+              tier, NULL, tier_expires_at, 'backfill',
+              'backfill:' || community_id || ':' || user_id, 'migration',
+              strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+       FROM community_memberships
+       WHERE tier IN ('premium', 'vip') AND status != 'left'`,
+    ).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

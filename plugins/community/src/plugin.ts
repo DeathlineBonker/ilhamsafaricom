@@ -34,6 +34,7 @@ import {
 } from "./rules";
 
 import { memberReadRoutes, memberReadTools } from "./mcp/tools";
+import { registerCommunityPaymentHandler } from "./payment-adapter";
 
 const store = () => import("./store");
 const feed = () => import("./feed");
@@ -46,6 +47,10 @@ const gamification = () => import("./gamification");
 const reviews = () => import("./reviews");
 
 export function createPlugin() {
+  // Fulfillment handler must exist in every isolate that can confirm a
+  // payment (admin mark-paid/retry runs through the payment plugin
+  // route in an isolate where this plugin is also loaded). Idempotent.
+  registerCommunityPaymentHandler();
   return definePlugin({
     id: PLUGIN_ID,
     version: PLUGIN_VERSION,
@@ -154,15 +159,23 @@ export function createPlugin() {
           const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await (await store()).currentOwnerId());
           if ((i.action === "update" || i.action === "offer-upsert" || i.action === "offer-delete") && !isOwner)
             throw new Error("Only the community owner can change billing/plans");
-          if (i.action === "offer-upsert" && i.slot && i.price_idr !== undefined)
-            return { tiers: await t.listTiers(), offers: await t.upsertOffer({ id: i.offer_id, tier: i.slot, duration_days: i.duration_days ?? null, price_idr: i.price_idr, active: i.active }, actor) };
+          if (i.action === "offer-upsert" && i.slot && i.price_idr !== undefined) {
+            // Offer duration is explicit: days or null (lifetime offer).
+            if (i.duration_days === undefined)
+              throw new Error("Choose an access duration (30 days, 365 days, or lifetime).");
+            return { tiers: await t.listTiers(), offers: await t.upsertOffer({ id: i.offer_id, tier: i.slot, duration_days: i.duration_days, price_idr: i.price_idr, active: i.active }, actor) };
+          }
           if (i.action === "offer-delete" && i.offer_id)
             return { tiers: await t.listTiers(), offers: await t.deleteOffer(i.offer_id, actor) };
           if (i.action === "revoke-tier" && i.user_id) return t.revokeTier(i.user_id, actor);
           if (i.action === "update" && i.slot)
             return t.updateTier(i.slot, i);
-          if (i.action === "assign" && i.slot && i.user_id)
-            return t.assignTier(i.user_id, i.slot, String(ctx.user?.id ?? ctx.user?.email ?? "admin"));
+          if (i.action === "assign" && i.slot && i.user_id) {
+            // No silent lifetime: paid assign requires a chosen duration.
+            if (i.slot !== "standard" && i.duration_days === undefined)
+              throw new Error("Choose an access duration (30 days, 365 days, or lifetime).");
+            return t.assignTier(i.user_id, i.slot, i.duration_days ?? null, actor);
+          }
           if ((i.action === "override" || i.action === "revoke") && i.user_id && i.resource_type && i.resource_id)
             return t.setOverride(i.user_id, i.resource_type, i.resource_id, i.action === "override", String(ctx.user?.id ?? ctx.user?.email ?? "admin"));
           return { tiers: await t.listTiers(), offers: await t.listOffers() };
@@ -207,6 +220,9 @@ export function createPlugin() {
               email: i.action === "email" ? i.email : undefined,
               max_uses: i.max_uses,
               expires_days: i.expires_days,
+              // Explicit access duration; createInvite rejects a paid
+              // tier without one (no silent lifetime invites).
+              duration_days: i.duration_days,
             });
             if (i.action === "email" && i.email) {
               try {
@@ -371,7 +387,7 @@ export function createPlugin() {
           }
           if (i.action === "export") return m.exportMembers(i);
           if (i.action === "bulk" && i.bulk_action)
-            return m.bulkMembers(actor, { ids: i.ids, allFiltered: i.all_filtered, query: i, action: i.bulk_action, slot: i.slot });
+            return m.bulkMembers(actor, { ids: i.ids, allFiltered: i.all_filtered, query: i, action: i.bulk_action, slot: i.slot, durationDays: i.duration_days });
           return m.listMembers(i);
         },
       },

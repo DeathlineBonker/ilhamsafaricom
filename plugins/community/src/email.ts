@@ -342,19 +342,44 @@ export async function outboxStats() {
 export async function sweepTierExpiryReminders(): Promise<number> {
   const db = await getDb(); let n = 0;
   for (const days of [7, 1]) {
+    // Entitlement-aware (A2): remind only when the expiring grant is the
+    // member's effective tier and no same/higher grant covers beyond it.
+    // A lower fallback grant (e.g. lifetime Premium under timed VIP) is
+    // named honestly instead of implying a drop to Standard.
     const rows = await db.prepare(
-      `SELECT user_id, email, tier, tier_expires_at FROM community_memberships
-       WHERE community_id=? AND status='active' AND tier_expires_at IS NOT NULL
-       AND tier_expires_at > datetime('now', ?) AND tier_expires_at <= datetime('now', ?)`)
-      .bind(COMMUNITY_ID, `+${days-1} days`, `+${days} days`).all<any>();
+      `SELECT g.id AS grant_id, g.user_id, m.email, g.tier, g.expires_at AS tier_expires_at,
+         (SELECT g2.tier FROM community_entitlement_grants g2
+           WHERE g2.community_id = g.community_id AND g2.user_id = g.user_id
+             AND g2.revoked_at IS NULL AND g2.id != g.id
+             AND (CASE g2.tier WHEN 'vip' THEN 2 WHEN 'premium' THEN 1 ELSE 0 END)
+               < (CASE g.tier WHEN 'vip' THEN 2 WHEN 'premium' THEN 1 ELSE 0 END)
+             AND (g2.expires_at IS NULL OR g2.expires_at > g.expires_at)
+           ORDER BY CASE g2.tier WHEN 'vip' THEN 2 WHEN 'premium' THEN 1 ELSE 0 END DESC
+           LIMIT 1) AS fallback_tier
+       FROM community_entitlement_grants g
+       JOIN community_memberships m
+         ON m.community_id = g.community_id AND m.user_id = g.user_id AND m.status = 'active'
+       WHERE g.community_id = ? AND g.revoked_at IS NULL AND g.expires_at IS NOT NULL
+         AND g.expires_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)
+         AND g.expires_at <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)
+         AND NOT EXISTS (SELECT 1 FROM community_entitlement_grants g3
+           WHERE g3.community_id = g.community_id AND g3.user_id = g.user_id
+             AND g3.revoked_at IS NULL AND g3.id != g.id
+             AND (CASE g3.tier WHEN 'vip' THEN 2 WHEN 'premium' THEN 1 ELSE 0 END)
+               >= (CASE g.tier WHEN 'vip' THEN 2 WHEN 'premium' THEN 1 ELSE 0 END)
+             AND (g3.expires_at IS NULL OR g3.expires_at > g.expires_at))`)
+      .bind(COMMUNITY_ID, `+${days - 1} days`, `+${days} days`).all<any>();
     for (const r of rows.results ?? []) n += await enqueueEmails({
       kind: "tier-expiring", category: "welcome", transactional: true,
       recipients: [{ user_id: r.user_id, email: r.email }],
-      content: { subject: `Your ${r.tier} access ends in ${days} day${days>1?"s":""}`,
+      content: { subject: `Your ${r.tier} access ends in ${days} day${days > 1 ? "s" : ""}`,
         heading: "Your access is ending soon",
-        body: `Your ${r.tier} access ends on ${String(r.tier_expires_at).slice(0,10)}. Renew to keep it — buying again stacks on your remaining time.`,
+        body: `Your ${r.tier} access ends on ${String(r.tier_expires_at).slice(0, 10)}.` +
+          (r.fallback_tier
+            ? ` You will return to your ${r.fallback_tier} access — renew ${r.tier} to keep it.`
+            : " Renew to keep it — buying again stacks on your remaining time."),
         ctaLabel: "Renew access", ctaPath: `${COMMUNITY_PATH}/plans` },
-      dedupePrefix: `tier-expiring:${days}:${String(r.tier_expires_at).slice(0,10)}`,
+      dedupePrefix: `tier-expiring:${days}:${r.grant_id}:${String(r.tier_expires_at).slice(0, 10)}`,
     });
   }
   return n;

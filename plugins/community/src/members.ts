@@ -1,9 +1,14 @@
 // Member management (Admin Depth A): server-side search/filter/sort/pagination
 // so the dashboard stays usable at 10,000 members. One data door, like store.ts.
 import { COMMUNITY_ID } from "./constants";
-import { currentOwnerId, getDb } from "./store";
-import { ownerUserIdSql } from "./schema";
-import type { MemberDetail, MemberListResult, MemberRow } from "./rules";
+import { currentOwnerId, getDb, logAdmin } from "./store";
+import { effectiveTierExpirySql, effectiveTierSql, ownerUserIdSql } from "./schema";
+import { requireExplicitDuration, type MemberDetail, type MemberListResult, type MemberRow, type TierSlot } from "./rules";
+import { grantEntitlement, revokeTier } from "./tiers";
+
+// Re-exported for existing importers; implementation lives in store.ts
+// (tiers.ts logs grants through it without an import cycle).
+export { logAdmin };
 
 export interface MemberQuery {
   search?: string;
@@ -30,7 +35,9 @@ export function memberWhere(q: MemberQuery): { where: string; binds: unknown[] }
     clauses.push("(LOWER(m.email) LIKE ? OR LOWER(COALESCE(p.display_name, '')) LIKE ?)");
     binds.push(`%${search}%`, `%${search}%`);
   }
-  if (q.tier) { clauses.push("m.tier = ?"); binds.push(q.tier); }
+  // Tier filter is entitlement-honest: expired timed tiers do not match,
+  // a lifetime lower tier under an expired higher grant does.
+  if (q.tier) { clauses.push(`${effectiveTierSql("m.community_id", "m.user_id")} = ?`); binds.push(q.tier); }
   if (q.status) { clauses.push("m.status = ?"); binds.push(q.status); }
   if (q.trusted !== undefined) { clauses.push("m.trusted = ?"); binds.push(q.trusted ? 1 : 0); }
   return { where: clauses.join(" AND "), binds };
@@ -38,7 +45,8 @@ export function memberWhere(q: MemberQuery): { where: string; binds: unknown[] }
 
 const SELECT = `SELECT m.user_id, m.email, COALESCE(p.display_name, '') AS display_name,
   COALESCE(p.avatar_url, '') AS avatar_url,
-  m.status, m.joined_at, (CASE WHEN m.tier_expires_at IS NOT NULL AND m.tier_expires_at <= datetime('now') THEN 'standard' ELSE m.tier END) AS tier, m.tier_expires_at, m.staff_role, (m.user_id = ${ownerUserIdSql("m.community_id")}) AS is_owner, m.trusted
+  m.status, m.joined_at, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier,
+  ${effectiveTierExpirySql("m.community_id", "m.user_id")} AS tier_expires_at, m.staff_role, (m.user_id = ${ownerUserIdSql("m.community_id")}) AS is_owner, m.trusted
   FROM community_memberships m
   LEFT JOIN community_profiles p ON p.user_id = m.user_id`;
 
@@ -93,14 +101,6 @@ export async function memberDetail(userId: string): Promise<MemberDetail | null>
   };
 }
 
-export async function logAdmin(actor: string, action: string, target: string, detail = ""): Promise<void> {
-  const db = await getDb();
-  await db
-    .prepare("INSERT INTO community_admin_log (id, community_id, actor, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .bind(crypto.randomUUID(), COMMUNITY_ID, actor, action, target, detail, new Date().toISOString())
-    .run();
-}
-
 export async function setTrusted(actor: string, userId: string, trusted: boolean): Promise<MemberDetail | null> {
   const db = await getDb();
   await db
@@ -126,6 +126,7 @@ export async function setStatus(actor: string, userId: string, status: string): 
     throw new Error("The community owner cannot be banned or removed; transfer ownership first");
   if (status === "removed") {
     await db.prepare("DELETE FROM community_overrides WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
+    await db.prepare("DELETE FROM community_entitlement_grants WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
     await db.prepare("DELETE FROM community_memberships WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
     await logAdmin(actor, "member.removed", userId);
     return null;
@@ -180,7 +181,7 @@ export type BulkMemberAction = "tier" | "trust" | "untrust" | "ban" | "remove";
 // matching the filter when allFiltered. One admin-log entry with the count.
 export async function bulkMembers(
   actor: string,
-  opts: { ids?: string[]; allFiltered?: boolean; query: MemberQuery; action: BulkMemberAction; slot?: string },
+  opts: { ids?: string[]; allFiltered?: boolean; query: MemberQuery; action: BulkMemberAction; slot?: string; durationDays?: number | null },
 ): Promise<{ count: number }> {
   const db = await getDb();
   let ids = [...new Set(opts.ids ?? [])];
@@ -199,20 +200,37 @@ export async function bulkMembers(
     if (ownerId) ids = ids.filter((id) => id !== ownerId);
   }
   if (!ids.length) return { count: 0 };
+  if (opts.action === "tier") {
+    // Bulk tier is a grant, not a silent lifetime set: explicit duration
+    // required for a paid slot (null = lifetime, chosen). Standard is an
+    // explicit reset. Only active members can be granted; others skip.
+    const slot = (opts.slot ?? "standard") as TierSlot;
+    const duration = slot === "standard" ? null : requireExplicitDuration(opts.durationDays);
+    let count = 0;
+    for (const id of ids) {
+      try {
+        if (slot === "standard") await revokeTier(id, actor, { log: false });
+        else await grantEntitlement(id, slot, duration, actor, "bulk", { log: false });
+        count++;
+      } catch { /* non-active member: skipped, not counted */ }
+    }
+    await logAdmin(actor, `member.bulk-tier.${slot}`,
+      `${count} members ${duration === null ? "lifetime" : `${duration}d`}`);
+    return { count };
+  }
   for (const part of chunks(ids)) {
     const ph = part.map(() => "?").join(",");
     if (opts.action === "remove") {
       await db.prepare(`DELETE FROM community_overrides WHERE community_id = ? AND user_id IN (${ph})`).bind(COMMUNITY_ID, ...part).run();
+      await db.prepare(`DELETE FROM community_entitlement_grants WHERE community_id = ? AND user_id IN (${ph})`).bind(COMMUNITY_ID, ...part).run();
       await db.prepare(`DELETE FROM community_memberships WHERE community_id = ? AND user_id IN (${ph})`).bind(COMMUNITY_ID, ...part).run();
     } else {
       const set =
-        opts.action === "tier" ? "tier = ?, tier_expires_at = NULL" :
         opts.action === "ban" ? "status = 'banned'" :
         `trusted = ${opts.action === "trust" ? 1 : 0}`;
-      const binds = opts.action === "tier" ? [opts.slot ?? "standard", COMMUNITY_ID, ...part] : [COMMUNITY_ID, ...part];
-      await db.prepare(`UPDATE community_memberships SET ${set} WHERE community_id = ? AND user_id IN (${ph})`).bind(...binds).run();
+      await db.prepare(`UPDATE community_memberships SET ${set} WHERE community_id = ? AND user_id IN (${ph})`).bind(COMMUNITY_ID, ...part).run();
     }
   }
-  await logAdmin(actor, `member.bulk-${opts.action}${opts.action === "tier" ? `.${opts.slot}` : ""}`, `${ids.length} members`);
+  await logAdmin(actor, `member.bulk-${opts.action}`, `${ids.length} members`);
   return { count: ids.length };
 }

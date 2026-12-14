@@ -25,6 +25,9 @@ export function PlansTab({ notify, onDirtyChange, params }: {
   const [saved, setSaved] = useState<Record<string, string>>({});
   const [invites, setInvites] = useState<InviteResult | null>(null);
   const [inviteTier, setInviteTier] = useState("premium");
+  // Explicit invite access duration (A2): 30d default in UI, lifetime
+  // only when deliberately picked.
+  const [inviteDuration, setInviteDuration] = useState("30");
   const [inviteEmail, setInviteEmail] = useState("");
   const [maxUses, setMaxUses] = useState(1);
   const [expiresDays, setExpiresDays] = useState("30");
@@ -118,9 +121,10 @@ export function PlansTab({ notify, onDirtyChange, params }: {
     if (busy) return;
     setBusy(true);
     try {
+      const duration_days = inviteDuration === "lifetime" ? null : Number(inviteDuration);
       await call<InviteResult>("invites", byEmail
-        ? { action: "email", tier: inviteTier, email: inviteEmail, expires_days: expiresDays ? Number(expiresDays) : undefined }
-        : { action: "create", tier: inviteTier, max_uses: maxUses, expires_days: expiresDays ? Number(expiresDays) : undefined });
+        ? { action: "email", tier: inviteTier, email: inviteEmail, duration_days, expires_days: expiresDays ? Number(expiresDays) : undefined }
+        : { action: "create", tier: inviteTier, max_uses: maxUses, duration_days, expires_days: expiresDays ? Number(expiresDays) : undefined });
       await loadInvites(invites?.page ?? 1); // preserve filter/search/page (audit M5)
       if (byEmail) setInviteEmail("");
       setCreatingInvite(false);
@@ -297,6 +301,14 @@ export function PlansTab({ notify, onDirtyChange, params }: {
             </select>
           </div>
           <div className="cm-field">
+            <label>Access duration</label>
+            <select value={inviteDuration} onChange={(e) => setInviteDuration(e.target.value)} aria-label="Invite access duration">
+              <option value="30">30 days</option>
+              <option value="365">365 days</option>
+              <option value="lifetime">Lifetime</option>
+            </select>
+          </div>
+          <div className="cm-field">
             <label>Max uses (link invites)</label>
             <input type="number" min={1} max={1000} value={maxUses}
               onChange={(e) => setMaxUses(Math.max(1, Number(e.target.value) || 1))} />
@@ -376,6 +388,8 @@ export function PlansTab({ notify, onDirtyChange, params }: {
               </>}
               meta={<>
                 {inv.uses}/{inv.max_uses} used
+                {inv.tier !== "standard"
+                  ? ` · ${inv.duration_days === null ? "Lifetime access" : `${inv.duration_days} days access`}` : ""}
                 {inv.expires_at ? ` · expires ${inv.expires_at.slice(0, 10)}` : ""}
               </>}
               actions={inv.status === "active" && !expired ? <>
