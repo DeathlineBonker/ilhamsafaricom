@@ -346,7 +346,8 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
     :global(.cm input:not([type=checkbox]):not([type=radio])),:global(.cm select),:global(.cm textarea){font-size:16px;min-height:44px;box-sizing:border-box;max-width:100%}
   }
   @media (max-width:360px){
-    .cm__entry .cm__join{display:none}
-    .cm__name{font-size:16px}
+    .cm__name{font-size:15px}
+    .cm__search-icon{display:none}
+    .cm__join{padding:8px 10px}
   }
 </style>
