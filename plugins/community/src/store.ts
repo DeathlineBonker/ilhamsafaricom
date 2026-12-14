@@ -2,7 +2,7 @@
 // Astro pages and plugin routes both go through here; no SQL anywhere else.
 import { COMMUNITY_ID } from "./constants";
 import { autoJoinAllowed, avatarUrlFromIdentity, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
-import { ensureSchema, type D1DatabaseLike } from "./schema";
+import { ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
 
 export const getDb = async (): Promise<D1DatabaseLike> => {
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
@@ -15,7 +15,7 @@ export const getDb = async (): Promise<D1DatabaseLike> => {
 export async function getCommunityBySlug(slug: string): Promise<Community | null> {
   const db = await getDb();
   return db
-    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default, post_min_level, comment_min_level, leaderboard_min_level FROM community WHERE slug = ?")
+    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default, post_min_level, comment_min_level, leaderboard_min_level, owner_user_id FROM community WHERE slug = ?")
     .bind(slug)
     .first<Community>();
 }
@@ -88,6 +88,13 @@ export async function ensureMember(
   if (row.status) {
     // Existing member (any status): keep staff_role/profile truthful only.
     await Promise.all([
+      // Claim explicit ownership if unset (fresh DB): first active
+      // member to arrive becomes owner; atomic, never overwrites.
+      ...(row.status === "active"
+        ? [db.prepare(
+            "UPDATE community SET owner_user_id = ? WHERE id = ? AND owner_user_id IS NULL",
+          ).bind(user.id, communityId).run()]
+        : []),
       ...(user.role !== undefined
         ? [db.prepare(
             "UPDATE community_memberships SET staff_role = ? WHERE community_id = ? AND user_id = ? AND staff_role <> ?",
@@ -106,6 +113,9 @@ export async function ensureMember(
     ).bind(`${communityId}:${user.id}`, communityId, user.id, user.email ?? "", now, user.role ?? 0).run(),
     profileUpsert.run(),
   ]);
+  await db.prepare(
+    "UPDATE community SET owner_user_id = ? WHERE id = ? AND owner_user_id IS NULL",
+  ).bind(user.id, communityId).run();
   // Phase 2 welcome email (queued, deduped per member, best-effort).
   void import("./email").then((m) => m.sendWelcome(user)).catch(() => {});
   return "active";
@@ -134,7 +144,7 @@ export async function countMembers(communityId: string): Promise<number> {
 export async function getSummary(): Promise<CommunitySummary> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default, post_min_level, comment_min_level, leaderboard_min_level FROM community WHERE id = ?")
+    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default, post_min_level, comment_min_level, leaderboard_min_level, owner_user_id FROM community WHERE id = ?")
     .bind(COMMUNITY_ID)
     .first<Community>();
   if (!community) throw new Error("Community is not set up yet");
@@ -180,9 +190,7 @@ export async function railData() {
     db.prepare(
       `SELECT COUNT(*) AS n FROM community_memberships m
        WHERE m.community_id = ? AND m.status = 'active'
-         AND (m.staff_role >= 20 OR m.user_id = (SELECT m2.user_id FROM community_memberships m2
-              WHERE m2.community_id = m.community_id AND m2.status = 'active'
-              ORDER BY m2.joined_at ASC LIMIT 1))`,
+         AND (m.staff_role >= 20 OR m.user_id = ${ownerUserIdSql("m.community_id")})`,
     ).bind(COMMUNITY_ID).first<{ n: number }>(),
     db.prepare("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active'")
       .bind(COMMUNITY_ID).first<{ n: number }>(),
@@ -259,24 +267,57 @@ export async function adminLogPage(page = 1, actionFilter = "") {
   return { entries: rows.results ?? [], total, page: p, pages: Math.max(1, Math.ceil(total / 20)) };
 }
 
-// Skool parity D: owner = earliest active member (same rule as feed crown).
+// Explicit owner (v14): community.owner_user_id, earliest active
+// member only as NULL fallback. Same rule as the feed crown.
 export async function communityOwner(): Promise<{ user_id: string; display_name: string; avatar_url: string } | null> {
   const db = await getDb();
   return db.prepare(
     `SELECT m.user_id, COALESCE(p.display_name, '') AS display_name,
             COALESCE(p.avatar_url, '') AS avatar_url
      FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
-     WHERE m.community_id = ? AND m.status = 'active' ORDER BY m.joined_at ASC LIMIT 1`,
+     WHERE m.community_id = ? AND m.user_id = ${ownerUserIdSql("m.community_id")}`,
   ).bind(COMMUNITY_ID).first<{ user_id: string; display_name: string; avatar_url: string }>();
+}
+
+export async function currentOwnerId(): Promise<string | null> {
+  const db = await getDb();
+  const row = await db.prepare(
+    `SELECT ${ownerUserIdSql("c.id")} AS owner_id FROM community c WHERE c.id = ?`,
+  ).bind(COMMUNITY_ID).first<{ owner_id: string | null }>();
+  return row?.owner_id ?? null;
+}
+
+/** Transfer ownership. Only the current owner may do this, and only
+ *  to an active member. Audited in the admin log. */
+export async function transferOwnership(
+  actorId: string, newOwnerId: string,
+): Promise<{ ok: boolean; error?: string; owner_user_id?: string }> {
+  const ownerId = await currentOwnerId();
+  if (!ownerId || actorId !== ownerId)
+    return { ok: false, error: "Only the current community owner can transfer ownership" };
+  if (newOwnerId === ownerId) return { ok: true, owner_user_id: ownerId };
+  const db = await getDb();
+  const target = await db.prepare(
+    "SELECT status FROM community_memberships WHERE community_id = ? AND user_id = ?",
+  ).bind(COMMUNITY_ID, newOwnerId).first<{ status: string }>();
+  if (!target || target.status !== "active")
+    return { ok: false, error: "New owner must be an active member" };
+  // Guard on the owner we checked, so a concurrent transfer cannot be
+  // silently overwritten by a stale actor.
+  const res = await db.prepare(
+    `UPDATE community SET owner_user_id = ?, updated_at = ?
+     WHERE id = ? AND ${ownerUserIdSql("community.id")} = ?`,
+  ).bind(newOwnerId, new Date().toISOString(), COMMUNITY_ID, ownerId).run() as { meta?: { changes?: number } };
+  if (!res.meta?.changes) return { ok: false, error: "Ownership changed concurrently; try again" };
+  await audit(actorId, "community.transfer-owner", newOwnerId);
+  return { ok: true, owner_user_id: newOwnerId };
 }
 
 export async function viewerMembership(userId: string) {
   const db = await getDb();
   return db.prepare(
     `SELECT tier, joined_at, status,
-       (user_id = (SELECT m2.user_id FROM community_memberships m2
-        WHERE m2.community_id = community_memberships.community_id AND m2.status = 'active'
-        ORDER BY m2.joined_at ASC LIMIT 1)) AS is_owner
+       (user_id = ${ownerUserIdSql("community_memberships.community_id")}) AS is_owner
      FROM community_memberships WHERE community_id = ? AND user_id = ?`,
   ).bind(COMMUNITY_ID, userId).first<{ tier: string; joined_at: string; status: string; is_owner: number }>();
 }

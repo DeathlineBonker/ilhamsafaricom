@@ -11,7 +11,7 @@ import { memberReadHandlers } from "../src/mcp/member-read";
 const community = (visibility = "public", join_mode = "open") => ({
   id: "sdq", slug: "sdq", name: "Self Dev Quest", description: "",
   visibility, cover_url: "", join_mode, moderation_default: "first_time",
-  post_min_level: 0, comment_min_level: 0, leaderboard_min_level: 0,
+  post_min_level: 0, comment_min_level: 0, leaderboard_min_level: 0, owner_user_id: null,
 });
 
 const caller = (over: Partial<Caller> = {}): Caller => ({

@@ -15,6 +15,7 @@ import {
   type PostRow,
 } from "./rules";
 import { assertActiveMember, getDb } from "./store";
+import { ownerUserIdSql } from "./schema";
 import { onLikeToggled } from "./gamification";
 import { notify } from "./notifications";
 
@@ -89,7 +90,7 @@ const POST_SELECT = `
          p.title, p.body, p.status, p.pinned, p.created_at, p.image_url, p.edited_at,
          (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'post' AND l.target_id = p.id) AS like_count,
          COALESCE((SELECT SUM(points) FROM community_point_events pe WHERE pe.user_id = p.author_id AND pe.community_id = p.community_id), 0) AS author_points,
-         (p.author_id = (SELECT m2.user_id FROM community_memberships m2 WHERE m2.community_id = p.community_id AND m2.status = 'active' ORDER BY m2.joined_at ASC LIMIT 1)) AS author_is_owner,
+         (p.author_id = ${ownerUserIdSql("p.community_id")}) AS author_is_owner,
          (SELECT COUNT(*) FROM community_comments cm WHERE cm.post_id = p.id AND cm.status = 'published' AND cm.deleted_at IS NULL) AS comment_count,
          (SELECT MAX(cm.created_at) FROM community_comments cm WHERE cm.post_id = p.id AND cm.status = 'published' AND cm.deleted_at IS NULL) AS last_comment_at,
          COALESCE((SELECT m3.tier FROM community_memberships m3 WHERE m3.community_id = p.community_id AND m3.user_id = p.author_id), 'standard') AS author_tier,
