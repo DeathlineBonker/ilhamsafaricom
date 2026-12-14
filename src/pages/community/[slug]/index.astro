@@ -164,7 +164,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   {privateGate ? (
     <p class="empty">This community is private. <a href={`${COMMUNITY_PATH}/join`}>Join</a> or <a href={`${COMMUNITY_PATH}/sign-in`}>sign in</a> to see inside.</p>
   ) : feed.posts.length === 0 && <p class="empty">{q ? `No posts match “${q}”.` : "No posts yet — write the first one above."}</p>}
-  {pages > 1 && (
+  {feed.total > 0 && (
     <nav class="pager" aria-label="Feed pages">
       {page > 1 ? <a href={pageHref(page - 1)}>Previous</a> : <span class="pager__off">Previous</span>}
       {pageWindow.map((n, i) => (
