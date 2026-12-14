@@ -173,7 +173,43 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
       const chip = document.createElement("span");
       chip.className = "wys__chip"; chip.textContent = trimmed; chip.contentEditable = "false";
       div.appendChild(chip);
-    } else div.textContent = text;
+    } else {
+      // Inline parity with server linkify on edit prefill: **bold**,
+      // *italic*, links, media paths and @mentions render in place
+      // instead of showing as raw markers/URLs.
+      const token = /(\*\*[^*\n]+\*\*|\*[^*\n]+\*|https?:\/\/[^\s<]+|\/api\/community\/media\/community\/[A-Za-z0-9-]+\.(?:png|jpg|webp|gif)|(?<=^|\s)@[\w][\w.-]*)/g;
+      let last = 0;
+      for (const m of text.matchAll(token)) {
+        if (m.index > last) div.appendChild(document.createTextNode(text.slice(last, m.index)));
+        const t = m[0];
+        if (t.startsWith("**")) {
+          const b = document.createElement("strong"); b.textContent = t.slice(2, -2); div.appendChild(b);
+        } else if (t.startsWith("*")) {
+          const i = document.createElement("em"); i.textContent = t.slice(1, -1); div.appendChild(i);
+        } else if (t.startsWith("@")) {
+          const chip = document.createElement("span");
+          chip.className = "wys__chip"; chip.textContent = t; chip.contentEditable = "false";
+          div.appendChild(chip);
+        } else if (t.startsWith("/api/")) {
+          div.appendChild(imgBlock(t));
+        } else {
+          const trail = t.match(/[.,;:!?)]+$/)?.[0] ?? "";
+          const url = trail ? t.slice(0, -trail.length) : t;
+          const yt = youtubeId(url);
+          if (yt) div.appendChild(ytBlock(url, yt));
+          else if (isImageUrl(url)) div.appendChild(imgBlock(url));
+          else {
+            const a = document.createElement("a");
+            a.href = url; a.textContent = url; a.target = "_blank"; a.rel = "noopener noreferrer nofollow";
+            div.appendChild(a);
+          }
+          if (trail) div.appendChild(document.createTextNode(trail));
+        }
+        last = m.index + t.length;
+      }
+      if (last < text.length) div.appendChild(document.createTextNode(text.slice(last)));
+      if (!div.childNodes.length) div.textContent = text;
+    }
     if (!div.childNodes.length) div.appendChild(document.createElement("br"));
     return div;
   };
@@ -182,7 +218,17 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     const el = node as HTMLElement;
     if (el.tagName === "BR") return "\n";
     if (el.dataset?.url) return `\n${el.dataset.url}\n`;
-    if (el.tagName === "A") return (el as HTMLAnchorElement).href;
+    if (el.tagName === "A") {
+      const href = (el as HTMLAnchorElement).href;
+      const label = (el.textContent ?? "").trim();
+      return label && label !== href ? `${label} ${href}` : href;
+    }
+    // Ctrl+B / Ctrl+I in contentEditable produce strong/em; serialize
+    // to the **bold** / *italic* the server renders, don't drop them.
+    if (el.tagName === "STRONG" || el.tagName === "B")
+      return `**${[...el.childNodes].map(serializeNode).join("")}**`;
+    if (el.tagName === "EM" || el.tagName === "I")
+      return `*${[...el.childNodes].map(serializeNode).join("")}*`;
     if (el.classList?.contains("wys__chip")) return el.textContent ?? "";
     const inner = [...el.childNodes].map(serializeNode).join("");
     return /^(DIV|P|LI)$/.test(el.tagName) ? `${inner}\n` : inner;

@@ -4,6 +4,7 @@ import { call } from "./api";
 import { WysiwygField } from "./WysiwygField";
 import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 import { TIER_LABELS, type QuestRow, type SubmissionRow, type TierSlot } from "../rules";
+import { linkify } from "../richtext";
 
 interface Draft {
   id?: string; title: string; description: string; points: number;
@@ -139,7 +140,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
           <p className="cm-review-head">
             <strong>{sub.display_name || "Member"}</strong> · {sub.quest_title} · +{sub.quest_points} pts
           </p>
-          {sub.body && <p className="cm-review-body">{sub.body}</p>}
+          {sub.body && <p className="cm-review-body" dangerouslySetInnerHTML={{ __html: linkify(sub.body, { youtube: true }) }} />}
           {sub.link_url && (
             <p><a href={sub.link_url} target="_blank" rel="noreferrer">{sub.link_url} ↗</a></p>
           )}

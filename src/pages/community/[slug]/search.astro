@@ -9,7 +9,7 @@ import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/sr
 import { listPosts } from "../../../../plugins/community/src/feed";
 import { listCourses } from "../../../../plugins/community/src/classroom";
 import { listMembers } from "../../../../plugins/community/src/members";
-import { canReadPublic } from "../../../../plugins/community/src/rules";
+import { canReadPublic, richExcerpt } from "../../../../plugins/community/src/rules";
 import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
@@ -63,7 +63,7 @@ const href = (t: string) => `${COMMUNITY_PATH}/search?q=${encodeURIComponent(q)}
     ? <p class="sr__empty">0 results for "{q}"</p>
     : <div class="sr__list">{courses.map((c) => (
         <a class="sr__row" href={`${COMMUNITY_PATH}/classroom/${c.id}`}>
-          <strong>{c.title}</strong><span>{c.description}</span>
+          <strong>{c.title}</strong><span>{richExcerpt(c.description, 160)}</span>
         </a>))}</div>)}
   {q && tab === "members" && isActiveMember && (members.members.length === 0
     ? <p class="sr__empty">0 results for "{q}"</p>

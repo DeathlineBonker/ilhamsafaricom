@@ -16,7 +16,7 @@ import { renderToHTMLString } from "@tiptap/static-renderer";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, coursePath, lessonPath } from "../../../../../plugins/community/src/constants";
 import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, mentionLocks, orderedLessons } from "../../../../../plugins/community/src/classroom";
-import { LEVEL_THRESHOLDS, canReadInside, gateLabel, resolveGate, truncateTextPreview, truncateTiptapPreview, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
+import { LEVEL_THRESHOLDS, canReadInside, gateLabel, resolveGate, linkify, richExcerpt, truncateTextPreview, truncateTiptapPreview, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { gateContext } from "../../../../../plugins/community/src/tiers";
 import { ResourceMention, annotateMentionLocks, collectMentions } from "../../../../../plugins/community/src/mention";
@@ -94,13 +94,13 @@ const groups = [
 ---
 
 <CommunityLayout title={course.title} community={community} memberCount={memberCount}
-  isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false} focus description={course.description} image={course.cover_url}>
+  isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false} focus description={richExcerpt(course.description, 160)} image={course.cover_url}>
   {!currentGate.allowed && lessons.length === 0 && (
     <div class="locked">
       {course.cover_url && <img src={course.cover_url} alt="" decoding="async" />}
       <p class="locked__label"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(courseGate.gate)}</p>
       <h2>{course.title}</h2>
-      <p class="desc">{course.description}</p>
+      <p class="desc" set:html={linkify(course.description, { youtube: true })} />
       {cta && <a href={cta.href}>{cta.label.toUpperCase()}</a>}
     </div>
   )}
@@ -164,12 +164,12 @@ const groups = [
             {currentGate.allowed ? (
               lessonHtml
                 ? <div class="body" set:html={lessonHtml} />
-                : lessonBody?.body && <div class="body plain">{lessonBody.body}</div>
+                : lessonBody?.body && <div class="body plain" set:html={linkify(lessonBody.body, { youtube: true })} />
             ) : (
               <div class="gate">
                 {lessonHtml
                   ? <div class="body gate__preview" set:html={lessonHtml} />
-                  : previewText && <div class="body plain gate__preview">{previewText}</div>}
+                  : previewText && <div class="body plain gate__preview" set:html={linkify(previewText, { youtube: true })} />}
                 <div class="gate__fade" aria-hidden="true"></div>
                 <div class="gate__card">
                   <p class="gate__label">🔒 {gateLabel(currentGate.gate)}</p>

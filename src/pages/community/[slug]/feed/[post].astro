@@ -4,12 +4,13 @@ import { communityNotFound } from "../../../../../plugins/community/src/notfound
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import ShareButton from "../../../../components/community/ShareButton.astro";
 import CommentThread from "../../../../components/community/CommentThread.astro";
+import Avatar from "../../../../components/community/Avatar.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { COMMENTS_PAGE, getPost, listComments } from "../../../../../plugins/community/src/feed";
-import { actionLevelAllowed, canReadInside, extractYouTubeIds, linkify, pointsToLevel } from "../../../../../plugins/community/src/rules";
+import { actionLevelAllowed, canReadInside, extractYouTubeIds, linkify, pointsToLevel, postDisplay, richExcerpt } from "../../../../../plugins/community/src/rules";
 import { memberLevel } from "../../../../../plugins/community/src/gamification";
 import { countMembers, getCommunityBySlug, membershipStatus } from "../../../../../plugins/community/src/store";
-import { cacheControlFor, cleanText, postJsonLd } from "../../../../../plugins/community/src/seo";
+import { cacheControlFor, postJsonLd } from "../../../../../plugins/community/src/seo";
 
 const { slug, post: postId } = Astro.params;
 if (slug !== COMMUNITY_SLUG || !postId) return communityNotFound();
@@ -42,11 +43,12 @@ const commentLock = user && !canComment && viewerLevel
   ? { minLevel: commentMin, level: viewerLevel.level, points: viewerLevel.points,
       pointsToGo: pointsToLevel(viewerLevel.points, commentMin) }
   : null;
+const display = postDisplay(post.title, post.body);
 const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 ---
 
 <CommunityLayout
-  title={post.title}
+  title={display.title}
   community={community}
   memberCount={memberCount}
   isMember={isActiveMember}
@@ -55,8 +57,8 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   hideRailMobile={true}
   indexable={community.visibility !== "private" && post.status === "published"}
   image={community.visibility !== "private" && post.status === "published" ? post.image_url || community.cover_url || null : null}
-  description={community.visibility !== "private" && post.status === "published" ? cleanText(post.body, 160) || post.title : undefined}
-  jsonLd={community.visibility !== "private" && post.status === "published" ? postJsonLd({ title: post.title, body: post.body, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`, author: post.author_name, datePublished: post.created_at, dateModified: post.edited_at, commentCount: post.comment_count, likeCount: post.like_count, communityName: community.name, communityUrl: `${Astro.url.origin}${COMMUNITY_PATH}`, image: post.image_url || community.cover_url || undefined }) : null}
+  description={community.visibility !== "private" && post.status === "published" ? richExcerpt(display.body, 160) || display.title : undefined}
+  jsonLd={community.visibility !== "private" && post.status === "published" ? postJsonLd({ title: display.title, body: display.body, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`, author: post.author_name, datePublished: post.created_at, dateModified: post.edited_at, commentCount: post.comment_count, likeCount: post.like_count, communityName: community.name, communityUrl: `${Astro.url.origin}${COMMUNITY_PATH}`, image: post.image_url || community.cover_url || undefined }) : null}
 >
   <BackButton href={COMMUNITY_PATH} label="Back to Community" />
   {post.status !== "published" && (user?.role ?? 0) >= 20 && (
@@ -68,13 +70,13 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
     </div>
   )}
   <div class="title-row">
-    <h2 class="title">{post.title}</h2>
-    {community.visibility !== "private" && post.status === "published" && <ShareButton url={`${Astro.url.origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`} title={post.title} medium="post" />}
+    <h2 class="title">{display.title}</h2>
+    {community.visibility !== "private" && post.status === "published" && <ShareButton url={`${Astro.url.origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`} title={display.title} medium="post" />}
   </div>
-  <p class="meta">{post.author_name || "Member"} · {date}{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${COMMUNITY_PATH}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</p>
+  <p class="meta meta--author"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={32} /><span><strong>{post.author_name || "Member"}</strong> · {date}{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${COMMUNITY_PATH}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span></p>
   {post.image_url && <img class="post-image" src={post.image_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
-  {post.body && <div class="body" set:html={linkify(post.body)} />}
-  {extractYouTubeIds(post.body).map((vid) => (
+  {display.body && <div class="body" set:html={linkify(display.body)} />}
+  {extractYouTubeIds(display.body).map((vid) => (
     <button type="button" class="yt" data-yt={vid} aria-label="Play YouTube video">
       <img src={`https://i.ytimg.com/vi/${vid}/hqdefault.jpg`} alt="" width="1280" height="720" loading="lazy" decoding="async" />
       <span class="yt__play" aria-hidden="true">▶</span>
@@ -86,8 +88,8 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   </dialog>
   {user && user.id === post.author_id && (
     <form id="edit-post" hidden data-post-id={post.id}>
-      <input name="title" value={post.title} maxlength="200" required aria-label="Post title" />
-      <div data-wys data-name="body" data-hint data-label="Post body" data-placeholder="Write…">{post.body}</div>
+      <input name="title" value={display.title} maxlength="200" required aria-label="Post title" />
+      <div data-wys data-name="body" data-hint data-label="Post body" data-placeholder="Write…">{display.body}</div>
       <div class="edit-post__row">
         <button type="button" id="edit-post-cancel">Cancel</button>
         <button type="submit">Save changes</button>
@@ -288,6 +290,8 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   .title-row .share { flex: none; margin-top: 2px; }
   .title { flex: 1; min-width: 0; margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
   .meta { margin: 8px 0 0; font-size: 13px; opacity: 0.6; }
+  .meta--author { display: flex; align-items: center; gap: 10px; opacity: 1; }
+  .meta--author span { opacity: 0.75; } .meta--author strong { opacity: 1; }
   .post-image { width: 100%; max-width: none; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 14px; margin-top: 18px; display: block; }
   .body a { color: #2563eb; word-break: break-all; }
   #edit-post { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; max-width: 68ch; }

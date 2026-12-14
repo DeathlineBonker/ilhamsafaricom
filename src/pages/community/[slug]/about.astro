@@ -1,13 +1,14 @@
 ---
 import ShareButton from "../../../components/community/ShareButton.astro";
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { communityOwner, countMembers, getCommunityBySlug, membershipStatus } from "../../../../plugins/community/src/store";
 import { listTiers } from "../../../../plugins/community/src/tiers";
 import { listReviews, type ReviewSort } from "../../../../plugins/community/src/reviews";
 import { cacheControlFor, communityJsonLd } from "../../../../plugins/community/src/seo";
-import { canReadPublic } from "../../../../plugins/community/src/rules";
+import { canReadPublic, linkify } from "../../../../plugins/community/src/rules";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
@@ -45,7 +46,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
     <p class="about-meta">
       {community.visibility === "private" ? "Private" : "Public"} · {memberCount} member{memberCount === 1 ? "" : "s"}{!privateGate && ` · ${priceLine}`}
     </p>
-    {!privateGate && owner?.display_name && <p class="about-owner">By {owner.display_name} <span title="Owner">👑</span></p>}
+    {!privateGate && owner?.display_name && <p class="about-owner"><Avatar name={owner.display_name} avatarUrl={owner.avatar_url} size={24} /> By {owner.display_name} <span title="Owner">👑</span></p>}
     {(user?.role ?? 0) >= 20 && (
       <p class="about-meta">Visibility is {community.visibility === "private" ? "Private" : "Public"} — <a href={`${COMMUNITY_PATH}/manage#settings`}>Manage settings</a></p>
     )}
@@ -75,10 +76,10 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
       <div id="review-list">
       {reviewData.reviews.map((r, i) => (
         <article class="review" hidden={i >= 5}>
-          <span class="review-avatar">{(r.author_name || "M").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</span>
+          <Avatar name={r.author_name} avatarUrl={r.author_avatar_url} size={36} />
           <div>
             <p class="review-head"><strong>{r.author_name || "Member"}</strong> <span aria-label={`${r.rating} of 5`}>{stars(r.rating)}</span></p>
-            {r.body && <p class="review-body">{r.body}</p>}
+            {r.body && <p class="review-body" set:html={linkify(r.body, { youtube: true })} />}
             <p class="review-date">{new Date(r.created_at).toLocaleDateString("en-GB", { month: "short", year: "numeric" })}</p>
           </div>
         </article>
@@ -146,14 +147,14 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
   .write-prompt { display: block; width: 100%; text-align: left; padding: 12px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); color: inherit; opacity: 0.75; font: inherit; font-size: 14.5px; cursor: pointer; margin-bottom: 8px; }
   .review { display: flex; gap: 12px; }
   .review[hidden] { display: none; }
-  .review-avatar { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); flex: none; }
+  .about-owner { display: flex; align-items: center; gap: 8px; }
   .review-date { margin: 4px 0 0; font-size: 12.5px; opacity: 0.6; }
   .see-more { display: block; width: 100%; margin-top: 14px; padding: 10px; border-radius: 8px; border: 0; background: color-mix(in srgb, currentColor 9%, transparent); color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
   #review-form[hidden] { display: none; }
   .avg { font-size: 14px; opacity: 0.75; font-weight: 600; }
   .review { padding: 10px 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
   .review-head { margin: 0; font-size: 14px; }
-  .review-body { margin: 4px 0 0; font-size: 15px; line-height: 1.55; }
+  .review-body { margin: 4px 0 0; font-size: 15px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
   .review-empty { opacity: 0.65; font-size: 14px; }
   #review-form { display: grid; gap: 10px; margin-top: 16px; }
   #review-form select, #review-form textarea { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: transparent; color: inherit; font: inherit; }

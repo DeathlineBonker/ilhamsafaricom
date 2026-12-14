@@ -3,9 +3,10 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import PostCard from "../../../components/community/PostCard.astro";
+import Avatar from "../../../components/community/Avatar.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
-import { TIER_LABELS, actionLevelAllowed, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, type TierSlot, canReadPublic } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, actionLevelAllowed, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, type TierSlot, canReadPublic, linkify, postDisplay, richExcerpt } from "../../../../plugins/community/src/rules";
 import { memberLevel } from "../../../../plugins/community/src/gamification";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { peekInvite, redeemInvite } from "../../../../plugins/community/src/invites";
@@ -85,7 +86,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   role={user?.role ?? 0}
   activeTab="community"
   indexable={true}
-  jsonLd={privateGate ? null : feedJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}`, posts: feed.posts.map((p) => ({ title: p.title, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${p.slug ?? p.id}` })) })}
+  jsonLd={privateGate ? null : feedJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}`, posts: feed.posts.map((p) => ({ title: postDisplay(p.title, p.body).title, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${p.slug ?? p.id}` })) })}
 >
   {pending && pending.total > 0 && (
     <section class="pending" aria-label="Waiting for moderation">
@@ -93,8 +94,8 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
       {pending.items.map((item) => (
         <article class="pending__item" data-pending-item={item.id}>
           <p class="pending__meta">{item.kind === "post" ? "Post" : "Comment"} · {item.author_name || "Member"}{item.category_label ? ` · ${item.category_label}` : ""}</p>
-          <p class="pending__title">{item.title}</p>
-          {item.excerpt && item.excerpt !== item.title && <p class="pending__excerpt">{item.excerpt}</p>}
+          <p class="pending__title">{item.kind === "post" ? postDisplay(item.title, item.excerpt).title : richExcerpt(item.title, 120) || postDisplay(item.title, "").title}</p>
+          {item.excerpt && item.excerpt !== item.title && <p class="pending__excerpt" set:html={linkify(item.kind === "post" ? postDisplay(item.title, item.excerpt).body : item.excerpt, { youtube: true })} />}
           <div class="pending__actions">
             <button type="button" class="pending__approve" data-mod="approve" data-kind={item.kind} data-id={item.id}>Approve</button>
             <button type="button" data-mod="hide" data-kind={item.kind} data-id={item.id}>Hide</button>
@@ -117,7 +118,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   {user && isActiveMember && !privateGate && canPost && (
     <form id="composer">
       <div class="composer__head">
-        <span class="composer__avatar">{(user.name || user.email || "?").split(" ").map((w: string) => w[0]).slice(0, 2).join("").toUpperCase()}</span>
+        <Avatar name={user.name || user.email} avatarUrl={(user as { avatarUrl?: string | null }).avatarUrl} size={38} />
         <div class="composer__editor" data-wys data-name="content" data-title-first data-label="Write a post" data-placeholder="Write something — first line is the title"></div>
       </div>
       <div class="composer__row composer__row--end" hidden>
@@ -180,7 +181,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
     return (
       <dialog class="profile" id={`author-${post.author_id}`} aria-label={post.author_name || "Member"}>
         <form method="dialog"><button class="profile__close" aria-label="Close">✕</button></form>
-        <span class="profile__avatar">{initialsOf(post.author_name)}<i>{level}</i></span>
+        <Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={72} level={level} class="profile__avatar-img" />
         <h2>{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</h2>
         <p class="profile__level">Level {level} - {levelTitle(level)}</p>
         <p class="profile__meta">{post.author_points ?? 0} points{toNext !== null && <> · {toNext} {toNext === 1 ? "point" : "points"} to level up</>}</p>
@@ -193,6 +194,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
 
 <script>
   import { initWysiwyg } from "../../../../plugins/community/src/wysiwyg";
+  import { linkify as renderRich, splitFirstLineTitle } from "../../../../plugins/community/src/richtext";
   import { initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
   initPostCardActions();
   document.getElementById("pills-more")?.addEventListener("click", (e) => {
@@ -257,9 +259,9 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
     submitBtn.disabled = true;
     const data = new FormData(form);
     const note = form.querySelector(".form-note") as HTMLElement;
-    const lines = String(editor?.getText() ?? data.get("content") ?? "").replace(/\r\n/g, "\n").split("\n");
-    const postTitle = (lines.shift() ?? "").trim().slice(0, 200);
-    const postBody = lines.join("\n").trim();
+    // Title = first real text line; media/URL lines stay in the body.
+    const { title: postTitle, body: postBody } =
+      splitFirstLineTitle(String(editor?.getText() ?? data.get("content") ?? ""));
     const res = await fetch("/api/community/feed", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
@@ -294,7 +296,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
       link.style.cssText = "display:block;font-size:19px;font-weight:700;color:inherit;text-decoration:none";
       card.appendChild(link);
       const bodyText = postBody;
-      if (bodyText) { const p = document.createElement("p"); p.textContent = bodyText; card.appendChild(p); }
+      if (bodyText) { const p = document.createElement("p"); p.innerHTML = renderRich(bodyText); card.appendChild(p); }
       const list = document.getElementById("feed-list"); if (list) list.insertBefore(card, list.firstChild);
       collapseComposer();
     } else {

@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
+import { linkify } from "../richtext";
 import type { AdminLogEntry, OverviewStats } from "../rules";
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, tierVariant, useConfirm, Skeleton } from "./ui";
 
@@ -199,7 +200,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
                   meta={<>
                     {item.author_name || "Member"} · {item.created_at.slice(0, 16).replace("T", " ")}
                     {item.kind === "comment" && <> on “{item.post_title}”</>}
-                    {item.excerpt && item.excerpt !== item.title && <> — {item.excerpt}</>}
+                    {item.excerpt && item.excerpt !== item.title && <> — <span dangerouslySetInnerHTML={{ __html: linkify(item.excerpt, { youtube: true }) }} /></>}
                     {" · "}
                     <a href={`/community/sdq/feed/${item.post_id}`} target="_blank" rel="noreferrer"
                       onClick={(e) => e.stopPropagation()}>View post ↗</a>
@@ -259,7 +260,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
             <p className="cm-muted">On “{reviewing.post_title}”</p>
           )}
           {reviewing.excerpt && reviewing.excerpt !== reviewing.title && (
-            <p style={{ lineHeight: 1.65, maxWidth: "68ch" }}>{reviewing.excerpt}</p>
+            <p style={{ lineHeight: 1.65, maxWidth: "68ch", whiteSpace: "pre-wrap" }} dangerouslySetInnerHTML={{ __html: linkify(reviewing.excerpt, { youtube: true }) }} />
           )}
           <p style={{ marginTop: 20 }}>
             <a href={`/community/sdq/feed/${reviewing.post_id}`} target="_blank" rel="noreferrer">
@@ -291,7 +292,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
             <Row key={r.id}
               title={<>{"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)} {r.author_name || "Member"}</>}
               badges={r.status === "hidden" ? <Badge variant="muted">hidden</Badge> : undefined}
-              meta={<>{r.body || "—"}</>}
+              meta={r.body ? <span style={{ whiteSpace: "pre-wrap" }} dangerouslySetInnerHTML={{ __html: linkify(r.body, { youtube: true }) }} /> : "—"}
               actions={<button type="button" className="cm-ghost" disabled={busy}
                 onClick={async () => { setBusy(true); try { await call("overview", { action: "review-status", id: r.id, status: r.status === "hidden" ? "visible" : "hidden" }); await loadReviews(); notify("Review updated."); } finally { setBusy(false); } }}>
                 {r.status === "hidden" ? "Show" : "Hide"}</button>}

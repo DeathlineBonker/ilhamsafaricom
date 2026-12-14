@@ -3,7 +3,7 @@ import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { listCourses } from "../../../../../plugins/community/src/classroom";
-import { canReadInside, gateLabel, resolveGate } from "../../../../../plugins/community/src/rules";
+import { canReadInside, gateLabel, linkify, resolveGate, richExcerpt } from "../../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { gateContext } from "../../../../../plugins/community/src/tiers";
 
@@ -69,12 +69,12 @@ const pct = (c: (typeof courses)[number]) =>
             {course.cover_url && <img src={course.cover_url} alt="" decoding="async" />}
             <p class="locked-modal__label">🔒 {gateLabel(gates[i].gate)}</p>
             <h2>{course.title}</h2>
-            <p class="locked-modal__desc">{course.description}</p>
+            <p class="locked-modal__desc" set:html={linkify(course.description, { youtube: true })} />
             {ctaFor(i) && <div class="locked-modal__foot"><a class="locked-modal__cta" href={ctaFor(i)!.href}>{ctaFor(i)!.label.toUpperCase()}</a></div>}
             <form method="dialog"><button class="locked-modal__close" aria-label="Close">✕</button></form>
           </dialog>
         )}
-        <p class="course__desc">{course.description}</p>
+        <p class="course__desc">{richExcerpt(course.description)}</p>
         <div class="bar"><span style={`width:${pct(course)}%`}></span><em>{pct(course)}%</em></div>
       </article>
     ))}

@@ -112,13 +112,14 @@ export async function listDirectory(
   const pages = Math.max(1, Math.ceil(total / size));
   const current = Math.min(Math.max(1, page), pages);
   const rows = await db.prepare(
-    `SELECT page.user_id, page.display_name, page.bio, page.tier, page.joined_at,
+    `SELECT page.user_id, page.display_name, page.avatar_url, page.bio, page.tier, page.joined_at,
             page.points, page.is_owner, page.staff_role,
             (SELECT COUNT(*) FROM community_posts p WHERE p.author_id = page.user_id AND p.deleted_at IS NULL) AS post_count,
             (SELECT COUNT(*) FROM community_comments cm WHERE cm.author_id = page.user_id AND cm.deleted_at IS NULL) AS comment_count,
             (SELECT COUNT(*) FROM community_progress pg WHERE pg.user_id = page.user_id) AS lessons_done
      FROM (
        SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
+              COALESCE(pr.avatar_url, '') AS avatar_url,
               COALESCE(pr.bio, '') AS bio, m.tier, m.joined_at,
               m.points_total AS points,
               (m.user_id = ${OWNER}) AS is_owner, m.staff_role
@@ -144,7 +145,8 @@ export async function leaderboard(period: LeaderboardPeriod, limit = 50): Promis
   const since = period === "all" ? "1970-01-01"
     : new Date(Date.now() - (period === "7d" ? 7 : 30) * 86400000).toISOString();
   const rows = await db.prepare(
-    `SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name, m.tier,
+    `SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
+            COALESCE(pr.avatar_url, '') AS avatar_url, m.tier,
             COALESCE(SUM(CASE WHEN pe.created_at >= ? THEN pe.points ELSE 0 END), 0) AS points,
             COALESCE(SUM(pe.points), 0) AS total_points,
             (m.user_id = ${OWNER}) AS is_owner
@@ -172,7 +174,11 @@ const QUEST_SELECT = `SELECT q.id, q.title, q.description, q.points, q.required_
   (SELECT s.review_note FROM community_quest_submissions s
     WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_note,
   (SELECT s.id FROM community_quest_submissions s
-    WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_submission_id
+    WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_submission_id,
+  (SELECT s.body FROM community_quest_submissions s
+    WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_body,
+  (SELECT s.link_url FROM community_quest_submissions s
+    WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_link_url
   FROM community_quests q`;
 
 export async function listQuests(userId: string | null): Promise<QuestRow[]> {
@@ -180,7 +186,7 @@ export async function listQuests(userId: string | null): Promise<QuestRow[]> {
   const rows = await db.prepare(
     `${QUEST_SELECT} WHERE q.community_id = ? AND q.status = 'published'
      ORDER BY q.created_at DESC LIMIT 100`,
-  ).bind(userId ?? "", userId ?? "", userId ?? "", COMMUNITY_ID).all<QuestRow>();
+  ).bind(userId ?? "", userId ?? "", userId ?? "", userId ?? "", userId ?? "", COMMUNITY_ID).all<QuestRow>();
   return rows.results ?? [];
 }
 
@@ -188,7 +194,7 @@ export async function listQuestsAdmin(): Promise<QuestRow[]> {
   const db = await getDb();
   const rows = await db.prepare(
     `${QUEST_SELECT} WHERE q.community_id = ? ORDER BY q.created_at DESC LIMIT 200`,
-  ).bind("", "", "", COMMUNITY_ID).all<QuestRow>();
+  ).bind("", "", "", "", "", COMMUNITY_ID).all<QuestRow>();
   return rows.results ?? [];
 }
 
@@ -413,6 +419,7 @@ export async function directoryMember(userId: string): Promise<DirectoryMember |
   const db = await getDb();
   return db.prepare(
     `SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
+            COALESCE(pr.avatar_url, '') AS avatar_url,
             COALESCE(pr.bio, '') AS bio, m.tier, m.joined_at,
             m.points_total AS points,
             (m.user_id = ${OWNER}) AS is_owner, m.staff_role,

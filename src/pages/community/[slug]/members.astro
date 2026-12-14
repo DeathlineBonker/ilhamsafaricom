@@ -3,6 +3,7 @@
 // divided rows, profile popup. No Online pill: there is no presence /
 // last-active data, and we do not fake it.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { directoryCounts, listDirectory, type DirectoryFilter } from "../../../../plugins/community/src/gamification";
@@ -31,8 +32,6 @@ const [counts, directory] = await Promise.all([directoryCounts(), listDirectory(
 const members = directory.members;
 const total = directory.total;
 const inviteUrl = new URL(`${COMMUNITY_PATH}/join`, Astro.url.origin).href;
-const initialsOf = (name: string) =>
-  (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 const joined = (iso: string) =>
   new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const pillHref = (t: string, page = 1) => {
@@ -74,7 +73,7 @@ const isStaff = (user?.role ?? 0) >= 20;
         const label = directoryRoleLabel(m.is_owner, m.staff_role);
         return (
           <button type="button" class="row" data-member={m.user_id}>
-            <span class="avatar">{initialsOf(m.display_name)}<i>{levelForPoints(m.points)}</i></span>
+            <Avatar name={m.display_name} avatarUrl={m.avatar_url} size={46} level={levelForPoints(m.points)} />
             <span class="row__main">
               <span class="row__name">
                 <strong>{m.display_name || "Member"}</strong>
@@ -106,7 +105,7 @@ const isStaff = (user?.role ?? 0) >= 20;
     return (
       <dialog class="profile" id={`member-${m.user_id}`} aria-label={m.display_name || "Member"}>
         <form method="dialog"><button class="profile__close" aria-label="Close">✕</button></form>
-        <span class="avatar avatar--lg">{initialsOf(m.display_name)}<i>{level}</i></span>
+        <span class="profile__avatar"><Avatar name={m.display_name} avatarUrl={m.avatar_url} size={72} level={level} /></span>
         <h2>{m.display_name || "Member"}{m.is_owner === 1 && <span title="Owner"> 👑</span>}</h2>
         {label && <p class="role">{label}</p>}
         <p class="profile__level">Level {level} - {levelTitle(level)}</p>
@@ -219,12 +218,9 @@ const isStaff = (user?.role ?? 0) >= 20;
   .pager { display: flex; justify-content: center; gap: 18px; margin-top: 12px; font-size: 14px; font-weight: 650; }
   .pager a { color: #2563eb; text-decoration: none; }
   .showing { text-align: center; opacity: 0.6; font-size: 13px; margin: 16px 0 0; }
-  .avatar { position: relative; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); flex: none; }
-  .avatar i { position: absolute; right: -5px; bottom: -5px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 10.5px; font-style: normal; display: grid; place-items: center; border: 2px solid var(--color-bg, #fff); }
-  .avatar--lg { width: 72px; height: 72px; font-size: 22px; }
+  .profile__avatar { display: flex; justify-content: center; }
   .profile { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 30px 28px; width: min(420px, calc(100vw - 32px)); position: fixed; inset: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 32px); overflow-y: auto; text-align: center; }
   .profile::backdrop { background: rgba(20,18,16,0.55); }
-  .profile .avatar { margin: 0 auto; }
   .profile h2 { margin: 14px 0 2px; font-size: 21px; overflow-wrap: anywhere; }
   .profile .role { margin: 0; }
   .profile__level { margin: 6px 0 0; color: #2563eb; font-weight: 650; font-size: 14.5px; }

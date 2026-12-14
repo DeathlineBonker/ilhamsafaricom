@@ -27,6 +27,7 @@ export async function notify(
 export interface NotificationRow {
   id: string; kind: string; text: string; href: string;
   read_at: string | null; created_at: string;
+  actor_name?: string; actor_avatar_url?: string;
 }
 
 export const NOTIFICATIONS_PER_PAGE = 30;
@@ -39,8 +40,12 @@ export async function listNotifications(userId: string, page = 1): Promise<{ ite
   const pages = Math.max(1, Math.ceil(total / NOTIFICATIONS_PER_PAGE));
   const p = Math.min(Math.max(1, page), pages);
   const rows = await db.prepare(
-    `SELECT id, kind, text, href, read_at, created_at FROM community_notifications
-     WHERE community_id = ? AND user_id = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+    `SELECT n.id, n.kind, n.text, n.href, n.read_at, n.created_at,
+            COALESCE(p.display_name, '') AS actor_name,
+            COALESCE(p.avatar_url, '') AS actor_avatar_url
+     FROM community_notifications n
+     LEFT JOIN community_profiles p ON p.user_id = n.actor_id
+     WHERE n.community_id = ? AND n.user_id = ? ORDER BY n.created_at DESC, n.id DESC LIMIT ? OFFSET ?`,
   ).bind(COMMUNITY_ID, userId, NOTIFICATIONS_PER_PAGE, (p - 1) * NOTIFICATIONS_PER_PAGE).all<NotificationRow>();
   return { items: rows.results ?? [], total, page: p, pages };
 }
