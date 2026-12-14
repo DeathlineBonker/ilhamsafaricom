@@ -5,8 +5,10 @@
 import { COMMUNITY_ID } from "./constants";
 import { effectiveTierSql, ownerUserIdSql } from "./schema";
 import {
-  canAccess,
+  gateForResource,
   levelForPoints,
+  requiredTierForGate,
+  resolveGate,
   levelProgress,
   summarizeUnlocks,
   type DirectoryMember,
@@ -20,7 +22,7 @@ import {
 // here so gamification surfaces import level math from one door.
 export { levelForPoints, levelProgress, levelTitle, pointsToNextLevel } from "./rules";
 import { assertActiveMember, getDb } from "./store";
-import { memberTier, overrideIds } from "./tiers";
+import { assertPlanCanWrite, gateContext } from "./tiers";
 import { notify } from "./notifications";
 
 const now = () => new Date().toISOString();
@@ -165,7 +167,7 @@ export async function leaderboard(period: LeaderboardPeriod, limit = 50): Promis
 
 // ---------- Quests ----------
 
-const QUEST_SELECT = `SELECT q.id, q.title, q.description, q.points, q.required_tier,
+const QUEST_SELECT = `SELECT q.id, q.title, q.description, q.points, q.required_tier, q.gate_tier, q.gate_level,
   q.status, q.created_at,
   (SELECT COUNT(*) FROM community_quest_submissions s WHERE s.quest_id = q.id) AS submission_count,
   (SELECT COUNT(*) FROM community_quest_submissions s WHERE s.quest_id = q.id AND s.status = 'approved') AS approved_count,
@@ -220,7 +222,11 @@ function checkedQuest(input: QuestInput) {
     title: input.title,
     description: input.description ?? "",
     points: input.points ?? 10,
-    required_tier: input.required_tier ?? "standard",
+    required_tier: input.gate_tier ? requiredTierForGate(input.gate_tier)
+      : input.required_tier ?? "standard",
+    gate_tier: input.gate_tier
+      ?? (input.required_tier && input.required_tier !== "standard" ? input.required_tier : "member"),
+    gate_level: input.gate_level ?? 0,
     status: input.status ?? "draft",
   };
 }
@@ -230,9 +236,9 @@ export async function createQuest(input: QuestInput): Promise<{ id: string }> {
   const db = await getDb();
   const id = crypto.randomUUID();
   await db.prepare(
-    `INSERT INTO community_quests (id, community_id, title, description, points, required_tier, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(id, COMMUNITY_ID, v.title, v.description, v.points, v.required_tier, v.status, now(), now()).run();
+    `INSERT INTO community_quests (id, community_id, title, description, points, required_tier, gate_tier, gate_level, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(id, COMMUNITY_ID, v.title, v.description, v.points, v.required_tier, v.gate_tier, v.gate_level, v.status, now(), now()).run();
   return { id };
 }
 
@@ -241,9 +247,9 @@ export async function updateQuest(id: string, input: QuestInput): Promise<{ id: 
   const db = await getDb();
   await db.prepare(
     `UPDATE community_quests SET title = ?, description = ?, points = ?,
-       required_tier = ?, status = ?, updated_at = ?
+       required_tier = ?, gate_tier = ?, gate_level = ?, status = ?, updated_at = ?
      WHERE id = ? AND community_id = ?`,
-  ).bind(v.title, v.description, v.points, v.required_tier, v.status, now(), id, COMMUNITY_ID).run();
+  ).bind(v.title, v.description, v.points, v.required_tier, v.gate_tier, v.gate_level, v.status, now(), id, COMMUNITY_ID).run();
   return { id };
 }
 
@@ -261,18 +267,23 @@ export async function submitQuest(
   user: { id: string; role: number }, questId: string, body: string, linkUrl: string,
 ): Promise<{ id: string; status: string }> {
   await assertActiveMember(user);
+  await assertPlanCanWrite(user.id, user.role);
   if (!body.trim() && !linkUrl.trim()) throw new Error("Write your submission or add a link");
   if (body.length > 5000 || linkUrl.length > 500) throw new Error("Submission is too long");
   if (linkUrl && !/^https:\/\//.test(linkUrl)) throw new Error("Link must start with https://");
   const db = await getDb();
   const quest = await db.prepare(
-    "SELECT title, required_tier, status, points FROM community_quests WHERE id = ? AND community_id = ?",
-  ).bind(questId, COMMUNITY_ID).first<{ title: string; required_tier: string; status: string; points: number }>();
+    "SELECT title, required_tier, gate_tier, gate_level, status, points FROM community_quests WHERE id = ? AND community_id = ?",
+  ).bind(questId, COMMUNITY_ID).first<{ title: string; required_tier: string; gate_tier: string | null; gate_level: number; status: string; points: number }>();
   if (!quest || quest.status !== "published") throw new Error("Quest not found");
   if (user.role < 20) {
-    const [tier, overrides] = await Promise.all([memberTier(user.id), overrideIds(user.id, "quest")]);
-    if (!canAccess(tier, quest.required_tier, overrides.has(questId)))
-      throw new Error("This quest is for a higher tier");
+    const ctx = await gateContext(user.id);
+    const gate = gateForResource(quest);
+    const result = resolveGate(
+      [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+      { loggedIn: true, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
+        override: ctx.overrides.has(`quest:${questId}`) });
+    if (!result.allowed) throw new Error("This quest is for a higher tier");
   }
   const existing = await db.prepare(
     `SELECT id, status FROM community_quest_submissions

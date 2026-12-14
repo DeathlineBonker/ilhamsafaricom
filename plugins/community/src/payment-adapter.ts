@@ -17,8 +17,9 @@
 // nothing here is imported by tiers/store/payment.
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import {
-  TIER_LABELS, checkoutAllowed, durationLabel, requireExplicitDuration,
-  type OfferRow, type TierSlot,
+  TIER_LABELS, dailyPrice, durationLabel, offerDailyPrice, planTransition,
+  requireExplicitDuration, tierRank,
+  type OfferRow, type PlanTransition, type ResolvedPlan, type TierSlot,
 } from "./rules";
 import { assertActiveMember, ensureMember } from "./store";
 import { grantEntitlement, listOffers, listTiers, memberEntitlement } from "./tiers";
@@ -36,6 +37,20 @@ export interface CommunityOrderMetadata {
   offer_id: string;
   /** Days, or null = lifetime offer (explicit in the offer). */
   duration_days: number | null;
+  /** Downgrade mode chosen at checkout. */
+  mode?: "scheduled" | "immediate";
+  /** Checkout-promised transition (credit + resulting expiry/pending),
+   *  honored at fulfillment while the quoted plan is still current. */
+  credit_days?: number;
+  remaining_days?: number;
+  explanation?: string;
+  base_tier?: string;
+  base_expires_at?: string | null;
+  result_tier?: string;
+  result_expires_at?: string | null;
+  pending_tier?: string | null;
+  pending_duration_days?: number | null;
+  pending_starts_at?: string | null;
 }
 
 export function communityOrderMetadata(slot: TierSlot, offer: OfferRow): CommunityOrderMetadata {
@@ -54,44 +69,84 @@ export function communityDedupeKey(userId: string, slot: TierSlot, offerId: stri
 /** Hosted providers return here; payment substitutes {order_id}. */
 export const COMMUNITY_RETURN_URL = `${COMMUNITY_PATH}/checkout?order={order_id}`;
 
+export interface CheckoutPreview {
+  current: ResolvedPlan;
+  offer: OfferRow;
+  transition: PlanTransition;
+}
+
+/** What buying this offer does to the member's one plan, computed
+ *  server-side. Checkout shows this BEFORE payment (credit days +
+ *  new expiry, or the scheduled downgrade date). */
+export async function previewCommunityOrder(
+  userId: string, slot: TierSlot, offer: OfferRow,
+  mode: "scheduled" | "immediate" = "scheduled", now = new Date(),
+): Promise<CheckoutPreview> {
+  const current = await memberEntitlement(userId);
+  const offers = await listOffers(true);
+  const transition = planTransition(current, {
+    tier: slot, duration_days: offer.duration_days, price_idr: offer.price_idr, mode,
+    old_daily_price: dailyPrice(current.price_idr, current.duration_days)
+      ?? offerDailyPrice(offers, current.tier),
+    new_daily_price: dailyPrice(offer.price_idr, offer.duration_days)
+      ?? offerDailyPrice(offers, slot),
+  }, now);
+  return { current, offer, transition };
+}
+
 export async function createCommunityOrder(
   user: { id: string; email?: string | null; role?: number; name?: string | null },
   slot: TierSlot,
   method: PaymentMethodId = "manual-bank",
   offerId?: string,
+  opts: { downgrade_mode?: "scheduled" | "immediate" } = {},
 ): Promise<Order> {
   if (slot === "standard") throw new Error("Standard is free — no payment needed.");
-  // Active members only (banned/left/non-member cannot checkout), and
-  // checkout only upgrades/renews — never a paid downgrade. Effective
-  // tier is entitlement-resolved, so an expired VIP with lifetime
-  // Premium can buy VIP again, and lifetime Premium can extend Premium.
   await ensureMember(COMMUNITY_ID, user);
   await assertActiveMember(user);
   const current = await memberEntitlement(user.id);
-  if (!checkoutAllowed(current.tier, slot))
-    throw new Error("You already have this plan or a higher one.");
-  // Lifetime at this tier: a timed/lifetime rebuy adds nothing — never
-  // charge for redundant access.
-  if (current.tier === slot && current.expires_at === null)
+  // Lifetime at this tier: a rebuy adds nothing — never charge for it.
+  if (current.tier === slot && current.expires_at === null && !current.read_only)
     throw new Error("You already have lifetime access to this plan.");
+  if (current.pending_tier === slot)
+    throw new Error("That downgrade is already scheduled. Cancel it on Plans first if you want to change it.");
   const tier = (await listTiers()).find((t) => t.slot === slot);
   if (!tier || tier.active !== 1) throw new Error("That plan is not available.");
   const offers = (await listOffers(true)).filter((o) => o.tier === slot && o.price_idr > 0);
   const offer = offerId ? offers.find((o) => o.id === offerId) : offers[0];
   if (!offer)
     throw new Error("Online payment price is not set for this plan yet. Contact the admin.");
-  // Snapshot is built server-side from the tier+offer rows; the client
-  // only ever names tier/offer/method, never price or duration.
+  const mode = opts.downgrade_mode ?? "scheduled";
+  // Throws for lifetime->timed upgrade / scheduled downgrade from
+  // lifetime, with a member-facing explanation.
+  const { transition } = await previewCommunityOrder(user.id, slot, offer, mode);
+  // Benefits promised = derived from real gates + admin supplementary.
+  const { planBenefits } = await import("./resources");
+  const derived = (await planBenefits().catch(() => null))?.[slot].lines ?? [];
   const snapshot: ProductSnapshot = {
     sourcePlugin: COMMUNITY_SOURCE_PLUGIN,
     productRef: slot,
     title: `${TIER_LABELS[slot]} membership`,
-    benefits: (tier.benefits ?? "").split("\n"),
+    benefits: [...derived, ...(tier.benefits ?? "").split("\n").filter(Boolean)],
     periodLabel: durationLabel(offer.duration_days),
     durationDays: offer.duration_days,
     offerId: offer.id,
     amountIdr: offer.price_idr,
     currency: "IDR",
+  };
+  const metadata: CommunityOrderMetadata = {
+    ...communityOrderMetadata(slot, offer),
+    mode,
+    credit_days: transition.credit_days,
+    remaining_days: transition.remaining_days,
+    explanation: transition.explanation,
+    base_tier: current.tier,
+    base_expires_at: current.expires_at,
+    result_tier: transition.tier,
+    result_expires_at: transition.expires_at,
+    pending_tier: transition.pending_tier,
+    pending_duration_days: transition.pending_duration_days,
+    pending_starts_at: transition.pending_starts_at,
   };
   const { createOrderForProduct } = await import("../../payment/src/orders");
   return createOrderForProduct({
@@ -99,7 +154,7 @@ export async function createCommunityOrder(
     snapshot,
     method,
     returnUrl: COMMUNITY_RETURN_URL,
-    metadata: { ...communityOrderMetadata(slot, offer) },
+    metadata: { ...metadata },
     dedupeKey: communityDedupeKey(user.id, slot, offer.id),
   });
 }
@@ -108,6 +163,12 @@ export interface CommunityGrant {
   userId: string;
   slot: TierSlot;
   durationDays: number | null;
+  mode: "scheduled" | "immediate";
+  amountIdr: number | null;
+  /** Checkout-promised transition + the plan it was quoted against. */
+  snapshot: PlanTransition | null;
+  baseTier: string | null;
+  baseExpiresAt: string | null;
 }
 
 /**
@@ -133,21 +194,66 @@ export function parseCommunityOrderGrant(order: ConfirmedOrder): CommunityGrant 
   const durationRaw = hasMetaDuration ? meta.duration_days : order.snapshot?.durationDays;
   if (durationRaw === undefined)
     throw new Error("Community order is missing its access duration; refusing to guess lifetime.");
+  const durationDays = requireExplicitDuration(durationRaw);
+  const mode = meta.mode === "immediate" ? "immediate" : "scheduled";
+  const snapshot: PlanTransition | null = typeof meta.result_tier === "string"
+    ? {
+        action: tierRank(tierRaw) > tierRank(String(meta.base_tier ?? "standard")) ? "upgrade"
+          : meta.pending_tier ? "downgrade-scheduled"
+          : tierRaw === meta.base_tier ? "extend" : "downgrade-immediate",
+        tier: meta.result_tier as TierSlot,
+        expires_at: typeof meta.result_expires_at === "string" ? meta.result_expires_at : null,
+        pending_tier: typeof meta.pending_tier === "string" ? meta.pending_tier as TierSlot : null,
+        pending_duration_days: typeof meta.pending_duration_days === "number" ? meta.pending_duration_days : null,
+        pending_starts_at: typeof meta.pending_starts_at === "string" ? meta.pending_starts_at : null,
+        pending_price_idr: meta.pending_tier ? (order.amountIdr ?? null) : null,
+        price_idr: meta.pending_tier ? null : (order.amountIdr ?? null),
+        duration_days: meta.pending_tier ? null : durationDays,
+        credit_days: typeof meta.credit_days === "number" ? meta.credit_days : 0,
+        remaining_days: typeof meta.remaining_days === "number" ? meta.remaining_days : 0,
+        explanation: typeof meta.explanation === "string" ? meta.explanation : "",
+      }
+    : null;
+  // Basis preservation: a scheduled downgrade keeps the current
+  // plan's price basis until the pending plan activates.
   return {
     userId: order.userId,
     slot: tierRaw,
-    durationDays: requireExplicitDuration(durationRaw),
+    durationDays,
+    mode,
+    amountIdr: order.amountIdr ?? null,
+    snapshot,
+    baseTier: typeof meta.base_tier === "string" ? meta.base_tier : null,
+    baseExpiresAt: typeof meta.base_expires_at === "string" ? meta.base_expires_at : null,
   };
 }
 
-/** Fulfillment: grant exactly what was bought. Never downgrades — a
- *  lower grant recorded under a higher active tier is fallback cover
- *  (entitlement table), and sourceRef=order id makes admin fulfillment
- *  retries idempotent (one grant per order, however often retried). */
+/** Fulfillment: apply exactly what checkout promised. The quoted
+ *  transition (credit days + expiry) is honored while the member's
+ *  plan is still the one it was quoted against; if the plan changed
+ *  meanwhile (another purchase/admin action), the transition is
+ *  recomputed from the live plan instead of clobbering it.
+ *  sourceRef=order id makes retries idempotent. */
 export async function fulfillCommunityOrder(order: ConfirmedOrder, actor: string): Promise<void> {
   const grant = parseCommunityOrderGrant(order);
+  const current = await memberEntitlement(grant.userId);
+  const quotedStillCurrent = grant.snapshot !== null
+    && grant.baseTier === current.tier
+    && (grant.baseExpiresAt ?? null) === (current.expires_at ?? null);
+  const snapshot = quotedStillCurrent && grant.snapshot
+    ? {
+        ...grant.snapshot,
+        // Scheduled downgrade: keep the live plan's price basis.
+        ...(grant.snapshot.pending_tier
+          ? { price_idr: current.price_idr, duration_days: current.duration_days }
+          : {}),
+      }
+    : undefined;
   await grantEntitlement(grant.userId, grant.slot, grant.durationDays, actor, "payment", {
     sourceRef: order.id,
+    price_idr: grant.amountIdr,
+    mode: grant.mode,
+    snapshot,
   });
 }
 

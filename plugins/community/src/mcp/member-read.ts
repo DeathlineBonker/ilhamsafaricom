@@ -3,7 +3,7 @@
 // filtered in guard.ts. No handler here writes data or auto-joins.
 import { COMMUNITY_PATH, coursePath, postPath } from "../constants";
 import {
-  addToCalendarLinks, directoryRoleLabel, gateLabel, levelForPoints,
+  addToCalendarLinks, directoryRoleLabel, gateForResource, gateLabel, levelForPoints,
   resolveGate, truncateTextPreview, truncateTiptapPreview,
 } from "../rules";
 import { listCategories, listComments, listPosts, getPost } from "../feed";
@@ -18,13 +18,14 @@ import {
 } from "../gamification";
 import { listNotifications, unreadCount } from "../notifications";
 import { listReviews } from "../reviews";
-import { listTiers } from "../tiers";
+import { listOffers, listTiers } from "../tiers";
+import { planBenefits } from "../resources";
 import { getPrefs } from "../email";
 import { checkRateLimit, getEnv } from "../ratelimit";
 import { viewerMembership } from "../store";
 import {
   assertActiveMemberCaller, assertCanReadInside, assertCanReadPublic,
-  fail, gateActor, publicComment, publicCourse, publicEvent, publicEvents,
+  fail, gateActor, postAllowed, publicComment, publicCourse, publicEvent, publicEvents,
   publicLesson, publicMember, publicPost, type Caller,
 } from "./guard";
 
@@ -34,7 +35,7 @@ const pages = (total: number, perPage: number) =>
 async function visiblePost(c: Caller, idOrSlug: string) {
   assertCanReadInside(c);
   const post = await getPost(idOrSlug);
-  if (!post || (post.status !== "published" && !c.staff))
+  if (!post || (post.status !== "published" && !c.staff) || !postAllowed(post, c))
     fail("NOT_FOUND", "Post not found.");
   return post!;
 }
@@ -79,6 +80,8 @@ export const memberReadHandlers = {
     const page = input.page ?? 1;
     const { posts, total } = await listPosts(
       input.category ?? null, page, 30, input.q ?? null, input.sort ?? "default",
+      { userId: c.userId, tier: c.gate.tier, level: c.gate.level,
+        activeMember: c.gate.activeMember, staff: c.staff },
     );
     return {
       ok: true,
@@ -135,7 +138,9 @@ export const memberReadHandlers = {
         members: members.map((m) => publicMember({ ...m })),
       };
     }
-    const { posts, total } = await listPosts(null, 1, 20, q);
+    const { posts, total } = await listPosts(null, 1, 20, q, "default",
+      { userId: c.userId, tier: c.gate.tier, level: c.gate.level,
+        activeMember: c.gate.activeMember, staff: c.staff });
     return { ok: true, type, q, posts: posts.map(publicPost), total };
   },
 
@@ -282,6 +287,11 @@ export const memberReadHandlers = {
         description: q.description,
         points: q.points,
         required_tier: q.required_tier,
+        gate: gateForResource(q),
+        gate_label: gateLabel(gateForResource(q)),
+        allowed: resolveGate(
+          [{ gate_tier: gateForResource(q).tier, gate_level: gateForResource(q).level, gate_mode: "custom" }],
+          gateActor(c, c.gate.overrides.has(`quest:${q.id}`))).allowed,
         created_at: q.created_at,
         submission_count: q.submission_count,
         approved_count: q.approved_count,
@@ -357,10 +367,21 @@ export const memberReadHandlers = {
 
   async list_plans(c: Caller) {
     assertCanReadInside(c);
+    const [plans, offers, benefits] = await Promise.all([
+      listTiers(), listOffers(true), planBenefits().catch(() => null),
+    ]);
     return {
       ok: true,
-      plans: await listTiers(),
+      plans: plans.map((t) => ({
+        ...t,
+        derived_benefits: benefits?.[t.slot]?.lines ?? [],
+        offers: offers.filter((o) => o.tier === t.slot),
+      })),
       viewer_tier: c.activeMember ? c.gate.tier : null,
+      viewer_plan_expires_at: c.gate.tier_expires_at,
+      viewer_read_only_grace: c.gate.read_only,
+      viewer_pending_tier: c.gate.pending_tier,
+      viewer_pending_starts_at: c.gate.pending_starts_at,
     };
   },
 

@@ -35,9 +35,10 @@ describe("prepaid entitlement", () => {
     expect(stackedExpiry("standard", null, "premium", 30, now)).toBe("2027-01-13T00:00:00.000Z");
     expect(stackedExpiry("premium", "2026-01-01T00:00:00Z", "premium", null, now)).toBeNull();
   });
-  test("same-tier renewal allowed, downgrade blocked, honest labels", () => {
+  test("same-tier renewal and scheduled downgrade allowed, honest labels", () => {
     expect(checkoutAllowed("premium", "premium")).toBe(true);
-    expect(checkoutAllowed("vip", "premium")).toBe(false);
+    expect(checkoutAllowed("vip", "premium")).toBe(true); // scheduled downgrade
+    expect(checkoutAllowed("vip", "standard")).toBe(false);
     expect(durationLabel(30)).toBe("30 days access");
     expect(durationLabel(null)).toBe("Lifetime access");
   });

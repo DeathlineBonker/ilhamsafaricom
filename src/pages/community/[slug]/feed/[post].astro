@@ -7,7 +7,8 @@ import CommentThread from "../../../../components/community/CommentThread.astro"
 import Avatar from "../../../../components/community/Avatar.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { COMMENTS_PAGE, getPost, listComments } from "../../../../../plugins/community/src/feed";
-import { actionLevelAllowed, canReadInside, extractYouTubeIds, linkify, pointsToLevel, postDisplay, richExcerpt } from "../../../../../plugins/community/src/rules";
+import { actionLevelAllowed, canReadInside, extractYouTubeIds, gateLabel, linkify, pointsToLevel, postDisplay, postGate, resolveGate, richExcerpt } from "../../../../../plugins/community/src/rules";
+import { gateContext } from "../../../../../plugins/community/src/tiers";
 import { memberLevel } from "../../../../../plugins/community/src/gamification";
 import { countMembers, getCommunityBySlug, membershipStatus } from "../../../../../plugins/community/src/store";
 import { cacheControlFor, postJsonLd } from "../../../../../plugins/community/src/seo";
@@ -27,6 +28,15 @@ if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMM
 if (post.slug && postId !== post.slug)
   return Astro.redirect(`${COMMUNITY_PATH}/feed/${post.slug}${Astro.url.search}`, 301);
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+// Unified post/category gate: locked readers get title + upgrade CTA,
+// never the body or comments.
+const ctx = await gateContext(user?.id ?? null);
+const gate = postGate(post);
+const gateResult = resolveGate(
+  [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+  { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
+    staff: (user?.role ?? 0) >= 20, override: ctx.overrides.has(`post:${post.id}`) });
+const postLocked = !gateResult.allowed && user?.id !== post.author_id;
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const commentLimit = Math.min(500, Math.max(COMMENTS_PAGE,
   Number(Astro.url.searchParams.get("comments") ?? COMMENTS_PAGE) || COMMENTS_PAGE));
@@ -38,7 +48,8 @@ const comments = commentPage.comments;
 // Gate Stage 3: comment minimum level (default off); feed.ts enforces.
 const commentMin = community.comment_min_level ?? 0;
 const viewerLevel = user ? await memberLevel(user.id).catch(() => null) : null;
-const canComment = !!user && actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, commentMin);
+const canComment = !!user && !postLocked && !ctx.read_only && post.category_read_only !== 1
+  && actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, commentMin);
 const commentLock = user && !canComment && viewerLevel
   ? { minLevel: commentMin, level: viewerLevel.level, points: viewerLevel.points,
       pointsToGo: pointsToLevel(viewerLevel.points, commentMin) }
@@ -55,10 +66,10 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   role={user?.role ?? 0}
   activeTab="community"
   hideRailMobile={true}
-  indexable={community.visibility !== "private" && post.status === "published"}
-  image={community.visibility !== "private" && post.status === "published" ? post.image_url || community.cover_url || null : null}
-  description={community.visibility !== "private" && post.status === "published" ? richExcerpt(display.body, 160) || display.title : undefined}
-  jsonLd={community.visibility !== "private" && post.status === "published" ? postJsonLd({ title: display.title, body: display.body, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`, author: post.author_name, datePublished: post.created_at, dateModified: post.edited_at, commentCount: post.comment_count, likeCount: post.like_count, communityName: community.name, communityUrl: `${Astro.url.origin}${COMMUNITY_PATH}`, image: post.image_url || community.cover_url || undefined }) : null}
+  indexable={!postLocked && community.visibility !== "private" && post.status === "published" && gate.tier === "free"}
+  image={community.visibility !== "private" && post.status === "published" && gate.tier === "free" ? post.image_url || community.cover_url || null : null}
+  description={community.visibility !== "private" && post.status === "published" && gate.tier === "free" ? richExcerpt(display.body, 160) || display.title : undefined}
+  jsonLd={community.visibility !== "private" && post.status === "published" && gate.tier === "free" ? postJsonLd({ title: display.title, body: display.body, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`, author: post.author_name, datePublished: post.created_at, dateModified: post.edited_at, commentCount: post.comment_count, likeCount: post.like_count, communityName: community.name, communityUrl: `${Astro.url.origin}${COMMUNITY_PATH}`, image: post.image_url || community.cover_url || undefined }) : null}
 >
   <BackButton href={COMMUNITY_PATH} label="Back to Community" />
   {post.status !== "published" && (user?.role ?? 0) >= 20 && (
@@ -71,12 +82,19 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   )}
   <div class="title-row">
     <h2 class="title">{display.title}</h2>
-    {community.visibility !== "private" && post.status === "published" && <ShareButton url={`${Astro.url.origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`} title={display.title} medium="post" />}
+    {community.visibility !== "private" && post.status === "published" && gate.tier === "free" && <ShareButton url={`${Astro.url.origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`} title={display.title} medium="post" />}
   </div>
   <p class="meta meta--author"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={32} /><span><strong>{post.author_name || "Member"}</strong> · {date}{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${COMMUNITY_PATH}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span></p>
-  {post.image_url && <img class="post-image" src={post.image_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
-  {display.body && <div class="body" set:html={linkify(display.body)} />}
-  {extractYouTubeIds(display.body).map((vid) => (
+  {postLocked && (
+    <section class="pending-bar" aria-label="Locked post">
+      <p><strong>This post is for {gateLabel(gate)}.</strong></p>
+      <p>Your current plan does not unlock it yet.</p>
+      <a href={`${COMMUNITY_PATH}/plans`}>See plans</a>
+    </section>
+  )}
+  {!postLocked && post.image_url && <img class="post-image" src={post.image_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
+  {!postLocked && display.body && <div class="body" set:html={linkify(display.body)} />}
+  {!postLocked && extractYouTubeIds(display.body).map((vid) => (
     <button type="button" class="yt" data-yt={vid} aria-label="Play YouTube video">
       <img src={`https://i.ytimg.com/vi/${vid}/hqdefault.jpg`} alt="" width="1280" height="720" loading="lazy" decoding="async" />
       <span class="yt__play" aria-hidden="true">▶</span>
@@ -118,8 +136,8 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
   )}
   </div></details>)}
   </div>
-  <CommentThread comments={comments} canComment={canComment} commentLock={commentLock} postId={post.id} viewerName={user?.name ?? ""} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} postAuthorId={post.author_id} />
-  {commentPage.hasMore && (
+  {!postLocked && <CommentThread comments={comments} canComment={canComment} commentLock={commentLock} postId={post.id} viewerName={user?.name ?? ""} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} postAuthorId={post.author_id} />}
+  {!postLocked && commentPage.hasMore && (
     <p class="more-comments">
       Showing {comments.filter((c) => !c.parent_id).length} of {commentPage.total} comment threads ·
       <a href={`?comments=${commentLimit + COMMENTS_PAGE}`}>Show more comments</a>

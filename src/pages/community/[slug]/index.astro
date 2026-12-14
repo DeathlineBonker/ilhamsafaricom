@@ -13,6 +13,7 @@ import { peekInvite } from "../../../../plugins/community/src/invites";
 import { nextEvent } from "../../../../plugins/community/src/events";
 import { cacheControlFor, feedJsonLd } from "../../../../plugins/community/src/seo";
 import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { gateContext } from "../../../../plugins/community/src/tiers";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
@@ -46,9 +47,12 @@ const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
 const sortParam = Astro.url.searchParams.get("sort");
 const sort: FeedSort = sortParam === "new" || sortParam === "top" ? sortParam : "default";
 const upcomingEvent = privateGate ? null : await nextEvent(user?.id ?? null).catch(() => null);
+const ctx = await gateContext(user?.id ?? null);
 const [memberCount, categories, feed] = await Promise.all([
   countMembers(community.id),
-  ...(privateGate ? [[], { posts: [], total: 0 }] : [listCategories(), listPosts(category, page, 30, q || null, sort)]),
+  ...(privateGate ? [[], { posts: [], total: 0 }] : [listCategories(), listPosts(category, page, 30, q || null, sort,
+    { userId: user?.id, tier: ctx.tier, level: ctx.level,
+      activeMember: ctx.activeMember, staff: (user?.role ?? 0) >= 20 })]),
 ]) as [number, Awaited<ReturnType<typeof listCategories>>, Awaited<ReturnType<typeof listPosts>>];
 const pages = Math.max(1, Math.ceil(feed.total / 30));
 const feedHref = (over: { page?: number; category?: string | null; sort?: FeedSort; q?: string | null }) => {
@@ -119,7 +123,10 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
     <section class="level-cta"><p><strong>Welcome in!</strong> Your first step: introduce yourself below, or pick your first quest.</p>
     <p class="level-cta__actions"><a href={`${COMMUNITY_PATH}/quests`}>First quest</a><a href={`${COMMUNITY_PATH}/classroom`}>Start learning</a></p></section>
   )}
-  {user && isActiveMember && !privateGate && canPost && (
+  {user && isActiveMember && !privateGate && ctx.read_only && (
+    <section class="level-cta"><p><strong>Read-only grace period.</strong> Your plan ended; you can keep reading for 3 days. <a href={`${COMMUNITY_PATH}/plans`}>Renew</a> to post and comment again.</p></section>
+  )}
+  {user && isActiveMember && !privateGate && canPost && !ctx.read_only && (
     <form id="composer">
       <div class="composer__head">
         <Avatar name={user.name || user.email} avatarUrl={(user as { avatarUrl?: string | null }).avatarUrl} size={38} />
@@ -127,6 +134,15 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
       </div>
       <div class="composer__row composer__row--end" hidden>
         <input type="hidden" name="category_slug" value={category ?? ""} />
+        <label class="composer__cat">Audience
+          <select name="gate_tier" aria-label="Post audience">
+            <option value="">Category default</option>
+            <option value="free">Free (visitor)</option>
+            <option value="member">Members (Standard+)</option>
+            <option value="premium">Premium</option>
+            <option value="vip">VIP</option>
+          </select>
+        </label>
         <span class="composer__actions">
           <button type="button" id="composer-cancel" class="composer__cancel">Cancel</button>
           <button type="submit">Post</button>
@@ -148,7 +164,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
       <a href={feedHref({ category: null })} class:list={["pill", { "pill--active": !category }]}>All</a>
       {categories.map((c, i) => (
         <a href={feedHref({ category: c.slug })} class:list={["pill", { "pill--active": category === c.slug, "pill--extra": i >= 4 && category !== c.slug }]}>
-          {c.label}
+          {c.label}{c.gate_tier && c.gate_tier !== "free" ? ` · ${c.gate_tier === "member" ? "Members" : c.gate_tier === "premium" ? "Premium" : "VIP"}` : ""}{c.gate_read_only ? " · Read-only" : ""}
         </a>
       ))}
       {categories.length > 4 && <button type="button" class="pill pill--more" id="pills-more">More…</button>}
@@ -274,6 +290,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
         title: postTitle,
         body: postBody,
         category_slug: data.get("category_slug") || undefined,
+        gate_tier: data.get("gate_tier") || undefined,
       }),
     });
     const out = (await res.json().catch(() => ({}))) as { id?: string; slug?: string; status?: string; broadcast?: number; error?: string };

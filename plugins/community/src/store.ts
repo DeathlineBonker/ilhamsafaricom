@@ -354,7 +354,10 @@ export async function leaveCommunity(userId: string): Promise<{ ok: boolean; err
     "UPDATE community_entitlement_grants SET revoked_at = ? WHERE community_id = ? AND user_id = ? AND revoked_at IS NULL",
   ).bind(new Date().toISOString(), COMMUNITY_ID, userId).run();
   await db.prepare(
-    "UPDATE community_memberships SET status = 'left', tier = 'standard', tier_expires_at = NULL WHERE community_id = ? AND user_id = ?",
+    `UPDATE community_memberships SET status = 'left', tier = 'standard', tier_expires_at = NULL,
+       pending_tier = NULL, pending_duration_days = NULL, pending_starts_at = NULL,
+       pending_price_idr = NULL, plan_price_idr = NULL, plan_duration_days = NULL
+     WHERE community_id = ? AND user_id = ?`,
   ).bind(COMMUNITY_ID, userId).run();
   return { ok: true };
 }

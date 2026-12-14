@@ -119,7 +119,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
   if (!user) return json({ error: "Sign in first" }, 401);
   if (request.headers.get("X-EmDash-Request") !== "1")
     return json({ error: "Missing required header" }, 403);
-  let body: { action?: string; tier?: string; order_id?: string; method?: string; offer_id?: string };
+  let body: { action?: string; tier?: string; order_id?: string; method?: string; offer_id?: string; downgrade_mode?: string };
   try { body = JSON.parse(raw); } catch { return json({ error: "Invalid JSON" }, 400); }
   await ensureMember(COMMUNITY_ID, user);
   try {
@@ -132,7 +132,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
         return json({ error: "Unknown plan" }, 400);
       if (!isPaymentMethodId(body.method ?? "manual-bank"))
         return json({ error: "Unknown payment method" }, 400);
-      const order = await createCommunityOrder(user, body.tier as TierSlot, (body.method ?? "manual-bank") as any, body.offer_id);
+      const order = await createCommunityOrder(user, body.tier as TierSlot, (body.method ?? "manual-bank") as any, body.offer_id,
+        { downgrade_mode: body.downgrade_mode === "immediate" ? "immediate" : "scheduled" });
       if (order.method === "xendit") {
         const redirect = await xenditInvoiceForOrder(order, new URL(request.url).origin);
         return json({ order: communityOrderView(order), redirect });
@@ -150,6 +151,19 @@ export const POST: APIRoute = async ({ locals, request }) => {
         return json({ order: communityOrderView(order), redirect });
       }
       return json({ order: communityOrderView(order) });
+    }
+    if (body.action === "schedule-downgrade") {
+      // Free downgrade to Standard: scheduled at expiry by default,
+      // immediate only when the member confirmed forfeiting paid time.
+      const { scheduleDowngrade } = await import("../../../plugins/community/src/tiers");
+      const plan = await scheduleDowngrade(user.id, "standard", user.id,
+        body.downgrade_mode === "immediate" ? "immediate" : "scheduled");
+      return json({ ok: true, plan });
+    }
+    if (body.action === "cancel-pending") {
+      const { cancelPendingPlan } = await import("../../../plugins/community/src/tiers");
+      const plan = await cancelPendingPlan(user.id, user.id);
+      return json({ ok: true, plan });
     }
     if (body.action === "start-trial") {
       const { claimTrial } = await import("../../../plugins/community/src/tiers");

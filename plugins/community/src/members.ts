@@ -35,8 +35,8 @@ export function memberWhere(q: MemberQuery): { where: string; binds: unknown[] }
     clauses.push("(LOWER(m.email) LIKE ? OR LOWER(COALESCE(p.display_name, '')) LIKE ?)");
     binds.push(`%${search}%`, `%${search}%`);
   }
-  // Tier filter is entitlement-honest: expired timed tiers do not match,
-  // a lifetime lower tier under an expired higher grant does.
+  // Tier filter is plan-honest: the one active plan (pending due and
+  // grace included), never a fallback grant.
   if (q.tier) { clauses.push(`${effectiveTierSql("m.community_id", "m.user_id")} = ?`); binds.push(q.tier); }
   if (q.status) { clauses.push("m.status = ?"); binds.push(q.status); }
   if (q.trusted !== undefined) { clauses.push("m.trusted = ?"); binds.push(q.trusted ? 1 : 0); }
@@ -46,7 +46,8 @@ export function memberWhere(q: MemberQuery): { where: string; binds: unknown[] }
 const SELECT = `SELECT m.user_id, m.email, COALESCE(p.display_name, '') AS display_name,
   COALESCE(p.avatar_url, '') AS avatar_url,
   m.status, m.joined_at, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier,
-  ${effectiveTierExpirySql("m.community_id", "m.user_id")} AS tier_expires_at, m.staff_role, (m.user_id = ${ownerUserIdSql("m.community_id")}) AS is_owner, m.trusted
+  ${effectiveTierExpirySql("m.community_id", "m.user_id")} AS tier_expires_at,
+  m.pending_tier, m.pending_starts_at, m.staff_role, (m.user_id = ${ownerUserIdSql("m.community_id")}) AS is_owner, m.trusted
   FROM community_memberships m
   LEFT JOIN community_profiles p ON p.user_id = m.user_id`;
 

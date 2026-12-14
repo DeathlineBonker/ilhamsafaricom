@@ -10,7 +10,9 @@ import { TIER_LABELS, durationLabel, type TierSlot } from "../../../../plugins/c
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { getOrder, paymentSettings } from "../../../../plugins/payment/src/orders";
 import { availableMethods, PAYMENT_METHODS } from "../../../../plugins/payment/src/api";
-import { listOffers, listTiers } from "../../../../plugins/community/src/tiers";
+import { listOffers, listTiers, memberEntitlement } from "../../../../plugins/community/src/tiers";
+import { previewCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
+import { planBenefits } from "../../../../plugins/community/src/resources";
 import { formatIdr } from "../../../../plugins/payment/src/moota";
 
 const { slug } = Astro.params;
@@ -32,6 +34,21 @@ const offerParam = Astro.url.searchParams.get("offer");
 const confirmOffer = confirmTier ? offers.find(o=>o.tier===confirmTier && o.price_idr>0 && (!offerParam || o.id===offerParam)) ?? null : null;
 const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured });
 const confirmTierRow = confirmTier ? tiers.find((t) => t.slot === confirmTier) : null;
+const currentPlan = await memberEntitlement(user.id).catch(() => null);
+const isDowngrade = !!(confirmTier && currentPlan
+  && ({ standard: 0, premium: 1, vip: 2 } as const)[confirmTier]
+    < ({ standard: 0, premium: 1, vip: 2 } as const)[currentPlan.tier]);
+// Server-computed transition preview: credit days + new expiry for an
+// upgrade, extension date for a renewal, scheduled start for a
+// downgrade — shown before any payment is created.
+const preview = confirmTier && confirmOffer
+  ? await previewCommunityOrder(user.id, confirmTier, confirmOffer, "scheduled").catch((e) => ({ error: e instanceof Error ? e.message : "Unavailable" }))
+  : null;
+const immediatePreview = isDowngrade && confirmTier && confirmOffer
+  ? await previewCommunityOrder(user.id, confirmTier, confirmOffer, "immediate").catch(() => null)
+  : null;
+const derivedBenefits = confirmTier
+  ? (await planBenefits().catch(() => null))?.[confirmTier]?.lines ?? [] : [];
 let snapshot: { title?: string; periodLabel?: string } | null = null;
 try { snapshot = order?.product_snapshot ? JSON.parse(order.product_snapshot) : null; } catch { snapshot = null; }
 // Generic orders (A1/A2) carry the tier in metadata/product_ref, not the
@@ -54,8 +71,32 @@ const invalidOrder = !!orderId && !order;
       <p class="co-plan">{TIER_LABELS[confirmTier]} membership</p>
       {confirmOffer && <p class="co-period">{durationLabel(confirmOffer.duration_days)}</p>}
       {confirmOffer && <p class="co-total">{formatIdr(confirmOffer.price_idr)}</p>}
-      {confirmTierRow?.benefits && (
-        <ul class="co-benefits">{confirmTierRow.benefits.split("\n").filter(Boolean).map((b) => <li>✓ {b}</li>)}</ul>
+      {(derivedBenefits.length > 0 || confirmTierRow?.benefits) && (
+        <ul class="co-benefits">
+          {derivedBenefits.map((b) => <li>✓ {b}</li>)}
+          {confirmTierRow?.benefits.split("\n").filter(Boolean).map((b) => <li>✓ {b}</li>)}
+        </ul>
+      )}
+      {preview && "transition" in preview && (
+        <p class="co-note"><strong>What happens:</strong> {preview.transition.explanation}
+          {preview.transition.credit_days > 0 && <> ({preview.transition.remaining_days} remaining days converted to {preview.transition.credit_days} credit days)</>}
+        </p>
+      )}
+      {preview && "error" in preview && <p class="co-error">{preview.error}</p>}
+      {isDowngrade && preview && "transition" in preview && (
+        <>
+          <p class="co-methods-label">Downgrade timing</p>
+          <div class="co-methods" role="radiogroup" aria-label="Downgrade timing">
+            <label class="co-method">
+              <input type="radio" name="co-downgrade" value="scheduled" checked />
+              <span><strong>After current plan ends</strong><small>Keep your paid time; {TIER_LABELS[confirmTier]} starts {currentPlan?.expires_at?.slice(0, 10)}.</small></span>
+            </label>
+            <label class="co-method">
+              <input type="radio" name="co-downgrade" value="immediate" />
+              <span><strong>Immediately — forfeit remaining time</strong><small>{TIER_LABELS[confirmTier]} starts now{immediatePreview && "transition" in immediatePreview && immediatePreview.transition.expires_at ? ` until ${immediatePreview.transition.expires_at.slice(0, 10)}` : ""}; your remaining {currentPlan ? TIER_LABELS[currentPlan.tier] : ""} time is lost.</small></span>
+            </label>
+          </div>
+        </>
       )}
       {methods.length ? (
         <>
@@ -170,6 +211,7 @@ const invalidOrder = !!orderId && !order;
         method: "POST",
         headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
         body: JSON.stringify({ action: "create-order", tier: createBtn.dataset.tier, offer_id: createBtn.dataset.offer,
+          downgrade_mode: (document.querySelector('input[name="co-downgrade"]:checked') as HTMLInputElement | null)?.value ?? "scheduled",
           method: (document.querySelector('input[name="co-method"]:checked') as HTMLInputElement | null)?.value ?? "manual-bank" }),
       });
       const data = (await res.json()) as { order?: { id?: string }; redirect?: string; error?: string };

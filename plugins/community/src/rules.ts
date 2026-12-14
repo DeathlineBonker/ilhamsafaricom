@@ -28,6 +28,8 @@ export interface MemberRow {
   joined_at: string;
   tier: string;
   tier_expires_at?: string | null;
+  pending_tier?: string | null;
+  pending_starts_at?: string | null;
   staff_role?: number;
   is_owner?: number;
   trusted: number;
@@ -119,6 +121,11 @@ export interface Category {
   label: string;
   sort_order: number;
   post_count?: number;
+  // Unified resource gate (v17): audience + level; read_only categories
+  // (announcements pattern) accept posts/comments from staff only.
+  gate_tier?: string | null;
+  gate_level?: number | null;
+  gate_read_only?: number | null;
 }
 
 export interface PostRow {
@@ -146,6 +153,12 @@ export interface PostRow {
   author_tier?: string;
   author_joined_at?: string | null;
   author_bio?: string;
+  // Per-post audience (v17): null gate_tier inherits the category gate.
+  gate_tier?: string | null;
+  gate_level?: number | null;
+  category_gate_tier?: string | null;
+  category_gate_level?: number | null;
+  category_read_only?: number | null;
 }
 
 export interface CommentRow {
@@ -173,6 +186,9 @@ export const createPostSchema = z.object({
   category_slug: z.string().trim().max(60).optional(),
   image_url: postImageUrlSchema,
   email_members: z.boolean().optional(),
+  // Optional per-post audience; omitted = inherit the category gate.
+  gate_tier: z.enum(["free", "member", "premium", "vip"]).optional(),
+  gate_level: z.number().int().min(0).max(9).optional(),
 });
 
 export const editPostSchema = z.object({
@@ -212,6 +228,9 @@ export const categoryInputSchema = z.object({
   direction: z.enum(["up", "down"]).optional(),
   label: z.string().trim().min(1).max(60).optional(),
   id: z.string().max(80).optional(),
+  gate_tier: z.enum(["free", "member", "premium", "vip"]).optional(),
+  gate_level: z.number().int().min(0).max(9).optional(),
+  gate_read_only: z.boolean().optional(),
 });
 
 // First-time moderation: untrusted members wait in the queue, trusted and
@@ -271,12 +290,37 @@ export function stackedExpiry(currentTier: string, currentExpiry: string | null,
 }
 export const durationLabel = (d: number | null) => d === null ? "Lifetime access" : `${d} days access`;
 
-// ---------- Entitlement grants (A2): one explicit-duration grant model ----
-// Every paid-tier grant is a row (community_entitlement_grants): tier +
-// expiry (null = lifetime, only ever when explicitly chosen). Effective
-// tier = highest-rank grant still active, so a timed VIP grant expiring
-// falls back to a lifetime Premium grant instead of Standard, and
-// granting a lower tier never downgrades a higher active one.
+// ---------- One active plan (v17) ----------
+// A member has exactly ONE active plan (Standard/Premium/VIP + expiry,
+// null expiry = lifetime) stored on the membership row. There is no
+// fallback/timeline: community_entitlement_grants is now only the
+// ledger/history of how plan time was bought/granted. A scheduled
+// downgrade is the one pending plan, starting at the current expiry.
+// After a timed plan expires the member keeps READ access to that
+// plan's gated content for PLAN_GRACE_DAYS (read-only: no post /
+// comment / quest submit / RSVP / lesson progress), then Standard.
+//
+// Upgrade credit formula (documented, shown at checkout):
+//   remaining_days = (current_expiry - now) / 86400000   (exact, fractional)
+//   credit_days    = remaining_days * old_daily_price / new_daily_price
+//   new_expiry     = now + (new_duration_days + credit_days) days
+// Daily price basis: the price/duration that bought the current plan
+// (stored on the membership; grant amount for new purchases), falling
+// back to the tier's current offer (30-day offer preferred, then
+// 365-day). If either daily price is unknown, credit is 0 and checkout
+// says so. Same-plan purchase extends from the current expiry.
+// Downgrade is scheduled at expiry by default, or immediate only with
+// explicit forfeit confirmation.
+export const PLAN_GRACE_DAYS = 3;
+export const OFFER_DURATIONS = [30, 365, null] as const;
+export const isOfferDuration = (v: unknown): v is 30 | 365 | null =>
+  v === 30 || v === 365 || v === null;
+/** Owner pricing is per tier per period: 30 days, 365 days, lifetime. */
+export function requireOfferDuration(v: unknown): 30 | 365 | null {
+  if (isOfferDuration(v)) return v;
+  throw new Error("Offers are 30 days, 365 days, or lifetime.");
+}
+const DAY_MS = 86400000;
 export interface EntitlementGrant {
   tier: string;
   expires_at: string | null;
@@ -284,87 +328,311 @@ export interface EntitlementGrant {
 }
 export interface EffectiveEntitlement { tier: TierSlot; expires_at: string | null }
 
-const grantActive = (g: EntitlementGrant, now: Date): boolean =>
-  !g.revoked_at && tierRank(g.tier) > 0
-  && (g.expires_at === null || new Date(g.expires_at).getTime() > now.getTime());
+/** Stored one-plan state (membership row columns). price_idr /
+ *  duration_days are the price basis of the current plan. */
+export interface PlanState {
+  tier: string;
+  expires_at: string | null;
+  pending_tier?: string | null;
+  pending_duration_days?: number | null;
+  pending_starts_at?: string | null;
+  pending_price_idr?: number | null;
+  price_idr?: number | null;
+  duration_days?: number | null;
+}
+export interface ResolvedPlan {
+  tier: TierSlot;
+  expires_at: string | null;
+  pending_tier: TierSlot | null;
+  pending_duration_days: number | null;
+  pending_starts_at: string | null;
+  pending_price_idr: number | null;
+  price_idr: number | null;
+  duration_days: number | null;
+  /** In the 3-day grace window: read gated content, no writes. */
+  read_only: boolean;
+  grace_until: string | null;
+}
+const asTier = (v: string | null | undefined): TierSlot =>
+  (TIER_SLOTS as readonly string[]).includes(v ?? "") ? (v as TierSlot) : "standard";
 
-export function effectiveEntitlement(
-  grants: EntitlementGrant[], now = new Date(),
-): EffectiveEntitlement {
-  let best: EffectiveEntitlement = { tier: "standard", expires_at: null };
-  for (const g of grants) {
-    if (!grantActive(g, now)) continue;
-    const rank = tierRank(g.tier);
-    if (rank > tierRank(best.tier)) {
-      best = { tier: g.tier as TierSlot, expires_at: g.expires_at };
-    } else if (rank === tierRank(best.tier) && best.expires_at !== null) {
-      // Same tier: lifetime wins, else the latest expiry.
-      if (g.expires_at === null || g.expires_at > best.expires_at)
-        best = { tier: best.tier, expires_at: g.expires_at };
+/** Resolve stored plan state at `now`: activate a due pending plan,
+ *  apply grace, else Standard. Pure; callers materialize the result. */
+export function resolvePlan(state: PlanState, now = new Date()): ResolvedPlan {
+  let tier = asTier(state.tier);
+  let expires = tier === "standard" ? null : state.expires_at;
+  let pendingTier = state.pending_tier ? asTier(state.pending_tier) : null;
+  let pendingDuration = state.pending_duration_days ?? null;
+  let pendingStarts = state.pending_starts_at ?? null;
+  let pendingPrice = state.pending_price_idr ?? null;
+  let price = state.price_idr ?? null;
+  let duration = state.duration_days ?? null;
+  for (let i = 0; i < 4; i++) {
+    if (tier === "standard") {
+      expires = null;
+      if (pendingTier && pendingStarts && new Date(pendingStarts) <= now) {
+        tier = pendingTier;
+        expires = pendingDuration === null ? null
+          : new Date(new Date(pendingStarts).getTime() + pendingDuration * DAY_MS).toISOString();
+        price = pendingPrice; duration = pendingDuration;
+        pendingTier = null; pendingDuration = null; pendingStarts = null; pendingPrice = null;
+        continue;
+      }
+      break;
     }
+    if (expires === null) break; // lifetime
+    const expiryMs = new Date(expires).getTime();
+    if (now.getTime() < expiryMs) break; // active
+    if (pendingTier && pendingStarts && new Date(pendingStarts).getTime() <= now.getTime()) {
+      tier = pendingTier;
+      expires = pendingTier === "standard" || pendingDuration === null ? null
+        : new Date(new Date(pendingStarts).getTime() + pendingDuration * DAY_MS).toISOString();
+      price = pendingPrice; duration = pendingDuration;
+      pendingTier = null; pendingDuration = null; pendingStarts = null; pendingPrice = null;
+      continue;
+    }
+    if (now.getTime() < expiryMs + PLAN_GRACE_DAYS * DAY_MS) {
+      return {
+        tier, expires_at: expires,
+        pending_tier: pendingTier, pending_duration_days: pendingDuration,
+        pending_starts_at: pendingStarts, pending_price_idr: pendingPrice,
+        price_idr: price, duration_days: duration,
+        read_only: true,
+        grace_until: new Date(expiryMs + PLAN_GRACE_DAYS * DAY_MS).toISOString(),
+      };
+    }
+    tier = "standard"; expires = null; price = null; duration = null;
+    pendingTier = null; pendingDuration = null; pendingStarts = null; pendingPrice = null;
+    break;
   }
-  return best;
+  return {
+    tier, expires_at: tier === "standard" ? null : expires,
+    pending_tier: pendingTier, pending_duration_days: pendingDuration,
+    pending_starts_at: pendingStarts, pending_price_idr: pendingPrice,
+    price_idr: price, duration_days: duration,
+    read_only: false, grace_until: null,
+  };
 }
 
-/** Ordered access segments from now: current tier until its expiry,
- *  then the fallback tier that takes over, etc. Lets Plans say
- *  "VIP until 2027-01-13, then Premium until 2027-01-20". */
-export function entitlementTimeline(
-  grants: EntitlementGrant[], now = new Date(),
-): EffectiveEntitlement[] {
-  const segments: EffectiveEntitlement[] = [];
-  let cursor = now;
-  for (let i = 0; i < 8; i++) {
-    const eff = effectiveEntitlement(grants, cursor);
-    if (eff.tier === "standard") break;
-    segments.push(eff);
-    if (eff.expires_at === null) break;
-    cursor = new Date(new Date(eff.expires_at).getTime() + 1000);
-  }
-  return segments;
+export function dailyPrice(priceIdr: number | null | undefined, durationDays: number | null | undefined): number | null {
+  if (!priceIdr || priceIdr <= 0 || !durationDays || durationDays <= 0) return null;
+  return priceIdr / durationDays;
+}
+/** Current offer daily price for a tier (30-day preferred, then 365). */
+export function offerDailyPrice(offers: OfferRow[], tier: string): number | null {
+  const usable = offers.filter((o) => o.tier === tier && o.active === 1 && o.price_idr > 0 && o.duration_days);
+  const pick = usable.find((o) => o.duration_days === 30) ?? usable.find((o) => o.duration_days === 365) ?? usable[0];
+  return pick ? dailyPrice(pick.price_idr, pick.duration_days) : null;
 }
 
-/** Expiry for a new grant: same-tier renewals stack on the latest active
- *  same-tier expiry; other tiers start now (a lower grant recorded while
- *  a higher tier is active still counts from today — it is fallback
- *  cover, not deferred time). Lifetime is null, explicitly. */
-export function grantExpiry(
-  grants: EntitlementGrant[], slot: string, durationDays: number | null, now = new Date(),
-): string | null {
-  if (durationDays === null) return null;
-  let base = now.getTime();
-  for (const g of grants) {
-    if (g.tier !== slot || !grantActive(g, now) || g.expires_at === null) continue;
-    base = Math.max(base, new Date(g.expires_at).getTime());
+export type PlanAction = "activate" | "extend" | "upgrade" | "downgrade-scheduled"
+  | "downgrade-immediate" | "noop";
+export interface PlanTransitionInput {
+  tier: TierSlot;
+  /** Days, or null = lifetime (paid tiers only; standard ignores). */
+  duration_days: number | null;
+  price_idr?: number | null;
+  /** Downgrades only: scheduled (default) or immediate forfeit. */
+  mode?: "scheduled" | "immediate";
+  old_daily_price?: number | null;
+  new_daily_price?: number | null;
+}
+export interface PlanTransition {
+  action: PlanAction;
+  tier: TierSlot;
+  expires_at: string | null;
+  pending_tier: TierSlot | null;
+  pending_duration_days: number | null;
+  pending_starts_at: string | null;
+  pending_price_idr: number | null;
+  price_idr: number | null;
+  duration_days: number | null;
+  credit_days: number;
+  remaining_days: number;
+  explanation: string;
+}
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** The one plan transition: renew / upgrade-with-credit / downgrade. */
+export function planTransition(
+  currentRaw: PlanState, incoming: PlanTransitionInput, now = new Date(),
+): PlanTransition {
+  const current = resolvePlan(currentRaw, now);
+  const base = {
+    pending_tier: null, pending_duration_days: null, pending_starts_at: null,
+    pending_price_idr: null, credit_days: 0, remaining_days: 0,
+  } as const;
+  const remaining = current.tier !== "standard" && current.expires_at && !current.read_only
+    ? Math.max(0, (new Date(current.expires_at).getTime() - now.getTime()) / DAY_MS) : 0;
+  // Downgrade to free Standard.
+  if (incoming.tier === "standard") {
+    if (current.tier === "standard")
+      return { ...base, action: "noop", tier: "standard", expires_at: null,
+        price_idr: null, duration_days: null, explanation: "Already on Standard." };
+    if (incoming.mode !== "immediate" && !current.read_only) {
+      if (current.expires_at === null)
+        throw new Error("Lifetime plan has no expiry to schedule after. Confirm an immediate downgrade to forfeit it.");
+      return { action: "downgrade-scheduled", tier: current.tier, expires_at: current.expires_at,
+        pending_tier: "standard", pending_duration_days: null,
+        pending_starts_at: current.expires_at, pending_price_idr: null,
+        price_idr: current.price_idr, duration_days: current.duration_days,
+        credit_days: 0, remaining_days: round2(remaining),
+        explanation: `${TIER_LABELS[current.tier]} until ${current.expires_at.slice(0, 10)}, then Standard.` };
+    }
+    return { ...base, action: "downgrade-immediate", tier: "standard", expires_at: null,
+      price_idr: null, duration_days: null, remaining_days: round2(remaining),
+      explanation: "Standard starts now; remaining paid time is forfeited." };
   }
-  return new Date(base + durationDays * 86400000).toISOString();
+  const duration = requireExplicitDuration(incoming.duration_days);
+  const price = incoming.price_idr ?? null;
+  // Same plan: extend from expiry (from now when in grace / expired).
+  if (incoming.tier === current.tier) {
+    if (current.expires_at === null && !current.read_only)
+      return { ...base, action: "noop", tier: current.tier, expires_at: null,
+        price_idr: current.price_idr, duration_days: current.duration_days,
+        explanation: `Lifetime ${TIER_LABELS[current.tier]} already active.` };
+    if (duration === null)
+      return { ...base, action: "extend", tier: current.tier, expires_at: null,
+        price_idr: price, duration_days: null, remaining_days: round2(remaining),
+        explanation: `${TIER_LABELS[current.tier]} becomes lifetime.` };
+    const from = current.read_only || !current.expires_at
+      ? now.getTime() : Math.max(now.getTime(), new Date(current.expires_at).getTime());
+    const expires = new Date(from + duration * DAY_MS).toISOString();
+    return { ...base, action: "extend", tier: current.tier, expires_at: expires,
+      price_idr: price ?? current.price_idr, duration_days: duration,
+      remaining_days: round2(remaining),
+      explanation: `${TIER_LABELS[current.tier]} extended to ${expires.slice(0, 10)}.` };
+  }
+  // Upgrade: active now, remaining value converts to credit days.
+  if (tierRank(incoming.tier) > tierRank(current.tier)) {
+    if (duration === null)
+      return { ...base, action: "upgrade", tier: incoming.tier, expires_at: null,
+        price_idr: price, duration_days: null, remaining_days: round2(remaining),
+        explanation: `Lifetime ${TIER_LABELS[incoming.tier]} starts now.` };
+    if (current.tier !== "standard" && current.expires_at === null)
+      throw new Error(`You have lifetime ${TIER_LABELS[current.tier]} — only a lifetime ${TIER_LABELS[incoming.tier]} keeps that.`);
+    const oldDaily = incoming.old_daily_price ?? dailyPrice(current.price_idr, current.duration_days);
+    const newDaily = incoming.new_daily_price ?? dailyPrice(price, duration);
+    const credit = remaining > 0 && oldDaily && newDaily
+      ? remaining * oldDaily / newDaily : 0;
+    const expires = new Date(now.getTime() + (duration + credit) * DAY_MS).toISOString();
+    return { ...base, action: "upgrade", tier: incoming.tier, expires_at: expires,
+      price_idr: price, duration_days: duration,
+      credit_days: round2(credit), remaining_days: round2(remaining),
+      explanation: credit > 0
+        ? `${TIER_LABELS[incoming.tier]} starts now: ${duration} days + ${round2(credit)} credit days from your remaining ${round2(remaining)} ${TIER_LABELS[current.tier]} days = until ${expires.slice(0, 10)}.`
+        : `${TIER_LABELS[incoming.tier]} starts now for ${duration} days, until ${expires.slice(0, 10)}.` };
+  }
+  // Downgrade to a lower paid plan.
+  if (incoming.mode === "immediate" || current.read_only) {
+    const expires = duration === null ? null
+      : new Date(now.getTime() + duration * DAY_MS).toISOString();
+    return { ...base, action: "downgrade-immediate", tier: incoming.tier, expires_at: expires,
+      price_idr: price, duration_days: duration, remaining_days: round2(remaining),
+      explanation: `${TIER_LABELS[incoming.tier]} starts now; remaining ${TIER_LABELS[current.tier]} time is forfeited.` };
+  }
+  if (current.expires_at === null)
+    throw new Error("Lifetime plan has no expiry to schedule after. Confirm an immediate downgrade to forfeit it.");
+  return { action: "downgrade-scheduled", tier: current.tier, expires_at: current.expires_at,
+    pending_tier: incoming.tier, pending_duration_days: duration,
+    pending_starts_at: current.expires_at, pending_price_idr: price,
+    price_idr: current.price_idr, duration_days: current.duration_days,
+    credit_days: 0, remaining_days: round2(remaining),
+    explanation: `${TIER_LABELS[current.tier]} until ${current.expires_at.slice(0, 10)}, then ${TIER_LABELS[incoming.tier]}${duration === null ? " lifetime" : ` for ${duration} days`}.` };
+}
+
+/** v17 migration of stacked grants to one plan (fair, documented):
+ *  highest active tier wins; per-tier latest expiry captures same-tier
+ *  stacking. A lower timed tier's remaining value converts to credit
+ *  days on the highest tier when offer prices are known; without
+ *  prices it becomes a pending plan preserving the furthest expiry.
+ *  A lower lifetime tier becomes a pending lifetime plan at the
+ *  highest tier's expiry (its value cannot convert to finite days).
+ *  Grant rows themselves are kept as history. */
+export function migrateStackedGrants(
+  grants: EntitlementGrant[], offers: OfferRow[], now = new Date(),
+): PlanTransition {
+  const usable = grants.filter((g) => !g.revoked_at && tierRank(g.tier) > 0);
+  const active = usable.filter((g) => g.expires_at === null || new Date(g.expires_at) > now);
+  const pool = active.length ? active
+    : usable.filter((g) => g.expires_at && new Date(g.expires_at).getTime() + PLAN_GRACE_DAYS * DAY_MS > now.getTime());
+  if (!pool.length)
+    return { action: "noop", tier: "standard", expires_at: null, pending_tier: null,
+      pending_duration_days: null, pending_starts_at: null, pending_price_idr: null,
+      price_idr: null, duration_days: null, credit_days: 0, remaining_days: 0,
+      explanation: "No active grant; Standard." };
+  const byTier = new Map<TierSlot, string | null>();
+  for (const g of pool) {
+    const tier = asTier(g.tier);
+    const prev = byTier.get(tier);
+    if (prev === undefined || (prev !== null && (g.expires_at === null || g.expires_at > prev)))
+      byTier.set(tier, g.expires_at);
+  }
+  const tiersDesc = [...byTier.keys()].sort((a, b) => tierRank(b) - tierRank(a));
+  const top = tiersDesc[0];
+  const topExpiry = byTier.get(top) ?? null;
+  const basisOffer = offers.find((o) => o.tier === top && o.active === 1 && o.duration_days === 30 && o.price_idr > 0)
+    ?? offers.find((o) => o.tier === top && o.active === 1 && o.duration_days && o.price_idr > 0);
+  const out: PlanTransition = {
+    action: "activate", tier: top, expires_at: topExpiry,
+    pending_tier: null, pending_duration_days: null, pending_starts_at: null,
+    pending_price_idr: null, price_idr: basisOffer?.price_idr ?? null,
+    duration_days: basisOffer?.duration_days ?? null,
+    credit_days: 0, remaining_days: 0,
+    explanation: `Migrated to one plan: ${TIER_LABELS[top]}${topExpiry ? ` until ${topExpiry.slice(0, 10)}` : " lifetime"}.`,
+  };
+  if (topExpiry === null) return out; // lifetime top covers everything
+  for (const lower of tiersDesc.slice(1)) {
+    const lowerExpiry = byTier.get(lower) ?? null;
+    if (lowerExpiry === null) {
+      out.pending_tier = lower; out.pending_duration_days = null;
+      out.pending_starts_at = topExpiry;
+      out.explanation += ` Lifetime ${TIER_LABELS[lower]} is scheduled after it.`;
+      break;
+    }
+    const remainingLower = Math.max(0, (new Date(lowerExpiry).getTime() - now.getTime()) / DAY_MS);
+    const lowerDaily = offerDailyPrice(offers, lower);
+    const topDaily = offerDailyPrice(offers, top);
+    if (remainingLower > 0 && lowerDaily && topDaily) {
+      const credit = remainingLower * lowerDaily / topDaily;
+      out.credit_days = round2(credit);
+      out.expires_at = new Date(new Date(topExpiry).getTime() + credit * DAY_MS).toISOString();
+      out.explanation += ` Remaining ${TIER_LABELS[lower]} value converted to ${round2(credit)} ${TIER_LABELS[top]} credit days (until ${out.expires_at.slice(0, 10)}).`;
+    } else if (new Date(lowerExpiry) > new Date(topExpiry)) {
+      out.pending_tier = lower;
+      out.pending_duration_days = round2((new Date(lowerExpiry).getTime() - new Date(topExpiry).getTime()) / DAY_MS);
+      out.pending_starts_at = topExpiry;
+      out.explanation += ` ${TIER_LABELS[lower]} is scheduled until ${lowerExpiry.slice(0, 10)} (furthest expiry preserved).`;
+    }
+    break; // only the highest lower tier can be pending/converted
+  }
+  return out;
 }
 
 /** No silent lifetime: a grant duration must be chosen — positive days
  *  or explicit null (lifetime). Undefined/invalid throws. */
 export function requireExplicitDuration(v: unknown): number | null {
   if (v === null) return null;
-  if (typeof v === "number" && Number.isInteger(v) && v > 0 && v <= 3650) return v;
+  if (typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 3650) return v;
   throw new Error("Choose an access duration (30 days, 365 days, or lifetime).");
 }
 
-/** Whether redeeming an invite grant adds anything. Not needed when a
- *  lifetime grant already covers the invite tier, or a higher timed
- *  grant covers the invite's whole window (the lower grant would never
- *  become effective). Same-tier timed invites stack, so they count. */
+/** Whether redeeming an invite adds anything under one-plan rules. */
 export function inviteGrantNeeded(
-  grants: EntitlementGrant[], slot: string, durationDays: number | null, now = new Date(),
+  planRaw: PlanState, slot: string, durationDays: number | null, now = new Date(),
 ): boolean {
   if (tierRank(slot) === 0) return false;
-  const active = grants.filter((g) => grantActive(g, now));
-  if (active.some((g) => g.expires_at === null && tierRank(g.tier) >= tierRank(slot)))
-    return false;
-  if (durationDays !== null) {
-    const newExpiry = now.getTime() + durationDays * 86400000;
-    if (active.some((g) => tierRank(g.tier) > tierRank(slot)
-      && g.expires_at !== null && new Date(g.expires_at).getTime() >= newExpiry))
-      return false;
+  const plan = resolvePlan(planRaw, now);
+  if (plan.tier !== "standard" && plan.expires_at === null) {
+    // Lifetime current: covered at/above; a timed higher invite would
+    // destroy the lifetime plan, only lifetime higher adds anything.
+    return tierRank(slot) > tierRank(plan.tier) && durationDays === null;
   }
+  if (plan.pending_tier && tierRank(plan.pending_tier) >= tierRank(slot)
+      && (plan.pending_duration_days === null
+        || (durationDays !== null && plan.pending_duration_days >= durationDays)
+        || tierRank(plan.pending_tier) > tierRank(slot)))
+    return false;
   return true;
 }
 export interface TierRow {
@@ -388,6 +656,8 @@ export const tierInputSchema = z.object({
   resource_id: z.string().trim().max(80).optional(),
   offer_id: z.string().max(80).optional(),
   duration_days: z.number().int().positive().max(3650).nullable().optional(),
+  // Assign downgrade mode: scheduled (default) or immediate forfeit.
+  mode: z.enum(["scheduled", "immediate"]).optional(),
 });
 
 
@@ -478,6 +748,99 @@ export function resolveGate(
     return { allowed: false, gate, denyReason: `level:${gate.level}` };
   return { allowed: true, gate, denyReason: null };
 }
+// ---------- Unified resource gate + derived plan benefits (v17) ----------
+// One gate {audience, level} for course/module/lesson/quest/event/
+// category/post. Audience: free (visitor) | member (Standard+) |
+// premium | vip. Legacy required_tier mirrors premium/vip, else member
+// (category/post default free/inherit is stored explicitly in gate_tier).
+export type ResourceKind = "course" | "module" | "lesson" | "quest" | "event" | "category" | "post";
+export const RESOURCE_KINDS: ResourceKind[] = ["course", "module", "lesson", "quest", "event", "category", "post"];
+export const audienceRank = (tier: string | null | undefined): number =>
+  tier === "vip" ? 3 : tier === "premium" ? 2 : tier === "member" || tier === "standard" ? 1 : 0;
+export function gateForResource(row: {
+  gate_tier?: string | null; gate_level?: number | null; required_tier?: string | null;
+}): EffectiveGate {
+  const tier = row.gate_tier ? normGateTier(row.gate_tier === "standard" ? "member" : row.gate_tier)
+    : row.required_tier && row.required_tier !== "standard"
+      ? normGateTier(row.required_tier) : "member";
+  return { tier, level: Math.min(9, Math.max(0, row.gate_level ?? 0)) };
+}
+/** Post gate: per-post audience wins, else the category gate, else free
+ *  (preserves the public feed for uncategorized legacy posts). */
+export function postGate(post: {
+  gate_tier?: string | null; gate_level?: number | null;
+  category_gate_tier?: string | null; category_gate_level?: number | null;
+}): EffectiveGate {
+  if (post.gate_tier)
+    return { tier: normGateTier(post.gate_tier === "standard" ? "member" : post.gate_tier),
+      level: Math.min(9, Math.max(0, post.gate_level ?? 0)) };
+  if (post.category_gate_tier)
+    return { tier: normGateTier(post.category_gate_tier === "standard" ? "member" : post.category_gate_tier),
+      level: Math.min(9, Math.max(0, post.category_gate_level ?? 0)) };
+  return { tier: "free", level: 0 };
+}
+export interface ResourceGateRow {
+  kind: ResourceKind; id: string; title: string;
+  gate_tier: string | null; gate_level: number; gate_mode?: string | null;
+  read_only?: boolean; status?: string;
+  stored_gate_tier?: string | null;
+}
+export interface DerivedBenefits {
+  counts: Record<ResourceKind, number>;
+  names: Record<ResourceKind, string[]>;
+  lines: string[];
+}
+const BENEFIT_LABEL: Record<ResourceKind, [string, string]> = {
+  course: ["course", "courses"], module: ["module", "modules"], lesson: ["lesson", "lessons"],
+  quest: ["quest", "quests"], event: ["event", "events"], category: ["category", "categories"],
+  post: ["post", "posts"],
+};
+/** Plan benefits derived from the real gates: a resource is promised
+ *  to a tier only when that tier's audience actually unlocks it.
+ *  Level-gated resources are named with their level so the promise
+ *  stays honest. Admin supplementary text is appended by callers. */
+export function derivedBenefits(
+  resources: ResourceGateRow[],
+): Record<TierSlot, DerivedBenefits> {
+  const out = {} as Record<TierSlot, DerivedBenefits>;
+  for (const slot of TIER_SLOTS) {
+    const counts = Object.fromEntries(RESOURCE_KINDS.map((k) => [k, 0])) as Record<ResourceKind, number>;
+    const names = Object.fromEntries(RESOURCE_KINDS.map((k) => [k, [] as string[]])) as Record<ResourceKind, string[]>;
+    for (const r of resources) {
+      if (r.gate_mode === "inherit") continue; // opens with its parent, counted there
+      if (audienceRank(r.gate_tier ?? "member") > tierRank(slot) + 1) continue;
+      counts[r.kind]++;
+      names[r.kind].push(r.gate_level > 1 ? `${r.title} (Level ${r.gate_level})` : r.title);
+    }
+    const lines: string[] = [];
+    for (const kind of RESOURCE_KINDS) {
+      const n = counts[kind];
+      if (!n) continue;
+      const [one, many] = BENEFIT_LABEL[kind];
+      const shown = names[kind].slice(0, 4).join(", ");
+      const more = n > 4 ? ` +${n - 4} more` : "";
+      lines.push(kind === "post"
+        ? `${n} ${n === 1 ? one : many} unlocked`
+        : `${n} ${n === 1 ? one : many} unlocked: ${shown}${more}`);
+    }
+    out[slot] = { counts, names, lines };
+  }
+  return out;
+}
+export const resourceInputSchema = z.object({
+  action: z.enum(["list", "set", "bulk-set"]),
+  kind: z.enum(["course", "module", "lesson", "quest", "event", "category", "post"]).optional(),
+  id: z.string().max(80).optional(),
+  items: z.array(z.object({
+    kind: z.enum(["course", "module", "lesson", "quest", "event", "category", "post"]),
+    id: z.string().max(80),
+  })).max(500).optional(),
+  // null gate_tier = inherit (module/lesson/post only).
+  gate_tier: z.enum(["free", "member", "premium", "vip"]).nullable().optional(),
+  gate_level: z.number().int().min(0).max(9).optional(),
+  gate_read_only: z.boolean().optional(),
+});
+
 /** Medium preview: first ~30% of top-level Tiptap blocks (min 2 where
  *  possible, max 40%, never the whole body). Server-truncated: the full
  *  body never reaches a denied reader's HTML. */
@@ -660,10 +1023,12 @@ export function canReadInside(c: GateCommunity, user: GateUser, status: string |
 export function writeAllowed(role: number, status: string | null): boolean {
   return role >= 20 || status === "active";
 }
-/** Paid checkout only ever upgrades: buying your current tier or a lower
- *  one is a paid downgrade with no refund path — block it. */
+/** Any paid plan can be bought: same = extend, higher = upgrade with
+ *  credit, lower = scheduled downgrade (or immediate forfeit). Free
+ *  Standard is never a checkout. */
 export function checkoutAllowed(currentTier: string, slot: string): boolean {
-  return tierRank(slot) >= tierRank(currentTier) && slot !== "standard";
+  void currentTier;
+  return slot === "premium" || slot === "vip";
 }
 /** Invite redeem is never a ban/leave bypass: active members only (P1-8). */
 export function inviteRedeemAllowed(status: string | null | undefined): boolean {
@@ -718,12 +1083,22 @@ const USER_FACING_ERRORS = new Set([
   "Could not allocate a unique payment amount. Try again shortly.",
   "Only email invites can be resent",
   "Choose an access duration (30 days, 365 days, or lifetime).",
+  "Offers are 30 days, 365 days, or lifetime.",
   "That member is not active.",
+  "Lifetime plan has no expiry to schedule after. Confirm an immediate downgrade to forfeit it.",
+  "Your plan is in its 3-day grace period (read-only). Renew to post, comment, or submit again.",
+  "This category is read-only.",
+  "This post is for a higher tier",
+  "This category is for a higher tier",
+  "That downgrade is already scheduled. Cancel it on Plans first if you want to change it.",
+  "Trial is for Standard members",
 ]);
 export function safeErrorMessage(e: unknown, fallback: string): string {
   if (e instanceof Error && e.name === "ZodError")
     return "Please check your input and try again.";
   if (e instanceof Error && USER_FACING_ERRORS.has(e.message)) return e.message;
+  if (e instanceof Error && /^You have lifetime (Premium|VIP) — only a lifetime (Premium|VIP) keeps that\.$/.test(e.message))
+    return e.message;
   if (e instanceof Error && /^Reach Level [1-9] to (post|comment) — \d+ points? to go\.$/.test(e.message))
     return e.message;
   return fallback;
@@ -753,6 +1128,8 @@ export interface EventRow {
   join_url: string;
   cover_url: string;
   required_tier: TierSlot;
+  gate_tier?: string | null;
+  gate_level?: number | null;
   status: string;
   going_count: number;
   my_rsvp: string | null;
@@ -770,6 +1147,8 @@ export const eventInputSchema = z.object({
   join_url: z.string().trim().max(500).optional(),
   cover_url: z.string().trim().max(500).optional(),
   required_tier: z.enum(TIER_SLOTS).optional(),
+  gate_tier: z.enum(["free", "member", "premium", "vip"]).optional(),
+  gate_level: z.number().int().min(0).max(9).optional(),
   status: z.enum(["draft", "published"]).optional(),
 });
 export type EventInput = z.infer<typeof eventInputSchema>;
@@ -916,7 +1295,8 @@ export interface LeaderboardRow {
 }
 export interface QuestRow {
   id: string; title: string; description: string; points: number;
-  required_tier: TierSlot; status: string; created_at: string;
+  required_tier: TierSlot; gate_tier?: string | null; gate_level?: number | null;
+  status: string; created_at: string;
   submission_count: number; approved_count: number;
   my_status: string | null; my_note: string | null; my_submission_id?: string | null;
   my_body?: string | null; my_link_url?: string | null;
@@ -933,6 +1313,8 @@ export const questInputSchema = z.object({
   description: z.string().trim().max(4000).optional(),
   points: z.number().int().min(1).max(1000).optional(),
   required_tier: z.enum(TIER_SLOTS).optional(),
+  gate_tier: z.enum(["free", "member", "premium", "vip"]).optional(),
+  gate_level: z.number().int().min(0).max(9).optional(),
   status: z.enum(["draft", "published"]).optional(),
   submission_id: z.string().max(80).optional(),
   decision: z.enum(["approved", "rejected"]).optional(),

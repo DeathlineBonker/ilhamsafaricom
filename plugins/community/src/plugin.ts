@@ -8,6 +8,7 @@ import {
   MEMBERS_ROUTE,
   OVERVIEW_ROUTE,
   QUESTS_ROUTE,
+  RESOURCES_ROUTE,
   MODERATE_ROUTE,
   MODERATION_ROUTE,
   PLUGIN_ID,
@@ -24,6 +25,7 @@ import {
   membersInputSchema,
   moderationInputSchema,
   questInputSchema,
+  resourceInputSchema,
   summaryInputSchema,
   tierInputSchema,
   updateInputSchema,
@@ -45,6 +47,7 @@ const members = () => import("./members");
 const events = () => import("./events");
 const gamification = () => import("./gamification");
 const reviews = () => import("./reviews");
+const resources = () => import("./resources");
 
 export function createPlugin() {
   // Fulfillment handler must exist in every isolate that can confirm a
@@ -65,6 +68,9 @@ export function createPlugin() {
       cron: async (event: any, ctx: any) => {
         if (event?.name !== "email-outbox-drain" || !ctx.email) return;
         const { drainOutbox, sweepTierExpiryReminders } = await import("./email");
+        // One-plan transitions (pending due / grace ended) materialize
+        // here every minute; reads also resolve them lazily/SQL-side.
+        await (await import("./tiers")).sweepPlanTransitions().catch(()=>0);
         await sweepTierExpiryReminders().catch(()=>0);
         await drainOutbox((msg) => ctx.email.send(msg));
       },
@@ -174,7 +180,7 @@ export function createPlugin() {
             // No silent lifetime: paid assign requires a chosen duration.
             if (i.slot !== "standard" && i.duration_days === undefined)
               throw new Error("Choose an access duration (30 days, 365 days, or lifetime).");
-            return t.assignTier(i.user_id, i.slot, i.duration_days ?? null, actor);
+            return t.assignTier(i.user_id, i.slot, i.duration_days ?? null, actor, i.mode ?? "scheduled");
           }
           if ((i.action === "override" || i.action === "revoke") && i.user_id && i.resource_type && i.resource_id)
             return t.setOverride(i.user_id, i.resource_type, i.resource_id, i.action === "override", String(ctx.user?.id ?? ctx.user?.email ?? "admin"));
@@ -391,6 +397,30 @@ export function createPlugin() {
           return m.listMembers(i);
         },
       },
+      [RESOURCES_ROUTE]: {
+        input: resourceInputSchema,
+        permission: "plugins:manage",
+        request: { body: "json" },
+        handler: async (ctx: any) => {
+          const i = resourceInputSchema.parse(ctx.input);
+          const r = await resources();
+          const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
+          const st = await store();
+          const role = Math.max(ctx.user?.role ?? 0, ctx.user?.id ? await st.userStaffRole(String(ctx.user.id)) : 0);
+          if (!canSetGate(role)) throw new Error("Only staff can change access gates.");
+          if (i.action === "set" && i.kind && i.id) {
+            await r.setResourceGate(i.kind, i.id,
+              { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only }, actor);
+            return r.listResources();
+          }
+          if (i.action === "bulk-set" && i.items?.length) {
+            const out = await r.bulkSetResourceGate(i.items,
+              { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only }, actor);
+            return { ...out, ...(await r.listResources()) };
+          }
+          return r.listResources();
+        },
+      },
       [CATEGORIES_ROUTE]: {
         input: categoryInputSchema,
         permission: "plugins:manage",
@@ -398,7 +428,7 @@ export function createPlugin() {
         handler: async (ctx: { input: unknown }) => {
           const i = categoryInputSchema.parse(ctx.input);
           const f = await feed();
-          if (i.action === "create" && i.label) return f.createCategory(i.label);
+          if (i.action === "create" && i.label) return f.createCategory(i.label, { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only });
           if (i.action === "rename" && i.id && i.label) return f.renameCategory(i.id, i.label);
           if (i.action === "reorder" && i.id && i.direction) return f.reorderCategory(i.id, i.direction);
           if (i.action === "delete" && i.id) return f.deleteCategory(i.id);
