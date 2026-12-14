@@ -91,7 +91,7 @@ const isBanned = !isMember && viewerStatus === "banned";
             {showUpgrade && <a href={`${base}/plans`}>Upgrade plan</a>}
             {role >= 20 && <a href={`${base}/manage`}>Manage community</a>}
             <a href="/">Back to ilhamsafari.com</a>
-            <form id="cm-signout"><button type="submit">Sign out</button></form>
+            <form id="cm-signout"><button type="submit">Sign out</button><p class="cm__signout-note" role="alert" hidden></p></form>
           </div>
         </details>
       )}
@@ -172,8 +172,14 @@ const isBanned = !isMember && viewerStatus === "banned";
   import "../../plugins/community/src/wysiwyg";
   document.getElementById("cm-signout")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    await fetch("/_emdash/api/auth/logout?redirect=/", { method: "POST", headers: { "X-EmDash-Request": "1" } }).catch(() => {});
-    location.href = "/";
+    const note = document.querySelector(".cm__signout-note") as HTMLElement | null;
+    try {
+      const res = await fetch("/_emdash/api/auth/logout?redirect=/", { method: "POST", headers: { "X-EmDash-Request": "1" } });
+      if (!res.ok) throw new Error("logout failed");
+      location.href = "/";
+    } catch {
+      if (note) { note.hidden = false; note.textContent = "Sign out failed — you are still signed in. Try again."; }
+    }
   });
   // Close the account menu on outside click / Escape.
   const me = document.querySelector<HTMLDetailsElement>(".cm__me");
@@ -203,7 +209,7 @@ const isBanned = !isMember && viewerStatus === "banned";
   .cm__me-avatar{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:color-mix(in srgb,currentColor 14%,transparent);font-size:12.5px;font-weight:750}
   .cm__me-menu{position:absolute;right:0;top:48px;z-index:40;min-width:230px;padding:8px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;background:var(--color-surface,#fff);box-shadow:0 16px 40px rgb(0 0 0/.16);display:flex;flex-direction:column}
   .cm__me-name{margin:4px 10px 8px;font-size:13.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .cm__me-menu a,.cm__me-menu button{display:flex;align-items:center;min-height:40px;padding:0 10px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-size:14px;font-weight:550;text-align:left;text-decoration:none;cursor:pointer;width:100%;box-sizing:border-box}
+  .cm__signout-note{margin:4px 10px;font-size:13px;color:#c0392b} .cm__me-menu a,.cm__me-menu button{display:flex;align-items:center;min-height:40px;padding:0 10px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-size:14px;font-weight:550;text-align:left;text-decoration:none;cursor:pointer;width:100%;box-sizing:border-box}
   .cm__me-menu a:hover,.cm__me-menu button:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
   .cm__stats-line{display:flex;gap:7px;align-items:baseline;margin:14px 0 0;font-size:13.5px;opacity:.85}
   .cm__stats-line strong{font-size:15px}

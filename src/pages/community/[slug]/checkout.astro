@@ -30,13 +30,18 @@ const confirmTier = !order && isActiveMember && (tierParam === "premium" || tier
 const [memberCount, settings, tiers] = await Promise.all([countMembers(community.id), paymentSettings(), listTiers()]);
 const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured });
 const confirmTierRow = confirmTier ? tiers.find((t) => t.slot === confirmTier) : null;
-const snapshot = order?.product_snapshot ? JSON.parse(order.product_snapshot) : null;
+let snapshot: { title?: string; periodLabel?: string } | null = null;
+try { snapshot = order?.product_snapshot ? JSON.parse(order.product_snapshot) : null; } catch { snapshot = null; }
+const knownStatus = order && ["paid", "expired", "pending"].includes(order.status);
+const invalidOrder = !!orderId && !order;
 ---
 <CommunityLayout title="Checkout" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user.role ?? 0} activeTab="none">
   <h2 class="co-title">Checkout</h2>
-  {!order && !confirmTier && isActiveMember && <p>Pick a plan first. <a href={`${COMMUNITY_PATH}/plans`}>See plans</a></p>}
-  {!order && !isActiveMember && <p>Your membership is not active, so checkout is unavailable.</p>}
+  {invalidOrder && <div class="co-card"><p><strong>We could not find that order.</strong></p><p class="co-note">It may belong to another account, or the link is wrong. No payment was taken by opening this page.</p><a class="co-btn" href={`${COMMUNITY_PATH}/plans`}>See plans</a></div>}
+  {!order && !orderId && !confirmTier && isActiveMember && <p>Pick a plan first. <a href={`${COMMUNITY_PATH}/plans`}>See plans</a></p>}
+  {order && !knownStatus && <div class="co-card"><p><strong>Order status: {order.status}</strong></p><p class="co-note">This order is not pending, paid, or expired, so there is nothing to pay here. If you already transferred, do not transfer again — contact the admin with your proof.</p><a class="co-btn" href={`${COMMUNITY_PATH}/plans`}>See plans</a></div>}
+  {!order && !isActiveMember && <div class="co-card"><p>Your membership is not active, so checkout is unavailable.</p><a class="co-btn" href={`${COMMUNITY_PATH}/join`}>Join the community</a></div>}
   {confirmTier && (
     <div class="co-card">
       <p class="co-plan">{TIER_LABELS[confirmTier]} membership</p>
