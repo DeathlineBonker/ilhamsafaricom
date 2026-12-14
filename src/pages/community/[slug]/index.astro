@@ -63,6 +63,9 @@ const feedHref = (over: { page?: number; category?: string | null; sort?: FeedSo
   return qs ? `${COMMUNITY_PATH}?${qs}` : COMMUNITY_PATH;
 };
 const pageHref = (p: number) => feedHref({ page: p });
+const pageWindow = [...new Set([1, 2, 3, 4, 5, page - 1, page, page + 1, pages].filter((n) => n >= 1 && n <= pages))].sort((a, b) => a - b);
+const rangeFrom = feed.total === 0 ? 0 : (page - 1) * 30 + 1;
+const rangeTo = Math.min(feed.total, page * 30);
 const authors = [...new Map(feed.posts.map((post) => [post.author_id, post])).values()];
 // Slice 4: staff moderate pending content right in the feed.
 const pending = (user?.role ?? 0) >= 20 && !privateGate
@@ -118,21 +121,12 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
         <div class="composer__editor" data-wys data-name="content" data-title-first data-hint data-label="Write a post" data-placeholder="Write something — first line is the title"></div>
       </div>
       <div class="composer__row" hidden>
-        <span class="composer__cat">Posting in <strong>{category ? (categories.find((c) => c.slug === category)?.label ?? category) : "All"}</strong>
-          <input type="hidden" name="category_slug" value={category ?? ""} />
-          <button type="button" id="composer-cat-change">Change</button>
-          <select name="category_slug_alt" aria-label="Post category" hidden>
-            <option value="">No category</option>
-            {categories.map((c) => <option value={c.slug} selected={c.slug === category}>{c.label}</option>)}
-          </select>
-        </span>
-        {(user.role ?? 0) >= 20 && (
-          <label class="composer__broadcast">
-            <input type="checkbox" name="email_members" /> Email all members
-          </label>
-        )}
+        <select name="category_slug" aria-label="Post category">
+          <option value="">No category</option>
+          {categories.map((c) => <option value={c.slug} selected={c.slug === category}>{c.label}</option>)}
+        </select>
         <span class="composer__actions">
-          <button type="button" id="composer-cancel">Cancel</button>
+          <button type="button" id="composer-cancel" class="composer__cancel">Cancel</button>
           <button type="submit">Post</button>
         </span>
       </div>
@@ -147,36 +141,40 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
       <span>· {upcomingEvent.going_count} going</span>
     </p>
   )}
-  <form class="feed-search" method="get" role="search">
-    {category && <input type="hidden" name="category" value={category} />}
-    {sort !== "default" && <input type="hidden" name="sort" value={sort} />}
-    <input type="search" name="q" value={q} placeholder="Search posts" aria-label="Search posts" maxlength="100" />
-    {q && <a href={feedHref({ q: null })}>Clear</a>}
-  </form>
   <div class="pills-row">
     <nav class="pills" aria-label="Categories">
       <a href={feedHref({ category: null })} class:list={["pill", { "pill--active": !category }]}>All</a>
-      {categories.map((c) => (
-        <a href={feedHref({ category: c.slug })} class:list={["pill", { "pill--active": category === c.slug }]}>
+      {categories.map((c, i) => (
+        <a href={feedHref({ category: c.slug })} class:list={["pill", { "pill--active": category === c.slug, "pill--extra": i >= 4 && category !== c.slug }]}>
           {c.label}
         </a>
       ))}
+      {categories.length > 4 && <button type="button" class="pill pill--more" id="pills-more">More…</button>}
     </nav>
-    <nav class="sort" aria-label="Sort posts">
+    <details class="sort-menu">
+      <summary aria-label="Sort posts" title="Sort"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></summary>
+      <nav class="sort" aria-label="Sort posts"> aria-label="Sort posts">
       <a href={feedHref({ sort: "default" })} class:list={[{ "is-active": sort === "default" }]}>Default</a>
       <a href={feedHref({ sort: "new" })} class:list={[{ "is-active": sort === "new" }]}>New</a>
       <a href={feedHref({ sort: "top" })} class:list={[{ "is-active": sort === "top" }]}>Top</a>
-    </nav>
+      </nav>
+    </details>
   </div>
-  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={(user?.role ?? 0) >= 20} shareable={community.visibility !== "private"} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />)}</div>
+  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={(user?.role ?? 0) >= 20} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />)}</div>
   {privateGate ? (
     <p class="empty">This community is private. <a href={`${COMMUNITY_PATH}/join`}>Join</a> or <a href={`${COMMUNITY_PATH}/sign-in`}>sign in</a> to see inside.</p>
   ) : feed.posts.length === 0 && <p class="empty">{q ? `No posts match “${q}”.` : "No posts yet — write the first one above."}</p>}
   {pages > 1 && (
-    <nav class="pager">
-      {page > 1 && <a href={pageHref(page - 1)} aria-label="Previous page">‹</a>}
-      <span>{page} / {pages}</span>
-      {page < pages && <a href={pageHref(page + 1)} aria-label="Next page">›</a>}
+    <nav class="pager" aria-label="Feed pages">
+      {page > 1 ? <a href={pageHref(page - 1)}>Previous</a> : <span class="pager__off">Previous</span>}
+      {pageWindow.map((n, i) => (
+        <>
+          {i > 0 && n - pageWindow[i - 1] > 1 && <span class="pager__gap">…</span>}
+          {n === page ? <span class="pager__cur" aria-current="page">{n}</span> : <a href={pageHref(n)}>{n}</a>}
+        </>
+      ))}
+      {page < pages ? <a href={pageHref(page + 1)}>Next</a> : <span class="pager__off">Next</span>}
+      <span class="pager__range">{rangeFrom}-{rangeTo} of {feed.total}</span>
     </nav>
   )}
   {authors.map((post) => {
@@ -200,6 +198,11 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   import { initWysiwyg } from "../../../../plugins/community/src/wysiwyg";
   import { initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
   initPostCardActions();
+  document.getElementById("pills-more")?.addEventListener("click", (e) => {
+    document.querySelector(".pills")?.classList.toggle("pills--expanded");
+    (e.currentTarget as HTMLElement).textContent =
+      document.querySelector(".pills")?.classList.contains("pills--expanded") ? "Less…" : "More…";
+  });
   // Skool event strip: live countdown ("is happening in 14 minutes").
   document.querySelectorAll("[data-event-countdown]").forEach((el) => {
     const starts = new Date(el.getAttribute("data-starts") || "").getTime();
@@ -246,11 +249,6 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   };
   document.getElementById("composer-cancel")?.addEventListener("click", collapseComposer);
   form?.addEventListener("keydown", (e) => { if (e.key === "Escape") collapseComposer(); });
-  document.getElementById("composer-cat-change")?.addEventListener("click", (e) => {
-    const sel = form?.querySelector("select[name=category_slug_alt]") as HTMLSelectElement | null;
-    if (sel) { sel.hidden = false; sel.focus(); }
-    (e.currentTarget as HTMLElement).hidden = true;
-  });
   let sending = false;
   form?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -270,8 +268,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
         action: "create-post",
         title: postTitle,
         body: postBody,
-        category_slug: (data.get("category_slug_alt") ?? data.get("category_slug")) || undefined,
-        email_members: data.get("email_members") === "on" || undefined,
+        category_slug: data.get("category_slug") || undefined,
       }),
     });
     const out = (await res.json().catch(() => ({}))) as { id?: string; slug?: string; status?: string; broadcast?: number; error?: string };
@@ -335,14 +332,14 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   .composer__row { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
   .composer__broadcast { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; font-weight: 600; min-height: 44px; cursor: pointer; }
   .composer__broadcast input { width: 20px; height: 20px; }
-  .composer__row button { padding: 8px 20px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; background: #3f5244; color: #fbf9f5; } .composer__row button:disabled { opacity: 0.55; }
+  .composer__actions{display:inline-flex;gap:10px;align-items:center} .composer__cancel{background:none!important;color:inherit!important;opacity:.65} .composer__cancel:hover{opacity:1} .composer__row button { padding: 8px 20px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; background: #3f5244; color: #fbf9f5; } .composer__row button:disabled { opacity: 0.55; }
   .composer__head textarea { flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: 12px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: none; color: inherit; resize: vertical; }
   .composer__hint { font-size: 12.5px; opacity: .55; }
   .composer__cat { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; flex-wrap: wrap; }
   .composer__cat button { min-height: 44px; background: none; border: 0; color: #2563eb; font: inherit; font-weight: 650; cursor: pointer; }
   .form-note { font-size: 13px; opacity: 0.75; }
   .pills-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 18px; }
-  .pills { display: flex; flex-wrap: nowrap; gap: 8px; flex: 1 1 100%; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; } .pills::-webkit-scrollbar{display:none} .pill{white-space:nowrap;flex:none} .sort{flex:none;margin-left:auto}
+  .pill--extra{display:none} .pills--expanded .pill--extra{display:inline-flex} .pills--expanded{flex-wrap:wrap!important;overflow:visible} button.pill{border:0;cursor:pointer;font:inherit} .sort-menu{position:relative;margin-left:auto} .sort-menu summary{list-style:none;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:50%} .sort-menu summary::-webkit-details-marker{display:none} .sort-menu summary:hover{background:color-mix(in srgb,currentColor 8%,transparent)} .sort-menu .sort{position:absolute;right:0;top:44px;z-index:30;flex-direction:column;min-width:150px;padding:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:12px;background:var(--color-surface,#fff);box-shadow:0 12px 32px rgb(0 0 0/.14)} .pills { display: flex; flex-wrap: nowrap; gap: 8px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; } .pills::-webkit-scrollbar{display:none} .pill{white-space:nowrap;flex:none} .sort{flex:none;margin-left:auto}
   .sort { display: flex; gap: 4px; }
   .sort a { padding: 6px 12px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: inherit; text-decoration: none; opacity: 0.65; }
   .sort a.is-active { background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface)); color: var(--color-text); opacity: 1; }
@@ -368,7 +365,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   .feed-search input[type="search"] { flex: 1; min-width: 0; padding: 10px 14px; border-radius: 10px; font: inherit; color: inherit; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; }
   .feed-search button { padding: 9px 18px; border-radius: 8px; border: 0; font: inherit; font-weight: 650; cursor: pointer; background: #3f5244; color: #fbf9f5; }
   .feed-search a { color: inherit; font-size: 13.5px; font-weight: 600; }
-  .pager { display: flex; gap: 16px; align-items: center; margin-top: 20px; font-size: 14px; }
+  .pager{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;align-items:center;margin-top:24px;font-size:14px} .pager a,.pager__cur,.pager__off{padding:6px 11px;border-radius:8px;text-decoration:none;color:inherit} .pager__cur{background:#1c1a18;color:#fbf9f5;font-weight:700} .pager__off{opacity:.4} .pager__range{width:100%;text-align:center;opacity:.6;font-size:13px;margin-top:4px} .pager__gap{padding:6px 2px;opacity:.5}
   .pager a { color: inherit; font-weight: 600; }
 @media(max-width:640px){.pill,.sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.composer__row{flex-wrap:wrap}.profile{width:calc(100vw - 24px);padding:24px 18px}.profile__close{width:44px;height:44px}.pager a{display:inline-flex;align-items:center;min-height:44px}}
 </style>
