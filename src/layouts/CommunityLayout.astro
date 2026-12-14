@@ -321,6 +321,19 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
     .cm__upgrade{margin:0 0 0 auto;padding:10px 22px;min-height:44px;display:inline-flex;align-items:center;box-sizing:border-box}
   }
   @media (max-width:640px){
+    /* Header: identity shrinks/truncates, actions never wrap or clip. */
+    .cm__head{gap:8px;max-width:100%}
+    .cm__identity{flex:1 1 auto;min-width:0;gap:8px}
+    .cm__logo{width:36px;height:36px}
+    .cm__identity-text{flex:1 1 auto;min-width:0}
+    .cm__name{display:block;max-width:100%}
+    .cm__head-right{flex:none;min-width:0}
+    .cm__search{display:none}
+    .cm__search-icon{flex:none}
+    .cm__entry{flex:none;flex-wrap:nowrap;gap:8px}
+    .cm__join,.cm__signin{flex:none;white-space:nowrap;min-height:44px;box-sizing:border-box}
+    .cm__join{padding:8px 14px}
+    .cm__signin{padding:8px 2px}
     .cm__me summary{min-width:44px;min-height:44px;display:grid;place-items:center}
     .cm__me-menu a,.cm__me-menu button{min-height:44px}
     :global(.cm a),:global(.cm button),:global(.cm summary){min-height:44px;box-sizing:border-box}
@@ -331,5 +344,9 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
     :global(.cm .sort-menu summary),:global(.cm button[aria-label="Close"]),
     :global(.cm .cm__search-icon),:global(.cm .cm__bell){min-width:44px;min-height:44px}
     :global(.cm input:not([type=checkbox]):not([type=radio])),:global(.cm select),:global(.cm textarea){font-size:16px;min-height:44px;box-sizing:border-box;max-width:100%}
+  }
+  @media (max-width:360px){
+    .cm__entry .cm__join{display:none}
+    .cm__name{font-size:16px}
   }
 </style>
