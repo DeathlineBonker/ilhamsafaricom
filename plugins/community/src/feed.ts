@@ -6,14 +6,18 @@ import {
   initialStatus,
   levelForPoints,
   levelGateMessage,
+  postGate,
+  resolveGate,
   slugifyCategory,
   postDisplay,
   richExcerpt,
   slugifyPostTitle,
+  tierRank,
   type Category,
   type CommentRow,
   type PostRow,
 } from "./rules";
+import { assertPlanCanWrite, gateContext } from "./tiers";
 import { assertActiveMember, getDb } from "./store";
 import { effectiveTierSql, ownerUserIdSql } from "./schema";
 import { onLikeToggled } from "./gamification";
@@ -26,7 +30,7 @@ export async function listCategories(): Promise<Category[]> {
   const db = await getDb();
   const rows = await db
     .prepare(
-      `SELECT c.id, c.slug, c.label, c.sort_order,
+      `SELECT c.id, c.slug, c.label, c.sort_order, c.gate_tier, c.gate_level, c.gate_read_only,
          (SELECT COUNT(*) FROM community_posts p WHERE p.category_id = c.id AND p.deleted_at IS NULL) AS post_count
        FROM community_categories c WHERE c.community_id = ? ORDER BY c.sort_order, c.label`,
     )
@@ -35,16 +39,21 @@ export async function listCategories(): Promise<Category[]> {
   return rows.results ?? [];
 }
 
-export async function createCategory(label: string): Promise<Category[]> {
+export async function createCategory(
+  label: string,
+  gate: { gate_tier?: string; gate_level?: number; gate_read_only?: boolean } = {},
+): Promise<Category[]> {
   const db = await getDb();
   const slug = slugifyCategory(label);
   if (!slug) throw new Error("Category label needs letters or numbers");
   await db
     .prepare(
-      `INSERT OR IGNORE INTO community_categories (id, community_id, slug, label, sort_order)
-       VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM community_categories WHERE community_id = ?))`,
+      `INSERT OR IGNORE INTO community_categories
+         (id, community_id, slug, label, sort_order, gate_tier, gate_level, gate_read_only)
+       VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM community_categories WHERE community_id = ?), ?, ?, ?)`,
     )
-    .bind(uid(), COMMUNITY_ID, slug, label, COMMUNITY_ID)
+    .bind(uid(), COMMUNITY_ID, slug, label, COMMUNITY_ID,
+      gate.gate_tier ?? "free", gate.gate_level ?? 0, gate.gate_read_only ? 1 : 0)
     .run();
   return listCategories();
 }
@@ -87,6 +96,8 @@ const POST_SELECT = `
   SELECT p.id, p.slug, p.author_id, COALESCE(pr.display_name, '') AS author_name,
          COALESCE(pr.avatar_url, '') AS author_avatar_url,
          c.slug AS category_slug, c.label AS category_label,
+         p.gate_tier, p.gate_level, c.gate_tier AS category_gate_tier,
+         c.gate_level AS category_gate_level, c.gate_read_only AS category_read_only,
          p.title, p.body, p.status, p.pinned, p.created_at, p.image_url, p.edited_at,
          (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'post' AND l.target_id = p.id) AS like_count,
          COALESCE((SELECT SUM(points) FROM community_point_events pe WHERE pe.user_id = p.author_id AND pe.community_id = p.community_id), 0) AS author_points,
@@ -134,12 +145,17 @@ export function ftsQuery(raw: string): string | null {
   return terms.slice(0, 8).map((t) => `"${t}"*`).join(" AND ");
 }
 
+export interface FeedViewer {
+  userId?: string | null; tier?: string; level?: number;
+  activeMember?: boolean; staff?: boolean;
+}
 export async function listPosts(
   categorySlug: string | null,
   page: number,
   perPage = 30,
   query: string | null = null,
   sort: FeedSort = "default",
+  viewer: FeedViewer = {},
 ): Promise<{ posts: PostRow[]; total: number }> {
   const db = await getDb();
   const q = (query ?? "").trim().slice(0, 100);
@@ -151,11 +167,23 @@ export async function listPosts(
   const searchClause = !q ? ""
     : match ? " AND p.id IN (SELECT post_id FROM community_posts_fts WHERE community_posts_fts MATCH ?)"
     : " AND (p.title LIKE ? ESCAPE '\\' OR p.body LIKE ? ESCAPE '\\')";
+  // Unified gate filter: locked posts never reach list/search/sitemap
+  // (title+excerpt would leak). Staff and the author always see theirs.
+  const viewerRank = viewer.staff ? 99
+    : viewer.activeMember ? 1 + tierRank(viewer.tier ?? "standard") : 0;
+  const viewerLevel = viewer.staff ? 99 : viewer.activeMember ? (viewer.level ?? 1) : 0;
+  const gateClause = ` AND (p.author_id = ?
+    OR (CASE COALESCE(p.gate_tier, c.gate_tier, 'free')
+          WHEN 'vip' THEN 3 WHEN 'premium' THEN 2
+          WHEN 'member' THEN 1 WHEN 'standard' THEN 1 ELSE 0 END <= ?
+        AND (CASE WHEN p.gate_tier IS NOT NULL THEN p.gate_level
+                  ELSE COALESCE(c.gate_level, 0) END) <= ?))`;
   const where = "p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL"
-    + (categorySlug ? " AND c.slug = ?" : "") + searchClause;
+    + (categorySlug ? " AND c.slug = ?" : "") + searchClause + gateClause;
   const binds: unknown[] = [COMMUNITY_ID,
     ...(categorySlug ? [categorySlug] : []),
-    ...(q ? (match ? [match] : [like, like]) : [])];
+    ...(q ? (match ? [match] : [like, like]) : []),
+    viewer.userId ?? "", viewerRank, viewerLevel];
   const [count, rows] = await Promise.all([
     db.prepare(
       `SELECT COUNT(*) AS n FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id WHERE ${where}`,
@@ -280,18 +308,28 @@ async function memberTrust(userId: string): Promise<boolean> {
 
 export async function createPost(
   author: { id: string; role: number },
-  input: { title: string; body: string; category_slug?: string; image_url?: string; email_members?: boolean; origin?: string },
+  input: { title: string; body: string; category_slug?: string; image_url?: string;
+    email_members?: boolean; origin?: string; gate_tier?: string; gate_level?: number },
 ): Promise<{ id: string; slug: string; status: string; broadcast?: number }> {
   await assertCanWrite(author);
+  await assertPlanCanWrite(author.id, author.role);
   await assertActionLevel(author, "post");
   const db = await getDb();
   let categoryId: string | null = null;
   if (input.category_slug) {
     const cat = await db
-      .prepare("SELECT id FROM community_categories WHERE community_id = ? AND slug = ?")
+      .prepare("SELECT id, gate_tier, gate_level, gate_read_only FROM community_categories WHERE community_id = ? AND slug = ?")
       .bind(COMMUNITY_ID, input.category_slug)
-      .first<{ id: string }>();
+      .first<{ id: string; gate_tier: string | null; gate_level: number; gate_read_only: number }>();
     categoryId = cat?.id ?? null;
+    if (cat && author.role < 20) {
+      if (cat.gate_read_only === 1) throw new Error("This category is read-only.");
+      const ctx = await gateContext(author.id);
+      const gate = resolveGate(
+        [{ gate_tier: cat.gate_tier ?? "free", gate_level: cat.gate_level ?? 0, gate_mode: "custom" }],
+        { loggedIn: true, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level });
+      if (!gate.allowed) throw new Error("This category is for a higher tier");
+    }
   }
   const id = uid();
   const baseSlug = slugifyPostTitle(input.title);
@@ -301,10 +339,11 @@ export async function createPost(
   const status = await moderationStatus(author, `${input.title} ${input.body}`);
   await db
     .prepare(
-      `INSERT INTO community_posts (id, community_id, author_id, category_id, title, body, status, pinned, created_at, updated_at, image_url, slug)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+      `INSERT INTO community_posts (id, community_id, author_id, category_id, title, body, status, pinned, created_at, updated_at, image_url, slug, gate_tier, gate_level)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
     )
-    .bind(id, COMMUNITY_ID, author.id, categoryId, input.title, input.body, status, now(), now(), input.image_url ?? "", slug)
+    .bind(id, COMMUNITY_ID, author.id, categoryId, input.title, input.body, status, now(), now(), input.image_url ?? "", slug,
+      input.gate_tier ?? null, input.gate_tier ? (input.gate_level ?? 0) : 0)
     .run();
   // Admin announcement broadcast: staff opt-in per post, published only,
   // frequency brake inside broadcastAnnouncement (-1 = brake blocked).
@@ -324,10 +363,23 @@ export async function createComment(
   input: { post_id: string; parent_id?: string; body: string },
 ): Promise<{ id: string; status: string }> {
   await assertCanWrite(author);
+  await assertPlanCanWrite(author.id, author.role);
   await assertActionLevel(author, "comment");
   const db = await getDb();
   const post = await getPost(input.post_id);
   if (!post || post.status !== "published") throw new Error("Post not found");
+  if (author.role < 20) {
+    if (post.category_read_only === 1) throw new Error("This category is read-only.");
+    if (post.author_id !== author.id) {
+      const ctx = await gateContext(author.id);
+      const gate = postGate(post);
+      const result = resolveGate(
+        [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+        { loggedIn: true, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
+          override: ctx.overrides.has(`post:${post.id}`) });
+      if (!result.allowed) throw new Error("This post is for a higher tier");
+    }
+  }
   // One reply level: a reply to a reply attaches to the top-level parent.
   let parentId: string | null = null;
   if (input.parent_id) {
@@ -361,6 +413,7 @@ export async function toggleLike(
   targetId: string,
 ): Promise<{ liked: boolean; like_count: number }> {
   await assertActiveMember(user);
+  await assertPlanCanWrite(user.id, user.role ?? 0);
   const userId = user.id;
   const db = await getDb();
   // Only published, visible targets can be liked (no points for pending/

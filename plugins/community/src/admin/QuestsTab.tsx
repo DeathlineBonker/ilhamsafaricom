@@ -8,14 +8,14 @@ import { linkify } from "../richtext";
 
 interface Draft {
   id?: string; title: string; description: string; points: number;
-  required_tier: TierSlot; status: "draft" | "published";
+  required_tier: TierSlot; gate_tier: string; gate_level: number; status: "draft" | "published";
 }
 // Smart defaults (audit v2): reuse last points/tier.
 const blank = (): Draft => {
   let last: Partial<Draft> = {};
   try { last = JSON.parse(localStorage.getItem("sdq-last-quest") ?? "{}"); } catch { /* ignore */ }
   return { title: "", description: "", points: last.points ?? 10,
-    required_tier: last.required_tier ?? "standard", status: "draft" };
+    required_tier: last.required_tier ?? "standard", gate_tier: "member", gate_level: 0, status: "draft" };
 };
 
 export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
@@ -46,6 +46,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
     if (found) setDraft((d) => d?.id === found.id ? d : {
       id: found.id, title: found.title, description: found.description,
       points: found.points, required_tier: found.required_tier,
+      gate_tier: found.gate_tier ?? "member", gate_level: found.gate_level ?? 0,
       status: found.status === "published" ? "published" : "draft",
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -67,6 +68,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
         action: draft.id ? "update" : "create", id: draft.id,
         title: draft.title.trim(), description: draft.description,
         points: draft.points, required_tier: draft.required_tier,
+        gate_tier: draft.gate_tier, gate_level: draft.gate_level,
         status: publish ? "published" : draft.status,
       });
       try { localStorage.setItem("sdq-last-quest", JSON.stringify(
@@ -190,11 +192,22 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
                 onChange={(e) => edit({ points: Math.max(1, Number(e.target.value) || 1) })} />
             </div>
             <div className="cm-field">
-              <label>Required tier</label>
-              <select value={draft.required_tier}
-                onChange={(e) => edit({ required_tier: e.target.value as TierSlot })}>
-                {(Object.keys(TIER_LABELS) as TierSlot[]).map((slot) =>
-                  <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
+              <label>Audience</label>
+              <select value={draft.gate_tier}
+                onChange={(e) => edit({ gate_tier: e.target.value })}>
+                <option value="free">Free (visitor)</option>
+                <option value="member">Members (Standard+)</option>
+                <option value="premium">Premium</option>
+                <option value="vip">VIP</option>
+              </select>
+            </div>
+            <div className="cm-field">
+              <label>Minimum level</label>
+              <select value={draft.gate_level}
+                onChange={(e) => edit({ gate_level: Number(e.target.value) })}>
+                {Array.from({ length: 10 }, (_, i) => (
+                  <option key={i} value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>
+                ))}
               </select>
             </div>
           </div>

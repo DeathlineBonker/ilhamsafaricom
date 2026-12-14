@@ -21,7 +21,7 @@ const caller = (over: Partial<Caller> = {}): Caller => ({
   community: community(),
   status: "active",
   activeMember: true,
-  gate: { activeMember: true, tier: "standard", tier_expires_at: null, points: 0, level: 1, overrides: new Set() },
+  gate: { activeMember: true, tier: "standard", tier_expires_at: null, points: 0, level: 1, overrides: new Set(), read_only: false, pending_tier: null, pending_starts_at: null },
   ...over,
 });
 
@@ -89,7 +89,7 @@ describe("mcp anti-leak filters", () => {
 
   test("premium member and staff do receive video_url", () => {
     const premium = caller({
-      gate: { activeMember: true, tier: "premium", tier_expires_at: null, points: 0, level: 1, overrides: new Set() },
+      gate: { activeMember: true, tier: "premium", tier_expires_at: null, points: 0, level: 1, overrides: new Set(), read_only: false, pending_tier: null, pending_starts_at: null },
     });
     expect(publicLesson(course, undefined, lesson, premium).video_url)
       .toBe("https://video.example/secret");
@@ -139,7 +139,7 @@ describe("mcp membership gates", () => {
   test("private community needs active membership for inside reads", () => {
     const outsider = caller({
       community: community("private"), status: null, activeMember: false,
-      gate: { activeMember: false, tier: "standard", tier_expires_at: null, points: 0, level: 1, overrides: new Set() },
+      gate: { activeMember: false, tier: "standard", tier_expires_at: null, points: 0, level: 1, overrides: new Set(), read_only: false, pending_tier: null, pending_starts_at: null },
     });
     expect(() => assertCanReadInside(outsider)).toThrow();
     expect(() => assertCanReadPublic(outsider)).toThrow();
@@ -148,7 +148,7 @@ describe("mcp membership gates", () => {
   test("public open community stays browsable for a logged-in non-member", () => {
     const outsider = caller({
       status: null, activeMember: false,
-      gate: { activeMember: false, tier: "standard", tier_expires_at: null, points: 0, level: 1, overrides: new Set() },
+      gate: { activeMember: false, tier: "standard", tier_expires_at: null, points: 0, level: 1, overrides: new Set(), read_only: false, pending_tier: null, pending_starts_at: null },
     });
     expect(() => assertCanReadPublic(outsider)).not.toThrow();
     expect(() => assertCanReadInside(outsider)).not.toThrow();

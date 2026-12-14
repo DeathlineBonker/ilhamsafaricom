@@ -188,6 +188,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
 
       <div className="cm-card">
         <SectionHeader title={<>Feed categories<span className="cm-muted"> ({categories.length})</span></>} />
+        <p className="cm-muted">Audience, level, and read-only per category live in the Access tab.</p>
         <div className="cm-filters">
           <input aria-label="Search categories" placeholder="Search categories" value={catSearch}
             onChange={(e) => setCatSearch(e.target.value)} />
@@ -230,7 +231,10 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
                     <button type="button" className="cm-ghost" onClick={() => setRenaming("")}>Cancel</button>
                   </span>
                 ) : c.label}
-                badges={<Badge variant="muted">{c.post_count ?? 0} posts</Badge>}
+                badges={<>
+                  <Badge variant="muted">{c.post_count ?? 0} posts</Badge>
+                  <Badge variant="neutral">{c.gate_tier === "free" || !c.gate_tier ? "Free" : c.gate_tier === "member" ? "Members" : c.gate_tier === "premium" ? "Premium" : "VIP"}{(c.gate_level ?? 0) > 0 ? ` · Level ${c.gate_level}` : ""}{c.gate_read_only ? " · Read-only" : ""}</Badge>
+                </>}
                 meta={<>/{c.slug}</>}
                 actions={<>
                   <button type="button" className="cm-ghost" aria-label={`Move ${c.label} up`} disabled={idx <= 0}

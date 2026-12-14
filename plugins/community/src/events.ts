@@ -2,12 +2,12 @@
 // TODO(reminder): Mailketing reminder before start needs a cron/scheduled
 // hook that does not exist yet — RSVP data is stored so it can send later.
 import { COMMUNITY_ID } from "./constants";
-import { canAccess, validEventTimes, type EventInput, type EventRow } from "./rules";
+import { gateForResource, requiredTierForGate, resolveGate, validEventTimes, type EventInput, type EventRow } from "./rules";
 import { assertActiveMember, getDb } from "./store";
-import { memberTier, overrideIds } from "./tiers";
+import { assertPlanCanWrite, gateContext } from "./tiers";
 
 const SELECT = `SELECT e.id, e.title, e.description, e.starts_at, e.ends_at,
-  e.timezone, e.location, e.join_url, e.cover_url, e.required_tier, e.status,
+  e.timezone, e.location, e.join_url, e.cover_url, e.required_tier, e.gate_tier, e.gate_level, e.status,
   (SELECT COUNT(*) FROM community_rsvps r WHERE r.event_id = e.id AND r.status = 'going') AS going_count,
   (SELECT r.status FROM community_rsvps r WHERE r.event_id = e.id AND r.user_id = ?) AS my_rsvp
   FROM community_events e`;
@@ -52,7 +52,11 @@ function checked(input: EventInput) {
     location: input.location ?? "",
     join_url: input.join_url ?? "",
     cover_url: input.cover_url ?? "",
-    required_tier: input.required_tier ?? "standard",
+    required_tier: input.gate_tier ? requiredTierForGate(input.gate_tier)
+      : input.required_tier ?? "standard",
+    gate_tier: input.gate_tier
+      ?? (input.required_tier && input.required_tier !== "standard" ? input.required_tier : "member"),
+    gate_level: input.gate_level ?? 0,
     status: input.status ?? "draft",
   };
 }
@@ -64,10 +68,10 @@ export async function createEvent(input: EventInput): Promise<{ id: string }> {
   const now = new Date().toISOString();
   await db.prepare(
     `INSERT INTO community_events (id, community_id, title, description, starts_at, ends_at,
-       timezone, location, join_url, cover_url, required_tier, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       timezone, location, join_url, cover_url, required_tier, gate_tier, gate_level, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(id, COMMUNITY_ID, v.title, v.description, v.starts_at, v.ends_at, v.timezone,
-    v.location, v.join_url, v.cover_url, v.required_tier, v.status, now, now).run();
+    v.location, v.join_url, v.cover_url, v.required_tier, v.gate_tier, v.gate_level, v.status, now, now).run();
   return { id };
 }
 
@@ -76,10 +80,11 @@ export async function updateEvent(id: string, input: EventInput): Promise<{ id: 
   const db = await getDb();
   await db.prepare(
     `UPDATE community_events SET title = ?, description = ?, starts_at = ?, ends_at = ?,
-       timezone = ?, location = ?, join_url = ?, cover_url = ?, required_tier = ?, status = ?, updated_at = ?
+       timezone = ?, location = ?, join_url = ?, cover_url = ?, required_tier = ?,
+       gate_tier = ?, gate_level = ?, status = ?, updated_at = ?
      WHERE id = ? AND community_id = ?`,
   ).bind(v.title, v.description, v.starts_at, v.ends_at, v.timezone, v.location,
-    v.join_url, v.cover_url, v.required_tier, v.status, new Date().toISOString(), id, COMMUNITY_ID).run();
+    v.join_url, v.cover_url, v.required_tier, v.gate_tier, v.gate_level, v.status, new Date().toISOString(), id, COMMUNITY_ID).run();
   return { id };
 }
 
@@ -96,15 +101,20 @@ export async function setRsvp(
   userId: string, role: number, eventId: string, status: "going" | "not_going",
 ): Promise<{ status: string; going_count: number }> {
   await assertActiveMember({ id: userId, role });
+  if (status === "going") await assertPlanCanWrite(userId, role);
   const db = await getDb();
   const event = await db.prepare(
-    "SELECT required_tier, status FROM community_events WHERE id = ? AND community_id = ?",
-  ).bind(eventId, COMMUNITY_ID).first<{ required_tier: string; status: string }>();
+    "SELECT required_tier, gate_tier, gate_level, status FROM community_events WHERE id = ? AND community_id = ?",
+  ).bind(eventId, COMMUNITY_ID).first<{ required_tier: string; gate_tier: string | null; gate_level: number; status: string }>();
   if (!event || event.status !== "published") throw new Error("Event not found");
-  if (role < 20) {
-    const [tier, overrides] = await Promise.all([memberTier(userId), overrideIds(userId, "event")]);
-    if (!canAccess(tier, event.required_tier, overrides.has(eventId)))
-      throw new Error("This event is for a higher tier");
+  if (role < 20 && status === "going") {
+    const ctx = await gateContext(userId);
+    const gate = gateForResource(event);
+    const result = resolveGate(
+      [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+      { loggedIn: true, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
+        override: ctx.overrides.has(`event:${eventId}`) });
+    if (!result.allowed) throw new Error("This event is for a higher tier");
   }
   const now = new Date().toISOString();
   await db.prepare(

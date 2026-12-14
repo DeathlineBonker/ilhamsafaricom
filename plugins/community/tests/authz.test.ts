@@ -55,13 +55,14 @@ describe("P0-3 write gate", () => {
   });
 });
 
-describe("P0-5 checkout only upgrades", () => {
-  test("no paid downgrade; same-tier renewal stacks", () => {
+describe("checkout plan changes", () => {
+  test("renew, upgrade, and scheduled downgrade allowed; standard is free", () => {
     expect(checkoutAllowed("standard", "premium")).toBe(true);
     expect(checkoutAllowed("standard", "vip")).toBe(true);
     expect(checkoutAllowed("premium", "vip")).toBe(true);
     expect(checkoutAllowed("premium", "premium")).toBe(true); // renewal stacks
-    expect(checkoutAllowed("vip", "premium")).toBe(false);
+    expect(checkoutAllowed("vip", "premium")).toBe(true); // scheduled downgrade
+    expect(checkoutAllowed("vip", "standard")).toBe(false);
     expect(checkoutAllowed("vip", "vip")).toBe(true);
   });
 });

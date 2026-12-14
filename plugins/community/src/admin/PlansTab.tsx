@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
-import type { InviteRow, OfferRow, TierRow } from "../rules";
+import type { DerivedBenefits, InviteRow, OfferRow, TierRow, TierSlot } from "../rules";
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 
 interface InviteResult {
@@ -20,6 +20,7 @@ export function PlansTab({ notify, onDirtyChange, params }: {
   const initial = new URLSearchParams(params ?? "");
   const [tiers, setTiers] = useState<TierRow[]>([]);
   const [offers, setOffers] = useState<OfferRow[]>([]);
+  const [derived, setDerived] = useState<Record<TierSlot, DerivedBenefits> | null>(null);
   const [offerDays, setOfferDays] = useState("30");
   const [offerPrice, setOfferPrice] = useState(0);
   const [saved, setSaved] = useState<Record<string, string>>({});
@@ -75,6 +76,8 @@ export function PlansTab({ notify, onDirtyChange, params }: {
         setSaved(Object.fromEntries(rows.map((t) => [t.slot, JSON.stringify(t)])));
       })
       .catch(() => setError("Could not load plans."));
+    void call<{ benefits: Record<TierSlot, DerivedBenefits> }>("resources", { action: "list" })
+      .then((r) => setDerived(r.benefits)).catch(() => {});
   }, []);
   useEffect(() => {
     const t = window.setTimeout(() => void loadInvites(), search ? 300 : 0);
@@ -212,8 +215,8 @@ export function PlansTab({ notify, onDirtyChange, params }: {
             </p>
             <div className="cm-plan-grid">
               <div>
-                <p className="cm-muted">Pricing comes from access offers below — duration + price, no monthly label.</p>
-                <label>Benefits</label>
+                <p className="cm-muted">One price per period: 30 days, 365 days, or lifetime. Prepaid, no auto-renew.</p>
+                <label>Supplementary benefits (added to the automatic list)</label>
                 {benefits.map((line, i) => (
                   <div key={i} className="cm-benefit-row">
                     <input value={line} placeholder="Benefit" aria-label={`Benefit ${i + 1}`}
@@ -243,14 +246,18 @@ export function PlansTab({ notify, onDirtyChange, params }: {
                     <p key={o.id}>{o.duration_days===null?"Lifetime":`${o.duration_days} days`} · Rp{o.price_idr.toLocaleString("id-ID")} {o.active?"":"(inactive)"}
                     {o.active===1 && <button type="button" className="cm-ghost" onClick={async()=>{const r=await call<any>("tiers",{action:"offer-delete",offer_id:o.id});setOffers(r.offers);}}>Deactivate</button>}</p>
                   ))}
-                  <label>Duration (days, or "lifetime")</label>
-                  <input aria-label="Duration days or lifetime" value={offerDays} onChange={e=>setOfferDays(e.target.value)} placeholder="30, 365, or lifetime" />
+                  <label>Period</label>
+                  <select aria-label="Offer period" value={offerDays} onChange={e=>setOfferDays(e.target.value)}>
+                    <option value="30">30 days</option>
+                    <option value="365">365 days</option>
+                    <option value="lifetime">Lifetime</option>
+                  </select>
                   <label>Price (IDR)</label>
                   <input aria-label="Offer price IDR" type="number" min={0} step={1000} value={offerPrice} onChange={e=>setOfferPrice(Math.max(0,Math.floor(Number(e.target.value)||0)))} />
                   <button type="button" className="cm-ghost" onClick={async()=>{
-                    const d = offerDays.trim().toLowerCase()==="lifetime" ? null : Math.max(1,Math.floor(Number(offerDays)||30));
+                    const d = offerDays==="lifetime" ? null : Number(offerDays);
                     const r=await call<any>("tiers",{action:"offer-upsert",slot:tier.slot,duration_days:d,price_idr:offerPrice,active:true});
-                    setOffers(r.offers); notify("Offer saved.");}}>Add offer</button>
+                    setOffers(r.offers); notify("Offer saved.");}}>Save offer</button>
                 </div>)}
                 {dirty && tierError(tier) && <p className="cm-error">{tierError(tier)}</p>}
               </div>
@@ -258,8 +265,10 @@ export function PlansTab({ notify, onDirtyChange, params }: {
                 <strong>{TIER_LABELS[tier.slot]}</strong>
                 <p className="cm-plan-price">{offerSummary(tier.slot)}</p>
                 <ul>
-                  {benefits.filter(Boolean).map((line, i) => <li key={i}>✓ {line}</li>)}
+                  {(derived?.[tier.slot]?.lines ?? []).map((line) => <li key={line}>✓ {line}</li>)}
+                  {benefits.filter(Boolean).map((line, i) => <li key={`extra-${i}`}>✓ {line}</li>)}
                 </ul>
+                <p className="cm-muted">Automatic benefits come from Access gates; supplementary lines are yours.</p>
                 {!tier.active && <p className="cm-muted">Hidden from plans page</p>}
               </div>
             </div>

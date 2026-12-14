@@ -5,7 +5,8 @@ import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, canReadInside, durationLabel } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
-import { listOffers, listTiers, memberEntitlementTimeline, memberTier, trialClaimed } from "../../../../plugins/community/src/tiers";
+import { listOffers, listTiers, memberEntitlement, trialClaimed } from "../../../../plugins/community/src/tiers";
+import { planBenefits } from "../../../../plugins/community/src/resources";
 import { cacheControlFor } from "../../../../plugins/community/src/seo";
 
 const { slug } = Astro.params;
@@ -17,18 +18,21 @@ Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility
 const memberStatus = user ? await ensureMember(community.id, user) : null;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
-const [memberCount, tiers, current, viewer, offers, trialUsed, timeline] = await Promise.all([
+const [memberCount, tiers, plan, viewer, offers, trialUsed, benefits] = await Promise.all([
   countMembers(community.id),
   listTiers(),
-  user ? memberTier(user.id) : Promise.resolve("standard" as const),
+  user ? memberEntitlement(user.id) : Promise.resolve(null),
   user ? viewerMembership(user.id).catch(() => null) : Promise.resolve(null),
   listOffers(true).catch(() => []),
   user ? trialClaimed(user.id).catch(() => true) : Promise.resolve(true),
-  user ? memberEntitlementTimeline(user.id).catch(() => []) : Promise.resolve([]),
+  planBenefits().catch(() => null),
 ]);
-const timelineLabel = timeline.map((seg, i) =>
-  `${i === 0 ? "" : "then "}${TIER_LABELS[seg.tier]}${seg.expires_at ? ` until ${seg.expires_at.slice(0,10)}` : " lifetime"}`,
-).join(", ");
+const current = plan?.tier ?? "standard";
+const planLabel = plan
+  ? `${TIER_LABELS[plan.tier]}${plan.expires_at ? ` until ${plan.expires_at.slice(0, 10)}` : plan.tier !== "standard" ? " lifetime" : ""}`
+    + (plan.read_only ? ` · read-only grace until ${plan.grace_until?.slice(0, 10)}` : "")
+    + (plan.pending_tier ? ` · then ${TIER_LABELS[plan.pending_tier]} from ${plan.pending_starts_at?.slice(0, 10)}` : "")
+  : "";
 const joinedLabel = viewer?.joined_at
   ? new Date(viewer.joined_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
   : "";
@@ -60,15 +64,18 @@ const RANK = { standard: 0, premium: 1, vip: 2 } as const;
         <p class="plan__name">{TIER_LABELS[tier.slot]}</p>
         <p class="plan__price">{tier.slot === "standard" ? "Free" : offers.filter(o=>o.tier===tier.slot&&o.price_idr>0).map(o=>`${durationLabel(o.duration_days)} · Rp${o.price_idr.toLocaleString("id-ID")}`).join(" · ")}</p>
         <ul class="plan__benefits">
+          {(benefits?.[tier.slot]?.lines ?? []).map((b) => <li>✓ {b}</li>)}
           {tier.benefits.split("\n").filter(Boolean).map((b) => <li>✓ {b}</li>)}
         </ul>
-        {user && isActiveMember && tier.slot !== "standard" && RANK[tier.slot] >= RANK[current] && offers.filter(o=>o.tier===tier.slot&&o.price_idr>0).map(o=>(
-          <a class="plan__join" href={`${COMMUNITY_PATH}/checkout?tier=${tier.slot}&offer=${o.id}`}>{current===tier.slot?"EXTEND":"UPGRADE"} · {durationLabel(o.duration_days)} · Rp{o.price_idr.toLocaleString("id-ID")}</a>
+        {user && isActiveMember && tier.slot !== "standard" && plan?.pending_tier !== tier.slot && offers.filter(o=>o.tier===tier.slot&&o.price_idr>0).map(o=>(
+          <a class="plan__join" href={`${COMMUNITY_PATH}/checkout?tier=${tier.slot}&offer=${o.id}`}>{current===tier.slot?"EXTEND":RANK[tier.slot]>RANK[current]?"UPGRADE":"DOWNGRADE"} · {durationLabel(o.duration_days)} · Rp{o.price_idr.toLocaleString("id-ID")}</a>
         ))}
         {user && isActiveMember && current === tier.slot ? (
-          <span class="plan__current">CURRENT PLAN{viewer?.tier_expires_at ? ` · until ${viewer.tier_expires_at.slice(0,10)}` : tier.slot!=="standard" ? " · Lifetime" : ""}</span>
-        ) : user && isActiveMember && RANK[tier.slot] < RANK[current] ? (
-          <span class="plan__current" title="Downgrades are handled by the admin so paid time is not lost">DOWNGRADE VIA ADMIN</span>
+          <span class="plan__current">CURRENT PLAN{plan?.expires_at ? ` · until ${plan.expires_at.slice(0,10)}` : tier.slot!=="standard" ? " · Lifetime" : ""}{plan?.read_only ? " · read-only grace" : ""}</span>
+        ) : user && isActiveMember && plan?.pending_tier === tier.slot ? (
+          <span class="plan__current">SCHEDULED · from {plan.pending_starts_at?.slice(0,10)}</span>
+        ) : user && isActiveMember && tier.slot === "standard" && current !== "standard" ? (
+          <button type="button" class="plan__join" id="downgrade-standard">DOWNGRADE TO STANDARD</button>
         ) : user && isActiveMember && tier.slot !== "standard" && !offers.some(o=>o.tier===tier.slot&&o.price_idr>0) ? (
           <span class="plan__current" title="This plan has no price set yet">CONTACT ADMIN TO SWITCH</span>
         ) : user && isActiveMember ? null : tier.slot !== "standard" && !offers.some(o=>o.tier===tier.slot&&o.price_idr>0) ? (
@@ -82,7 +89,12 @@ const RANK = { standard: 0, premium: 1, vip: 2 } as const;
   {user && isActiveMember && current === "standard" && !trialUsed && viewer?.is_owner !== 1 && (
     <div class="plans-foot"><button type="button" id="trial-btn" class="plan__join">Try Premium free for 7 days</button> <span id="trial-msg" role="status"></span><p>No card, no auto-charge. After 7 days you return to Standard unless you choose a Premium offer above.</p></div>
   )}
-  {user && <p class="plans-foot">You're currently on {TIER_LABELS[current]}{timeline.length > 1 ? ` — ${timelineLabel}` : ""}{joinedLabel ? ` · Member since ${joinedLabel}` : ""}.</p>}
+  {user && <p class="plans-foot">Your plan: {planLabel}{joinedLabel ? ` · Member since ${joinedLabel}` : ""}. Prepaid — no auto-renew. Upgrades convert remaining time to credit days; downgrades start after your current plan ends unless you confirm forfeiting it.</p>}
+  {user && isActiveMember && plan?.pending_tier && (
+    <p class="plans-foot">Scheduled: {TIER_LABELS[plan.pending_tier]} from {plan.pending_starts_at?.slice(0,10)}.
+      <button type="button" id="cancel-pending" class="plan__join">Cancel scheduled downgrade</button>
+      <span id="pending-msg" role="status"></span></p>
+  )}
   {isActiveMember && viewer?.is_owner === 1 && <p class="plans-foot">You own this community.</p>}
   {canLeave && (
     <section class="leave" aria-label="Leave group">
@@ -98,6 +110,26 @@ const RANK = { standard: 0, premium: 1, vip: 2 } as const;
 </CommunityLayout>
 
 <script>
+  const postPayment = async (body: Record<string, unknown>) => {
+    const res = await fetch("/api/payment", { method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" }, body: JSON.stringify(body) });
+    return { res, out: (await res.json().catch(() => ({}))) as { error?: string } };
+  };
+  document.getElementById("downgrade-standard")?.addEventListener("click", async () => {
+    const immediate = confirm("Downgrade to Standard after your current plan ends?\n\nOK = scheduled (keep paid time). Cancel = choose immediate instead.");
+    if (immediate) {
+      const { res, out } = await postPayment({ action: "schedule-downgrade", downgrade_mode: "scheduled" });
+      if (res.ok) location.reload(); else alert(out.error ?? "Could not schedule downgrade.");
+      return;
+    }
+    if (!confirm("Downgrade to Standard NOW and forfeit your remaining paid time? This cannot be undone.")) return;
+    const { res, out } = await postPayment({ action: "schedule-downgrade", downgrade_mode: "immediate" });
+    if (res.ok) location.reload(); else alert(out.error ?? "Could not downgrade.");
+  });
+  document.getElementById("cancel-pending")?.addEventListener("click", async () => {
+    const { res, out } = await postPayment({ action: "cancel-pending" });
+    if (res.ok) location.reload();
+    else { const m = document.getElementById("pending-msg"); if (m) m.textContent = out.error ?? "Could not cancel."; }
+  });
   document.getElementById("trial-btn")?.addEventListener("click", async () => {
     const msg = document.getElementById("trial-msg");
     const res = await fetch("/api/payment", { method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" }, body: JSON.stringify({ action: "start-trial" }) });

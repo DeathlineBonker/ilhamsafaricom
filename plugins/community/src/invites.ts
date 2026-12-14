@@ -1,12 +1,12 @@
 // Invite data door (Slice 4). Link invites and email-bound invites grant a tier.
 import { COMMUNITY_ID } from "./constants";
 import {
-  effectiveEntitlement, inviteExpiresAt, inviteGrantNeeded, inviteRedeemAllowed,
+  inviteExpiresAt, inviteGrantNeeded, inviteRedeemAllowed,
   inviteUsable, requireExplicitDuration, tierRank,
-  type EntitlementGrant, type InviteRow, type TierSlot,
+  type InviteRow, type TierSlot,
 } from "./rules";
 import { getDb } from "./store";
-import { grantEntitlement } from "./tiers";
+import { grantEntitlement, memberEntitlement } from "./tiers";
 
 // P1-8: 12 chars over a 31-symbol alphabet (~59 bits), up from 9 (~45).
 // Existing shorter codes keep working — lookup is by exact code.
@@ -140,14 +140,11 @@ export async function redeemInvite(
   // Legacy invites carry duration_days NULL = the lifetime promise they
   // were issued with; new invites stored their explicit choice.
   const durationDays = invite.duration_days ?? null;
-  const grantRows = await db.prepare(
-    "SELECT tier, expires_at, revoked_at FROM community_entitlement_grants WHERE community_id = ? AND user_id = ?",
-  ).bind(COMMUNITY_ID, user.id).all<EntitlementGrant>();
-  const grants = grantRows.results ?? [];
-  // Already covered (e.g. lifetime at/above the invite tier): do not
-  // consume a use for a grant that adds nothing.
-  if (!inviteGrantNeeded(grants, invite.tier, durationDays))
-    return effectiveEntitlement(grants).tier;
+  const plan = await memberEntitlement(user.id);
+  // Already covered (e.g. lifetime at/above the invite tier, or the
+  // same downgrade already scheduled): do not consume a use.
+  if (!inviteGrantNeeded(plan, invite.tier, durationDays))
+    return plan.tier;
   // Atomic claim (P0): the uses<max_uses guard lives in the UPDATE itself,
   // so two concurrent redeems of a max_uses=1 invite cannot both succeed
   // (the SELECT above is only for tier/email checks).
@@ -162,7 +159,10 @@ export async function redeemInvite(
   if (!claim.meta?.changes) return null;
   try {
     // No sourceRef: the atomic uses-claim above is the idempotency
-    // guard, and a multi-use invite redeemed again must stack again.
+    // guard, and a multi-use invite redeemed again must extend again.
+    // One-plan transition inside grantEntitlement: upgrade converts
+    // remaining value to credit, a lower invite schedules after the
+    // current plan instead of becoming fallback cover.
     const grant = await grantEntitlement(user.id, invite.tier, durationDays, "invite", "invite");
     return grant.tier;
   } catch (e) {

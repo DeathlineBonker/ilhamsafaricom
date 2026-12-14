@@ -1,12 +1,13 @@
 // Classroom data door (Slice 5).
 import { COMMUNITY_ID } from "./constants";
 import {
-  gateLabel, isSafeUrl, normalizeGateInput, requiredTierForGate, resolveGate, tiptapUrlsSafe,
+  gateForResource, gateLabel, isSafeUrl, normalizeGateInput, postGate,
+  requiredTierForGate, resolveGate, tiptapUrlsSafe,
   type CourseRow, type GateSetInput, type GateTarget, type LessonRow, type ModuleRow,
   type NormalizedGate, type TierSlot,
 } from "./rules";
 import { assertActiveMember, getDb } from "./store";
-import { gateContext } from "./tiers";
+import { assertPlanCanWrite, gateContext } from "./tiers";
 import { onLessonToggled } from "./gamification";
 
 function assertLessonUrls(bodyJson?: string, videoUrl?: string) {
@@ -475,6 +476,7 @@ export async function toggleProgress(
     await db.prepare("DELETE FROM community_progress WHERE user_id = ? AND lesson_id = ?")
       .bind(userId, lessonId).run();
   } else {
+    await assertPlanCanWrite(userId, user.role ?? 0);
     if ((user.role ?? 0) < 20) {
       const ctx = await gateContext(userId);
       const gate = resolveGate([
@@ -604,13 +606,15 @@ export async function searchResources(query: string): Promise<ResourceHit[]> {
       JOIN community_courses c ON c.id = l.course_id
       WHERE c.community_id = ? AND (l.title LIKE ? OR l.id = ?) ORDER BY l.title LIMIT 8`)
       .bind(COMMUNITY_ID, like, query.trim()).all<any>(),
-    db.prepare(`SELECT id, title FROM community_posts
-      WHERE community_id = ? AND status = 'published' AND (title LIKE ? OR id = ?)
-      ORDER BY created_at DESC LIMIT 5`).bind(COMMUNITY_ID, like, query.trim()).all<any>(),
-    db.prepare(`SELECT id, title, required_tier FROM community_events
+    db.prepare(`SELECT p.id, p.title, p.gate_tier, p.gate_level,
+        c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
+      FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id
+      WHERE p.community_id = ? AND p.status = 'published' AND (p.title LIKE ? OR p.id = ?)
+      ORDER BY p.created_at DESC LIMIT 5`).bind(COMMUNITY_ID, like, query.trim()).all<any>(),
+    db.prepare(`SELECT id, title, required_tier, gate_tier, gate_level FROM community_events
       WHERE community_id = ? AND (title LIKE ? OR id = ?) ORDER BY starts_at DESC LIMIT 5`)
       .bind(COMMUNITY_ID, like, query.trim()).all<any>(),
-    db.prepare(`SELECT id, title, required_tier FROM community_quests
+    db.prepare(`SELECT id, title, required_tier, gate_tier, gate_level FROM community_quests
       WHERE community_id = ? AND (title LIKE ? OR id = ?) ORDER BY created_at DESC LIMIT 5`)
       .bind(COMMUNITY_ID, like, query.trim()).all<any>(),
   ]);
@@ -619,16 +623,15 @@ export async function searchResources(query: string): Promise<ResourceHit[]> {
     ...(courses.results ?? []).map((r: any) => ({ kind: "course", id: r.id, title: r.title, href: coursePath(r.id), gate: gateLabel({ tier: r.gate_tier ?? "member", level: r.gate_level ?? 0 }) })),
     ...(modules.results ?? []).map((r: any) => ({ kind: "module", id: r.id, title: r.title, href: modulePath(r.course_id, r.id), gate: "Module" })),
     ...(lessons.results ?? []).map((r: any) => ({ kind: "lesson", id: r.id, title: r.title, href: lessonPath(r.course_id, r.id), gate: r.gate_tier ? gateLabel({ tier: r.gate_tier, level: r.gate_level ?? 0 }) : "Inherits" })),
-    ...(posts.results ?? []).map((r: any) => ({ kind: "post", id: r.id, title: r.title, href: `${COMMUNITY_PATH}/feed/${encodeURIComponent(r.id)}`, gate: "Post" })),
-    ...(events.results ?? []).map((r: any) => ({ kind: "event", id: r.id, title: r.title, href: `${COMMUNITY_PATH}/calendar`, gate: r.required_tier ?? "standard" })),
-    ...(quests.results ?? []).map((r: any) => ({ kind: "quest", id: r.id, title: r.title, href: `${COMMUNITY_PATH}/quests`, gate: r.required_tier ?? "standard" })),
+    ...(posts.results ?? []).map((r: any) => ({ kind: "post", id: r.id, title: r.title, href: `${COMMUNITY_PATH}/feed/${encodeURIComponent(r.id)}`, gate: gateLabel(postGate(r)) })),
+    ...(events.results ?? []).map((r: any) => ({ kind: "event", id: r.id, title: r.title, href: `${COMMUNITY_PATH}/calendar`, gate: gateLabel(gateForResource(r)) })),
+    ...(quests.results ?? []).map((r: any) => ({ kind: "quest", id: r.id, title: r.title, href: `${COMMUNITY_PATH}/quests`, gate: gateLabel(gateForResource(r)) })),
   ];
   return hits.slice(0, 20);
 }
 
-// Gate Stage 5: which mention targets are locked for this reader?
-// Course/module/lesson via resolveGate inheritance; event/quest via
-// required_tier; published post never locked. Title-only, no body leak.
+// Which mention targets are locked for this reader? Unified gate for
+// every kind (post inherits its category). Title-only, no body leak.
 export async function mentionLocks(
   mentions: { kind: string; id: string }[],
   viewer: { loggedIn: boolean; activeMember: boolean; tier: string | null; level: number; staff: boolean },
@@ -636,7 +639,6 @@ export async function mentionLocks(
   const locked = new Set<string>();
   if (!mentions.length || viewer.staff) return locked;
   const db = await getDb();
-  const { canAccess } = await import("./rules");
   for (const m of mentions) {
     const key = `${m.kind}:${m.id}`;
     if (locked.has(key)) continue;
@@ -662,8 +664,26 @@ export async function mentionLocks(
       allowed = resolveGate(chain as any, { ...viewer, tier: viewer.tier ?? "", override: false }).allowed;
     } else if (m.kind === "event" || m.kind === "quest") {
       const table = m.kind === "event" ? "community_events" : "community_quests";
-      const row = await db.prepare(`SELECT required_tier FROM ${table} WHERE id = ?`).bind(m.id).first<any>();
-      allowed = !!row && viewer.activeMember && canAccess(viewer.tier ?? "", row.required_tier ?? "standard", false);
+      const row = await db.prepare(
+        `SELECT required_tier, gate_tier, gate_level FROM ${table} WHERE id = ?`,
+      ).bind(m.id).first<any>();
+      if (!row) { locked.add(key); continue; }
+      const gate = gateForResource(row);
+      allowed = resolveGate(
+        [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+        { ...viewer, tier: viewer.tier ?? "", override: false }).allowed;
+    } else if (m.kind === "post") {
+      const row = await db.prepare(
+        `SELECT p.gate_tier, p.gate_level, c.gate_tier AS category_gate_tier,
+                c.gate_level AS category_gate_level
+         FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id
+         WHERE p.id = ? AND p.status = 'published'`,
+      ).bind(m.id).first<any>();
+      if (!row) { locked.add(key); continue; }
+      const gate = postGate(row);
+      allowed = resolveGate(
+        [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+        { ...viewer, tier: viewer.tier ?? "", override: false }).allowed;
     }
     if (!allowed) locked.add(key);
   }

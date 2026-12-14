@@ -12,6 +12,7 @@ const ClassroomTab = lazy(() => import("./admin/ClassroomTab").then((m) => ({ de
 const EventsTab = lazy(() => import("./admin/EventsTab").then((m) => ({ default: m.EventsTab })));
 const QuestsTab = lazy(() => import("./admin/QuestsTab").then((m) => ({ default: m.QuestsTab })));
 const PlansTab = lazy(() => import("./admin/PlansTab").then((m) => ({ default: m.PlansTab })));
+const ResourcesTab = lazy(() => import("./admin/ResourcesTab").then((m) => ({ default: m.ResourcesTab })));
 const SettingsTab = lazy(() => import("./admin/SettingsTab").then((m) => ({ default: m.SettingsTab })));
 import type { CommunitySummary } from "./rules";
 import { COMMUNITY_PATH } from "./constants";
@@ -23,6 +24,7 @@ const TABS = [
   ["events", "Events"],
   ["quests", "Quests"],
   ["plans", "Plans & Invites"],
+  ["access", "Access"],
   ["settings", "Settings"],
 ] as const;
 
@@ -168,6 +170,11 @@ export function CommunityAdmin() {
       {visited.has("plans") && (
         <div hidden={route.tab !== "plans"}>
           <PlansTab {...tabProps} params={tabState.current.plans?.params ?? ""} />
+        </div>
+      )}
+      {visited.has("access") && (
+        <div hidden={route.tab !== "access"}>
+          <ResourcesTab {...tabProps} />
         </div>
       )}
       {visited.has("settings") && (

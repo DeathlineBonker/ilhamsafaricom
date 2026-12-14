@@ -1,11 +1,16 @@
-// Tier data door (Slice 3). Fixed Skool slots: standard, premium, vip.
+// Tier data door. Fixed Skool slots: standard, premium, vip.
+// One active plan per member (v17): the membership row holds the plan
+// (tier + expiry + optional pending downgrade + price basis); the
+// grants table is the ledger/history of purchases and grants.
 import { COMMUNITY_ID } from "./constants";
 import {
-  TIER_SLOTS, canAccess, effectiveEntitlement, entitlementTimeline, grantExpiry, levelForPoints,
-  requireExplicitDuration, tierRank,
-  type EffectiveEntitlement, type EntitlementGrant, type OfferRow, type TierRow, type TierSlot,
+  TIER_SLOTS, canAccess, dailyPrice, levelForPoints, offerDailyPrice,
+  planTransition, requireExplicitDuration, requireOfferDuration, resolvePlan,
+  tierRank,
+  type OfferRow, type PlanState, type PlanTransition, type ResolvedPlan,
+  type TierRow, type TierSlot,
 } from "./rules";
-import { effectiveTierExpirySql, effectiveTierSql } from "./schema";
+import { effectiveTierSql } from "./schema";
 import { getDb, logAdmin } from "./store";
 
 export async function listTiers(): Promise<TierRow[]> {
@@ -53,124 +58,247 @@ export async function updateTier(
   return listTiers();
 }
 
-/** Admin assign: explicit duration required for a paid slot (null =
- *  lifetime, chosen — never defaulted). Grants through the one
- *  entitlement door, so assigning a lower tier records fallback cover
- *  without downgrading higher active access; assigning Standard is an
- *  explicit reset (revoke). */
-export async function assignTier(
-  userId: string, slot: TierSlot, durationDays: number | null, actor = "admin",
-): Promise<TierRow[]> {
-  if (slot === "standard") return revokeTier(userId, actor);
-  await grantEntitlement(userId, slot, requireExplicitDuration(durationDays), actor, "assign");
-  return listTiers();
+export async function listOffers(activeOnly = false): Promise<OfferRow[]> {
+  const db = await getDb();
+  const r = await db.prepare(
+    `SELECT id,tier,duration_days,price_idr,active,sort_order FROM community_tier_offers
+     WHERE community_id=? ${activeOnly ? "AND active=1" : ""}
+     ORDER BY tier,sort_order,duration_days`,
+  ).bind(COMMUNITY_ID).all<OfferRow>();
+  // Non-standard durations were deactivated by the v17 migration and
+  // can never be (re)created; hide any stragglers from sale lists.
+  return (r.results ?? []).filter((o) => !activeOnly
+    || o.duration_days === 30 || o.duration_days === 365 || o.duration_days === null);
 }
 
-export async function listOffers(activeOnly=false): Promise<OfferRow[]> {
-  const db=await getDb();
-  const r=await db.prepare(`SELECT id,tier,duration_days,price_idr,active,sort_order FROM community_tier_offers WHERE community_id=? ${activeOnly?"AND active=1":""} ORDER BY tier,sort_order,duration_days`).bind(COMMUNITY_ID).all<OfferRow>();
-  return r.results??[];
+/** Owner pricing: one price per tier per period (30/365/lifetime).
+ *  Upserting a period replaces that period's offer for the tier. */
+export async function upsertOffer(
+  o: { id?: string; tier: TierSlot; duration_days: number | null; price_idr: number; active?: boolean },
+  actor = "admin",
+) {
+  if (o.tier === "standard") throw new Error("Standard is free — no offer needed.");
+  const duration = requireOfferDuration(o.duration_days);
+  const db = await getDb();
+  const id = o.id || `${COMMUNITY_ID}:${o.tier}:${duration ?? "lifetime"}`;
+  // One active offer per tier+period: retire duplicates of the period.
+  await db.prepare(
+    `UPDATE community_tier_offers SET active = 0
+     WHERE community_id = ? AND tier = ? AND id <> ?
+       AND ((duration_days IS NULL AND ? IS NULL) OR duration_days = ?)`,
+  ).bind(COMMUNITY_ID, o.tier, id, duration, duration).run();
+  await db.prepare(
+    `INSERT INTO community_tier_offers (id,community_id,tier,duration_days,price_idr,active)
+     VALUES (?,?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET tier=excluded.tier,duration_days=excluded.duration_days,
+       price_idr=excluded.price_idr,active=excluded.active`,
+  ).bind(id, COMMUNITY_ID, o.tier, duration, o.price_idr, o.active === false ? 0 : 1).run();
+  await logAdmin(actor, "offer.upsert", id);
+  return listOffers();
 }
-export async function upsertOffer(o:{id?:string;tier:TierSlot;duration_days:number|null;price_idr:number;active?:boolean},actor="admin"){
-  const db=await getDb(); const id=o.id||`${COMMUNITY_ID}:${o.tier}:${o.duration_days??"lifetime"}:${crypto.randomUUID().slice(0,8)}`;
-  await db.prepare(`INSERT INTO community_tier_offers (id,community_id,tier,duration_days,price_idr,active) VALUES (?,?,?,?,?,?)
-    ON CONFLICT(id) DO UPDATE SET tier=excluded.tier,duration_days=excluded.duration_days,price_idr=excluded.price_idr,active=excluded.active`)
-   .bind(id,COMMUNITY_ID,o.tier,o.duration_days,o.price_idr,o.active===false?0:1).run();
-  await logAdmin(actor,"offer.upsert",id); return listOffers();
+export async function deleteOffer(id: string, actor = "admin") {
+  const db = await getDb();
+  await db.prepare("UPDATE community_tier_offers SET active=0 WHERE community_id=? AND id=?")
+    .bind(COMMUNITY_ID, id).run();
+  await logAdmin(actor, "offer.deactivate", id);
+  return listOffers();
 }
-export async function deleteOffer(id:string,actor="admin"){const db=await getDb();
-  await db.prepare("UPDATE community_tier_offers SET active=0 WHERE community_id=? AND id=?").bind(COMMUNITY_ID,id).run();
-  await logAdmin(actor,"offer.deactivate",id); return listOffers();}
-export interface GrantResult extends EffectiveEntitlement {
-  /** Expiry of the grant just recorded (null = lifetime grant). */
+
+// ---------- One active plan ----------
+interface PlanRow extends PlanState {
+  status: string;
+  points_total?: number;
+}
+const PLAN_SELECT = `SELECT status, tier, tier_expires_at AS expires_at,
+  pending_tier, pending_duration_days, pending_starts_at, pending_price_idr,
+  plan_price_idr AS price_idr, plan_duration_days AS duration_days, points_total
+  FROM community_memberships WHERE community_id = ? AND user_id = ?`;
+
+async function loadPlanRow(userId: string): Promise<PlanRow | null> {
+  const db = await getDb();
+  return db.prepare(PLAN_SELECT).bind(COMMUNITY_ID, userId).first<PlanRow>();
+}
+
+async function writePlan(userId: string, plan: ResolvedPlan | PlanTransition): Promise<void> {
+  const db = await getDb();
+  await db.prepare(
+    `UPDATE community_memberships SET tier = ?, tier_expires_at = ?,
+       pending_tier = ?, pending_duration_days = ?, pending_starts_at = ?,
+       pending_price_idr = ?, plan_price_idr = ?, plan_duration_days = ?
+     WHERE community_id = ? AND user_id = ?`,
+  ).bind(plan.tier, plan.expires_at, plan.pending_tier, plan.pending_duration_days,
+    plan.pending_starts_at, plan.pending_price_idr, plan.price_idr, plan.duration_days,
+    COMMUNITY_ID, userId).run();
+}
+
+/** Resolve + materialize lazy transitions (pending due, grace end). */
+export async function materializePlan(
+  userId: string, now = new Date(),
+): Promise<{ plan: ResolvedPlan; active: boolean; points: number }> {
+  const row = await loadPlanRow(userId);
+  if (!row || row.status !== "active")
+    return { plan: resolvePlan({ tier: "standard", expires_at: null }, now), active: false, points: 0 };
+  const plan = resolvePlan(row, now);
+  const changed = plan.tier !== row.tier || plan.expires_at !== (row.tier === "standard" ? null : row.expires_at)
+    || plan.pending_tier !== (row.pending_tier ?? null)
+    || plan.pending_starts_at !== (row.pending_starts_at ?? null);
+  if (changed && !plan.read_only) await writePlan(userId, plan);
+  // During grace the stored row keeps the expired plan (that is how
+  // grace is derived); it flips to Standard/pending when grace ends
+  // or a pending plan comes due.
+  return { plan, active: true, points: row.points_total ?? 0 };
+}
+
+/** Cron sweep: materialize due pending plans + ended grace periods. */
+export async function sweepPlanTransitions(now = new Date()): Promise<number> {
+  const db = await getDb();
+  const rows = await db.prepare(
+    `SELECT user_id FROM community_memberships
+     WHERE community_id = ? AND status = 'active'
+       AND ((pending_tier IS NOT NULL AND pending_starts_at IS NOT NULL AND pending_starts_at <= ?)
+         OR (tier IN ('premium','vip') AND tier_expires_at IS NOT NULL
+             AND tier_expires_at <= ?))
+     LIMIT 500`,
+  ).bind(COMMUNITY_ID, now.toISOString(),
+    new Date(now.getTime() - 3 * 86400000).toISOString()).all<{ user_id: string }>();
+  let n = 0;
+  for (const r of rows.results ?? []) { await materializePlan(r.user_id, now); n++; }
+  return n;
+}
+
+export interface GrantResult extends ResolvedPlan {
+  /** Expiry of the ledger grant just recorded (null = lifetime). */
   grant_expires_at: string | null;
   /** True when sourceRef already had a grant (idempotent retry). */
   duplicate: boolean;
-}
-
-async function loadGrants(userId: string): Promise<EntitlementGrant[]> {
-  const db = await getDb();
-  const rows = await db.prepare(
-    `SELECT tier, expires_at, revoked_at FROM community_entitlement_grants
-     WHERE community_id = ? AND user_id = ?`,
-  ).bind(COMMUNITY_ID, userId).all<EntitlementGrant>();
-  return rows.results ?? [];
-}
-
-/** Mirror the effective entitlement onto the membership row. The grants
- *  table is authoritative; the mirror keeps legacy reads/display honest
- *  at grant time (reads that matter resolve through grants). */
-async function syncMembershipMirror(userId: string, eff: EffectiveEntitlement): Promise<void> {
-  const db = await getDb();
-  await db.prepare(
-    "UPDATE community_memberships SET tier = ?, tier_expires_at = ? WHERE community_id = ? AND user_id = ?",
-  ).bind(eff.tier, eff.expires_at, COMMUNITY_ID, userId).run();
+  action: PlanTransition["action"];
+  credit_days: number;
+  explanation: string;
 }
 
 /**
- * THE one grant door (A2). Every path that gives paid access — payment
+ * THE one grant door. Every path that gives paid access — payment
  * fulfillment, invite redeem, admin assign, bulk tier, trial — goes
- * through here with an explicit duration (days, or null = lifetime
- * chosen on purpose). Same-tier renewals stack; a lower grant recorded
- * under a higher active tier becomes fallback cover and never
- * downgrades; a timed higher grant expiring falls back to a lifetime
- * lower grant. sourceRef (e.g. payment order id) makes retries
- * idempotent: one grant per source reference, forever.
+ * through here and applies the one-plan transition (extend / upgrade
+ * with credit / scheduled downgrade) plus a ledger row. sourceRef
+ * (e.g. payment order id) makes retries idempotent.
  */
 export async function grantEntitlement(
   userId: string, slot: TierSlot, durationDays: number | null,
   actor = "admin", source = "admin",
-  opts: { sourceRef?: string | null; log?: boolean; now?: Date } = {},
+  opts: {
+    sourceRef?: string | null; log?: boolean; now?: Date;
+    price_idr?: number | null; mode?: "scheduled" | "immediate";
+    /** Checkout-promised transition, applied verbatim when the plan
+     *  it was quoted against is still current (adapter checks). */
+    snapshot?: PlanTransition;
+  } = {},
 ): Promise<GrantResult> {
   const duration = requireExplicitDuration(durationDays);
   if (tierRank(slot) === 0) throw new Error("Standard is free — no grant needed.");
   const db = await getDb();
-  const member = await db.prepare(
-    "SELECT status FROM community_memberships WHERE community_id = ? AND user_id = ?",
-  ).bind(COMMUNITY_ID, userId).first<{ status: string }>();
-  if (!member || member.status !== "active") throw new Error("That member is not active.");
   const now = opts.now ?? new Date();
+  const { plan: current, active } = await materializePlan(userId, now);
+  if (!active) throw new Error("That member is not active.");
   if (opts.sourceRef) {
     const existing = await db.prepare(
       "SELECT expires_at FROM community_entitlement_grants WHERE source = ? AND source_ref = ?",
     ).bind(source, opts.sourceRef).first<{ expires_at: string | null }>();
-    if (existing) {
-      const eff = effectiveEntitlement(await loadGrants(userId), now);
-      await syncMembershipMirror(userId, eff);
-      return { ...eff, grant_expires_at: existing.expires_at, duplicate: true };
-    }
+    if (existing)
+      return { ...current, grant_expires_at: existing.expires_at, duplicate: true,
+        action: "noop", credit_days: 0, explanation: "Already applied." };
   }
-  const grants = await loadGrants(userId);
-  const expiresAt = grantExpiry(grants, slot, duration, now);
-  const inserted = await db.prepare(
-    `INSERT OR IGNORE INTO community_entitlement_grants
-       (id, community_id, user_id, tier, duration_days, expires_at, source, source_ref, actor, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(crypto.randomUUID(), COMMUNITY_ID, userId, slot, duration, expiresAt,
-    source, opts.sourceRef ?? null, actor, now.toISOString()).run() as { meta?: { changes?: number } };
-  const duplicate = !(inserted.meta?.changes ?? 0);
-  const eff = effectiveEntitlement(
-    duplicate ? await loadGrants(userId)
-      : [...grants, { tier: slot, expires_at: expiresAt }],
-    now,
-  );
-  await syncMembershipMirror(userId, eff);
+  const offers = await listOffers(true).catch(() => [] as OfferRow[]);
+  const transition = opts.snapshot ?? planTransition(current, {
+    tier: slot, duration_days: duration, price_idr: opts.price_idr ?? null,
+    mode: opts.mode,
+    old_daily_price: dailyPrice(current.price_idr, current.duration_days)
+      ?? offerDailyPrice(offers, current.tier),
+    new_daily_price: dailyPrice(opts.price_idr, duration)
+      ?? offerDailyPrice(offers, slot),
+  }, now);
+  const grantExpiry = transition.action === "downgrade-scheduled"
+    ? (transition.pending_duration_days === null || !transition.pending_starts_at ? null
+      : new Date(new Date(transition.pending_starts_at).getTime()
+        + transition.pending_duration_days * 86400000).toISOString())
+    : transition.expires_at;
+  let duplicate = false;
+  if (transition.action !== "noop") {
+    const inserted = await db.prepare(
+      `INSERT OR IGNORE INTO community_entitlement_grants
+         (id, community_id, user_id, tier, duration_days, expires_at, source, source_ref, actor, created_at, amount_idr, credit_days)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(crypto.randomUUID(), COMMUNITY_ID, userId, slot, duration, grantExpiry,
+      source, opts.sourceRef ?? null, actor, now.toISOString(),
+      opts.price_idr ?? null, transition.credit_days).run() as { meta?: { changes?: number } };
+    duplicate = !(inserted.meta?.changes ?? 0);
+    if (!duplicate) await writePlan(userId, transition);
+  }
+  const plan = duplicate ? current : resolvePlan(transition, now);
   if (!duplicate && opts.log !== false)
-    await logAdmin(actor, `member.tier.grant.${slot}`,
-      `${userId} ${duration === null ? "lifetime" : `${duration}d`} via ${source}`);
-  return { ...eff, grant_expires_at: expiresAt, duplicate };
+    await logAdmin(actor, `member.plan.${transition.action}`,
+      `${userId} ${slot} ${duration === null ? "lifetime" : `${duration}d`} via ${source}: ${transition.explanation}`);
+  return { ...plan, grant_expires_at: grantExpiry, duplicate,
+    action: transition.action, credit_days: transition.credit_days,
+    explanation: transition.explanation };
 }
 
-/** Explicit reset to Standard: revoke every grant (refund/admin path). */
+/** Admin assign. Paid slot needs an explicit duration; a lower slot is
+ *  a scheduled downgrade by default (mode immediate = forfeit now).
+ *  Standard resets immediately unless mode is scheduled. */
+export async function assignTier(
+  userId: string, slot: TierSlot, durationDays: number | null, actor = "admin",
+  mode: "scheduled" | "immediate" = "scheduled",
+): Promise<TierRow[]> {
+  if (slot === "standard") {
+    if (mode === "scheduled") await scheduleDowngrade(userId, "standard", actor);
+    else await revokeTier(userId, actor);
+    return listTiers();
+  }
+  await grantEntitlement(userId, slot, requireExplicitDuration(durationDays), actor, "assign", { mode });
+  return listTiers();
+}
+
+/** Free downgrade to Standard: scheduled at expiry by default, or
+ *  immediate with explicit forfeit. Paid downgrades go through
+ *  checkout/grantEntitlement so the pending plan is paid for. */
+export async function scheduleDowngrade(
+  userId: string, slot: TierSlot = "standard", actor = "member",
+  mode: "scheduled" | "immediate" = "scheduled",
+): Promise<ResolvedPlan> {
+  if (slot !== "standard") throw new Error("Paid downgrades go through checkout.");
+  const { plan: current, active } = await materializePlan(userId);
+  if (!active) throw new Error("That member is not active.");
+  const transition = planTransition(current, { tier: "standard", duration_days: null, mode });
+  await writePlan(userId, transition);
+  await logAdmin(actor, `member.plan.${transition.action}`, `${userId}: ${transition.explanation}`);
+  return resolvePlan(transition);
+}
+
+export async function cancelPendingPlan(userId: string, actor = "member"): Promise<ResolvedPlan> {
+  const { plan, active } = await materializePlan(userId);
+  if (!active) throw new Error("That member is not active.");
+  const cleared = { ...plan, pending_tier: null, pending_duration_days: null,
+    pending_starts_at: null, pending_price_idr: null };
+  await writePlan(userId, cleared);
+  await logAdmin(actor, "member.plan.pending-cancelled", userId);
+  return cleared;
+}
+
+/** Explicit reset to Standard: revoke ledger grants + clear the plan
+ *  (refund/admin path). History rows stay, marked revoked. */
 export async function revokeTier(userId: string, actor = "admin", opts: { log?: boolean } = {}) {
   const db = await getDb();
   await db.prepare(
     "UPDATE community_entitlement_grants SET revoked_at = ? WHERE community_id = ? AND user_id = ? AND revoked_at IS NULL",
   ).bind(new Date().toISOString(), COMMUNITY_ID, userId).run();
   await db.prepare(
-    "UPDATE community_memberships SET tier = 'standard', tier_expires_at = NULL WHERE community_id = ? AND user_id = ?",
+    `UPDATE community_memberships SET tier = 'standard', tier_expires_at = NULL,
+       pending_tier = NULL, pending_duration_days = NULL, pending_starts_at = NULL,
+       pending_price_idr = NULL, plan_price_idr = NULL, plan_duration_days = NULL
+     WHERE community_id = ? AND user_id = ?`,
   ).bind(COMMUNITY_ID, userId).run();
-  if (opts.log !== false) await logAdmin(actor, "member.tier.revoke", userId);
+  if (opts.log !== false) await logAdmin(actor, "member.plan.revoke", userId);
   return listTiers();
 }
 
@@ -179,8 +307,11 @@ export async function trialClaimed(userId: string) {
   return !!(await db.prepare("SELECT 1 AS x FROM community_trial_claims WHERE user_id = ?").bind(userId).first());
 }
 
+/** Trial: Premium 7 days, once, then Standard (grace read-only after). */
 export async function claimTrial(userId: string, slot: TierSlot = "premium", days = 7) {
-  if ((await memberTier(userId)) !== "standard") throw new Error("Trial is for Standard members");
+  const { plan, active } = await materializePlan(userId);
+  if (!active || plan.tier !== "standard" || plan.pending_tier)
+    throw new Error("Trial is for Standard members");
   const db = await getDb();
   const r: any = await db.prepare(
     "INSERT OR IGNORE INTO community_trial_claims (user_id, tier, claimed_at) VALUES (?, ?, ?)",
@@ -190,34 +321,29 @@ export async function claimTrial(userId: string, slot: TierSlot = "premium", day
     const grant = await grantEntitlement(userId, slot, days, "trial", "trial", { sourceRef: `trial:${userId}` });
     return grant.grant_expires_at;
   } catch (e) {
-    // Grant failed: do not burn the one trial.
     await db.prepare("DELETE FROM community_trial_claims WHERE user_id = ?").bind(userId).run();
     throw e;
   }
 }
 
-/** Effective entitlement for an active member (grants-resolved). */
-export async function memberEntitlement(userId: string): Promise<EffectiveEntitlement & { active: boolean }> {
-  const db = await getDb();
-  const row = await db.prepare(
-    `SELECT status,
-       ${effectiveTierSql("community_memberships.community_id", "community_memberships.user_id")} AS tier,
-       ${effectiveTierExpirySql("community_memberships.community_id", "community_memberships.user_id")} AS tier_expires_at
-     FROM community_memberships WHERE community_id = ? AND user_id = ?`,
-  ).bind(COMMUNITY_ID, userId).first<{ status: string; tier: string; tier_expires_at: string | null }>();
-  if (!row || row.status !== "active")
-    return { tier: "standard", expires_at: null, active: false };
-  const tier = (TIER_SLOTS as readonly string[]).includes(row.tier) ? row.tier as TierSlot : "standard";
-  return { tier, expires_at: tier === "standard" ? null : row.tier_expires_at, active: true };
-}
-
-/** Access segments for display: current tier, then fallback tiers. */
-export async function memberEntitlementTimeline(userId: string): Promise<EffectiveEntitlement[]> {
-  return entitlementTimeline(await loadGrants(userId));
+/** The member's one active plan (pending + grace included). */
+export async function memberEntitlement(
+  userId: string,
+): Promise<ResolvedPlan & { active: boolean }> {
+  const { plan, active } = await materializePlan(userId);
+  return { ...plan, active };
 }
 
 export async function memberTier(userId: string): Promise<TierSlot> {
   return (await memberEntitlement(userId)).tier;
+}
+
+/** Grace read-only write guard: post/comment/submit/RSVP/progress. */
+export async function assertPlanCanWrite(userId: string, role = 0): Promise<void> {
+  if (role >= 20) return;
+  const { plan } = await materializePlan(userId);
+  if (plan.read_only)
+    throw new Error("Your plan is in its 3-day grace period (read-only). Renew to post, comment, or submit again.");
 }
 
 export async function setOverride(
@@ -250,33 +376,19 @@ export async function setOverride(
 }
 
 // The one access check every gated resource uses (courses, events, ...).
-// Single query: tier + override together (was 2 sequential queries, and
-// the classroom grid called it per course = N+1).
 export async function checkAccess(
   userId: string,
   requiredTier: TierSlot,
   resourceType: string,
   resourceId: string,
 ): Promise<boolean> {
-  const db = await getDb();
-  const row = await db
-    .prepare(
-      `SELECT ${effectiveTierSql("m.community_id", "m.user_id")} AS tier,
-              EXISTS(SELECT 1 FROM community_overrides o
-                     WHERE o.user_id = ? AND o.resource_type = ? AND o.resource_id = ?) AS has_override
-       FROM community_memberships m
-       WHERE m.community_id = ? AND m.user_id = ? AND m.status = 'active'`,
-    )
-    .bind(userId, resourceType, resourceId, COMMUNITY_ID, userId)
-    .first<{ tier: string; has_override: number }>();
-  // P0: no active membership row = no access at all (was: defaulted to
-  // standard, so banned/left/non-members opened standard resources).
-  if (!row) return false;
-  return canAccess(row.tier, requiredTier, !!row.has_override);
+  const ctx = await gateContext(userId);
+  // P0: no active membership = no access at all.
+  if (!ctx.activeMember) return false;
+  return canAccess(ctx.tier, requiredTier, ctx.overrides.has(`${resourceType}:${resourceId}`));
 }
 
-// Batch: all override resource ids of one type for a user (grid pages
-// resolve access for N courses with this one query + memberTier).
+// Batch: all override resource ids of one type for a user.
 export async function overrideIds(userId: string, resourceType: string): Promise<Set<string>> {
   const db = await getDb();
   const rows = await db
@@ -286,35 +398,35 @@ export async function overrideIds(userId: string, resourceType: string): Promise
   return new Set((rows.results ?? []).map((r) => r.resource_id));
 }
 
-// Gate actor context in 2 queries: membership tier/points + all overrides.
+// Gate actor context: one-plan state (materialized) + points + overrides.
 export interface GateContext {
   activeMember: boolean; tier: TierSlot; tier_expires_at: string | null;
   points: number; level: number;
   overrides: Set<string>; // "type:id"
+  read_only: boolean;
+  pending_tier: TierSlot | null;
+  pending_starts_at: string | null;
 }
 export async function gateContext(userId: string | null): Promise<GateContext> {
-  const empty: GateContext = { activeMember: false, tier: "standard", tier_expires_at: null, points: 0, level: 1, overrides: new Set() };
+  const empty: GateContext = { activeMember: false, tier: "standard", tier_expires_at: null,
+    points: 0, level: 1, overrides: new Set(), read_only: false,
+    pending_tier: null, pending_starts_at: null };
   if (!userId) return empty;
   const db = await getDb();
-  const [row, ov] = await Promise.all([
-    db.prepare(
-      `SELECT ${effectiveTierSql("m.community_id", "m.user_id")} AS tier,
-              ${effectiveTierExpirySql("m.community_id", "m.user_id")} AS tier_expires_at,
-              m.points_total
-       FROM community_memberships m
-       WHERE m.community_id = ? AND m.user_id = ? AND m.status = 'active'`,
-    ).bind(COMMUNITY_ID, userId).first<{ tier: string; tier_expires_at: string | null; points_total: number }>(),
+  const [{ plan, active, points }, ov] = await Promise.all([
+    materializePlan(userId),
     db.prepare("SELECT resource_type, resource_id FROM community_overrides WHERE user_id = ?")
       .bind(userId).all<{ resource_type: string; resource_id: string }>(),
   ]);
-  if (!row) return empty;
-  const points = row.points_total ?? 0;
-  const tier = (TIER_SLOTS as readonly string[]).includes(row.tier) ? row.tier as TierSlot : "standard";
+  if (!active) return empty;
   return {
     activeMember: true,
-    tier,
-    tier_expires_at: tier === "standard" ? null : row.tier_expires_at,
+    tier: plan.tier,
+    tier_expires_at: plan.expires_at,
     points, level: levelForPoints(points),
     overrides: new Set((ov.results ?? []).map((r) => `${r.resource_type}:${r.resource_id}`)),
+    read_only: plan.read_only,
+    pending_tier: plan.pending_tier,
+    pending_starts_at: plan.pending_starts_at,
   };
 }

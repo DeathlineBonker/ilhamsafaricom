@@ -1,9 +1,9 @@
-// A2 entitlement grants + community payment adapter (pure parts).
+// One active plan + community payment adapter (pure parts).
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
-  effectiveEntitlement, grantExpiry, inviteGrantNeeded, requireExplicitDuration,
+  inviteGrantNeeded, planTransition, requireExplicitDuration, resolvePlan,
 } from "../src/rules";
 import {
   communityDedupeKey, communityOrderMetadata, communityOrderView,
@@ -15,50 +15,32 @@ import type { Order } from "../../payment/src/orders";
 
 const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
 const now = new Date("2026-12-14T00:00:00Z");
-const grant = (tier: string, expires_at: string | null, revoked_at: string | null = null) =>
-  ({ tier, expires_at, revoked_at });
 
-describe("effectiveEntitlement (stacked grants)", () => {
-  test("lifetime Premium under timed VIP: VIP now, Premium after VIP expires", () => {
-    const grants = [grant("premium", null), grant("vip", "2027-01-13T00:00:00Z")];
-    expect(effectiveEntitlement(grants, now)).toEqual({ tier: "vip", expires_at: "2027-01-13T00:00:00Z" });
-    expect(effectiveEntitlement(grants, new Date("2027-02-01T00:00:00Z")))
-      .toEqual({ tier: "premium", expires_at: null });
+describe("one active plan (no fallback/timeline)", () => {
+  test("timed plan: active, then 3-day read-only grace, then Standard", () => {
+    const plan = { tier: "vip", expires_at: "2027-01-13T00:00:00Z" };
+    expect(resolvePlan(plan, now)).toMatchObject({ tier: "vip", read_only: false });
+    expect(resolvePlan(plan, new Date("2027-01-15T00:00:00Z")))
+      .toMatchObject({ tier: "vip", read_only: true, grace_until: "2027-01-16T00:00:00.000Z" });
+    expect(resolvePlan(plan, new Date("2027-01-17T00:00:00Z")))
+      .toMatchObject({ tier: "standard", expires_at: null, read_only: false });
   });
-  test("timed lower fallback: VIP expiry falls to still-active Premium, then Standard", () => {
-    const grants = [grant("vip", "2027-01-13T00:00:00Z"), grant("premium", "2027-06-01T00:00:00Z")];
-    expect(effectiveEntitlement(grants, new Date("2027-02-01T00:00:00Z")).tier).toBe("premium");
-    expect(effectiveEntitlement(grants, new Date("2027-07-01T00:00:00Z")))
-      .toEqual({ tier: "standard", expires_at: null });
+  test("scheduled downgrade activates at expiry, then grace, then Standard", () => {
+    const plan = { tier: "vip", expires_at: "2027-01-13T00:00:00Z",
+      pending_tier: "premium", pending_duration_days: 30,
+      pending_starts_at: "2027-01-13T00:00:00Z", pending_price_idr: 100000 };
+    expect(resolvePlan(plan, now)).toMatchObject({ tier: "vip", pending_tier: "premium" });
+    expect(resolvePlan(plan, new Date("2027-01-20T00:00:00Z")))
+      .toMatchObject({ tier: "premium", expires_at: "2027-02-12T00:00:00.000Z", pending_tier: null });
+    expect(resolvePlan(plan, new Date("2027-03-01T00:00:00Z")).tier).toBe("standard");
   });
-  test("lower grant never downgrades higher active; revoked grants ignored", () => {
-    const grants = [grant("vip", null), grant("premium", "2027-01-13T00:00:00Z")];
-    expect(effectiveEntitlement(grants, now).tier).toBe("vip");
-    expect(effectiveEntitlement([grant("vip", null, "2026-12-01T00:00:00Z")], now).tier).toBe("standard");
-  });
-  test("same tier: lifetime wins over timed, else latest expiry", () => {
-    expect(effectiveEntitlement(
-      [grant("premium", "2027-01-01T00:00:00Z"), grant("premium", null)], now).expires_at).toBeNull();
-    expect(effectiveEntitlement(
-      [grant("premium", "2027-01-01T00:00:00Z"), grant("premium", "2027-03-01T00:00:00Z")], now)
-      .expires_at).toBe("2027-03-01T00:00:00Z");
-  });
-});
-
-describe("grantExpiry (stacking)", () => {
-  test("same-tier renewal stacks on remaining time", () => {
-    expect(grantExpiry([grant("premium", "2027-01-13T00:00:00Z")], "premium", 30, now))
-      .toBe("2027-02-12T00:00:00.000Z");
-  });
-  test("upgrade starts now; lower fallback grant starts now, not deferred", () => {
-    expect(grantExpiry([grant("premium", null)], "vip", 30, now)).toBe("2027-01-13T00:00:00.000Z");
-    expect(grantExpiry([grant("vip", "2027-06-01T00:00:00Z")], "premium", 365, now))
-      .toBe("2027-12-14T00:00:00.000Z");
-  });
-  test("expired same-tier grant does not stack; lifetime is explicit null", () => {
-    expect(grantExpiry([grant("premium", "2026-01-01T00:00:00Z")], "premium", 30, now))
-      .toBe("2027-01-13T00:00:00.000Z");
-    expect(grantExpiry([], "vip", null, now)).toBeNull();
+  test("same-plan purchase extends from expiry; grace renews from now", () => {
+    const t = planTransition({ tier: "premium", expires_at: "2027-01-13T00:00:00Z" },
+      { tier: "premium", duration_days: 30, price_idr: 100000 }, now);
+    expect(t).toMatchObject({ action: "extend", expires_at: "2027-02-12T00:00:00.000Z" });
+    const grace = planTransition({ tier: "premium", expires_at: "2026-12-13T00:00:00Z" },
+      { tier: "premium", duration_days: 30, price_idr: 100000 }, now);
+    expect(grace.expires_at).toBe("2027-01-13T00:00:00.000Z");
   });
 });
 
@@ -72,22 +54,23 @@ describe("requireExplicitDuration (no silent lifetime)", () => {
   });
 });
 
-describe("inviteGrantNeeded", () => {
+describe("inviteGrantNeeded (one plan)", () => {
   test("lifetime cover at/above invite tier: do not consume", () => {
-    expect(inviteGrantNeeded([grant("premium", null)], "premium", 30, now)).toBe(false);
-    expect(inviteGrantNeeded([grant("vip", null)], "premium", null, now)).toBe(false);
+    expect(inviteGrantNeeded({ tier: "premium", expires_at: null }, "premium", 30, now)).toBe(false);
+    expect(inviteGrantNeeded({ tier: "vip", expires_at: null }, "premium", null, now)).toBe(false);
   });
-  test("timed VIP + lifetime Premium invite: needed (fallback cover)", () => {
-    expect(inviteGrantNeeded([grant("vip", "2027-01-13T00:00:00Z")], "premium", null, now)).toBe(true);
+  test("timed VIP + lifetime Premium invite: needed (scheduled pending)", () => {
+    expect(inviteGrantNeeded({ tier: "vip", expires_at: "2027-01-13T00:00:00Z" }, "premium", null, now)).toBe(true);
   });
-  test("higher timed covering whole invite window: not needed; longer invite: needed", () => {
-    const vipYear = [grant("vip", "2027-12-14T00:00:00Z")];
-    expect(inviteGrantNeeded(vipYear, "premium", 30, now)).toBe(false);
-    expect(inviteGrantNeeded([grant("vip", "2027-01-13T00:00:00Z")], "premium", 365, now)).toBe(true);
+  test("lifetime Premium + timed VIP invite: not consumed (would destroy lifetime)", () => {
+    expect(inviteGrantNeeded({ tier: "premium", expires_at: null }, "vip", 30, now)).toBe(false);
+    expect(inviteGrantNeeded({ tier: "premium", expires_at: null }, "vip", null, now)).toBe(true);
   });
-  test("same-tier timed invite stacks; standard invite never grants", () => {
-    expect(inviteGrantNeeded([grant("premium", "2027-01-13T00:00:00Z")], "premium", 30, now)).toBe(true);
-    expect(inviteGrantNeeded([], "standard", null, now)).toBe(false);
+  test("same downgrade already scheduled: not needed; standard invite never grants", () => {
+    const plan = { tier: "vip", expires_at: "2027-01-13T00:00:00Z",
+      pending_tier: "premium", pending_duration_days: 30, pending_starts_at: "2027-01-13T00:00:00Z" };
+    expect(inviteGrantNeeded(plan, "premium", 30, now)).toBe(false);
+    expect(inviteGrantNeeded({ tier: "standard", expires_at: null }, "standard", null, now)).toBe(false);
   });
 });
 
@@ -102,7 +85,7 @@ describe("parseCommunityOrderGrant (adapter fulfillment)", () => {
   test("metadata wins: tier + duration from metadata", () => {
     expect(parseCommunityOrderGrant(confirmed({
       metadata: { community_id: "sdq", tier: "vip", offer_id: "o1", duration_days: 365 },
-    }))).toEqual({ userId: "u1", slot: "vip", durationDays: 365 });
+    }))).toMatchObject({ userId: "u1", slot: "vip", durationDays: 365, mode: "scheduled" });
   });
   test("lifetime offer: explicit null duration grants lifetime", () => {
     expect(parseCommunityOrderGrant(confirmed({
@@ -115,7 +98,7 @@ describe("parseCommunityOrderGrant (adapter fulfillment)", () => {
         sourcePlugin: "community", productRef: "premium", title: "Premium membership",
         benefits: [], amountIdr: 100000, offerId: "o1", durationDays: 30,
       },
-    }))).toEqual({ userId: "u1", slot: "premium", durationDays: 30 });
+    }))).toMatchObject({ userId: "u1", slot: "premium", durationDays: 30 });
   });
   test("missing duration fails fulfillment instead of silent lifetime", () => {
     expect(() => parseCommunityOrderGrant(confirmed({}))).toThrow("missing its access duration");
@@ -152,7 +135,7 @@ describe("adapter order building helpers", () => {
   });
 });
 
-describe("A2 wiring (source guards)", () => {
+describe("one-plan wiring (source guards)", () => {
   test("handler registered in createPlugin and payment route isolate", () => {
     expect(src("plugins/community/src/plugin.ts")).toContain("registerCommunityPaymentHandler()");
     expect(src("src/pages/api/payment.ts")).toContain("registerCommunityPaymentHandler()");
@@ -169,12 +152,19 @@ describe("A2 wiring (source guards)", () => {
     expect(tiers).toContain("export async function grantEntitlement");
     expect(tiers).not.toContain("grantTier");
   });
-  test("effective tier SQL is grants-based with ISO now comparison", () => {
+  test("effective tier SQL is one-plan based, never grants/fallback", () => {
     const sql = effectiveTierSql("m.community_id", "m.user_id");
-    expect(sql).toContain("community_entitlement_grants");
+    expect(sql).toContain("community_memberships plan_m");
+    expect(sql).toContain("plan_m.pending_tier");
+    expect(sql).not.toContain("community_entitlement_grants");
     expect(sql).toContain("strftime('%Y-%m-%dT%H:%M:%SZ', 'now')");
-    expect(src("plugins/community/src/schema.ts")).toContain("community_entitlement_grants");
-    expect(src("plugins/community/src/schema.ts")).toContain("'backfill:' || community_id");
+    const schema = src("plugins/community/src/schema.ts");
+    expect(schema).toContain("migration-one-plan");
+    expect(schema).toContain("duration_days NOT IN (30, 365)");
+    // No fallback/timeline display remains on Plans.
+    const plans = src("src/pages/community/[slug]/plans.astro");
+    expect(plans).not.toContain("timeline");
+    expect(plans).toContain("read-only grace");
   });
   test("admin UI duration selectors default 30d with lifetime option", () => {
     const members = src("plugins/community/src/admin/MembersTab.tsx");

@@ -4,12 +4,12 @@
 // No auto-join: calling a read tool never creates a membership.
 import { COMMUNITY_SLUG } from "../constants";
 import {
-  canAccess, canReadInside, canReadPublic, resolveGate, safeErrorMessage,
+  canReadInside, canReadPublic, gateForResource, postGate, resolveGate, safeErrorMessage,
   type Community, type CourseRow, type EventRow, type GateActor,
   type LessonRow, type ModuleRow, type PostRow, type CommentRow,
 } from "../rules";
 import { getCommunityBySlug, membershipStatus, userStaffRole, viewerMembership } from "../store";
-import { gateContext, memberTier, overrideIds, type GateContext } from "../tiers";
+import { gateContext, type GateContext } from "../tiers";
 
 export class McpToolError extends Error {
   code: string;
@@ -207,27 +207,31 @@ export function filterEvent(e: EventRow, allowed: boolean) {
 }
 
 export async function publicEvent(e: EventRow, c: Caller) {
-  let allowed = c.staff;
-  if (!allowed && c.activeMember) {
-    const [tier, overrides] = await Promise.all([
-      memberTier(c.userId),
-      overrideIds(c.userId, "event"),
-    ]);
-    allowed = canAccess(tier, e.required_tier, overrides.has(e.id));
-  }
+  const gate = gateForResource(e);
+  const allowed = resolveGate(
+    [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+    gateActor(c, c.gate.overrides.has(`event:${e.id}`))).allowed;
   return filterEvent(e, allowed);
+}
+
+/** Post gate for MCP reads: author/staff/override or unified gate. */
+export function postAllowed(p: PostRow, c: Caller): boolean {
+  if (c.staff || p.author_id === c.userId) return true;
+  const gate = postGate(p);
+  return resolveGate(
+    [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+    gateActor(c, c.gate.overrides.has(`post:${p.id}`))).allowed;
 }
 
 /** Batch variant: resolve tier/overrides once for a whole event list. */
 export async function publicEvents(events: EventRow[], c: Caller) {
-  if (c.staff) return events.map((e) => filterEvent(e, true));
-  if (!c.activeMember) return events.map((e) => filterEvent(e, false));
-  const [tier, overrides] = await Promise.all([
-    memberTier(c.userId),
-    overrideIds(c.userId, "event"),
-  ]);
-  return events.map((e) =>
-    filterEvent(e, canAccess(tier, e.required_tier, overrides.has(e.id))));
+  return events.map((e) => {
+    const gate = gateForResource(e);
+    const allowed = resolveGate(
+      [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+      gateActor(c, c.gate.overrides.has(`event:${e.id}`))).allowed;
+    return filterEvent(e, allowed);
+  });
 }
 
 export { viewerMembership };

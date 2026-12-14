@@ -1,6 +1,7 @@
 // Slice 1 schema: the community parent plus its first two children.
 // Later slices add their own tables; nothing is created before it is needed.
 import { COMMUNITY_DESCRIPTION, COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_SLUG } from "./constants";
+import { migrateStackedGrants, type EntitlementGrant, type OfferRow } from "./rules";
 
 export type D1Prepared = {
   bind(...values: unknown[]): D1Prepared;
@@ -284,31 +285,47 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 16;
+export const SCHEMA_VERSION = 17;
 
 /**
- * SQL fragments for the effective (entitlement-aware) tier of a member
- * (A2). Highest-rank active grant wins; an expired timed higher grant
- * falls back to a still-active lower grant (e.g. lifetime Premium under
- * a timed VIP), never straight to Standard while a grant remains.
- * Expiry compares against an ISO-formatted now: SQLite datetime('now')
- * uses a space separator, which string-compares wrong against the
- * ISO 'T...Z' expiries we store. Callers pass column expressions, e.g.
- * effectiveTierSql("m.community_id", "m.user_id").
+ * SQL fragments for the member's ONE active plan (v17). The plan lives
+ * on the membership row (tier/tier_expires_at + pending_* for a
+ * scheduled downgrade); grants are ledger/history only and are never
+ * read here, so no fallback tier can reappear. A due pending plan
+ * resolves as active even before lazy/cron materialization, and a
+ * timed plan stays readable through its 3-day grace window
+ * (read-only enforcement is in the write paths). Expiry compares
+ * against ISO-formatted now: SQLite datetime('now') uses a space
+ * separator, which string-compares wrong against ISO 'T...Z' values.
  */
-const grantOrder = `ORDER BY CASE g.tier WHEN 'vip' THEN 2 WHEN 'premium' THEN 1 ELSE 0 END DESC,
-       (g.expires_at IS NULL) DESC, g.expires_at DESC LIMIT 1`;
-const grantWhere = (communityExpr: string, userExpr: string) =>
-  `g.community_id = ${communityExpr} AND g.user_id = ${userExpr}
-     AND g.revoked_at IS NULL
-     AND (g.expires_at IS NULL OR g.expires_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))`;
+const planPendingDue = `(plan_m.pending_tier IS NOT NULL AND plan_m.pending_starts_at IS NOT NULL
+     AND plan_m.pending_starts_at <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+     AND (plan_m.tier = 'standard'
+       OR (plan_m.tier_expires_at IS NOT NULL
+         AND plan_m.tier_expires_at <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))))`;
+const planPendingLive = `(plan_m.pending_tier IN ('premium', 'vip')
+     AND (plan_m.pending_duration_days IS NULL
+       OR julianday(plan_m.pending_starts_at) + plan_m.pending_duration_days + 3 > julianday('now')))`;
+const planLive = `(plan_m.tier IN ('premium', 'vip')
+     AND (plan_m.tier_expires_at IS NULL
+       OR plan_m.tier_expires_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 days')))`;
 export function effectiveTierSql(communityExpr: string, userExpr: string): string {
-  return `COALESCE((SELECT g.tier FROM community_entitlement_grants g
-     WHERE ${grantWhere(communityExpr, userExpr)} ${grantOrder}), 'standard')`;
+  return `COALESCE((SELECT CASE
+       WHEN ${planPendingDue} THEN CASE WHEN ${planPendingLive} THEN plan_m.pending_tier ELSE 'standard' END
+       WHEN ${planLive} THEN plan_m.tier ELSE 'standard' END
+     FROM community_memberships plan_m
+     WHERE plan_m.community_id = ${communityExpr} AND plan_m.user_id = ${userExpr}), 'standard')`;
 }
 export function effectiveTierExpirySql(communityExpr: string, userExpr: string): string {
-  return `(SELECT g.expires_at FROM community_entitlement_grants g
-     WHERE ${grantWhere(communityExpr, userExpr)} ${grantOrder})`;
+  return `(SELECT CASE
+       WHEN ${planPendingDue} THEN CASE
+         WHEN ${planPendingLive} AND plan_m.pending_duration_days IS NOT NULL
+           THEN strftime('%Y-%m-%dT%H:%M:%SZ', plan_m.pending_starts_at,
+             '+' || plan_m.pending_duration_days || ' days')
+         ELSE NULL END
+       WHEN ${planLive} THEN plan_m.tier_expires_at ELSE NULL END
+     FROM community_memberships plan_m
+     WHERE plan_m.community_id = ${communityExpr} AND plan_m.user_id = ${userExpr})`;
 }
 
 // v13 production bootstrap: the community row must exist before anything
@@ -636,6 +653,102 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
        FROM community_memberships
        WHERE tier IN ('premium', 'vip') AND status != 'left'`,
     ).run();
+    // v17 one active plan + unified resource gate.
+    // Membership row becomes the plan: tier/tier_expires_at (active),
+    // pending_* (scheduled downgrade), plan_*_basis (price basis for
+    // upgrade credit). Grants stay as ledger/history (+ amount/credit).
+    await addColumn("community_memberships", "pending_tier", "pending_tier TEXT");
+    await addColumn("community_memberships", "pending_duration_days", "pending_duration_days REAL");
+    await addColumn("community_memberships", "pending_starts_at", "pending_starts_at TEXT");
+    await addColumn("community_memberships", "pending_price_idr", "pending_price_idr INTEGER");
+    await addColumn("community_memberships", "plan_price_idr", "plan_price_idr INTEGER");
+    await addColumn("community_memberships", "plan_duration_days", "plan_duration_days REAL");
+    await addColumn("community_entitlement_grants", "amount_idr", "amount_idr INTEGER");
+    await addColumn("community_entitlement_grants", "credit_days", "credit_days REAL");
+    // Unified gate {audience, level} on quest/event/category/post.
+    // Category default 'free' preserves the public feed; post NULL
+    // inherits its category. Quest/event backfill from required_tier.
+    await addColumn("community_quests", "gate_tier", "gate_tier TEXT");
+    await addColumn("community_events", "gate_tier", "gate_tier TEXT");
+    await addColumn("community_categories", "gate_tier", "gate_tier TEXT");
+    await addColumn("community_categories", "gate_level", "gate_level INTEGER NOT NULL DEFAULT 0");
+    await addColumn("community_categories", "gate_read_only", "gate_read_only INTEGER NOT NULL DEFAULT 0");
+    await addColumn("community_posts", "gate_tier", "gate_tier TEXT");
+    await addColumn("community_posts", "gate_level", "gate_level INTEGER NOT NULL DEFAULT 0");
+    for (const statement of [
+      `UPDATE community_quests SET gate_tier = CASE required_tier
+         WHEN 'premium' THEN 'premium' WHEN 'vip' THEN 'vip' ELSE 'member' END
+       WHERE gate_tier IS NULL`,
+      `UPDATE community_events SET gate_tier = CASE required_tier
+         WHEN 'premium' THEN 'premium' WHEN 'vip' THEN 'vip' ELSE 'member' END
+       WHERE gate_tier IS NULL`,
+      "UPDATE community_categories SET gate_tier = 'free' WHERE gate_tier IS NULL",
+      // Owner pricing is 30/365/lifetime only: retire free-form offers.
+      `UPDATE community_tier_offers SET active = 0
+       WHERE tier = 'standard' OR (duration_days IS NOT NULL AND duration_days NOT IN (30, 365))`,
+    ]) await db.prepare(statement).run();
+    // Stacked grants -> one plan per member (migrateStackedGrants:
+    // highest tier, lower value converted to credit days or preserved
+    // as a pending plan; grant history rows are untouched).
+    {
+      const offerRows = (await db.prepare(
+        "SELECT id, tier, duration_days, price_idr, active, sort_order FROM community_tier_offers WHERE community_id = ?",
+      ).bind(COMMUNITY_ID).all<OfferRow>()).results ?? [];
+      const offers = offerRows.filter((o) => o && typeof o.tier === "string");
+      const memberRows = (await db.prepare(
+        `SELECT user_id, status, tier, tier_expires_at FROM community_memberships
+         WHERE community_id = ?`,
+      ).bind(COMMUNITY_ID).all<{ user_id: string; status: string; tier: string; tier_expires_at: string | null }>()).results ?? [];
+      const grantRows = (await db.prepare(
+        `SELECT user_id, tier, expires_at, revoked_at FROM community_entitlement_grants
+         WHERE community_id = ? AND revoked_at IS NULL`,
+      ).bind(COMMUNITY_ID).all<EntitlementGrant & { user_id: string }>()).results ?? [];
+      const grantsByUser = new Map<string, EntitlementGrant[]>();
+      for (const g of grantRows) {
+        if (!g || typeof g.user_id !== "string" || typeof g.tier !== "string") continue;
+        (grantsByUser.get(g.user_id) ?? grantsByUser.set(g.user_id, []).get(g.user_id)!).push(g);
+      }
+      const now = new Date();
+      for (const m of memberRows) {
+        if (!m || typeof m.user_id !== "string") continue;
+        const grants = grantsByUser.get(m.user_id) ?? [];
+        if (m.status !== "active") {
+          await db.prepare(
+            `UPDATE community_memberships SET tier = 'standard', tier_expires_at = NULL,
+               pending_tier = NULL, pending_duration_days = NULL, pending_starts_at = NULL,
+               pending_price_idr = NULL, plan_price_idr = NULL, plan_duration_days = NULL
+             WHERE community_id = ? AND user_id = ?`,
+          ).bind(COMMUNITY_ID, m.user_id).run();
+          continue;
+        }
+        // Paid membership with no grant rows (defensive): keep its plan.
+        const keepExisting = !grants.length && (m.tier === "premium" || m.tier === "vip")
+          && (m.tier_expires_at === null
+            || new Date(m.tier_expires_at).getTime() + 3 * 86400000 > now.getTime());
+        const plan = keepExisting
+          ? { tier: m.tier, expires_at: m.tier_expires_at, pending_tier: null,
+              pending_duration_days: null, pending_starts_at: null, pending_price_idr: null,
+              price_idr: null, duration_days: null, credit_days: 0 }
+          : migrateStackedGrants(grants, offers, now);
+        await db.prepare(
+          `UPDATE community_memberships SET tier = ?, tier_expires_at = ?,
+             pending_tier = ?, pending_duration_days = ?, pending_starts_at = ?,
+             pending_price_idr = ?, plan_price_idr = ?, plan_duration_days = ?
+           WHERE community_id = ? AND user_id = ?`,
+        ).bind(plan.tier, plan.expires_at, plan.pending_tier, plan.pending_duration_days,
+          plan.pending_starts_at, plan.pending_price_idr, plan.price_idr, plan.duration_days,
+          COMMUNITY_ID, m.user_id).run();
+        if (plan.tier !== "standard") {
+          await db.prepare(
+            `INSERT OR IGNORE INTO community_entitlement_grants
+               (id, community_id, user_id, tier, duration_days, expires_at, source, source_ref, actor, created_at, amount_idr, credit_days)
+             VALUES (?, ?, ?, ?, ?, ?, 'migration-one-plan', ?, 'migration', ?, ?, ?)`,
+          ).bind(`one-plan:${COMMUNITY_ID}:${m.user_id}`, COMMUNITY_ID, m.user_id, plan.tier,
+            plan.duration_days, plan.expires_at, `one-plan:${COMMUNITY_ID}:${m.user_id}`,
+            now.toISOString(), plan.price_idr, plan.credit_days).run();
+        }
+      }
+    }
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

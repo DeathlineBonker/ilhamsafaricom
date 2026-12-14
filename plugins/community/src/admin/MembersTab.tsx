@@ -117,7 +117,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
       title: `Change tier for ${name || "this member"}?`,
       body: slot === "standard"
         ? `${TIER_LABELS[current as keyof typeof TIER_LABELS] ?? current} → Standard. All paid access is revoked immediately.`
-        : `Grant ${TIER_LABELS[slot as keyof typeof TIER_LABELS] ?? slot} for ${grantDurationLabel}. A lower grant never removes higher active access — use Revoke plan to reset.`,
+        : `Grant ${TIER_LABELS[slot as keyof typeof TIER_LABELS] ?? slot} for ${grantDurationLabel}. One active plan: same plan extends, upgrade converts remaining value to credit days, a lower plan is scheduled after the current expiry. Use Revoke plan to reset now.`,
       confirmLabel: "Change tier",
     }))) {
       void load(); // reset the select to the real value
@@ -386,7 +386,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
               {detail.is_owner ? <Badge variant="sage">Owner</Badge> : (detail.staff_role??0)>=20 ? <Badge variant="muted">Admin</Badge> : null}
             </h3>
             <p className="cm-muted" style={{ marginTop: 4 }}>
-              {detail.email} · joined {detail.joined_at.slice(0, 10)}{detail.tier!=='standard' ? detail.tier_expires_at ? ` · access until ${detail.tier_expires_at.slice(0,10)}` : ' · Lifetime access' : ''}
+              {detail.email} · joined {detail.joined_at.slice(0, 10)}{detail.tier!=='standard' ? detail.tier_expires_at ? ` · ${detail.tier} until ${detail.tier_expires_at.slice(0,10)}` : ` · Lifetime ${detail.tier}` : ' · Standard'}{detail.pending_tier ? ` · then ${detail.pending_tier} from ${detail.pending_starts_at?.slice(0,10)}` : ''}
               {" · "}{detail.post_count} posts · {detail.comment_count} comments · {detail.lessons_done} lessons done
             </p>
 

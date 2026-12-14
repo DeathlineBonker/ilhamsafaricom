@@ -33,7 +33,7 @@ const fmt = (iso: string, tz: string) =>
 interface Draft {
   id?: string; title: string; description: string; starts: string; ends: string;
   timezone: string; location: string; join_url: string; cover_url: string;
-  required_tier: TierSlot; status: "draft" | "published";
+  required_tier: TierSlot; gate_tier: string; gate_level: number; status: "draft" | "published";
 }
 // Smart defaults (audit v2): reuse last timezone/tier/location/duration.
 const lastEvent = (): Partial<Draft> & { durationMin?: number } => {
@@ -50,7 +50,7 @@ const blank = (): Draft => {
     starts: toLocalInput(start.toISOString(), tz),
     ends: toLocalInput(end.toISOString(), tz),
     timezone: tz, location: last.location ?? "", join_url: last.join_url ?? "", cover_url: "",
-    required_tier: last.required_tier ?? "standard", status: "draft",
+    required_tier: last.required_tier ?? "standard", gate_tier: "member", gate_level: 0, status: "draft",
   };
 };
 
@@ -81,7 +81,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
       starts: toLocalInput(found.starts_at, found.timezone),
       ends: toLocalInput(found.ends_at, found.timezone),
       timezone: found.timezone, location: found.location, join_url: found.join_url, cover_url: found.cover_url ?? "",
-      required_tier: found.required_tier, status: found.status === "published" ? "published" : "draft",
+      required_tier: found.required_tier, gate_tier: found.gate_tier ?? "member", gate_level: found.gate_level ?? 0, status: found.status === "published" ? "published" : "draft",
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [events, selection]);
@@ -104,7 +104,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
         starts_at: fromLocalInput(draft.starts, draft.timezone),
         ends_at: fromLocalInput(draft.ends, draft.timezone),
         timezone: draft.timezone, location: draft.location, join_url: draft.join_url.trim(), cover_url: draft.cover_url.trim(),
-        required_tier: draft.required_tier, status: publish ? "published" : draft.status,
+        required_tier: draft.required_tier, gate_tier: draft.gate_tier, gate_level: draft.gate_level, status: publish ? "published" : draft.status,
       };
       await call("events", body);
       try { localStorage.setItem("sdq-last-event", JSON.stringify({
@@ -203,11 +203,22 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
               </select>
             </div>
             <div className="cm-field">
-              <label>Required tier</label>
-              <select value={draft.required_tier}
-                onChange={(e) => edit({ required_tier: e.target.value as TierSlot })}>
-                {(Object.keys(TIER_LABELS) as TierSlot[]).map((slot) =>
-                  <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
+              <label>Audience</label>
+              <select value={draft.gate_tier}
+                onChange={(e) => edit({ gate_tier: e.target.value })}>
+                <option value="free">Free (visitor)</option>
+                <option value="member">Members (Standard+)</option>
+                <option value="premium">Premium</option>
+                <option value="vip">VIP</option>
+              </select>
+            </div>
+            <div className="cm-field">
+              <label>Minimum level</label>
+              <select value={draft.gate_level}
+                onChange={(e) => edit({ gate_level: Number(e.target.value) })}>
+                {Array.from({ length: 10 }, (_, i) => (
+                  <option key={i} value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>
+                ))}
               </select>
             </div>
             <div className="cm-field">

@@ -12,6 +12,7 @@ import { listMembers } from "../../../../plugins/community/src/members";
 import { canReadPublic, richExcerpt } from "../../../../plugins/community/src/rules";
 import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { gateContext } from "../../../../plugins/community/src/tiers";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
@@ -30,9 +31,12 @@ if (q) {
   if (!rl.success) return tooManyRequests(rl.retryAfter);
 }
 const needle = q.toLowerCase();
+const ctx = await gateContext(user?.id ?? null);
 const [feed, courses, members] = q
   ? await Promise.all([
-      listPosts(null, 1, 20, q),
+      listPosts(null, 1, 20, q, "default",
+        { userId: user?.id, tier: ctx.tier, level: ctx.level,
+          activeMember: ctx.activeMember, staff: (user?.role ?? 0) >= 20 }),
       listCourses(user?.id ?? null).then((cs) =>
         cs.filter((c) => `${c.title} ${c.description}`.toLowerCase().includes(needle))),
       isActiveMember

@@ -5,9 +5,9 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listQuests, listSubmissions } from "../../../../plugins/community/src/gamification";
-import { TIER_LABELS, canAccess, canReadInside, linkify } from "../../../../plugins/community/src/rules";
+import { canReadInside, gateForResource, gateLabel, linkify, resolveGate } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
-import { memberTier, overrideIds } from "../../../../plugins/community/src/tiers";
+import { gateContext } from "../../../../plugins/community/src/tiers";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
@@ -17,14 +17,18 @@ const user = Astro.locals.user;
 const memberStatus = user ? await ensureMember(community.id, user) : null;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
-const [memberCount, quests, tier, overrides] = await Promise.all([
+const [memberCount, quests, ctx] = await Promise.all([
   countMembers(community.id),
   listQuests(user?.id ?? null),
-  user ? memberTier(user.id) : Promise.resolve("standard" as const),
-  user ? overrideIds(user.id, "quest") : Promise.resolve(new Set<string>()),
+  gateContext(user?.id ?? null),
 ]);
-const unlocked = quests.map((q) =>
-  !!user && ((user.role ?? 0) >= 20 || canAccess(tier, q.required_tier, overrides.has(q.id))));
+const gateOf = (q: (typeof quests)[number]) => gateForResource(q);
+const unlocked = quests.map((q) => {
+  const gate = gateOf(q);
+  return resolveGate([{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+    { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
+      staff: (user?.role ?? 0) >= 20, override: ctx.overrides.has(`quest:${q.id}`) }).allowed;
+});
 // Slice 4: mentor review queue right in the Quests tab (staff only).
 const reviewQueue = (user?.role ?? 0) >= 20
   ? await listSubmissions("pending").catch(() => []) : [];
@@ -68,7 +72,7 @@ const statusLabel: Record<string, string> = {
         </div>
         {q.description && <p class="quest__desc" set:html={linkify(q.description, { youtube: true })} />}
         <p class="quest__meta">
-          {TIER_LABELS[q.required_tier]} · {q.approved_count} completed
+          {gateLabel(gateOf(q))} · {q.approved_count} completed
           {q.my_status && <> · <strong>{statusLabel[q.my_status] ?? q.my_status}</strong></>}
         </p>
         {q.my_status === "pending" && q.my_submission_id && (
@@ -82,8 +86,10 @@ const statusLabel: Record<string, string> = {
           <a class="quest__cta" href={`${COMMUNITY_PATH}/join`}>Join to start</a>
         ) : !unlocked[i] ? (
           <a class="quest__cta quest__cta--locked" href={`${COMMUNITY_PATH}/plans`}>
-            Unlock with {TIER_LABELS[q.required_tier]}
+            Unlock with {gateLabel(gateOf(q))}
           </a>
+        ) : ctx.read_only ? (
+          <p class="quest__note">Your plan is in its 3-day grace period (read-only). <a href={`${COMMUNITY_PATH}/plans`}>Renew</a> to submit again.</p>
         ) : q.my_status !== "approved" && (
           <details class="submit" open={q.my_status === "rejected"}>
             <summary>{q.my_status === "pending" ? "Update submission" : "Submit your work"}</summary>
