@@ -181,6 +181,12 @@ const groups = [
               </div>
             )}
             <nav class="prevnext" aria-label="Lesson navigation">
+              {nav.prev ? (
+                <a class="prevnext__card" href={lessonPath(course.id, nav.prev.id)} data-prev-lesson rel="prev">
+                  <small>Previous</small>
+                  <strong>{nav.prev.title}</strong>
+                </a>
+              ) : <span class="prevnext__card prevnext__card--empty" aria-hidden="true"></span>}
               {nav.next ? (
                 <a class="prevnext__card prevnext__card--next" href={lessonPath(course.id, nav.next.id)} data-next-lesson rel="next">
                   <small>Next</small>
@@ -276,7 +282,7 @@ const groups = [
   .side__row.active { background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface)); color: var(--color-text); font-weight: 600; }
   .side__lesson { flex: 1; min-width: 0; display: block; padding: 10px; color: inherit; text-decoration: none; font-size: 14px; overflow-wrap: anywhere; }
   .lesson__pos { margin: 0 0 6px; font-size: 12.5px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; opacity: 0.55; }
-  .prevnext { display: grid; grid-template-columns: 1fr; gap: 12px; margin-top: 28px; }
+  .prevnext { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 28px; }
   .prevnext__card { display: flex; flex-direction: column; gap: 3px; min-height: 64px; justify-content: center; padding: 12px 16px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
   a.prevnext__card:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
   .prevnext__card--next { text-align: right; align-items: end; }

@@ -118,13 +118,10 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
     <form id="composer">
       <div class="composer__head">
         <span class="composer__avatar">{(user.name || user.email || "?").split(" ").map((w: string) => w[0]).slice(0, 2).join("").toUpperCase()}</span>
-        <div class="composer__editor" data-wys data-name="content" data-title-first data-hint data-label="Write a post" data-placeholder="Write something — first line is the title"></div>
+        <div class="composer__editor" data-wys data-name="content" data-title-first data-label="Write a post" data-placeholder="Write something — first line is the title"></div>
       </div>
-      <div class="composer__row" hidden>
-        <select name="category_slug" aria-label="Post category">
-          <option value="">No category</option>
-          {categories.map((c) => <option value={c.slug} selected={c.slug === category}>{c.label}</option>)}
-        </select>
+      <div class="composer__row composer__row--end" hidden>
+        <input type="hidden" name="category_slug" value={category ?? ""} />
         <span class="composer__actions">
           <button type="button" id="composer-cancel" class="composer__cancel">Cancel</button>
           <button type="submit">Post</button>
@@ -153,7 +150,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
     </nav>
     <details class="sort-menu">
       <summary aria-label="Sort posts" title="Sort"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></summary>
-      <nav class="sort" aria-label="Sort posts"> aria-label="Sort posts">
+      <nav class="sort" aria-label="Sort posts">
       <a href={feedHref({ sort: "default" })} class:list={[{ "is-active": sort === "default" }]}>Default</a>
       <a href={feedHref({ sort: "new" })} class:list={[{ "is-active": sort === "new" }]}>New</a>
       <a href={feedHref({ sort: "top" })} class:list={[{ "is-active": sort === "top" }]}>Top</a>
@@ -329,7 +326,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
     border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent;
   }
   .composer__row[hidden] { display: none; }
-  .composer__row { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .composer__row--end{justify-content:flex-end} .composer__row { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
   .composer__broadcast { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; font-weight: 600; min-height: 44px; cursor: pointer; }
   .composer__broadcast input { width: 20px; height: 20px; }
   .composer__actions{display:inline-flex;gap:10px;align-items:center} .composer__cancel{background:none!important;color:inherit!important;opacity:.65} .composer__cancel:hover{opacity:1} .composer__row button { padding: 8px 20px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; background: #3f5244; color: #fbf9f5; } .composer__row button:disabled { opacity: 0.55; }
@@ -338,8 +335,8 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   .composer__cat { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; flex-wrap: wrap; }
   .composer__cat button { min-height: 44px; background: none; border: 0; color: #2563eb; font: inherit; font-weight: 650; cursor: pointer; }
   .form-note { font-size: 13px; opacity: 0.75; }
-  .pills-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 18px; }
-  .pill--extra{display:none} .pills--expanded .pill--extra{display:inline-flex} .pills--expanded{flex-wrap:wrap!important;overflow:visible} button.pill{border:0;cursor:pointer;font:inherit} .sort-menu{position:relative;margin-left:auto} .sort-menu summary{list-style:none;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:50%} .sort-menu summary::-webkit-details-marker{display:none} .sort-menu summary:hover{background:color-mix(in srgb,currentColor 8%,transparent)} .sort-menu .sort{position:absolute;right:0;top:44px;z-index:30;flex-direction:column;min-width:150px;padding:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:12px;background:var(--color-surface,#fff);box-shadow:0 12px 32px rgb(0 0 0/.14)} .pills { display: flex; flex-wrap: nowrap; gap: 8px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; } .pills::-webkit-scrollbar{display:none} .pill{white-space:nowrap;flex:none} .sort{flex:none;margin-left:auto}
+  .pills-row { display: flex; flex-wrap: nowrap; gap: 10px; align-items: center; margin-bottom: 18px; }
+  .pill--extra{display:none} .pills--expanded .pill--extra{display:inline-flex} .pills--expanded{flex-wrap:nowrap;overflow-x:auto} button.pill{border:0;cursor:pointer;font:inherit} .sort-menu{position:relative;margin-left:auto} .sort-menu summary{list-style:none;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:50%} .sort-menu summary::-webkit-details-marker{display:none} .sort-menu summary:hover{background:color-mix(in srgb,currentColor 8%,transparent)} .sort-menu .sort{position:absolute;right:0;top:44px;z-index:30;flex-direction:column;min-width:150px;padding:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:12px;background:var(--color-surface,#fff);box-shadow:0 12px 32px rgb(0 0 0/.14)} .pills { display: flex; flex-wrap: nowrap; gap: 8px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; } .pills::-webkit-scrollbar{display:none} .pill{white-space:nowrap;flex:none} .sort{flex:none;margin-left:auto}
   .sort { display: flex; gap: 4px; }
   .sort a { padding: 6px 12px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: inherit; text-decoration: none; opacity: 0.65; }
   .sort a.is-active { background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface)); color: var(--color-text); opacity: 1; }
