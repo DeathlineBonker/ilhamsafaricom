@@ -4,11 +4,12 @@ Playbook agent-agnostic untuk repo ini. Bisa diikuti Muse, Lovable, Claude, atau
 
 ## 0. Prinsip
 
+- **Pembagian peran (keputusan owner, 2026-12-14): Muse yang menangani semua eksekusi end-to-end** — development, branch, PR, merge, deploy staging, deploy production, dan verifikasi live. **Owner menentukan arah, standar, dan kualitas project**, serta menyetujui kontrak sebelum eksekusi. Owner tidak lagi merge atau deploy manual.
 - Satu kontrak satu waktu, berurutan. Tidak ada parallel development.
 - Pahami dulu sampai ke atomnya, buat kontrak (file apa yang berubah), tunjukkan di chat, tunggu persetujuan, baru eksekusi.
 - Jangan tulis kode repo sebelum kontrak disetujui.
 - Verifikasi dari keadaan sebenarnya (live), bukan dari memori. Sebelum menjawab status PR/repo/deploy, cek GitHub live.
-- Jangan pernah merge — owner yang merge manual di GitHub UI.
+- Pekerjaan dianggap selesai hanya setelah terpasang dan terverifikasi live di production — PR yang belum merge/deploy bukan hasil akhir. Laporkan status dengan jujur: apa yang sudah live, apa yang masih menunggu.
 - Rahasia (token, key) tidak pernah masuk repo atau chat. Token Mailketing diisi di Cloudflare secrets.
 
 ## 1. Development
@@ -35,7 +36,7 @@ npm run typecheck  # astro check
 
 - Workflow deploy staging: `.github/workflows/deploy-staging.yml` — jalan saat push ke `main` + manual.
   Urutan: checkout → install (`npm ci`) → typecheck → build → apply migrasi D1 → sync secrets → `wrangler deploy --env staging` (retry 3x untuk error 10021).
-- Workflow deploy production: `.github/workflows/deploy-production.yml` — pola sama, env production, hanya jalan manual atau setelah staging terbukti.
+- Workflow deploy production: `.github/workflows/deploy-production.yml` — pola sama, env production. Muse yang menjalankan deploy production setelah staging terbukti jalan; owner tidak perlu menekan tombol apa pun.
 - Secrets GitHub yang dibutuhkan: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `EMDASH_AUTH_SECRET`, `EMDASH_ENCRYPTION_KEY`, `EMDASH_PREVIEW_SECRET`, `EMDASH_OAUTH_GOOGLE_CLIENT_ID`, `EMDASH_OAUTH_GOOGLE_CLIENT_SECRET`, `EMDASH_TURNSTILE_SECRET_KEY`.
 - Perhatian: kondisi `if:` di workflow harus menyebut repo ini (`ilhamsafaricom`), bukan repo lama.
 
@@ -50,7 +51,7 @@ npm run typecheck  # astro check
 
 ## 5. E2E test
 
-- Hanya di staging, hanya akun dummy + data dummy. Production + akun asli owner tetap owner yang tes.
+- Hanya di staging, hanya akun dummy + data dummy. Production diverifikasi Muse dari live state (status HTTP, redirect, binding); tes dengan akun asli owner dilakukan owner bila memang hanya dia yang bisa, dan itu dilaporkan sebagai langkah tersisa, bukan dianggap selesai.
 - Yang harus dites: homepage + pricing + contact render; login dummy; kirim email test Mailketing; connected-apps; search (kalau sudah ada).
 - Playwright belum terpasang di semua mesin — install dulu (`npm i -D playwright` + download browser) saat setup e2e.
 
