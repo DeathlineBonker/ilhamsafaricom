@@ -22,7 +22,7 @@ import {
   editPostSchema,
   toggleLikeSchema,
 } from "../../../../plugins/community/src/rules";
-import { ensureMember, leaveCommunity } from "../../../../plugins/community/src/store";
+import { ensureMember, leaveCommunity, completeOnboarding } from "../../../../plugins/community/src/store";
 import { logAdmin } from "../../../../plugins/community/src/members";
 import { toggleProgress } from "../../../../plugins/community/src/classroom";
 import { setRsvp } from "../../../../plugins/community/src/events";
@@ -180,6 +180,9 @@ export const POST: APIRoute = async ({ locals, request }) => {
       if ((b.target_type !== "post" && b.target_type !== "comment") || !b.target_id)
         return json({ error: "Missing report target" }, 400);
       return json(await reportContent(author, b.target_type, b.target_id, String(b.reason ?? "")));
+    }
+    if (body.action === "complete-onboarding") {
+      return json(await completeOnboarding(user.id));
     }
     if (body.action === "mark-notifications-read") {
       return json(await markAllRead(user.id));

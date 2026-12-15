@@ -72,6 +72,8 @@ export function createPlugin() {
         // here every minute; reads also resolve them lazily/SQL-side.
         await (await import("./tiers")).sweepPlanTransitions().catch(()=>0);
         await sweepTierExpiryReminders().catch(()=>0);
+        const { sweepEventReminders } = await import("./email");
+        await sweepEventReminders().catch(()=>0);
         await drainOutbox((msg) => ctx.email.send(msg));
       },
     },
