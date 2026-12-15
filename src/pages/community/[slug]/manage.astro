@@ -1,6 +1,7 @@
 ---
-// Manage (Admin-in-Community): the React admin, embedded as an island
-// inside the community — the one place daily operations happen. Staff only,
+// Manage (Admin-in-Community): the React admin in its own workspace mode —
+// focus layout hides the member tabs/rail, the shell inside provides the
+// grouped sidebar, role identity, and the one way back. Staff only,
 // enforced here server-side; plugin APIs re-check permissions on every call.
 // The CMS dashboard Community page is just a signpost here (Slice 6).
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
@@ -8,7 +9,9 @@ import { CommunityAdmin } from "../../../../plugins/community/src/admin";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
-import { actorContext, isModeratorActor } from "../../../../plugins/community/src/admin-team";
+import { actorContext, isModeratorActor, isStaffActor } from "../../../../plugins/community/src/admin-team";
+import { listCategories, moderationQueue, pendingCounts } from "../../../../plugins/community/src/feed";
+import { manageRoleLabel } from "../../../../plugins/community/src/manage-nav";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
@@ -20,11 +23,32 @@ const viewer = await viewerMembership(user.id).catch(() => null);
 const actor = await actorContext(user.id, user.role ?? 0).catch(() => null);
 if (!actor || !isModeratorActor(actor)) return Astro.redirect(`${COMMUNITY_PATH}?notice=manage-staff`);
 await ensureMember(community.id, user);
+
+// Header identity + sidebar queue badges, computed server-side so the
+// shell is truthful on first paint. Staff get global counts; an assigned
+// moderator gets their scoped queue total (quests tab is not theirs).
+const staff = isStaffActor(actor);
+const [pending, scopedQueue, categories] = await Promise.all([
+  staff ? pendingCounts().catch(() => ({ moderation: 0, quests: 0 })) : Promise.resolve(null),
+  staff ? Promise.resolve(null) : moderationQueue(1, actor).catch(() => null),
+  !staff && actor.moderatorCategories.length > 0
+    ? listCategories().catch(() => [])
+    : Promise.resolve([]),
+]);
+const categoryLabels = categories
+  .filter((c) => actor.moderatorCategories.includes(c.id))
+  .map((c) => c.label);
+const roleLabel = manageRoleLabel({
+  isOwner: actor.isOwner, role: actor.role,
+  moderatorCategories: actor.moderatorCategories, categoryLabels,
+});
 ---
 
 <CommunityLayout title="Manage" community={community} isMember={true}
-  role={user.role ?? 0} activeTab="manage" rail={false}>
-  <CommunityAdmin client:only="react">
+  role={user.role ?? 0} activeTab="manage" rail={false} focus={true}>
+  <CommunityAdmin client:only="react" communityName={community.name} roleLabel={roleLabel}
+    pendingModeration={pending?.moderation ?? scopedQueue?.total ?? 0}
+    pendingQuests={pending?.quests ?? 0}>
     <div slot="fallback" class="manage-skeleton" role="status" aria-label="Loading Manage…">
       <span class="manage-skeleton__tabs"></span>
       <span class="manage-skeleton__bar manage-skeleton__bar--title"></span>

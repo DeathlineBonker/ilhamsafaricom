@@ -1,5 +1,7 @@
-// Community Manage shell (embedded in /community/sdq/manage): tabs + URL state (#tab or #tab/<selection>,
-// pushState so Back works) + dirty guard on tab switch. English only.
+// Community Manage shell (embedded in /community/sdq/manage): a separate
+// workspace mode — grouped sidebar (not a second tab row under the member
+// tabs) + URL state (#tab or #tab/<selection>, pushState so Back works) +
+// dirty guard on tab switch. English only.
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { call } from "./admin/api";
 import { css } from "./admin/styles";
@@ -16,17 +18,7 @@ const ResourcesTab = lazy(() => import("./admin/ResourcesTab").then((m) => ({ de
 const SettingsTab = lazy(() => import("./admin/SettingsTab").then((m) => ({ default: m.SettingsTab })));
 import type { CommunitySummary } from "./rules";
 import { COMMUNITY_PATH } from "./constants";
-
-const TABS = [
-  ["overview", "Overview"],
-  ["members", "Members"],
-  ["classroom", "Classroom"],
-  ["events", "Events"],
-  ["quests", "Quests"],
-  ["plans", "Plans & Invites"],
-  ["access", "Access"],
-  ["settings", "Settings"],
-] as const;
+import { MANAGE_TABS as TABS, visibleManageGroups } from "./manage-nav";
 
 function parseHash(): { tab: string; selection: string; params: string } {
   const [path, params = ""] = window.location.hash.replace("#", "").split("?");
@@ -38,7 +30,12 @@ function parseHash(): { tab: string; selection: string; params: string } {
   };
 }
 
-export function CommunityAdmin() {
+export function CommunityAdmin(props: {
+  communityName?: string;
+  roleLabel?: string;
+  pendingModeration?: number;
+  pendingQuests?: number;
+} = {}) {
   const [route, setRoute] = useState(parseHash);
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
   const isOwner = summary?.is_owner === true;
@@ -122,25 +119,49 @@ export function CommunityAdmin() {
 
   const slug = summary?.community.slug ?? "sdq";
   const tabProps = { notify, onDirtyChange };
+  const groups = visibleManageGroups((id) =>
+    assignedModerator ? (id === "overview" || id === "members") : !moderatorOnly || id === "overview");
+  const badgeFor = (id: string) =>
+    id === "overview" ? (props.pendingModeration ?? 0)
+    : id === "quests" ? (props.pendingQuests ?? 0) : 0;
   return (
     <div className="cm-root">
       <style>{css}</style>
       {dialog}
       {toast && <p className="cm-toast" role="status">{toast}</p>}
-      <div className="cm-tabs" role="tablist">
-        {TABS.filter(([id]) => assignedModerator ? (id === "overview" || id === "members") : !moderatorOnly || id === "overview").map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={route.tab === id}
-            className={route.tab === id ? "cm-tab--on" : ""}
-            onClick={() => void setTab(id)}
-          >
-            {label}
-          </button>
+      <header className="cm-manage-head">
+        <a className="cm-manage-back" href={COMMUNITY_PATH}>← Back to community</a>
+        <div className="cm-manage-title">
+          <h1>{props.communityName ?? summary?.community.name ?? "Community"} <span>Manage</span></h1>
+          {props.roleLabel && <span className="cm-badge cm-badge--sage">{props.roleLabel}</span>}
+        </div>
+      </header>
+      <div className="cm-manage">
+      <nav className="cm-manage-nav" aria-label="Manage">
+        {groups.map((group) => (
+          <div className="cm-manage-group" key={group.label}>
+            <p className="cm-manage-group-label">{group.label}</p>
+            <div className="cm-manage-items" role="tablist" aria-label={group.label}>
+              {group.items.map(({ id, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={route.tab === id}
+                  className={route.tab === id ? "cm-manage-item cm-manage-item--on" : "cm-manage-item"}
+                  onClick={() => void setTab(id)}
+                >
+                  <span>{label}</span>
+                  {badgeFor(id) > 0 && (
+                    <span className="cm-manage-badge" aria-label={`${badgeFor(id)} waiting`}>{badgeFor(id)}</span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
         ))}
-      </div>
+      </nav>
+      <div className="cm-manage-main">
       <Suspense fallback={<Skeleton label="Loading tab…" />}>
       {visited.has("overview") && (
         <div hidden={route.tab !== "overview"}>
@@ -188,6 +209,8 @@ export function CommunityAdmin() {
         </div>
       )}
       </Suspense>
+      </div>
+      </div>
     </div>
   );
 }

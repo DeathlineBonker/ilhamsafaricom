@@ -84,10 +84,31 @@ export const css = `
 .cm-root button.cm-stat,.cm-stats .cm-stat{display:block;width:100%;background:var(--cm-linen);border:1px solid var(--cm-hairline);border-radius:12px;padding:18px 20px;margin:0;min-height:0;text-align:left;cursor:pointer;color:var(--cm-ink);font:inherit}
 .cm-root button.cm-stat:hover:not(:disabled){border-color:var(--cm-sage);filter:none}
 .cm-root button.cm-stat:hover span{color:var(--cm-sage)}
-.cm-tabs{display:flex;gap:28px;flex-wrap:wrap;margin-top:0;border-bottom:1px solid var(--cm-hairline)}
-.cm-tabs button{margin:0 0 -1px;background:transparent;color:var(--cm-graphite);border:0;border-bottom:2px solid transparent;border-radius:0;padding:10px 2px;min-height:0;font-size:14px;font-weight:500}
-.cm-tabs button:hover:not(:disabled){color:inherit;filter:none}
-.cm-tabs button.cm-tab--on{color:inherit;font-weight:650;border-bottom-color:var(--cm-sage)}
+/* Manage mode: workspace header + grouped sidebar (Stage A+B). */
+.cm-manage-head{display:flex;flex-direction:column;gap:10px;margin-bottom:24px}
+.cm-root a.cm-manage-back{display:inline-flex;align-items:center;min-height:44px;width:fit-content;font-size:14px;font-weight:600;color:var(--cm-graphite)}
+.cm-root a.cm-manage-back:hover{color:inherit;text-decoration:none}
+.cm-manage-title{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.cm-manage-title h1{margin:0}
+.cm-manage-title h1 span{color:var(--cm-graphite);font-weight:500}
+.cm-manage{display:grid;grid-template-columns:220px minmax(0,1fr);gap:36px;align-items:start}
+.cm-manage-nav{position:sticky;top:18px;display:flex;flex-direction:column;gap:22px}
+.cm-manage-group-label{margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--cm-graphite)}
+.cm-manage-items{display:flex;flex-direction:column;gap:2px}
+.cm-root button.cm-manage-item{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;margin:0;padding:9px 12px;min-height:44px;background:transparent;color:var(--cm-graphite);border:0;border-radius:9px;font-size:14.5px;font-weight:550;text-align:left}
+.cm-root button.cm-manage-item:hover:not(:disabled){background:var(--cm-linen);color:inherit;filter:none}
+.cm-root button.cm-manage-item--on{background:var(--cm-linen);color:var(--cm-ink);font-weight:700;box-shadow:inset 3px 0 0 var(--cm-sage)}
+.cm-manage-badge{display:inline-grid;place-items:center;min-width:21px;height:21px;padding:0 6px;border-radius:999px;background:var(--cm-danger);color:#fff;font-size:11.5px;font-weight:750;flex:none}
+.cm-manage-main{min-width:0}
+@media(max-width:820px){
+.cm-manage{grid-template-columns:minmax(0,1fr);gap:18px}
+.cm-manage-nav{position:static;flex-direction:row;gap:18px;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:4px;mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent);-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent)}
+.cm-manage-nav::-webkit-scrollbar{display:none}
+.cm-manage-group{flex:none}
+.cm-manage-items{flex-direction:row;gap:6px}
+.cm-root button.cm-manage-item{width:auto;white-space:nowrap;border:1px solid var(--cm-hairline);border-radius:999px;padding:9px 14px}
+.cm-root button.cm-manage-item--on{box-shadow:none;border-color:var(--cm-sage)}
+}
 .cm-toast{position:sticky;top:12px;background:var(--cm-ink);color:var(--cm-paper);padding:10px 16px;border-radius:10px;font-size:13px;z-index:30;margin-top:16px}
 .cm-quicklinks{display:flex;gap:16px;flex-wrap:wrap;margin:12px 0 0;font-size:13px}
 .cm-quicklinks a{font-weight:600}
@@ -138,8 +159,6 @@ export const css = `
 .cm-tier{padding:16px}
 .cm-editor .tiptap a.mention-chip{display:inline-flex;padding:1px 9px;border-radius:999px;border:1px solid var(--cm-hairline);background:rgba(127,127,127,.12);font-weight:600;text-decoration:none;color:inherit;white-space:nowrap}
 .cm-editor .tiptap{padding:16px 14px;min-height:200px}
-.cm-tabs{gap:16px;overflow-x:auto;flex-wrap:nowrap}
-.cm-tabs button{white-space:nowrap}
 .cm-row{gap:8px}
 }
 
@@ -304,7 +323,6 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-root button.cm-tool--label{width:auto}
 .cm-root .cm-module-toggle{width:44px;height:44px}
 .cm-menu button{min-height:44px}
-.cm-tabs button{min-height:44px;padding:12px 2px}
 .cm-root input:not([type=checkbox]):not([type=radio]),.cm-root select,.cm-root textarea{font-size:16px;min-height:44px}
 .cm-root td select{font-size:16px;min-height:44px}
 .cm-dialog-backdrop{padding:12px 12px 0;align-items:flex-end}
@@ -371,9 +389,6 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-editor .tiptap table{display:block;width:100%;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 .cm-editor .tiptap th,.cm-editor .tiptap td{min-width:140px}
 .cm-editor .tiptap pre{max-width:100%;overflow-x:auto}
-.cm-tabs{max-width:100%;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none;-webkit-overflow-scrolling:touch}
-.cm-tabs::-webkit-scrollbar{display:none}
-.cm-tabs button{flex:none;white-space:nowrap}
 @media(max-width:820px){
 .cm-plan-grid{grid-template-columns:minmax(0,1fr)}
 .cm-form-grid{grid-template-columns:minmax(0,1fr)}
