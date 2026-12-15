@@ -7,9 +7,10 @@ interface Props {
 	page: ContentEntry<Page>;
 	/** The heading shown when the page has no hero. Defaults to the page title. */
 	heading?: string;
+	homeFunnel?: boolean;
 }
 
-const { page, heading } = Astro.props;
+const { page, heading, homeFunnel } = Astro.props;
 const title = heading ?? page.data.title;
 const titleEdit = heading === undefined ? page.edit.title : {};
 const blocks = page.data.content ?? [];
@@ -27,7 +28,7 @@ const hasHero = blocks.some((block) => block._type === "marketing_hero");
 				</header>
 			)}
 			<div class="page-blocks" {...page.edit.content}>
-				<MarketingBlocks value={blocks} />
+				<MarketingBlocks value={blocks} homeFunnel={homeFunnel} />
 			</div>
 		</>
 	) : (

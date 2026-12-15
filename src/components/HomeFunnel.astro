@@ -1,0 +1,29 @@
+---
+import { communityProofCounts } from "../../plugins/community/src/store";
+let members=0,courses=0,events=0;
+try { ({members,courses,events} = await communityProofCounts()); } catch {}
+---
+<section class="section funnel">
+  <div class="container">
+    <p class="eyebrow">Self Dev Quest community</p>
+    <h2 class="section-headline">Learn how I build systems — inside the community, free to join.</h2>
+    <p class="lead">I teach people to build and business owners to save time. The community is where that teaching happens every week: courses, quests, events, and discussion.</p>
+    {(members > 0 || courses > 0) && (
+      <ul class="funnel__proof" role="list">
+        {members > 0 && <li><strong>{members}</strong> members learning</li>}
+        {courses > 0 && <li><strong>{courses}</strong> courses in the classroom</li>}
+        {events > 0 && <li><strong>{events}</strong> upcoming events</li>}
+      </ul>
+    )}
+    <div class="actions">
+      <a href="/community/sdq/join?source=homepage" class="btn btn-primary btn-lg">Join Self Dev Quest — free</a>
+      <a href="/contact" class="btn btn-secondary btn-lg">Discuss your project</a>
+    </div>
+    <p class="funnel__bridge">Start with the essay <a href="/posts/human-are-like-a-weapons-it-need-maintenance-and-a-battlefield-to-work">“Humans Are Like Weapons”</a>, then discuss it and take the quest inside <a href="/community/sdq?source=essay">Self Dev Quest</a>.</p>
+  </div>
+</section>
+<style>
+  .funnel__proof{display:flex;flex-wrap:wrap;gap:1rem 2rem;list-style:none;padding:0;margin:1.5rem 0}
+  .funnel__proof strong{font-size:1.5rem}
+  .funnel__bridge{margin-top:1.5rem}
+</style>
