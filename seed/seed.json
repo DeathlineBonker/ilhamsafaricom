@@ -2080,8 +2080,8 @@
               "_type": "marketing_hero",
               "_version": 1,
               "_key": "contact-hero",
-              "headline": "Bicara proyek dengan Ilham Safari",
-              "subheadline": "Ceritakan kebutuhan Anda, dari website dan otomatisasi hingga MVP."
+              "headline": "Dapatkan kembali berjam-jam setiap minggu",
+              "subheadline": "Ceritakan pekerjaan repetitif yang menyita waktumu — website, otomatisasi, atau MVP — dan dapatkan opsi praktis serta langkah berikutnya yang masuk akal"
             },
             {
               "_type": "marketing_text",
@@ -2096,7 +2096,7 @@
                     {
                       "_type": "span",
                       "_key": "pt-90s",
-                      "text": "Ceritakan proyek Anda — sampaikan kebutuhan Anda, dari website dan otomatisasi hingga MVP.",
+                      "text": "Ceritakan hasil yang kamu inginkan, apa yang memperlambatmu, dan seperti apa sukses bagimu.",
                       "marks": []
                     }
                   ],
