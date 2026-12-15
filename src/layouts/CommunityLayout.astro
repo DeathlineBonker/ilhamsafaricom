@@ -81,7 +81,7 @@ const NOTICES: Record<string,string> = {
 const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
 ---
 
-<Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.description} image={isPrivate ? community.cover_url || null : image || community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false}>
+<Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.description} image={isPrivate ? community.cover_url || null : image || community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false}>
   <section class:list={["cm", { "cm--focus": focus }]}>
     {!focus && (
     <div class="cm__head">

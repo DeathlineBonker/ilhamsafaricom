@@ -1,28 +1,27 @@
 // Search result cache (orchestrate step 1): hot queries are answered
-// from Cloudflare KV for 45s instead of re-running FTS + counts on the
+// from Cloudflare KV for 60s instead of re-running FTS + counts on the
 // single-threaded D1 queue for every concurrent searcher.
 //
 // Gate safety, by construction:
 // - Only ordered IDs + totals are cached, never titles/bodies/emails.
 //   On a hit the IDs are re-hydrated from D1 through the same gate
 //   clauses as a fresh search, so a post hidden or re-gated inside the
-//   45s window disappears instead of leaking from KV.
+//   60s window disappears instead of leaking from KV.
 // - The key carries the audience (active tier + level, or visitor), so
 //   a VIP result set is never served to a Standard member.
 // - Staff bypass entirely (staff see past gates; their result set must
 //   never become anyone else's cache entry).
 // - Fail-open: missing binding / KV error = plain uncached search.
 //
-// EmDash built-in cache assessment (Docs MCP, route-caching +
-// object-cache): neither is enabled in astro.config.mjs today (no
-// cache provider, no objectCache adapter; marketing pages already
-// pass cacheHints, community pages do not). Route cache serves
-// anonymous renders only and object cache mainly signed-in editors,
-// so neither fixes member search concurrency — this KV layer does.
-// Enabling route cache for anonymous marketing/feed pages is a
-// separate, measured step; do not enable it blindly for community
-// surfaces that render per-member state.
-export const SEARCH_CACHE_TTL_SECONDS = 45;
+// Visitor full-answer edge cache is Astro route caching
+// (cacheCloudflare in astro.config.mjs, routeRules for feed/plans/
+// about/search): anonymous hits never run the Worker. This KV layer
+// remains for signed-in member search, which route cache must not
+// serve.
+// Cloudflare KV rejects expirationTtl < 60 (put throws, caught by the
+// fail-open write) -- 45 here meant the cache NEVER wrote and hit rate
+// was 0% live. 60 is the platform minimum.
+export const SEARCH_CACHE_TTL_SECONDS = 60;
 export const SEARCH_CACHE_BINDING = "SEARCH_CACHE_KV";
 
 export interface SearchKv {

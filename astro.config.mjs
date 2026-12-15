@@ -1,4 +1,5 @@
 import cloudflare from "@astrojs/cloudflare";
+import { cacheCloudflare } from "@astrojs/cloudflare/cache";
 import react from "@astrojs/react";
 import { d1, r2 } from "@emdash-cms/cloudflare";
 import icon from "astro-iconset";
@@ -37,6 +38,30 @@ export default defineConfig({
 		routing: { prefixDefaultLocale: false },
 	},
 	adapter: cloudflare(),
+	// Edge cache (Workers Cache via Astro route caching): anonymous
+	// visitor renders of the listed routes are served without running
+	// the Worker/D1. Signed-in renders are never stored (EmDash), and
+	// community responses carry Vary: Cookie (middleware) so a member
+	// request never matches the anonymous variant. Short TTLs bound
+	// staleness; tags allow targeted purge. No Cache API middleware
+	// (PR #134 404 lesson) -- this is the platform cache in front.
+	cache: { provider: cacheCloudflare() },
+	routeRules: {
+		"/community/[slug]": { maxAge: 30, swr: 60, tags: ["community", "community-feed"] },
+		"/community/[slug]/plans": { maxAge: 30, swr: 60, tags: ["community", "community-plans"] },
+		"/community/[slug]/about": { maxAge: 30, swr: 60, tags: ["community", "community-about"] },
+		"/community/[slug]/search": { maxAge: 30, swr: 60, tags: ["community", "community-search"] },
+		// Marketing pages already pass EmDash cacheHints; bound them
+		// explicitly instead of the provider 2h default.
+		"/": { maxAge: 300, swr: 600, tags: ["pages", "all"] },
+		"/posts": { maxAge: 300, swr: 600, tags: ["posts", "all"] },
+		"/posts/[slug]": { maxAge: 300, swr: 600, tags: ["posts", "all"] },
+		"/[slug]": { maxAge: 300, swr: 600, tags: ["pages", "all"] },
+		"/id": { maxAge: 300, swr: 600, tags: ["pages", "all"] },
+		"/id/posts": { maxAge: 300, swr: 600, tags: ["posts", "all"] },
+		"/id/posts/[slug]": { maxAge: 300, swr: 600, tags: ["posts", "all"] },
+		"/id/[slug]": { maxAge: 300, swr: 600, tags: ["pages", "all"] },
+	},
 	image: {
 		layout: "constrained",
 		responsiveStyles: true,
@@ -120,6 +145,7 @@ export default defineConfig({
 			storage: r2({ binding: "MEDIA" }),
 			plugins: [connectedAppsDescriptor, mailketingDescriptor, emailInboxDescriptor, communityDescriptor, paymentDescriptor],
 			authProviders: [google()],
+			toolbar: "client",
 		}),
 	],
 	fonts: [
