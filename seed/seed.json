@@ -1604,8 +1604,8 @@
               "_type": "marketing_hero",
               "_version": 1,
               "_key": "contact-hero",
-              "headline": "Talk projects with Ilham Safari",
-              "subheadline": "Share what you need, from websites and automation to MVPs."
+              "headline": "Get hours back every week",
+              "subheadline": "Tell us the repetitive work eating your time — websites, automation, or an MVP — and get practical options and a sensible next step."
             },
             {
               "_type": "marketing_text",
@@ -1620,7 +1620,7 @@
                     {
                       "_type": "span",
                       "_key": "pt-90s",
-                      "text": "Share your project — tell me what you need, from websites and automation to MVPs.",
+                      "text": "Share your project: what outcome you want, what is slowing you down, and what success looks like for you.",
                       "marks": []
                     }
                   ],

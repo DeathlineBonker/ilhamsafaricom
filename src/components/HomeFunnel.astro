@@ -10,17 +10,17 @@ import NumberTicker from "./home21/NumberTicker";
 const id = Astro.currentLocale === "id";
 const t = id ? {
   eyebrow: "Komunitas Self Dev Quest",
-  headline: "Aku mengajar orang membangun sistem yang menghemat waktu. Buktinya komunitas ini.",
-  lead: "Pelajar dan pemilik bisnis belajar langsung dariku setiap minggu: classroom, quest, event, dan diskusi. Masuk gratis, rasakan cara mengajarku, upgrade kalau sudah terbukti.",
+  headline: "Hemat berjam-jam setiap minggu dengan sistem yang benar-benar bisa kamu jalankan.",
+  lead: "Dapatkan lesson classroom, quest mingguan, event live, dan jawaban dari orang yang membangun hal yang sama — berhenti mengerjakan tugas berulang secara manual, mulai menghasilkan. Mulai gratis, upgrade hanya kalau sudah balik modal.",
   members: "member belajar", courses: "course di classroom", events: "event mendatang",
-  nextEvent: "Event berikutnya", join: "Gabung Self Dev Quest — gratis", discuss: "Diskusikan proyekmu",
+  nextEvent: "Event berikutnya", open: "Buka Self Dev Quest", discuss: "Diskusikan proyekmu",
   inside: "Di dalam classroom",
 } : {
   eyebrow: "Self Dev Quest community",
-  headline: "I teach people to build systems that save time. This community is the proof.",
-  lead: "Learners and business owners learn from me every week: classroom, quests, events, and discussion. Join free, feel how I teach, upgrade when it has proven itself.",
+  headline: "Save hours every week with systems you can actually run.",
+  lead: "Get classroom lessons, weekly quests, live events, and answers from people building the same thing — stop doing repetitive work by hand and start shipping. Start free, upgrade only when it is paying for itself.",
   members: "members learning", courses: "courses in the classroom", events: "upcoming events",
-  nextEvent: "Next event", join: "Join Self Dev Quest — free", discuss: "Discuss your project",
+  nextEvent: "Next event", open: "Open Self Dev Quest", discuss: "Discuss your project",
   inside: "Inside the classroom",
 };
 let proof = { members: 0, courses: 0, events: 0, avatars: [] as { display_name: string; avatar_url: string }[], courseTitles: [] as string[], nextEvent: null as { title: string; starts_at: string } | null };
@@ -65,7 +65,7 @@ const eventDate = proof.nextEvent
     {proof.nextEvent && <p class="funnel__event">{t.nextEvent}: <strong>{proof.nextEvent.title}</strong> · {eventDate}</p>}
 
     <div class="actions funnel__actions">
-      <a href="/community/sdq/join?source=homepage" class="btn btn-light btn-lg">{t.join}</a>
+      <a href="/community/sdq" class="btn btn-light btn-lg">{t.open}</a>
       <a href={localizePath("/contact", Astro.currentLocale)} class="btn btn-glass btn-lg">{t.discuss}</a>
     </div>
   </div></div>
