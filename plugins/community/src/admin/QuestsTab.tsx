@@ -167,7 +167,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
             <span className="cm-actions">
               <button type="button" className="cm-ghost" onClick={() => void close()}>Cancel</button>
               <button type="button" className="cm-ghost" disabled={busy || !draft.title.trim()} onClick={() => void save()}>
-                Save draft
+                {draft.status === "published" ? "Save changes" : "Save draft"}
               </button>
               <button type="button" disabled={busy || !draft.title.trim()} onClick={() => void save(true)}>
                 {busy ? "Saving…" : "Publish"}

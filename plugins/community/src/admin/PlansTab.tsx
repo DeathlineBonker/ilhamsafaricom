@@ -13,8 +13,9 @@ interface InviteResult {
   page: number;
 }
 
-export function PlansTab({ notify, onDirtyChange, params }: {
+export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
   notify: (msg: string) => void;
+  isOwner?: boolean;
   onDirtyChange: (dirty: boolean) => void;
   params?: string;
 }) {
@@ -154,6 +155,7 @@ export function PlansTab({ notify, onDirtyChange, params }: {
       {dialog}
       <div className="cm-card">
         <SectionHeader title="Plans" />
+        {!isOwner && <p className="cm-muted">Plans, offers, and paid invites are owner-only — you can view them here, but changing prices or granting paid access needs the community owner.</p>}
         {error && <p className="cm-error">{error}</p>}
         {tiers.length === 0 && <Skeleton label="Loading plans…" />}
         {tiers.map((tier) => {
@@ -173,7 +175,7 @@ export function PlansTab({ notify, onDirtyChange, params }: {
               actions={(
                 <button type="button" className="cm-ghost"
                   onClick={(e) => { e.stopPropagation(); setEditingSlot(tier.slot); }}>
-                  Edit
+                  {isOwner ? "Edit" : "View"}
                 </button>
               )}
             />
@@ -205,7 +207,7 @@ export function PlansTab({ notify, onDirtyChange, params }: {
             footer={<>
               <span className="cm-foot-note">{dirty ? "Unsaved changes" : "Saved"}</span>
               <button type="button" className="cm-ghost" onClick={() => void close()}>Cancel</button>
-              <button type="button" disabled={!dirty || !!tierError(tier)} onClick={() => void saveTier(tier)}>
+              <button type="button" disabled={!isOwner || !dirty || !!tierError(tier)} title={!isOwner ? "Owner only" : undefined} onClick={() => void saveTier(tier)}>
                 Save {TIER_LABELS[tier.slot]}
               </button>
             </>}
@@ -214,7 +216,7 @@ export function PlansTab({ notify, onDirtyChange, params }: {
               <Badge variant={tierVariant(tier.slot)}>{tier.member_count} members</Badge>{" "}
               {!tier.active && <Badge variant="muted">Hidden from plans page</Badge>}
             </p>
-            <div className="cm-plan-grid">
+            <fieldset disabled={!isOwner} style={{border:0,margin:0,padding:0}}><div className="cm-plan-grid">
               <div>
                 <p className="cm-muted">One price per period: 30 days, 365 days, or lifetime. Prepaid, no auto-renew.</p>
                 <label>Supplementary benefits (added to the automatic list)</label>
@@ -272,7 +274,7 @@ export function PlansTab({ notify, onDirtyChange, params }: {
                 <p className="cm-muted">Automatic benefits come from Access gates; supplementary lines are yours.</p>
                 {!tier.active && <p className="cm-muted">Hidden from plans page</p>}
               </div>
-            </div>
+            </div></fieldset>
           </EditorWindow>
         );
       })()}
@@ -307,7 +309,7 @@ export function PlansTab({ notify, onDirtyChange, params }: {
           <div className="cm-field">
             <label>Tier</label>
             <select value={inviteTier} onChange={(e) => setInviteTier(e.target.value)}>
-              {TIER_SLOTS.map((slot) => <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
+              {TIER_SLOTS.map((slot) => <option key={slot} value={slot} disabled={!isOwner && slot !== "standard"}>{TIER_LABELS[slot]}{!isOwner && slot !== "standard" ? " (owner only)" : ""}</option>)}
             </select>
           </div>
           <div className="cm-field">

@@ -7,6 +7,7 @@ import {
   levelForPoints,
   levelGateMessage,
   postGate,
+  clampPostAudience,
   resolveGate,
   slugifyCategory,
   postDisplay,
@@ -180,12 +181,10 @@ export async function listPosts(
   const viewerRank = viewer.staff ? 99
     : viewer.activeMember ? 1 + tierRank(viewer.tier ?? "standard") : 0;
   const viewerLevel = viewer.staff ? 99 : viewer.activeMember ? (viewer.level ?? 1) : 0;
+  const rankSql = (col: string) => `(CASE ${col} WHEN 'vip' THEN 3 WHEN 'premium' THEN 2 WHEN 'member' THEN 1 WHEN 'standard' THEN 1 ELSE 0 END)`;
   const gateClause = ` AND (p.author_id = ?
-    OR (CASE COALESCE(p.gate_tier, c.gate_tier, 'free')
-          WHEN 'vip' THEN 3 WHEN 'premium' THEN 2
-          WHEN 'member' THEN 1 WHEN 'standard' THEN 1 ELSE 0 END <= ?
-        AND (CASE WHEN p.gate_tier IS NOT NULL THEN p.gate_level
-                  ELSE COALESCE(c.gate_level, 0) END) <= ?))`;
+    OR (MAX(${rankSql("p.gate_tier")}, ${rankSql("c.gate_tier")}) <= ?
+        AND MAX(COALESCE(p.gate_level,0), COALESCE(c.gate_level,0)) <= ?))`;
   const where = "p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL"
     + (categorySlug ? " AND c.slug = ?" : "") + searchClause + gateClause;
   const binds: unknown[] = [COMMUNITY_ID,
@@ -374,12 +373,14 @@ export async function createPost(
   await assertActionLevel(author, "post");
   const db = await getDb();
   let categoryId: string | null = null;
+  let categoryGateTier: string | null = null;
   if (input.category_slug) {
     const cat = await db
       .prepare("SELECT id, gate_tier, gate_level, gate_read_only FROM community_categories WHERE community_id = ? AND slug = ?")
       .bind(COMMUNITY_ID, input.category_slug)
       .first<{ id: string; gate_tier: string | null; gate_level: number; gate_read_only: number }>();
     categoryId = cat?.id ?? null;
+    categoryGateTier = cat?.gate_tier ?? null;
     if (cat && author.role < 20) {
       if (cat.gate_read_only === 1) throw new Error("This category is read-only.");
       const ctx = await gateContext(author.id);
@@ -403,7 +404,7 @@ export async function createPost(
        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(id, COMMUNITY_ID, author.id, categoryId, input.title, input.body, status, now(), now(), input.image_url ?? "", slug,
-      input.gate_tier ?? null, input.gate_tier ? (input.gate_level ?? 0) : 0, verdict.hold_reason)
+      clampPostAudience(input.gate_tier, categoryGateTier), input.gate_tier ? (input.gate_level ?? 0) : 0, verdict.hold_reason)
     .run();
   // Admin announcement broadcast: staff opt-in per post, published only,
   // frequency brake inside broadcastAnnouncement (-1 = brake blocked).
@@ -482,16 +483,20 @@ export async function toggleLike(
   const db = await getDb();
   // Only published, visible targets can be liked (no points for pending/
   // hidden/deleted content). Un-liking stays allowed if it was hidden since.
+  const gateCols = `p.gate_tier, p.gate_level, c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level`;
   const target = targetType === "post"
     ? await db.prepare(
-        "SELECT author_id AS x FROM community_posts WHERE id = ? AND community_id = ? AND status = 'published' AND deleted_at IS NULL",
-      ).bind(targetId, COMMUNITY_ID).first<{ x: string }>()
+        `SELECT p.author_id AS x, p.id AS post_id, ${gateCols} FROM community_posts p
+         LEFT JOIN community_categories c ON c.id = p.category_id
+         WHERE p.id = ? AND p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL`,
+      ).bind(targetId, COMMUNITY_ID).first<any>()
     : await db.prepare(
-        `SELECT cm.author_id AS x FROM community_comments cm
+        `SELECT cm.author_id AS x, p.id AS post_id, ${gateCols} FROM community_comments cm
          JOIN community_posts p ON p.id = cm.post_id
+         LEFT JOIN community_categories c ON c.id = p.category_id
          WHERE cm.id = ? AND cm.community_id = ? AND cm.status = 'published'
            AND cm.deleted_at IS NULL AND p.status = 'published' AND p.deleted_at IS NULL`,
-      ).bind(targetId, COMMUNITY_ID).first<{ x: string }>();
+      ).bind(targetId, COMMUNITY_ID).first<any>();
   const existing = await db
     .prepare(
       "SELECT 1 AS x FROM community_likes WHERE user_id = ? AND target_type = ? AND target_id = ?",
@@ -499,6 +504,17 @@ export async function toggleLike(
     .bind(userId, targetType, targetId)
     .first<{ x: number }>();
   if (!existing && !target) throw new Error("Post not found");
+  // Like checks the same gate as reading: no points/activity on a post
+  // the liker cannot open. Un-liking stays allowed (existing branch).
+  if (!existing && target && target.x !== userId && (user.role ?? 0) < 20) {
+    const ctx = await gateContext(userId);
+    const gate = postGate(target);
+    const result = resolveGate(
+      [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+      { loggedIn: true, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
+        override: ctx.overrides.has(`post:${target.post_id}`) });
+    if (!result.allowed) throw new Error("This post is for a higher tier");
+  }
   if (existing) {
     await db
       .prepare(

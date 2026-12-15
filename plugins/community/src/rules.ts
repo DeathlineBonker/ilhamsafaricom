@@ -78,6 +78,9 @@ export const membersInputSchema = z.object({
 export interface CommunitySummary {
   community: Community;
   member_count: number;
+  is_owner?: boolean;
+  viewer_role?: number;
+  viewer_id?: string;
 }
 
 export const summaryInputSchema = z.object({}).passthrough();
@@ -779,19 +782,31 @@ export function gateForResource(row: {
       ? normGateTier(row.required_tier) : "member";
   return { tier, level: Math.min(9, Math.max(0, row.gate_level ?? 0)) };
 }
-/** Post gate: per-post audience wins, else the category gate, else free
- *  (preserves the public feed for uncategorized legacy posts). */
+/** Post gate: the stricter of per-post audience and category gate.
+ *  A member-chosen audience can narrow a post, never widen it past
+ *  the category the admin gated (no Free post inside Premium). */
 export function postGate(post: {
   gate_tier?: string | null; gate_level?: number | null;
   category_gate_tier?: string | null; category_gate_level?: number | null;
 }): EffectiveGate {
-  if (post.gate_tier)
-    return { tier: normGateTier(post.gate_tier === "standard" ? "member" : post.gate_tier),
-      level: Math.min(9, Math.max(0, post.gate_level ?? 0)) };
-  if (post.category_gate_tier)
-    return { tier: normGateTier(post.category_gate_tier === "standard" ? "member" : post.category_gate_tier),
-      level: Math.min(9, Math.max(0, post.category_gate_level ?? 0)) };
-  return { tier: "free", level: 0 };
+  const norm = (t?: string | null) => t ? normGateTier(t === "standard" ? "member" : t) : null;
+  const postTier = norm(post.gate_tier);
+  const catTier = norm(post.category_gate_tier);
+  const tier = audienceRank(postTier) >= audienceRank(catTier)
+    ? (postTier ?? catTier ?? "free") : (catTier ?? "free");
+  const level = Math.min(9, Math.max(0,
+    post.gate_tier ? (post.gate_level ?? 0) : 0,
+    post.category_gate_tier ? (post.category_gate_level ?? 0) : 0));
+  return { tier, level };
+}
+/** Clamp a chosen post audience so it is never looser than its category. */
+export function clampPostAudience(
+  chosen: string | null | undefined, categoryTier: string | null | undefined,
+): string | null {
+  if (!chosen) return null;
+  const c = chosen === "standard" ? "member" : chosen;
+  const cat = categoryTier === "standard" ? "member" : categoryTier;
+  return audienceRank(c) >= audienceRank(cat) ? c : (cat ?? c);
 }
 export interface ResourceGateRow {
   kind: ResourceKind; id: string; title: string;

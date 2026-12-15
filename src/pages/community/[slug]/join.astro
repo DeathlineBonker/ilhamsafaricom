@@ -52,7 +52,15 @@ if (user && Astro.request.method === "POST") {
   return Astro.redirect(planLabel && planParam !== "standard" ? `${COMMUNITY_PATH}/plans` : `${COMMUNITY_PATH}?welcome=1`);
 }
 const alreadyMember = user ? await isMember(community.id, user.id) : false;
-if (alreadyMember) return Astro.redirect(`${COMMUNITY_PATH}?notice=already-member`);
+if (alreadyMember) {
+  // Paid intent survives: a member who clicked Join Premium goes to
+  // checkout for that offer, not dropped on the feed.
+  if (planLabel && planParam !== "standard" && offerParam)
+    return Astro.redirect(`${COMMUNITY_PATH}/checkout?tier=${planParam}&offer=${encodeURIComponent(offerParam)}`);
+  if (planLabel && planParam !== "standard")
+    return Astro.redirect(`${COMMUNITY_PATH}/plans`);
+  return Astro.redirect(`${COMMUNITY_PATH}?notice=already-member`);
+}
 // Remember the invite across the Google sign-in round trip.
 if (invite) {
   Astro.cookies.set("sdq_invite", invite, {

@@ -108,6 +108,16 @@ export function createPlugin() {
           const update = validateCommunityUpdate(ctx.input);
           const st = await store();
           const current = (await st.getSummary()).community;
+          // Trial is money authority (free paid access): owner-only in
+          // the API, matching the disabled UI for non-owners.
+          const trialChanged =
+            (update.trial_enabled !== undefined && update.trial_enabled !== (current.trial_enabled !== 0)) ||
+            (update.trial_tier !== undefined && update.trial_tier !== (current.trial_tier ?? "premium")) ||
+            (update.trial_days !== undefined && update.trial_days !== (current.trial_days ?? 7));
+          if (trialChanged) {
+            const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await st.currentOwnerId());
+            if (!isOwner) throw new Error("Only the community owner can change the free trial.");
+          }
           const critical = criticalChanges(current, update);
           if (!Object.keys(critical).length) return st.updateCommunity(update);
           // Visibility/joining: highest role only + emailed confirmation.
@@ -221,6 +231,12 @@ export function createPlugin() {
             return { ok: true };
           }
           if (i.action === "create" || i.action === "email") {
+            // A paid-tier invite grants paid access for free: same
+            // money authority as granting a tier (owner only).
+            if (i.tier && i.tier !== "standard") {
+              const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await (await store()).currentOwnerId());
+              if (!isOwner) throw new Error("Only the community owner can invite with paid access.");
+            }
             const created = await inv.createInvite({
               tier: i.tier ?? "standard",
               email: i.action === "email" ? i.email : undefined,
