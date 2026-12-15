@@ -9,7 +9,7 @@ import GateModal from "../../../components/community/GateModal.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
 import { TIER_LABELS, actionLevelAllowed, paidBypassesLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, linkify, postDisplay, richExcerpt } from "../../../../plugins/community/src/rules";
-import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { countMembers, ensureMember, getCommunityBySlug, needsOnboarding } from "../../../../plugins/community/src/store";
 import { peekInvite } from "../../../../plugins/community/src/invites";
 import { nextEvent } from "../../../../plugins/community/src/events";
 import { cacheControlFor, feedJsonLd } from "../../../../plugins/community/src/seo";
@@ -38,7 +38,7 @@ if (user) {
 }
 const privateGate = !canReadPublic(community, user, memberStatus);
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
-const showWelcome = Astro.url.searchParams.get("welcome") === "1";
+const showWelcome = Astro.url.searchParams.get("welcome") === "1" || (!!user && memberStatus === "active" && await needsOnboarding(user.id));
 const category = Astro.url.searchParams.get("category");
 const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
 if (q) {
@@ -130,7 +130,14 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   )}
   {showWelcome && isActiveMember && (
     <section class="level-cta"><p><strong>Welcome in!</strong> Your first step: introduce yourself below, or pick your first quest.</p>
-    <p class="level-cta__actions"><a href={`${COMMUNITY_PATH}/quests`}>First quest</a><a href={`${COMMUNITY_PATH}/classroom`}>Start learning</a></p></section>
+    <p class="level-cta__actions"><a href={`${COMMUNITY_PATH}/quests`}>First quest</a><a href={`${COMMUNITY_PATH}/classroom`}>Start learning</a><button type="button" id="onboarding-done">Got it</button></p></section>
+    <script is:inline>
+      document.getElementById("onboarding-done")?.addEventListener("click", (e) => {
+        e.currentTarget.closest("section")?.remove();
+        fetch("/api/community/feed", { method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "complete-onboarding" }) }).catch(() => null);
+      });
+    </script>
   )}
   {composerGate && (
     <>

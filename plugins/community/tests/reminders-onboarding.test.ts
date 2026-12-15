@@ -1,0 +1,24 @@
+// @ts-ignore bun:test types are not in this project's tsconfig
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
+describe("stage 5 reminders onboarding", () => {
+  test("event reminder sweep deduped, gate-checked, cron-wired", () => {
+    const e = src("plugins/community/src/email.ts");
+    expect(e).toContain("sweepEventReminders");
+    expect(e).toContain("event-reminder:${window}:${eventId}");
+    expect(e).toContain("gatedMembers(undefined, e.gate_tier, e.gate_level)");
+    expect(src("plugins/community/src/plugin.ts")).toContain("sweepEventReminders()");
+  });
+  test("onboarding card once, dismiss persists", () => {
+    expect(src("plugins/community/src/store.ts")).toContain("completeOnboarding");
+    expect(src("src/pages/api/community/feed.ts")).toContain("complete-onboarding");
+    expect(src("src/pages/community/[slug]/index.astro")).toContain("needsOnboarding");
+  });
+  test("money/access in-app notifications", () => {
+    const a = src("plugins/community/src/payment-adapter.ts");
+    expect(a).toContain('"plan", `Your ${TIER_LABELS[grant.slot]} plan is active`');
+    expect(a).toContain("Transfer proof not accepted");
+    expect(a).toContain("order was refunded");
+  });
+});

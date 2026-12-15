@@ -496,3 +496,47 @@ export async function sweepTierExpiryReminders(): Promise<number> {
   }
   return n;
 }
+
+/** Event reminders: RSVP 'going' members, ~24h and ~1h before start.
+ *  Cron runs every minute; outbox dedupe makes each window send once.
+ *  Optional category (announcements) — members can unsubscribe. */
+export async function sweepEventReminders(nowMs = Date.now()): Promise<number> {
+  const db = await getDb(); let n = 0;
+  for (const [window, fromH, toH] of [["24h", 1, 24], ["1h", 0, 1]] as const) {
+    const rows = await db.prepare(
+      `SELECT e.id, e.title, e.starts_at, e.timezone, e.location, e.join_url,
+              e.gate_tier, e.gate_level, m.user_id, m.email
+       FROM community_events e
+       JOIN community_rsvps r ON r.event_id = e.id AND r.status = 'going'
+       JOIN community_memberships m ON m.user_id = r.user_id
+         AND m.community_id = e.community_id AND m.status = 'active' AND m.email <> ''
+       WHERE e.community_id = ? AND e.status = 'published'
+         AND e.starts_at > ? AND e.starts_at <= ? LIMIT 500`,
+    ).bind(COMMUNITY_ID, new Date(nowMs + fromH * 3600000).toISOString(),
+      new Date(nowMs + toH * 3600000).toISOString()).all<any>().catch(() => ({ results: [] as any[] }));
+    const byEvent = new Map<string, any[]>();
+    for (const r of rows.results ?? []) byEvent.set(r.id, [...(byEvent.get(r.id) ?? []), r]);
+    for (const [eventId, members] of byEvent) {
+      const e = members[0];
+      const allowed = new Set((await gatedMembers(undefined, e.gate_tier, e.gate_level)).map((x) => x.user_id));
+      const recipients = members.filter((m: any) => allowed.has(m.user_id));
+      if (!recipients.length) continue;
+      const when = new Date(e.starts_at).toLocaleString("en-GB",
+        { timeZone: e.timezone || "Asia/Makassar", dateStyle: "medium", timeStyle: "short" });
+      const queued = await enqueueEmails({
+        kind: "event_reminder", category: "announcements", recipients,
+        content: { subject: `[${COMMUNITY_NAME}] ${window === "1h" ? "Starting soon" : "Tomorrow"}: ${e.title}`,
+          heading: e.title,
+          body: `Starts ${when} (${e.timezone || "Asia/Makassar"}).${e.location ? ` Location: ${e.location}.` : ""}${e.join_url ? ` Join: ${e.join_url}` : ""}`,
+          ctaLabel: "Open calendar", ctaPath: `${COMMUNITY_PATH}/calendar` },
+        dedupePrefix: `event-reminder:${window}:${eventId}`,
+      });
+      n += queued;
+      if (queued) { const { notify } = await import("./notifications");
+        for (const m of recipients)
+          await notify(m.user_id, "system", "event",
+            `${e.title} starts ${window === "1h" ? "within the hour" : "within a day"}`, `${COMMUNITY_PATH}/calendar`); }
+    }
+  }
+  return n;
+}

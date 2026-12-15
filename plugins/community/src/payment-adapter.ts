@@ -259,7 +259,9 @@ export async function fulfillCommunityOrder(order: ConfirmedOrder, actor: string
     const { getDb } = await import("./store");
     const m = await (await getDb()).prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?").bind(grant.userId, COMMUNITY_ID).first<{email:string}>().catch(()=>null);
     const email = (order as any).email || m?.email;
-    if (email) await notifyPlanActive({ userId: grant.userId, email, tierLabel: TIER_LABELS[grant.slot], orderId: order.id }).catch(()=>0); }
+    if (email) await notifyPlanActive({ userId: grant.userId, email, tierLabel: TIER_LABELS[grant.slot], orderId: order.id }).catch(()=>0);
+    const { notify } = await import("./notifications");
+    await notify(grant.userId, "system", "plan", `Your ${TIER_LABELS[grant.slot]} plan is active`, `${COMMUNITY_PATH}/plans`); }
 }
 
 async function buyerEmail(userId: string, order: ConfirmedOrder) {
@@ -286,12 +288,16 @@ export async function refundCommunityOrder(order: ConfirmedOrder, actor: string)
   const email = await buyerEmail(grant.userId, order);
   if (email) { const { notifyRefund } = await import("./email");
     await notifyRefund({ userId: grant.userId, email, orderId: order.id }).catch(()=>0); }
+  { const { notify } = await import("./notifications");
+    await notify(grant.userId, "system", "plan", "Your order was refunded and its access removed", `${COMMUNITY_PATH}/plans`); }
 }
 export async function rejectCommunityProof(order: ConfirmedOrder): Promise<void> {
   const grant = parseCommunityOrderGrant(order);
   const email = await buyerEmail(grant.userId, order);
   if (email) { const { notifyProofRejected } = await import("./email");
     await notifyProofRejected({ userId: grant.userId, email, orderId: order.id }).catch(()=>0); }
+  { const { notify } = await import("./notifications");
+    await notify(grant.userId, "system", "plan", "Transfer proof not accepted — upload a clearer proof", `${COMMUNITY_PATH}/checkout?order=${order.id}`); }
 }
 export function registerCommunityPaymentHandler(): void {
   registerConfirmationHandler(COMMUNITY_SOURCE_PLUGIN, fulfillCommunityOrder);
