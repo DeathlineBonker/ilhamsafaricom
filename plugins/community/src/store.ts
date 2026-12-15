@@ -201,6 +201,19 @@ export async function isMember(communityId: string, userId: string): Promise<boo
   return !!row;
 }
 
+
+/** Live homepage proof counts; fail-open handled by caller. */
+export async function communityProofCounts(): Promise<{members:number;courses:number;events:number}> {
+  const db = await getDb();
+  const one = async (sql: string) => (await db.prepare(sql).bind(COMMUNITY_ID).first<{n:number}>())?.n ?? 0;
+  const [members, courses, events] = await Promise.all([
+    one("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id=? AND status='active'"),
+    one("SELECT COUNT(*) AS n FROM community_courses WHERE community_id=? AND status='published'"),
+    one("SELECT COUNT(*) AS n FROM community_events WHERE community_id=? AND starts_at > datetime('now')"),
+  ]);
+  return { members, courses, events };
+}
+
 export async function countMembers(communityId: string): Promise<number> {
   const db = await getDb();
   const row = await db

@@ -12,12 +12,15 @@ import Split from "./blocks/Split.astro";
 import Stats from "./blocks/Stats.astro";
 import Testimonials from "./blocks/Testimonials.astro";
 import Text from "./blocks/Text.astro";
+import ServiceExplorer from "./blocks/ServiceExplorer.astro";
+import HomeFunnel from "./HomeFunnel.astro";
 
 interface Props {
 	value?: PageContentBlock[] | null;
+	homeFunnel?: boolean;
 }
 
-const { value } = Astro.props;
+const { value, homeFunnel } = Astro.props;
 
 const marketingComponents = defineBlockComponents<PageContentBlock>({
 	marketing_hero: Hero,
@@ -32,6 +35,23 @@ const marketingComponents = defineBlockComponents<PageContentBlock>({
 	marketing_contact: Contact,
 	marketing_text: Text,
 });
+type Segment = {kind:"blocks";blocks:PageContentBlock[]}|{kind:"funnel"}|{kind:"explorer";headline?:string;services:PageContentBlock[]};
+const segments: Segment[] = [];
+if (homeFunnel && value?.length) {
+  let buf: PageContentBlock[] = [];
+  const flush = () => { if (buf.length) { segments.push({kind:"blocks",blocks:buf}); buf=[]; } };
+  for (let i=0;i<value.length;i++) {
+    const b=value[i];
+    if (b._type==="marketing_features" && /what gets built/i.test(b.headline ?? "")) {
+      const services: PageContentBlock[]=[];
+      while (value[i+1]?._type==="marketing_split") services.push(value[++i]);
+      if (services.length>1) { flush(); segments.push({kind:"explorer",headline:b.headline,services}); continue; }
+    }
+    buf.push(b);
+    if (b._type==="marketing_hero") { flush(); segments.push({kind:"funnel"}); }
+  }
+  flush();
+}
 ---
 
-<Blocks {value} components={marketingComponents} />
+{segments.length ? segments.map((s)=> s.kind==="funnel" ? <HomeFunnel/> : s.kind==="explorer" ? <ServiceExplorer headline={s.headline} services={s.services as never[]}/> : <Blocks value={s.blocks} components={marketingComponents}/>) : <Blocks {value} components={marketingComponents} />}
