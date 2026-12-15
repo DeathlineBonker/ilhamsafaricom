@@ -88,7 +88,8 @@ const isButtonItem = (item: (typeof menuItems)[number]) =>
 	item.cssClasses?.split(WHITESPACE).includes("button") ?? false;
 // The header shows only the CTA buttons; every other link lives in the
 // burger panel, grouped by context (Site / Support / Tools).
-const siteLinks = menuItems.filter((item) => !isButtonItem(item));
+const isCommunityUrl=(url:string)=>url.startsWith("/community/");
+const siteLinks = menuItems.filter((item) => !isButtonItem(item) && !isCommunityUrl(item.url));
 const navButtons = menuItems.filter(isButtonItem);
 // CMS items pointing at the admin gate never appear as an audience entry;
 // the panel has exactly one door, owned by the community plugin (Slice 1).
@@ -101,10 +102,12 @@ const toolsLinks = (footerCompanyResult.data?.items ?? []).filter((item) =>
 	item.url.startsWith("http"),
 );
 
+const isId=currentLocale==="id";
+const ui=isId?{site:"Situs",community:"Komunitas",join:"Gabung Self Dev Quest — gratis",door:"Self Dev Quest",account:"Akun",tools:"Alat",social:"Media sosial",search:"Cari...",searchBtn:"Cari",searchLabel:"Cari di situs",signout:"Keluar",terms:"Ketentuan",privacy:"Privasi"}:{site:"Site",community:"Community",join:"Join Self Dev Quest — free",door:"Self Dev Quest",account:"Account",tools:"Tools",social:"Social media",search:"Search...",searchBtn:"Search",searchLabel:"Search the site",signout:"Sign out",terms:"Terms",privacy:"Privacy"};
 const footerColumns = [footerProductResult, footerCompanyResult, footerSupportResult]
 	.map((result) => ({
 		heading: result.data?.label,
-		items: (result.data?.items ?? []).filter((item) => !item.url.includes("/_emdash/")),
+		items: (result.data?.items ?? []).filter((item) => !item.url.includes("/_emdash/") && !isCommunityUrl(item.url)),
 	}))
 	.filter((column) => column.items.length > 0);
 
@@ -224,17 +227,17 @@ const wordmarkLength = [...siteTitle].length;
 									class="panel-search__input"
 									type="search"
 									name="q"
-									placeholder="Search..."
-									aria-label="Search the site"
+									placeholder={ui.search}
+									aria-label={ui.searchLabel}
 									autocomplete="off"
 								/>
 								<button type="submit" class="panel-search__button">
-									Search
+									{ui.searchBtn}
 								</button>
 							</form>
 							<div class="panel__grid">
-								<nav class="panel__main" aria-label="Site">
-									<h2 class="panel__heading">Site</h2>
+								<nav class="panel__main" aria-label={ui.site}>
+									<h2 class="panel__heading">{ui.site}</h2>
 									<ul class="panel__list">
 										{siteLinks.map((item) => (
 											<NavMenuItem item={item} />
@@ -244,21 +247,16 @@ const wordmarkLength = [...siteTitle].length;
 								<div class="panel__side">
 									<section
 										class="panel__section"
-										aria-labelledby="panel-support-heading"
+										aria-labelledby="panel-community-heading"
 									>
-										<h2 id="panel-support-heading" class="panel__heading">
-											Support
-										</h2>
+										<h2 id="panel-community-heading" class="panel__heading">{ui.community}</h2>
 										<ul class="panel__list">
-											{supportLinks.map((item) => (
-												<NavMenuItem item={item} />
-											))}
 											<li class="panel__item">
 												<a
 													class="panel__link"
 													href={isLoggedIn ? "/community/sdq" : "/community/sdq/join?source=nav"}
 												>
-													{isLoggedIn ? (currentLocale === "id" ? "Komunitas" : "Community") : (currentLocale === "id" ? "Gabung gratis" : "Join free")}
+													{isLoggedIn ? ui.door : ui.join}
 												</a>
 											</li>
 											{userRole >= 20 && (
@@ -275,7 +273,7 @@ const wordmarkLength = [...siteTitle].length;
 											<li class="panel__item">
 												<form id="panel-signout">
 													<button type="submit" class="panel__link panel__link--muted panel__signout">
-														Sign out
+														{ui.signout}
 													</button>
 												</form>
 											</li>
@@ -287,9 +285,7 @@ const wordmarkLength = [...siteTitle].length;
 											class="panel__section"
 											aria-labelledby="panel-tools-heading"
 										>
-											<h2 id="panel-tools-heading" class="panel__heading">
-												Tools
-											</h2>
+											<h2 id="panel-tools-heading" class="panel__heading">{ui.tools}</h2>
 											<ul class="panel__list">
 												{toolsLinks.map((item) => (
 													<NavMenuItem item={item} />
@@ -299,9 +295,9 @@ const wordmarkLength = [...siteTitle].length;
 									)}
 									<section
 										class="panel__section"
-										aria-label="Social media"
+										aria-label={ui.social}
 									>
-										<h2 class="panel__heading">Social media</h2>
+										<h2 class="panel__heading">{ui.social}</h2>
 										<SocialLinks />
 									</section>
 								</div>
@@ -339,6 +335,10 @@ const wordmarkLength = [...siteTitle].length;
 						</a>
 						{siteTagline && <p class="footer__tagline">{siteTagline}</p>}
 					</div>
+					<div class="footer__column">
+						<h2 class="footer__heading">{ui.community}</h2>
+						<ul class="footer__links"><li><a href={isLoggedIn ? "/community/sdq" : "/community/sdq/join?source=footer"} class="footer__link">{isLoggedIn ? ui.door : ui.join}</a></li></ul>
+					</div>
 					{
 						footerColumns.map((column) => (
 							<div class="footer__column">
@@ -363,7 +363,7 @@ const wordmarkLength = [...siteTitle].length;
 				</div>
 				<div class="footer__legal">
 					<p>&copy; {year} PT. ILHAM POLYMATH ORCHESTRA</p>
-					<p class="footer__terms"><a href={localizePath("/terms", currentLocale)}>Terms</a> · <a href={localizePath("/privacy", currentLocale)}>Privacy</a></p>
+					<p class="footer__terms"><a href={localizePath("/terms", currentLocale)}>{ui.terms}</a> · <a href={localizePath("/privacy", currentLocale)}>{ui.privacy}</a></p>
 					<SocialLinks />
 				</div>
 			</div>
