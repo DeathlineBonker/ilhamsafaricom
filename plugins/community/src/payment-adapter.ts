@@ -18,7 +18,7 @@
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import {
   TIER_LABELS, dailyPrice, durationLabel, offerDailyPrice, planTransition,
-  requireExplicitDuration, tierRank,
+  requireExplicitDuration, supplementaryBenefits, tierRank,
   type OfferRow, type PlanTransition, type ResolvedPlan, type TierSlot,
 } from "./rules";
 import { assertActiveMember, ensureMember } from "./store";
@@ -127,7 +127,7 @@ export async function createCommunityOrder(
     sourcePlugin: COMMUNITY_SOURCE_PLUGIN,
     productRef: slot,
     title: `${TIER_LABELS[slot]} membership`,
-    benefits: [...derived, ...(tier.benefits ?? "").split("\n").filter(Boolean)],
+    benefits: [...derived, ...supplementaryBenefits(tier.benefits, derived)],
     periodLabel: durationLabel(offer.duration_days),
     durationDays: offer.duration_days,
     offerId: offer.id,

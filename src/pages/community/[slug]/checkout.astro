@@ -7,7 +7,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { TIER_LABELS, durationLabel, type TierSlot } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, durationLabel, supplementaryBenefits, type TierSlot } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { getOrder, paymentSettings } from "../../../../plugins/payment/src/orders";
 import { availableMethods, parseMethodPrefs, PAYMENT_METHODS } from "../../../../plugins/payment/src/api";
@@ -75,7 +75,7 @@ const invalidOrder = !!orderId && !order;
       {(derivedBenefits.length > 0 || confirmTierRow?.benefits) && (
         <ul class="co-benefits">
           {derivedBenefits.map((b) => <li>✓ {b}</li>)}
-          {confirmTierRow?.benefits.split("\n").filter(Boolean).map((b) => <li>✓ {b}</li>)}
+          {supplementaryBenefits(confirmTierRow?.benefits, derivedBenefits).map((b) => <li>✓ {b}</li>)}
         </ul>
       )}
       {preview && "transition" in preview && (

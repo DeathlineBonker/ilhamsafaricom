@@ -22,15 +22,15 @@ export async function listResources(): Promise<ResourceList> {
   const [courses, modules, lessons, quests, events, categories, posts] = await Promise.all([
     db.prepare(`SELECT id, title, gate_tier, gate_level, gate_mode, status FROM community_courses
       WHERE community_id = ? ORDER BY sort_order, created_at`).bind(COMMUNITY_ID).all<any>(),
-    db.prepare(`SELECT m.id, m.title, m.gate_tier, m.gate_level, m.gate_mode, c.status
+    db.prepare(`SELECT m.id, m.title, m.gate_tier, m.gate_level, m.gate_mode, c.status, c.gate_tier AS parent_gate_tier
       FROM community_modules m JOIN community_courses c ON c.id = m.course_id
       WHERE m.community_id = ? ORDER BY m.sort_order, m.created_at`).bind(COMMUNITY_ID).all<any>(),
-    db.prepare(`SELECT l.id, l.title, l.gate_tier, l.gate_level, l.gate_mode, c.status
+    db.prepare(`SELECT l.id, l.title, l.gate_tier, l.gate_level, l.gate_mode, c.status, c.gate_tier AS parent_gate_tier
       FROM community_lessons l JOIN community_courses c ON c.id = l.course_id
       WHERE l.community_id = ? ORDER BY l.sort_order, l.created_at`).bind(COMMUNITY_ID).all<any>(),
     db.prepare(`SELECT id, title, gate_tier, gate_level, required_tier, status FROM community_quests
       WHERE community_id = ? ORDER BY created_at DESC`).bind(COMMUNITY_ID).all<any>(),
-    db.prepare(`SELECT id, title, gate_tier, gate_level, required_tier, status FROM community_events
+    db.prepare(`SELECT id, title, gate_tier, gate_level, required_tier, status, ends_at FROM community_events
       WHERE community_id = ? ORDER BY starts_at DESC`).bind(COMMUNITY_ID).all<any>(),
     db.prepare(`SELECT id, label AS title, gate_tier, gate_level, gate_read_only
       FROM community_categories WHERE community_id = ? ORDER BY sort_order, label`)
@@ -51,7 +51,7 @@ export async function listResources(): Promise<ResourceList> {
       gate_level: kind === "post" && !r.gate_tier ? (r.category_gate_level ?? 0) : (r.gate_level ?? 0),
       gate_mode: r.gate_mode ?? "custom",
       read_only: kind === "category" ? r.gate_read_only === 1 : undefined,
-      status: r.status ?? "published",
+      status: r.status ?? "published", ends_at: r.ends_at ?? null, parent_gate_tier: r.parent_gate_tier ?? null,
       // Raw stored gate (null = inherit) so the matrix can show it.
       ...(kind === "post" || kind === "module" || kind === "lesson"
         ? { stored_gate_tier: r.gate_tier ?? null } : {}),
