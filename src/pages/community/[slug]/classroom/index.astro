@@ -1,5 +1,6 @@
 ---
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
+import GateModal from "../../../../components/community/GateModal.astro";
 import { communityNotFound } from "../../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { listCourses } from "../../../../../plugins/community/src/classroom";
@@ -50,7 +51,7 @@ const pct = (c: (typeof courses)[number]) =>
               : <span class="cover__blank" />}
           </a>
         ) : (
-          <button type="button" class="cover cover--locked" data-locked={course.id}
+          <button type="button" class="cover cover--locked" data-gate-open={`locked-${course.id}`}
             aria-haspopup="dialog" aria-label={`${course.title} — ${gateLabel(gates[i].gate)}`}>
             {course.cover_url
               ? <img src={course.cover_url} alt="" loading="lazy" decoding="async" class="dim" />
@@ -63,16 +64,12 @@ const pct = (c: (typeof courses)[number]) =>
         )}
         {unlocked[i]
           ? <a class="course__title" href={`${COMMUNITY_PATH}/classroom/${course.id}`}>{course.title}</a>
-          : <button type="button" class="course__title course__title--btn" data-locked={course.id}>{course.title}</button>}
-        {!unlocked[i] && (
-          <dialog class="locked-modal" id={`locked-${course.id}`} aria-label={course.title}>
-            {course.cover_url && <img src={course.cover_url} alt="" decoding="async" />}
-            <p class="locked-modal__label">🔒 {gateLabel(gates[i].gate)}</p>
-            <h2>{course.title}</h2>
-            <p class="locked-modal__desc" set:html={linkify(course.description, { youtube: true })} />
-            {ctaFor(i) && <div class="locked-modal__foot"><a class="locked-modal__cta" href={ctaFor(i)!.href}>{ctaFor(i)!.label.toUpperCase()}</a></div>}
-            <form method="dialog"><button class="locked-modal__close" aria-label="Close">✕</button></form>
-          </dialog>
+          : <button type="button" class="course__title course__title--btn" data-gate-open={`locked-${course.id}`}>{course.title}</button>}
+        {!unlocked[i] && ctaFor(i) && (
+          <GateModal id={`locked-${course.id}`} title={course.title}
+            label={gateLabel(gates[i].gate)} image={course.cover_url}
+            body={richExcerpt(course.description, 240)}
+            ctaLabel={ctaFor(i)!.label} ctaHref={ctaFor(i)!.href} />
         )}
         <p class="course__desc">{richExcerpt(course.description)}</p>
         <div class="bar"><span style={`width:${pct(course)}%`}></span><em>{pct(course)}%</em></div>
@@ -82,15 +79,6 @@ const pct = (c: (typeof courses)[number]) =>
   </div>
   {courses.length > 0 && <p class="count">1-{courses.length} of {courses.length}</p>}
 </CommunityLayout>
-<script>
-  document.querySelectorAll("[data-locked]").forEach((el) => {
-    el.addEventListener("click", () => {
-      const dlg = document.getElementById(`locked-${(el as HTMLElement).dataset.locked}`) as HTMLDialogElement | null;
-      dlg?.showModal();
-      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); }, { once: true });
-    });
-  });
-</script>
 
 <style>
   .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
@@ -112,14 +100,4 @@ const pct = (c: (typeof courses)[number]) =>
   .empty { opacity: 0.65; }
   .cover--locked { width: 100%; border: 0; padding: 0; cursor: pointer; font: inherit; }
   .course__title--btn { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; font: inherit; }
-  .locked-modal { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 0; width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; text-align: center; position: fixed; inset: 0; margin: auto; height: fit-content; }
-  .locked-modal__foot { position: sticky; bottom: 0; background: var(--color-bg, #fbf9f5); padding: 20px 24px 24px; }
-  .locked-modal::backdrop { background: rgba(20,18,16,0.55); }
-  .locked-modal img { width: 100%; max-width: none; aspect-ratio: 16/9; object-fit: cover; object-position: center; filter: brightness(0.55); display: block; }
-  .locked-modal__label { margin: 18px 24px 0; font-weight: 700; font-size: 14px; }
-  .locked-modal h2 { margin: 8px 24px 0; font-size: 21px; }
-  .locked-modal__desc { margin: 10px 24px 0; font-size: 14.5px; line-height: 1.55; opacity: 0.8; }
-  .locked-modal__cta { display: flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; margin: 0; padding: 12px; border-radius: 8px; background: var(--color-highlight); color: #1c1a18; font-weight: 750; font-size: 13px; letter-spacing: 0.04em; text-decoration: none; }
-  .locked-modal__close { position: absolute; top: 10px; right: 10px; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; border: 0; background: rgba(20,18,16,0.55); color: #fff; cursor: pointer; }
-  @media (max-width: 640px) { .locked-modal { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); } .locked-modal__close { width: 44px; height: 44px; } .locked-modal__cta { display: flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; } }
 </style>
