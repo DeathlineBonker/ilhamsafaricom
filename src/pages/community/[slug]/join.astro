@@ -8,6 +8,7 @@ import { TIER_LABELS } from "../../../../plugins/community/src/rules";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { turnstileConfig, verifyTurnstile, raidJoinDecision } from "../../../../plugins/community/src/turnstile";
 import { recordJoinSignal } from "../../../../plugins/community/src/evasion";
+import { normalizeReferralCode, recordReferral, REFERRAL_COOKIE } from "../../../../plugins/community/src/referral";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
@@ -17,6 +18,11 @@ Astro.response.headers.set("Cache-Control", "private, no-store");
 const env = await getEnv().catch(() => ({} as Record<string, unknown>));
 const turnstile = turnstileConfig(env);
 const invite = Astro.url.searchParams.get("invite");
+// Simple referral attribution: ?ref=CODE, remembered across sign-in.
+const refCode = normalizeReferralCode(Astro.url.searchParams.get("ref"))
+  || normalizeReferralCode(Astro.cookies.get(REFERRAL_COOKIE)?.value);
+if (refCode) Astro.cookies.set(REFERRAL_COOKIE, refCode, { path: "/", maxAge: 60*60*24*30,
+  httpOnly: true, sameSite: "lax", secure: Astro.url.protocol === "https:" });
 if (invite && Astro.request.method !== "POST") {
   // Invite-code brute-force brake (IP + account when signed in).
   const rl = await checkRateLimits(env, "join",
@@ -77,6 +83,8 @@ if (user && Astro.request.method === "POST") {
   if (status === "banned" || status === "raid-paused") return Astro.redirect(`${COMMUNITY_PATH}/about?notice=join-unavailable`);
   await reactivateIfLeft(user.id);
   if (invite && inviteOk) await redeemInvite(invite, user);
+  // Only a genuinely new member is attributed (one count, ever).
+  if (!already && refCode) await recordReferral(refCode, user.id).catch(() => false);
   if (planLabel && planParam !== "standard" && offerParam) {
     return Astro.redirect(`${COMMUNITY_PATH}/checkout?tier=${planParam}&offer=${encodeURIComponent(offerParam)}`);
   }
@@ -111,7 +119,7 @@ if (invite) {
           ? "That verification did not pass — please try the check again."
           : "We are handling a wave of spam, so joining needs one quick verification.")
       : `One click and you are in${planLabel ? ` — then pick your ${planLabel} access` : ""}.`}>
-    <form method="POST" action={`${COMMUNITY_PATH}/join?${new URLSearchParams({ ...(planParam ? { plan: planParam } : {}), ...(offerParam ? { offer: offerParam } : {}), ...(invite ? { invite } : {}) }).toString()}`}>
+    <form method="POST" action={`${COMMUNITY_PATH}/join?${new URLSearchParams({ ...(planParam ? { plan: planParam } : {}), ...(offerParam ? { offer: offerParam } : {}), ...(invite ? { invite } : {}), ...(refCode ? { ref: refCode } : {}) }).toString()}`}>
       {community.raid_mode === 1 && turnstile && (
         <>
           <div class="cf-turnstile" data-sitekey={turnstile.siteKey} style="margin:0 0 14px"></div>

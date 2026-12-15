@@ -285,7 +285,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 27;
+export const SCHEMA_VERSION = 28;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1002,6 +1002,20 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // from announcements; admin alerts per type.
     for (const col of ["events", "comments", "level_up", "admin_reports", "admin_queue", "admin_payments", "admin_quests", "admin_system"])
       await addColumn("community_notification_prefs", col, `${col} INTEGER NOT NULL DEFAULT 1`);
+    // v28 simple referral: one owner setting (reward days per paying
+    // referral) + toggle; unique share code per member; one referred
+    // person counts once, ever (UNIQUE referred_id).
+    await addColumn("community", "referral_enabled", "referral_enabled INTEGER NOT NULL DEFAULT 1");
+    await addColumn("community", "referral_reward_days", "referral_reward_days INTEGER NOT NULL DEFAULT 30");
+    await addColumn("community_memberships", "referral_code", "referral_code TEXT");
+    await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_memberships_referral_code ON community_memberships (community_id, referral_code) WHERE referral_code IS NOT NULL").run();
+    await db.prepare(`CREATE TABLE IF NOT EXISTS community_referrals (
+      id TEXT PRIMARY KEY, community_id TEXT NOT NULL, referrer_id TEXT NOT NULL,
+      referred_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+      order_id TEXT, tier TEXT, reward_days INTEGER,
+      created_at TEXT NOT NULL, rewarded_at TEXT,
+      UNIQUE (community_id, referred_id))`).run();
+    await db.prepare("CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON community_referrals (community_id, referrer_id, status)").run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();
