@@ -70,6 +70,19 @@ export async function listMembers(q: MemberQuery & { countOnly?: boolean }): Pro
   return { members: rows.results ?? [], total: totalRow?.n ?? 0, page, page_size: pageSize };
 }
 
+/** Search-cache hydration: active-only re-check in D1 (emails are read
+ *  fresh here, never stored in KV), order kept. */
+export async function hydrateSearchMembers(userIds: string[]): Promise<MemberRow[]> {
+  if (!userIds.length) return [];
+  const db = await getDb();
+  const rows = await db.prepare(
+    `${SELECT} WHERE m.community_id = ? AND m.status = 'active'
+       AND m.user_id IN (${userIds.map(() => "?").join(",")})`,
+  ).bind(COMMUNITY_ID, ...userIds).all<MemberRow>();
+  const byId = new Map((rows.results ?? []).map((r) => [r.user_id, r]));
+  return userIds.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
+}
+
 export async function memberDetail(userId: string): Promise<MemberDetail | null> {
   const db = await getDb();
   const member = await db
