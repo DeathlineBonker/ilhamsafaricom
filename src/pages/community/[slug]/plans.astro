@@ -70,7 +70,8 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
   memberCount={memberCount}
   isMember={isActiveMember}
   role={user?.role ?? 0}
-  activeTab="none"
+  activeTab="plans"
+  rail={false}
 >
   {(user?.role ?? 0) >= 20 && (
     <div class="staff-bar">
@@ -243,22 +244,22 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
 </script>
 
 <style>
-  .staff-bar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
+  .staff-bar { display: flex; gap: 10px; flex-wrap: wrap; max-width: 1080px; margin: 0 auto 18px; box-sizing: border-box; }
   .staff-btn { padding: 6px 2px; color: inherit; opacity:.75; text-decoration: none; font-size: 14px; font-weight: 650; } .staff-btn:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
   .staff-btn--primary { background: var(--color-highlight); border-color: var(--color-highlight); color: #1c1a18; }
-  .plans-title { margin: 0 0 20px; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
-  .plans { margin-top:6px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 16px; }
-  .plan { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; }
+  .plans-title { max-width: 1080px; margin: 0 auto 20px; box-sizing: border-box; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+  .plans { max-width: 1080px; width: 100%; margin: 6px auto 0; box-sizing: border-box; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 16px; }
+  .plan { min-width: 0; box-sizing: border-box; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; }
   .plan__name { margin: 0; font-weight: 700; font-size: 17px; }
   .plan__price { margin: 6px 0 0; font-size: 22px; font-weight: 700; }
   .plan__price-main { display: block; overflow-wrap: anywhere; }
   .plan__price-sub { display: block; margin-top: 1px; font-size: 13.5px; font-weight: 600; opacity: 0.65; }
   .plan__benefits { margin: 14px 0 20px; padding: 0; list-style: none; font-size: 14px; line-height: 1.9; opacity: 0.85; flex: 1; }
-  .plan__current { text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); opacity: 0.7; }
-  .plans-foot { margin-top: 18px; font-size: 14px; opacity: 0.7; }
-  .plan__offer-form { display:flex; flex-direction:column; gap:10px; margin-top:4px; }
-  .billing-toggle { display:inline-flex; gap:4px; padding:4px; margin:0 0 20px; border:1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius:999px; }
-  .billing-toggle__btn { display:inline-flex; align-items:center; gap:7px; padding:8px 16px; border:0; border-radius:999px; background:none; color:inherit; font:inherit; font-size:14px; font-weight:650; cursor:pointer; white-space:nowrap; }
+  .plan__current { display:flex; align-items:center; justify-content:center; width:100%; min-height:48px; box-sizing:border-box; text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); opacity: 0.7; }
+  .plans-foot { max-width: 1080px; margin: 18px auto 0; box-sizing: border-box; font-size: 14px; opacity: 0.7; }
+  .plan__offer-form { display:flex; flex-direction:column; gap:10px; margin-top:4px; width:100%; }
+  .billing-toggle { display:flex; width:fit-content; max-width:min(1080px,100%); box-sizing:border-box; gap:4px; padding:4px; margin:0 auto 20px; border:1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius:999px; }
+  .billing-toggle__btn { display:inline-flex; align-items:center; justify-content:center; min-height:44px; box-sizing:border-box; gap:7px; padding:8px 16px; border:0; border-radius:999px; background:none; color:inherit; font:inherit; font-size:14px; font-weight:650; cursor:pointer; white-space:nowrap; }
   .billing-toggle__btn[aria-pressed="true"] { background:#1c1a18; color:#fff; }
   .billing-toggle__btn:focus-visible { outline:2px solid var(--color-highlight); outline-offset:2px; }
   .billing-toggle__badge { font-size:11px; font-weight:750; padding:2px 7px; border-radius:999px; background:var(--color-highlight); color:#1c1a18; }
@@ -267,8 +268,8 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
   .plan__badge { position:absolute; top:-11px; left:16px; padding:2px 10px; border-radius:999px; background:var(--color-highlight); color:#1c1a18; font-size:11.5px; font-weight:750; }
   .plan__cta:disabled, .plan__join[aria-disabled="true"] { opacity:.45; cursor:not-allowed; pointer-events:none; }
   .plan__cta { border:0; cursor:pointer; font:inherit; white-space:nowrap; }
-  .plan__join { text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; text-decoration: none; background: var(--color-highlight); color: #1c1a18; }
-  .leave { margin-top: 28px; padding-top: 20px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+  .plan__join { display:inline-flex; align-items:center; justify-content:center; min-height:48px; box-sizing:border-box; text-align: center; padding: 10px 16px; border-radius: 8px; font-size: 13px; font-weight: 750; text-decoration: none; background: var(--color-highlight); color: #1c1a18; }
+  .leave { max-width: 1080px; margin: 28px auto 0; box-sizing: border-box; padding-top: 20px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
   .leave__btn { padding: 10px 2px; border: 0; background: none; color: #c0392b; font: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0.03em; cursor: pointer; }
   #leave-confirm p { font-size: 14.5px; }
   .leave__yes { padding: 10px 16px; border-radius: 8px; border: 0; background: #c0392b; color: #fff; font: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0.03em; cursor: pointer; }
@@ -280,4 +281,13 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
   .billing-toggle__btn[data-period-btn="annual"]{flex:1.55}
   .billing-toggle__badge{font-size:10px;padding:2px 5px;white-space:nowrap}
   .plan{padding:18px}.leave__btn,.leave__yes,.leave__cancel{min-height:44px}.plan__join,.plan__current{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}.staff-btn{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}}
+  .plan .plan__join, .plan .plan__cta, .plan .plan__current { width: 100%; min-height: 48px; }
+  .plans-foot .plan__join { min-height: 48px; }
+  @media (max-width: 360px) {
+    .billing-toggle { gap: 2px; padding: 3px; }
+    .billing-toggle__btn { padding: 8px 2px; font-size: 12.5px; gap: 4px; }
+    .billing-toggle__badge { font-size: 9.5px; padding: 2px 4px; }
+    .plan { padding: 16px 14px; }
+    .plans-title { font-size: 22px; margin-bottom: 16px; }
+  }
 </style>

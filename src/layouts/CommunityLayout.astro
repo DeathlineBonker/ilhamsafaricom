@@ -20,7 +20,7 @@ interface Props {
   memberCount?: number;
   isMember?: boolean;
   role?: number;
-  activeTab?: "community" | "about" | "classroom" | "calendar" | "members" | "quests" | "leaderboard" | "manage" | "none";
+  activeTab?: "community" | "about" | "plans" | "classroom" | "calendar" | "members" | "quests" | "leaderboard" | "manage" | "none";
   rail?: boolean;
   indexable?: boolean;
   description?: string;
@@ -133,6 +133,7 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
       <a href={`${base}/quests`} class:list={["cm__tab", { "cm__tab--active": activeTab === "quests" }]}>Quests{pending.quests > 0 && <span class="cm__tab-badge" aria-label={`${pending.quests} quest submissions waiting`}>{pending.quests}</span>}</a>
       <a href={`${base}/leaderboard`} class:list={["cm__tab", { "cm__tab--active": activeTab === "leaderboard" }]}>Leaderboards</a>
       <a href={`${base}/about`} class:list={["cm__tab", { "cm__tab--active": activeTab === "about" }]}>About</a>
+      <a href={`${base}/plans`} class:list={["cm__tab", { "cm__tab--active": activeTab === "plans" }]}>Plans</a>
     </nav>
     )}
     <div class:list={["cm__grid", { "cm__grid--full": !rail, "cm__grid--focus": hideRailMobile }]}>
@@ -349,5 +350,50 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
     .cm__name{font-size:15px}
     .cm__search-icon{display:none}
     .cm__join{padding:8px 10px}
+  }
+
+  /* Responsive pass: search shrink, stat/board targets, dialogs, sticky tabs. */
+  .cm__stats-row a,.cm__board-all{display:inline-flex;align-items:center;min-height:40px;box-sizing:border-box}
+  .cm__stats-row a{padding-inline:2px}
+  .cm__board-all{margin-top:4px;padding-inline:2px}
+  :global(.cm dialog){max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);box-sizing:border-box}
+  @media (max-width:1024px){
+    .cm__head{gap:10px}
+    .cm__identity{flex:1 1 auto;min-width:0}
+    .cm__head-right{flex:0 1 auto;min-width:0}
+    .cm__search{flex:0 1 auto;min-width:0}
+    .cm__search input{width:min(168px,30vw);max-width:100%;box-sizing:border-box}
+    .cm__entry{flex:none}
+  }
+  @media (max-width:640px){
+    .cm__tabs{position:sticky;top:0;z-index:30;background:var(--color-bg,#fbf9f5);margin-inline:-14px;padding-inline:14px;scroll-padding-inline:14px}
+    .cm__stats-row a,.cm__board-all{min-height:44px}
+  }
+  @media (max-width:360px){
+    .cm{padding-inline:12px}
+    .cm__head{gap:6px}
+    .cm__identity{gap:7px}
+    .cm__logo{width:32px;height:32px;border-radius:8px}
+    .cm__name{font-size:14px}
+    .cm__head-right{gap:2px}
+    .cm__entry{gap:6px}
+    .cm__join{padding:8px 10px;font-size:13.5px}
+    .cm__signin{padding:8px 0;font-size:13.5px}
+    .cm__tabs{margin-inline:-12px;padding-inline:12px;scroll-padding-inline:12px;gap:16px}
+  }
+  @media (orientation:landscape) and (max-height:500px){
+    .cm{padding-top:10px;padding-bottom:40px}
+    .cm--focus{padding-top:14px}
+    .cm__head{gap:10px}
+    .cm__logo{width:34px;height:34px}
+    .cm__name{font-size:16px}
+    .cm__identity-level{display:none}
+    .cm__tabs{margin-top:10px}
+    .cm__tab{padding-block:8px;min-height:40px;box-sizing:border-box}
+    .cm__grid{margin-top:14px}
+    .cm__rail{top:10px;gap:10px}
+    .cm__cover{height:120px;aspect-ratio:auto}
+    .cm__card-body{padding:12px 16px}
+    .cm__rejoin{margin-top:10px;padding:10px 14px}
   }
 </style>

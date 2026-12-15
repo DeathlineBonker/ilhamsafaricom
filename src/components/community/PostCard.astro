@@ -129,4 +129,35 @@ const ago = (iso: string) => {
     .post__new { margin-left: 0; width: 100%; }
   }
   .post__new { margin-left: auto; font-size: 13px; color: #2563eb; text-decoration: none; }
+
+  /* Responsive pass: 44px menu/avatar targets at every width; the head
+     reserves room so menu + Pinned never crowd author/crown. */
+  .post__menu{top:6px;right:6px}
+  .post__menu-btn{width:44px;height:44px;min-width:44px;min-height:44px;display:grid;place-items:center;padding:0;box-sizing:border-box}
+  .post__pin{top:19px;right:54px;white-space:nowrap;pointer-events:none}
+  .post--pinned .post__menu{right:6px}
+  .post__head{padding-right:52px;min-width:0}
+  .post--pinned .post__head{padding-right:132px}
+  .post__head>span{min-width:0;flex:1 1 auto}
+  .post__author{max-width:100%;overflow-wrap:anywhere}
+  .post__meta{overflow-wrap:anywhere}
+  button.post__avatar{width:44px;height:44px;min-width:44px;min-height:44px;display:grid;place-items:center;flex:none;box-sizing:border-box}
+  .post__title,.post__body{overflow-wrap:anywhere}
+  .post__count{flex:none;white-space:nowrap}
+  button.post__count{background:none;border:0;font:inherit;cursor:pointer}
+  .post__menu-pop{max-width:calc(100vw - 24px);box-sizing:border-box}
+  .post__menu-pop button,.post__menu-pop a{display:flex;align-items:center;min-height:44px;box-sizing:border-box}
+  .post__new{display:inline-flex;align-items:center;min-height:40px}
+  @media (max-width:640px){
+    .post__count{min-height:44px;padding:6px 12px;border-radius:999px;background:color-mix(in srgb,currentColor 7%,transparent);box-sizing:border-box}
+    .post__new{min-height:44px}
+  }
+  @media (max-width:360px){
+    .post{padding:12px}
+    .post__thumb{width:64px}
+    .post__main{gap:10px}
+    .post--pinned .post__head{padding-right:124px}
+    .post__pin{right:50px;font-size:11.5px}
+    .post__foot{gap:8px}
+  }
 </style>

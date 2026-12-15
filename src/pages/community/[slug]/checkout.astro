@@ -231,10 +231,10 @@ const invalidOrder = !!orderId && !order;
   .co-plan{font-weight:700;margin:0}.co-period{opacity:.7;margin:4px 0 0;font-size:14px}
   .co-benefits{list-style:none;padding:0;margin:12px 0;line-height:1.9;font-size:14px}
   .co-methods-label{font-weight:700;margin:18px 0 8px}.co-methods{display:grid;gap:10px}
-  .co-method{display:flex;gap:12px;align-items:flex-start;min-height:56px;box-sizing:border-box;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:12px;padding:14px;cursor:pointer}
+  .co-method{display:flex;gap:12px;align-items:flex-start;min-height:56px;min-width:0;box-sizing:border-box;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:12px;padding:14px;cursor:pointer}
   .co-method input{width:20px;height:20px;flex:0 0 auto;margin-top:2px;accent-color:#b7791f}
   .co-method:focus-within{outline:2px solid var(--color-highlight);outline-offset:2px}
-  .co-method strong,.co-method small{overflow-wrap:anywhere}
+  .co-method>span{flex:1;min-width:0}.co-method strong{display:block;overflow-wrap:anywhere}.co-method small{overflow-wrap:anywhere}
   .co-method:has(input:checked){border-color:var(--color-highlight);outline:1px solid var(--color-highlight)}
   .co-method small{display:block;opacity:.7;margin-top:2px;line-height:1.5}.co-total{font-size:clamp(28px,8vw,34px);overflow-wrap:anywhere;font-weight:800;margin:8px 0;letter-spacing:-.02em}
   .co-note{font-size:14px;opacity:.8;line-height:1.6}
@@ -253,4 +253,13 @@ const invalidOrder = !!orderId && !order;
     .co-bank dd{text-align:left}
   }
   @media (min-width:641px) and (max-width:1024px){.co-card{max-width:560px}}
+  @media (max-width:360px){
+    .co-title{font-size:21px;margin-bottom:14px}
+    .co-card{padding:16px 12px;border-radius:12px}
+    .co-method{padding:12px 10px;gap:10px;border-radius:10px}
+    .co-methods{gap:8px}
+    .co-benefits{line-height:1.7}
+    .co-bank{gap:8px;margin:14px 0}
+    .co-btn{min-height:48px;padding:12px 14px}
+  }
 </style>

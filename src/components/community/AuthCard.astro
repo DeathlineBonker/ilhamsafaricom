@@ -85,4 +85,26 @@ const isSignUp = mode === "sign-up";
   .auth__switch{font-size:14px;color:inherit;opacity:.7;text-decoration:none;text-align:center}
   .auth__switch:hover{opacity:1;text-decoration:underline;text-underline-offset:4px}
 @media(max-width:640px){.auth{padding:28px 14px 64px}.auth__body{padding:22px 18px}.auth__email input{font-size:16px}.auth__switch{display:inline-flex;align-items:center;min-height:44px}}
+
+/* Responsive pass: 44px back target, tight 360 card, short-landscape fit. */
+.auth__back :global(.back-btn){width:44px;height:44px;min-width:44px;min-height:44px}
+.auth__card{max-width:min(400px,calc(100vw - 24px));box-sizing:border-box}
+.auth__switch{display:inline-flex;align-items:center;justify-content:center;min-height:44px}
+.auth__heading,.auth__desc,.auth__notice{overflow-wrap:anywhere}
+@media(max-width:360px){
+  .auth__back{padding:12px 12px 0}
+  .auth{padding:20px 12px 48px}
+  .auth__card{border-radius:14px}
+  .auth__cover{max-height:140px}
+  .auth__body{padding:18px 16px;gap:12px}
+  .auth__heading{font-size:24px;margin-bottom:0}
+  .auth__google,.auth__email input,.auth__email button{min-height:48px;height:48px}
+}
+@media(orientation:landscape) and (max-height:500px){
+  .auth__back{padding-top:10px}
+  .auth{padding:16px 20px 32px}
+  .auth__cover{max-height:120px}
+  .auth__body{padding:18px 24px;gap:12px}
+  .auth__heading{font-size:24px}
+}
 </style>
