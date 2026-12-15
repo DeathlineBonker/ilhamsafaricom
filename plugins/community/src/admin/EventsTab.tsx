@@ -54,11 +54,12 @@ const blank = (): Draft => {
   };
 };
 
-export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
+export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner = false }: {
   notify: (msg: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   selection: string;
   onSelect: (selection: string) => void;
+  isOwner?: boolean;
 }) {
   const [events, setEvents] = useState<EventRow[] | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -204,7 +205,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
             </div>
             <div className="cm-field">
               <label>Audience</label>
-              <select value={draft.gate_tier}
+              <select value={draft.gate_tier} disabled={!isOwner} title={!isOwner ? "Access gates are owner-only" : undefined}
                 onChange={(e) => edit({ gate_tier: e.target.value })}>
                 <option value="free">Free (visitor)</option>
                 <option value="member">Members (Standard+)</option>
@@ -214,7 +215,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
             </div>
             <div className="cm-field">
               <label>Minimum level</label>
-              <select value={draft.gate_level}
+              <select value={draft.gate_level} disabled={!isOwner} title={!isOwner ? "Access gates are owner-only" : undefined}
                 onChange={(e) => edit({ gate_level: Number(e.target.value) })}>
                 {Array.from({ length: 10 }, (_, i) => (
                   <option key={i} value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>

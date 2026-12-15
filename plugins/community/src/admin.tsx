@@ -156,19 +156,19 @@ export function CommunityAdmin() {
       )}
       {visited.has("classroom") && (
         <div hidden={route.tab !== "classroom"}>
-          <ClassroomTab {...tabProps}
+          <ClassroomTab {...tabProps} isOwner={isOwner}
             selection={tabState.current.classroom?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
       {visited.has("events") && (
         <div hidden={route.tab !== "events"}>
-          <EventsTab {...tabProps}
+          <EventsTab {...tabProps} isOwner={isOwner}
             selection={tabState.current.events?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
       {visited.has("quests") && (
         <div hidden={route.tab !== "quests"}>
-          <QuestsTab {...tabProps}
+          <QuestsTab {...tabProps} isOwner={isOwner}
             selection={tabState.current.quests?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
@@ -179,7 +179,7 @@ export function CommunityAdmin() {
       )}
       {visited.has("access") && (
         <div hidden={route.tab !== "access"}>
-          <ResourcesTab {...tabProps} />
+          <ResourcesTab {...tabProps} isOwner={isOwner} />
         </div>
       )}
       {visited.has("settings") && (

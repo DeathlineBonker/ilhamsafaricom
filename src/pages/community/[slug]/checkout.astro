@@ -218,7 +218,7 @@ const invalidOrder = !!orderId && !order;
     if (!file) { status.textContent = "Choose your transfer proof image first."; return; }
     paidBtn.disabled = true; status.textContent = "Uploading proof…";
     try {
-      const form = new FormData(); form.append("file", file);
+      const form = new FormData(); form.append("file", file); form.append("purpose", "proof");
       const up = await fetch("/api/community/upload", { method: "POST", headers: { "X-EmDash-Request": "1" }, body: form });
       const upData = await up.json() as { success?: boolean; data?: { url?: string }; error?: { message?: string } };
       if (!up.ok || !upData.data?.url) throw new Error(upData.error?.message ?? "Upload failed");

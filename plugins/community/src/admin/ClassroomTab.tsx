@@ -117,11 +117,12 @@ function GateControl({ target, id, own, chain, sourceNames, busy, onSave }: {
   );
 }
 
-export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
+export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwner = false }: {
   notify: (msg: string) => void;
   selection: string;
   onSelect: (id: string) => void;
   onDirtyChange: (dirty: boolean) => void;
+  isOwner?: boolean;
 }) {
   // Gate Stage 4: copy canonical course/module/lesson link (absolute URL,
   // paste-ready for mentions/sharing). Clipboard fallback = prompt.
@@ -240,7 +241,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
   useEffect(() => {
     if (selected === "new" && !newOpened.current) {
       newOpened.current = true;
-      setForm({ ...emptyCourse });
+      setForm({ ...emptyCourse, required_tier: isOwner ? emptyCourse.required_tier : "standard" });
       setFormSaved(JSON.stringify({ ...emptyCourse }));
     }
     if (selected !== "new") newOpened.current = false;
@@ -284,7 +285,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     if (!(await guardDirty())) return;
     const next = c
       ? { id: c.id, title: c.title, description: c.description, required_tier: c.required_tier, cover_url: c.cover_url, status: c.status }
-      : { ...emptyCourse };
+      : { ...emptyCourse, required_tier: isOwner ? emptyCourse.required_tier : "standard" };
     setForm(next);
     setFormSaved(JSON.stringify(next));
     if (c && c.id !== selected) onSelect(c.id);
@@ -627,7 +628,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
       />
       {openGateLesson === l.id && (
         <GateControl target="lesson" id={l.id} own={l} chain={chain}
-          sourceNames={names} busy={!!busy} onSave={saveGate} />
+          sourceNames={names} busy={!!busy || !isOwner} onSave={saveGate} />
       )}
     </div>
     );
@@ -655,7 +656,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     <div>
       <GateControl target="course" id={selectedCourse.id} own={selectedCourse}
         chain={[selectedCourse]} sourceNames={["course"]}
-        busy={!!busy} onSave={saveGate} />
+        busy={!!busy || !isOwner} onSave={saveGate} />
       <div className="cm-list-tools" style={{ marginTop: 0 }}>
         <input value={moduleTitle} placeholder="New module title" aria-label="New module title"
           onChange={(e) => setModuleTitle(e.target.value)}
@@ -752,7 +753,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
             {openGateModule === m.id && (
               <GateControl target="module" id={m.id} own={m}
                 chain={[selectedCourse, m]} sourceNames={["course", "module"]}
-                busy={!!busy} onSave={saveGate} />
+                busy={!!busy || !isOwner} onSave={saveGate} />
             )}
             {!collapsed && (<>
               {items.length > 0 ? items.map(lessonRow)
@@ -813,7 +814,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
           <GateControl target="lesson" id={editingLesson.id} own={editingLesson}
             chain={lessonChain(editingLesson).chain}
             sourceNames={lessonChain(editingLesson).names}
-            busy={!!busy} onSave={saveGate} />
+            busy={!!busy || !isOwner} onSave={saveGate} />
         </div>
       )}
       <label>Lesson content</label>
