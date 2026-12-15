@@ -14,18 +14,16 @@ import { canReadPublic, richExcerpt } from "../../../../plugins/community/src/ru
 import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { gateContext } from "../../../../plugins/community/src/tiers";
-import { phase, startRenderStats, statsHeaders } from "../../../../plugins/community/src/instrument";
 
-// Prove where search time goes: X-Search-Cache + X-Render-Queries +
-// Server-Timing phases on every response (layout adds its queries).
-const stats = startRenderStats();
+// NOTE: AsyncLocalStorage render instrumentation (PR #141) made this
+// route 404 in production Workers; do not re-add node:async_hooks here.
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
-const community = await phase("community", () => getCommunityBySlug(slug));
+const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
 const user = Astro.locals.user;
 Astro.response.headers.set("Cache-Control", "private, no-store");
-const memberStatus = user ? await phase("ensure", () => ensureMember(community.id, user, {})) : null;
+const memberStatus = user ? await ensureMember(community.id, user, {}) : null;
 if (!canReadPublic(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
 const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
@@ -37,7 +35,7 @@ if (q) {
 }
 const PER_PAGE = 20;
 const pageParam = Math.max(1, Math.min(500, Number(Astro.url.searchParams.get("page") ?? 1) || 1));
-const ctx = await phase("gate", () => gateContext(user?.id ?? null));
+const ctx = await gateContext(user?.id ?? null);
 // Contract 4: FTS relevance + real pagination on every tab. Only the
 // active tab pays for its page; counts come from total-only queries.
 // Orchestrate step 1: hot-query IDs cached in KV 45s per audience;
@@ -47,10 +45,10 @@ const viewer = { userId: user?.id, tier: ctx.tier, level: ctx.level,
 const cacheKey = q ? searchCacheKey(q, tab, pageParam,
   { activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff: viewer.staff }) : null;
 const searchKv = cacheKey ? searchKvFromEnv(await getEnv().catch(() => null)) : null;
-const cached = await phase("cache", () => readSearchCache(searchKv, cacheKey));
+const cached = await readSearchCache(searchKv, cacheKey);
 Astro.response.headers.set("X-Search-Cache",
   !q ? "NOQUERY" : viewer.staff ? "BYPASS" : !searchKv ? "NOKV" : cached ? "HIT" : "MISS");
-const [feed, coursePage, members] = await phase("search", async () => !q
+const [feed, coursePage, members] = await (async () => !q
   ? [{ posts: [], total: 0, hasMore: false }, { courses: [], total: 0, page: 1, pages: 1 },
      { members: [], total: 0, page: 1, page_size: PER_PAGE }]
   : cached
@@ -81,8 +79,8 @@ const [feed, coursePage, members] = await phase("search", async () => !q
         memberIds: m.members.map((x) => x.user_id), memberTotal: m.total,
       });
       return result;
-    }));
-for (const [k, v] of Object.entries(statsHeaders(stats))) Astro.response.headers.set(k, v);
+    })
+)();
 const courses = coursePage.courses;
 const counts = { community: feed.total, classroom: coursePage.total, members: members.total };
 const activeTotal = tab === "classroom" ? coursePage.total : tab === "members" ? members.total : feed.total;
