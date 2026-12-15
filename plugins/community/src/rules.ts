@@ -697,7 +697,10 @@ export const tierInputSchema = z.object({
   slot: z.enum(TIER_SLOTS).optional(),
   price_label: z.string().trim().max(40).optional(),
   price_idr: z.number().int().min(0).max(100_000_000).optional(),
-  benefits: z.string().trim().max(2000).optional(),
+  benefits: z.string().trim().max(2000).refine(
+    (v) => v.split("\n").filter(Boolean).length <= 8
+      && v.split("\n").every((l) => l.trim().length <= 120),
+    "max 8 benefit lines, 120 characters each").optional(),
   active: z.boolean().optional(),
   user_id: z.string().max(80).optional(),
   resource_type: z.string().trim().max(40).optional(),
@@ -844,6 +847,7 @@ export interface ResourceGateRow {
   gate_tier: string | null; gate_level: number; gate_mode?: string | null;
   read_only?: boolean; status?: string;
   stored_gate_tier?: string | null;
+  ends_at?: string | null; parent_gate_tier?: string | null;
 }
 export interface DerivedBenefits {
   counts: Record<ResourceKind, number>;
@@ -860,16 +864,22 @@ const BENEFIT_LABEL: Record<ResourceKind, [string, string]> = {
  *  Level-gated resources are named with their level so the promise
  *  stays honest. Admin supplementary text is appended by callers. */
 export function derivedBenefits(
-  resources: ResourceGateRow[],
+  resources: ResourceGateRow[], now: Date = new Date(),
 ): Record<TierSlot, DerivedBenefits> {
   const out = {} as Record<TierSlot, DerivedBenefits>;
   for (const slot of TIER_SLOTS) {
     const counts = Object.fromEntries(RESOURCE_KINDS.map((k) => [k, 0])) as Record<ResourceKind, number>;
     const names = Object.fromEntries(RESOURCE_KINDS.map((k) => [k, [] as string[]])) as Record<ResourceKind, string[]>;
+    const levelGated = Object.fromEntries(RESOURCE_KINDS.map((k) => [k, false])) as Record<ResourceKind, boolean>;
     for (const r of resources) {
       if (r.gate_mode === "inherit") continue; // opens with its parent, counted there
+      if (r.kind === "event" && r.ends_at && new Date(r.ends_at) <= now) continue; // past event is not a benefit
+      if (r.kind === "post" && r.stored_gate_tier === null) continue; // inherits category, counted there
+      if ((r.kind === "module" || r.kind === "lesson") && r.parent_gate_tier
+        && audienceRank(r.gate_tier ?? "member") <= audienceRank(r.parent_gate_tier)) continue; // inside counted course
       if (audienceRank(r.gate_tier ?? "member") > tierRank(slot) + 1) continue;
       counts[r.kind]++;
+      if (r.gate_level > 1) levelGated[r.kind] = true;
       names[r.kind].push(r.gate_level > 1 ? `${r.title} (Level ${r.gate_level})` : r.title);
     }
     const lines: string[] = [];
@@ -879,9 +889,10 @@ export function derivedBenefits(
       const [one, many] = BENEFIT_LABEL[kind];
       const shown = names[kind].slice(0, 4).join(", ");
       const more = n > 4 ? ` +${n - 4} more` : "";
+      const note = levelGated[kind] ? " — level-gated ones open as you level up" : "";
       lines.push(kind === "post"
-        ? `${n} ${n === 1 ? one : many} unlocked`
-        : `${n} ${n === 1 ? one : many} unlocked: ${shown}${more}`);
+        ? `${n} ${n === 1 ? one : many} included${note}`
+        : `${n} ${n === 1 ? one : many} included: ${shown}${more}${note}`);
     }
     out[slot] = { counts, names, lines };
   }
@@ -1512,4 +1523,18 @@ export function slowmodeRemaining(lastAt: string | null, slowmodeSeconds: number
   if (!lastAt || slowmodeSeconds <= 0) return 0;
   const elapsed = (nowMs - new Date(lastAt).getTime()) / 1000;
   return Math.max(0, Math.ceil(slowmodeSeconds - elapsed));
+}
+
+/** Admin supplementary benefit lines, cleaned and de-duplicated against
+ *  derived lines so Plans never promises the same thing twice. */
+export function supplementaryBenefits(text: string | null | undefined, derived: string[] = []): string[] {
+  const seen = new Set(derived.map((l) => l.trim().toLowerCase()));
+  const out: string[] = [];
+  for (const raw of (text ?? "").split("\n")) {
+    const line = raw.trim().replace(/^[✓✔\-•*]\s*/, "").slice(0, 120);
+    if (!line || seen.has(line.toLowerCase())) continue;
+    seen.add(line.toLowerCase()); out.push(line);
+    if (out.length >= 8) break;
+  }
+  return out;
 }

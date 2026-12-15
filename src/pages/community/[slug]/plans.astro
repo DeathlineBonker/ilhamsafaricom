@@ -4,7 +4,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { TIER_LABELS, annualFreeMonths, canReadInside, durationLabel } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, annualFreeMonths, canReadInside, durationLabel, supplementaryBenefits } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement, trialClaimed } from "../../../../plugins/community/src/tiers";
 import { planBenefits } from "../../../../plugins/community/src/resources";
@@ -108,7 +108,7 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
         ); })}
         <ul class="plan__benefits">
           {(benefits?.[tier.slot]?.lines ?? []).map((b) => <li>✓ {b}</li>)}
-          {tier.benefits.split("\n").filter(Boolean).map((b) => <li>✓ {b}</li>)}
+          {supplementaryBenefits(tier.benefits, benefits?.[tier.slot]?.lines ?? []).map((b) => <li>✓ {b}</li>)}
         </ul>
         {user && isActiveMember && tier.slot !== "standard" && plan?.pending_tier !== tier.slot && tierOffers(tier.slot).length > 0 && (
           <form class="plan__offer-form" method="get" action={`${COMMUNITY_PATH}/checkout`} data-plan-form={tier.slot}>
