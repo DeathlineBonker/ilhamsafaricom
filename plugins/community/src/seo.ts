@@ -106,11 +106,13 @@ export function cacheControlFor(visibility: string, loggedIn: boolean): string {
 // the Cache API visitor middleware caused site-wide 404s (PR #134) and
 // must not return. Accuracy rules:
 // - only anonymous + public is shared-cacheable (above);
-// - search/personalized query params are never shared-cached, even for
-//   anonymous visitors (results are volatile + rate-limit bypass);
+// - personalized query params are never shared-cached; q is not
+//   personalized for anonymous visitors (same query = same public
+//   answer, served by route cache; distinct queries still hit the
+//   origin rate limit);
 // - Cache-Tag names each surface so a purge (dashboard/API) can drop
 //   exactly it; without a purge, s-maxage+SWR bounds staleness to <=90s.
-export const PRIVATE_QUERY_PARAMS = ["q", "welcome", "notice", "invite", "token", "turnstile"];
+export const PRIVATE_QUERY_PARAMS = ["welcome", "notice", "invite", "token", "turnstile"];
 export function cacheTagsForPath(pathname: string): string[] {
   const tags = ["community"];
   if (/\/feed\//.test(pathname)) tags.push("community-feed", "community-post");
@@ -121,10 +123,11 @@ export function cacheTagsForPath(pathname: string): string[] {
   else if (/\/calendar/.test(pathname)) tags.push("community-calendar");
   else if (/\/leaderboard/.test(pathname)) tags.push("community-leaderboard");
   else if (/\/quests/.test(pathname)) tags.push("community-quests");
+  else if (/\/search/.test(pathname)) tags.push("community-search");
   else tags.push("community-feed");
   return tags;
 }
-const NEVER_SHARED = /\/(search|join|sign-in|checkout|profile|notifications|manage|confirm-setting|unsubscribe)(\/|$)/;
+const NEVER_SHARED = /\/(join|sign-in|checkout|profile|notifications|manage|confirm-setting|unsubscribe)(\/|$)/;
 export function cacheHeadersFor(input: {
   visibility: string; loggedIn: boolean; pathname: string;
   searchParams?: URLSearchParams; setCookie?: boolean;

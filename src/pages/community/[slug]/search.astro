@@ -10,6 +10,7 @@ import { hydrateSearchPosts, listPosts } from "../../../../plugins/community/src
 import { hydrateSearchCourses, searchCourses } from "../../../../plugins/community/src/classroom";
 import { hydrateSearchMembers, listMembers } from "../../../../plugins/community/src/members";
 import { readSearchCache, searchCacheKey, searchKvFromEnv, writeSearchCache } from "../../../../plugins/community/src/search-cache";
+import { cacheControlFor } from "../../../../plugins/community/src/seo";
 import { canReadPublic, richExcerpt } from "../../../../plugins/community/src/rules";
 import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
@@ -22,7 +23,9 @@ if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
 const user = Astro.locals.user;
-Astro.response.headers.set("Cache-Control", "private, no-store");
+// Anonymous public search is edge-cacheable full-answer (route rule);
+// signed-in/private stays private via cacheControlFor + middleware.
+Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const memberStatus = user ? await ensureMember(community.id, user, {}) : null;
 if (!canReadPublic(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;

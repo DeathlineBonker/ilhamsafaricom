@@ -31,8 +31,10 @@ function isSsoLandingPage(pathname: string): boolean {
 // NOTE: do NOT add a Cache API visitor cache here. PR #132/#133 did
 // (caches.default.match/put around next()) and every cookieless GET on
 // cacheable community surfaces returned the site 404 in ~2ms, while
-// cookie/welcome requests rendered 200. Public pages already send
-// s-maxage via cacheControlFor; that is the only HTML caching layer.
+// cookie/welcome requests rendered 200. Visitor full-answer caching
+// is Astro route caching / Workers Cache in FRONT of the Worker
+// (astro.config.mjs routeRules); this middleware only marks which
+// origin renders may be stored.
 export const onRequest = defineMiddleware(async (context, next) => {
   const { pathname } = context.url;
   const user = (context.locals as { user?: { role?: number } }).user;
@@ -68,22 +70,32 @@ export const onRequest = defineMiddleware(async (context, next) => {
   }
   const response = await next();
   if (pathname.startsWith("/community/") && context.request.method === "GET") {
-    // Contract 4 cache accuracy, enforced centrally so a page that
-    // forgets cannot leak a shared copy: personalized/search query
-    // params, signed-in renders, and Set-Cookie responses are private;
-    // remaining public pages carry Cache-Tag for targeted purge.
-    // Header-only — no Cache API (see note above, PR #134).
+    // Cache accuracy, enforced centrally so a page that forgets cannot
+    // leak a shared copy: personalized query params, signed-in
+    // renders, and Set-Cookie responses are private; remaining public
+    // pages carry Cache-Tag for targeted purge.
+    // Vary: Cookie is the signed-in bypass at serve time: Workers
+    // Cache key ignores cookies by default, so without it a member
+    // would be served the cached anonymous variant. With it, only an
+    // identical Cookie header matches -- cookieless visitors share
+    // one entry, every session cookie misses to origin.
     const cc = response.headers.get("Cache-Control") ?? "";
     const personalized = PRIVATE_QUERY_PARAMS.some((k) => context.url.searchParams.has(k));
     if (personalized || user || response.headers.has("Set-Cookie")) {
       response.headers.set("Cache-Control", "private, no-store");
       response.headers.delete("CDN-Cache-Control");
       response.headers.delete("Cache-Tag");
+      response.headers.set("X-Community-Edge", "bypass");
     } else if (cc.includes("s-maxage")) {
       if (!response.headers.has("CDN-Cache-Control"))
         response.headers.set("CDN-Cache-Control", cc);
       if (!response.headers.has("Cache-Tag"))
         response.headers.set("Cache-Tag", cacheTagsForPath(pathname).join(","));
+      const vary = response.headers.get("Vary");
+      if (!vary) response.headers.set("Vary", "Cookie");
+      else if (!/(^|,)\s*cookie\s*(,|$)/i.test(vary))
+        response.headers.set("Vary", `${vary}, Cookie`);
+      response.headers.set("X-Community-Edge", "cacheable");
     }
   }
   if (pathname.startsWith("/community/")) {

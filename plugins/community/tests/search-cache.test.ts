@@ -45,7 +45,7 @@ describe("search cache payload", () => {
     expect(parseCachedSearch(JSON.stringify({ ...payload, feedTotal: -1 }))).toBeNull();
     expect(parseCachedSearch(JSON.stringify({ ...payload, memberIds: [42] }))).toBeNull();
   });
-  test("KV read/write fail open with 45s TTL", async () => {
+  test("KV read/write fail open, TTL at KV minimum 60s", async () => {
     const store = new Map<string, string>();
     let ttl = 0;
     const kv: SearchKv = {
@@ -54,6 +54,9 @@ describe("search cache payload", () => {
     };
     await writeSearchCache(kv, "k", payload);
     expect(ttl).toBe(SEARCH_CACHE_TTL_SECONDS);
+    // Regression: KV put throws below 60 and the fail-open catch hid
+    // it -- hit rate was 0% live at 45.
+    expect(SEARCH_CACHE_TTL_SECONDS).toBeGreaterThanOrEqual(60);
     expect(await readSearchCache(kv, "k")).toEqual(payload);
     const broken: SearchKv = {
       get: async () => { throw new Error("kv down"); },

@@ -116,12 +116,19 @@ describe("cache accuracy headers", () => {
     expect(pub["Cache-Control"]).toContain("s-maxage=30");
     expect(pub["Cache-Tag"]).toContain("community-feed");
     expect(pub["CDN-Cache-Control"]).toBe(pub["Cache-Control"]);
+    // Anonymous search is edge-cacheable full-answer; q is not
+    // personalized for visitors.
+    const search = cacheHeadersFor({ visibility: "public", loggedIn: false,
+      pathname: "/community/sdq/search", searchParams: new URLSearchParams("q=community") });
+    expect(search["Cache-Control"]).toContain("s-maxage=30");
+    expect(search["Cache-Tag"]).toContain("community-search");
     for (const input of [
       { visibility: "public", loggedIn: true, pathname: "/community/sdq" },
+      { visibility: "public", loggedIn: true, pathname: "/community/sdq/search" },
       { visibility: "private", loggedIn: false, pathname: "/community/sdq" },
-      { visibility: "public", loggedIn: false, pathname: "/community/sdq/search" },
+      { visibility: "private", loggedIn: false, pathname: "/community/sdq/search" },
       { visibility: "public", loggedIn: false, pathname: "/community/sdq",
-        searchParams: new URLSearchParams("q=spam") },
+        searchParams: new URLSearchParams("welcome=1") },
       { visibility: "public", loggedIn: false, pathname: "/community/sdq", setCookie: true },
     ]) expect(cacheHeadersFor(input)["Cache-Control"]).toBe("private, no-store");
     expect(cacheTagsForPath("/community/sdq/feed/hello")).toContain("community-post");
@@ -130,6 +137,20 @@ describe("cache accuracy headers", () => {
     const mw = readFileSync(new URL("../../../src/middleware.ts", import.meta.url), "utf8").replace(/\/\/.*$/gm, "");
     expect(mw).not.toContain("caches.default");
     expect(mw).not.toContain("caches.open");
+    // Signed-in serve-time bypass: Vary Cookie on shared responses.
+    expect(mw).toContain('"Vary", "Cookie"');
+  });
+  test("edge cache route rules cover visitor surfaces only", () => {
+    const cfg = readFileSync(new URL("../../../astro.config.mjs", import.meta.url), "utf8");
+    expect(cfg).toContain("cacheCloudflare()");
+    for (const route of ["/community/[slug]", "/community/[slug]/plans",
+      "/community/[slug]/about", "/community/[slug]/search"])
+      expect(cfg).toContain(`"${route}"`);
+    for (const route of ["/community/[slug]/manage", "/community/[slug]/profile",
+      "/community/[slug]/checkout", "/community/[slug]/notifications"])
+      expect(cfg).not.toContain(`"${route}"`);
+    const wrangler = readFileSync(new URL("../../../wrangler.jsonc", import.meta.url), "utf8");
+    expect(wrangler).toContain('"cache": { "enabled": true }');
   });
 });
 

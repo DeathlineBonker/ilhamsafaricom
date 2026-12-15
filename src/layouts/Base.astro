@@ -27,10 +27,15 @@ interface Props {
 	// App surfaces (community) hide the marketing header/footer and render
 	// their own slim shell, Skool pattern.
 	chrome?: boolean;
+	// Community surfaces opt out: a tags-only hint makes every page
+	// using this layout route-cacheable (2h provider default), which
+	// must not happen for per-member community renders. Community
+	// visitor caching is explicit routeRules only.
+	cacheHints?: boolean;
 	jsonLd?: Record<string, unknown> | null;
 }
 
-const { title, pageTitle, description, image, canonical, robots, content, chrome = true, jsonLd } = Astro.props;
+const { title, pageTitle, description, image, canonical, robots, content, chrome = true, jsonLd, cacheHints = true } = Astro.props;
 const currentLocale = Astro.currentLocale ?? "en";
 const [
 	settingsResult,
@@ -55,7 +60,7 @@ const [
 		: Promise.resolve([]),
 ]);
 
-if (Astro.cache?.enabled) {
+if (cacheHints && Astro.cache?.enabled) {
 	for (const result of [
 		settingsResult,
 		menuResult,
