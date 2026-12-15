@@ -173,13 +173,13 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         <SectionHeader title="Who can post" />
         <p className="cm-muted">New members can always comment to help others first. Trusted members (3 approved items, or trusted by you) and staff always publish immediately. Until trusted or Level 2, members are sandboxed: max 1 link and 2 @mentions per item, excess waits for review.</p>
         {POSTING_GATES.map((g) => (
-          <label key={g.key} className="cm-row" style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 0", cursor: "pointer" }}>
+          <label key={g.key} style={{ display: "flex", gap: 10, justifyContent: "flex-start", alignItems: "flex-start", padding: "10px 0", cursor: "pointer" }}>
             <input type="radio" name="posting-gate" checked={postingGate === g.key}
               onChange={() => setPostingGate(g.key)} style={{ marginTop: 3 }} />
             <span><strong>{g.label}</strong><br /><span className="cm-muted">{g.tradeoff}</span></span>
           </label>
         ))}
-        <label className="cm-row" style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 0", cursor: "pointer" }}>
+        <label style={{ display: "flex", gap: 10, justifyContent: "flex-start", alignItems: "flex-start", padding: "10px 0", cursor: "pointer" }}>
           <input type="checkbox" checked={raidMode} onChange={(e) => setRaidMode(e.target.checked)} style={{ marginTop: 3 }} />
           <span><strong>Raid mode</strong><br /><span className="cm-muted">Emergency brake: pause new joins and hold every non-staff post/comment (links included) for approval. Turn off when the raid passes.</span></span>
         </label>
