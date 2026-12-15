@@ -10,6 +10,7 @@ import { railData, viewerMembership } from "../../plugins/community/src/store";
 import { leaderboard, memberLevel } from "../../plugins/community/src/gamification";
 import { robotsFor } from "../../plugins/community/src/seo";
 import { pendingCounts } from "../../plugins/community/src/feed";
+import { actorContext, isModeratorActor } from "../../plugins/community/src/admin-team";
 import { unreadCount } from "../../plugins/community/src/notifications";
 import Avatar from "../components/community/Avatar.astro";
 import { avatarUrlFromIdentity } from "../../plugins/community/src/rules";
@@ -33,7 +34,7 @@ const { title, community, memberCount, isMember, role = 0, activeTab = "communit
 // Entitlement: private community meta never carries page content (post body,
 // course copy) into OG/description, even for a signed-in member view.
 const isPrivate = community.visibility === "private";
-const [railInfo, railBoard, viewerTier, viewer, pending, unread, viewerLevel] = await Promise.all([
+const [railInfo, railBoard, viewerTier, viewer, pending, unread, viewerLevel, viewerActor] = await Promise.all([
   rail ? railData(memberCount) : Promise.resolve(null),
   rail ? leaderboard("30d", 5).catch(() => []) : Promise.resolve([]),
   Astro.locals.user ? memberTier(Astro.locals.user.id) : Promise.resolve("standard" as const),
@@ -44,7 +45,12 @@ const [railInfo, railBoard, viewerTier, viewer, pending, unread, viewerLevel] = 
     : Promise.resolve({ moderation: 0, quests: 0 }),
   Astro.locals.user ? unreadCount(Astro.locals.user.id) : Promise.resolve(0),
   Astro.locals.user ? memberLevel(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),
+  Astro.locals.user ? actorContext(Astro.locals.user.id, Astro.locals.user.role ?? 0).catch(() => null) : Promise.resolve(null),
 ]);
+// Manage menu only for staff/owner/assigned moderators — never ordinary
+// members (truthful role from membership + moderator assignment, not a
+// stale page prop).
+const canManage = !!viewerActor && isModeratorActor(viewerActor);
 const initialsOf = (name: string) =>
   (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 const base = `/community/${community.slug}`;
@@ -100,7 +106,7 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
             {isMember && <a href={`${base}/notifications`}>Notifications{unread > 0 ? ` (${unread})` : ""}</a>}
             {isMember && <a href={`${base}/leaderboard`}>Your level & points</a>}
             {showUpgrade && <a href={`${base}/plans`}>Upgrade plan</a>}
-            {(role >= 20 || viewer?.is_owner === 1) && <a href={`${base}/manage`}>Manage community</a>}
+            {canManage && <a href={`${base}/manage`}>Manage community</a>}
             <a href="/">Back to ilhamsafari.com</a>
             <form id="cm-signout"><button type="submit">Sign out</button><p class="cm__signout-note" role="alert" hidden></p></form>
           </div>

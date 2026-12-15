@@ -42,6 +42,10 @@ export function CommunityAdmin() {
   const [route, setRoute] = useState(parseHash);
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
   const isOwner = summary?.is_owner === true;
+  const isAdmin = summary?.is_admin === true;
+  const canExport = summary?.can_export === true;
+  // Assigned moderator (not staff/admin): Overview queue + Members only.
+  const assignedModerator = !!summary?.is_moderator && !isAdmin && (summary?.viewer_role ?? 0) < 20;
   // Role-aware tabs (audit M17): summary needs plugins:manage; an Editor
   // moderator only has comments:moderate, so probe and show Overview only.
   const [moderatorOnly, setModeratorOnly] = useState(false);
@@ -124,7 +128,7 @@ export function CommunityAdmin() {
       {dialog}
       {toast && <p className="cm-toast" role="status">{toast}</p>}
       <div className="cm-tabs" role="tablist">
-        {TABS.filter(([id]) => !moderatorOnly || id === "overview").map(([id, label]) => (
+        {TABS.filter(([id]) => assignedModerator ? (id === "overview" || id === "members") : !moderatorOnly || id === "overview").map(([id, label]) => (
           <button
             key={id}
             type="button"
@@ -140,13 +144,13 @@ export function CommunityAdmin() {
       <Suspense fallback={<Skeleton label="Loading tab…" />}>
       {visited.has("overview") && (
         <div hidden={route.tab !== "overview"}>
-          <OverviewTab notify={notify} moderatorOnly={moderatorOnly}
+          <OverviewTab notify={notify} moderatorOnly={moderatorOnly || assignedModerator}
             onNavigate={(tab, selection = "") => { dirtyRef.current = false; navigate(tab, selection); }} />
         </div>
       )}
       {visited.has("members") && (
         <div hidden={route.tab !== "members"}>
-          <MembersTab {...tabProps} isOwner={isOwner}
+          <MembersTab {...tabProps} isOwner={isOwner} isAdmin={isAdmin} canExport={canExport}
             selection={tabState.current.members?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}

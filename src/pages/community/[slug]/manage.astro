@@ -8,6 +8,7 @@ import { CommunityAdmin } from "../../../../plugins/community/src/admin";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
+import { actorContext, isModeratorActor } from "../../../../plugins/community/src/admin-team";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
@@ -16,7 +17,8 @@ if (!community) return communityNotFound();
 const user = Astro.locals.user;
 if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in`);
 const viewer = await viewerMembership(user.id).catch(() => null);
-if ((user.role ?? 0) < 20 && viewer?.is_owner !== 1) return Astro.redirect(`${COMMUNITY_PATH}?notice=manage-staff`);
+const actor = await actorContext(user.id, user.role ?? 0).catch(() => null);
+if (!actor || !isModeratorActor(actor)) return Astro.redirect(`${COMMUNITY_PATH}?notice=manage-staff`);
 await ensureMember(community.id, user);
 ---
 

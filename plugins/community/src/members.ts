@@ -5,6 +5,7 @@ import { currentOwnerId, getDb, logAdmin } from "./store";
 import { effectiveTierExpirySql, effectiveTierSql, ownerUserIdSql } from "./schema";
 import { requireExplicitDuration, type MemberDetail, type MemberListResult, type MemberRow, type TierSlot } from "./rules";
 import { grantEntitlement, revokeTier } from "./tiers";
+import { activeSanctions, banLimitDays, isAdminActor, isModeratorActor, type ActorContext } from "./admin-team";
 
 // Re-exported for existing importers; implementation lives in store.ts
 // (tiers.ts logs grants through it without an import cycle).
@@ -93,12 +94,37 @@ export async function memberDetail(userId: string): Promise<MemberDetail | null>
     )
     .bind(COMMUNITY_ID, userId)
     .all<{ resource_type: string; resource_id: string; resource_title: string }>();
+  const [history, sanctions, mods] = await Promise.all([
+    db.prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM community_posts WHERE community_id = ? AND author_id = ? AND status = 'published' AND deleted_at IS NULL) AS posts_published,
+        (SELECT COUNT(*) FROM community_posts WHERE community_id = ? AND author_id = ? AND status = 'hidden') AS posts_hidden,
+        (SELECT COUNT(*) FROM community_comments WHERE community_id = ? AND author_id = ? AND status = 'published' AND deleted_at IS NULL) AS comments_published,
+        (SELECT COUNT(*) FROM community_comments WHERE community_id = ? AND author_id = ? AND status = 'hidden') AS comments_hidden,
+        (SELECT COUNT(*) FROM community_reports r WHERE r.community_id = ? AND (
+           (r.target_type = 'post' AND r.target_id IN (SELECT id FROM community_posts WHERE author_id = ?)) OR
+           (r.target_type = 'comment' AND r.target_id IN (SELECT id FROM community_comments WHERE author_id = ?)))) AS reports_received,
+        (SELECT COUNT(*) FROM community_reports r WHERE r.community_id = ? AND r.status = 'open' AND (
+           (r.target_type = 'post' AND r.target_id IN (SELECT id FROM community_posts WHERE author_id = ?)) OR
+           (r.target_type = 'comment' AND r.target_id IN (SELECT id FROM community_comments WHERE author_id = ?)))) AS reports_open,
+        (SELECT COUNT(*) FROM community_member_sanctions WHERE community_id = ? AND user_id = ?) AS sanctions,
+        (SELECT COUNT(*) FROM community_member_sanctions WHERE community_id = ? AND user_id = ? AND kind = 'warn') AS warnings,
+        COALESCE((SELECT approved_count FROM community_memberships WHERE community_id = ? AND user_id = ?), 0) AS approved_count`,
+    ).bind(COMMUNITY_ID,userId, COMMUNITY_ID,userId, COMMUNITY_ID,userId, COMMUNITY_ID,userId, COMMUNITY_ID,userId,userId, COMMUNITY_ID,userId,userId, COMMUNITY_ID,userId, COMMUNITY_ID,userId, COMMUNITY_ID,userId)
+      .first<NonNullable<import("./rules").MemberDetail["author_history"]>>().catch(() => null),
+    activeSanctions(userId).catch(() => []),
+    db.prepare("SELECT category_id FROM community_moderators WHERE community_id = ? AND user_id = ?")
+      .bind(COMMUNITY_ID, userId).all<{ category_id: string }>().catch(() => ({ results: [] as { category_id: string }[] })),
+  ]);
   return {
     ...member,
     post_count: counts?.posts ?? 0,
     comment_count: counts?.comments ?? 0,
     lessons_done: counts?.lessons_done ?? 0,
     overrides: overrides.results ?? [],
+    sanctions,
+    moderator_categories: (mods.results ?? []).map((r) => r.category_id),
+    author_history: history ? { ...history, trusted: member.trusted } : undefined,
   };
 }
 
@@ -120,24 +146,25 @@ export async function hideMemberContent(userId: string, purge = false): Promise<
   return { posts: p.meta?.changes ?? 0, comments: c.meta?.changes ?? 0 };
 }
 
-async function writeTombstone(actor: string, userId: string, kind: "ban" | "removed", hideContent: boolean) {
+async function writeTombstone(actor: string, userId: string, kind: "ban" | "removed", hideContent: boolean, reason = "", expiresAt: string | null = null) {
   const db = await getDb();
   await db.prepare(
-    `INSERT INTO community_bans (community_id, user_id, kind, banned_by, hide_content, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO community_bans (community_id, user_id, kind, banned_by, reason, hide_content, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(community_id, user_id) DO UPDATE SET kind = excluded.kind,
-       banned_by = excluded.banned_by, hide_content = excluded.hide_content,
+       banned_by = excluded.banned_by, reason = excluded.reason,
+       hide_content = excluded.hide_content, expires_at = excluded.expires_at,
        created_at = excluded.created_at`,
-  ).bind(COMMUNITY_ID, userId, kind, actor, hideContent ? 1 : 0, new Date().toISOString()).run();
+  ).bind(COMMUNITY_ID, userId, kind, actor, reason, hideContent ? 1 : 0, expiresAt, new Date().toISOString()).run();
 }
 
-export async function setTrusted(actor: string, userId: string, trusted: boolean): Promise<MemberDetail | null> {
+export async function setTrusted(actor: string, userId: string, trusted: boolean, reason = ""): Promise<MemberDetail | null> {
   const db = await getDb();
   await db
     .prepare("UPDATE community_memberships SET trusted = ? WHERE community_id = ? AND user_id = ?")
     .bind(trusted ? 1 : 0, COMMUNITY_ID, userId)
     .run();
-  await logAdmin(actor, trusted ? "member.trust" : "member.untrust", userId);
+  await logAdmin(actor, trusted ? "member.trust" : "member.untrust", userId, "", reason);
   return memberDetail(userId);
 }
 
@@ -148,21 +175,35 @@ export async function setTrusted(actor: string, userId: string, trusted: boolean
 //   cannot rejoin (ensureMember INSERT OR IGNORE keeps the ban) until unbanned.
 // - removed: membership + overrides deleted; the person may sign up again later
 //   as a fresh Standard member. Posts/comments/progress history are kept.
-export async function setStatus(actor: string, userId: string, status: string, opts: { hideContent?: boolean; purgeContent?: boolean } = {}): Promise<MemberDetail | null> {
+export async function setStatus(actor: string, userId: string, status: string, opts: { hideContent?: boolean; purgeContent?: boolean; reason?: string; banDays?: number | null; actorContext?: ActorContext } = {}): Promise<MemberDetail | null> {
   const db = await getDb();
   // The explicit owner can never be banned/removed out from under the
   // community; transfer ownership first.
+  if (status !== "active" && actor === userId)
+    throw new Error("You cannot ban or remove yourself.");
   if (status !== "active" && userId === (await currentOwnerId()))
     throw new Error("The community owner cannot be banned or removed; transfer ownership first");
+  if (status !== "active" && opts.actorContext && !isAdminActor(opts.actorContext)) {
+    // Limited moderator power: short ban only, never remove, never staff.
+    if (status === "removed") throw new Error("Moderators cannot remove members; ask an admin.");
+    const target = await db.prepare("SELECT staff_role FROM community_memberships WHERE community_id = ? AND user_id = ?")
+      .bind(COMMUNITY_ID, userId).first<{ staff_role: number }>();
+    if ((target?.staff_role ?? 0) >= 20) throw new Error("Moderators cannot ban staff; ask an admin.");
+    if (!opts.reason?.trim()) throw new Error("A reason is required for a moderator ban.");
+  }
   if (status === "removed") {
+    await writeTombstone(actor, userId, "removed", !!opts.hideContent, opts.reason ?? "");
+    if (opts.hideContent || opts.purgeContent) await hideMemberContent(userId, !!opts.purgeContent);
     await db.prepare("DELETE FROM community_overrides WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
     await db.prepare("DELETE FROM community_entitlement_grants WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
     await db.prepare("DELETE FROM community_memberships WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
-    await logAdmin(actor, "member.removed", userId);
+    await logAdmin(actor, "member.removed", userId, opts.hideContent ? "content hidden" : "", opts.reason ?? "");
     return null;
   }
   if (status === "banned") {
-    await writeTombstone(actor, userId, "ban", !!opts.hideContent);
+    const days = opts.actorContext ? banLimitDays(opts.actorContext, opts.banDays) : (opts.banDays ?? null);
+    const expiresAt = days ? new Date(Date.now() + days * 86400000).toISOString() : null;
+    await writeTombstone(actor, userId, "ban", !!opts.hideContent, opts.reason ?? "", expiresAt);
     if (opts.hideContent || opts.purgeContent) await hideMemberContent(userId, !!opts.purgeContent);
   }
   if (status === "active") {
@@ -174,13 +215,19 @@ export async function setStatus(actor: string, userId: string, status: string, o
     .bind(status, COMMUNITY_ID, userId)
     .run();
   await logAdmin(actor, `member.${status}`, userId,
-    opts.hideContent ? "content hidden" : opts.purgeContent ? "content purged" : "");
+    [opts.hideContent ? "content hidden" : opts.purgeContent ? "content purged" : "",
+     opts.banDays ? `${opts.banDays}d` : ""].filter(Boolean).join("; "), opts.reason ?? "");
   return memberDetail(userId);
 }
 
 // Pure CSV builder. Unit-tested.
 export function membersCsv(rows: MemberRow[]): string {
-  const esc = (v: string) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  // Neutralize spreadsheet formula injection (=, +, -, @, tab/CR led).
+  const esc = (v: string) => {
+    const raw = String(v ?? "");
+    const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
   const lines = ["name,email,tier,status,trusted,joined_at"];
   for (const r of rows) {
     lines.push([esc(r.display_name), esc(r.email), r.tier, r.status, r.trusted ? "yes" : "no", r.joined_at].join(","));
@@ -190,7 +237,7 @@ export function membersCsv(rows: MemberRow[]): string {
 
 // Honest export (audit M12): every filtered member, fetched in chunks.
 // No silent cap; count returned equals rows in the CSV.
-export async function exportMembers(q: MemberQuery): Promise<{ csv: string; count: number }> {
+export async function exportMembers(q: MemberQuery, actor = "admin", reason = ""): Promise<{ csv: string; count: number }> {
   const db = await getDb();
   const { where, binds } = memberWhere(q);
   const list: MemberRow[] = [];
@@ -204,6 +251,8 @@ export async function exportMembers(q: MemberQuery): Promise<{ csv: string; coun
     list.push(...batch);
     if (batch.length < chunk) break;
   }
+  await logAdmin(actor, "members.export", COMMUNITY_ID,
+    `${list.length} members; filters=${JSON.stringify({ search: q.search ?? "", tier: q.tier ?? "", status: q.status ?? "" })}`, reason);
   return { csv: membersCsv(list), count: list.length };
 }
 
@@ -220,7 +269,7 @@ export type BulkMemberAction = "tier" | "trust" | "untrust" | "ban" | "remove";
 // matching the filter when allFiltered. One admin-log entry with the count.
 export async function bulkMembers(
   actor: string,
-  opts: { ids?: string[]; allFiltered?: boolean; query: MemberQuery; action: BulkMemberAction; slot?: string; durationDays?: number | null; hideContent?: boolean },
+  opts: { ids?: string[]; allFiltered?: boolean; query: MemberQuery; action: BulkMemberAction; slot?: string; durationDays?: number | null; hideContent?: boolean; reason?: string; banDays?: number | null; actorContext?: ActorContext },
 ): Promise<{ count: number }> {
   const db = await getDb();
   let ids = [...new Set(opts.ids ?? [])];
@@ -239,6 +288,17 @@ export async function bulkMembers(
     if (ownerId) ids = ids.filter((id) => id !== ownerId);
   }
   if (!ids.length) return { count: 0 };
+  if (opts.actorContext && !isAdminActor(opts.actorContext) && (opts.action === "ban" || opts.action === "remove")) {
+    if (opts.action === "remove") throw new Error("Moderators cannot remove members; ask an admin.");
+    if (!isModeratorActor(opts.actorContext)) throw new Error("Only moderators can ban members.");
+    if (!opts.reason?.trim()) throw new Error("A reason is required for a moderator ban.");
+    banLimitDays(opts.actorContext, opts.banDays);
+    if (ids.length > 50) throw new Error("Moderator bulk ban is limited to 50 members.");
+    const staffRows = await db.prepare(
+      `SELECT user_id FROM community_memberships WHERE community_id = ? AND staff_role >= 20 AND user_id IN (${ids.map(() => "?").join(",")})`,
+    ).bind(COMMUNITY_ID, ...ids).all<{ user_id: string }>();
+    if ((staffRows.results ?? []).length) throw new Error("Moderators cannot ban staff; ask an admin.");
+  }
   if (opts.action === "tier") {
     // Bulk tier is a grant, not a silent lifetime set: explicit duration
     // required for a paid slot (null = lifetime, chosen). Standard is an
@@ -254,12 +314,13 @@ export async function bulkMembers(
       } catch { /* non-active member: skipped, not counted */ }
     }
     await logAdmin(actor, `member.bulk-tier.${slot}`,
-      `${count} members ${duration === null ? "lifetime" : `${duration}d`}`);
+      `${count} members ${duration === null ? "lifetime" : `${duration}d`}; ids=${ids.slice(0, 100).join(",")}`, opts.reason ?? "");
     return { count };
   }
   if (opts.action === "ban" || opts.action === "remove") {
     for (const id of ids) {
-      await writeTombstone(actor, id, opts.action === "ban" ? "ban" : "removed", !!opts.hideContent);
+      await writeTombstone(actor, id, opts.action === "ban" ? "ban" : "removed", !!opts.hideContent, opts.reason ?? "",
+        opts.action === "ban" && opts.banDays ? new Date(Date.now() + opts.banDays * 86400000).toISOString() : null);
       if (opts.hideContent) await hideMemberContent(id);
     }
   }
@@ -276,6 +337,6 @@ export async function bulkMembers(
       await db.prepare(`UPDATE community_memberships SET ${set} WHERE community_id = ? AND user_id IN (${ph})`).bind(COMMUNITY_ID, ...part).run();
     }
   }
-  await logAdmin(actor, `member.bulk-${opts.action}`, `${ids.length} members`);
+  await logAdmin(actor, `member.bulk-${opts.action}`, `${ids.length} members; ids=${ids.slice(0, 100).join(",")}`, opts.reason ?? "");
   return { count: ids.length };
 }

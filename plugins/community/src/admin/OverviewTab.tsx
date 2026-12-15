@@ -25,7 +25,13 @@ interface QueueItem {
   report_count: number;
   report_weight: number;
   reports: { id: string; reason: string; weight: number; reporter_name: string; created_at: string }[];
+  category_id?: string | null;
+  author_history?: { joined_at: string | null; trusted: number; approved_count: number;
+    posts_published: number; posts_hidden: number; comments_published: number;
+    comments_hidden: number; reports_received: number; sanctions: number; warnings: number };
 }
+interface HiddenItem { kind: "post" | "comment"; id: string; author_name: string; title: string;
+  excerpt: string; category_label: string | null; hold_reason: string; created_at: string }
 interface Queue {
   items: QueueItem[];
   total: number;
@@ -48,6 +54,8 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   const [log, setLog] = useState<{ entries: AdminLogEntry[]; total: number; page: number; pages: number } | null>(null);
   const [logFilter, setLogFilter] = useState("");
   const [reviewing, setReviewing] = useState<QueueItem | null>(null);
+  const [hidden, setHidden] = useState<{ items: HiddenItem[]; total: number } | null>(null);
+  const [reason, setReason] = useState("");
   const [reviews, setReviews] = useState<{ id: string; author_name: string; rating: number; body: string; status: string }[]>([]);
   const loadReviews = useCallback(async () => {
     try { const r = await call<{ reviews: typeof reviews }>("overview", { action: "reviews" }); setReviews(r.reviews); } catch { /* admin only */ }
@@ -59,8 +67,10 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
     try {
       // Parallel (Stage 8 perf): queue + stats in one round trip window,
       // not sequential awaits.
-      const [q, st] = await Promise.all([
+      const [q, , st] = await Promise.all([
         call<Queue>("moderation", { page }),
+        call<{ items: HiddenItem[]; total: number }>("moderation", { action: "hidden", page: 1 })
+          .then(setHidden).catch(() => setHidden(null)),
         withStats && !moderatorOnly
           ? call<OverviewStats>("overview", {})
           : Promise.resolve(null),
@@ -83,7 +93,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   const moderate = async (action: string, targetType: string, targetId: string) => {
     setBusy(true);
     try {
-      await call("moderate", { action, target_type: targetType, target_id: targetId });
+      await call("moderate", { action, target_type: targetType, target_id: targetId, reason: reason || undefined });
       notify(action === "trust" ? "Author trusted; their queued items are approved." : "Done.");
       setReviewing(null);
       setChecked(new Set());
@@ -102,7 +112,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
     if (!items.length) return;
     setBusy(true);
     try {
-      const out = await call<{ count: number }>("moderate", { action, items });
+      const out = await call<{ count: number }>("moderate", { action, items, reason: reason || undefined });
       notify(`${action === "bulk-approve" ? "Approved" : "Hidden"} ${out.count} item${out.count === 1 ? "" : "s"}.`);
       setChecked(new Set());
       await load(queue?.page ?? 1);
@@ -179,6 +189,8 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
                 onClick={() => void bulkModerate("bulk-approve")}>Approve selected</button>
               <button type="button" className="cm-secondary" disabled={busy || !checked.size}
                 onClick={() => void bulkModerate("bulk-hide")}>Hide selected</button>
+              <input aria-label="Moderation reason (audit log)" placeholder="Reason (audit log)"
+                value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />
               <span className="cm-muted">Keys: j/k move · a approve · h hide</span>
             </div>
             <div ref={queueRef} tabIndex={0} onKeyDown={onQueueKey} aria-label="Moderation queue, keyboard shortcuts j k a h">
@@ -211,6 +223,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
                     {item.kind === "comment" && <> on “{item.post_title}”</>}
                     {item.excerpt && item.excerpt !== item.title && <> — <span dangerouslySetInnerHTML={{ __html: linkify(item.excerpt, { youtube: true }) }} /></>}
                     {item.reports.length > 0 && <> · Reports: {item.reports.map((r) => `${r.reason} (${r.reporter_name || "member"})`).join(", ")}</>}
+                    {item.author_history && <> · History: {item.author_history.posts_published} posts, {item.author_history.comments_published} comments, {item.author_history.posts_hidden + item.author_history.comments_hidden} hidden, {item.author_history.reports_received} reports, {item.author_history.warnings} warnings{item.author_history.trusted ? ", trusted" : `, ${item.author_history.approved_count}/3 approvals`}</>}
                     {" · "}
                     <a href={`/community/sdq/feed/${item.post_id}`} target="_blank" rel="noreferrer"
                       onClick={(e) => e.stopPropagation()}>View post ↗</a>
@@ -241,6 +254,20 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
               onClick={() => void load(queue.page + 1)} aria-label="Next page">›</button>
           </p>
         )}
+      </div>
+
+      <div className="cm-card">
+        <SectionHeader title={<>Hidden content{hidden ? <span className="cm-muted"> ({hidden.total})</span> : ""}</>} />
+        {hidden && hidden.total === 0 && <EmptyState>Nothing hidden.</EmptyState>}
+        {hidden?.items.map((item) => (
+          <Row key={`${item.kind}:${item.id}`} title={item.title || "(untitled)"}
+            badges={<><Badge variant="muted">{item.kind}</Badge>
+              {item.category_label && <Badge variant="neutral">{item.category_label}</Badge>}
+              {item.hold_reason && <Badge variant="muted">{item.hold_reason}</Badge>}</>}
+            meta={<>{item.author_name || "Member"} · {dateTime(item.created_at)}{item.excerpt && item.excerpt !== item.title ? <> — {item.excerpt}</> : null}</>}
+            actions={<button type="button" className="cm-ghost" disabled={busy}
+              onClick={() => void moderate("restore", item.kind, item.id)}>Restore</button>} />
+        ))}
       </div>
 
       {reviewing && (
@@ -280,6 +307,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
             <p className="cm-muted">On “{reviewing.post_title}”</p>
           )}
           {reviewing.hold_reason && <p className="cm-muted">Held: {reviewing.hold_reason}</p>}
+          {reviewing.author_history && <p className="cm-muted">Author history: joined {reviewing.author_history.joined_at ? longDate(reviewing.author_history.joined_at) : "—"} · {reviewing.author_history.posts_published} published posts · {reviewing.author_history.comments_published} comments · {reviewing.author_history.posts_hidden + reviewing.author_history.comments_hidden} hidden · {reviewing.author_history.reports_received} reports received · {reviewing.author_history.sanctions} sanctions ({reviewing.author_history.warnings} warnings) · {reviewing.author_history.trusted ? "trusted" : `${reviewing.author_history.approved_count}/3 approvals`}</p>}
           {reviewing.reports.length > 0 && (
             <p className="cm-muted">Reports ({reviewing.report_count}, weight {reviewing.report_weight}):{" "}
               {reviewing.reports.map((r) => `${r.reason} by ${r.reporter_name || "member"}`).join(" · ")}</p>
@@ -362,6 +390,10 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
               <option value="member.tier">Tier changes</option>
               <option value="course.">Course actions</option>
               <option value="invite.">Invite actions</option>
+              <option value="moderation.">Moderation</option>
+              <option value="settings.">Settings</option>
+              <option value="members.export">Exports (PII)</option>
+              <option value="moderator.">Moderator assignments</option>
             </select>
           </div>
           {log && log.entries.length === 0 && <EmptyState>No admin actions recorded.</EmptyState>}
@@ -369,7 +401,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
             <Row
               key={i}
               title={entry.action}
-              meta={<>{entry.actor_name} → {entry.target_name} · {dateTime(entry.created_at)}</>}
+              meta={<>{entry.actor_name} → {entry.target_name} · {dateTime(entry.created_at)}{entry.detail ? <> · {entry.detail}</> : null}{entry.reason ? <> · Reason: {entry.reason}</> : null}</>}
             />
           ))}
           {log && log.total > 20 && (

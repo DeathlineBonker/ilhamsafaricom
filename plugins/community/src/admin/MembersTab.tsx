@@ -7,9 +7,11 @@ import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { CourseRow, MemberDetail, MemberListResult } from "../rules";
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 
-export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner = false }: {
+export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner = false, isAdmin = false, canExport = false }: {
   notify: (msg: string) => void;
   isOwner?: boolean;
+  isAdmin?: boolean;
+  canExport?: boolean;
   selection: string;
   onSelect: (id: string) => void;
   onDirtyChange: (dirty: boolean) => void;
@@ -37,6 +39,19 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
   const [removing, setRemoving] = useState<null | { bulk: boolean }>(null);
   const [removeMode, setRemoveMode] = useState<"remove" | "ban">("remove");
   const [hideContent, setHideContent] = useState(true);
+  const [reason, setReason] = useState("");
+  const [banDays, setBanDays] = useState("7");
+  const [sanctionKind, setSanctionKind] = useState<"warn" | "mute" | "timeout">("warn");
+  const [sanctionHours, setSanctionHours] = useState("24");
+  const [modCategory, setModCategory] = useState("");
+  const [categories, setCategories] = useState<{ id: string; label: string }[]>([]);
+  const [moderators, setModerators] = useState<{ user_id: string; category_id: string; display_name: string; category_label: string }[]>([]);
+  useEffect(() => {
+    void call<{ moderators: typeof moderators }>("members", { action: "moderators" })
+      .then((r) => setModerators(r.moderators)).catch(() => undefined);
+    if (isAdmin) void call<{ id: string; label: string }[]>("categories", { action: "list" })
+      .then(setCategories).catch(() => undefined);
+  }, [isAdmin]);
   const [result, setResult] = useState<MemberListResult | null>(null);
   const [detail, setDetail] = useState<MemberDetail | null>(null);
   const [error, setError] = useState("");
@@ -159,6 +174,8 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
     try {
       const out = await call<{ count: number }>("members", {
         action: "bulk", hide_content: hideContent,
+        reason: reason || undefined,
+        ban_days: action === "ban" ? (banDays === "permanent" ? null : Number(banDays)) : undefined,
         bulk_action: action,
         slot: action === "tier" ? bulkTier : undefined,
         duration_days: action === "tier" ? grantDurationDays : undefined,
@@ -218,13 +235,14 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
     const total = result?.total ?? 0;
     if (!(await ask({
       title: `Export ${total} members?`,
-      body: "Every member matching the current filter is exported. No cap.",
+      body: "Every member matching the current filter is exported, including emails. Owner/admin only; this export is written to the audit log with your name.",
       confirmLabel: "Export CSV",
     }))) return;
     setBusy("export");
     try {
       const { csv, count } = await call<{ csv: string; count: number }>("members", {
         action: "export",
+        reason: reason || undefined,
         ...filter(),
       });
       const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
@@ -276,7 +294,13 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
             <option value="lifetime">Lifetime</option>
           </select>
         </label>
-        <button type="button" className="cm-secondary" disabled={!!busy || !result?.total} onClick={() => void exportCsv()}>Export CSV{result ? ` (${result.total})` : ""}</button>
+        {canExport
+          ? <button type="button" className="cm-secondary" disabled={!!busy || !result?.total} onClick={() => void exportCsv()}>Export CSV{result ? ` (${result.total})` : ""}</button>
+          : <span className="cm-muted" title="Export contains member emails">Export is owner/admin only</span>}
+      </div>
+      <div className="cm-filters">
+        <input placeholder="Reason for ban / sanction / export (audit log)" aria-label="Reason for moderation action"
+          value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} style={{ flex: 1 }} />
       </div>
       {error && <p className="cm-error">{error}</p>}
       {!isOwner && <p className="cm-muted">Tier grants are owner-only — you can moderate members, but changing paid access needs the community owner.</p>}
@@ -411,7 +435,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
               </select>
               <button type="button" className="cm-secondary" disabled={!!busy}
                 onClick={() => void act(
-                  { action: "trusted", user_id: detail.user_id, trusted: !detail.trusted },
+                  { action: "trusted", user_id: detail.user_id, trusted: !detail.trusted, reason: reason || undefined },
                   detail.trusted ? "Trust removed." : "Member trusted.",
                 )}>
                 {detail.trusted ? "Remove trust" : "Trust member"}
@@ -429,6 +453,74 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                 </button>
               )}
             </div>
+
+            {detail.author_history && (
+              <p className="cm-muted">History: {detail.author_history.posts_published} published posts · {detail.author_history.comments_published} comments · {detail.author_history.posts_hidden + detail.author_history.comments_hidden} hidden · {detail.author_history.reports_received} reports ({detail.author_history.reports_open} open) · {detail.author_history.sanctions} sanctions ({detail.author_history.warnings} warnings) · {detail.author_history.trusted ? "trusted" : `${detail.author_history.approved_count}/3 approvals`}</p>
+            )}
+            <h4>Warn / mute / timeout</h4>
+            {(detail.sanctions ?? []).map((sn) => (
+              <Row key={sn.id} title={`${sn.kind}${sn.expires_at ? ` until ${longDate(sn.expires_at)}` : ""}`}
+                meta={<>{sn.reason} · {dateTime(sn.created_at)}</>}
+                actions={<button type="button" className="cm-ghost" disabled={!!busy}
+                  onClick={() => void act({ action: "sanction-lift", sanction_id: sn.id, reason: reason || undefined }, "Sanction lifted.")
+                    .then(() => call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }).then(setDetail))}>Lift</button>} />
+            ))}
+            <div className="cm-actions">
+              <select value={sanctionKind} aria-label="Sanction kind" onChange={(e) => setSanctionKind(e.target.value as typeof sanctionKind)}>
+                <option value="warn">Warn (record only)</option>
+                <option value="mute">Mute (no post/comment)</option>
+                <option value="timeout">Timeout (no post/comment/like/quest)</option>
+              </select>
+              {sanctionKind !== "warn" && (
+                <select value={sanctionHours} aria-label="Sanction duration" onChange={(e) => setSanctionHours(e.target.value)}>
+                  <option value="1">1 hour</option><option value="24">24 hours</option><option value="168">7 days</option>
+                </select>
+              )}
+              <button type="button" className="cm-secondary" disabled={!!busy || !reason.trim()}
+                title={!reason.trim() ? "Write a reason above first" : undefined}
+                onClick={async () => {
+                  await act({ action: "sanction", user_id: detail.user_id, sanction_kind: sanctionKind,
+                    duration_hours: sanctionKind === "warn" ? null : Number(sanctionHours), reason },
+                    sanctionKind === "warn" ? "Warning recorded." : sanctionKind === "mute" ? "Member muted." : "Member on timeout.");
+                  setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
+                }}>
+                {sanctionKind === "warn" ? "Warn" : sanctionKind === "mute" ? "Mute" : "Timeout"}
+              </button>
+            </div>
+            <h4>Moderator assignment</h4>
+            <p className="cm-muted">
+              {(detail.moderator_categories ?? []).length
+                ? `Moderator for: ${(detail.moderator_categories ?? []).map((c) => c === "" ? "all categories (global)" : (categories.find((x) => x.id === c)?.label ?? c)).join(", ")}`
+                : "Not a moderator."}
+              {!isAdmin && " Only an admin or the owner can change assignments."}
+            </p>
+            {isAdmin && (
+              <div className="cm-actions">
+                <select value={modCategory} aria-label="Moderator scope" onChange={(e) => setModCategory(e.target.value)}>
+                  <option value="">All categories (global)</option>
+                  {categories.map((c) => <option key={c.id} value={c.id}>{c.label} only</option>)}
+                </select>
+                <button type="button" className="cm-secondary" disabled={!!busy}
+                  onClick={async () => {
+                    const r = await call<{ moderators: typeof moderators }>("members",
+                      { action: "moderator", user_id: detail.user_id, category_id: modCategory, assign: true, reason: reason || undefined });
+                    setModerators(r.moderators); notify("Moderator assigned.");
+                    setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
+                  }}>Assign moderator</button>
+                {(detail.moderator_categories ?? []).map((c) => (
+                  <button key={c || "global"} type="button" className="cm-ghost" disabled={!!busy}
+                    onClick={async () => {
+                      const r = await call<{ moderators: typeof moderators }>("members",
+                        { action: "moderator", user_id: detail.user_id, category_id: c, assign: false, reason: reason || undefined });
+                      setModerators(r.moderators); notify("Moderator removed.");
+                      setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
+                    }}>Remove {c === "" ? "global" : (categories.find((x) => x.id === c)?.label ?? c)}</button>
+                ))}
+              </div>
+            )}
+            {moderators.length > 0 && (
+              <p className="cm-muted">Team: {moderators.map((m) => `${m.display_name || m.user_id} (${m.category_id ? m.category_label || m.category_id : "global"})`).join(" · ")}</p>
+            )}
 
             <h4>Course overrides</h4>
             {granting ? (
@@ -549,6 +641,16 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                 <span className="cm-pickrow-sub">Blocked: no posting, commenting, tier access, or rejoining until you unban.</span>
               </span>
             </label>
+            {removeMode === "ban" && (
+              <label className="cm-pickrow"><span><strong>Ban duration</strong>
+                <span className="cm-pickrow-sub">Moderators: max 7 days, reason required. Permanent is admin/owner only.</span></span>
+                <select value={banDays} aria-label="Ban duration" onChange={(e) => setBanDays(e.target.value)}>
+                  <option value="1">1 day</option><option value="7">7 days</option>
+                  {isAdmin && <option value="30">30 days</option>}
+                  {isAdmin && <option value="permanent">Permanent</option>}
+                </select>
+              </label>
+            )}
             <label className="cm-pickrow">
               <input type="checkbox" checked={hideContent}
                 onChange={(e) => setHideContent(e.target.checked)} />
@@ -565,7 +667,9 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                   setRemoving(null);
                   if (isBulk) void bulk(mode, mode === "ban" ? "Ban" : "Remove", true, true);
                   else if (detail) void act(
-                    { action: "status", user_id: detail.user_id, status: mode === "ban" ? "banned" : "removed", hide_content: hideContent },
+                    { action: "status", user_id: detail.user_id, status: mode === "ban" ? "banned" : "removed", hide_content: hideContent,
+                      reason: reason || undefined,
+                      ban_days: mode === "ban" ? (banDays === "permanent" ? null : Number(banDays)) : undefined },
                     mode === "ban" ? "Member banned." : "Member removed.",
                   );
                 }}>

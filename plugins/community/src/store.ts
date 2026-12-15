@@ -14,11 +14,11 @@ export const getDb = async (): Promise<D1DatabaseLike> => {
 
 /** Admin audit log entry. Lives in store (not members) so tiers.ts can
  *  log entitlement grants without a tiers <-> members import cycle. */
-export async function logAdmin(actor: string, action: string, target: string, detail = ""): Promise<void> {
+export async function logAdmin(actor: string, action: string, target: string, detail = "", reason = ""): Promise<void> {
   const db = await getDb();
   await db
-    .prepare("INSERT INTO community_admin_log (id, community_id, actor, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .bind(crypto.randomUUID(), COMMUNITY_ID, actor, action, target, detail, new Date().toISOString())
+    .prepare("INSERT INTO community_admin_log (id, community_id, actor, action, target, detail, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(crypto.randomUUID(), COMMUNITY_ID, actor, action, target, detail, reason.slice(0, 500), new Date().toISOString())
     .run();
 }
 
@@ -65,8 +65,9 @@ export async function banRecord(userId: string): Promise<{ kind: string } | null
   try {
     const db = await getDb();
     return await db.prepare(
-      "SELECT kind FROM community_bans WHERE community_id = ? AND user_id = ?",
-    ).bind(COMMUNITY_ID, userId).first<{ kind: string }>();
+      `SELECT kind FROM community_bans WHERE community_id = ? AND user_id = ?
+       AND (expires_at IS NULL OR expires_at > ?)`,
+    ).bind(COMMUNITY_ID, userId, new Date().toISOString()).first<{ kind: string }>();
   } catch { return null; }
 }
 
@@ -198,8 +199,9 @@ export async function getSummary(): Promise<CommunitySummary> {
   return { community: derived, member_count: await countMembers(COMMUNITY_ID) };
 }
 
-export async function updateCommunity(update: CommunityUpdate): Promise<CommunitySummary> {
+export async function updateCommunity(update: CommunityUpdate, actor = "admin", reason = ""): Promise<CommunitySummary> {
   const db = await getDb();
+  const before = (await getSummary()).community as unknown as Record<string, unknown>;
   await db
     .prepare(
       `UPDATE community SET name = ?, description = ?,
@@ -227,7 +229,12 @@ export async function updateCommunity(update: CommunityUpdate): Promise<Communit
       new Date().toISOString(), COMMUNITY_ID,
     )
     .run();
-  return getSummary();
+  const after = await getSummary();
+  const changed = Object.entries(update)
+    .filter(([k, v]) => k !== "reason" && v !== undefined && String(before[k] ?? "") !== String(v))
+    .map(([k, v]) => `${k}: ${String(before[k] ?? "")} -> ${String(v)}`);
+  if (changed.length) await logAdmin(actor, "settings.update", COMMUNITY_ID, changed.join("; ").slice(0, 1000), reason);
+  return after;
 }
 
 export async function railData(knownMemberCount?: number) {
@@ -319,7 +326,7 @@ export async function adminLogPage(page = 1, actionFilter = "") {
   const total = totalRow?.n ?? 0;
   const p = Math.max(1, Math.min(page, Math.max(1, Math.ceil(total / 20))));
   const rows = await db.prepare(
-    `SELECT l.actor, l.action, l.target, l.created_at,
+    `SELECT l.actor, l.action, l.target, l.detail, l.reason, l.created_at,
        COALESCE(ap.display_name, am.email, l.actor) AS actor_name,
        COALESCE(tp.display_name, tm.email, l.target) AS target_name
      FROM community_admin_log l
@@ -389,10 +396,10 @@ export async function viewerMembership(userId: string) {
        (CASE WHEN status = 'active'
          THEN ${effectiveTierExpirySql("community_memberships.community_id", "community_memberships.user_id")}
          ELSE NULL END) AS tier_expires_at,
-       joined_at, status, onboarded_at,
+       joined_at, status, onboarded_at, staff_role,
        (user_id = ${ownerUserIdSql("community_memberships.community_id")}) AS is_owner
      FROM community_memberships WHERE community_id = ? AND user_id = ?`,
-  ).bind(COMMUNITY_ID, userId).first<{ tier: string; tier_expires_at: string|null; joined_at: string; status: string; onboarded_at: string|null; is_owner: number }>();
+  ).bind(COMMUNITY_ID, userId).first<{ tier: string; tier_expires_at: string|null; joined_at: string; status: string; onboarded_at: string|null; staff_role: number; is_owner: number }>();
 }
 
 // Leave group (Settings modal): status='left' sticks because ensureMember
@@ -441,11 +448,8 @@ export async function userStaffRole(userId: string): Promise<number> {
   return row?.staff_role ?? 0;
 }
 
-async function audit(actor: string, action: string, target: string) {
-  const db = await getDb();
-  await db.prepare(
-    "INSERT INTO community_admin_log (id, community_id, actor, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?, '', ?)",
-  ).bind(crypto.randomUUID(), COMMUNITY_ID, actor, action, target, new Date().toISOString()).run();
+async function audit(actor: string, action: string, target: string, reason = "") {
+  await logAdmin(actor, action, target, "", reason);
 }
 
 export async function createSettingConfirmation(
