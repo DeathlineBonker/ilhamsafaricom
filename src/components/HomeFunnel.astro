@@ -14,18 +14,14 @@ const t = id ? {
   lead: "Pelajar dan pemilik bisnis belajar langsung dariku setiap minggu: classroom, quest, event, dan diskusi. Masuk gratis, rasakan cara mengajarku, upgrade kalau sudah terbukti.",
   members: "member belajar", courses: "course di classroom", events: "event mendatang",
   nextEvent: "Event berikutnya", join: "Gabung Self Dev Quest — gratis", discuss: "Diskusikan proyekmu",
-  inside: "Di dalam classroom", essay: "Mulai dari esai", essayTitle: "“Manusia Itu Seperti Senjata”",
-  essayPath: "/posts/manusia-itu-seperti-senjata-butuh-perawatan-dan-medan-pertempuran-untuk-bekerja",
-  then: "lalu diskusikan dan ambil quest-nya di",
+  inside: "Di dalam classroom",
 } : {
   eyebrow: "Self Dev Quest community",
   headline: "I teach people to build systems that save time. This community is the proof.",
   lead: "Learners and business owners learn from me every week: classroom, quests, events, and discussion. Join free, feel how I teach, upgrade when it has proven itself.",
   members: "members learning", courses: "courses in the classroom", events: "upcoming events",
   nextEvent: "Next event", join: "Join Self Dev Quest — free", discuss: "Discuss your project",
-  inside: "Inside the classroom", essay: "Start with the essay", essayTitle: "“Humans Are Like Weapons”",
-  essayPath: "/posts/human-are-like-a-weapons-it-need-maintenance-and-a-battlefield-to-work",
-  then: "then discuss it and take the quest inside",
+  inside: "Inside the classroom",
 };
 let proof = { members: 0, courses: 0, events: 0, avatars: [] as { display_name: string; avatar_url: string }[], courseTitles: [] as string[], nextEvent: null as { title: string; starts_at: string } | null };
 try { proof = await communityProof(); } catch {}
@@ -72,7 +68,6 @@ const eventDate = proof.nextEvent
       <a href="/community/sdq/join?source=homepage" class="btn btn-light btn-lg">{t.join}</a>
       <a href={localizePath("/contact", Astro.currentLocale)} class="btn btn-glass btn-lg">{t.discuss}</a>
     </div>
-    <p class="funnel__bridge">{t.essay} <a href={localizePath(t.essayPath, Astro.currentLocale)}>{t.essayTitle}</a>, {t.then} <a href="/community/sdq?source=essay">Self Dev Quest</a>.</p>
   </div></div>
 </section>
 <style>
@@ -88,6 +83,4 @@ const eventDate = proof.nextEvent
   .funnel__event{margin-top:1.5rem;color:var(--color-on-night-muted)}
   .funnel__event strong{color:var(--color-on-night)}
   .funnel__actions{margin-top:2rem}
-  .funnel__bridge{margin-top:1.5rem;color:var(--color-on-night-muted)}
-  .funnel__bridge a{color:var(--color-on-night)}
 </style>

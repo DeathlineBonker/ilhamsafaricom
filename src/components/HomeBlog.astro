@@ -1,0 +1,86 @@
+---
+import { getEmDashCollection } from "emdash";
+import PostCard from "./PostCard.astro";
+import { localizePath } from "../utils/locale";
+
+// Latest blog posts on the homepage, EN + ID. Clear heading context:
+// this is the blog (writing/teaching), distinct from the community
+// funnel above it. Fail-open: no posts, no section.
+const id = Astro.currentLocale === "id";
+const t = id
+	? {
+			eyebrow: "Blog",
+			headline: "Terbaru dari blog",
+			lead: "Tulisan dan pelajaran terbaru dariku tentang membangun sistem, menghemat waktu, dan mengembangkan diri.",
+			all: "Lihat semua tulisan",
+		}
+	: {
+			eyebrow: "Blog",
+			headline: "Latest from the blog",
+			lead: "My newest writing and lessons on building systems, saving time, and developing yourself.",
+			all: "View all posts",
+		};
+
+let posts: Awaited<ReturnType<typeof getEmDashCollection<"posts">>>["entries"] = [];
+try {
+	const result = await getEmDashCollection("posts", {
+		locale: Astro.currentLocale,
+		orderBy: { published_at: "desc" },
+		limit: 3,
+	});
+	posts = result.entries;
+	if (Astro.cache?.enabled) Astro.cache.set(result.cacheHint);
+} catch {}
+---
+
+{
+	posts.length > 0 && (
+		<section class="section home-blog">
+			<div class="container">
+				<header class="section-header home-blog__header">
+					<div>
+						<p class="eyebrow">{t.eyebrow}</p>
+						<h2 class="section-headline">{t.headline}</h2>
+						<p class="lead home-blog__lead">{t.lead}</p>
+					</div>
+					<a
+						href={localizePath("/posts", Astro.currentLocale)}
+						class="btn btn-secondary"
+					>
+						{t.all}
+					</a>
+				</header>
+				<div class="home-blog__grid">
+					{posts.map((post) => (
+						<PostCard post={post} variant="card" headingLevel={3} locale={Astro.currentLocale} />
+					))}
+				</div>
+			</div>
+		</section>
+	)
+}
+
+<style>
+	.home-blog__header {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: end;
+		justify-content: space-between;
+		gap: 1rem 2rem;
+	}
+	.home-blog__lead {
+		max-width: 62ch;
+		margin-top: 0.75rem;
+	}
+	.home-blog__grid {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 1.25rem;
+		margin-top: 2rem;
+	}
+	@media (max-width: 900px) {
+		.home-blog__grid {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+</style>
