@@ -205,31 +205,49 @@ export async function updateMessages(input: {
   }
   if (!fields.length) throw new Error("Provide at least one state to update");
   fields.push("updated_at=?", "updated_by=?");
-  args.push(Date.now(), actor.slice(0, 200), ...ids);
-  const result = await (await getEnv()).DB.prepare(`UPDATE email_inbox_messages SET ${fields.join(",")} WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...args).run();
-  return { updated: result.meta?.changes ?? 0, requested: ids.length };
+  const setArgs = [...args, Date.now(), actor.slice(0, 200)];
+  let updated = 0;
+  for (let i = 0; i < ids.length; i += 85) {
+    const part = ids.slice(i, i + 85);
+    const result = await (await getEnv()).DB.prepare(
+      `UPDATE email_inbox_messages SET ${fields.join(",")} WHERE id IN (${part.map(() => "?").join(",")})`,
+    ).bind(...setArgs, ...part).run();
+    updated += result.meta?.changes ?? 0;
+  }
+  return { updated, requested: ids.length };
 }
 
 export async function deleteMessages(input: { id?: string; ids?: string[] }) {
   const ids = [...new Set([...(input.id ? [input.id] : []), ...(input.ids ?? [])])].slice(0, 100);
   if (!ids.length) throw new Error("Provide an id or ids (up to 100 messages)");
   const { DB, MEDIA } = await getEnv();
-  const placeholders = ids.map(() => "?").join(",");
-  const attachRows = await DB.prepare(`SELECT r2_key FROM email_inbox_attachments WHERE message_id IN (${placeholders})`)
-    .bind(...ids).all<{ r2_key: string }>();
+  const attachRows: { results: { r2_key: string }[] } = { results: [] };
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90);
+    const rows = await DB.prepare(
+      `SELECT r2_key FROM email_inbox_attachments WHERE message_id IN (${part.map(() => "?").join(",")})`,
+    ).bind(...part).all<{ r2_key: string }>();
+    attachRows.results.push(...(rows.results ?? []));
+  }
   const r2Keys = (attachRows.results ?? []).map((r) => r.r2_key).filter(Boolean);
 
   if (r2Keys.length > 0 && MEDIA && typeof MEDIA.delete === "function") {
     try {
-      await MEDIA.delete(r2Keys);
+      for (let i = 0; i < r2Keys.length; i += 100) await MEDIA.delete(r2Keys.slice(i, i + 100));
     } catch (err) {
       console.error("Failed to delete attachments from R2:", err);
     }
   }
 
-  await DB.prepare(`DELETE FROM email_inbox_attachments WHERE message_id IN (${placeholders})`).bind(...ids).run();
-  const result = await DB.prepare(`DELETE FROM email_inbox_messages WHERE id IN (${placeholders})`).bind(...ids).run();
-  return { deleted: result.meta?.changes ?? 0, requested: ids.length, attachments_purged: r2Keys.length };
+  let deleted = 0;
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90);
+    const ph = part.map(() => "?").join(",");
+    await DB.prepare(`DELETE FROM email_inbox_attachments WHERE message_id IN (${ph})`).bind(...part).run();
+    const result = await DB.prepare(`DELETE FROM email_inbox_messages WHERE id IN (${ph})`).bind(...part).run();
+    deleted += result.meta?.changes ?? 0;
+  }
+  return { deleted, requested: ids.length, attachments_purged: r2Keys.length };
 }
 
 export async function getStats(domain?: string): Promise<InboxStats> {

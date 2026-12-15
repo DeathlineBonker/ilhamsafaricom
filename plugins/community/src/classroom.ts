@@ -6,7 +6,7 @@ import {
   type CourseRow, type GateSetInput, type GateTarget, type LessonRow, type ModuleRow,
   type NormalizedGate, type TierSlot,
 } from "./rules";
-import { assertActiveMember, getDb } from "./store";
+import { assertActiveMember, chunkBinds, getDb } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
 import { onLessonToggled } from "./gamification";
 
@@ -42,27 +42,29 @@ export async function listCourses(userId: string | null): Promise<CourseRow[]> {
  *  and substring-filter in memory). Published only; gate fields ride
  *  along so the UI can lock exactly as the classroom grid does. */
 export async function searchCourses(
-  userId: string | null, query: string, page = 1, perPage = 20,
+  userId: string | null, query: string, page = 1, perPage = 20, opts: { countOnly?: boolean } = {},
 ): Promise<{ courses: CourseRow[]; total: number; page: number; pages: number }> {
   const db = await getDb();
   const q = query.trim().slice(0, 100);
   const { ftsQuery } = await import("./feed");
   const match = q ? ftsQuery(q) : null;
   const like = `%${escapeLike(q.toLowerCase())}%`;
-  const clause = !q ? "" : match
-    ? " AND c.id IN (SELECT course_id FROM community_courses_fts WHERE community_courses_fts MATCH ?)"
+  const clause = !q || match ? ""
     : " AND (LOWER(c.title) LIKE ? ESCAPE '\\' OR LOWER(c.description) LIKE ? ESCAPE '\\')";
-  const binds: unknown[] = [COMMUNITY_ID, ...(q ? (match ? [match] : [like, like]) : [])];
+  const binds: unknown[] = [COMMUNITY_ID, ...(q && !match ? [like, like] : [])];
+  const courseFrom = match
+    ? "community_courses_fts CROSS JOIN community_courses c ON c.id = community_courses_fts.course_id"
+    : "community_courses c";
+  const matchClause = match ? "community_courses_fts MATCH ? AND " : "";
   const totalRow = await db.prepare(
-    `SELECT COUNT(*) AS n FROM community_courses c
-     WHERE c.community_id = ? AND c.status = 'published'${clause}`,
-  ).bind(...binds).first<{ n: number }>();
+    `SELECT COUNT(*) AS n FROM ${courseFrom}
+     WHERE ${matchClause}c.community_id = ? AND c.status = 'published'${clause}`,
+  ).bind(...(match ? [match] : []), ...binds).first<{ n: number }>();
   const total = totalRow?.n ?? 0;
   const { page: current, pages } = clampPage(total, page, perPage);
+  if (opts.countOnly) return { courses: [], total, page: 1, pages: Math.max(1, Math.ceil(total / perPage)) };
   const order = match
-    ? `(SELECT bm25(community_courses_fts, 0, 4.0, 1.0) FROM community_courses_fts
-         WHERE community_courses_fts.course_id = c.id AND community_courses_fts MATCH ?) ASC,
-       c.sort_order, c.created_at`
+    ? "bm25(community_courses_fts, 0, 4.0, 1.0) ASC, c.sort_order, c.created_at"
     : "c.sort_order, c.created_at";
   const rows = await db.prepare(
     `SELECT c.id, c.title, c.description, c.cover_url, c.required_tier, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order,
@@ -70,10 +72,10 @@ export async function searchCourses(
             (SELECT COUNT(*) FROM community_progress p
                JOIN community_lessons l2 ON l2.id = p.lesson_id
               WHERE l2.course_id = c.id AND p.user_id = ?) AS done_count
-     FROM community_courses c
-     WHERE c.community_id = ? AND c.status = 'published'${clause}
+     FROM ${courseFrom}
+     WHERE ${matchClause}c.community_id = ? AND c.status = 'published'${clause}
      ORDER BY ${order} LIMIT ? OFFSET ?`,
-  ).bind(userId ?? "", ...binds, ...(match ? [match] : []), perPage, (current - 1) * perPage)
+  ).bind(userId ?? "", ...(match ? [match] : []), ...binds, perPage, (current - 1) * perPage)
     .all<CourseRow>();
   return { courses: rows.results ?? [], total, page: current, pages };
 }
@@ -245,16 +247,19 @@ export async function bulkCourses(
   action: "publish" | "unpublish" | "delete",
 ): Promise<{ count: number }> {
   const unique = [...new Set(ids)].slice(0, 100);
+  if (!unique.length) return { count: 0 };
   if (action === "delete") {
     for (const id of unique) await deleteCourse(id);
     return { count: unique.length };
   }
   const db = await getDb();
-  const marks = unique.map(() => "?").join(",");
-  await db
-    .prepare(`UPDATE community_courses SET status = ? WHERE community_id = ? AND id IN (${marks})`)
-    .bind(action === "publish" ? "published" : "draft", COMMUNITY_ID, ...unique)
-    .run();
+  for (const part of chunkBinds(unique, 88)) {
+    const marks = part.map(() => "?").join(",");
+    await db
+      .prepare(`UPDATE community_courses SET status = ? WHERE community_id = ? AND id IN (${marks})`)
+      .bind(action === "publish" ? "published" : "draft", COMMUNITY_ID, ...part)
+      .run();
+  }
   return { count: unique.length };
 }
 

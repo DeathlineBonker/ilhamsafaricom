@@ -1,7 +1,7 @@
 ---
 import BackButton from "../../../../components/community/BackButton.astro";
 import { displayDate, fullDateTime } from "../../../../../plugins/community/src/dates";
-import { communityNotFound } from "../../../../../plugins/community/src/notfound";
+import { communityNotFound, communityUnavailable } from "../../../../../plugins/community/src/notfound";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import ShareButton from "../../../../components/community/ShareButton.astro";
 import CommentThread from "../../../../components/community/CommentThread.astro";
@@ -20,7 +20,8 @@ const community = await getCommunityBySlug(slug);
 const post = await getPost(postId);
 const user = Astro.locals.user;
 // Slice 4: staff open pending posts to moderate in place; members never see them.
-if (!community || !post || (post.status !== "published" && (user?.role ?? 0) < 20)) return communityNotFound();
+if (!community) return communityUnavailable();
+if (!post || (post.status !== "published" && (user?.role ?? 0) < 20)) return communityNotFound();
 const memberStatus = user ? await membershipStatus(community.id, user.id) : null;
 // Entitlement BEFORE the slug redirect: a private/member-only shared link
 // must not reveal the slug (title words) to someone who cannot read it.

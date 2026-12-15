@@ -27,7 +27,7 @@ import {
   type PostRow,
 } from "./rules";
 import { assertPlanCanWrite, gateContext } from "./tiers";
-import { assertActiveMember, getDb, logAdmin } from "./store";
+import { assertActiveMember, getDb, logAdmin, chunkBinds } from "./store";
 import { assertNotSanctioned, canModerateCategory, isStaffActor, type ActorContext } from "./admin-team";
 import { effectiveTierSql, ownerUserIdSql } from "./schema";
 import { onLikeToggled } from "./gamification";
@@ -172,6 +172,7 @@ export async function listPosts(
   query: string | null = null,
   sort: FeedSort = "default",
   viewer: FeedViewer = {},
+  opts: { countOnly?: boolean } = {},
 ): Promise<{ posts: PostRow[]; total: number }> {
   const db = await getDb();
   const q = (query ?? "").trim().slice(0, 100);
@@ -180,18 +181,22 @@ export async function listPosts(
   // FTS5 index (schema v3) when the query has searchable terms; LIKE
   // fallback for punctuation/short queries. Status/visibility filters
   // still apply on the posts table, so FTS can never leak hidden posts.
-  const searchClause = !q ? ""
-    : match ? " AND p.id IN (SELECT post_id FROM community_posts_fts WHERE community_posts_fts MATCH ?)"
+  const searchClause = !q || match ? ""
     : " AND (p.title LIKE ? ESCAPE '\\' OR p.body LIKE ? ESCAPE '\\')";
-  // Relevance order for FTS search (title-weighted bm25), unless the
-  // viewer explicitly picked New/Top. POST_SELECT has no FTS join, so
-  // rank via a correlated subquery on the matched row.
+  // FTS drives: CROSS JOIN pins planner order so MATCH scans the index
+  // once and probes posts by PK; bm25 reads the joined row. (The old
+  // correlated subquery re-ran MATCH per candidate on UNINDEXED post_id.)
+  const postSelect = match
+    ? POST_SELECT.replace("FROM community_posts p",
+        "FROM community_posts_fts CROSS JOIN community_posts p ON p.id = community_posts_fts.post_id")
+    : POST_SELECT;
+  const countFrom = match
+    ? "community_posts_fts CROSS JOIN community_posts p ON p.id = community_posts_fts.post_id LEFT JOIN community_categories c ON c.id = p.category_id"
+    : "community_posts p LEFT JOIN community_categories c ON c.id = p.category_id";
+  const matchClause = match ? "community_posts_fts MATCH ? AND " : "";
   const order = match && sort === "default"
-    ? `(SELECT bm25(community_posts_fts, 0, 4.0, 1.0) FROM community_posts_fts
-         WHERE community_posts_fts.post_id = p.id AND community_posts_fts MATCH ?) ASC,
-       p.created_at DESC`
+    ? "bm25(community_posts_fts, 0, 4.0, 1.0) ASC, p.created_at DESC"
     : feedOrder(sort);
-  const orderBinds = match && sort === "default" ? [match] : [];
   // Unified gate filter: locked posts never reach list/search/sitemap
   // (title+excerpt would leak). Staff and the author always see theirs.
   const viewerRank = viewer.staff ? 99
@@ -205,15 +210,21 @@ export async function listPosts(
     + (categorySlug ? " AND c.slug = ?" : "") + searchClause + gateClause;
   const binds: unknown[] = [COMMUNITY_ID,
     ...(categorySlug ? [categorySlug] : []),
-    ...(q ? (match ? [match] : [like, like]) : []),
+    ...(q && !match ? [like, like] : []),
     viewer.userId ?? "", viewerRank, viewerLevel];
+  if (opts.countOnly) {
+    const count = await db.prepare(
+      `SELECT COUNT(*) AS n FROM ${countFrom} WHERE ${matchClause}${where}`,
+    ).bind(...(match ? [match] : []), ...binds).first<{ n: number }>();
+    return { posts: [], total: count?.n ?? 0 };
+  }
   const [count, rows] = await Promise.all([
     db.prepare(
-      `SELECT COUNT(*) AS n FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id WHERE ${where}`,
-    ).bind(...binds).first<{ n: number }>(),
+      `SELECT COUNT(*) AS n FROM ${countFrom} WHERE ${matchClause}${where}`,
+    ).bind(...(match ? [match] : []), ...binds).first<{ n: number }>(),
     db.prepare(
-      `${POST_SELECT} WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`,
-    ).bind(...binds, ...orderBinds, perPage, (Math.max(1, page) - 1) * perPage).all<PostRow>(),
+      `${postSelect} WHERE ${matchClause}${where} ORDER BY ${order} LIMIT ? OFFSET ?`,
+    ).bind(...(match ? [match] : []), ...binds, perPage, (Math.max(1, page) - 1) * perPage).all<PostRow>(),
   ]);
   return { posts: rows.results ?? [], total: count?.n ?? 0 };
 }
@@ -250,7 +261,10 @@ export async function listComments(
   const parentIds = (parents.results ?? []).map((r) => r.id);
   const total = totalRow?.n ?? 0;
   if (!parentIds.length) return { comments: [], total, hasMore: false };
-  const ph = parentIds.map(() => "?").join(",");
+  // 40 parents/chunk: ids bind twice (id + parent_id) + postId <= 90.
+  const all: CommentRow[] = [];
+  for (const part of chunkBinds(parentIds, 40)) {
+  const ph = part.map(() => "?").join(",");
   const rows = await db.prepare(
     `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
             COALESCE(pr.avatar_url, '') AS author_avatar_url,
@@ -263,8 +277,11 @@ export async function listComments(
        AND (cm.id IN (${ph}) OR cm.parent_id IN (${ph}))
        AND (cm.deleted_at IS NULL OR cm.parent_id IS NULL)
      ORDER BY cm.created_at ASC, cm.id ASC`,
-  ).bind(postId, ...parentIds, ...parentIds).all<CommentRow>();
-  return { comments: rows.results ?? [], total, hasMore: total > parentIds.length };
+  ).bind(postId, ...part, ...part).all<CommentRow>();
+  all.push(...(rows.results ?? []));
+  }
+  all.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  return { comments: all, total, hasMore: total > parentIds.length };
 }
 
 // P0: active membership required for every write (staff bypass inside).

@@ -22,6 +22,14 @@ export async function logAdmin(actor: string, action: string, target: string, de
     .run();
 }
 
+/** D1 caps bound parameters (~100/query). Chunk every IN(...) list at
+ *  90 so bulk/comment queries never die at scale. */
+export const BIND_CHUNK = 90;
+export function chunkBinds<T>(items: T[], size = BIND_CHUNK): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
 export async function getCommunityBySlug(slug: string): Promise<Community | null> {
   const db = await getDb();
   const community = await db
