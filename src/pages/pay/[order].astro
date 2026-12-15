@@ -1,0 +1,38 @@
+---
+// Thin host route for the payment plugin's buyer page. EmDash plugins
+// cannot mount public pages, so this file only authenticates, loads the
+// order, and renders payment's generic PayPage — all checkout UI/logic
+// lives in plugins/payment. Seller plugins send buyers here after
+// creating an order; buyers pick the method on this page.
+import Base from "../../layouts/Base.astro";
+import PayPage from "../../../plugins/payment/src/PayPage.astro";
+import { getOrder, paymentSettings } from "../../../plugins/payment/src/orders";
+import { availableMethods, parseMethodPrefs, resolveReturnUrl } from "../../../plugins/payment/src/api";
+// Register seller fulfillment handlers in this isolate (paid status and
+// any confirmation triggered from here need them).
+import { registerCommunityPaymentHandler } from "../../../plugins/community/src/payment-adapter";
+registerCommunityPaymentHandler();
+
+const user = Astro.locals.user;
+if (!user) return Astro.redirect(`/community/sdq/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname)}`);
+const order = await getOrder(Astro.params.order ?? "");
+const mine = order && (order.user_id === user.id || (user.role ?? 0) >= 50);
+const settings = await paymentSettings();
+const methods = availableMethods(
+  { bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured },
+  parseMethodPrefs(settings.disabledMethods, settings.methodOrder));
+const returnHref = order ? resolveReturnUrl(order, Astro.url.origin) : "/";
+---
+<Base title="Payment" chrome={false} cacheHints={false}>
+  {mine && order ? (
+    <PayPage order={order} methods={methods}
+      bank={{ configured: settings.bankConfigured, name: settings.bankName, accountNumber: settings.bankAccountNumber, accountName: settings.bankAccountName }}
+      returnHref={returnHref} />
+  ) : (
+    <section style="max-width:560px;margin:0 auto;padding:32px 16px">
+      <h1>Order not found</h1>
+      <p>It may belong to another account, or the link is wrong. No payment was taken by opening this page.</p>
+      <a href="/">Go home</a>
+    </section>
+  )}
+</Base>

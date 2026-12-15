@@ -8,9 +8,9 @@ import { fetchMutations, matchMutations, type Mutation } from "./moota";
 import {
   availableMethods, parseMethodPrefs, canCancelOrder, canRefundOrder, canRetryFulfillment,
   confirmedOrderFromRow, dedupeDecision, dispatchConfirmation, dispatchProofReject, dispatchRefund, isHostedMethod,
-  normalizeCreateOrderInput, nullableId, orderDescription, resolveReturnUrl,
-  uniqueCodeFor, type CreateOrderInput, type FulfillmentStatus,
-  type OrderStatus, type PaymentMethodId,
+  normalizeCreateOrderInput, nullableId, orderDescription,
+  uniqueCodeFor, payPath, type CreateOrderInput, type FulfillmentStatus,
+  type OrderMethod, type OrderStatus, type PaymentMethodId,
 } from "./api";
 import { createXenditInvoice, testXendit, validateXenditCallback, type XenditCallback } from "./providers/xendit";
 import { createMayarPayment, getMayarPayment, isMayarPaidEvent, mayarWebhookOrderId, testMayar, validateMayarPayment, MAYAR_DEFAULT_BASE, type MayarWebhook } from "./providers/mayar";
@@ -33,7 +33,7 @@ export interface Order {
   currency: string;
   status: OrderStatus; provider: string;
   source_plugin: string; product_ref: string; product_title: string;
-  product_snapshot: string; method: PaymentMethodId;
+  product_snapshot: string; method: OrderMethod;
   /** JSON object string: opaque selling-plugin data. */
   metadata: string;
   return_url: string | null;
@@ -196,10 +196,10 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
   const settings = await paymentSettings();
   // P1-7: never create an order the buyer cannot pay — no bank account
   // configured means no order, not an order plus an error afterwards.
-  if (!isHostedMethod(method) && !settings.bankConfigured)
+  if (method !== "unselected" && !isHostedMethod(method) && !settings.bankConfigured)
     throw new Error("Bank account is not configured yet. Contact the admin before paying.");
   const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured }, parseMethodPrefs(settings.disabledMethods, settings.methodOrder));
-  if (!methods.some((m) => m.id === method))
+  if (method !== "unselected" && !methods.some((m) => m.id === method))
     throw new Error("That payment method is not available yet. Pick another method.");
   const db = await getDb();
   await expireStale(db);
@@ -228,14 +228,14 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
   }
   // Unique code 1..999, total must not collide with another pending order.
   for (let attempt = 0; attempt < 50; attempt++) {
-    const code = uniqueCodeFor(method);
+    const code = method === "unselected" ? 0 : uniqueCodeFor(method);
     const total = snapshot.amountIdr + code;
     // P1-7: totals of recently-expired (or admin-cancelled) orders stay
     // reserved through the late-payment grace window, so a late transfer
     // can only ever match its own order, never a new order that reused
     // the total.
     const graceCutoff = new Date(Date.now() - LATE_PAYMENT_GRACE_HOURS * 3600_000).toISOString();
-    const clash = isHostedMethod(method) ? null : await db.prepare(
+    const clash = method === "unselected" || isHostedMethod(method) ? null : await db.prepare(
       `SELECT 1 AS x FROM payment_orders WHERE total = ?
          AND (status = 'pending'
               OR (status IN ('expired', 'cancelled') AND expires_at > ?))`,
@@ -276,6 +276,55 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
     return order;
   }
   throw new Error("Could not allocate a unique payment amount. Try again shortly.");
+}
+
+/** Buyer picks (or changes) the payment method on /pay/<id>. Bank methods
+ *  allocate the unique code now; hosted methods create their invoice now
+ *  and return its URL. Switching after a proof was submitted is refused —
+ *  the admin is already checking that transfer. */
+export async function selectOrderMethod(
+  id: string, userId: string, method: PaymentMethodId, origin: string, buyerName = "",
+): Promise<{ order: Order; redirect: string | null }> {
+  const db = await getDb();
+  await expireStale(db);
+  const order = await getOrder(id);
+  if (!order || order.user_id !== userId) throw new Error("Order not found");
+  if (order.status !== "pending")
+    throw new Error("This order is not awaiting payment.");
+  if (order.proof_url)
+    throw new Error("Proof already submitted — the admin is checking it. Do not pay again.");
+  const settings = await paymentSettings();
+  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured }, parseMethodPrefs(settings.disabledMethods, settings.methodOrder));
+  if (!methods.some((m) => m.id === method))
+    throw new Error("That payment method is not available yet. Pick another method.");
+  if (order.method !== method) {
+    // Allocate a clash-free total for bank methods; hosted charge exact.
+    let code = 0, total = order.amount_idr, done = false;
+    for (let attempt = 0; attempt < 50 && !done; attempt++) {
+      code = uniqueCodeFor(method); total = order.amount_idr + code;
+      if (isHostedMethod(method)) { done = true; break; }
+      const graceCutoff = new Date(Date.now() - LATE_PAYMENT_GRACE_HOURS * 3600_000).toISOString();
+      const clash = await db.prepare(
+        `SELECT 1 AS x FROM payment_orders WHERE total = ? AND id != ?
+           AND (status = 'pending'
+                OR (status IN ('expired', 'cancelled') AND expires_at > ?))`,
+      ).bind(total, id, graceCutoff).first();
+      done = !clash;
+    }
+    if (!done) throw new Error("Could not allocate a unique payment amount. Try again shortly.");
+    await db.prepare(
+      `UPDATE payment_orders SET method = ?, provider = ?, unique_code = ?, total = ?,
+         provider_invoice_id = NULL, provider_invoice_url = NULL
+       WHERE id = ? AND status = 'pending' AND proof_url IS NULL`,
+    ).bind(method, method, code, total, id).run();
+  }
+  const fresh = (await getOrder(id))!;
+  let redirect: string | null = null;
+  if (method === "xendit") redirect = await xenditInvoiceForOrder(fresh, origin);
+  else if (method === "stripe") redirect = await stripeCheckoutForOrder(fresh, origin);
+  else if (method === "singapay") redirect = await singapayLinkForOrder(fresh, origin, buyerName);
+  else if (method === "mayar") redirect = await mayarPaymentForOrder(fresh, origin, buyerName);
+  return { order: (await getOrder(id))!, redirect };
 }
 
 export async function getOrder(id: string): Promise<Order | null> {
@@ -490,7 +539,7 @@ export async function xenditInvoiceForOrder(order: Order, origin: string): Promi
   if (order.provider_invoice_url) return order.provider_invoice_url;
   const settings = await paymentSettings();
   if (!settings.xenditConfigured) throw new Error("Xendit is not configured yet. Contact the admin.");
-  const back = resolveReturnUrl(order, origin);
+  const back = `${origin.replace(/\/$/, "")}${payPath(order.id)}`;
   const invoice = await createXenditInvoice(settings.xenditSecretKey, {
     externalId: order.id, amount: order.total, payerEmail: order.email,
     description: orderDescription(order),
@@ -534,7 +583,7 @@ export async function mayarPaymentForOrder(order: Order, origin: string, name = 
     orderId: order.id, amount: order.total, email: order.email,
     name: name || order.buyer_name || order.email || "Customer",
     description: orderDescription(order),
-    redirectUrl: resolveReturnUrl(order, origin),
+    redirectUrl: `${origin.replace(/\/$/, "")}${payPath(order.id)}`,
     expiresAt: order.expires_at,
   });
   const db = await getDb();
@@ -583,7 +632,7 @@ export async function stripeCheckoutForOrder(order: Order, origin: string): Prom
   if (order.provider_invoice_url) return order.provider_invoice_url;
   const settings = await paymentSettings();
   if (!settings.stripeConfigured) throw new Error("Stripe is not configured yet. Contact the admin.");
-  const back = resolveReturnUrl(order, origin);
+  const back = `${origin.replace(/\/$/, "")}${payPath(order.id)}`;
   const session = await createStripeCheckoutSession(settings.stripeSecretKey, {
     orderId: order.id, amountIdr: order.total, email: order.email,
     productName: orderDescription(order),
@@ -624,7 +673,7 @@ export async function singapayLinkForOrder(order: Order, origin: string, name = 
   if (order.provider_invoice_url) return order.provider_invoice_url;
   const settings = await paymentSettings();
   if (!settings.singapayConfigured) throw new Error("SingaPay is not configured yet. Contact the admin.");
-  const back = resolveReturnUrl(order, origin);
+  const back = `${origin.replace(/\/$/, "")}${payPath(order.id)}`;
   const link = await createSingaPayPaymentLink(settings.singapay, {
     orderId: order.id, amount: order.total,
     description: orderDescription(order),

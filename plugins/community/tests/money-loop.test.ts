@@ -4,9 +4,9 @@ import { readFileSync } from "node:fs";
 const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
 describe("money loop stage 2", () => {
   test("expired order: proof upload next action, no dead end", () => {
-    const co = src("src/pages/community/[slug]/checkout.astro");
-    expect(co).toContain("activate this same order. Do not transfer again");
-    expect(co.match(/id="co-paid"/g)?.length).toBe(2); // pending + expired
+    const co = src("plugins/payment/src/PayPage.astro");
+    expect(co).toContain("activate this same order");
+    expect(co.match(/id="pay-paid"/g)?.length).toBe(2); // pending + expired
   });
   test("reject proof clears claim, emails buyer, order stays open", () => {
     expect(src("plugins/payment/src/orders.ts")).toContain("adminRejectProof");

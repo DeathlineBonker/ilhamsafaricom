@@ -228,7 +228,7 @@ function PaymentPage() {
               {o.buyer_name && o.email && <span className="pay-sub">{o.email}</span>}</td>
             <td>{o.product_title || o.product_ref || o.tier || "Purchase"}
               <span className="pay-sub">{o.source_plugin || "community"}{o.product_ref ? ` · ${o.product_ref}` : ""}</span></td>
-            <td>{o.method === "manual-bank" ? "Manual bank" : o.method === "xendit" ? "Xendit" : o.method === "mayar" ? "Mayar" : o.method === "stripe" ? "Stripe" : o.method === "singapay" ? "SingaPay" : "Moota"}</td>
+            <td>{o.method === "manual-bank" ? "Manual bank" : o.method === "xendit" ? "Xendit" : o.method === "mayar" ? "Mayar" : o.method === "stripe" ? "Stripe" : o.method === "singapay" ? "SingaPay" : o.method === "moota" ? "Moota" : "Not chosen"}</td>
             <td>{money(o)}</td>
             <td className={`pay-badge pay-${o.status}`}>{o.status}
               {o.claimed_at && <span className="pay-sub">Buyer claimed paid</span>}

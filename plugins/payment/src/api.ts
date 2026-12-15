@@ -25,6 +25,11 @@ export interface ProductSnapshot {
 }
 
 export type PaymentMethodId = "manual-bank" | "moota" | "xendit" | "mayar" | "stripe" | "singapay";
+/** An order is created before the buyer picks a method on payment's own
+ *  page (/pay/<id>); until then its method is "unselected" and no unique
+ *  code / hosted invoice exists yet. */
+export type OrderMethod = PaymentMethodId | "unselected";
+export const payPath = (orderId: string) => `/pay/${encodeURIComponent(orderId)}`;
 
 export type OrderStatus = "pending" | "paid" | "expired" | "cancelled" | "refunded";
 export type FulfillmentStatus = "pending" | "done" | "failed";
@@ -150,6 +155,7 @@ export interface OrderBuyer {
 export interface CreateOrderInput {
   buyer: OrderBuyer;
   snapshot: ProductSnapshot;
+  /** Optional: omit to let the buyer choose on /pay/<id>. */
   method?: PaymentMethodId;
   /** Where hosted providers send the buyer back. Absolute http(s) URL or
    *  site-relative path ("/checkout?order={order_id}"). The literal
@@ -167,7 +173,7 @@ export interface CreateOrderInput {
 export interface NormalizedCreateOrderInput {
   buyer: { userId: string | null; email: string; name: string };
   snapshot: ProductSnapshot;
-  method: PaymentMethodId;
+  method: OrderMethod;
   returnUrl: string | null;
   metadata: Record<string, unknown>;
   dedupeKey: string | null;
@@ -194,8 +200,8 @@ export function validateReturnUrl(v: string | null | undefined): string | null {
 
 export function normalizeCreateOrderInput(input: CreateOrderInput): NormalizedCreateOrderInput {
   const snapshot = validateSnapshot(input.snapshot);
-  const method = input.method ?? "manual-bank";
-  if (!isPaymentMethodId(method)) throw new Error("That payment method is not available yet. Pick another method.");
+  const method: OrderMethod = input.method ?? "unselected";
+  if (method !== "unselected" && !isPaymentMethodId(method)) throw new Error("That payment method is not available yet. Pick another method.");
   const userId = input.buyer?.userId?.trim() || null;
   const email = (input.buyer?.email ?? "").trim();
   const name = (input.buyer?.name ?? "").trim().slice(0, 200);
@@ -227,10 +233,10 @@ export function normalizeCreateOrderInput(input: CreateOrderInput): NormalizedCr
  *  total or through a method they no longer picked. */
 export function dedupeDecision(
   existing: { method: string; amount_idr: number; source_plugin: string; product_ref: string } | null,
-  want: { method: PaymentMethodId; amountIdr: number; sourcePlugin: string; productRef: string },
+  want: { method: OrderMethod; amountIdr: number; sourcePlugin: string; productRef: string },
 ): "create" | "reuse" | "retire" {
   if (!existing) return "create";
-  const same = existing.method === want.method
+  const same = (existing.method === want.method || want.method === "unselected")
     && existing.amount_idr === want.amountIdr
     && existing.source_plugin === want.sourcePlugin
     && existing.product_ref === want.productRef;
@@ -280,9 +286,10 @@ export function parseSnapshot(json: string | null | undefined): ProductSnapshot 
   } catch { return null; }
 }
 
-/** Hosted-provider return target: the caller's stored return_url (absolute
- *  as-is, site-relative resolved against origin), else the legacy community
- *  checkout path so pre-A1 orders still land somewhere sensible. */
+/** Seller return target stored on the order (absolute as-is, site-relative
+ *  resolved against origin), else payment's own page for the order.
+ *  Hosted providers return to /pay/<id> (see orders.ts), not here: this is
+ *  where the pay page sends the buyer back to the selling plugin. */
 export function resolveReturnUrl(
   order: { id: string; return_url?: string | null }, origin: string,
 ): string {
@@ -290,7 +297,7 @@ export function resolveReturnUrl(
     .replaceAll("{order_id}", encodeURIComponent(order.id));
   if (stored.startsWith("/")) return `${origin.replace(/\/$/, "")}${stored}`;
   if (stored) return stored;
-  return `${origin.replace(/\/$/, "")}/community/sdq/checkout?order=${order.id}`;
+  return `${origin.replace(/\/$/, "")}${payPath(order.id)}`;
 }
 
 export function orderDescription(order: { product_title?: string | null }): string {
@@ -312,7 +319,7 @@ export interface ConfirmedOrder {
   currency: string;
   amountIdr: number;
   total: number;
-  method: PaymentMethodId;
+  method: OrderMethod;
 }
 
 /** Build the handler payload from a stored order row, tolerating legacy
@@ -323,7 +330,7 @@ export function confirmedOrderFromRow(row: {
   buyer_name?: string | null; product_title?: string | null;
   product_snapshot?: string | null; metadata?: string | null;
   currency?: string | null; amount_idr: number; total: number;
-  method: PaymentMethodId; offer_id?: string | null; duration_days?: number | null;
+  method: OrderMethod; offer_id?: string | null; duration_days?: number | null;
 }): ConfirmedOrder {
   const sourcePlugin = row.source_plugin?.trim() || "community";
   const productRef = row.product_ref?.trim() || row.tier?.trim() || "";
@@ -382,4 +389,18 @@ export async function dispatchConfirmation(order: ConfirmedOrder, actor: string)
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/** Member-facing error text: our own thrown messages pass, driver/SQL
+ *  internals never reach the client. */
+export function safePaymentError(e: unknown, fallback = "Payment failed. Try again shortly."): string {
+  const m = e instanceof Error ? e.message : "";
+  if (!m || m.length > 240 || /SQL|D1_|constraint|stack|undefined|null/i.test(m)) return fallback;
+  return m;
+}
+
+/** Buyer-safe order view: no seller metadata, no mutation internals. */
+export function publicOrderView<T extends object>(order: T) {
+  const { metadata: _m, mutation_id: _mut, dedupe_key: _d, ...rest } = order as any;
+  return rest;
 }

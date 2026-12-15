@@ -7,7 +7,7 @@ describe("manual loop + notifications", () => {
     expect(src("plugins/payment/src/orders.ts")).toContain("submitPaymentProof");
     expect(src("src/pages/api/payment.ts")).toContain("submit-proof");
     expect(src("src/pages/api/payment.ts")).toContain("notifyPaymentProof");
-    expect(src("src/pages/community/[slug]/checkout.astro")).toContain("I have paid — submit proof");
+    expect(src("plugins/payment/src/PayPage.astro")).toContain("I have paid — submit proof");
     expect(src("plugins/payment/src/admin.tsx")).toContain("View proof");
     expect(src("plugins/payment/src/admin.tsx")).toContain("Confirm payment received");
   });

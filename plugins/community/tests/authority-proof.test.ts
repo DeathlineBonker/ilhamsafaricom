@@ -11,7 +11,7 @@ describe("stage1 authority + private proof", () => {
     expect(plugin.match(/Only the community owner can set access gates/g)?.length).toBeGreaterThanOrEqual(5);
   });
   test("proof uploads private, media guarded, orphan-safe", () => {
-    expect(src("src/pages/community/[slug]/checkout.astro")).toContain('append("purpose", "proof")');
+    expect(src("plugins/payment/src/PayPage.astro")).toContain('append("purpose", "proof")');
     expect(src("src/pages/api/community/upload.ts")).toContain("community/private/proof/");
     expect(src("src/pages/api/community/media/[...key].ts")).toContain('key.startsWith("community/private/")');
     expect(src("plugins/community/src/uploads.ts")).toContain("payment_orders WHERE proof_url");

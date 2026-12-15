@@ -1,25 +1,24 @@
-// Member checkout door + Moota webhook. Member actions: session + CSRF header.
+// Payment plugin door ONLY: provider webhooks (URL registered with
+// providers — never move) + buyer actions on an existing order
+// (select-method, submit-proof, check-order). Selling-plugin actions
+// (create order for a product, trial, downgrade) live at the seller's
+// own door, e.g. /api/community/plan.
 // Webhook: no session, verified by HMAC-SHA256 Signature header (Moota docs).
 import type { APIRoute } from "astro";
-import { COMMUNITY_ID } from "../../../plugins/community/src/constants";
-import { ensureMember } from "../../../plugins/community/src/store";
-import { TIER_SLOTS, safeErrorMessage, type TierSlot } from "../../../plugins/community/src/rules";
 import {
-  applyMayarWebhook, applyMutations, applySingaPayWebhook, applyStripeEvent, applyXenditCallback, checkPayments, getOrder, mayarPaymentForOrder, paymentSettings, singapayLinkForOrder, stripeCheckoutForOrder, submitPaymentProof, xenditInvoiceForOrder,
+  applyMayarWebhook, applyMutations, applySingaPayWebhook, applyStripeEvent, applyXenditCallback, checkPayments, getOrder, paymentSettings, selectOrderMethod, submitPaymentProof,
 } from "../../../plugins/payment/src/orders";
 // Community adapter: importing it registers the fulfillment handler in
 // this isolate (webhooks confirm here), and order creation goes through
 // it so payment stays product-agnostic (A1/A2).
-import {
-  communityOrderView, createCommunityOrder, registerCommunityPaymentHandler,
-} from "../../../plugins/community/src/payment-adapter";
+import { registerCommunityPaymentHandler } from "../../../plugins/community/src/payment-adapter";
 registerCommunityPaymentHandler();
 import { verifyCallbackToken } from "../../../plugins/payment/src/providers/xendit";
 import { verifyStripeSignature } from "../../../plugins/payment/src/providers/stripe";
 import { verifySingaPayWebhook } from "../../../plugins/payment/src/providers/singapay";
 import { parseMutations, verifyWebhookSignature } from "../../../plugins/payment/src/moota";
-import { isPaymentMethodId } from "../../../plugins/payment/src/api";
-import { checkRateLimit, checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../plugins/community/src/ratelimit";
+import { isPaymentMethodId, publicOrderView, safePaymentError } from "../../../plugins/payment/src/api";
+import { checkRateLimit, checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../lib/ratelimit";
 
 export const prerender = false;
 const json = (data: unknown, status = 200) =>
@@ -119,77 +118,36 @@ export const POST: APIRoute = async ({ locals, request }) => {
   if (!user) return json({ error: "Sign in first" }, 401);
   if (request.headers.get("X-EmDash-Request") !== "1")
     return json({ error: "Missing required header" }, 403);
-  let body: { action?: string; tier?: string; order_id?: string; method?: string; offer_id?: string; downgrade_mode?: string; proof_url?: string };
+  let body: { action?: string; order_id?: string; method?: string; proof_url?: string };
   try { body = JSON.parse(raw); } catch { return json({ error: "Invalid JSON" }, 400); }
-  await ensureMember(COMMUNITY_ID, user);
   try {
-    if (body.action === "create-order") {
-      // P1-7/12: order creation is POST-only (checkout page no longer
-      // creates on GET) and rate-limited in its own bucket.
-      const rl = await checkRateLimits(await getEnv(), "createOrder", { userId: user.id, ip: clientIp(request) });
+    if (body.action === "select-method" && body.order_id) {
+      const rl = await checkRateLimits(await getEnv(), "checkOrder", { userId: user.id, ip: clientIp(request) });
       if (!rl.success) return tooManyRequests(rl.retryAfter);
-      if (!(TIER_SLOTS as readonly string[]).includes(body.tier ?? ""))
-        return json({ error: "Unknown plan" }, 400);
-      if (!isPaymentMethodId(body.method ?? "manual-bank"))
+      if (!isPaymentMethodId(body.method ?? ""))
         return json({ error: "Unknown payment method" }, 400);
-      const order = await createCommunityOrder(user, body.tier as TierSlot, (body.method ?? "manual-bank") as any, body.offer_id,
-        { downgrade_mode: body.downgrade_mode === "immediate" ? "immediate" : "scheduled" });
-      if (order.method === "xendit") {
-        const redirect = await xenditInvoiceForOrder(order, new URL(request.url).origin);
-        return json({ order: communityOrderView(order), redirect });
-      }
-      if (order.method === "stripe") {
-        const redirect = await stripeCheckoutForOrder(order, new URL(request.url).origin);
-        return json({ order: communityOrderView(order), redirect });
-      }
-      if (order.method === "singapay") {
-        const redirect = await singapayLinkForOrder(order, new URL(request.url).origin, user.name ?? "");
-        return json({ order: communityOrderView(order), redirect });
-      }
-      if (order.method === "mayar") {
-        const redirect = await mayarPaymentForOrder(order, new URL(request.url).origin, user.name ?? "");
-        return json({ order: communityOrderView(order), redirect });
-      }
-      return json({ order: communityOrderView(order) });
-    }
-    if (body.action === "schedule-downgrade") {
-      // Free downgrade to Standard: scheduled at expiry by default,
-      // immediate only when the member confirmed forfeiting paid time.
-      const { scheduleDowngrade } = await import("../../../plugins/community/src/tiers");
-      const plan = await scheduleDowngrade(user.id, "standard", user.id,
-        body.downgrade_mode === "immediate" ? "immediate" : "scheduled");
-      return json({ ok: true, plan });
-    }
-    if (body.action === "cancel-pending") {
-      const { cancelPendingPlan } = await import("../../../plugins/community/src/tiers");
-      const plan = await cancelPendingPlan(user.id, user.id);
-      return json({ ok: true, plan });
-    }
-    if (body.action === "start-trial") {
-      const { claimTrial, trialSettings } = await import("../../../plugins/community/src/tiers");
-      const cfg = await trialSettings();
-      const expiry = await claimTrial(user.id);
-      return json({ ok: true, tier: cfg.tier, tier_expires_at: expiry });
+      const { order, redirect } = await selectOrderMethod(
+        body.order_id, user.id, body.method as any, new URL(request.url).origin, user.name ?? "");
+      return json({ ok: true, order: publicOrderView(order), redirect });
     }
     if (body.action === "submit-proof" && body.order_id) {
       const rl = await checkRateLimits(await getEnv(), "checkOrder", { userId: user.id, ip: clientIp(request) });
       if (!rl.success) return tooManyRequests(rl.retryAfter);
       const order = await submitPaymentProof(body.order_id, user.id, body.proof_url ?? "");
+      // Stage 3 moves this alert into payment; until then the seller
+      // (community) still notifies its admins.
       const { notifyPaymentProof } = await import("../../../plugins/community/src/email");
       const { formatIdr } = await import("../../../plugins/payment/src/moota");
       await notifyPaymentProof({ orderId: order.id, buyerName: user.name || order.buyer_name || order.email,
         totalLabel: formatIdr(order.total), origin: new URL(request.url).origin }).catch(() => 0);
-      return json({ ok: true, order: communityOrderView(order) });
+      return json({ ok: true, order: publicOrderView(order) });
     }
     if (body.action === "check-order" && body.order_id) {
-      // Each check polls Moota: throttle so spam-clicks cannot amplify.
       const rl = await checkRateLimits(await getEnv(), "checkOrder", { userId: user.id, ip: clientIp(request) });
       if (!rl.success) return tooManyRequests(rl.retryAfter);
       const order = await getOrder(body.order_id);
-      if (!order || (order.user_id !== user.id && (user.role ?? 0) < 20))
+      if (!order || (order.user_id !== user.id && (user.role ?? 0) < 50))
         return json({ error: "Order not found" }, 404);
-      // P1-7: pending AND expired (late transfer) orders can be checked;
-      // a Moota outage is surfaced, never swallowed as "not confirmed".
       let checkError = "";
       if ((order.status === "pending" || order.status === "expired") && order.method === "moota") {
         try {
@@ -200,12 +158,11 @@ export const POST: APIRoute = async ({ locals, request }) => {
         }
       }
       const fresh = await getOrder(body.order_id);
-      return json({ order: fresh ? communityOrderView(fresh) : fresh, ...(checkError ? { check_error: checkError } : {}) });
+      return json({ order: fresh ? publicOrderView(fresh) : fresh, ...(checkError ? { check_error: checkError } : {}) });
     }
     return json({ error: "Unknown action" }, 400);
   } catch (e) {
-    // P1-13: DB/driver internals never reach the client.
-    const message = safeErrorMessage(e, "Payment failed. Try again shortly.");
+    const message = safePaymentError(e);
     return json({ error: message }, message.startsWith("Payment failed") ? 500 : 400);
   }
 };

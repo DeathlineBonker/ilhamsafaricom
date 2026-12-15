@@ -1,0 +1,235 @@
+---
+// Payment plugin's own buyer page (hosted at /pay/<order> by a thin site
+// route — EmDash plugins cannot mount public pages). Generic: renders any
+// selling plugin's order from its snapshot. Method selection, exact total,
+// bank details, proof upload and status all live here, not in the seller.
+import { PAYMENT_METHODS, parseSnapshot, type PaymentMethod } from "./api";
+import { formatIdr } from "./moota";
+import type { Order } from "./orders";
+
+interface Props {
+  order: Order;
+  methods: PaymentMethod[];
+  bank: { configured: boolean; name: string; accountNumber: string; accountName: string };
+  returnHref: string;
+}
+const { order, methods, bank, returnHref } = Astro.props;
+const snapshot = parseSnapshot(order.product_snapshot);
+const title = snapshot?.title ?? order.product_title ?? "Purchase";
+const benefits = snapshot?.benefits ?? [];
+const hosted = ["xendit", "mayar", "stripe", "singapay"].includes(order.method);
+const bankMethod = order.method === "manual-bank" || order.method === "moota";
+const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
+  timeZone: "Asia/Makassar", day: "numeric", month: "short", year: "numeric",
+  hour: "2-digit", minute: "2-digit",
+}) + " WITA";
+---
+<section class="pay" data-order={order.id}>
+  <p class="pay-eyebrow">Payment</p>
+  <h1 class="pay-title">{title}</h1>
+  {snapshot?.periodLabel && <p class="pay-period">{snapshot.periodLabel}</p>}
+  {benefits.length > 0 && (
+    <ul class="pay-benefits">{benefits.map((b) => <li>✓ {b}</li>)}</ul>
+  )}
+
+  {order.status === "paid" && (
+    <div class="pay-card">
+      <p class="pay-paid">Paid ✓</p>
+      {order.fulfillment_status === "failed"
+        ? <p>Payment received. Activating your purchase needs an admin retry — contact the admin with this page link; do not pay again.</p>
+        : <p>Your payment is confirmed. Thank you.</p>}
+      <a class="pay-btn" href={returnHref}>Continue</a>
+    </div>
+  )}
+
+  {(order.status === "cancelled" || order.status === "refunded") && (
+    <div class="pay-card">
+      <p><strong>Order {order.status}.</strong></p>
+      <p class="pay-note">There is nothing to pay on this order. If you already transferred, do not transfer again — contact the admin with your proof.</p>
+      <a class="pay-btn" href={returnHref}>Continue</a>
+    </div>
+  )}
+
+  {order.status === "expired" && (
+    <div class="pay-card">
+      <p><strong>This order expired.</strong></p>
+      {bankMethod ? (<>
+        <p class="pay-note">Already transferred {formatIdr(order.total)}? Do <strong>not</strong> transfer
+          again. Late transfers are matched automatically for 72 hours after expiry — tap check below.
+          After that, upload your proof here and the admin can activate this same order.</p>
+        <button class="pay-btn" id="pay-check" type="button">I already paid — check now</button>
+        {order.proof_url && <p class="pay-note">Proof submitted ✓ — waiting for admin confirmation. You can replace it below.</p>}
+        <label class="pay-note">Transfer proof image
+          <input type="file" id="pay-proof" accept="image/png,image/jpeg,image/webp" /></label>
+        <button class="pay-btn" id="pay-paid" type="button">I have paid — submit proof</button>
+      </>) : (
+        <p class="pay-note">Not paid yet? Start again from the seller's page to create a new order.</p>
+      )}
+      <p class="pay-status" id="pay-status" role="status"></p>
+      <a class="pay-link" href={returnHref}>Back</a>
+    </div>
+  )}
+
+  {order.status === "pending" && (
+    <div class="pay-card">
+      <p class="pay-amount">{formatIdr(order.method === "unselected" ? order.amount_idr : order.total)}</p>
+      {order.method === "unselected"
+        ? <p class="pay-note"><strong>Status: Pending</strong> — choose how to pay. Bank transfer adds a
+            small unique code to the total so your payment is matched automatically. This order expires {expiresLabel}.</p>
+        : <p class="pay-note"><strong>Status: Pending</strong> — waiting for your payment.
+            Method: <strong>{PAYMENT_METHODS[order.method as keyof typeof PAYMENT_METHODS]?.label ?? order.method}</strong>.
+            This order expires {expiresLabel}.</p>}
+
+      {!order.proof_url && methods.length > 0 && (
+        <>
+          <p class="pay-label">{order.method === "unselected" ? "Payment method" : "Change payment method"}</p>
+          <div class="pay-methods" role="radiogroup" aria-label="Payment method">
+            {methods.map((m) => (
+              <label class="pay-method">
+                <input type="radio" name="pay-method" value={m.id} checked={order.method === m.id} />
+                <span><strong>{m.label}</strong><small>{m.detail}</small></span>
+              </label>
+            ))}
+          </div>
+          <button class="pay-btn" id="pay-select" type="button">
+            {order.method === "unselected" ? "Continue to payment" : "Use this method"}
+          </button>
+        </>
+      )}
+      {methods.length === 0 && <p class="pay-error">No payment method is configured yet. Contact the admin before paying.</p>}
+
+      {hosted && (
+        <>
+          <p class="pay-note">Pay securely with {PAYMENT_METHODS[order.method as keyof typeof PAYMENT_METHODS]?.label ?? order.method}.
+            Your purchase activates automatically after payment.</p>
+          {order.provider_invoice_url
+            ? <a class="pay-btn" href={order.provider_invoice_url}>Pay now</a>
+            : <p class="pay-error">Invoice is being prepared — refresh shortly.</p>}
+          <p class="pay-note">Already paid? Confirmation is automatic — refresh this page shortly.</p>
+        </>
+      )}
+
+      {bankMethod && (
+        <>
+          <p class="pay-note">Transfer the <strong>exact total</strong> above
+            ({formatIdr(order.amount_idr)} + unique code {order.unique_code}).
+            The unique code is how your payment is matched.</p>
+          {bank.configured ? (
+            <dl class="pay-bank">
+              <div><dt>Bank</dt><dd>{bank.name}</dd></div>
+              <div><dt>Account number</dt><dd>{bank.accountNumber}</dd></div>
+              <div><dt>Account name</dt><dd>{bank.accountName}</dd></div>
+            </dl>
+          ) : <p class="pay-error">Bank account is not configured yet. Contact the admin before paying.</p>}
+          {order.method === "moota" ? (
+            <>
+              <p class="pay-note">After transferring, tap below — confirmation is automatic once the mutation arrives.</p>
+              <button class="pay-btn" id="pay-check" type="button">I have paid — check now</button>
+            </>
+          ) : (
+            <>
+              <p class="pay-note">After transferring, upload your transfer proof and tap I have paid.
+                The admin is notified, checks it against the bank, and activates your purchase.</p>
+              {order.proof_url && <p class="pay-note">Proof submitted ✓ — waiting for admin confirmation. You can replace it below.</p>}
+              <label class="pay-note">Transfer proof image
+                <input type="file" id="pay-proof" accept="image/png,image/jpeg,image/webp" /></label>
+              <button class="pay-btn" id="pay-paid" type="button">I have paid — submit proof</button>
+            </>
+          )}
+        </>
+      )}
+      <p class="pay-status" id="pay-status" role="status"></p>
+      <a class="pay-link" href={returnHref}>Back</a>
+    </div>
+  )}
+</section>
+<script>
+  const box = document.querySelector<HTMLElement>(".pay");
+  const status = document.getElementById("pay-status");
+  const post = async (body: Record<string, unknown>) => {
+    const res = await fetch("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify(body),
+    });
+    return { res, data: (await res.json().catch(() => ({}))) as any };
+  };
+  const selectBtn = document.getElementById("pay-select") as HTMLButtonElement | null;
+  selectBtn?.addEventListener("click", async () => {
+    const method = (document.querySelector('input[name="pay-method"]:checked') as HTMLInputElement | null)?.value;
+    if (!box || !status) return;
+    if (!method) { status.textContent = "Choose a payment method first."; return; }
+    selectBtn.disabled = true; status.textContent = "Preparing payment…";
+    try {
+      const { res, data } = await post({ action: "select-method", order_id: box.dataset.order, method });
+      if (res.ok && data.redirect) { location.href = data.redirect; return; }
+      if (res.ok) { location.reload(); return; }
+      status.textContent = data.error ?? "Could not prepare payment. Try again shortly.";
+    } catch { status.textContent = "Could not prepare payment. Try again shortly."; }
+    selectBtn.disabled = false;
+  });
+  const checkBtn = document.getElementById("pay-check") as HTMLButtonElement | null;
+  checkBtn?.addEventListener("click", async () => {
+    if (!box || !status) return;
+    checkBtn.disabled = true; status.textContent = "Checking…";
+    try {
+      const { data } = await post({ action: "check-order", order_id: box.dataset.order });
+      if (data.order?.status === "paid") { location.reload(); return; }
+      status.textContent = data.check_error ?? data.error
+        ?? "Not confirmed yet. Bank mutations can take a few minutes — try again shortly.";
+    } catch { status.textContent = "Check failed. Try again shortly."; }
+    checkBtn.disabled = false;
+  });
+  const paidBtn = document.getElementById("pay-paid") as HTMLButtonElement | null;
+  paidBtn?.addEventListener("click", async () => {
+    const file = (document.getElementById("pay-proof") as HTMLInputElement | null)?.files?.[0];
+    if (!box || !status) return;
+    if (!file) { status.textContent = "Choose your transfer proof image first."; return; }
+    paidBtn.disabled = true; status.textContent = "Uploading proof…";
+    try {
+      const form = new FormData(); form.append("file", file); form.append("purpose", "proof");
+      const up = await fetch("/api/community/upload", { method: "POST", headers: { "X-EmDash-Request": "1" }, body: form });
+      const upData = await up.json() as { data?: { url?: string }; error?: { message?: string } };
+      if (!up.ok || !upData.data?.url) throw new Error(upData.error?.message ?? "Upload failed");
+      const { res, data } = await post({ action: "submit-proof", order_id: box.dataset.order, proof_url: upData.data.url });
+      if (!res.ok || !data.ok) throw new Error(data.error ?? "Submit failed");
+      status.textContent = "Proof submitted ✓ Admin notified — your purchase activates after confirmation.";
+    } catch (e) { status.textContent = e instanceof Error ? e.message : "Submit failed. Try again."; }
+    paidBtn.disabled = false;
+  });
+</script>
+<style>
+  .pay{max-width:560px;margin:0 auto;padding:32px 16px 64px;box-sizing:border-box}
+  .pay-eyebrow{text-transform:uppercase;letter-spacing:.12em;font-size:12px;opacity:.6;margin:0}
+  .pay-title{font-size:26px;font-weight:700;letter-spacing:-.02em;margin:6px 0 0}
+  .pay-period{opacity:.7;margin:4px 0 0;font-size:14px}
+  .pay-benefits{list-style:none;padding:0;margin:12px 0;line-height:1.9;font-size:14px}
+  .pay-card{border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;padding:24px;margin-top:20px;box-sizing:border-box}
+  .pay-amount{font-size:clamp(28px,8vw,34px);font-weight:800;margin:0 0 8px;letter-spacing:-.02em;overflow-wrap:anywhere}
+  .pay-label{font-weight:700;margin:18px 0 8px}
+  .pay-methods{display:grid;gap:10px;margin-bottom:16px}
+  .pay-method{display:flex;gap:12px;align-items:flex-start;min-height:56px;box-sizing:border-box;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:12px;padding:14px;cursor:pointer}
+  .pay-method input{width:20px;height:20px;flex:0 0 auto;margin-top:2px}
+  .pay-method:focus-within{outline:2px solid var(--color-highlight,#b7791f);outline-offset:2px}
+  .pay-method:has(input:checked){border-color:var(--color-highlight,#b7791f);outline:1px solid var(--color-highlight,#b7791f)}
+  .pay-method span{flex:1;min-width:0}.pay-method strong{display:block;overflow-wrap:anywhere}
+  .pay-method small{display:block;opacity:.7;margin-top:2px;line-height:1.5;overflow-wrap:anywhere}
+  .pay-note{font-size:14px;opacity:.85;line-height:1.6}
+  .pay-bank{display:grid;gap:10px;margin:18px 0}
+  .pay-bank div{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent);padding-bottom:8px}
+  .pay-bank dt{opacity:.65;font-size:13px;flex:0 0 auto}
+  .pay-bank dd{margin:0;font-weight:700;text-align:right;overflow-wrap:anywhere}
+  .pay-btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;box-sizing:border-box;text-align:center;padding:12px 22px;border-radius:8px;border:0;cursor:pointer;font-size:14px;font-weight:750;text-decoration:none;background:var(--color-highlight,#e8b34b);color:#1c1a18;font:inherit;margin:8px 0}
+  .pay-btn:disabled{opacity:.5}
+  .pay-paid{font-size:22px;font-weight:800;color:#1e8449;margin:0 0 6px}
+  .pay-error{color:#c0392b;font-weight:600}
+  .pay-status{font-size:13px;opacity:.75}
+  .pay-link{display:inline-block;margin-top:12px;font-size:14px}
+  @media (max-width:640px){
+    .pay{padding:20px 12px 48px}
+    .pay-card{padding:18px 16px;border-radius:12px}
+    .pay-btn{width:100%}
+    .pay-bank div{flex-direction:column;gap:2px}
+    .pay-bank dd{text-align:left}
+  }
+</style>
