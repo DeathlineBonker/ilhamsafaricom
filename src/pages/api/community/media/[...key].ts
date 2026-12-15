@@ -16,6 +16,28 @@ export const GET: APIRoute = async ({ params, locals }) => {
   if (!key.startsWith("community/") || key.includes("..")) {
     return new Response("Not found", { status: 404 });
   }
+  // Private prefix (payment proof): uploader or staff only, never
+  // world-readable, never shared-cached.
+  if (key.startsWith("community/private/")) {
+    const user = locals.user;
+    if (!user) return new Response("Not found", { status: 404 });
+    if ((user.role ?? 0) < 20) {
+      const { getDb } = await import("../../../../../plugins/community/src/store");
+      const db = await getDb();
+      const row = await db.prepare("SELECT user_id FROM community_uploads WHERE key = ?")
+        .bind(key).first<{ user_id: string }>().catch(() => null);
+      if (!row || row.user_id !== user.id) return new Response("Not found", { status: 404 });
+    }
+    const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
+    const media = env.MEDIA as
+      | { get: (k: string) => Promise<{ body: ReadableStream; httpMetadata?: { contentType?: string } } | null> }
+      | undefined;
+    const object = await media?.get(key);
+    if (!object) return new Response("Not found", { status: 404 });
+    return new Response(object.body, {
+      headers: mediaHeaders(object.httpMetadata?.contentType ?? "application/octet-stream", true),
+    });
+  }
   const community = await getCommunityBySlug(COMMUNITY_SLUG).catch(() => null);
   if (!community) return new Response("Not found", { status: 404 }); // fail closed
   const isPrivate = community.visibility === "private";

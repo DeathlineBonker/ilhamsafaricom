@@ -22,9 +22,10 @@ const AUDIENCES = [
 ] as const;
 const INHERITABLE: ResourceKind[] = ["module", "lesson", "post"];
 
-export function ResourcesTab({ notify }: {
+export function ResourcesTab({ notify, isOwner = false }: {
   notify: (msg: string) => void;
   onDirtyChange: (dirty: boolean) => void;
+  isOwner?: boolean;
 }) {
   const [data, setData] = useState<ResourceList | null>(null);
   const [error, setError] = useState("");
@@ -86,6 +87,7 @@ export function ResourcesTab({ notify }: {
           level. Changes save immediately and the Plans page benefits below
           update from these real gates — what is promised is what unlocks.
         </p>
+        {!isOwner && <p className="cm-muted">Access gates are owner-only — you can view them here, but changing who can open paid value needs the community owner.</p>}
         {error && <p className="cm-error">{error}</p>}
         {!data && !error && <Skeleton label="Loading resources…" />}
         {data && (
@@ -137,7 +139,7 @@ export function ResourcesTab({ notify }: {
                       <div className="cm-row" key={key}>
                         <div className="cm-row-main">
                           <div className="cm-row-title">
-                            <input type="checkbox" checked={checked.has(key)}
+                            <input type="checkbox" disabled={!isOwner} checked={checked.has(key)}
                               onChange={() => toggle(key)}
                               aria-label={`Select ${r.title}`} />
                             {r.title || "(untitled)"}
@@ -150,7 +152,7 @@ export function ResourcesTab({ notify }: {
                         <div className="cm-row-actions">
                           <select
                             value={inheriting ? "inherit" : r.gate_tier ?? "member"}
-                            disabled={busy}
+                            disabled={busy || !isOwner} title={!isOwner ? "Owner only" : undefined}
                             aria-label={`Audience for ${r.title}`}
                             onChange={(e) => setOne(r, { audience: e.target.value })}>
                             {INHERITABLE.includes(r.kind) && (
@@ -164,7 +166,7 @@ export function ResourcesTab({ notify }: {
                           </select>
                           <select
                             value={r.gate_level}
-                            disabled={busy || inheriting}
+                            disabled={busy || inheriting || !isOwner} title={!isOwner ? "Owner only" : undefined}
                             aria-label={`Level for ${r.title}`}
                             onChange={(e) => setOne(r, { gate_level: Number(e.target.value) })}>
                             {Array.from({ length: 10 }, (_, i) => (
@@ -173,7 +175,7 @@ export function ResourcesTab({ notify }: {
                           </select>
                           {r.kind === "category" && (
                             <label className="cm-check">
-                              <input type="checkbox" checked={!!r.read_only} disabled={busy}
+                              <input type="checkbox" checked={!!r.read_only} disabled={busy || !isOwner}
                                 onChange={(e) => setOne(r, { read_only: e.target.checked })} />
                               {" "}Read-only
                             </label>

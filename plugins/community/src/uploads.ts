@@ -12,6 +12,8 @@ export function isOrphan(
   key: string, referenced: Set<string>, uploadedAt: Date, now = new Date(),
 ): boolean {
   if (referenced.has(key)) return false;
+  // Private files (payment proof) are evidence: never orphan-deleted.
+  if (key.startsWith("community/private/")) return false;
   return now.getTime() - uploadedAt.getTime() > ORPHAN_GRACE_DAYS * 86400000;
 }
 
@@ -60,6 +62,7 @@ export async function cleanupOrphanUploads(dryRun = false): Promise<{
     "SELECT cover_url AS u FROM community WHERE cover_url != ''",
     "SELECT body AS u FROM community_lessons WHERE body LIKE '%/api/community/media/%'",
     "SELECT body_json AS u FROM community_lessons WHERE body_json LIKE '%/api/community/media/%'",
+    "SELECT proof_url AS u FROM payment_orders WHERE proof_url IS NOT NULL AND proof_url != ''",
   ];
   for (const q of queries) {
     const rows = await db.prepare(q).all<{ u: string }>();

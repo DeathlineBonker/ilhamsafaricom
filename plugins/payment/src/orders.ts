@@ -337,7 +337,7 @@ async function markPaid(db: any, order: Order, mutationId: string | null, actor:
  *  Only pending/expired manual/moota orders, owner only. Idempotent-ish:
  *  re-submit replaces proof and refreshes claimed_at. */
 export async function submitPaymentProof(id: string, userId: string, proofUrl: string): Promise<Order> {
-  if (!/^\/api\/community\/media\/community\/[A-Za-z0-9._-]+$/.test(proofUrl))
+  if (!/^\/api\/community\/media\/community\/private\/proof\/[A-Za-z0-9._-]+$/.test(proofUrl))
     throw new Error("Upload a proof image first.");
   const db = await getDb();
   const order = rowToOrder(await db.prepare("SELECT * FROM payment_orders WHERE id = ?").bind(id).first());

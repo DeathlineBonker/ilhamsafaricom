@@ -523,6 +523,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
             )}
 
             <h4>Course overrides</h4>
+            {!isOwner && <p className="cm-muted">Overrides grant paid access for free — owner-only.</p>}
             {granting ? (
               <div>
                 <p className="cm-muted">Pick a course to grant this member, then click Grant access.</p>
@@ -560,7 +561,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                     })}
                 </div>
                 <div className="cm-actions">
-                  <button type="button" disabled={!grantPick || !!busy}
+                  <button type="button" disabled={!grantPick || !!busy || !isOwner} title={!isOwner ? "Owner only" : undefined}
                     onClick={() => {
                       const c = (allCourses ?? []).find((x) => x.id === grantPick);
                       if (c) void setOverride(c.id, true, c.title);
@@ -583,7 +584,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                     title={o.resource_title || o.resource_id}
                     badges={<Badge variant="gold">{o.resource_type}</Badge>}
                     actions={(
-                      <button type="button" className="cm-ghost" disabled={!!busy}
+                      <button type="button" className="cm-ghost" disabled={!!busy || !isOwner} title={!isOwner ? "Owner only" : undefined}
                         onClick={() => void setOverride(o.resource_id, false)}>
                         Revoke
                       </button>
@@ -591,7 +592,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                   />
                 ))}
                 <div className="cm-actions">
-                  <button type="button" className="cm-secondary" disabled={!!busy}
+                  <button type="button" className="cm-secondary" disabled={!!busy || !isOwner} title={!isOwner ? "Owner only" : undefined}
                     onClick={() => void openGrant()}>
                     Grant course access
                   </button>

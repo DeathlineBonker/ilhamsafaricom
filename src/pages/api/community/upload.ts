@@ -70,7 +70,12 @@ export const POST: APIRoute = async ({ request, locals }) => {
       );
     }
   }
-  const key = `community/${crypto.randomUUID()}.${ext}`;
+  // Payment proof is private: purpose=proof lands under a private
+  // prefix the media route only serves to uploader/staff.
+  const purpose = form?.get("purpose");
+  const key = purpose === "proof"
+    ? `community/private/proof/${crypto.randomUUID()}.${ext}`
+    : `community/${crypto.randomUUID()}.${ext}`;
   await media.put(key, bytes, { httpMetadata: { contentType: file.type } });
   const { recordUpload } = await import("../../../../plugins/community/src/uploads");
   await recordUpload(key, userId, file.size).catch(() => {});
