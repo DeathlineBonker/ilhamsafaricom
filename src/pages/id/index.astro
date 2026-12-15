@@ -39,7 +39,7 @@ const seoTitle = page ? getContentSeo(page)?.title || undefined : undefined;
 >
 	{
 		page ? (
-			<PageView page={page} heading={siteTitle} />
+			<PageView page={page} heading={siteTitle} homeFunnel />
 		) : (
 			<section class="container empty-state">
 				<h1 class="display empty-state__title">{siteTitle}</h1>

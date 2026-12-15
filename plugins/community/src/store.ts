@@ -214,6 +214,36 @@ export async function communityProofCounts(): Promise<{members:number;courses:nu
   return { members, courses, events };
 }
 
+/**
+ * Live homepage proof: counts + member avatars + published course
+ * titles + next event. Public-safe fields only (display name, avatar,
+ * course/event titles) -- never emails or gated bodies. Fail-open is
+ * the caller's job; homepage must never break on community tables.
+ */
+export async function communityProof() {
+  const db = await getDb();
+  const [counts, avatars, courses, nextEvent] = await Promise.all([
+    communityProofCounts(),
+    db.prepare(
+      `SELECT COALESCE(p.display_name,'') AS display_name, COALESCE(p.avatar_url,'') AS avatar_url
+       FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id=m.user_id
+       WHERE m.community_id=? AND m.status='active' ORDER BY m.joined_at DESC LIMIT 8`,
+    ).bind(COMMUNITY_ID).all<{ display_name: string; avatar_url: string }>(),
+    db.prepare(
+      "SELECT title FROM community_courses WHERE community_id=? AND status='published' ORDER BY created_at DESC LIMIT 6",
+    ).bind(COMMUNITY_ID).all<{ title: string }>(),
+    db.prepare(
+      "SELECT title, starts_at FROM community_events WHERE community_id=? AND status='published' AND starts_at > datetime('now') ORDER BY starts_at ASC LIMIT 1",
+    ).bind(COMMUNITY_ID).first<{ title: string; starts_at: string }>(),
+  ]);
+  return {
+    ...counts,
+    avatars: avatars.results ?? [],
+    courseTitles: (courses.results ?? []).map((c) => c.title).filter(Boolean),
+    nextEvent: nextEvent ?? null,
+  };
+}
+
 export async function countMembers(communityId: string): Promise<number> {
   const db = await getDb();
   const row = await db

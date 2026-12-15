@@ -42,7 +42,7 @@ if (homeFunnel && value?.length) {
   const flush = () => { if (buf.length) { segments.push({kind:"blocks",blocks:buf}); buf=[]; } };
   for (let i=0;i<value.length;i++) {
     const b=value[i];
-    if (b._type==="marketing_features" && /what gets built/i.test(b.headline ?? "")) {
+    if (b._type==="marketing_features" && /(what gets built|apa yang dibangun)/i.test(b.headline ?? "")) {
       const services: PageContentBlock[]=[];
       while (value[i+1]?._type==="marketing_split") services.push(value[++i]);
       if (services.length>1) { flush(); segments.push({kind:"explorer",headline:b.headline,services}); continue; }
