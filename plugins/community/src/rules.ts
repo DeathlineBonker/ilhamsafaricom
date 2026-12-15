@@ -333,6 +333,40 @@ export function canAccess(
 }
 
 export interface OfferRow { id: string; tier: TierSlot; duration_days: number | null; price_idr: number; active: number; sort_order: number }
+
+// Plan flexibility (owner decides the ladder): a paid slot is sold
+// only while its tier row is active; a period (monthly/annual/
+// lifetime) exists only while some sold slot has an active offer for
+// it. Nothing not for sale is displayed. Existing members on a
+// retired slot are grandfathered: their card stays visible (current
+// plan), access untouched, but no new purchase is offered.
+export const PLAN_PERIODS = [
+  { key: "monthly", label: "Monthly", days: 30 },
+  { key: "annual", label: "Annual", days: 365 },
+  { key: "lifetime", label: "Lifetime", days: null },
+] as const;
+export type PlanPeriodKey = typeof PLAN_PERIODS[number]["key"];
+export function visiblePlanSlots(
+  tiers: { slot: TierSlot; active: number }[],
+  current?: string | null, pending?: string | null,
+): TierSlot[] {
+  return TIER_SLOTS.filter((slot) =>
+    slot === "standard"
+    || tiers.find((t) => t.slot === slot)?.active === 1
+    || current === slot || pending === slot);
+}
+export function soldPlanSlots(tiers: { slot: TierSlot; active: number }[]): TierSlot[] {
+  return TIER_SLOTS.filter((slot) => slot !== "standard"
+    && tiers.find((t) => t.slot === slot)?.active === 1);
+}
+export function availablePlanPeriods(
+  offers: Pick<OfferRow, "tier" | "duration_days" | "price_idr" | "active">[],
+  soldSlots: readonly string[],
+): typeof PLAN_PERIODS[number][] {
+  return PLAN_PERIODS.filter((period) => offers.some((o) =>
+    o.active === 1 && o.price_idr > 0 && soldSlots.includes(o.tier)
+    && o.duration_days === period.days));
+}
 export function effectiveTier(tier: string, expiresAt: string | null | undefined, now = new Date()): TierSlot {
   const t = (TIER_SLOTS as readonly string[]).includes(tier) ? tier as TierSlot : "standard";
   if (t === "standard" || !expiresAt) return t;

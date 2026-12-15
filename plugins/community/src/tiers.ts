@@ -36,6 +36,8 @@ export async function updateTier(
   fields: { price_label?: string; price_idr?: number; benefits?: string; active?: boolean },
   actor = "admin", reason = "",
 ): Promise<TierRow[]> {
+  if (slot === "standard" && fields.active === false)
+    throw new Error("Standard is the free plan — it cannot be turned off.");
   const db = await getDb();
   await listTiers();
   await db
@@ -335,8 +337,13 @@ export async function trialSettings(): Promise<{enabled:boolean;tier:TierSlot;da
   const db = await getDb();
   const row = await db.prepare("SELECT trial_enabled, trial_tier, trial_days FROM community WHERE id = ?")
     .bind(COMMUNITY_ID).first<{trial_enabled:number;trial_tier:string;trial_days:number}>().catch(()=>null);
-  return { enabled: row?.trial_enabled !== 0,
-    tier: row?.trial_tier === "vip" ? "vip" : "premium",
+  // A retired paid slot cannot be trialled: fall back to the other
+  // sold slot, or disable the trial when nothing paid is sold.
+  const sold = new Set((await listTiers()).filter((t) => t.active === 1).map((t) => t.slot));
+  const wanted = row?.trial_tier === "vip" ? "vip" : "premium";
+  const tier = sold.has(wanted) ? wanted : wanted === "vip" && sold.has("premium") ? "premium" : wanted;
+  return { enabled: row?.trial_enabled !== 0 && sold.has(tier),
+    tier,
     days: [3,7,14].includes(row?.trial_days ?? 7) ? row!.trial_days : 7 };
 }
 /** Trial: owner-configured tier/days (default Premium 7), once. */

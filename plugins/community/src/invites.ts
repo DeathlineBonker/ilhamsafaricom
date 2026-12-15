@@ -6,7 +6,7 @@ import {
   type InviteRow, type TierSlot,
 } from "./rules";
 import { getDb } from "./store";
-import { grantEntitlement, memberEntitlement } from "./tiers";
+import { grantEntitlement, listTiers, memberEntitlement } from "./tiers";
 
 // P1-8: 12 chars over a 31-symbol alphabet (~59 bits), up from 9 (~45).
 // Existing shorter codes keep working — lookup is by exact code.
@@ -59,6 +59,12 @@ export async function createInvite(input: {
   // No silent lifetime: a paid-tier invite must choose its duration.
   const durationDays = tierRank(input.tier) > 0
     ? requireExplicitDuration(input.duration_days) : null;
+  // Retired paid slot: no new invites into it. Invites already issued
+  // still redeem (grandfathered) — only creation is closed.
+  if (tierRank(input.tier) > 0) {
+    const tier = (await listTiers()).find((t) => t.slot === input.tier);
+    if (!tier || tier.active !== 1) throw new Error("That plan is not available.");
+  }
   const db = await getDb();
   const invite: InviteRow = {
     id: crypto.randomUUID(),
