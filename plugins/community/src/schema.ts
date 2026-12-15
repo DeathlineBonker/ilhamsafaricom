@@ -285,7 +285,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 25;
+export const SCHEMA_VERSION = 26;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -991,6 +991,13 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     ]) await db.prepare(statement).run();
     // v25 per-category email subscriptions (JSON slug list).
     await addColumn("community_notification_prefs", "category_subs", "category_subs TEXT NOT NULL DEFAULT '[]'");
+    // v26 Stage 4 tier experience: daily post quota per tier
+    // (0 = unlimited, existing communities unchanged) + event
+    // participant capacity (NULL/0 = unlimited seats).
+    await addColumn("community", "quota_standard", "quota_standard INTEGER NOT NULL DEFAULT 0");
+    await addColumn("community", "quota_premium", "quota_premium INTEGER NOT NULL DEFAULT 0");
+    await addColumn("community", "quota_vip", "quota_vip INTEGER NOT NULL DEFAULT 0");
+    await addColumn("community_events", "capacity", "capacity INTEGER");
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

@@ -129,9 +129,16 @@ export function createPlugin() {
             (update.trial_enabled !== undefined && update.trial_enabled !== (current.trial_enabled !== 0)) ||
             (update.trial_tier !== undefined && update.trial_tier !== (current.trial_tier ?? "premium")) ||
             (update.trial_days !== undefined && update.trial_days !== (current.trial_days ?? 7));
-          if (trialChanged) {
+          // Stage 4 quota is a plan promise too: owner-only, same door.
+          const quotaChanged =
+            (update.quota_standard !== undefined && update.quota_standard !== (current.quota_standard ?? 0)) ||
+            (update.quota_premium !== undefined && update.quota_premium !== (current.quota_premium ?? 0)) ||
+            (update.quota_vip !== undefined && update.quota_vip !== (current.quota_vip ?? 0));
+          if (trialChanged || quotaChanged) {
             const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await st.currentOwnerId());
-            if (!isOwner) throw new Error("Only the community owner can change the free trial.");
+            if (!isOwner) throw new Error(trialChanged
+              ? "Only the community owner can change the free trial."
+              : "Only the community owner can change the daily post quota.");
           }
           const critical = criticalChanges(current, update);
           if (!Object.keys(critical).length) return st.updateCommunity(update, String(ctx.user?.id ?? "admin"), String(ctx.input?.reason ?? ""));

@@ -5,9 +5,10 @@ import { COMMUNITY_ID } from "./constants";
 import { gateForResource, requiredTierForGate, resolveGate, validEventTimes, type EventInput, type EventRow } from "./rules";
 import { assertActiveMember, getDb } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
+import { eventFull } from "./tier-experience";
 
 const SELECT = `SELECT e.id, e.title, e.description, e.starts_at, e.ends_at,
-  e.timezone, e.location, e.join_url, e.cover_url, e.required_tier, e.gate_tier, e.gate_level, e.status,
+  e.timezone, e.location, e.join_url, e.cover_url, e.required_tier, e.gate_tier, e.gate_level, e.status, e.capacity,
   (SELECT COUNT(*) FROM community_rsvps r WHERE r.event_id = e.id AND r.status = 'going') AS going_count,
   (SELECT r.status FROM community_rsvps r WHERE r.event_id = e.id AND r.user_id = ?) AS my_rsvp
   FROM community_events e`;
@@ -57,6 +58,8 @@ function checked(input: EventInput) {
     gate_tier: input.gate_tier
       ?? (input.required_tier && input.required_tier !== "standard" ? input.required_tier : "member"),
     gate_level: input.gate_level ?? 0,
+    // Participant quota: null/0 = unlimited seats.
+    capacity: input.capacity && input.capacity > 0 ? Math.floor(input.capacity) : null,
     status: input.status ?? "draft",
   };
 }
@@ -68,10 +71,10 @@ export async function createEvent(input: EventInput): Promise<{ id: string }> {
   const now = new Date().toISOString();
   await db.prepare(
     `INSERT INTO community_events (id, community_id, title, description, starts_at, ends_at,
-       timezone, location, join_url, cover_url, required_tier, gate_tier, gate_level, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       timezone, location, join_url, cover_url, required_tier, gate_tier, gate_level, capacity, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(id, COMMUNITY_ID, v.title, v.description, v.starts_at, v.ends_at, v.timezone,
-    v.location, v.join_url, v.cover_url, v.required_tier, v.gate_tier, v.gate_level, v.status, now, now).run();
+    v.location, v.join_url, v.cover_url, v.required_tier, v.gate_tier, v.gate_level, v.capacity, v.status, now, now).run();
   return { id };
 }
 
@@ -81,10 +84,10 @@ export async function updateEvent(id: string, input: EventInput): Promise<{ id: 
   await db.prepare(
     `UPDATE community_events SET title = ?, description = ?, starts_at = ?, ends_at = ?,
        timezone = ?, location = ?, join_url = ?, cover_url = ?, required_tier = ?,
-       gate_tier = ?, gate_level = ?, status = ?, updated_at = ?
+       gate_tier = ?, gate_level = ?, capacity = ?, status = ?, updated_at = ?
      WHERE id = ? AND community_id = ?`,
   ).bind(v.title, v.description, v.starts_at, v.ends_at, v.timezone, v.location,
-    v.join_url, v.cover_url, v.required_tier, v.gate_tier, v.gate_level, v.status, new Date().toISOString(), id, COMMUNITY_ID).run();
+    v.join_url, v.cover_url, v.required_tier, v.gate_tier, v.gate_level, v.capacity, v.status, new Date().toISOString(), id, COMMUNITY_ID).run();
   return { id };
 }
 
@@ -104,8 +107,8 @@ export async function setRsvp(
   if (status === "going") await assertPlanCanWrite(userId, role);
   const db = await getDb();
   const event = await db.prepare(
-    "SELECT required_tier, gate_tier, gate_level, status FROM community_events WHERE id = ? AND community_id = ?",
-  ).bind(eventId, COMMUNITY_ID).first<{ required_tier: string; gate_tier: string | null; gate_level: number; status: string }>();
+    "SELECT required_tier, gate_tier, gate_level, status, capacity FROM community_events WHERE id = ? AND community_id = ?",
+  ).bind(eventId, COMMUNITY_ID).first<{ required_tier: string; gate_tier: string | null; gate_level: number; status: string; capacity: number | null }>();
   if (!event || event.status !== "published") throw new Error("Event not found");
   if (role < 20 && status === "going") {
     const ctx = await gateContext(userId);
@@ -115,6 +118,22 @@ export async function setRsvp(
       { loggedIn: true, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
         override: ctx.overrides.has(`event:${eventId}`) });
     if (!result.allowed) throw new Error("This event is for a higher tier");
+  }
+  // Stage 4 participant quota: a full event rejects NEW going RSVPs
+  // from non-staff. Already-going members keep their seat (re-RSVP is
+  // a no-op), staff can always join to run the session, and switching
+  // to not_going is never blocked. Best-effort under concurrency: two
+  // simultaneous last-seat RSVPs can both pass (no row lock in D1) —
+  // acceptable for a community event, count stays truthful.
+  if (status === "going" && role < 20 && event.capacity) {
+    const [goingRow, mine] = await Promise.all([
+      db.prepare("SELECT COUNT(*) AS n FROM community_rsvps WHERE event_id = ? AND status = 'going'")
+        .bind(eventId).first<{ n: number }>(),
+      db.prepare("SELECT status FROM community_rsvps WHERE event_id = ? AND user_id = ?")
+        .bind(eventId, userId).first<{ status: string }>(),
+    ]);
+    if (mine?.status !== "going" && eventFull(event.capacity, goingRow?.n ?? 0))
+      throw new Error(`This event is full (${event.capacity} participants).`);
   }
   const now = new Date().toISOString();
   await db.prepare(
