@@ -5,7 +5,7 @@ import { Comments, CommentForm } from "emdash/ui/comments";
 import Byline from "./Byline.astro";
 import PostCard from "./PostCard.astro";
 import { formatDate, localizePath } from "../utils/locale";
-import { getReadingTime } from "../utils/reading-time";
+import { formatReadingTime, getReadingTime } from "../utils/reading-time";
 import "../styles/prose.css";
 
 interface Props {
@@ -75,7 +75,7 @@ const hasHeadings = (post.data.content ?? []).some(
 								</time>
 							)
 						}
-						<span>{readingTime} min read</span>
+						<span>{formatReadingTime(readingTime, Astro.currentLocale)}</span>
 					</p>
 				</div>
 			</div>
@@ -127,8 +127,8 @@ const hasHeadings = (post.data.content ?? []).some(
 						)
 					}
 					<div class="post-fact">
-						<dt class="eyebrow">Reading time</dt>
-						<dd>{readingTime} min</dd>
+						<dt class="eyebrow">{Astro.currentLocale === "id" ? "Waktu baca" : "Reading time"}</dt>
+						<dd>{readingTime} {Astro.currentLocale === "id" ? "mnt" : "min"}</dd>
 					</div>
 				</dl>
 			</div>

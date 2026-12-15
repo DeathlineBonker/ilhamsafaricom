@@ -2,6 +2,7 @@
 import { decodeSlug, getEmDashEntry, getSeoMeta } from "emdash";
 import Base from "../layouts/Base.astro";
 import PageView from "../components/PageView.astro";
+import ContactForm from "../components/ContactForm.astro";
 import { entrySlug } from "../utils/locale";
 import { heroSeoDefaults } from "../utils/page";
 
@@ -31,4 +32,5 @@ const seo = getSeoMeta(page, {
 	content={{ collection: "pages", id: page.data.id, slug: entrySlug(page) }}
 >
 	<PageView page={page} />
+	{slug === "contact" && <ContactForm locale="en" />}
 </Base>

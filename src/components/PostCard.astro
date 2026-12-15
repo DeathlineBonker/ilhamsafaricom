@@ -31,7 +31,7 @@ const href = localizePath(`/posts/${entrySlug(post)}`, locale);
 const titleId = `post-${variant}-${entrySlug(post)}`;
 const title = post.data.title || "Untitled";
 const publishedAt = post.data.publishedAt ?? null;
-const readingTime = formatReadingTime(getReadingTime(post.data.content));
+const readingTime = formatReadingTime(getReadingTime(post.data.content), locale);
 const bylines = post.data.bylines ?? [];
 
 const sizes = {

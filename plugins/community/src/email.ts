@@ -220,8 +220,12 @@ async function activeMembers(excludeUserId?: string): Promise<Recipient[]> {
 async function staffMembers(excludeUserId?: string): Promise<Recipient[]> {
   const db = await getDb();
   const rows = await db.prepare(
-    `SELECT user_id, email FROM community_memberships
-     WHERE community_id = ? AND status = 'active' AND staff_role >= 20 AND email <> ''`,
+    // Owner included explicitly: explicit owner may have staff_role 0,
+    // and proof/admin alerts must reach them (E2E defect).
+    `SELECT m.user_id, m.email FROM community_memberships m
+     LEFT JOIN community c ON c.id = m.community_id
+     WHERE m.community_id = ? AND m.status = 'active' AND m.email <> ''
+       AND (m.staff_role >= 20 OR m.user_id = c.owner_user_id)`,
   ).bind(COMMUNITY_ID).all<Recipient>();
   return (rows.results ?? []).filter((r) => r.user_id !== excludeUserId);
 }
@@ -275,7 +279,7 @@ export async function notifyProofRejected(opts: { userId: string; email: string;
     content: { subject: `[${COMMUNITY_NAME}] Transfer proof not accepted`,
       heading: "We could not accept that proof",
       body: "Your transfer proof did not match our bank record. Your order is still open — upload a clearer proof, or contact the admin. Do not transfer again unless the admin asks.",
-      ctaLabel: "Open payment page", ctaPath: `/pay/${opts.orderId}` },
+      ctaLabel: "Open checkout", ctaPath: `${COMMUNITY_PATH}/checkout?order=${opts.orderId}` },
     dedupePrefix: `proof-rejected:${opts.orderId}:${Date.now()}` });
 }
 export async function notifyRefund(opts: { userId: string; email: string; orderId: string }) {
@@ -642,7 +646,7 @@ export async function sweepOrderAlerts(): Promise<number> {
         body: r.status === "expired"
           ? "Your payment order expired. If you already transferred, open checkout and submit your proof on the same order — do not transfer again. Otherwise start a new order from Plans."
           : "Your payment order was cancelled. You can start a new order from Plans anytime.",
-        ctaLabel: "Open payment page", ctaPath: `/pay/${r.id}`,
+        ctaLabel: "Open checkout", ctaPath: `${COMMUNITY_PATH}/checkout?order=${r.id}`,
         dedupeKey: `order-${r.status}:${r.id}` });
     }
   }
