@@ -174,8 +174,16 @@ const invalidOrder = !!orderId && !order;
           <button class="co-btn" id="co-check" type="button">I have paid — check now</button>
         </>
       ) : (
-        <p class="co-note">After transferring, keep your transfer proof. The admin confirms
-          manual payments and activates your plan — no need to transfer again.</p>
+        <>
+          <p class="co-note">After transferring, upload your transfer proof and tap I have paid.
+            The admin is notified, checks it against the bank, and activates your plan.</p>
+          {order.proof_url
+            ? <p class="co-note">Proof submitted ✓ — waiting for admin confirmation. You can replace it below.</p>
+            : null}
+          <label class="co-note">Transfer proof image
+            <input type="file" id="co-proof" accept="image/png,image/jpeg,image/webp" /></label>
+          <button class="co-btn" id="co-paid" type="button">I have paid — submit proof</button>
+        </>
       )}
       <p class="co-status" id="co-status" role="status"></p>
     </div>
@@ -201,6 +209,27 @@ const invalidOrder = !!orderId && !order;
         ?? "Not confirmed yet. Bank mutations can take a few minutes — try again shortly.";
     } catch { status.textContent = "Check failed. Try again shortly."; }
     btn.disabled = false;
+  });
+  const paidBtn = document.getElementById("co-paid") as HTMLButtonElement | null;
+  paidBtn?.addEventListener("click", async () => {
+    const fileInput = document.getElementById("co-proof") as HTMLInputElement | null;
+    const file = fileInput?.files?.[0];
+    if (!box || !status) return;
+    if (!file) { status.textContent = "Choose your transfer proof image first."; return; }
+    paidBtn.disabled = true; status.textContent = "Uploading proof…";
+    try {
+      const form = new FormData(); form.append("file", file);
+      const up = await fetch("/api/community/upload", { method: "POST", headers: { "X-EmDash-Request": "1" }, body: form });
+      const upData = await up.json() as { success?: boolean; data?: { url?: string }; error?: { message?: string } };
+      if (!up.ok || !upData.data?.url) throw new Error(upData.error?.message ?? "Upload failed");
+      const res = await fetch("/api/payment", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ action: "submit-proof", order_id: box.dataset.order, proof_url: upData.data.url }) });
+      const data = await res.json() as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) throw new Error(data.error ?? "Submit failed");
+      status.textContent = "Proof submitted ✓ Admin notified — your plan activates after confirmation.";
+    } catch (e) { status.textContent = e instanceof Error ? e.message : "Submit failed. Try again."; }
+    paidBtn.disabled = false;
   });
   const createBtn = document.getElementById("co-create") as HTMLButtonElement | null;
   createBtn?.addEventListener("click", async () => {

@@ -43,7 +43,7 @@ interface Order {
   total: number; currency?: string; status: string; method?: string;
   source_plugin?: string; product_ref?: string; product_title?: string;
   fulfillment_status?: string; fulfillment_error?: string | null;
-  created_at: string; paid_at: string | null;
+  created_at: string; paid_at: string | null; proof_url?: string | null; claimed_at?: string | null;
 }
 const money = (o: Order) => (!o.currency || o.currency === "IDR")
   ? "Rp" + o.total.toLocaleString("id-ID")
@@ -230,7 +230,10 @@ function PaymentPage() {
               <span className="pay-sub">{o.source_plugin || "community"}{o.product_ref ? ` · ${o.product_ref}` : ""}</span></td>
             <td>{o.method === "manual-bank" ? "Manual bank" : o.method === "xendit" ? "Xendit" : o.method === "mayar" ? "Mayar" : o.method === "stripe" ? "Stripe" : o.method === "singapay" ? "SingaPay" : "Moota"}</td>
             <td>{money(o)}</td>
-            <td className={`pay-badge pay-${o.status}`}>{o.status}</td>
+            <td className={`pay-badge pay-${o.status}`}>{o.status}
+              {o.claimed_at && <span className="pay-sub">Buyer claimed paid</span>}
+              {o.proof_url && <span className="pay-sub"><a href={o.proof_url} target="_blank" rel="noreferrer">View proof</a></span>}
+            </td>
             <td>
               <span className={`pay-badge pay-ful-${o.fulfillment_status ?? "pending"}`}>
                 {o.fulfillment_status ?? "pending"}</span>
@@ -241,7 +244,8 @@ function PaymentPage() {
             <td><div className="pay-actions">
               {(o.status === "pending" || o.status === "expired") &&
                 <button className="pay-btn pay-ghost" disabled={busy}
-                  onClick={() => void call("mark-paid", o.id)}>
+                  onClick={() => { if (window.confirm(`Confirm payment received for ${money(o)}${o.proof_url ? " and proof checked" : ""}? This activates the buyer's plan and emails them.`))
+                    void call("mark-paid", o.id); }}>
                   {o.status === "expired" ? "Mark paid (recovery)" : "Mark paid"}</button>}
               {o.status === "pending" &&
                 <button className="pay-btn pay-ghost" disabled={busy}

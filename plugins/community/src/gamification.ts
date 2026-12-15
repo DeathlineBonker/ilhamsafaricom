@@ -371,6 +371,10 @@ export async function reviewSubmission(
   if (!claim.meta?.changes) throw new Error("Submission already reviewed");
   if (decision === "approved")
     await awardPoints(sub.user_id, "quest", sub.points, `quest:${sub.quest_id}:${sub.user_id}`);
+  { const { notifyQuestDecision } = await import("./email");
+    const { getDb: _db } = await import("./store");
+    const m = await (await _db()).prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?").bind(sub.user_id, COMMUNITY_ID).first<{email:string}>().catch(()=>null);
+    if (m?.email) void notifyQuestDecision({ userId: sub.user_id, email: m.email, approved: decision==="approved", points: sub.points }).catch(()=>0); }
   await notify(sub.user_id, reviewerId, "quest_review",
     decision === "approved" ? `quest approved (+${sub.points} pts)` : "quest sent back for revision",
     "/community/sdq/quests");

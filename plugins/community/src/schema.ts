@@ -285,7 +285,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 24;
+export const SCHEMA_VERSION = 25;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -989,6 +989,8 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
          WHERE community_id = NEW.community_id AND user_id = NEW.user_id;
        END`,
     ]) await db.prepare(statement).run();
+    // v25 per-category email subscriptions (JSON slug list).
+    await addColumn("community_notification_prefs", "category_subs", "category_subs TEXT NOT NULL DEFAULT '[]'");
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();
