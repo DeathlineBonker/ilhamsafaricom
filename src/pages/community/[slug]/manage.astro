@@ -5,7 +5,7 @@
 // The CMS dashboard Community page is just a signpost here (Slice 6).
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { CommunityAdmin } from "../../../../plugins/community/src/admin";
-import { communityNotFound } from "../../../../plugins/community/src/notfound";
+import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
 import { actorContext, isModeratorActor } from "../../../../plugins/community/src/admin-team";
@@ -13,7 +13,7 @@ import { actorContext, isModeratorActor } from "../../../../plugins/community/sr
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return communityNotFound();
+if (!community) return communityUnavailable();
 const user = Astro.locals.user;
 if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in`);
 const viewer = await viewerMembership(user.id).catch(() => null);

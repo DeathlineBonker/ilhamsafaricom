@@ -2,7 +2,7 @@
 // Plans page, Skool pattern: tier cards, CURRENT PLAN, JOIN <TIER>.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
-import { communityNotFound } from "../../../../plugins/community/src/notfound";
+import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, annualFreeMonths, canReadInside, durationLabel } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
@@ -13,7 +13,7 @@ import { cacheControlFor } from "../../../../plugins/community/src/seo";
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return communityNotFound();
+if (!community) return communityUnavailable();
 const user = Astro.locals.user;
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const memberStatus = user ? await ensureMember(community.id, user) : null;

@@ -3,7 +3,7 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
-import { communityNotFound } from "../../../../plugins/community/src/notfound";
+import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, avatarUrlFromIdentity, type TierSlot } from "../../../../plugins/community/src/rules";
 import { memberActivityCounts, memberLevel } from "../../../../plugins/community/src/gamification";
@@ -13,7 +13,7 @@ import { countMembers, ensureMember, getCommunityBySlug, viewerMembership } from
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return communityNotFound();
+if (!community) return communityUnavailable();
 const user = Astro.locals.user;
 if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/profile`)}`);
 const memberStatus = await ensureMember(community.id, user);

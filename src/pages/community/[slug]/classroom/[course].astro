@@ -1,7 +1,7 @@
 ---
 import BackButton from "../../../../components/community/BackButton.astro";
 import StarterKit from "@tiptap/starter-kit";
-import { communityNotFound } from "../../../../../plugins/community/src/notfound";
+import { communityNotFound, communityUnavailable } from "../../../../../plugins/community/src/notfound";
 import Image from "@tiptap/extension-image";
 import { Table } from "@tiptap/extension-table";
 import { TableRow } from "@tiptap/extension-table-row";
@@ -31,7 +31,8 @@ const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
 // Draft courses are invisible to members; staff preview them (Admin Depth B).
 const course = (await getCourse(courseId, user?.id ?? null))
   ?? ((user?.role ?? 0) >= 20 ? await getCourseAdmin(courseId) : null);
-if (!community || !course) return communityNotFound();
+if (!community) return communityUnavailable();
+if (!course) return communityNotFound();
 const staff = (user?.role ?? 0) >= 20;
 const [memberCount, lessons, modules, ctx] = await Promise.all([
   countMembers(community.id),

@@ -52,7 +52,7 @@ const SELECT = `SELECT m.user_id, m.email, COALESCE(p.display_name, '') AS displ
   FROM community_memberships m
   LEFT JOIN community_profiles p ON p.user_id = m.user_id`;
 
-export async function listMembers(q: MemberQuery): Promise<MemberListResult> {
+export async function listMembers(q: MemberQuery & { countOnly?: boolean }): Promise<MemberListResult> {
   const db = await getDb();
   const { where, binds } = memberWhere(q);
   const pageSize = Math.min(100, Math.max(1, q.page_size ?? 25));
@@ -62,6 +62,7 @@ export async function listMembers(q: MemberQuery): Promise<MemberListResult> {
       LEFT JOIN community_profiles p ON p.user_id = m.user_id WHERE ${where}`)
     .bind(...binds)
     .first<{ n: number }>();
+  if (q.countOnly) return { members: [], total: totalRow?.n ?? 0, page, page_size: pageSize };
   const rows = await db
     .prepare(`${SELECT} WHERE ${where} ORDER BY ${SORTS[q.sort ?? "newest"] ?? SORTS.newest} LIMIT ? OFFSET ?`)
     .bind(...binds, pageSize, (page - 1) * pageSize)
@@ -265,7 +266,7 @@ export async function exportMembers(q: MemberQuery, actor = "admin", reason = ""
 }
 
 // Pure: chunk an id list for IN(...) binds. Unit-tested.
-export function chunks<T>(items: T[], size = 400): T[][] {
+export function chunks<T>(items: T[], size = 89): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
   return out;
@@ -302,10 +303,14 @@ export async function bulkMembers(
     if (!opts.reason?.trim()) throw new Error("A reason is required for a moderator ban.");
     banLimitDays(opts.actorContext, opts.banDays);
     if (ids.length > 50) throw new Error("Moderator bulk ban is limited to 50 members.");
-    const staffRows = await db.prepare(
-      `SELECT user_id FROM community_memberships WHERE community_id = ? AND staff_role >= 20 AND user_id IN (${ids.map(() => "?").join(",")})`,
-    ).bind(COMMUNITY_ID, ...ids).all<{ user_id: string }>();
-    if ((staffRows.results ?? []).length) throw new Error("Moderators cannot ban staff; ask an admin.");
+    let staffFound = false;
+    for (const part of chunks(ids)) {
+      const staffRows = await db.prepare(
+        `SELECT user_id FROM community_memberships WHERE community_id = ? AND staff_role >= 20 AND user_id IN (${part.map(() => "?").join(",")})`,
+      ).bind(COMMUNITY_ID, ...part).all<{ user_id: string }>();
+      if ((staffRows.results ?? []).length) { staffFound = true; break; }
+    }
+    if (staffFound) throw new Error("Moderators cannot ban staff; ask an admin.");
   }
   if (opts.action === "tier") {
     // Bulk tier is a grant, not a silent lifetime set: explicit duration

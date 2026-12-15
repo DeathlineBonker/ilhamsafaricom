@@ -4,7 +4,7 @@
 // private community search needs active membership, nothing leaks.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import PostCard from "../../../components/community/PostCard.astro";
-import { communityNotFound } from "../../../../plugins/community/src/notfound";
+import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listPosts } from "../../../../plugins/community/src/feed";
 import { searchCourses } from "../../../../plugins/community/src/classroom";
@@ -17,7 +17,7 @@ import { gateContext } from "../../../../plugins/community/src/tiers";
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return communityNotFound();
+if (!community) return communityUnavailable();
 const user = Astro.locals.user;
 Astro.response.headers.set("Cache-Control", "private, no-store");
 const memberStatus = user ? await ensureMember(community.id, user, {}) : null;
@@ -31,7 +31,7 @@ if (q) {
   if (!rl.success) return tooManyRequests(rl.retryAfter);
 }
 const PER_PAGE = 20;
-const pageParam = Math.max(1, Math.min(10000, Number(Astro.url.searchParams.get("page") ?? 1) || 1));
+const pageParam = Math.max(1, Math.min(500, Number(Astro.url.searchParams.get("page") ?? 1) || 1));
 const ctx = await gateContext(user?.id ?? null);
 // Contract 4: FTS relevance + real pagination on every tab. Only the
 // active tab pays for its page; counts come from total-only queries.
@@ -39,10 +39,12 @@ const [feed, coursePage, members] = q
   ? await Promise.all([
       listPosts(null, tab === "community" ? pageParam : 1, PER_PAGE, q, "default",
         { userId: user?.id, tier: ctx.tier, level: ctx.level,
-          activeMember: ctx.activeMember, staff: (user?.role ?? 0) >= 20 }),
-      searchCourses(user?.id ?? null, q, tab === "classroom" ? pageParam : 1, PER_PAGE),
+          activeMember: ctx.activeMember, staff: (user?.role ?? 0) >= 20 },
+        { countOnly: tab !== "community" }),
+      searchCourses(user?.id ?? null, q, tab === "classroom" ? pageParam : 1, PER_PAGE,
+        { countOnly: tab !== "classroom" }),
       isActiveMember
-        ? listMembers({ search: q, status: "active", page: tab === "members" ? pageParam : 1, page_size: PER_PAGE })
+        ? listMembers({ search: q, status: "active", page: tab === "members" ? pageParam : 1, page_size: PER_PAGE, countOnly: tab !== "members" })
         : Promise.resolve({ members: [], total: 0, page: 1, page_size: PER_PAGE }),
     ])
   : [{ posts: [], total: 0 }, { courses: [], total: 0, page: 1, pages: 1 },

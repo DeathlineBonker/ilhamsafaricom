@@ -2,7 +2,7 @@
 // Community root = feed (Skool pattern). Visitor reads; member writes.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
-import { communityNotFound } from "../../../../plugins/community/src/notfound";
+import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import PostCard from "../../../components/community/PostCard.astro";
 import Avatar from "../../../components/community/Avatar.astro";
 import GateModal from "../../../components/community/GateModal.astro";
@@ -19,7 +19,7 @@ import { gateContext } from "../../../../plugins/community/src/tiers";
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return communityNotFound();
+if (!community) return communityUnavailable();
 
 const user = Astro.locals.user;
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));

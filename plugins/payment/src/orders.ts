@@ -405,11 +405,15 @@ export async function applyMutations(mutations: Mutation[], actor = "moota"): Pr
   const pending = (rows.results ?? []).map(rowToOrder);
   // Replay guard inputs: already-consumed mutation ids + receiving account.
   const candidateIds = mutations.map((m) => m.mutation_id).filter(Boolean) as string[];
-  const usedRows = candidateIds.length
-    ? await db.prepare(
-        `SELECT mutation_id FROM payment_mutations WHERE mutation_id IN (${candidateIds.map(() => "?").join(",")})`,
-      ).bind(...candidateIds).all()
-    : { results: [] };
+  const usedResults: any[] = [];
+  for (let i = 0; i < candidateIds.length; i += 90) {
+    const part = candidateIds.slice(i, i + 90);
+    const rows = await db.prepare(
+      `SELECT mutation_id FROM payment_mutations WHERE mutation_id IN (${part.map(() => "?").join(",")})`,
+    ).bind(...part).all();
+    usedResults.push(...(rows.results ?? []));
+  }
+  const usedRows = { results: usedResults };
   const usedMutationIds = new Set<string>(
     (usedRows.results ?? []).map((r: any) => r.mutation_id as string),
   );
