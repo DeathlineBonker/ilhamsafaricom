@@ -4,7 +4,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { TIER_LABELS, annualFreeMonths, canReadInside, durationLabel, supplementaryBenefits } from "../../../../plugins/community/src/rules";
+import { PLAN_PERIODS, TIER_LABELS, annualFreeMonths, availablePlanPeriods, canReadInside, durationLabel, soldPlanSlots, supplementaryBenefits, visiblePlanSlots, type PlanPeriodKey } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement, trialClaimed } from "../../../../plugins/community/src/tiers";
 import { planBenefits } from "../../../../plugins/community/src/resources";
@@ -40,17 +40,19 @@ const joinedLabel = viewer?.joined_at
 // Leave group lives here (the rail Settings popup is gone); invite
 // lives on Members (INVITE). The owner cannot leave.
 const canLeave = isActiveMember && !!viewer && viewer.is_owner !== 1;
-const visible = tiers.filter((t) => t.active === 1);
+// Owner decides the ladder: retired paid slots disappear (existing
+// members on one keep their card, grandfathered), and a billing
+// period is offered only while some sold slot has an offer for it.
+const visibleSlots = visiblePlanSlots(tiers, plan?.tier, plan?.pending_tier);
+const visible = tiers.filter((t) => visibleSlots.includes(t.slot));
+const soldSlots = soldPlanSlots(tiers);
 const RANK = { standard: 0, premium: 1, vip: 2 } as const;
 const tierOffers = (slot: string) => offers.filter(o=>o.tier===slot&&o.price_idr>0);
-const PERIODS = [
-  { key: "monthly", label: "Monthly", days: 30 },
-  { key: "annual", label: "Annual", days: 365 },
-  { key: "lifetime", label: "Lifetime", days: null },
-] as const;
-type PeriodKey = typeof PERIODS[number]["key"];
+const PERIODS = availablePlanPeriods(offers, soldSlots);
+type PeriodKey = PlanPeriodKey;
+const defaultPeriod: PeriodKey = PERIODS[0]?.key ?? "monthly";
 const offerFor = (slot: string, period: PeriodKey) =>
-  tierOffers(slot).find((o) => o.duration_days === PERIODS.find((x) => x.key === period)!.days) ?? null;
+  tierOffers(slot).find((o) => o.duration_days === PLAN_PERIODS.find((x) => x.key === period)!.days) ?? null;
 const rp = (n: number) => `Rp${n.toLocaleString("id-ID")}`;
 // Structured price: big figure + quiet period line, so annual never
 // wraps mid-figure on a phone ("Rp40.833/mo" / "Rp490.000/year").
@@ -66,8 +68,11 @@ const freeMonths = Math.max(0, ...["premium","vip"].map(slot=>{
   const m=offerFor(slot,"monthly"), a=offerFor(slot,"annual");
   return m&&a?annualFreeMonths(m.price_idr,a.price_idr):0;}));
 const annualBadge = freeMonths>=0.5 ? `${freeMonths % 1 ? freeMonths.toFixed(1) : freeMonths} months free` : "";
-const trialCfg = { enabled: community.trial_enabled !== 0,
-  tier: (community.trial_tier === "vip" ? "vip" : "premium") as "premium"|"vip",
+const trialWanted = (community.trial_tier === "vip" ? "vip" : "premium") as "premium"|"vip";
+const trialTier = soldSlots.includes(trialWanted) ? trialWanted
+  : trialWanted === "vip" && soldSlots.includes("premium") ? "premium" : trialWanted;
+const trialCfg = { enabled: community.trial_enabled !== 0 && soldSlots.includes(trialTier),
+  tier: trialTier,
   days: [3,7,14].includes(community.trial_days ?? 7) ? community.trial_days! : 7 };
 const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend ${TIER_LABELS[slot]}` : RANK[slot]>RANK[current] ? `Upgrade to ${TIER_LABELS[slot]}` : `Downgrade to ${TIER_LABELS[slot]}`;
 ---
@@ -88,17 +93,17 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
     </div>
   )}
   <h2 class="plans-title">{user && isActiveMember ? "Change your plan" : "Choose your plan"}</h2>
-  <div class="billing-toggle" role="group" aria-label="Billing period">
+  {PERIODS.length > 1 && <div class="billing-toggle" role="group" aria-label="Billing period">
     {PERIODS.map((period, i) => (
       <button type="button" class="billing-toggle__btn" data-period-btn={period.key} aria-pressed={i === 0 ? "true" : "false"}>
         {period.label}{period.key === "annual" && annualBadge && <span class="billing-toggle__badge">{annualBadge}</span>}
       </button>
     ))}
-  </div>
+  </div>}
   <div class="plans">
     {visible.map((tier) => (
-      <div class:list={["plan", tier.slot === "premium" && "plan--popular"]}>
-        {tier.slot === "premium" && <span class="plan__badge">Most popular</span>}
+      <div class:list={["plan", tier.slot === "premium" && soldSlots.length > 1 && "plan--popular"]}>
+        {tier.slot === "premium" && soldSlots.length > 1 && <span class="plan__badge">Most popular</span>}
         <p class="plan__name">{TIER_LABELS[tier.slot]}</p>
         {PERIODS.map((period, i) => { const price = priceLabel(tier.slot, period.key); return (
           <p class="plan__price" data-period-price={period.key} hidden={i !== 0}>
@@ -110,15 +115,15 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
           {(benefits?.[tier.slot]?.lines ?? []).map((b) => <li>✓ {b}</li>)}
           {supplementaryBenefits(tier.benefits, benefits?.[tier.slot]?.lines ?? []).map((b) => <li>✓ {b}</li>)}
         </ul>
-        {user && isActiveMember && tier.slot !== "standard" && plan?.pending_tier !== tier.slot && tierOffers(tier.slot).length > 0 && (
+        {user && isActiveMember && soldSlots.includes(tier.slot) && plan?.pending_tier !== tier.slot && tierOffers(tier.slot).length > 0 && (
           <form class="plan__offer-form" method="get" action={`${COMMUNITY_PATH}/checkout`} data-plan-form={tier.slot}>
             <input type="hidden" name="tier" value={tier.slot} />
-            <input type="hidden" name="offer" value={offerFor(tier.slot, "monthly")?.id ?? ""} data-offer-input />
+            <input type="hidden" name="offer" value={offerFor(tier.slot, defaultPeriod)?.id ?? ""} data-offer-input />
             {PERIODS.map((period) => (
               <span hidden data-offer-for={period.key} data-offer-id={offerFor(tier.slot, period.key)?.id ?? ""}></span>
             ))}
-            <button type="submit" class="plan__join plan__cta" data-plan-cta disabled={!offerFor(tier.slot, "monthly")}>
-              {offerFor(tier.slot, "monthly") ? ctaLabel(tier.slot) : "Not available monthly"}
+            <button type="submit" class="plan__join plan__cta" data-plan-cta disabled={!offerFor(tier.slot, defaultPeriod)}>
+              {offerFor(tier.slot, defaultPeriod) ? ctaLabel(tier.slot) : `Not available ${defaultPeriod === "annual" ? "annually" : defaultPeriod === "lifetime" ? "as lifetime" : "monthly"}`}
             </button>
           </form>
         )}
@@ -128,7 +133,7 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
           <span class="plan__current">SCHEDULED · from {longDate(plan.pending_starts_at!)}</span>
         ) : user && isActiveMember && tier.slot === "standard" && current !== "standard" ? (
           <button type="button" class="plan__join" id="downgrade-standard">Downgrade to Standard</button>
-        ) : user && isActiveMember && tier.slot !== "standard" && !offers.some(o=>o.tier===tier.slot&&o.price_idr>0) ? (
+        ) : user && isActiveMember && tier.slot !== "standard" && (!soldSlots.includes(tier.slot) || !offers.some(o=>o.tier===tier.slot&&o.price_idr>0)) ? (
           <span class="plan__current" title="This plan has no price set yet">CONTACT ADMIN TO SWITCH</span>
         ) : user && isActiveMember ? null : tier.slot !== "standard" && !offers.some(o=>o.tier===tier.slot&&o.price_idr>0) ? (
           <span class="plan__current" title="This plan is not on sale yet">COMING SOON — CONTACT ADMIN</span>
@@ -137,9 +142,9 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
              data-join-monthly={offerFor(tier.slot, "monthly") ? `${COMMUNITY_PATH}/join?plan=${tier.slot}&offer=${offerFor(tier.slot, "monthly")!.id}` : ""}
              data-join-annual={offerFor(tier.slot, "annual") ? `${COMMUNITY_PATH}/join?plan=${tier.slot}&offer=${offerFor(tier.slot, "annual")!.id}` : ""}
              data-join-lifetime={offerFor(tier.slot, "lifetime") ? `${COMMUNITY_PATH}/join?plan=${tier.slot}&offer=${offerFor(tier.slot, "lifetime")!.id}` : ""}
-             href={tier.slot === "standard" ? `${COMMUNITY_PATH}/join?plan=standard` : offerFor(tier.slot, "monthly") ? `${COMMUNITY_PATH}/join?plan=${tier.slot}&offer=${offerFor(tier.slot, "monthly")!.id}` : `${COMMUNITY_PATH}/join?plan=${tier.slot}`}
-             aria-disabled={tier.slot !== "standard" && !offerFor(tier.slot, "monthly") ? "true" : undefined}>
-            {tier.slot === "standard" ? "Join Standard" : offerFor(tier.slot, "monthly") ? `Join ${TIER_LABELS[tier.slot]}` : "Not available monthly"}
+             href={tier.slot === "standard" ? `${COMMUNITY_PATH}/join?plan=standard` : offerFor(tier.slot, defaultPeriod) ? `${COMMUNITY_PATH}/join?plan=${tier.slot}&offer=${offerFor(tier.slot, defaultPeriod)!.id}` : `${COMMUNITY_PATH}/join?plan=${tier.slot}`}
+             aria-disabled={tier.slot !== "standard" && !offerFor(tier.slot, defaultPeriod) ? "true" : undefined}>
+            {tier.slot === "standard" ? "Join Standard" : offerFor(tier.slot, defaultPeriod) ? `Join ${TIER_LABELS[tier.slot]}` : `Not available ${defaultPeriod === "annual" ? "annually" : defaultPeriod === "lifetime" ? "as lifetime" : "monthly"}`}
           </a>
         )}
       </div>

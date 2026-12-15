@@ -28,9 +28,13 @@ const tierParam = Astro.url.searchParams.get("tier");
 const orderId = Astro.url.searchParams.get("order");
 let order = orderId ? await getOrder(orderId) : null;
 if (order && order.user_id !== user.id && (user.role ?? 0) < 20) order = null;
-const confirmTier = !order && isActiveMember && (tierParam === "premium" || tierParam === "vip")
-  ? (tierParam as TierSlot) : null;
 const [memberCount, settings, tiers, offers] = await Promise.all([countMembers(community.id), paymentSettings(), listTiers(), listOffers(true).catch(()=>[])]);
+// Retired paid slot: direct checkout links stop here honestly.
+// Existing orders/members are grandfathered (order view unaffected).
+const planRetired = !order && (tierParam === "premium" || tierParam === "vip")
+  && tiers.find((t) => t.slot === tierParam)?.active !== 1;
+const confirmTier = !order && isActiveMember && !planRetired && (tierParam === "premium" || tierParam === "vip")
+  ? (tierParam as TierSlot) : null;
 const offerParam = Astro.url.searchParams.get("offer");
 const confirmOffer = confirmTier ? offers.find(o=>o.tier===confirmTier && o.price_idr>0 && (!offerParam || o.id===offerParam)) ?? null : null;
 const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured }, parseMethodPrefs(settings.disabledMethods, settings.methodOrder));
@@ -64,7 +68,8 @@ const invalidOrder = !!orderId && !order;
   isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false}>
   <h2 class="co-title">Checkout</h2>
   {invalidOrder && <div class="co-card"><p><strong>We could not find that order.</strong></p><p class="co-note">It may belong to another account, or the link is wrong. No payment was taken by opening this page.</p><a class="co-btn" href={`${COMMUNITY_PATH}/plans`}>See plans</a></div>}
-  {!order && !orderId && !confirmTier && isActiveMember && <p>Pick a plan first. <a href={`${COMMUNITY_PATH}/plans`}>See plans</a></p>}
+  {planRetired && <div class="co-card"><p><strong>That plan is not available.</strong></p><p class="co-note">The owner no longer sells it. Existing members keep their access.</p><a class="co-btn" href={`${COMMUNITY_PATH}/plans`}>See plans</a></div>}
+  {!order && !orderId && !confirmTier && !planRetired && isActiveMember && <p>Pick a plan first. <a href={`${COMMUNITY_PATH}/plans`}>See plans</a></p>}
   {order && !knownStatus && <div class="co-card"><p><strong>Order status: {order.status}</strong></p><p class="co-note">This order is not pending, paid, or expired, so there is nothing to pay here. If you already transferred, do not transfer again — contact the admin with your proof.</p><a class="co-btn" href={`${COMMUNITY_PATH}/plans`}>See plans</a></div>}
   {!order && !isActiveMember && <div class="co-card"><p>Your membership is not active, so checkout is unavailable.</p><a class="co-btn" href={`${COMMUNITY_PATH}/join`}>Join the community</a></div>}
   {confirmTier && (

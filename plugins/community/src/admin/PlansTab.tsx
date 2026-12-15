@@ -238,10 +238,11 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
                   + Add benefit
                 </button>
                 <label className="cm-check">
-                  <input type="checkbox" checked={tier.active === 1}
+                  <input type="checkbox" checked={tier.active === 1} disabled={tier.slot === "standard"}
                     onChange={(e) => patch(tier.slot, { active: e.target.checked ? 1 : 0 })} />
-                  {" "}Active (shown on the plans page)
+                  {" "}{tier.slot === "standard" ? "Always on (free plan)" : "Sell this plan (shown on the plans page)"}
                 </label>
+                {tier.slot !== "standard" && tier.active !== 1 && <p className="cm-muted">Not sold: hidden from Plans, checkout, trial, and new invites. Existing members keep their access (grandfathered). Annual/lifetime appear only while an offer for that period exists.</p>}
                 {tier.slot !== "standard" && (<div>
                   <label>Access offers (owner only)</label>
                   {offers.filter(o=>o.tier===tier.slot).length===0 && <p className="cm-muted">No offers yet — add duration + price below. Members cannot buy this plan until an offer exists.</p>}
@@ -309,7 +310,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
           <div className="cm-field">
             <label>Tier</label>
             <select value={inviteTier} onChange={(e) => setInviteTier(e.target.value)}>
-              {TIER_SLOTS.map((slot) => <option key={slot} value={slot} disabled={!isOwner && slot !== "standard"}>{TIER_LABELS[slot]}{!isOwner && slot !== "standard" ? " (owner only)" : ""}</option>)}
+              {TIER_SLOTS.map((slot) => { const retired = slot !== "standard" && tiers.find((t) => t.slot === slot)?.active !== 1; return <option key={slot} value={slot} disabled={retired || (!isOwner && slot !== "standard")}>{TIER_LABELS[slot]}{retired ? " (not sold)" : !isOwner && slot !== "standard" ? " (owner only)" : ""}</option>; })}
             </select>
           </div>
           <div className="cm-field">
