@@ -3,7 +3,7 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { TIER_LABELS, canReadInside, durationLabel } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, annualFreeMonths, canReadInside, durationLabel } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement, trialClaimed } from "../../../../plugins/community/src/tiers";
 import { planBenefits } from "../../../../plugins/community/src/resources";
@@ -61,6 +61,13 @@ const priceLabel = (slot: string, period: PeriodKey): { main: string; sub?: stri
   if (period === "annual") return { main: `${rp(Math.round(o.price_idr / 12))}/mo`, sub: `${rp(o.price_idr)}/year` };
   return { main: rp(o.price_idr), sub: "once · lifetime" };
 };
+const freeMonths = Math.max(0, ...["premium","vip"].map(slot=>{
+  const m=offerFor(slot,"monthly"), a=offerFor(slot,"annual");
+  return m&&a?annualFreeMonths(m.price_idr,a.price_idr):0;}));
+const annualBadge = freeMonths>=0.5 ? `${freeMonths % 1 ? freeMonths.toFixed(1) : freeMonths} months free` : "";
+const trialCfg = { enabled: community.trial_enabled !== 0,
+  tier: (community.trial_tier === "vip" ? "vip" : "premium") as "premium"|"vip",
+  days: [3,7,14].includes(community.trial_days ?? 7) ? community.trial_days! : 7 };
 const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend ${TIER_LABELS[slot]}` : RANK[slot]>RANK[current] ? `Upgrade to ${TIER_LABELS[slot]}` : `Downgrade to ${TIER_LABELS[slot]}`;
 ---
 
@@ -83,7 +90,7 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
   <div class="billing-toggle" role="group" aria-label="Billing period">
     {PERIODS.map((period, i) => (
       <button type="button" class="billing-toggle__btn" data-period-btn={period.key} aria-pressed={i === 0 ? "true" : "false"}>
-        {period.label}{period.key === "annual" && <span class="billing-toggle__badge">2 months free</span>}
+        {period.label}{period.key === "annual" && annualBadge && <span class="billing-toggle__badge">{annualBadge}</span>}
       </button>
     ))}
   </div>
@@ -137,8 +144,8 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
       </div>
     ))}
   </div>
-  {user && isActiveMember && current === "standard" && !trialUsed && viewer?.is_owner !== 1 && (
-    <div class="plans-foot"><button type="button" id="trial-btn" class="plan__join">Try Premium free for 7 days</button> <span id="trial-msg" role="status"></span><p>No card, no auto-charge. After 7 days you return to Standard unless you choose a Premium offer above.</p></div>
+  {trialCfg.enabled && user && isActiveMember && current === "standard" && !trialUsed && viewer?.is_owner !== 1 && (
+    <div class="plans-foot"><button type="button" id="trial-btn" class="plan__join">Try {TIER_LABELS[trialCfg.tier]} free for {trialCfg.days} days</button> <span id="trial-msg" role="status"></span><p>No card, no auto-charge. After {trialCfg.days} days you return to Standard unless you choose an offer above.</p></div>
   )}
   {user && <p class="plans-foot">Your plan: {planLabel}{joinedLabel ? ` · Member since ${joinedLabel}` : ""}. Prepaid — no auto-renew. Upgrades convert remaining time to credit days; downgrades start after your current plan ends unless you confirm forfeiting it.</p>}
   {user && isActiveMember && plan?.pending_tier && (

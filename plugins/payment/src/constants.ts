@@ -80,6 +80,8 @@ export const SETTINGS_SCHEMA = {
     placeholder: "https://payment-b2b.singapay.id",
     default: "https://payment-b2b.singapay.id",
   },
+  disabledMethods: { type: "string" as const, label: "Disabled payment methods (comma ids)", placeholder: "stripe,mayar" },
+  methodOrder: { type: "string" as const, label: "Payment method order (comma ids)", placeholder: "manual-bank,moota,xendit" },
   mayarApiBase: {
     type: "string" as const,
     label: "Mayar API base URL",
@@ -107,6 +109,8 @@ export const SETTINGS_KEYS = {
   singapayClientSecret: "singapayClientSecret",
   singapayAccountId: "singapayAccountId",
   singapayApiBase: "singapayApiBase",
+  disabledMethods: "disabledMethods",
+  methodOrder: "methodOrder",
 } as const;
 export const ORDER_EXPIRY_HOURS = 24;
 // P1-7: a transfer landing within this window after expiry still pays

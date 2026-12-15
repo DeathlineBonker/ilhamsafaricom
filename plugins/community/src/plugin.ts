@@ -30,7 +30,6 @@ import {
   tierInputSchema,
   updateInputSchema,
   validateCommunityUpdate,
-  canChangeCriticalSettings,
   canSetGate,
   criticalChanges,
 } from "./rules";
@@ -112,9 +111,9 @@ export function createPlugin() {
           const critical = criticalChanges(current, update);
           if (!Object.keys(critical).length) return st.updateCommunity(update);
           // Visibility/joining: highest role only + emailed confirmation.
-          const role = Math.max(ctx.user?.role ?? 0, ctx.user?.id ? await st.userStaffRole(String(ctx.user.id)) : 0);
-          if (!canChangeCriticalSettings(role))
-            throw new Error("Only the community owner (Admin) can change visibility or joining.");
+          const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await st.currentOwnerId());
+          if (!isOwner)
+            throw new Error("Only the community owner can change visibility or joining.");
           const email = String(ctx.user?.email ?? "");
           if (!email) throw new Error("Your account has no email for confirmation.");
           if (!ctx.email) throw new Error("Email is not configured yet. Set up Mailketing first.");
@@ -164,7 +163,7 @@ export function createPlugin() {
           const t = await tiers();
           const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
           const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await (await store()).currentOwnerId());
-          if ((i.action === "update" || i.action === "offer-upsert" || i.action === "offer-delete") && !isOwner)
+          if ((i.action === "update" || i.action === "offer-upsert" || i.action === "offer-delete" || i.action === "assign" || i.action === "revoke-tier") && !isOwner)
             throw new Error("Only the community owner can change billing/plans");
           if (i.action === "offer-upsert" && i.slot && i.price_idr !== undefined) {
             // Offer duration is explicit: days or null (lifetime offer).
@@ -393,6 +392,10 @@ export function createPlugin() {
             return out;
           }
           if (i.action === "export") return m.exportMembers(i);
+          if (i.action === "bulk" && i.bulk_action === "tier") {
+            const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await (await store()).currentOwnerId());
+            if (!isOwner) throw new Error("Only the community owner can grant or revoke tiers");
+          }
           if (i.action === "bulk" && i.bulk_action)
             return m.bulkMembers(actor, { ids: i.ids, allFiltered: i.all_filtered, query: i, action: i.bulk_action, slot: i.slot, durationDays: i.duration_days, hideContent: i.hide_content });
           return m.listMembers(i);

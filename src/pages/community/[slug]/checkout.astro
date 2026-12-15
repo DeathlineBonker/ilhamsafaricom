@@ -9,7 +9,7 @@ import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/sr
 import { TIER_LABELS, durationLabel, type TierSlot } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { getOrder, paymentSettings } from "../../../../plugins/payment/src/orders";
-import { availableMethods, PAYMENT_METHODS } from "../../../../plugins/payment/src/api";
+import { availableMethods, parseMethodPrefs, PAYMENT_METHODS } from "../../../../plugins/payment/src/api";
 import { listOffers, listTiers, memberEntitlement } from "../../../../plugins/community/src/tiers";
 import { previewCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
 import { planBenefits } from "../../../../plugins/community/src/resources";
@@ -32,7 +32,7 @@ const confirmTier = !order && isActiveMember && (tierParam === "premium" || tier
 const [memberCount, settings, tiers, offers] = await Promise.all([countMembers(community.id), paymentSettings(), listTiers(), listOffers(true).catch(()=>[])]);
 const offerParam = Astro.url.searchParams.get("offer");
 const confirmOffer = confirmTier ? offers.find(o=>o.tier===confirmTier && o.price_idr>0 && (!offerParam || o.id===offerParam)) ?? null : null;
-const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured });
+const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured }, parseMethodPrefs(settings.disabledMethods, settings.methodOrder));
 const confirmTierRow = confirmTier ? tiers.find((t) => t.slot === confirmTier) : null;
 const currentPlan = await memberEntitlement(user.id).catch(() => null);
 const isDowngrade = !!(confirmTier && currentPlan

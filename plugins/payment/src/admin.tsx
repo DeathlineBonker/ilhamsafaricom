@@ -112,6 +112,23 @@ function PaymentPage() {
         Mark paid) or, when connected, automatic confirmation via Moota or a hosted
         provider. Products and prices live in the selling plugin; payment only
         collects and confirms.</p>
+            <div className="pay-card"><h2>Checkout methods</h2>
+        <p className="pay-muted">Toggle and order methods shown at checkout. A method still needs its credentials above; disabling here hides it without deleting keys.</p>
+        {(()=>{const all0=["manual-bank","moota","xendit","mayar","stripe","singapay"];const o0=(values.methodOrder??"").split(",").map(x=>x.trim()).filter(Boolean);return [...o0.filter(x=>all0.includes(x)),...all0.filter(x=>!o0.includes(x))];})().map((id)=>{
+          const disabled=(values.disabledMethods??"").split(",").map(x=>x.trim()).filter(Boolean);
+          const order=(values.methodOrder??"").split(",").map(x=>x.trim()).filter(Boolean);
+          const all=["manual-bank","moota","xendit","mayar","stripe","singapay"];
+          const seq=[...order.filter(x=>all.includes(x)),...all.filter(x=>!order.includes(x))];
+          const idx=seq.indexOf(id);
+          const move=(d:number)=>{const next=[...seq];const j=idx+d;if(j<0||j>=next.length)return;[next[idx],next[j]]=[next[j],next[idx]];setValues({...values,methodOrder:next.join(",")});};
+          return (<div key={id} className="pay-row">
+            <label style={{flex:1}}><input type="checkbox" style={{width:"auto",minHeight:0}} checked={!disabled.includes(id)}
+              onChange={(e)=>setValues({...values,disabledMethods:(e.target.checked?disabled.filter(x=>x!==id):[...disabled,id]).join(",")})} /> {id}</label>
+            <button className="pay-btn pay-ghost" disabled={busy||idx===0} onClick={()=>move(-1)}>↑</button>
+            <button className="pay-btn pay-ghost" disabled={busy||idx===seq.length-1} onClick={()=>move(1)}>↓</button>
+          </div>);})}
+        <div className="pay-row"><button className="pay-btn" disabled={busy} onClick={() => void save()}>Save methods</button></div>
+      </div>
       <div className="pay-card"><h2>Moota</h2>
         {secret("apiToken", "Moota access token")}
         {secret("webhookSecret", "Moota webhook secret")}

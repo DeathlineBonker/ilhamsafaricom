@@ -17,7 +17,11 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [visibility, setVisibility] = useState("public");
   const [coverUrl, setCoverUrl] = useState("");
   const [joinMode, setJoinMode] = useState("open");
-  const [moderation, setModeration] = useState("first_time");
+  const [trialEnabled, setTrialEnabled] = useState(true);
+  const [trialTier, setTrialTier] = useState("premium");
+  const [trialDays, setTrialDays] = useState(7);
+  const [watchedWords, setWatchedWords] = useState("");
+  const [broadcastHours, setBroadcastHours] = useState(72);
   const [postingGate, setPostingGate] = useState<PostingGate>("first-post");
   const [raidMode, setRaidMode] = useState(false);
   // Gate Stage 3: level gates, saved immediately per tap (0 = off).
@@ -37,7 +41,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const dirty = !!summary && (
     name !== summary.community.name || description !== summary.community.description ||
     visibility !== summary.community.visibility || coverUrl !== summary.community.cover_url ||
-    joinMode !== summary.community.join_mode || moderation !== summary.community.moderation_default ||
+    joinMode !== summary.community.join_mode || trialEnabled !== (summary.community.trial_enabled !== 0) || trialTier !== (summary.community.trial_tier ?? "premium") || trialDays !== (summary.community.trial_days ?? 7) || watchedWords !== (summary.community.watched_words ?? "") || broadcastHours !== (summary.community.broadcast_min_interval_hours ?? 72) ||
     postingGate !== (summary.community.posting_gate ?? "first-post") || raidMode !== (summary.community.raid_mode === 1)
   );
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
@@ -53,11 +57,15 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       setVisibility(data.community.visibility);
       setCoverUrl(data.community.cover_url);
       setJoinMode(data.community.join_mode);
-      setModeration(data.community.moderation_default);
+      setTrialEnabled(data.community.trial_enabled !== 0);
+      setTrialTier(data.community.trial_tier ?? "premium");
+      setTrialDays(data.community.trial_days ?? 7);
+      setWatchedWords(data.community.watched_words ?? "");
+      setBroadcastHours(data.community.broadcast_min_interval_hours ?? 72);
       setPostingGate(data.community.posting_gate ?? "first-post");
       setRaidMode(data.community.raid_mode === 1);
       setLevelGates({
-        post: data.community.post_min_level ?? 0,
+        post: 0,
         comment: data.community.comment_min_level ?? 0,
         leaderboard: data.community.leaderboard_min_level ?? 0,
       });
@@ -79,7 +87,6 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     try {
       const data = await call<CommunitySummary>("update", {
         name: summary.community.name, description: summary.community.description,
-        post_min_level: key === "post" ? next : prev.post,
         comment_min_level: key === "comment" ? next : prev.comment,
         leaderboard_min_level: key === "leaderboard" ? next : prev.leaderboard,
       });
@@ -103,7 +110,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     try {
       const data = await call<CommunitySummary>("update", {
         name, description, visibility, cover_url: coverUrl,
-        join_mode: joinMode, moderation_default: moderation,
+        join_mode: joinMode, trial_enabled: trialEnabled, trial_tier: trialTier, trial_days: trialDays, watched_words: watchedWords, broadcast_min_interval_hours: broadcastHours,
         posting_gate: postingGate, raid_mode: raidMode,
       });
       setSummary(data as never);
@@ -138,35 +145,50 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         <div className="cm-form-grid">
           <div className="cm-field">
             <label>Visibility</label>
-            <select value={visibility} disabled={(summary?.viewer_role ?? 50) < 50} onChange={(e) => setVisibility(e.target.value)}>
+            <select value={visibility} disabled={!summary?.is_owner} onChange={(e) => setVisibility(e.target.value)}>
               <option value="public">Public — anyone can read the feed</option>
               <option value="private">Private — only members see inside</option>
             </select>
           </div>
           <div className="cm-field">
             <label>Joining</label>
-            <select value={joinMode} disabled={(summary?.viewer_role ?? 50) < 50} onChange={(e) => setJoinMode(e.target.value)}>
+            <select value={joinMode} disabled={!summary?.is_owner} onChange={(e) => setJoinMode(e.target.value)}>
               <option value="open">Open — anyone can join free</option>
               <option value="invite">Invite only</option>
             </select>
           </div>
-          <div className="cm-field">
-            <label>Comment moderation</label>
-            <select value={moderation} onChange={(e) => setModeration(e.target.value)}>
-              <option value="first_time">New members wait for approval</option>
-              <option value="all">Every comment waits for approval</option>
-              <option value="none">No approval queue</option>
-            </select>
-          </div>
         </div>
-        {(summary?.viewer_role ?? 50) < 50
-          ? <p className="cm-muted">Visibility and joining can only be changed by the community owner (Admin), with email confirmation.</p>
+        {!summary?.is_owner
+          ? <p className="cm-muted">Visibility and joining can only be changed by the community owner, with email confirmation.</p>
           : <p className="cm-muted">Changing visibility or joining sends a confirmation email; it applies only after you confirm.</p>}
         <div className="cm-actions">
           <button type="button" disabled={busy || !summary} onClick={() => void save()}>
             {busy ? "Saving…" : "Save settings"}
           </button>
         </div>
+      </div>
+
+      <div className="cm-card">
+        <SectionHeader title="Trial, watched words & broadcast" />
+        <label style={{display:"flex",gap:10,alignItems:"center",padding:"8px 0",cursor:"pointer"}}>
+          <input type="checkbox" checked={trialEnabled} disabled={!summary?.is_owner} onChange={(e)=>setTrialEnabled(e.target.checked)} />
+          <span><strong>Free trial</strong> <span className="cm-muted">Owner only. Once per member, no card.</span></span>
+        </label>
+        <div className="cm-form-grid">
+          <div className="cm-field"><label>Trial tier</label>
+            <select value={trialTier} disabled={!summary?.is_owner||!trialEnabled} onChange={(e)=>setTrialTier(e.target.value)}>
+              <option value="premium">Premium</option><option value="vip">VIP</option></select></div>
+          <div className="cm-field"><label>Trial length</label>
+            <select value={trialDays} disabled={!summary?.is_owner||!trialEnabled} onChange={(e)=>setTrialDays(Number(e.target.value))}>
+              <option value={3}>3 days</option><option value={7}>7 days</option><option value={14}>14 days</option></select></div>
+          <div className="cm-field"><label>Broadcast email interval</label>
+            <select value={broadcastHours} onChange={(e)=>setBroadcastHours(Number(e.target.value))}>
+              <option value={24}>At most daily</option><option value={72}>At most every 3 days</option><option value={168}>At most weekly</option></select></div>
+        </div>
+        <label>Watched words (one per line or comma — held for review)</label>
+        <textarea value={watchedWords} maxLength={2000} rows={3} placeholder="judi online, pinjol ilegal"
+          onChange={(e)=>setWatchedWords(e.target.value)} />
+        <div className="cm-actions"><button type="button" disabled={busy||!summary} onClick={()=>void save()}>Save controls</button></div>
       </div>
 
       <div className="cm-card">

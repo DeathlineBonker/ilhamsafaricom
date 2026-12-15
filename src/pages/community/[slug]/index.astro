@@ -7,7 +7,7 @@ import Avatar from "../../../components/community/Avatar.astro";
 import GateModal from "../../../components/community/GateModal.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
-import { TIER_LABELS, actionLevelAllowed, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, linkify, postDisplay, richExcerpt } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, actionLevelAllowed, paidBypassesLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, linkify, postDisplay, richExcerpt } from "../../../../plugins/community/src/rules";
 import { memberLevel } from "../../../../plugins/community/src/gamification";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { peekInvite } from "../../../../plugins/community/src/invites";
@@ -80,7 +80,7 @@ const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).s
 // Gate Stage 3: post minimum level (default off); server enforces in feed.ts.
 const viewerLevel = user && !privateGate ? await memberLevel(user.id).catch(() => null) : null;
 const postMin = community.post_min_level ?? 0;
-const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, postMin);
+const canPost = !user || paidBypassesLevelGate(ctx.tier, ctx.read_only) || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, postMin);
 // Skool gate pattern: composer always visible; locked states open a modal.
 const levelLocked = !!user && isActiveMember && !canPost && !!viewerLevel;
 const levelTarget = LEVEL_THRESHOLDS[postMin - 1] ?? 0;
@@ -141,7 +141,8 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
           body={`You need ${levelTarget} points to post in this community. Help people out in the comments. When they like your comment, you'll get a point. ${levelTarget} points unlocks posts.`}
           progress={{ value: viewerLevel.points, max: levelTarget,
             text: `Level ${viewerLevel.level} · ${viewerLevel.points} of ${levelTarget} points — ${pointsToLevel(viewerLevel.points, postMin)} to go` }}
-          ctaLabel="Check level on leaderboards" ctaHref={`${COMMUNITY_PATH}/leaderboard`} />
+          ctaLabel="Check level on leaderboards" ctaHref={`${COMMUNITY_PATH}/leaderboard`}
+          secondaryLabel="Or upgrade to post now" secondaryHref={`${COMMUNITY_PATH}/plans`} />
       )}
       {composerGate === "grace" && (
         <GateModal id="gate-grace" title="Your plan ended"

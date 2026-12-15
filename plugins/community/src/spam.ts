@@ -15,13 +15,16 @@ export function countLinks(text: string): number {
 
 export interface SpamVerdict { hold: boolean; reason: string }
 
+export function parseWatchedWords(raw: string | null | undefined): string[] {
+  return [...new Set((raw ?? "").split(/[\n,]/).map(w=>w.trim().toLowerCase()).filter(w=>w.length>=2))].slice(0,200);
+}
 export function checkSpam(
   text: string,
-  opts: { joinedAt?: string | null; trusted?: boolean; now?: Date },
+  opts: { joinedAt?: string | null; trusted?: boolean; now?: Date; watchedWords?: string[] },
 ): SpamVerdict {
   if (opts.trusted) return { hold: false, reason: "" };
   const lower = text.toLowerCase();
-  const phrase = BANNED_PHRASES.find((p) => lower.includes(p));
+  const phrase = [...BANNED_PHRASES, ...(opts.watchedWords ?? [])].find((p) => lower.includes(p));
   if (phrase) return { hold: true, reason: `banned phrase: ${phrase}` };
   const joined = opts.joinedAt ? new Date(opts.joinedAt).getTime() : 0;
   const ageDays = joined ? ((opts.now ?? new Date()).getTime() - joined) / 86400000 : 0;
