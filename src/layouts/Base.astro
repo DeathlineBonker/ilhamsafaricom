@@ -103,7 +103,7 @@ const toolsLinks = (footerCompanyResult.data?.items ?? []).filter((item) =>
 );
 
 const isId=currentLocale==="id";
-const ui=isId?{site:"Situs",community:"Komunitas",join:"Gabung Self Dev Quest",door:"Self Dev Quest",account:"Akun",tools:"Alat",social:"Media sosial",search:"Cari...",searchBtn:"Cari",searchLabel:"Cari di situs",signout:"Keluar",terms:"Ketentuan",privacy:"Privasi"}:{site:"Site",community:"Community",join:"Join Self Dev Quest",door:"Self Dev Quest",account:"Account",tools:"Tools",social:"Social media",search:"Search...",searchBtn:"Search",searchLabel:"Search the site",signout:"Sign out",terms:"Terms",privacy:"Privacy"};
+const ui=isId?{site:"Situs",community:"Komunitas",door:"Self Dev Quest",account:"Akun",tools:"Alat",social:"Media sosial",search:"Cari...",searchBtn:"Cari",searchLabel:"Cari di situs",signout:"Keluar",terms:"Ketentuan",privacy:"Privasi"}:{site:"Site",community:"Community",door:"Self Dev Quest",account:"Account",tools:"Tools",social:"Social media",search:"Search...",searchBtn:"Search",searchLabel:"Search the site",signout:"Sign out",terms:"Terms",privacy:"Privacy"};
 // Footer order: Site first, then Services/Support, Community last (below).
 const footerColumns = [footerCompanyResult, footerProductResult, footerSupportResult]
 	.map((result) => ({
@@ -257,7 +257,7 @@ const wordmarkLength = [...siteTitle].length;
 													class="panel__link"
 													href={isLoggedIn ? "/community/sdq" : "/community/sdq/join?source=nav"}
 												>
-													{isLoggedIn ? ui.door : ui.join}
+													{ui.door}
 												</a>
 											</li>
 											{userRole >= 20 && (
@@ -359,7 +359,7 @@ const wordmarkLength = [...siteTitle].length;
 					}
 					<div class="footer__column">
 						<h2 class="footer__heading">{ui.community}</h2>
-						<ul class="footer__links"><li><a href={isLoggedIn ? "/community/sdq" : "/community/sdq/join?source=footer"} class="footer__link">{isLoggedIn ? ui.door : ui.join}</a></li></ul>
+						<ul class="footer__links"><li><a href={isLoggedIn ? "/community/sdq" : "/community/sdq/join?source=footer"} class="footer__link">{ui.door}</a></li></ul>
 					</div>
 				</div>
 				<div class="footer__legal">
