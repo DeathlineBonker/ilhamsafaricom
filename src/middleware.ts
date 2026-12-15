@@ -97,6 +97,8 @@ export const onRequest = defineMiddleware(async (context, next) => {
     const ctx = (context.locals as any)?.runtime?.ctx;
     if (ctx?.waitUntil) ctx.waitUntil(put); else await put;
     response.headers.set("X-Community-Cache", "MISS");
+  } else if (CACHEABLE.test(pathname)) {
+    response.headers.set("X-Community-Cache", vc ? "SKIP" : "BYPASS");
   }
   if (pathname.startsWith("/community/")) {
     // P2 hardening. No CSP: community pages use inline scripts by design;
