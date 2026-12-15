@@ -230,7 +230,7 @@ export async function updateCommunity(update: CommunityUpdate): Promise<Communit
   return getSummary();
 }
 
-export async function railData() {
+export async function railData(knownMemberCount?: number) {
   const db = await getDb();
   const [courses, avatars, admins, members] = await Promise.all([
     db.prepare("SELECT COUNT(*) AS n FROM community_courses WHERE community_id = ? AND status = 'published'")
@@ -246,8 +246,10 @@ export async function railData() {
        WHERE m.community_id = ? AND m.status = 'active'
          AND (m.staff_role >= 20 OR m.user_id = ${ownerUserIdSql("m.community_id")})`,
     ).bind(COMMUNITY_ID).first<{ n: number }>(),
-    db.prepare("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active'")
-      .bind(COMMUNITY_ID).first<{ n: number }>(),
+    knownMemberCount === undefined
+      ? db.prepare("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active'")
+          .bind(COMMUNITY_ID).first<{ n: number }>()
+      : Promise.resolve({ n: knownMemberCount }),
   ]);
   return {
     members: members?.n ?? 0,

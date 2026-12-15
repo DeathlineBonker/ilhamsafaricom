@@ -34,7 +34,7 @@ const { title, community, memberCount, isMember, role = 0, activeTab = "communit
 // course copy) into OG/description, even for a signed-in member view.
 const isPrivate = community.visibility === "private";
 const [railInfo, railBoard, viewerTier, viewer, pending, unread, viewerLevel] = await Promise.all([
-  rail ? railData() : Promise.resolve(null),
+  rail ? railData(memberCount) : Promise.resolve(null),
   rail ? leaderboard("30d", 5).catch(() => []) : Promise.resolve([]),
   Astro.locals.user ? memberTier(Astro.locals.user.id) : Promise.resolve("standard" as const),
   Astro.locals.user ? viewerMembership(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),

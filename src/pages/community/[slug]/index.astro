@@ -9,7 +9,6 @@ import GateModal from "../../../components/community/GateModal.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
 import { TIER_LABELS, actionLevelAllowed, paidBypassesLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, linkify, postDisplay, richExcerpt } from "../../../../plugins/community/src/rules";
-import { memberLevel } from "../../../../plugins/community/src/gamification";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { peekInvite } from "../../../../plugins/community/src/invites";
 import { nextEvent } from "../../../../plugins/community/src/events";
@@ -48,14 +47,21 @@ if (q) {
 const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
 const sortParam = Astro.url.searchParams.get("sort");
 const sort: FeedSort = sortParam === "new" || sortParam === "top" ? sortParam : "default";
-const upcomingEvent = privateGate ? null : await nextEvent(user?.id ?? null).catch(() => null);
-const ctx = await gateContext(user?.id ?? null);
-const [memberCount, categories, feed] = await Promise.all([
+// Two parallel waves: independent lookups together, then the feed query
+// (needs gate ctx) alongside staff pending queue.
+const [upcomingEvent, ctx, memberCount, categories] = await Promise.all([
+  privateGate ? Promise.resolve(null) : nextEvent(user?.id ?? null).catch(() => null),
+  gateContext(user?.id ?? null),
   countMembers(community.id),
-  ...(privateGate ? [[], { posts: [], total: 0 }] : [listCategories(), listPosts(category, page, 30, q || null, sort,
-    { userId: user?.id, tier: ctx.tier, level: ctx.level,
-      activeMember: ctx.activeMember, staff: (user?.role ?? 0) >= 20 })]),
-]) as [number, Awaited<ReturnType<typeof listCategories>>, Awaited<ReturnType<typeof listPosts>>];
+  privateGate ? Promise.resolve([]) : listCategories(),
+]);
+const [feed, pending] = await Promise.all([
+  privateGate ? Promise.resolve({ posts: [], total: 0 })
+    : listPosts(category, page, 30, q || null, sort,
+      { userId: user?.id, tier: ctx.tier, level: ctx.level,
+        activeMember: ctx.activeMember, staff: (user?.role ?? 0) >= 20 }),
+  (user?.role ?? 0) >= 20 && !privateGate ? moderationQueue(1).catch(() => null) : Promise.resolve(null),
+]);
 const pages = Math.max(1, Math.ceil(feed.total / 30));
 const feedHref = (over: { page?: number; category?: string | null; sort?: FeedSort; q?: string | null }) => {
   const params = new URLSearchParams();
@@ -74,12 +80,9 @@ const pageWindow = [...new Set([1, 2, 3, 4, 5, page - 1, page, page + 1, pages].
 const rangeFrom = feed.total === 0 ? 0 : (page - 1) * 30 + 1;
 const rangeTo = Math.min(feed.total, page * 30);
 const authors = [...new Map(feed.posts.map((post) => [post.author_id, post])).values()];
-// Slice 4: staff moderate pending content right in the feed.
-const pending = (user?.role ?? 0) >= 20 && !privateGate
-  ? await moderationQueue(1).catch(() => null) : null;
 const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 // Gate Stage 3: post minimum level (default off); server enforces in feed.ts.
-const viewerLevel = user && !privateGate ? await memberLevel(user.id).catch(() => null) : null;
+const viewerLevel = user && !privateGate ? { level: ctx.level, points: ctx.points } : null;
 const postMin = community.post_min_level ?? 0;
 const canPost = !user || paidBypassesLevelGate(ctx.tier, ctx.read_only) || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, postMin);
 // Skool gate pattern: composer always visible; locked states open a modal.
