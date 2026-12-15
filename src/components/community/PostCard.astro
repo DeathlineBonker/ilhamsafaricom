@@ -140,7 +140,8 @@ const ago = displayDate;
   button.post__count{border:0;font:inherit;cursor:pointer}
   .post__menu-pop{max-width:calc(100vw - 24px);box-sizing:border-box}
   .post__menu-pop button,.post__menu-pop a{display:flex;align-items:center;min-height:44px;box-sizing:border-box}
-  .post__new{display:inline-flex;align-items:center;min-height:40px}
+  /* gap: inline-flex trims the space between the "Last comment" text node and <time> */
+  .post__new{display:inline-flex;align-items:center;gap:.35em;min-height:40px}
   @media (max-width:640px){
     .post__count{min-height:44px;padding:6px 12px;border-radius:999px;background:color-mix(in srgb,currentColor 7%,transparent);box-sizing:border-box}
     .post__new{min-height:44px}
