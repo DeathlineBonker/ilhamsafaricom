@@ -66,6 +66,8 @@ export const membersInputSchema = z.object({
   // Explicit grant duration for bulk tier: days, or null = lifetime.
   // Required (not defaulted) when bulk_action is "tier" for a paid slot.
   duration_days: z.number().int().positive().max(3650).nullable().optional(),
+  // Ban option: also hide the member's published posts/comments.
+  hide_content: z.boolean().optional(),
 });
 
 export interface CommunitySummary {
@@ -214,7 +216,7 @@ export const toggleLikeSchema = z.object({
 });
 
 export const moderationInputSchema = z.object({
-  action: z.enum(["approve", "hide", "pin", "unpin", "trust", "bulk-approve", "bulk-hide"]),
+  action: z.enum(["approve", "hide", "pin", "unpin", "trust", "dismiss", "bulk-approve", "bulk-hide"]),
   target_type: z.enum(["post", "comment", "member"]).optional(),
   target_id: z.string().min(1).max(80).optional(),
   items: z.array(z.object({

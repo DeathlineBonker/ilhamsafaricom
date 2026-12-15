@@ -248,10 +248,13 @@ export async function listComments(
 const assertCanWrite = assertActiveMember;
 
 // Community moderation setting (Admin Depth C): first_time | all | none.
-async function moderationStatus(
+// Returns status + hold reason so the queue can say WHY an item waits
+// (spam phrase vs first-post vs edit), not just that it waits.
+export interface ModerationVerdict { status: "published" | "pending"; hold_reason: string }
+async function moderationVerdict(
   author: { id: string; role: number }, text = "",
-): Promise<"published" | "pending"> {
-  if (author.role >= 20) return "published";
+): Promise<ModerationVerdict> {
+  if (author.role >= 20) return { status: "published", hold_reason: "" };
   // P2 spam hold applies even when moderation_default is "none": banned
   // phrases and new-member link floods always wait for a human.
   if (text) {
@@ -260,7 +263,8 @@ async function moderationStatus(
     const m = await db0.prepare(
       "SELECT trusted, joined_at FROM community_memberships WHERE community_id = ? AND user_id = ?",
     ).bind(COMMUNITY_ID, author.id).first<{ trusted: number; joined_at: string }>();
-    if (checkSpam(text, { joinedAt: m?.joined_at, trusted: m?.trusted === 1 }).hold) return "pending";
+    const verdict = checkSpam(text, { joinedAt: m?.joined_at, trusted: m?.trusted === 1 });
+    if (verdict.hold) return { status: "pending", hold_reason: `spam: ${verdict.reason}` };
   }
   const db = await getDb();
   const row = await db
@@ -268,9 +272,12 @@ async function moderationStatus(
     .bind(COMMUNITY_ID)
     .first<{ moderation_default: string }>();
   const mode = row?.moderation_default ?? "first_time";
-  if (mode === "none") return "published";
-  if (mode === "all") return "pending";
-  return initialStatus(await memberTrust(author.id), author.role) as "published" | "pending";
+  if (mode === "none") return { status: "published", hold_reason: "" };
+  if (mode === "all") return { status: "pending", hold_reason: "moderation: all posts reviewed" };
+  const trusted = await memberTrust(author.id);
+  return trusted
+    ? { status: "published", hold_reason: "" }
+    : { status: "pending", hold_reason: "moderation: first posts reviewed" };
 }
 
 // Gate Stage 3: optional post/comment minimum level (admin setting,
@@ -336,14 +343,15 @@ export async function createPost(
   let slug = baseSlug;
   for (let n = 2; await db.prepare("SELECT id FROM community_posts WHERE community_id = ? AND slug = ?").bind(COMMUNITY_ID, slug).first(); n++)
     slug = `${baseSlug}-${n}`;
-  const status = await moderationStatus(author, `${input.title} ${input.body}`);
+  const verdict = await moderationVerdict(author, `${input.title} ${input.body}`);
+  const status = verdict.status;
   await db
     .prepare(
-      `INSERT INTO community_posts (id, community_id, author_id, category_id, title, body, status, pinned, created_at, updated_at, image_url, slug, gate_tier, gate_level)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO community_posts (id, community_id, author_id, category_id, title, body, status, pinned, created_at, updated_at, image_url, slug, gate_tier, gate_level, hold_reason)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(id, COMMUNITY_ID, author.id, categoryId, input.title, input.body, status, now(), now(), input.image_url ?? "", slug,
-      input.gate_tier ?? null, input.gate_tier ? (input.gate_level ?? 0) : 0)
+      input.gate_tier ?? null, input.gate_tier ? (input.gate_level ?? 0) : 0, verdict.hold_reason)
     .run();
   // Admin announcement broadcast: staff opt-in per post, published only,
   // frequency brake inside broadcastAnnouncement (-1 = brake blocked).
@@ -391,13 +399,14 @@ export async function createComment(
     parentId = parent.parent_id ?? parent.id;
   }
   const id = uid();
-  const status = await moderationStatus(author, input.body);
+  const verdict = await moderationVerdict(author, input.body);
+  const status = verdict.status;
   await db
     .prepare(
-      `INSERT INTO community_comments (id, community_id, post_id, parent_id, author_id, body, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO community_comments (id, community_id, post_id, parent_id, author_id, body, status, created_at, hold_reason)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .bind(id, COMMUNITY_ID, input.post_id, parentId, author.id, input.body, status, now())
+    .bind(id, COMMUNITY_ID, input.post_id, parentId, author.id, input.body, status, now(), verdict.hold_reason)
     .run();
   if (status === "published") {
     await notify(post.author_id, author.id, "comment",
@@ -467,6 +476,10 @@ export async function toggleLike(
 
 // ---------- Moderation ----------
 
+export interface QueueReport {
+  id: string; reason: string; weight: number;
+  reporter_id: string; reporter_name: string; created_at: string;
+}
 export interface QueueItem {
   kind: "post" | "comment";
   id: string;
@@ -478,6 +491,11 @@ export interface QueueItem {
   post_id: string;
   post_title: string;
   created_at: string;
+  status: string;
+  hold_reason: string;
+  report_count: number;
+  report_weight: number;
+  reports: QueueReport[];
 }
 
 export interface ModerationQueue {
@@ -493,43 +511,71 @@ export function queuePage(total: number, page: number, limit = 20) {
   return { pages, current, offset: (current - 1) * limit, hasNext: current < pages, hasPrev: current > 1 };
 }
 
-/** Staff badge counts: pending posts+comments and quest submissions. */
+/** Staff badge count: distinct targets waiting (pending, spam-held,
+ *  reported, or auto-hidden) — one door, one number. */
 export async function pendingCounts(): Promise<{ moderation: number; quests: number }> {
   const db = await getDb();
   const row = await db.prepare(
-    `SELECT (SELECT COUNT(*) FROM community_posts WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL)
-          + (SELECT COUNT(*) FROM community_comments WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL) AS moderation,
-            (SELECT COUNT(*) FROM community_quest_submissions WHERE community_id = ? AND status = 'pending') AS quests`,
-  ).bind(COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID).first<{ moderation: number; quests: number }>();
+    `SELECT
+       (SELECT COUNT(*) FROM (
+          SELECT id FROM community_posts WHERE community_id = ? AND deleted_at IS NULL
+            AND (status = 'pending' OR id IN (SELECT target_id FROM community_reports
+                   WHERE community_id = ? AND target_type = 'post' AND status = 'open'))
+          UNION
+          SELECT id FROM community_comments WHERE community_id = ? AND deleted_at IS NULL
+            AND (status = 'pending' OR id IN (SELECT target_id FROM community_reports
+                   WHERE community_id = ? AND target_type = 'comment' AND status = 'open'))
+        )) AS moderation,
+        (SELECT COUNT(*) FROM community_quest_submissions WHERE community_id = ? AND status = 'pending') AS quests`,
+  ).bind(COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID)
+    .first<{ moderation: number; quests: number }>();
   return { moderation: row?.moderation ?? 0, quests: row?.quests ?? 0 };
 }
 
+/** One-door queue (Contract 1): pending first-posts, spam holds,
+ *  member-reported published content, and auto-hidden reported content
+ *  in a single list, merged per target with its open reports attached. */
 export async function moderationQueue(page = 1): Promise<ModerationQueue & { total: number; page: number; pages: number }> {
   const db = await getDb();
   const limit = 20;
-  const totalRow = await db
-    .prepare(
-      `SELECT (SELECT COUNT(*) FROM community_posts WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL)
-            + (SELECT COUNT(*) FROM community_comments WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL) AS n`,
-    )
-    .bind(COMMUNITY_ID, COMMUNITY_ID)
-    .first<{ n: number }>();
-  const total = totalRow?.n ?? 0;
-  const { pages, current, offset } = queuePage(total, page, limit);
-  // One unified ordering across posts+comments, one LIMIT (audit C7).
-  const ids = await db
-    .prepare(
-      `SELECT kind, id FROM (
-         SELECT 'post' AS kind, id, created_at FROM community_posts
-          WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL
+  // Distinct waiting targets with their earliest waiting-since time.
+  const countRow = await db.prepare(
+    `SELECT COUNT(*) AS n FROM (
+       SELECT kind, id FROM (
+         SELECT 'post' AS kind, p.id AS id FROM community_posts p
+          WHERE p.community_id = ? AND p.deleted_at IS NULL AND p.status = 'pending'
          UNION ALL
-         SELECT 'comment' AS kind, id, created_at FROM community_comments
-          WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL
-       ) ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?`,
-    )
-    .bind(COMMUNITY_ID, COMMUNITY_ID, limit, offset)
-    .all<{ kind: string; id: string }>();
-  const rows = ids.results ?? [];
+         SELECT 'comment', cm.id FROM community_comments cm
+          WHERE cm.community_id = ? AND cm.deleted_at IS NULL AND cm.status = 'pending'
+         UNION ALL
+         SELECT r.target_type, r.target_id FROM community_reports r
+          WHERE r.community_id = ? AND r.status = 'open'
+       ) GROUP BY kind, id
+     )`,
+  ).bind(COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID).first<{ n: number }>();
+  const total = countRow?.n ?? 0;
+  const { pages, current, offset } = queuePage(total, page, limit);
+  const targets = await db.prepare(
+    `SELECT kind, id, MIN(since) AS since FROM (
+       SELECT 'post' AS kind, p.id AS id, p.created_at AS since
+         FROM community_posts p
+        WHERE p.community_id = ? AND p.deleted_at IS NULL AND p.status = 'pending'
+       UNION ALL
+       SELECT 'comment', cm.id, cm.created_at
+         FROM community_comments cm
+        WHERE cm.community_id = ? AND cm.deleted_at IS NULL AND cm.status = 'pending'
+       UNION ALL
+       SELECT r.target_type, r.target_id, r.created_at
+         FROM community_reports r
+        WHERE r.community_id = ? AND r.status = 'open'
+          AND ((r.target_type = 'post' AND EXISTS (SELECT 1 FROM community_posts p
+                  WHERE p.id = r.target_id AND p.deleted_at IS NULL))
+            OR (r.target_type = 'comment' AND EXISTS (SELECT 1 FROM community_comments cm
+                  WHERE cm.id = r.target_id AND cm.deleted_at IS NULL)))
+     ) GROUP BY kind, id ORDER BY since ASC, id ASC LIMIT ? OFFSET ?`,
+  ).bind(COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID, limit, offset)
+    .all<{ kind: string; id: string; since: string }>();
+  const rows = targets.results ?? [];
   const postIds = rows.filter((r) => r.kind === "post").map((r) => r.id);
   const commentIds = rows.filter((r) => r.kind === "comment").map((r) => r.id);
   const posts = postIds.length
@@ -539,41 +585,101 @@ export async function moderationQueue(page = 1): Promise<ModerationQueue & { tot
     ? (await db.prepare(
         `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
                 COALESCE(pr.avatar_url, '') AS author_avatar_url,
-                CASE WHEN cm.deleted_at IS NULL THEN cm.body ELSE '' END AS body, cm.status, cm.created_at, cm.deleted_at, 0 AS like_count, cm.post_id, p.title AS post_title
+                CASE WHEN cm.deleted_at IS NULL THEN cm.body ELSE '' END AS body, cm.status, cm.created_at, cm.deleted_at, 0 AS like_count, cm.post_id, p.title AS post_title, cm.hold_reason
          FROM community_comments cm
          JOIN community_posts p ON p.id = cm.post_id
          LEFT JOIN community_profiles pr ON pr.user_id = cm.author_id
          WHERE cm.id IN (${commentIds.map(() => "?").join(",")})`,
-      ).bind(...commentIds).all<CommentRow & { post_title: string }>()).results ?? []
+      ).bind(...commentIds).all<CommentRow & { post_title: string; hold_reason?: string }>()).results ?? []
     : [];
+  // Open reports for this page's targets, grouped.
+  const reportRows = rows.length
+    ? (await db.prepare(
+        `SELECT r.id, r.target_type, r.target_id, r.reason, r.weight, r.reporter_id, r.created_at,
+                COALESCE(pr.display_name, '') AS reporter_name
+         FROM community_reports r
+         LEFT JOIN community_profiles pr ON pr.user_id = r.reporter_id
+         WHERE r.community_id = ? AND r.status = 'open'
+           AND r.target_id IN (${rows.map(() => "?").join(",")})
+         ORDER BY r.created_at ASC`,
+      ).bind(COMMUNITY_ID, ...rows.map((r) => r.id))
+        .all<QueueReport & { target_type: string; target_id: string }>()).results ?? []
+    : [];
+  const reportsByTarget = new Map<string, QueueReport[]>();
+  for (const r of reportRows) {
+    const key = `${r.target_type}:${r.target_id}`;
+    (reportsByTarget.get(key) ?? reportsByTarget.set(key, []).get(key)!).push(r);
+  }
   const order = new Map(rows.map((r, i) => [r.id, i]));
   posts.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
   comments.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
   const postById = new Map(posts.map((p) => [p.id, p]));
   const commentById = new Map(comments.map((c) => [c.id, c]));
+  // hold_reason/status for posts (not in POST_SELECT).
+  const postMeta = postIds.length
+    ? new Map(((await db.prepare(
+        `SELECT id, status, hold_reason FROM community_posts WHERE id IN (${postIds.map(() => "?").join(",")})`,
+      ).bind(...postIds).all<{ id: string; status: string; hold_reason: string }>()).results ?? [])
+        .map((r) => [r.id, r]))
+    : new Map<string, { status: string; hold_reason: string }>();
   const items: QueueItem[] = rows.flatMap((r): QueueItem[] => {
+    const reports = reportsByTarget.get(`${r.kind}:${r.id}`) ?? [];
+    const base = {
+      report_count: reports.length,
+      report_weight: reports.reduce((n, x) => n + (x.weight ?? 1), 0),
+      reports,
+    };
     if (r.kind === "post") {
       const p = postById.get(r.id);
       if (!p) return [];
       const d = postDisplay(p.title, p.body);
+      const meta = postMeta.get(p.id);
       return [{ kind: "post" as const, id: p.id, author_id: p.author_id, author_name: p.author_name,
         title: d.title, excerpt: d.body.slice(0, 240), category_label: p.category_label,
-        post_id: p.id, post_title: d.title, created_at: p.created_at }];
+        post_id: p.id, post_title: d.title, created_at: p.created_at,
+        status: meta?.status ?? p.status, hold_reason: meta?.hold_reason ?? "", ...base }];
     }
     const c = commentById.get(r.id);
     return c ? [{ kind: "comment" as const, id: c.id, author_id: c.author_id, author_name: c.author_name,
       title: richExcerpt(c.body, 120) || postDisplay(c.body.split("\n")[0] ?? "", "").title,
       excerpt: c.body.slice(0, 240), category_label: null,
       post_id: (c as { post_id?: string }).post_id ?? "",
-      post_title: postDisplay(c.post_title, "").title, created_at: c.created_at }] : [];
+      post_title: postDisplay(c.post_title, "").title, created_at: c.created_at,
+      status: c.status, hold_reason: c.hold_reason ?? "", ...base }] : [];
   });
   return { posts, comments, items, total, page: current, pages };
 }
 
+/** Resolve every open report on a target + tell reporters the outcome. */
+async function resolveReports(
+  actor: string, targetType: "post" | "comment", targetId: string,
+  resolution: "actioned" | "dismissed", href: string,
+): Promise<void> {
+  const db = await getDb();
+  const open = (await db.prepare(
+    `SELECT id, reporter_id FROM community_reports
+     WHERE community_id = ? AND target_type = ? AND target_id = ? AND status = 'open'`,
+  ).bind(COMMUNITY_ID, targetType, targetId).all<{ id: string; reporter_id: string }>()).results ?? [];
+  if (!open.length) return;
+  await db.prepare(
+    `UPDATE community_reports SET status = 'resolved', resolution = ?,
+       resolved_by = ?, resolved_at = ?
+     WHERE community_id = ? AND target_type = ? AND target_id = ? AND status = 'open'`,
+  ).bind(resolution, actor, now(), COMMUNITY_ID, targetType, targetId).run();
+  const text = resolution === "actioned"
+    ? `Thanks for reporting — a moderator reviewed that ${targetType} and took action.`
+    : `Thanks for reporting — a moderator reviewed that ${targetType} and kept it.`;
+  for (const reporterId of [...new Set(open.map((r) => r.reporter_id))]) {
+    await notify(reporterId, actor, "moderation", text, href);
+  }
+}
+
 export async function moderate(
-  action: "approve" | "hide" | "pin" | "unpin" | "trust",
+  action: "approve" | "hide" | "pin" | "unpin" | "trust" | "dismiss",
   targetType: "post" | "comment" | "member",
   targetId: string,
+  actor = "moderator",
+  opts: { skipQueue?: boolean } = {},
 ): Promise<ModerationQueue> {
   const db = await getDb();
   if (action === "trust" && targetType === "member") {
@@ -583,49 +689,54 @@ export async function moderate(
       )
       .bind(COMMUNITY_ID, targetId)
       .run();
-    // Trusting also approves everything of theirs still queued (audit M8).
-    await db.prepare("UPDATE community_posts SET status = 'published', updated_at = ? WHERE community_id = ? AND author_id = ? AND status = 'pending'").bind(now(), COMMUNITY_ID, targetId).run();
-    await db.prepare("UPDATE community_comments SET status = 'published' WHERE community_id = ? AND author_id = ? AND status = 'pending'").bind(COMMUNITY_ID, targetId).run();
-  } else if (targetType === "post") {
-    const sql =
-      action === "approve"
-        ? "UPDATE community_posts SET status = 'published', updated_at = ? WHERE id = ?"
-        : action === "hide"
-          ? "UPDATE community_posts SET status = 'hidden', updated_at = ? WHERE id = ?"
-          : action === "pin"
-            ? "UPDATE community_posts SET pinned = 1, updated_at = ? WHERE id = ?"
-            : "UPDATE community_posts SET pinned = 0, updated_at = ? WHERE id = ?";
-    await db.prepare(sql).bind(now(), targetId).run();
-  } else if (targetType === "comment" && (action === "approve" || action === "hide")) {
-    await db
-      .prepare(
-        `UPDATE community_comments SET status = ? WHERE id = ?`,
-      )
-      .bind(action === "approve" ? "published" : "hidden", targetId)
-      .run();
+    // Trusting also approves everything of theirs still queued (audit M8),
+    // but never resurrects auto-hidden reported content.
+    await db.prepare("UPDATE community_posts SET status = 'published', hold_reason = '', updated_at = ? WHERE community_id = ? AND author_id = ? AND status = 'pending'").bind(now(), COMMUNITY_ID, targetId).run();
+    await db.prepare("UPDATE community_comments SET status = 'published', hold_reason = '' WHERE community_id = ? AND author_id = ? AND status = 'pending'").bind(COMMUNITY_ID, targetId).run();
+  } else if (targetType === "post" || targetType === "comment") {
+    const table = targetType === "post" ? "community_posts" : "community_comments";
+    const row = await db.prepare(
+      targetType === "post"
+        ? "SELECT author_id, status, slug, id AS post_id FROM community_posts WHERE id = ?"
+        : "SELECT author_id, status, post_id FROM community_comments WHERE id = ?",
+    ).bind(targetId).first<{ author_id: string; status: string; slug?: string | null; post_id: string }>();
+    const href = `/community/sdq/feed/${row?.slug ?? row?.post_id ?? targetId}`;
+    if (action === "dismiss") {
+      // Keep content as-is; reports are reviewed and closed.
+      await resolveReports(actor, targetType, targetId, "dismissed", href);
+    } else if (action === "approve" || action === "hide") {
+      const status = action === "approve" ? "published" : "hidden";
+      const extra = targetType === "post" ? ", updated_at = ?" : "";
+      const binds = targetType === "post" ? [status, now(), targetId] : [status, targetId];
+      await db.prepare(`UPDATE ${table} SET status = ?, hold_reason = ''${extra} WHERE id = ?`).bind(...binds).run();
+      await resolveReports(actor, targetType, targetId,
+        action === "hide" ? "actioned" : "dismissed", href);
+      if (row && row.status !== status) {
+        await notify(row.author_id, actor, "moderation",
+          action === "approve"
+            ? `Your ${targetType} was approved and is now visible.`
+            : `Your ${targetType} was hidden by a moderator.`,
+          href);
+      }
+    } else if (targetType === "post" && (action === "pin" || action === "unpin")) {
+      await db.prepare("UPDATE community_posts SET pinned = ?, updated_at = ? WHERE id = ?")
+        .bind(action === "pin" ? 1 : 0, now(), targetId).run();
+    }
   }
-  return moderationQueue();
+  return opts.skipQueue ? { posts: [], comments: [], items: [] } : moderationQueue();
 }
 
-// Bulk approve/hide for the queue (audit C8). Returns affected count.
+// Bulk approve/hide for the queue (audit C8). Resolves attached reports
+// and notifies authors/reporters, same as single moderate().
 export async function moderateBulk(
   action: "approve" | "hide",
   items: { target_type: "post" | "comment"; target_id: string }[],
+  actor = "moderator",
 ): Promise<{ count: number }> {
-  const db = await getDb();
-  const status = action === "approve" ? "published" : "hidden";
   let count = 0;
-  for (const kind of ["post", "comment"] as const) {
-    const ids = items.filter((i) => i.target_type === kind).map((i) => i.target_id);
-    for (let s = 0; s < ids.length; s += 400) {
-      const part = ids.slice(s, s + 400);
-      const ph = part.map(() => "?").join(",");
-      const table = kind === "post" ? "community_posts" : "community_comments";
-      const extra = kind === "post" ? ", updated_at = ?" : "";
-      const binds = kind === "post" ? [status, now(), ...part] : [status, ...part];
-      const res = await db.prepare(`UPDATE ${table} SET status = ?${extra} WHERE id IN (${ph}) AND status = 'pending'`).bind(...binds).run();
-      count += (res as { meta?: { changes?: number } }).meta?.changes ?? part.length;
-    }
+  for (const item of items.slice(0, 500)) {
+    await moderate(action, item.target_type, item.target_id, actor, { skipQueue: true });
+    count++;
   }
   return { count };
 }
@@ -675,16 +786,52 @@ export async function deletePost(userId: string, role: number, postId: string): 
   return true;
 }
 
-export async function editComment(userId: string, commentId: string, body: string): Promise<boolean> {
-  const text = body.trim();
-  if (!text || text.length > 2000) return false;
-  await assertActiveMember({ id: userId, role: 0 }).catch(() => { throw new Error("inactive"); });
+/** Pure: does an edit need to go back into the hold queue? Spam verdict
+ *  or newly added links by an untrusted author. Unit-tested. */
+export function editNeedsHold(input: {
+  spamHold: boolean; oldLinks: number; newLinks: number; trusted: boolean; role: number;
+}): boolean {
+  if (input.role >= 20 || input.trusted) return false;
+  return input.spamHold || input.newLinks > input.oldLinks;
+}
+
+async function editVerdict(
+  author: { id: string; role: number }, oldText: string, newText: string,
+): Promise<ModerationVerdict> {
+  const { checkSpam, countLinks } = await import("./spam");
   const db = await getDb();
-  const row = await db.prepare("SELECT author_id FROM community_comments WHERE id = ? AND deleted_at IS NULL")
-    .bind(commentId).first<{ author_id: string }>();
-  if (!row || row.author_id !== userId) return false;
-  await db.prepare("UPDATE community_comments SET body = ? WHERE id = ?").bind(text, commentId).run();
-  return true;
+  const m = await db.prepare(
+    "SELECT trusted, joined_at FROM community_memberships WHERE community_id = ? AND user_id = ?",
+  ).bind(COMMUNITY_ID, author.id).first<{ trusted: number; joined_at: string }>();
+  const spam = checkSpam(newText, { joinedAt: m?.joined_at, trusted: m?.trusted === 1 });
+  if (editNeedsHold({
+    spamHold: spam.hold, oldLinks: countLinks(oldText), newLinks: countLinks(newText),
+    trusted: m?.trusted === 1, role: author.role,
+  })) {
+    return { status: "pending", hold_reason: spam.hold ? `spam: ${spam.reason}` : "edit: added links" };
+  }
+  return { status: "published", hold_reason: "" };
+}
+
+export async function editComment(
+  userId: string, commentId: string, body: string, role = 0,
+): Promise<{ ok: boolean; status?: string }> {
+  const text = body.trim();
+  if (!text || text.length > 2000) return { ok: false };
+  await assertActiveMember({ id: userId, role });
+  await assertPlanCanWrite(userId, role);
+  const db = await getDb();
+  const row = await db.prepare("SELECT author_id, body, status FROM community_comments WHERE id = ? AND deleted_at IS NULL")
+    .bind(commentId).first<{ author_id: string; body: string; status: string }>();
+  if (!row || row.author_id !== userId) return { ok: false };
+  // Edit re-check (Contract 1): a clean published comment edited into
+  // spam/link-flood goes back to the hold queue, never stays live.
+  const verdict = row.status === "hidden"
+    ? { status: "hidden", hold_reason: "" }
+    : await editVerdict({ id: userId, role }, row.body, text);
+  await db.prepare("UPDATE community_comments SET body = ?, status = ?, hold_reason = ? WHERE id = ?")
+    .bind(text, verdict.status, verdict.hold_reason, commentId).run();
+  return { ok: true, status: verdict.status };
 }
 export async function deleteComment(userId: string, role: number, commentId: string): Promise<boolean> {
   const db = await getDb();
@@ -696,18 +843,26 @@ export async function deleteComment(userId: string, role: number, commentId: str
   return true;
 }
 
-// Edit own post only (author, never staff-on-behalf). Sets edited_at label.
+// Edit own post only (author, never staff-on-behalf). Sets edited_at
+// label. Edit re-check: spam/new-link edits of a published post go
+// back to the hold queue; grace read-only is enforced.
 export async function editPost(
   userId: string,
   input: { post_id: string; title: string; body: string; image_url?: string },
-): Promise<boolean> {
-  await assertActiveMember({ id: userId, role: 0 });
+  role = 0,
+): Promise<{ ok: boolean; status?: string }> {
+  await assertActiveMember({ id: userId, role });
+  await assertPlanCanWrite(userId, role);
   const db = await getDb();
-  const row = await db.prepare("SELECT author_id, image_url FROM community_posts WHERE id = ? AND deleted_at IS NULL")
-    .bind(input.post_id).first<{ author_id: string; image_url: string }>();
-  if (!row || row.author_id !== userId) return false;
+  const row = await db.prepare("SELECT author_id, image_url, title, body, status FROM community_posts WHERE id = ? AND deleted_at IS NULL")
+    .bind(input.post_id).first<{ author_id: string; image_url: string; title: string; body: string; status: string }>();
+  if (!row || row.author_id !== userId) return { ok: false };
+  const verdict = row.status === "hidden"
+    ? { status: "hidden", hold_reason: "" }
+    : await editVerdict({ id: userId, role }, `${row.title} ${row.body}`, `${input.title} ${input.body}`);
   await db.prepare(
-    "UPDATE community_posts SET title = ?, body = ?, image_url = ?, edited_at = ?, updated_at = ? WHERE id = ?",
-  ).bind(input.title, input.body, input.image_url ?? row.image_url ?? "", now(), now(), input.post_id).run();
-  return true;
+    "UPDATE community_posts SET title = ?, body = ?, image_url = ?, edited_at = ?, updated_at = ?, status = ?, hold_reason = ? WHERE id = ?",
+  ).bind(input.title, input.body, input.image_url ?? row.image_url ?? "", now(), now(),
+    verdict.status, verdict.hold_reason, input.post_id).run();
+  return { ok: true, status: verdict.status };
 }

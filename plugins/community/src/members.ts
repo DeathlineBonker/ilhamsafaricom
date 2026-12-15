@@ -102,6 +102,35 @@ export async function memberDetail(userId: string): Promise<MemberDetail | null>
   };
 }
 
+
+/** Hide (or purge) a banned member's published content. Hide is
+ *  reversible by unban+approve; purge soft-deletes. */
+export async function hideMemberContent(userId: string, purge = false): Promise<{ posts: number; comments: number }> {
+  const db = await getDb();
+  const now = new Date().toISOString();
+  const postSql = purge
+    ? "UPDATE community_posts SET status = 'hidden', deleted_at = ?, hold_reason = 'author_banned' WHERE community_id = ? AND author_id = ? AND deleted_at IS NULL"
+    : "UPDATE community_posts SET status = 'hidden', hold_reason = 'author_banned' WHERE community_id = ? AND author_id = ? AND status IN ('published', 'pending') AND deleted_at IS NULL";
+  const commentSql = purge
+    ? "UPDATE community_comments SET status = 'hidden', deleted_at = ?, hold_reason = 'author_banned' WHERE community_id = ? AND author_id = ? AND deleted_at IS NULL"
+    : "UPDATE community_comments SET status = 'hidden', hold_reason = 'author_banned' WHERE community_id = ? AND author_id = ? AND status IN ('published', 'pending') AND deleted_at IS NULL";
+  const binds = purge ? [now, COMMUNITY_ID, userId] : [COMMUNITY_ID, userId];
+  const p = await db.prepare(postSql).bind(...binds).run() as { meta?: { changes?: number } };
+  const c = await db.prepare(commentSql).bind(...binds).run() as { meta?: { changes?: number } };
+  return { posts: p.meta?.changes ?? 0, comments: c.meta?.changes ?? 0 };
+}
+
+async function writeTombstone(actor: string, userId: string, kind: "ban" | "removed", hideContent: boolean) {
+  const db = await getDb();
+  await db.prepare(
+    `INSERT INTO community_bans (community_id, user_id, kind, banned_by, hide_content, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(community_id, user_id) DO UPDATE SET kind = excluded.kind,
+       banned_by = excluded.banned_by, hide_content = excluded.hide_content,
+       created_at = excluded.created_at`,
+  ).bind(COMMUNITY_ID, userId, kind, actor, hideContent ? 1 : 0, new Date().toISOString()).run();
+}
+
 export async function setTrusted(actor: string, userId: string, trusted: boolean): Promise<MemberDetail | null> {
   const db = await getDb();
   await db
@@ -119,7 +148,7 @@ export async function setTrusted(actor: string, userId: string, trusted: boolean
 //   cannot rejoin (ensureMember INSERT OR IGNORE keeps the ban) until unbanned.
 // - removed: membership + overrides deleted; the person may sign up again later
 //   as a fresh Standard member. Posts/comments/progress history are kept.
-export async function setStatus(actor: string, userId: string, status: string): Promise<MemberDetail | null> {
+export async function setStatus(actor: string, userId: string, status: string, opts: { hideContent?: boolean; purgeContent?: boolean } = {}): Promise<MemberDetail | null> {
   const db = await getDb();
   // The explicit owner can never be banned/removed out from under the
   // community; transfer ownership first.
@@ -132,11 +161,20 @@ export async function setStatus(actor: string, userId: string, status: string): 
     await logAdmin(actor, "member.removed", userId);
     return null;
   }
+  if (status === "banned") {
+    await writeTombstone(actor, userId, "ban", !!opts.hideContent);
+    if (opts.hideContent || opts.purgeContent) await hideMemberContent(userId, !!opts.purgeContent);
+  }
+  if (status === "active") {
+    await db.prepare("DELETE FROM community_bans WHERE community_id = ? AND user_id = ?")
+      .bind(COMMUNITY_ID, userId).run();
+  }
   await db
     .prepare("UPDATE community_memberships SET status = ? WHERE community_id = ? AND user_id = ?")
     .bind(status, COMMUNITY_ID, userId)
     .run();
-  await logAdmin(actor, `member.${status}`, userId);
+  await logAdmin(actor, `member.${status}`, userId,
+    opts.hideContent ? "content hidden" : opts.purgeContent ? "content purged" : "");
   return memberDetail(userId);
 }
 
@@ -182,7 +220,7 @@ export type BulkMemberAction = "tier" | "trust" | "untrust" | "ban" | "remove";
 // matching the filter when allFiltered. One admin-log entry with the count.
 export async function bulkMembers(
   actor: string,
-  opts: { ids?: string[]; allFiltered?: boolean; query: MemberQuery; action: BulkMemberAction; slot?: string; durationDays?: number | null },
+  opts: { ids?: string[]; allFiltered?: boolean; query: MemberQuery; action: BulkMemberAction; slot?: string; durationDays?: number | null; hideContent?: boolean },
 ): Promise<{ count: number }> {
   const db = await getDb();
   let ids = [...new Set(opts.ids ?? [])];
@@ -218,6 +256,12 @@ export async function bulkMembers(
     await logAdmin(actor, `member.bulk-tier.${slot}`,
       `${count} members ${duration === null ? "lifetime" : `${duration}d`}`);
     return { count };
+  }
+  if (opts.action === "ban" || opts.action === "remove") {
+    for (const id of ids) {
+      await writeTombstone(actor, id, opts.action === "ban" ? "ban" : "removed", !!opts.hideContent);
+      if (opts.hideContent) await hideMemberContent(id);
+    }
   }
   for (const part of chunks(ids)) {
     const ph = part.map(() => "?").join(",");

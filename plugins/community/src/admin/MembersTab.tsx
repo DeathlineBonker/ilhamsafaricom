@@ -34,6 +34,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
   // was two confusing buttons. target: single member or bulk selection.
   const [removing, setRemoving] = useState<null | { bulk: boolean }>(null);
   const [removeMode, setRemoveMode] = useState<"remove" | "ban">("remove");
+  const [hideContent, setHideContent] = useState(true);
   const [result, setResult] = useState<MemberListResult | null>(null);
   const [detail, setDetail] = useState<MemberDetail | null>(null);
   const [error, setError] = useState("");
@@ -155,7 +156,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
     setBusy(`bulk:${action}`);
     try {
       const out = await call<{ count: number }>("members", {
-        action: "bulk",
+        action: "bulk", hide_content: hideContent,
         bulk_action: action,
         slot: action === "tier" ? bulkTier : undefined,
         duration_days: action === "tier" ? grantDurationDays : undefined,
@@ -544,6 +545,14 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                 <span className="cm-pickrow-sub">Blocked: no posting, commenting, tier access, or rejoining until you unban.</span>
               </span>
             </label>
+            <label className="cm-pickrow">
+              <input type="checkbox" checked={hideContent}
+                onChange={(e) => setHideContent(e.target.checked)} />
+              <span>
+                <strong>Also hide their posts and comments</strong>
+                <span className="cm-pickrow-sub">Recommended for spam. Hidden content can be approved back from the moderation queue.</span>
+              </span>
+            </label>
             <div className="cm-actions">
               <button type="button" className="cm-danger-solid" disabled={!!busy}
                 onClick={() => {
@@ -552,7 +561,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                   setRemoving(null);
                   if (isBulk) void bulk(mode, mode === "ban" ? "Ban" : "Remove", true, true);
                   else if (detail) void act(
-                    { action: "status", user_id: detail.user_id, status: mode === "ban" ? "banned" : "removed" },
+                    { action: "status", user_id: detail.user_id, status: mode === "ban" ? "banned" : "removed", hide_content: hideContent },
                     mode === "ban" ? "Member banned." : "Member removed.",
                   );
                 }}>

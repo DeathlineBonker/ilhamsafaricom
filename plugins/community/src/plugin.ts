@@ -144,13 +144,14 @@ export function createPlugin() {
         input: moderationInputSchema,
         permission: "comments:moderate",
         request: { body: "json" },
-        handler: async (ctx: { input: unknown }) => {
+        handler: async (ctx: any) => {
           const i = moderationInputSchema.parse(ctx.input);
           const f = await feed();
+          const actor = String(ctx.user?.id ?? ctx.user?.email ?? "moderator");
           if ((i.action === "bulk-approve" || i.action === "bulk-hide") && i.items?.length)
-            return f.moderateBulk(i.action === "bulk-approve" ? "approve" : "hide", i.items);
+            return f.moderateBulk(i.action === "bulk-approve" ? "approve" : "hide", i.items, actor);
           if (i.target_type && i.target_id)
-            return f.moderate(i.action as never, i.target_type, i.target_id);
+            return f.moderate(i.action as never, i.target_type, i.target_id, actor);
           return { count: 0 };
         },
       },
@@ -383,7 +384,7 @@ export function createPlugin() {
           const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
           if (i.action === "detail" && i.user_id) return m.memberDetail(i.user_id);
           if (i.action === "trusted" && i.user_id) return m.setTrusted(actor, i.user_id, i.trusted === true);
-          if (i.action === "status" && i.user_id && i.status) return m.setStatus(actor, i.user_id, i.status);
+          if (i.action === "status" && i.user_id && i.status) return m.setStatus(actor, i.user_id, i.status, { hideContent: i.hide_content });
           if (i.action === "transfer-owner" && i.user_id) {
             // Owner-only: transferOwnership rejects anyone but the
             // current explicit owner (staff role alone is not enough).
@@ -393,7 +394,7 @@ export function createPlugin() {
           }
           if (i.action === "export") return m.exportMembers(i);
           if (i.action === "bulk" && i.bulk_action)
-            return m.bulkMembers(actor, { ids: i.ids, allFiltered: i.all_filtered, query: i, action: i.bulk_action, slot: i.slot, durationDays: i.duration_days });
+            return m.bulkMembers(actor, { ids: i.ids, allFiltered: i.all_filtered, query: i, action: i.bulk_action, slot: i.slot, durationDays: i.duration_days, hideContent: i.hide_content });
           return m.listMembers(i);
         },
       },

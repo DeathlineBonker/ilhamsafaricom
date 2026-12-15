@@ -56,9 +56,24 @@ export async function membershipStatus(communityId: string, userId: string): Pro
 
 /** P0: every member write goes through here. Staff bypass; everyone else
  *  needs an ACTIVE membership row (banned/left/non-member all blocked). */
+export async function banRecord(userId: string): Promise<{ kind: string } | null> {
+  try {
+    const db = await getDb();
+    return await db.prepare(
+      "SELECT kind FROM community_bans WHERE community_id = ? AND user_id = ?",
+    ).bind(COMMUNITY_ID, userId).first<{ kind: string }>();
+  } catch { return null; }
+}
+
 export async function assertActiveMember(user: { id: string; role?: number }): Promise<void> {
+  // A ban/removal tombstone blocks writes even for staff roles: role
+  // bypass must never resurrect a banned staff account (Contract 1).
+  const [status, ban] = await Promise.all([
+    membershipStatus(COMMUNITY_ID, user.id), banRecord(user.id),
+  ]);
+  if (ban || status === "banned")
+    throw new Error("Your membership is not active.");
   if ((user.role ?? 0) >= 20) return;
-  const status = await membershipStatus(COMMUNITY_ID, user.id);
   if (!writeAllowed(user.role ?? 0, status))
     throw new Error("Your membership is not active.");
 }
@@ -81,6 +96,14 @@ export async function ensureMember(
      WHERE c.id = ?`,
   ).bind(user.id, communityId).first<{ visibility: string; join_mode: string; status: string | null }>();
   if (!row) return null;
+  const ban = await banRecord(user.id);
+  if (ban?.kind === "ban") return "banned";
+  if (ban?.kind === "removed" && !opts.explicitJoin) return "removed";
+  if (ban?.kind === "removed" && opts.explicitJoin) {
+    const db0 = await getDb();
+    await db0.prepare("DELETE FROM community_bans WHERE community_id = ? AND user_id = ?")
+      .bind(communityId, user.id).run();
+  }
   const now = new Date().toISOString();
   // Sync the Google/provider photo into community_profiles.avatar_url:
   // insert for a new profile, update only when we have a non-empty,
@@ -219,7 +242,7 @@ export async function overviewStats() {
     (await db.prepare(sql).bind(...binds).first<{ n: number }>())?.n ?? 0;
   const since = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
   // All independent: one parallel wave instead of 9 sequential round trips.
-  const [tierRows, recent, log, memberCount, pendingPosts, pendingComments, courses, activeInvites, joined30d, coursesPublished, visRow] =
+  const [tierRows, recent, log, memberCount, pendingPosts, pendingComments, reportedTargets, courses, activeInvites, joined30d, coursesPublished, visRow] =
     await Promise.all([
       db.prepare(`SELECT ${effectiveTierSql("m.community_id", "m.user_id")} AS tier, COUNT(*) AS n
         FROM community_memberships m WHERE m.community_id = ? AND m.status = 'active' GROUP BY tier`)
@@ -234,6 +257,14 @@ export async function overviewStats() {
       countMembers(COMMUNITY_ID),
       one("SELECT COUNT(*) AS n FROM community_posts WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL", COMMUNITY_ID),
       one("SELECT COUNT(*) AS n FROM community_comments WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL", COMMUNITY_ID),
+      one(`SELECT COUNT(*) AS n FROM (
+             SELECT target_type, target_id FROM community_reports
+             WHERE community_id = ? AND status = 'open'
+               AND NOT (target_type = 'post' AND target_id IN
+                 (SELECT id FROM community_posts WHERE status = 'pending'))
+               AND NOT (target_type = 'comment' AND target_id IN
+                 (SELECT id FROM community_comments WHERE status = 'pending'))
+             GROUP BY target_type, target_id)`, COMMUNITY_ID),
       one("SELECT COUNT(*) AS n FROM community_courses WHERE community_id = ?", COMMUNITY_ID),
       one("SELECT COUNT(*) AS n FROM community_invites WHERE community_id = ? AND status = 'active'", COMMUNITY_ID),
       one("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND joined_at >= ?", COMMUNITY_ID, since),
@@ -242,7 +273,7 @@ export async function overviewStats() {
     ]);
   return {
     member_count: memberCount,
-    waiting: pendingPosts + pendingComments,
+    waiting: pendingPosts + pendingComments + reportedTargets,
     courses,
     courses_published: coursesPublished,
     visibility: visRow?.visibility ?? "public",

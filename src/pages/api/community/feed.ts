@@ -75,8 +75,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
       return json({ prefs: await updatePrefs(user.id, patch) });
     }
     if (body.action === "edit-post") {
-      const ok = await editPost(user.id, editPostSchema.parse(body));
-      return json({ ok }, ok ? 200 : 403);
+      const out = await editPost(user.id, editPostSchema.parse(body), user.role ?? 10);
+      return json(out, out.ok ? 200 : 403);
     }
     if (body.action === "create-comment") {
       return json(await createComment(author, createCommentSchema.parse(body)));
@@ -116,8 +116,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
     if (body.action === "edit-comment") {
       const b = body as { comment_id?: string; body?: string };
       if (!b.comment_id || !b.body) return json({ error: "Missing comment" }, 400);
-      const ok = await editComment(user.id, b.comment_id, b.body);
-      return json({ ok }, ok ? 200 : 403);
+      const out = await editComment(user.id, b.comment_id, b.body, user.role ?? 10);
+      return json(out, out.ok ? 200 : 403);
     }
     if (body.action === "delete-comment") {
       const commentId = (body as { comment_id?: string }).comment_id;
@@ -149,7 +149,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       if (!["approve", "hide", "trust"].includes(b.mod_action ?? "")
         || !["post", "comment", "member"].includes(b.target_type ?? "") || !b.target_id)
         return json({ error: "Missing moderation target" }, 400);
-      await moderate(b.mod_action as never, b.target_type as never, b.target_id);
+      await moderate(b.mod_action as never, b.target_type as never, b.target_id, user.id);
       return json({ ok: true });
     }
     if (body.action === "review-quest") {
