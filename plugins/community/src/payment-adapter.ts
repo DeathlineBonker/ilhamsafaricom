@@ -6,7 +6,7 @@
 //
 // Registration must happen in every isolate that can confirm a payment:
 // community plugin createPlugin() calls registerCommunityPaymentHandler(),
-// and src/pages/api/payment.ts (webhooks + checkout) imports this module.
+// and the payment/plan API doors import this module.
 // Registration is idempotent (the registry is a Map keyed by source
 // plugin), so calling it more than once is harmless.
 //
@@ -66,8 +66,9 @@ export function communityDedupeKey(userId: string, slot: TierSlot, offerId: stri
   return `community:${userId}:${slot}:${offerId}`;
 }
 
-/** Hosted providers return here; payment substitutes {order_id}. */
-export const COMMUNITY_RETURN_URL = `${COMMUNITY_PATH}/checkout?order={order_id}`;
+/** Where payment's page sends the buyer back to the seller. Hosted
+ *  providers return to /pay/<id> itself (payment owns that landing). */
+export const COMMUNITY_RETURN_URL = `${COMMUNITY_PATH}/plans`;
 
 export interface CheckoutPreview {
   current: ResolvedPlan;
@@ -97,7 +98,7 @@ export async function previewCommunityOrder(
 export async function createCommunityOrder(
   user: { id: string; email?: string | null; role?: number; name?: string | null },
   slot: TierSlot,
-  method: PaymentMethodId = "manual-bank",
+  method?: PaymentMethodId,
   offerId?: string,
   opts: { downgrade_mode?: "scheduled" | "immediate" } = {},
 ): Promise<Order> {
@@ -160,8 +161,8 @@ export async function createCommunityOrder(
   void import("./email").then((m) => m.notifyMemberMandatory({ userId: user.id,
     email: user.email ?? undefined, kind: "order_created",
     subject: "Payment instructions for your order",
-    body: `Your ${TIER_LABELS[slot]} order total is Rp${Number((order as any).total ?? offer.price_idr).toLocaleString("id-ID")} (exact amount, including the unique code). Transfer that exact amount to the bank account shown at checkout, then upload your proof there. The order expires at ${String((order as any).expires_at ?? "").slice(0, 16).replace("T", " ")} UTC.`,
-    ctaLabel: "Open checkout", ctaPath: `/community/sdq/checkout?order=${order.id}`,
+    body: `Your ${TIER_LABELS[slot]} order is Rp${Number(offer.price_idr).toLocaleString("id-ID")}. Open the payment page to choose how to pay — bank transfer shows the exact total (including a unique code) and account there. The order expires at ${String((order as any).expires_at ?? "").slice(0, 16).replace("T", " ")} UTC.`,
+    ctaLabel: "Open payment page", ctaPath: `/pay/${order.id}`,
     dedupeKey: `order-created:${order.id}` })).catch(() => {});
   return order;
 }
@@ -308,7 +309,7 @@ export async function rejectCommunityProof(order: ConfirmedOrder): Promise<void>
   if (email) { const { notifyProofRejected } = await import("./email");
     await notifyProofRejected({ userId: grant.userId, email, orderId: order.id }).catch(()=>0); }
   { const { notify } = await import("./notifications");
-    await notify(grant.userId, "system", "plan", "Transfer proof not accepted — upload a clearer proof", `${COMMUNITY_PATH}/checkout?order=${order.id}`); }
+    await notify(grant.userId, "system", "plan", "Transfer proof not accepted — upload a clearer proof", `/pay/${order.id}`); }
 }
 export function registerCommunityPaymentHandler(): void {
   registerConfirmationHandler(COMMUNITY_SOURCE_PLUGIN, fulfillCommunityOrder);

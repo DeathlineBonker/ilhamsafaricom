@@ -25,7 +25,7 @@ describe("P1-13 generic client errors", () => {
   });
   test("feed + payment routes use the safe mapper", () => {
     expect(src("src/pages/api/community/feed.ts")).toContain("safeErrorMessage");
-    expect(src("src/pages/api/payment.ts")).toContain("safeErrorMessage");
+    expect(src("src/pages/api/payment.ts")).toContain("safePaymentError");
   });
 });
 
@@ -81,7 +81,7 @@ describe("P1-12 rate-limit buckets + IP trust", () => {
     expect(RATE_LIMITS.webhook.binding).toBe("RL_WEBHOOK");
     const bindings = Object.values(RATE_LIMITS).map((r) => r.binding);
     expect(new Set(bindings).size).toBe(bindings.length);
-    expect(src("src/pages/api/payment.ts")).toContain('"createOrder"');
+    expect(src("src/pages/api/community/plan.ts")).toContain('"createOrder"');
     expect(src("src/pages/api/payment.ts")).toContain('"webhook"');
   });
   test("x-forwarded-for is not trusted; cf-connecting-ip is", () => {
@@ -97,12 +97,14 @@ describe("P1-7/10/14 flow wiring", () => {
     const co = src("src/pages/community/[slug]/checkout.astro");
     expect(co).not.toContain("createOrder(");
     expect(co).toContain('action: "create-order"');
-    expect(co).toContain("check_error"); // Moota outage surfaced
-    expect(co).toContain("Do <strong>not</strong>"); // expired: don't pay again
+    expect(co).toContain("/pay/${encodeURIComponent(orderId)}"); // old order links -> payment page
+    const pay = src("plugins/payment/src/PayPage.astro");
+    expect(pay).toContain("check_error"); // Moota outage surfaced
+    expect(pay).toContain("Do <strong>not</strong>"); // expired: don't pay again
   });
   test("bank-not-configured blocks order; expired recovery in orders + admin", () => {
     const orders = src("plugins/payment/src/orders.ts");
-    expect(orders).toContain("if (!isHostedMethod(method) && !settings.bankConfigured)");
+    expect(orders).toContain("method !== \"unselected\" && !isHostedMethod(method) && !settings.bankConfigured");
     expect(orders).toContain("status IN ('pending', 'expired')");
     expect(src("plugins/payment/src/admin.tsx")).toContain("Mark paid (recovery)");
   });

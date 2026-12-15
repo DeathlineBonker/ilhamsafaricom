@@ -120,7 +120,7 @@ describe("adapter order building helpers", () => {
       community_id: "sdq", tier: "vip", offer_id: "off1", duration_days: 365,
     });
     expect(communityDedupeKey("u1", "vip", "off1")).toBe("community:u1:vip:off1");
-    expect(COMMUNITY_RETURN_URL).toBe("/community/sdq/checkout?order={order_id}");
+    expect(COMMUNITY_RETURN_URL).toBe("/community/sdq/plans");
   });
   test("compat view fills legacy tier fields from metadata", () => {
     const view = communityOrderView({
@@ -139,7 +139,8 @@ describe("one-plan wiring (source guards)", () => {
   test("handler registered in createPlugin and payment route isolate", () => {
     expect(src("plugins/community/src/plugin.ts")).toContain("registerCommunityPaymentHandler()");
     expect(src("src/pages/api/payment.ts")).toContain("registerCommunityPaymentHandler()");
-    expect(src("src/pages/api/payment.ts")).toContain("createCommunityOrder");
+    expect(src("src/pages/api/community/plan.ts")).toContain("createCommunityOrder");
+    expect(src("src/pages/api/payment.ts")).not.toContain("createCommunityOrder");
     expect(src("src/pages/api/payment.ts")).not.toContain("createOrder(user");
   });
   test("no silent-lifetime grant paths remain (only revoke/leave reset)", () => {

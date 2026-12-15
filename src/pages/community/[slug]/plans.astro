@@ -209,7 +209,7 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
   };
   periodBtns.forEach((b) => b.addEventListener("click", () => setPeriod(b.dataset.periodBtn ?? "monthly")));
   const postPayment = async (body: Record<string, unknown>) => {
-    const res = await fetch("/api/payment", { method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" }, body: JSON.stringify(body) });
+    const res = await fetch("/api/community/plan", { method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" }, body: JSON.stringify(body) });
     return { res, out: (await res.json().catch(() => ({}))) as { error?: string } };
   };
   document.getElementById("downgrade-standard")?.addEventListener("click", async () => {
@@ -230,7 +230,7 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
   });
   document.getElementById("trial-btn")?.addEventListener("click", async () => {
     const msg = document.getElementById("trial-msg");
-    const res = await fetch("/api/payment", { method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" }, body: JSON.stringify({ action: "start-trial" }) });
+    const res = await fetch("/api/community/plan", { method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" }, body: JSON.stringify({ action: "start-trial" }) });
     if (res.ok) location.reload(); else if (msg) msg.textContent = "Trial unavailable.";
   });
   document.getElementById("leave-open")?.addEventListener("click", () => {

@@ -300,7 +300,7 @@ describe("A1 generic order input", () => {
   test("guest buyer with email only; defaults applied", () => {
     const n = normalizeCreateOrderInput({ buyer: { email: " a@b.c " }, snapshot });
     expect(n.buyer).toEqual({ userId: null, email: "a@b.c", name: "" });
-    expect(n.method).toBe("manual-bank");
+    expect(n.method).toBe("unselected"); // buyer chooses on /pay
     expect(n.returnUrl).toBeNull(); expect(n.dedupeKey).toBeNull(); expect(n.metadata).toEqual({});
     expect(n.snapshot.currency).toBe("IDR");
   });
@@ -387,7 +387,7 @@ describe("A1 stored-row helpers", () => {
     expect(resolveReturnUrl({ id: "o1", return_url: "/thanks?order=o1" }, "https://s.example/"))
       .toBe("https://s.example/thanks?order=o1");
     expect(resolveReturnUrl({ id: "o1", return_url: null }, "https://s.example"))
-      .toBe("https://s.example/community/sdq/checkout?order=o1");
+      .toBe("https://s.example/pay/o1");
     // {order_id} placeholder: caller cannot know the id before creation.
     expect(resolveReturnUrl({ id: "o 1", return_url: "/community/sdq/checkout?order={order_id}" }, "https://s.example"))
       .toBe("https://s.example/community/sdq/checkout?order=o%201");

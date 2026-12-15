@@ -275,7 +275,7 @@ export async function notifyProofRejected(opts: { userId: string; email: string;
     content: { subject: `[${COMMUNITY_NAME}] Transfer proof not accepted`,
       heading: "We could not accept that proof",
       body: "Your transfer proof did not match our bank record. Your order is still open — upload a clearer proof, or contact the admin. Do not transfer again unless the admin asks.",
-      ctaLabel: "Open checkout", ctaPath: `${COMMUNITY_PATH}/checkout?order=${opts.orderId}` },
+      ctaLabel: "Open payment page", ctaPath: `/pay/${opts.orderId}` },
     dedupePrefix: `proof-rejected:${opts.orderId}:${Date.now()}` });
 }
 export async function notifyRefund(opts: { userId: string; email: string; orderId: string }) {
@@ -642,7 +642,7 @@ export async function sweepOrderAlerts(): Promise<number> {
         body: r.status === "expired"
           ? "Your payment order expired. If you already transferred, open checkout and submit your proof on the same order — do not transfer again. Otherwise start a new order from Plans."
           : "Your payment order was cancelled. You can start a new order from Plans anytime.",
-        ctaLabel: "Open checkout", ctaPath: `${COMMUNITY_PATH}/checkout?order=${r.id}`,
+        ctaLabel: "Open payment page", ctaPath: `/pay/${r.id}`,
         dedupeKey: `order-${r.status}:${r.id}` });
     }
   }
