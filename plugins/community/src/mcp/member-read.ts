@@ -47,7 +47,7 @@ export const memberReadHandlers = {
       memberLevel(c.userId),
       getPrefs(c.userId),
     ]);
-    const { admin_alerts: _adminAlerts, ...memberPrefs } = prefs;
+    const { admin_alerts: _a, admin_reports: _r, admin_queue: _q, admin_payments: _p, admin_quests: _qu, admin_system: _s, ...memberPrefs } = prefs;
     return {
       ok: true,
       user_id: c.userId,
@@ -399,7 +399,7 @@ export const memberReadHandlers = {
     assertActiveMemberCaller(c);
     const prefs = await getPrefs(c.userId);
     if (c.staff) return { ok: true, preferences: prefs };
-    const { admin_alerts: _adminAlerts, ...memberPrefs } = prefs;
+    const { admin_alerts: _a, admin_reports: _r, admin_queue: _q, admin_payments: _p, admin_quests: _qu, admin_system: _s, ...memberPrefs } = prefs;
     return { ok: true, preferences: memberPrefs };
   },
 

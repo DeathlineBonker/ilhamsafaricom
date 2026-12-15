@@ -74,6 +74,7 @@ export function createPlugin() {
         await sweepTierExpiryReminders().catch(()=>0);
         const { sweepEventReminders } = await import("./email");
         await sweepEventReminders().catch(()=>0);
+        await (await import("./email")).sweepOrderAlerts().catch(()=>0);
         await drainOutbox((msg) => ctx.email.send(msg));
       },
     },

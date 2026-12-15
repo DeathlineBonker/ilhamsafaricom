@@ -79,7 +79,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
     if (body.action === "update-email-prefs") {
       const b = body as Record<string, unknown>;
       const patch: Record<string, boolean> = {};
-      for (const k of ["announcements", "quests", "admin_alerts", "welcome", "email_all"])
+      for (const k of ["announcements", "quests", "events", "comments", "level_up", "admin_alerts", "admin_reports", "admin_queue", "admin_payments", "admin_quests", "admin_system", "welcome", "email_all"])
         if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
       const patch2: any = { ...patch };
       if (Array.isArray(b.category_subs)) patch2.category_subs = b.category_subs;

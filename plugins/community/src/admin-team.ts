@@ -119,6 +119,10 @@ export async function setModerator(
   }
   await logAdmin(actor.userId, assign ? "moderator.assign" : "moderator.remove",
     userId, categoryId ? `category:${categoryId}` : "global", reason);
+  void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: assign ? "moderator_assigned" : "moderator_removed",
+    subject: assign ? "You are now a moderator" : "Moderator role removed",
+    body: assign ? `You were assigned as moderator${categoryId ? " for one category" : " (global)"}. Open Manage to review the queue.`
+      : "Your moderator assignment was removed." })).catch(() => {});
   return listModerators();
 }
 
@@ -194,6 +198,8 @@ export async function issueSanction(
   await logAdmin(actor.userId, `member.${kind}`, userId,
     durationHours ? `${durationHours}h` : "record", reason.trim());
   const label = kind === "warn" ? "You received a warning" : kind === "mute" ? "You are muted" : "You are on a timeout";
+  void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: `sanction_${kind}`,
+    subject: label, body: `${label}. Reason: ${reason.trim()}${expires ? ` Until ${expires.slice(0, 10)}.` : ""}` })).catch(() => {});
   await notify(userId, actor.userId, "moderation",
     `${label}: ${reason.trim()}${expires ? ` (until ${expires.slice(0, 10)})` : ""}`,
     "/community/sdq").catch(() => {});
@@ -211,5 +217,7 @@ export async function revokeSanction(actor: ActorContext, sanctionId: string, re
     "UPDATE community_member_sanctions SET revoked_at = ?, revoked_by = ? WHERE id = ?",
   ).bind(new Date().toISOString(), actor.userId, sanctionId).run();
   await logAdmin(actor.userId, `member.${row.kind}-lifted`, row.user_id, sanctionId, reason);
+  void import("./email").then((m) => m.notifyMemberMandatory({ userId: row.user_id, kind: "sanction_lifted",
+    subject: "Sanction lifted", body: `Your ${row.kind} was lifted. You can participate normally again.` })).catch(() => {});
   return { ok: true };
 }
