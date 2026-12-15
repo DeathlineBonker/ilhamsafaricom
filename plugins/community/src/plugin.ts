@@ -137,11 +137,15 @@ export function createPlugin() {
             (update.quota_standard !== undefined && update.quota_standard !== (current.quota_standard ?? 0)) ||
             (update.quota_premium !== undefined && update.quota_premium !== (current.quota_premium ?? 0)) ||
             (update.quota_vip !== undefined && update.quota_vip !== (current.quota_vip ?? 0));
-          if (trialChanged || quotaChanged) {
+          const referralChanged =
+            (update.referral_enabled !== undefined && update.referral_enabled !== (current.referral_enabled !== 0)) ||
+            (update.referral_reward_days !== undefined && update.referral_reward_days !== (current.referral_reward_days ?? 30));
+          if (trialChanged || quotaChanged || referralChanged) {
             const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await st.currentOwnerId());
             if (!isOwner) throw new Error(trialChanged
               ? "Only the community owner can change the free trial."
-              : "Only the community owner can change the daily post quota.");
+              : quotaChanged ? "Only the community owner can change the daily post quota."
+              : "Only the community owner can change referral rewards.");
           }
           const critical = criticalChanges(current, update);
           if (!Object.keys(critical).length) return st.updateCommunity(update, String(ctx.user?.id ?? "admin"), String(ctx.input?.reason ?? ""));

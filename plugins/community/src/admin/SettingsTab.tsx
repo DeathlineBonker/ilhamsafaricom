@@ -22,6 +22,8 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [trialTier, setTrialTier] = useState("premium");
   const [trialDays, setTrialDays] = useState(7);
   const [quotas, setQuotas] = useState({ standard: 0, premium: 0, vip: 0 });
+  const [referralEnabled, setReferralEnabled] = useState(true);
+  const [referralDays, setReferralDays] = useState(30);
   const [watchedWords, setWatchedWords] = useState("");
   const [automodEnabled, setAutomodEnabled] = useState(true);
   const [blockedDomains, setBlockedDomains] = useState("");
@@ -49,7 +51,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const dirty = !!summary && (
     name !== summary.community.name || description !== summary.community.description ||
     visibility !== summary.community.visibility || coverUrl !== summary.community.cover_url ||
-    joinMode !== summary.community.join_mode || trialEnabled !== (summary.community.trial_enabled !== 0) || trialTier !== (summary.community.trial_tier ?? "premium") || trialDays !== (summary.community.trial_days ?? 7) || quotas.standard !== (summary.community.quota_standard ?? 0) || quotas.premium !== (summary.community.quota_premium ?? 0) || quotas.vip !== (summary.community.quota_vip ?? 0) || watchedWords !== (summary.community.watched_words ?? "") || automodEnabled !== (summary.community.automod_enabled !== 0) || blockedDomains !== (summary.community.automod_blocked_domains ?? "") || holdShorteners !== (summary.community.automod_hold_shorteners !== 0) || mentionLimit !== (summary.community.automod_mention_limit ?? 5) || broadcastHours !== (summary.community.broadcast_min_interval_hours ?? 72) ||
+    joinMode !== summary.community.join_mode || trialEnabled !== (summary.community.trial_enabled !== 0) || trialTier !== (summary.community.trial_tier ?? "premium") || trialDays !== (summary.community.trial_days ?? 7) || quotas.standard !== (summary.community.quota_standard ?? 0) || quotas.premium !== (summary.community.quota_premium ?? 0) || quotas.vip !== (summary.community.quota_vip ?? 0) || referralEnabled !== (summary.community.referral_enabled !== 0) || referralDays !== (summary.community.referral_reward_days ?? 30) || watchedWords !== (summary.community.watched_words ?? "") || automodEnabled !== (summary.community.automod_enabled !== 0) || blockedDomains !== (summary.community.automod_blocked_domains ?? "") || holdShorteners !== (summary.community.automod_hold_shorteners !== 0) || mentionLimit !== (summary.community.automod_mention_limit ?? 5) || broadcastHours !== (summary.community.broadcast_min_interval_hours ?? 72) ||
     postingGate !== (summary.community.posting_gate ?? "first-post") || raidMode !== (summary.community.raid_mode === 1)
   );
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
@@ -69,6 +71,8 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       setTrialTier(data.community.trial_tier ?? "premium");
       setTrialDays(data.community.trial_days ?? 7);
       setQuotas({ standard: data.community.quota_standard ?? 0, premium: data.community.quota_premium ?? 0, vip: data.community.quota_vip ?? 0 });
+      setReferralEnabled(data.community.referral_enabled !== 0);
+      setReferralDays(data.community.referral_reward_days ?? 30);
       setWatchedWords(data.community.watched_words ?? "");
       setAutomodEnabled(data.community.automod_enabled !== 0);
       setBlockedDomains(data.community.automod_blocked_domains ?? "");
@@ -123,7 +127,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     try {
       const data = await call<CommunitySummary>("update", {
         name, description, visibility, cover_url: coverUrl,
-        join_mode: joinMode, trial_enabled: trialEnabled, trial_tier: trialTier, trial_days: trialDays, quota_standard: quotas.standard, quota_premium: quotas.premium, quota_vip: quotas.vip, watched_words: watchedWords, automod_enabled: automodEnabled, automod_blocked_domains: blockedDomains, automod_hold_shorteners: holdShorteners, automod_mention_limit: mentionLimit, broadcast_min_interval_hours: broadcastHours,
+        join_mode: joinMode, trial_enabled: trialEnabled, trial_tier: trialTier, trial_days: trialDays, quota_standard: quotas.standard, quota_premium: quotas.premium, quota_vip: quotas.vip, referral_enabled: referralEnabled, referral_reward_days: referralDays, watched_words: watchedWords, automod_enabled: automodEnabled, automod_blocked_domains: blockedDomains, automod_hold_shorteners: holdShorteners, automod_mention_limit: mentionLimit, broadcast_min_interval_hours: broadcastHours,
         posting_gate: postingGate, raid_mode: raidMode,
       });
       setSummary(data as never);
@@ -217,6 +221,21 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         </div>
         {!summary?.is_owner && <p className="cm-muted">Only the community owner can change the daily post quota.</p>}
         <div className="cm-actions"><button type="button" disabled={busy||!summary} onClick={()=>void save()}>Save quota</button></div>
+      </div>
+
+      <div className="cm-card">
+        <SectionHeader title="Referral reward" />
+        <p className="cm-muted">Owner only. Members share their invite link; when a new member who joined through it first pays for Premium or VIP, the member who shared gets this many days of the same plan, added to their expiry. No payout. One person counts once; self-referral never counts.</p>
+        <label style={{display:"flex",gap:10,alignItems:"center",padding:"8px 0",cursor:"pointer"}}>
+          <input type="checkbox" checked={referralEnabled} disabled={!summary?.is_owner} onChange={(e)=>setReferralEnabled(e.target.checked)} />
+          <span><strong>Referral rewards on</strong></span>
+        </label>
+        <div className="cm-field"><label>Reward days per paying referral</label>
+          <input type="number" min={1} max={365} step={1} inputMode="numeric" value={referralDays}
+            disabled={!summary?.is_owner||!referralEnabled}
+            onChange={(e)=>setReferralDays(Math.max(1,Math.min(365,Math.floor(Number(e.target.value)||30))))} /></div>
+        {!summary?.is_owner && <p className="cm-muted">Only the community owner can change referral rewards.</p>}
+        <div className="cm-actions"><button type="button" disabled={busy||!summary} onClick={()=>void save()}>Save referral</button></div>
       </div>
 
       <div className="cm-card">

@@ -269,6 +269,9 @@ export async function fulfillCommunityOrder(order: ConfirmedOrder, actor: string
     if (email) await notifyPlanActive({ userId: grant.userId, email, tierLabel: TIER_LABELS[grant.slot], orderId: order.id }).catch(()=>0);
     const { notify } = await import("./notifications");
     await notify(grant.userId, "system", "plan", `Your ${TIER_LABELS[grant.slot]} plan is active`, `${COMMUNITY_PATH}/plans`); }
+  // Simple referral: first paid order pays the sharer (best-effort,
+  // never fails fulfillment; claim is atomic + retry-safe).
+  await import("./referral").then((m) => m.rewardReferral(grant.userId, grant.slot, order.id)).catch(() => false);
 }
 
 async function buyerEmail(userId: string, order: ConfirmedOrder) {
@@ -297,6 +300,7 @@ export async function refundCommunityOrder(order: ConfirmedOrder, actor: string)
     await notifyRefund({ userId: grant.userId, email, orderId: order.id }).catch(()=>0); }
   { const { notify } = await import("./notifications");
     await notify(grant.userId, "system", "plan", "Your order was refunded and its access removed", `${COMMUNITY_PATH}/plans`); }
+  await import("./referral").then((m) => m.revokeReferralForOrder(order.id)).catch(() => {});
 }
 export async function rejectCommunityProof(order: ConfirmedOrder): Promise<void> {
   const grant = parseCommunityOrderGrant(order);

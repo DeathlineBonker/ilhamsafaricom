@@ -9,6 +9,7 @@ import { TIER_LABELS, avatarUrlFromIdentity, type TierSlot } from "../../../../p
 import { memberActivityCounts, memberLevel } from "../../../../plugins/community/src/gamification";
 import { memberTier } from "../../../../plugins/community/src/tiers";
 import { countMembers, ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
+import { referralStats } from "../../../../plugins/community/src/referral";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
@@ -18,6 +19,8 @@ const user = Astro.locals.user;
 if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/profile`)}`);
 const memberStatus = await ensureMember(community.id, user);
 const isActiveMember = memberStatus === "active" || (user.role ?? 0) >= 20;
+const referral = isActiveMember ? await referralStats(user.id).catch(() => null) : null;
+const referralLink = referral?.code ? `${Astro.url.origin}${COMMUNITY_PATH}/join?ref=${referral.code}` : "";
 const [memberCount, level, tier, viewer, activity] = await Promise.all([
   countMembers(community.id),
   memberLevel(user.id),
@@ -48,6 +51,17 @@ const joinedLabel = viewer?.joined_at
       <div><dt>Comments</dt><dd>{activity.comments}</dd></div>
       {user.email && <div class="profile-card__fact--wide"><dt>Email</dt><dd>{user.email}</dd></div>}
     </dl>
+    {referral?.enabled && referralLink && (
+      <section class="referral" aria-label="Invite friends">
+        <h2>Invite friends, earn access</h2>
+        <p>Share your link. When a friend joins and first pays for Premium or VIP, you get <strong>{referral.rewardDays} days</strong> of the same plan, added to your expiry.</p>
+        <div class="referral__row">
+          <input id="referral-link" readonly value={referralLink} aria-label="Your invite link" />
+          <button type="button" id="referral-copy">Copy</button>
+        </div>
+        <p class="referral__stats">{referral.joined} joined through your link · {referral.paying} paying · {referral.daysEarned} reward days earned</p>
+      </section>
+    )}
     <nav class="profile-card__links" aria-label="Profile">
       <a href={`${COMMUNITY_PATH}/notifications`}>Notifications</a>
       <a href={`${COMMUNITY_PATH}/plans`}>{tier === "vip" ? "Your plan" : "Upgrade plan"}</a>
@@ -55,6 +69,13 @@ const joinedLabel = viewer?.joined_at
     </nav>
   </section>
 </CommunityLayout>
+<script is:inline>
+  document.getElementById("referral-copy")?.addEventListener("click", async (e) => {
+    const input = document.getElementById("referral-link");
+    try { await navigator.clipboard.writeText(input.value); e.target.textContent = "Copied"; }
+    catch { input.select(); document.execCommand("copy"); e.target.textContent = "Copied"; }
+  });
+</script>
 
 <style>
   .profile-card { width: 100%; max-width: 480px; box-sizing: border-box; margin: 24px auto 0; padding: 36px 32px 28px; text-align: center;
@@ -69,6 +90,15 @@ const joinedLabel = viewer?.joined_at
   .profile-card__facts { width: 100%; margin: 24px 0 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 12px; text-align: left; }
   .profile-card__facts dt { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.55; }
   .profile-card__facts dd { margin: 2px 0 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+  .referral { width: 100%; margin-top: 28px; text-align: left; }
+  .referral h2 { font-size: 17px; margin: 0 0 6px; }
+  .referral p { font-size: 14px; line-height: 1.5; margin: 0 0 12px; }
+  .referral__row { display: flex; gap: 8px; }
+  .referral__row input { flex: 1; min-width: 0; min-height: 44px; padding: 0 12px; border-radius: 10px;
+    border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: transparent; color: inherit; font-size: 13px; }
+  .referral__row button { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 0;
+    background: #111; color: #fff; font-weight: 700; cursor: pointer; }
+  .referral__stats { opacity: 0.72; margin-top: 10px !important; }
   .profile-card__links { width: 100%; margin-top: 28px; display: flex; flex-direction: column; }
   .profile-card__links a { display: flex; align-items: center; justify-content: center; min-height: 48px;
     border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);

@@ -21,6 +21,7 @@ export interface Community {
   trial_enabled?: number; trial_tier?: string; trial_days?: number;
   // v26 Stage 4: daily post quota per tier (0 = unlimited).
   quota_standard?: number; quota_premium?: number; quota_vip?: number;
+  referral_enabled?: number; referral_reward_days?: number;
   watched_words?: string; broadcast_min_interval_hours?: number;
   automod_enabled?: number; automod_blocked_domains?: string;
   automod_hold_shorteners?: number; automod_mention_limit?: number;
@@ -127,6 +128,8 @@ export const updateInputSchema = z.object({
   quota_standard: z.number().int().min(0).max(1000).optional(),
   quota_premium: z.number().int().min(0).max(1000).optional(),
   quota_vip: z.number().int().min(0).max(1000).optional(),
+  referral_enabled: z.boolean().optional(),
+  referral_reward_days: z.number().int().min(1).max(365).optional(),
   watched_words: z.string().max(2000).optional(),
   automod_enabled: z.boolean().optional(),
   automod_blocked_domains: z.string().max(4000).optional(),
