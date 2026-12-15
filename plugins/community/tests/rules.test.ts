@@ -37,7 +37,7 @@ describe("relativeTime", () => {
     expect(relativeTime("2026-12-12T11:59:30Z", now)).toBe("just now");
     expect(relativeTime("2026-12-12T11:30:00Z", now)).toBe("30m ago");
     expect(relativeTime("2026-12-12T09:00:00Z", now)).toBe("3h ago");
-    expect(relativeTime("2026-12-10T12:00:00Z", now)).toBe("2d ago");
+    expect(relativeTime("2026-12-10T12:00:00Z", now)).toBe("Dec 10");
   });
 });
 

@@ -4,6 +4,7 @@
 // explicit POST to /api/payment (rate-limited). Expired orders keep a
 // recovery path: late transfers match for 72h, admin can mark paid.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, durationLabel, type TierSlot } from "../../../../plugins/community/src/rules";
@@ -89,11 +90,11 @@ const invalidOrder = !!orderId && !order;
           <div class="co-methods" role="radiogroup" aria-label="Downgrade timing">
             <label class="co-method">
               <input type="radio" name="co-downgrade" value="scheduled" checked />
-              <span><strong>After current plan ends</strong><small>Keep your paid time; {TIER_LABELS[confirmTier]} starts {currentPlan?.expires_at?.slice(0, 10)}.</small></span>
+              <span><strong>After current plan ends</strong><small>Keep your paid time; {TIER_LABELS[confirmTier]} starts {longDate(currentPlan?.expires_at!)}.</small></span>
             </label>
             <label class="co-method">
               <input type="radio" name="co-downgrade" value="immediate" />
-              <span><strong>Immediately — forfeit remaining time</strong><small>{TIER_LABELS[confirmTier]} starts now{immediatePreview && "transition" in immediatePreview && immediatePreview.transition.expires_at ? ` until ${immediatePreview.transition.expires_at.slice(0, 10)}` : ""}; your remaining {currentPlan ? TIER_LABELS[currentPlan.tier] : ""} time is lost.</small></span>
+              <span><strong>Immediately — forfeit remaining time</strong><small>{TIER_LABELS[confirmTier]} starts now{immediatePreview && "transition" in immediatePreview && immediatePreview.transition.expires_at ? ` until ${longDate(immediatePreview.transition.expires_at)}` : ""}; your remaining {currentPlan ? TIER_LABELS[currentPlan.tier] : ""} time is lost.</small></span>
             </label>
           </div>
         </>
@@ -164,7 +165,7 @@ const invalidOrder = !!orderId && !order;
       ) : <p class="co-error">Bank account is not configured yet. Contact the admin before paying.</p>}
       </>)}
       <p class="co-note">Method: <strong>{PAYMENT_METHODS[order.method]?.label ?? order.method}</strong>.
-        Order expires {order.expires_at.slice(0, 16).replace("T", " ")} UTC.</p>
+        Order expires <time datetime={order.expires_at} title={fullDateTime(order.expires_at)}>{fullDateTime(order.expires_at)}</time>.</p>
       {order.method === "xendit" || order.method === "mayar" || order.method === "stripe" || order.method === "singapay" ? (
         <p class="co-note">Already paid? Confirmation is automatic — refresh this page shortly.</p>
       ) : order.method === "moota" ? (

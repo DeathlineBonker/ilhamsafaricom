@@ -1,3 +1,4 @@
+import { longDate } from "./dates";
 // Email notifications Phase 1+2: one dispatch door + outbox queue.
 // Mailketing sends ONE recipient per API call, so every email is enqueued
 // (one row per recipient) and drained in bounded batches by the EmDash
@@ -355,7 +356,7 @@ export async function sweepTierExpiryReminders(): Promise<number> {
          AND m.tier_expires_at <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)`,
     ).bind(COMMUNITY_ID, `+${days - 1} days`, `+${days} days`).all<any>();
     for (const r of rows.results ?? []) {
-      const expiry = String(r.tier_expires_at).slice(0, 10);
+      const expiry = longDate(String(r.tier_expires_at));
       const after = r.pending_tier
         ? ` Your scheduled ${r.pending_tier} plan then starts automatically.`
         : " After that you keep read-only access for 3 days, then return to Standard. Renewing extends from your current expiry — no paid time is lost.";

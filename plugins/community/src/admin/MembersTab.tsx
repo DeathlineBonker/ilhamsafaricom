@@ -1,6 +1,7 @@
 // Members tab (Admin Depth A): search, filter, sort, pagination, detail,
 // tier/trusted/status actions, CSV export. Loads only when the tab opens.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { longDate, dateTime } from "../dates";
 import { call, callCached } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { CourseRow, MemberDetail, MemberListResult } from "../rules";
@@ -351,7 +352,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                   </select>
                 </td>
                 <td>{m.trusted ? <Badge variant="sage">Trusted</Badge> : "—"}</td>
-                <td>{m.joined_at.slice(0, 10)}</td>
+                <td>{longDate(m.joined_at)}</td>
                 <td>
                   <button
                     type="button"
@@ -387,7 +388,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
               {detail.is_owner ? <Badge variant="sage">Owner</Badge> : (detail.staff_role??0)>=20 ? <Badge variant="muted">Admin</Badge> : null}
             </h3>
             <p className="cm-muted" style={{ marginTop: 4 }}>
-              {detail.email} · joined {detail.joined_at.slice(0, 10)}{detail.tier!=='standard' ? detail.tier_expires_at ? ` · ${detail.tier} until ${detail.tier_expires_at.slice(0,10)}` : ` · Lifetime ${detail.tier}` : ' · Standard'}{detail.pending_tier ? ` · then ${detail.pending_tier} from ${detail.pending_starts_at?.slice(0,10)}` : ''}
+              {detail.email} · joined {longDate(detail.joined_at)}{detail.tier!=='standard' ? detail.tier_expires_at ? ` · ${detail.tier} until ${longDate(detail.tier_expires_at)}` : ` · Lifetime ${detail.tier}` : ' · Standard'}{detail.pending_tier ? ` · then ${detail.pending_tier} from ${longDate(detail.pending_starts_at!)}` : ''}
               {" · "}{detail.post_count} posts · {detail.comment_count} comments · {detail.lessons_done} lessons done
             </p>
 

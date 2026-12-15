@@ -1,6 +1,7 @@
 // Plans & Invites tab (Admin Depth C): live plan preview, member counts,
 // structured benefits editor, dirty state; invites with copy/expiry/max-uses/filter.
 import { useCallback, useEffect, useState } from "react";
+import { longDate, dateTime } from "../dates";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { DerivedBenefits, InviteRow, OfferRow, TierRow, TierSlot } from "../rules";
@@ -399,7 +400,7 @@ export function PlansTab({ notify, onDirtyChange, params }: {
                 {inv.uses}/{inv.max_uses} used
                 {inv.tier !== "standard"
                   ? ` · ${inv.duration_days === null ? "Lifetime access" : `${inv.duration_days} days access`}` : ""}
-                {inv.expires_at ? ` · expires ${inv.expires_at.slice(0, 10)}` : ""}
+                {inv.expires_at ? ` · expires ${longDate(inv.expires_at)}` : ""}
               </>}
               actions={inv.status === "active" && !expired ? <>
                 <button type="button" className="cm-ghost" onClick={() => {

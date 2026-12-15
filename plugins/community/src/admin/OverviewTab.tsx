@@ -2,6 +2,7 @@
 // moderation queue (paginated), recent admin actions. No zero-flash:
 // values render only after load.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { longDate, dateTime } from "../dates";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import { linkify } from "../richtext";
@@ -206,7 +207,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
                     {item.hold_reason && <Badge variant="muted">{item.hold_reason}</Badge>}
                   </>}
                   meta={<>
-                    {item.author_name || "Member"} · {item.created_at.slice(0, 16).replace("T", " ")}
+                    {item.author_name || "Member"} · {dateTime(item.created_at)}
                     {item.kind === "comment" && <> on “{item.post_title}”</>}
                     {item.excerpt && item.excerpt !== item.title && <> — <span dangerouslySetInnerHTML={{ __html: linkify(item.excerpt, { youtube: true }) }} /></>}
                     {item.reports.length > 0 && <> · Reports: {item.reports.map((r) => `${r.reason} (${r.reporter_name || "member"})`).join(", ")}</>}
@@ -248,7 +249,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
           onClose={() => setReviewing(null)}
           footer={<>
             <span className="cm-foot-note">
-              {reviewing.author_name || "Member"} · {reviewing.created_at.slice(0, 16).replace("T", " ")}
+              {reviewing.author_name || "Member"} · {dateTime(reviewing.created_at)}
             </span>
             <button type="button" className="cm-ghost" disabled={busy}
               onClick={() => void moderate("trust", "member", reviewing.author_id)}>
@@ -303,7 +304,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
             title={m.display_name || m.email}
             onClick={() => onNavigate?.("members", m.user_id)}
             badges={<Badge variant={tierVariant(m.tier)}>{TIER_LABELS[m.tier as keyof typeof TIER_LABELS] ?? m.tier}</Badge>}
-            meta={<>{m.email} · Joined {m.joined_at.slice(0, 10)} · click to manage</>}
+            meta={<>{m.email} · Joined {longDate(m.joined_at)} · click to manage</>}
           />
         ))}
       </div>}
@@ -368,7 +369,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
             <Row
               key={i}
               title={entry.action}
-              meta={<>{entry.actor_name} → {entry.target_name} · {entry.created_at.slice(0, 16).replace("T", " ")}</>}
+              meta={<>{entry.actor_name} → {entry.target_name} · {dateTime(entry.created_at)}</>}
             />
           ))}
           {log && log.total > 20 && (

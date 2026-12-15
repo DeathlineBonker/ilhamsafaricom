@@ -1,3 +1,4 @@
+import { longDate } from "./dates";
 // Pure types and validation for the Community plugin. No I/O, no bindings.
 // Testable with `bun test plugins/community/tests`.
 import { z } from "astro/zod";
@@ -490,7 +491,7 @@ export function planTransition(
         pending_starts_at: current.expires_at, pending_price_idr: null,
         price_idr: current.price_idr, duration_days: current.duration_days,
         credit_days: 0, remaining_days: round2(remaining),
-        explanation: `${TIER_LABELS[current.tier]} until ${current.expires_at.slice(0, 10)}, then Standard.` };
+        explanation: `${TIER_LABELS[current.tier]} until ${longDate(current.expires_at)}, then Standard.` };
     }
     return { ...base, action: "downgrade-immediate", tier: "standard", expires_at: null,
       price_idr: null, duration_days: null, remaining_days: round2(remaining),
@@ -514,7 +515,7 @@ export function planTransition(
     return { ...base, action: "extend", tier: current.tier, expires_at: expires,
       price_idr: price ?? current.price_idr, duration_days: duration,
       remaining_days: round2(remaining),
-      explanation: `${TIER_LABELS[current.tier]} extended to ${expires.slice(0, 10)}.` };
+      explanation: `${TIER_LABELS[current.tier]} extended to ${longDate(expires)}.` };
   }
   // Upgrade: active now, remaining value converts to credit days.
   if (tierRank(incoming.tier) > tierRank(current.tier)) {
@@ -533,8 +534,8 @@ export function planTransition(
       price_idr: price, duration_days: duration,
       credit_days: round2(credit), remaining_days: round2(remaining),
       explanation: credit > 0
-        ? `${TIER_LABELS[incoming.tier]} starts now: ${duration} days + ${round2(credit)} credit days from your remaining ${round2(remaining)} ${TIER_LABELS[current.tier]} days = until ${expires.slice(0, 10)}.`
-        : `${TIER_LABELS[incoming.tier]} starts now for ${duration} days, until ${expires.slice(0, 10)}.` };
+        ? `${TIER_LABELS[incoming.tier]} starts now: ${duration} days + ${round2(credit)} credit days from your remaining ${round2(remaining)} ${TIER_LABELS[current.tier]} days = until ${longDate(expires)}.`
+        : `${TIER_LABELS[incoming.tier]} starts now for ${duration} days, until ${longDate(expires)}.` };
   }
   // Downgrade to a lower paid plan.
   if (incoming.mode === "immediate" || current.read_only) {
@@ -551,7 +552,7 @@ export function planTransition(
     pending_starts_at: current.expires_at, pending_price_idr: price,
     price_idr: current.price_idr, duration_days: current.duration_days,
     credit_days: 0, remaining_days: round2(remaining),
-    explanation: `${TIER_LABELS[current.tier]} until ${current.expires_at.slice(0, 10)}, then ${TIER_LABELS[incoming.tier]}${duration === null ? " lifetime" : ` for ${duration} days`}.` };
+    explanation: `${TIER_LABELS[current.tier]} until ${longDate(current.expires_at)}, then ${TIER_LABELS[incoming.tier]}${duration === null ? " lifetime" : ` for ${duration} days`}.` };
 }
 
 /** v17 migration of stacked grants to one plan (fair, documented):
@@ -592,7 +593,7 @@ export function migrateStackedGrants(
     pending_price_idr: null, price_idr: basisOffer?.price_idr ?? null,
     duration_days: basisOffer?.duration_days ?? null,
     credit_days: 0, remaining_days: 0,
-    explanation: `Migrated to one plan: ${TIER_LABELS[top]}${topExpiry ? ` until ${topExpiry.slice(0, 10)}` : " lifetime"}.`,
+    explanation: `Migrated to one plan: ${TIER_LABELS[top]}${topExpiry ? ` until ${longDate(topExpiry)}` : " lifetime"}.`,
   };
   if (topExpiry === null) return out; // lifetime top covers everything
   for (const lower of tiersDesc.slice(1)) {
@@ -610,12 +611,12 @@ export function migrateStackedGrants(
       const credit = remainingLower * lowerDaily / topDaily;
       out.credit_days = round2(credit);
       out.expires_at = new Date(new Date(topExpiry).getTime() + credit * DAY_MS).toISOString();
-      out.explanation += ` Remaining ${TIER_LABELS[lower]} value converted to ${round2(credit)} ${TIER_LABELS[top]} credit days (until ${out.expires_at.slice(0, 10)}).`;
+      out.explanation += ` Remaining ${TIER_LABELS[lower]} value converted to ${round2(credit)} ${TIER_LABELS[top]} credit days (until ${longDate(out.expires_at)}).`;
     } else if (new Date(lowerExpiry) > new Date(topExpiry)) {
       out.pending_tier = lower;
       out.pending_duration_days = round2((new Date(lowerExpiry).getTime() - new Date(topExpiry).getTime()) / DAY_MS);
       out.pending_starts_at = topExpiry;
-      out.explanation += ` ${TIER_LABELS[lower]} is scheduled until ${lowerExpiry.slice(0, 10)} (furthest expiry preserved).`;
+      out.explanation += ` ${TIER_LABELS[lower]} is scheduled until ${longDate(lowerExpiry)} (furthest expiry preserved).`;
     }
     break; // only the highest lower tier can be pending/converted
   }
@@ -1116,17 +1117,7 @@ export function safeErrorMessage(e: unknown, fallback: string): string {
     return e.message;
   return fallback;
 }
-export function relativeTime(iso: string, now = Date.now()): string {
-  const diff = Math.max(0, now - new Date(iso).getTime());
-  const m = Math.floor(diff / 60000);
-  if (m < 1) return "just now";
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  const d = Math.floor(h / 24);
-  if (d < 30) return `${d}d ago`;
-  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-}
+export { displayDate as relativeTime } from "./dates";
 
 // ---------- Calendar (Slice 6): Skool events, tier-gated like courses ----------
 
