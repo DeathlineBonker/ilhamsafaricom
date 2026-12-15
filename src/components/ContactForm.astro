@@ -1,0 +1,59 @@
+---
+interface Props { locale?: string }
+const isId = Astro.props.locale === "id" || Astro.currentLocale === "id";
+const t = isId
+  ? { heading: "Kirim pesan", name: "Nama", email: "Email", message: "Pesan",
+      placeholder: "Ceritakan hasil yang kamu inginkan dan pekerjaan repetitif yang menyita waktumu…",
+      send: "Kirim pesan", sending: "Mengirim…",
+      ok: "Pesan terkirim ✓ Kami akan membalas ke emailmu.",
+      fail: "Gagal mengirim. Coba lagi, atau email hello@ilhamsafari.com." }
+  : { heading: "Send a message", name: "Name", email: "Email", message: "Message",
+      placeholder: "Tell us the outcome you want and the repetitive work eating your time…",
+      send: "Send message", sending: "Sending…",
+      ok: "Message sent ✓ We will reply to your email.",
+      fail: "Sending failed. Try again, or email hello@ilhamsafari.com." };
+---
+<section class="container contact-form" aria-labelledby="contact-form-heading">
+  <h2 id="contact-form-heading" class="section-headline">{t.heading}</h2>
+  <form id="contact-form" novalidate>
+    <label>{t.name}<input name="name" type="text" autocomplete="name" required maxlength="120" /></label>
+    <label>{t.email}<input name="email" type="email" autocomplete="email" required maxlength="254" /></label>
+    <label>{t.message}<textarea name="message" rows="6" required minlength="10" maxlength="5000" placeholder={t.placeholder}></textarea></label>
+    <label class="contact-form__hp" aria-hidden="true">Company<input name="company" type="text" tabindex="-1" autocomplete="off" /></label>
+    <button type="submit" class="btn btn-primary btn-lg">{t.send}</button>
+    <p id="contact-form-status" role="status"></p>
+  </form>
+</section>
+<script define:vars={{ locale: isId ? "id" : "en", sending: t.sending, ok: t.ok, fail: t.fail }}>
+  const form = document.getElementById("contact-form");
+  const status = document.getElementById("contact-form-status");
+  form?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector("button[type=submit]");
+    const data = Object.fromEntries(new FormData(form).entries());
+    btn.disabled = true; status.textContent = sending;
+    try {
+      const res = await fetch("/api/contact", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ ...data, locale }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || !out.success) throw new Error(out.error || fail);
+      status.textContent = ok; form.reset();
+    } catch (err) { status.textContent = err instanceof Error ? err.message : fail; }
+    btn.disabled = false;
+  });
+</script>
+<style>
+  .contact-form { padding-block: clamp(32px, 6vw, 64px); max-width: 720px; }
+  .contact-form form { display: grid; gap: 16px; margin-top: 24px; }
+  .contact-form label { display: grid; gap: 6px; font-weight: 500; }
+  .contact-form input, .contact-form textarea {
+    font: inherit; padding: 12px 14px; min-height: 44px;
+    border: 1px solid var(--color-border-strong); border-radius: var(--radius);
+    background: var(--color-surface); color: var(--color-text);
+  }
+  .contact-form__hp { position: absolute; left: -9999px; }
+  .contact-form button { justify-self: start; }
+</style>

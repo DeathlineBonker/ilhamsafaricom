@@ -61,6 +61,6 @@ export function getReadingTime(content: PortableTextBlock[] | undefined): number
 /**
  * Format reading time for display
  */
-export function formatReadingTime(minutes: number): string {
-	return `${minutes} min read`;
+export function formatReadingTime(minutes: number, locale?: string): string {
+	return locale === "id" ? `${minutes} mnt baca` : `${minutes} min read`;
 }
