@@ -4,6 +4,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import PostCard from "../../../components/community/PostCard.astro";
 import Avatar from "../../../components/community/Avatar.astro";
+import GateModal from "../../../components/community/GateModal.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
 import { TIER_LABELS, actionLevelAllowed, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, linkify, postDisplay, richExcerpt } from "../../../../plugins/community/src/rules";
@@ -80,6 +81,15 @@ const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).s
 const viewerLevel = user && !privateGate ? await memberLevel(user.id).catch(() => null) : null;
 const postMin = community.post_min_level ?? 0;
 const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, postMin);
+// Skool gate pattern: composer always visible; locked states open a modal.
+const levelLocked = !!user && isActiveMember && !canPost && !!viewerLevel;
+const levelTarget = LEVEL_THRESHOLDS[postMin - 1] ?? 0;
+const composerGate = privateGate ? null
+  : levelLocked ? "level"
+  : user && isActiveMember && ctx.read_only ? "grace"
+  : !user || !isActiveMember ? "join"
+  : null;
+const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`;
 ---
 
 <CommunityLayout
@@ -113,19 +123,37 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
       )}
     </section>
   )}
-  {isActiveMember && !privateGate && !canPost && viewerLevel && (
-    <section class="level-cta">
-      <p><strong>Posting unlocks at Level {postMin}</strong> — help others in the comments first. You are Level {viewerLevel.level} with {viewerLevel.points} of {LEVEL_THRESHOLDS[postMin - 1]} points, {pointsToLevel(viewerLevel.points, postMin)} to go. Likes on your comments earn points.</p>
-      <div class="level-cta__bar" role="progressbar" aria-valuenow={viewerLevel.points} aria-valuemax={LEVEL_THRESHOLDS[postMin - 1]} aria-label={`Progress to Level ${postMin}`}><span style={`width:${Math.min(100, Math.round(viewerLevel.points / LEVEL_THRESHOLDS[postMin - 1] * 100))}%`}></span></div>
-      <p class="level-cta__actions"><a href="#feed-list">Help in comments</a><a href={`${COMMUNITY_PATH}/quests`}>Do a quest</a><a href={`${COMMUNITY_PATH}/leaderboard`}>See levels</a></p>
-    </section>
-  )}
   {showWelcome && isActiveMember && (
     <section class="level-cta"><p><strong>Welcome in!</strong> Your first step: introduce yourself below, or pick your first quest.</p>
     <p class="level-cta__actions"><a href={`${COMMUNITY_PATH}/quests`}>First quest</a><a href={`${COMMUNITY_PATH}/classroom`}>Start learning</a></p></section>
   )}
-  {user && isActiveMember && !privateGate && ctx.read_only && (
-    <section class="level-cta"><p><strong>Read-only grace period.</strong> Your plan ended; you can keep reading for 3 days. <a href={`${COMMUNITY_PATH}/plans`}>Renew</a> to post and comment again.</p></section>
+  {composerGate && (
+    <>
+      <button type="button" class="composer-gate" data-gate-open={`gate-${composerGate}`}
+        aria-haspopup="dialog" aria-label="Write something">
+        {user
+          ? <Avatar name={user.name || user.email} avatarUrl={(user as { avatarUrl?: string | null }).avatarUrl} size={38} />
+          : <span class="composer__avatar" aria-hidden="true">?</span>}
+        <span class="composer-gate__text">Write something</span>
+      </button>
+      {composerGate === "level" && viewerLevel && (
+        <GateModal id="gate-level" title={`Posting unlocks at Level ${postMin}`}
+          body={`You need ${levelTarget} points to post in this community. Help people out in the comments. When they like your comment, you'll get a point. ${levelTarget} points unlocks posts.`}
+          progress={{ value: viewerLevel.points, max: levelTarget,
+            text: `Level ${viewerLevel.level} · ${viewerLevel.points} of ${levelTarget} points — ${pointsToLevel(viewerLevel.points, postMin)} to go` }}
+          ctaLabel="Check level on leaderboards" ctaHref={`${COMMUNITY_PATH}/leaderboard`} />
+      )}
+      {composerGate === "grace" && (
+        <GateModal id="gate-grace" title="Your plan ended"
+          body="You are in a read-only grace period: you can keep reading for 3 days. Renew your plan to post and comment again."
+          ctaLabel="Renew plan" ctaHref={`${COMMUNITY_PATH}/plans`} />
+      )}
+      {composerGate === "join" && (
+        <GateModal id="gate-join" title={`Join ${community.name}`}
+          body="Members can post, comment, and join quests. Join free, or sign in if you already have an account."
+          ctaLabel="Join or sign in" ctaHref={joinHref} />
+      )}
+    </>
   )}
   {user && isActiveMember && !privateGate && canPost && !ctx.read_only && (
     <form id="composer">
@@ -348,6 +376,9 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   .level-cta__bar span { display: block; height: 100%; background: #b7791f; border-radius: 999px; }
   .level-cta__actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px !important; }
   .level-cta__actions a { padding: 10px 16px; min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; border-radius: 8px; background: #3f5244; color: #fbf9f5; font-weight: 650; font-size: 14px; text-decoration: none; }
+  .composer-gate { display: flex; gap: 10px; align-items: center; width: 100%; box-sizing: border-box; min-height: 60px; margin-bottom: 18px; padding: 10px 14px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 12px; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+  .composer-gate:hover { background: color-mix(in srgb, currentColor 4%, transparent); }
+  .composer-gate__text { opacity: 0.55; font-size: 16px; }
   #composer { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
   #composer input, #composer textarea, #composer select {
     padding: 11px 14px; border-radius: 10px; font: inherit; color: inherit;
