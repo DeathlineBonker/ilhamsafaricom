@@ -10,6 +10,59 @@ async function postAction(body: Record<string, unknown>): Promise<Response | nul
   }).catch(() => null);
 }
 
+
+export const REPORT_REASON_OPTIONS: [string, string][] = [
+  ["spam", "Spam or scam"],
+  ["harassment", "Harassment or bullying"],
+  ["hate", "Hate speech"],
+  ["sexual", "Sexual content"],
+  ["violence", "Violence or threats"],
+  ["misinformation", "Misinformation"],
+  ["other", "Other"],
+];
+
+/** Reason picker dialog; resolves the chosen reason or null. */
+export function pickReportReason(): Promise<string | null> {
+  return new Promise((resolve) => {
+    const dialog = document.createElement("dialog");
+    dialog.setAttribute("aria-label", "Report content");
+    dialog.style.cssText = "border:1px solid rgb(0 0 0/.15);border-radius:16px;padding:20px;max-width:min(400px,calc(100vw - 32px));width:100%";
+    const title = document.createElement("h3");
+    title.textContent = "Report to moderators";
+    title.style.cssText = "margin:0 0 6px;font-size:17px";
+    const sub = document.createElement("p");
+    sub.textContent = "Why are you reporting this?";
+    sub.style.cssText = "margin:0 0 14px;font-size:14px;opacity:.7";
+    dialog.appendChild(title); dialog.appendChild(sub);
+    const list = document.createElement("div");
+    list.style.cssText = "display:flex;flex-direction:column;gap:8px";
+    for (const [value, label] of REPORT_REASON_OPTIONS) {
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.textContent = label;
+      btn.style.cssText = "min-height:44px;text-align:left;padding:10px 14px;border-radius:10px;border:1px solid rgb(0 0 0/.15);background:transparent;font:inherit;cursor:pointer";
+      btn.addEventListener("click", () => { dialog.close(); dialog.remove(); resolve(value); });
+      list.appendChild(btn);
+    }
+    const cancel = document.createElement("button");
+    cancel.type = "button"; cancel.textContent = "Cancel";
+    cancel.style.cssText = "min-height:44px;margin-top:12px;padding:10px 14px;border:0;background:transparent;font:inherit;font-weight:650;cursor:pointer";
+    cancel.addEventListener("click", () => { dialog.close(); dialog.remove(); resolve(null); });
+    dialog.appendChild(list); dialog.appendChild(cancel);
+    dialog.addEventListener("cancel", () => { dialog.remove(); resolve(null); });
+    document.body.appendChild(dialog);
+    dialog.showModal();
+  });
+}
+
+export async function reportWithReason(
+  targetType: "post" | "comment", targetId: string,
+): Promise<boolean> {
+  const reason = await pickReportReason();
+  if (!reason) return false;
+  const res = await postAction({ action: "report-content", target_type: targetType, target_id: targetId, reason });
+  return !!res?.ok;
+}
+
 export type PostCardClick = "ignore" | "open" | "new-tab";
 
 /**
@@ -91,11 +144,10 @@ export function initPostCardActions(): void {
   document.querySelectorAll("[data-report-post]").forEach((el) => {
     el.addEventListener("click", async () => {
       const btn = el as HTMLButtonElement;
-      if (!confirm("Report this post to moderators?")) return;
       btn.disabled = true;
-      const res = await postAction({ action: "report-content", target_type: "post", target_id: btn.dataset.reportPost, reason: "" });
-      btn.textContent = res?.ok ? "Reported" : "Report";
-      btn.disabled = !!res?.ok;
+      const ok = await reportWithReason("post", btn.dataset.reportPost ?? "");
+      btn.textContent = ok ? "Reported" : "Report";
+      btn.disabled = ok;
     });
   });
   document.querySelectorAll("[data-like-post]").forEach((el) => {

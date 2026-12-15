@@ -285,7 +285,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 17;
+export const SCHEMA_VERSION = 18;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -749,6 +749,23 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
         }
       }
     }
+    // v18 moderation loop: report weight/resolution, hold reasons on
+    // content, ban tombstones that survive membership removal so a
+    // banned/removed staff account cannot silently re-ensure itself.
+    await addColumn("community_reports", "weight", "weight INTEGER NOT NULL DEFAULT 1");
+    await addColumn("community_reports", "resolved_by", "resolved_by TEXT");
+    await addColumn("community_reports", "resolved_at", "resolved_at TEXT");
+    await addColumn("community_reports", "resolution", "resolution TEXT");
+    await addColumn("community_posts", "hold_reason", "hold_reason TEXT NOT NULL DEFAULT ''");
+    await addColumn("community_comments", "hold_reason", "hold_reason TEXT NOT NULL DEFAULT ''");
+    for (const statement of [
+      `CREATE TABLE IF NOT EXISTS community_bans (
+         community_id TEXT NOT NULL, user_id TEXT NOT NULL,
+         kind TEXT NOT NULL DEFAULT 'ban', banned_by TEXT NOT NULL DEFAULT '',
+         reason TEXT NOT NULL DEFAULT '', hide_content INTEGER NOT NULL DEFAULT 0,
+         created_at TEXT NOT NULL, PRIMARY KEY (community_id, user_id))`,
+      "CREATE INDEX IF NOT EXISTS idx_community_reports_target ON community_reports (community_id, target_type, target_id, status)",
+    ]) await db.prepare(statement).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

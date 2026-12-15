@@ -211,8 +211,11 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
       headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
       body: JSON.stringify({ action: "edit-post", post_id: editForm.dataset.postId, title: data.get("title"), body: data.get("body") ?? "" }),
     });
-    if (res.ok) location.reload();
-    else {
+    if (res.ok) {
+      const out = (await res.clone().json().catch(() => null)) as { status?: string } | null;
+      if (out?.status === "pending") alert("Your edit is waiting for moderator approval.");
+      location.reload();
+    } else {
       const note = editForm.querySelector(".edit-post__note") as HTMLElement;
       note.hidden = false; note.textContent = "Could not save. Try again.";
       submit.disabled = false;

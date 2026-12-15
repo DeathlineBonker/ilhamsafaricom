@@ -7,7 +7,7 @@ import { getDb, assertActiveMember } from "./store";
 const uid = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
 
-export type NotificationKind = "comment" | "like" | "quest_review" | "report";
+export type NotificationKind = "comment" | "like" | "quest_review" | "report" | "moderation";
 
 export async function notify(
   userId: string, actorId: string, kind: NotificationKind,
@@ -68,18 +68,39 @@ export async function markAllRead(userId: string): Promise<{ ok: true }> {
   return { ok: true };
 }
 
-/** Member report -> moderation. Deduped per reporter+target while open. */
+export const REPORT_REASONS = [
+  "spam", "harassment", "hate", "sexual", "violence", "misinformation", "other",
+] as const;
+export type ReportReason = (typeof REPORT_REASONS)[number];
+export const AUTO_HIDE_WEIGHT = 5;
+
+/** Pure: reporter weight. Staff report alone can auto-hide; trusted and
+ *  established members count more; a fresh account counts least. */
+export function reportWeight(input: { role?: number; trusted?: boolean; points?: number }): number {
+  if ((input.role ?? 0) >= 20) return AUTO_HIDE_WEIGHT;
+  if (input.trusted) return 3;
+  if ((input.points ?? 0) >= 100) return 2;
+  return 1;
+}
+export function shouldAutoHide(totalWeight: number): boolean {
+  return totalWeight >= AUTO_HIDE_WEIGHT;
+}
+
+/** Member report -> moderation queue. Deduped per reporter+target while
+ *  open. Weighted: crossing AUTO_HIDE_WEIGHT hides the content pending
+ *  review (hold_reason='reported') and notifies the author. */
 export async function reportContent(
   reporter: { id: string; role?: number },
   targetType: "post" | "comment", targetId: string, reason: string,
-): Promise<{ ok: true; already?: boolean }> {
+): Promise<{ ok: true; already?: boolean; auto_hidden?: boolean }> {
   await assertActiveMember(reporter);
   const db = await getDb();
+  const cleanReason = (REPORT_REASONS as readonly string[]).includes(reason) ? reason : "other";
   const target = targetType === "post"
-    ? await db.prepare("SELECT author_id FROM community_posts WHERE id = ? AND community_id = ? AND deleted_at IS NULL")
-        .bind(targetId, COMMUNITY_ID).first<{ author_id: string }>()
-    : await db.prepare("SELECT author_id, post_id FROM community_comments WHERE id = ? AND community_id = ? AND deleted_at IS NULL")
-        .bind(targetId, COMMUNITY_ID).first<{ author_id: string; post_id: string }>();
+    ? await db.prepare("SELECT author_id, status, slug FROM community_posts WHERE id = ? AND community_id = ? AND deleted_at IS NULL")
+        .bind(targetId, COMMUNITY_ID).first<{ author_id: string; status: string; slug: string | null }>()
+    : await db.prepare("SELECT author_id, post_id, status FROM community_comments WHERE id = ? AND community_id = ? AND deleted_at IS NULL")
+        .bind(targetId, COMMUNITY_ID).first<{ author_id: string; post_id: string; status: string }>();
   if (!target) throw new Error("Content not found");
   if (target.author_id === reporter.id) throw new Error("You cannot report your own content");
   const existing = await db.prepare(
@@ -87,16 +108,43 @@ export async function reportContent(
        AND target_type = ? AND target_id = ? AND status = 'open'`,
   ).bind(COMMUNITY_ID, reporter.id, targetType, targetId).first<{ id: string }>();
   if (existing) return { ok: true, already: true };
+  const me = await db.prepare(
+    "SELECT trusted, points_total, staff_role FROM community_memberships WHERE community_id = ? AND user_id = ?",
+  ).bind(COMMUNITY_ID, reporter.id).first<{ trusted: number; points_total: number; staff_role: number }>();
+  const weight = reportWeight({
+    role: Math.max(reporter.role ?? 0, me?.staff_role ?? 0),
+    trusted: me?.trusted === 1, points: me?.points_total ?? 0,
+  });
   await db.prepare(
     `INSERT INTO community_reports
-       (id, community_id, reporter_id, target_type, target_id, reason, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'open', ?)`,
-  ).bind(uid(), COMMUNITY_ID, reporter.id, targetType, targetId, reason.slice(0, 500), now()).run();
-  // Phase 2: admin alert (queued email + in-app kind 'report' now used).
-  void import("./email").then((m) => m.notifyReport({
-    reportKey: `${targetType}:${targetId}`, targetType, reporterId: reporter.id,
-  })).catch(() => {});
-  return { ok: true };
+       (id, community_id, reporter_id, target_type, target_id, reason, status, weight, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
+  ).bind(uid(), COMMUNITY_ID, reporter.id, targetType, targetId, cleanReason, weight, now()).run();
+  const total = await db.prepare(
+    `SELECT COALESCE(SUM(weight), 0) AS w FROM community_reports
+     WHERE community_id = ? AND target_type = ? AND target_id = ? AND status = 'open'`,
+  ).bind(COMMUNITY_ID, targetType, targetId).first<{ w: number }>();
+  let autoHidden = false;
+  if (shouldAutoHide(total?.w ?? 0) && target.status === "published") {
+    const table = targetType === "post" ? "community_posts" : "community_comments";
+    await db.prepare(`UPDATE ${table} SET status = 'hidden', hold_reason = 'reported' WHERE id = ?`)
+      .bind(targetId).run();
+    autoHidden = true;
+    const href = targetType === "post"
+      ? `/community/sdq/feed/${(target as { slug?: string | null }).slug ?? targetId}`
+      : `/community/sdq/feed/${(target as { post_id?: string }).post_id ?? ""}`;
+    await notify(target.author_id, reporter.id, "moderation",
+      `Your ${targetType} was hidden after member reports and is waiting for moderator review.`, href);
+  }
+  // Alert staff on the first open report and again if it auto-hides;
+  // intermediate reports just join the queue (no email flood).
+  if ((total?.w ?? 0) === weight || autoHidden) {
+    void import("./email").then((m) => m.notifyReport({
+      reportKey: `${targetType}:${targetId}:${autoHidden ? "hidden" : "open"}:${now().slice(0, 10)}`,
+      targetType, reporterId: reporter.id,
+    })).catch(() => {});
+  }
+  return { ok: true, auto_hidden: autoHidden };
 }
 
 export async function openReportCount(): Promise<number> {

@@ -19,6 +19,11 @@ interface QueueItem {
   post_id: string;
   post_title: string;
   created_at: string;
+  status: string;
+  hold_reason: string;
+  report_count: number;
+  report_weight: number;
+  reports: { id: string; reason: string; weight: number; reporter_name: string; created_at: string }[];
 }
 interface Queue {
   items: QueueItem[];
@@ -196,18 +201,26 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
                   badges={<>
                     <Badge variant="muted">{item.kind === "post" ? "Post" : "Comment"}</Badge>
                     {item.category_label && <Badge variant="neutral">{item.category_label}</Badge>}
+                    {item.report_count > 0 && <Badge variant="neutral">Reported ×{item.report_count} · weight {item.report_weight}</Badge>}
+                    {item.status === "hidden" && <Badge variant="muted">Auto-hidden</Badge>}
+                    {item.hold_reason && <Badge variant="muted">{item.hold_reason}</Badge>}
                   </>}
                   meta={<>
                     {item.author_name || "Member"} · {item.created_at.slice(0, 16).replace("T", " ")}
                     {item.kind === "comment" && <> on “{item.post_title}”</>}
                     {item.excerpt && item.excerpt !== item.title && <> — <span dangerouslySetInnerHTML={{ __html: linkify(item.excerpt, { youtube: true }) }} /></>}
+                    {item.reports.length > 0 && <> · Reports: {item.reports.map((r) => `${r.reason} (${r.reporter_name || "member"})`).join(", ")}</>}
                     {" · "}
                     <a href={`/community/sdq/feed/${item.post_id}`} target="_blank" rel="noreferrer"
                       onClick={(e) => e.stopPropagation()}>View post ↗</a>
                   </>}
                   actions={<>
                     <button type="button" className="cm-ghost" disabled={busy}
-                      onClick={(e) => { e.stopPropagation(); void moderate("approve", item.kind, item.id); }}>Approve</button>
+                      onClick={(e) => { e.stopPropagation(); void moderate("approve", item.kind, item.id); }}>{item.status === "published" ? "Keep" : "Approve"}</button>
+                    {item.report_count > 0 && item.status === "published" && (
+                      <button type="button" className="cm-ghost" disabled={busy}
+                        onClick={(e) => { e.stopPropagation(); void moderate("dismiss", item.kind, item.id); }}>Dismiss reports</button>
+                    )}
                     <button type="button" className="cm-ghost" disabled={busy}
                       onClick={(e) => { e.stopPropagation(); void moderate("hide", item.kind, item.id); }}>Hide</button>
                     <button type="button" className="cm-ghost" disabled={busy}
@@ -245,9 +258,15 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
               onClick={() => void moderate("hide", reviewing.kind, reviewing.id)}>
               Hide
             </button>
+            {reviewing.report_count > 0 && reviewing.status === "published" && (
+              <button type="button" className="cm-ghost" disabled={busy}
+                onClick={() => void moderate("dismiss", reviewing.kind, reviewing.id)}>
+                Dismiss reports
+              </button>
+            )}
             <button type="button" disabled={busy}
               onClick={() => void moderate("approve", reviewing.kind, reviewing.id)}>
-              Approve
+              {reviewing.status === "published" ? "Keep" : "Approve"}
             </button>
           </>}
         >
@@ -258,6 +277,11 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
           <h3 style={{ margin: "12px 0 8px", fontSize: 18 }}>{reviewing.title}</h3>
           {reviewing.kind === "comment" && (
             <p className="cm-muted">On “{reviewing.post_title}”</p>
+          )}
+          {reviewing.hold_reason && <p className="cm-muted">Held: {reviewing.hold_reason}</p>}
+          {reviewing.reports.length > 0 && (
+            <p className="cm-muted">Reports ({reviewing.report_count}, weight {reviewing.report_weight}):{" "}
+              {reviewing.reports.map((r) => `${r.reason} by ${r.reporter_name || "member"}`).join(" · ")}</p>
           )}
           {reviewing.excerpt && reviewing.excerpt !== reviewing.title && (
             <p style={{ lineHeight: 1.65, maxWidth: "68ch", whiteSpace: "pre-wrap" }} dangerouslySetInnerHTML={{ __html: linkify(reviewing.excerpt, { youtube: true }) }} />
