@@ -15,6 +15,8 @@ export interface Community {
   post_min_level: number;
   comment_min_level: number;
   leaderboard_min_level: number;
+  posting_gate?: PostingGate;
+  raid_mode?: number;
   // v14: explicit owner; null only before the first active member.
   owner_user_id: string | null;
 }
@@ -87,6 +89,8 @@ export const updateInputSchema = z.object({
   post_min_level: z.number().int().min(0).max(9).optional(),
   comment_min_level: z.number().int().min(0).max(9).optional(),
   leaderboard_min_level: z.number().int().min(0).max(9).optional(),
+  posting_gate: z.enum(["off", "first-post", "level2", "level3"]).optional(),
+  raid_mode: z.boolean().optional(),
 });
 
 export interface OverviewStats {
@@ -128,6 +132,7 @@ export interface Category {
   gate_tier?: string | null;
   gate_level?: number | null;
   gate_read_only?: number | null;
+  slowmode_seconds?: number | null;
 }
 
 export interface PostRow {
@@ -226,13 +231,14 @@ export const moderationInputSchema = z.object({
 });
 
 export const categoryInputSchema = z.object({
-  action: z.enum(["list", "create", "delete", "rename", "reorder"]),
+  action: z.enum(["list", "create", "delete", "rename", "reorder", "slowmode"]),
   direction: z.enum(["up", "down"]).optional(),
   label: z.string().trim().min(1).max(60).optional(),
   id: z.string().max(80).optional(),
   gate_tier: z.enum(["free", "member", "premium", "vip"]).optional(),
   gate_level: z.number().int().min(0).max(9).optional(),
   gate_read_only: z.boolean().optional(),
+  slowmode_seconds: z.number().int().min(0).max(86400).optional(),
 });
 
 // First-time moderation: untrusted members wait in the queue, trusted and
@@ -1404,4 +1410,54 @@ export function confirmationUsable(
   row: { expires_at: string; used_at: string | null } | null, nowIso: string,
 ): boolean {
   return !!row && !row.used_at && row.expires_at > nowIso;
+}
+
+// ---------- Contract 2: trust & new-member gate ----------
+// One owner-facing posting gate. Legacy post_min_level/moderation_default
+// are kept in sync (store.updateCommunity) so older surfaces stay truthful.
+export type PostingGate = "off" | "first-post" | "level2" | "level3";
+export const POSTING_GATES: { key: PostingGate; label: string; tradeoff: string }[] = [
+  { key: "off", label: "Open posting", tradeoff: "Fastest growth, most spam risk. Spam filter and reports still apply." },
+  { key: "first-post", label: "First posts approved", tradeoff: "Balanced: new members post, a moderator approves until they are trusted (3 approvals). Queue work for your team." },
+  { key: "level2", label: "Unlock posting at Level 2", tradeoff: "New members help in comments first (5 points). Strong anti-spam, slower first post." },
+  { key: "level3", label: "Unlock posting at Level 3", tradeoff: "Strictest: 20 points before posting. Best for large free groups, highest drop-off." },
+];
+export function postingGateLevel(gate: string | null | undefined): number {
+  return gate === "level2" ? 2 : gate === "level3" ? 3 : 0;
+}
+export function normalizePostingGate(v: unknown): PostingGate {
+  return v === "off" || v === "level2" || v === "level3" ? v : "first-post";
+}
+/** Approvals needed before a member is trusted automatically. */
+export const TRUST_APPROVALS = 3;
+export function trustAfterApproval(approvedCount: number): { count: number; trusted: boolean } {
+  const count = Math.max(0, Math.floor(approvedCount)) + 1;
+  return { count, trusted: count >= TRUST_APPROVALS };
+}
+/** Sandbox until trusted or Level 2: at most 1 link and 2 @mentions per
+ *  item; excess is HELD for review, never silently dropped. There is no
+ *  DM surface yet — dmAllowed() is the guard a future DM route must call. */
+export const SANDBOX_LINK_LIMIT = 1;
+export const SANDBOX_MENTION_LIMIT = 2;
+export function countMentions(text: string): number {
+  return (text.match(/(^|\s)@[A-Za-z0-9_.-]{1,}/g) ?? []).length;
+}
+export function sandboxVerdict(input: {
+  text: string; links: number; trusted: boolean; level: number; role: number;
+}): { hold: boolean; reason: string } {
+  if (input.role >= 20 || input.trusted || input.level >= 2) return { hold: false, reason: "" };
+  if (input.links > SANDBOX_LINK_LIMIT)
+    return { hold: true, reason: `sandbox: new member link limit (${SANDBOX_LINK_LIMIT})` };
+  if (countMentions(input.text) > SANDBOX_MENTION_LIMIT)
+    return { hold: true, reason: `sandbox: new member mention limit (${SANDBOX_MENTION_LIMIT})` };
+  return { hold: false, reason: "" };
+}
+export function dmAllowed(input: { trusted: boolean; level: number; role: number }): boolean {
+  return input.role >= 20 || input.trusted || input.level >= 2;
+}
+/** Seconds left in a category slowmode window (0 = may post now). */
+export function slowmodeRemaining(lastAt: string | null, slowmodeSeconds: number, nowMs: number): number {
+  if (!lastAt || slowmodeSeconds <= 0) return 0;
+  const elapsed = (nowMs - new Date(lastAt).getTime()) / 1000;
+  return Math.max(0, Math.ceil(slowmodeSeconds - elapsed));
 }

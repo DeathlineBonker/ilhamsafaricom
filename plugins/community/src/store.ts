@@ -25,7 +25,7 @@ export async function logAdmin(actor: string, action: string, target: string, de
 export async function getCommunityBySlug(slug: string): Promise<Community | null> {
   const db = await getDb();
   return db
-    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default, post_min_level, comment_min_level, leaderboard_min_level, owner_user_id FROM community WHERE slug = ?")
+    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default, post_min_level, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, owner_user_id FROM community WHERE slug = ?")
     .bind(slug)
     .first<Community>();
 }
@@ -139,6 +139,12 @@ export async function ensureMember(
   }
   const mayCreate = opts.explicitJoin || (user.role ?? 0) >= 20; // no silent auto-join: explicit JOIN click (staff ensure for Manage)
   if (!mayCreate) return null;
+  // Raid mode pauses NEW joins (existing members/staff unaffected).
+  if ((user.role ?? 0) < 20) {
+    const raid = await db.prepare("SELECT raid_mode FROM community WHERE id = ?")
+      .bind(communityId).first<{ raid_mode: number }>().catch(() => null);
+    if (raid?.raid_mode === 1) return "raid-paused";
+  }
   await Promise.all([
     db.prepare(
       `INSERT OR IGNORE INTO community_memberships (id, community_id, user_id, email, status, joined_at, staff_role)
@@ -177,7 +183,7 @@ export async function countMembers(communityId: string): Promise<number> {
 export async function getSummary(): Promise<CommunitySummary> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default, post_min_level, comment_min_level, leaderboard_min_level, owner_user_id FROM community WHERE id = ?")
+    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default, post_min_level, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, owner_user_id FROM community WHERE id = ?")
     .bind(COMMUNITY_ID)
     .first<Community>();
   if (!community) throw new Error("Community is not set up yet");
@@ -196,13 +202,25 @@ export async function updateCommunity(update: CommunityUpdate): Promise<Communit
          post_min_level = COALESCE(?, post_min_level),
          comment_min_level = COALESCE(?, comment_min_level),
          leaderboard_min_level = COALESCE(?, leaderboard_min_level),
+         posting_gate = COALESCE(?, posting_gate),
+         raid_mode = COALESCE(?, raid_mode),
          updated_at = ? WHERE id = ?`,
     )
     .bind(
       update.name, update.description, update.visibility ?? null, update.cover_url ?? null,
-      update.join_mode ?? null, update.moderation_default ?? null,
-      update.post_min_level ?? null, update.comment_min_level ?? null,
+      update.join_mode ?? null,
+      // Posting gate is the owner-facing truth; keep legacy columns in
+      // sync so composer/leaderboard surfaces never disagree.
+      update.posting_gate
+        ? (update.posting_gate === "off" ? "none" : "first_time")
+        : update.moderation_default ?? null,
+      update.posting_gate
+        ? (update.posting_gate === "level2" ? 2 : update.posting_gate === "level3" ? 3 : 0)
+        : update.post_min_level ?? null,
+      update.comment_min_level ?? null,
       update.leaderboard_min_level ?? null,
+      update.posting_gate ?? null,
+      update.raid_mode === undefined ? null : update.raid_mode ? 1 : 0,
       new Date().toISOString(), COMMUNITY_ID,
     )
     .run();

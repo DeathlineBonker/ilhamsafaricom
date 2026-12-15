@@ -6,7 +6,7 @@ import PostCard from "../../../components/community/PostCard.astro";
 import Avatar from "../../../components/community/Avatar.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
-import { TIER_LABELS, actionLevelAllowed, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, type TierSlot, canReadPublic, linkify, postDisplay, richExcerpt } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, actionLevelAllowed, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, linkify, postDisplay, richExcerpt } from "../../../../plugins/community/src/rules";
 import { memberLevel } from "../../../../plugins/community/src/gamification";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { peekInvite } from "../../../../plugins/community/src/invites";
@@ -115,8 +115,9 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   )}
   {isActiveMember && !privateGate && !canPost && viewerLevel && (
     <section class="level-cta">
-      <p><strong>Reach Level {postMin} to post</strong> — you are Level {viewerLevel.level} with {viewerLevel.points} points, {pointsToLevel(viewerLevel.points, postMin)} to go.</p>
-      <p class="level-cta__actions"><a href={`${COMMUNITY_PATH}/quests`}>Do a quest</a><a href={`${COMMUNITY_PATH}/leaderboard`}>See levels</a></p>
+      <p><strong>Posting unlocks at Level {postMin}</strong> — help others in the comments first. You are Level {viewerLevel.level} with {viewerLevel.points} of {LEVEL_THRESHOLDS[postMin - 1]} points, {pointsToLevel(viewerLevel.points, postMin)} to go. Likes on your comments earn points.</p>
+      <div class="level-cta__bar" role="progressbar" aria-valuenow={viewerLevel.points} aria-valuemax={LEVEL_THRESHOLDS[postMin - 1]} aria-label={`Progress to Level ${postMin}`}><span style={`width:${Math.min(100, Math.round(viewerLevel.points / LEVEL_THRESHOLDS[postMin - 1] * 100))}%`}></span></div>
+      <p class="level-cta__actions"><a href="#feed-list">Help in comments</a><a href={`${COMMUNITY_PATH}/quests`}>Do a quest</a><a href={`${COMMUNITY_PATH}/leaderboard`}>See levels</a></p>
     </section>
   )}
   {showWelcome && isActiveMember && (
@@ -343,6 +344,8 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   .pending__more { font-size: 13.5px; font-weight: 650; color: #2563eb; }
   .level-cta { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; padding: 16px 18px; margin-bottom: 18px; }
   .level-cta p { margin: 0; font-size: 14.5px; line-height: 1.55; }
+  .level-cta__bar { height: 8px; border-radius: 999px; background: color-mix(in srgb, currentColor 14%, transparent); margin-top: 12px; overflow: hidden; }
+  .level-cta__bar span { display: block; height: 100%; background: #b7791f; border-radius: 999px; }
   .level-cta__actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px !important; }
   .level-cta__actions a { padding: 10px 16px; min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; border-radius: 8px; background: #3f5244; color: #fbf9f5; font-weight: 650; font-size: 14px; text-decoration: none; }
   #composer { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }

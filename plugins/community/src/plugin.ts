@@ -433,6 +433,7 @@ export function createPlugin() {
           if (i.action === "rename" && i.id && i.label) return f.renameCategory(i.id, i.label);
           if (i.action === "reorder" && i.id && i.direction) return f.reorderCategory(i.id, i.direction);
           if (i.action === "delete" && i.id) return f.deleteCategory(i.id);
+          if (i.action === "slowmode" && i.id) return f.setCategorySlowmode(i.id, i.slowmode_seconds ?? 0);
           return f.listCategories();
         },
       },

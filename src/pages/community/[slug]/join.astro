@@ -39,10 +39,11 @@ if (user && Astro.request.method === "POST") {
   // and banned accounts cannot rejoin through /join.
   const inviteOk = invite ? await peekInvite(invite, user.email ?? "") : false;
   const already = await isMember(community.id, user.id);
-  const mayJoin = already || (user.role ?? 0) >= 20 || community.join_mode !== "invite" || inviteOk;
+  const mayJoin = already || (user.role ?? 0) >= 20
+    || (community.raid_mode !== 1 && (community.join_mode !== "invite" || inviteOk));
   if (!mayJoin) return Astro.redirect(`${COMMUNITY_PATH}/about?notice=join-unavailable`);
   const status = await ensureMember(community.id, user, { explicitJoin: true });
-  if (status === "banned") return Astro.redirect(`${COMMUNITY_PATH}/about?notice=join-unavailable`);
+  if (status === "banned" || status === "raid-paused") return Astro.redirect(`${COMMUNITY_PATH}/about?notice=join-unavailable`);
   await reactivateIfLeft(user.id);
   if (invite && inviteOk) await redeemInvite(invite, user);
   if (planLabel && planParam !== "standard" && offerParam) {
@@ -62,7 +63,10 @@ if (invite) {
 }
 ---
 
-{user ? (
+{community.raid_mode === 1 && (user?.role ?? 0) < 20 ? (
+  <AuthCard community={community} heading="Joining is paused" switchLabel="Sign in"
+    switchHref={`${COMMUNITY_PATH}/sign-in${signInQs ? `?${signInQs}` : ""}`} notice="New joins are temporarily paused while we handle a wave of spam. Existing members can sign in as usual — please try again soon." />
+) : user ? (
   <AuthCard community={community} heading="Join the community" notice={`One click and you are in${planLabel ? ` — then pick your ${planLabel} access` : ""}.`}>
     <form method="POST" action={`${COMMUNITY_PATH}/join?${new URLSearchParams({ ...(planParam ? { plan: planParam } : {}), ...(offerParam ? { offer: offerParam } : {}), ...(invite ? { invite } : {}) }).toString()}`}><button type="submit" style="width:100%;padding:14px;background:#111;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer">JOIN GROUP</button></form>
   </AuthCard>

@@ -285,7 +285,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 18;
+export const SCHEMA_VERSION = 19;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -765,6 +765,30 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
          reason TEXT NOT NULL DEFAULT '', hide_content INTEGER NOT NULL DEFAULT 0,
          created_at TEXT NOT NULL, PRIMARY KEY (community_id, user_id))`,
       "CREATE INDEX IF NOT EXISTS idx_community_reports_target ON community_reports (community_id, target_type, target_id, status)",
+    ]) await db.prepare(statement).run();
+    // v19 trust & new-member gate: owner posting gate, raid mode,
+    // per-category slowmode, gradual trust counter.
+    await addColumn("community", "posting_gate", "posting_gate TEXT NOT NULL DEFAULT 'first-post'");
+    await addColumn("community", "raid_mode", "raid_mode INTEGER NOT NULL DEFAULT 0");
+    await addColumn("community_categories", "slowmode_seconds", "slowmode_seconds INTEGER NOT NULL DEFAULT 0");
+    await addColumn("community_memberships", "approved_count", "approved_count INTEGER NOT NULL DEFAULT 0");
+    for (const statement of [
+      // Backfill gate from legacy settings once (only rows still default
+      // AND legacy says otherwise is indistinguishable, so derive always
+      // on first v19 run: this block runs once per version bump).
+      `UPDATE community SET posting_gate = CASE
+         WHEN post_min_level >= 3 THEN 'level3'
+         WHEN post_min_level = 2 THEN 'level2'
+         WHEN moderation_default = 'none' THEN 'off'
+         ELSE 'first-post' END`,
+      // Existing trusted members keep trust; seed counter from history.
+      `UPDATE community_memberships SET approved_count = CASE WHEN trusted = 1 THEN 3
+         ELSE MIN(2, (SELECT COUNT(*) FROM community_posts p
+           WHERE p.community_id = community_memberships.community_id
+             AND p.author_id = community_memberships.user_id AND p.status = 'published')
+         + (SELECT COUNT(*) FROM community_comments c
+           WHERE c.community_id = community_memberships.community_id
+             AND c.author_id = community_memberships.user_id AND c.status = 'published')) END`,
     ]) await db.prepare(statement).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
