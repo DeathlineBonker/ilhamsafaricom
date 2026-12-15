@@ -253,7 +253,7 @@ function PaymentPage() {
               {o.status === "paid" &&
                 <button className="pay-btn pay-ghost" disabled={busy}
                   onClick={() => { if (window.confirm("Mark this order refunded? This only records the refund — it does not send money back or revoke access."))
-                    void call("refund", o.id); }}>Refund</button>}
+                    void call("refund", o.id); }}>Record refund</button>}
             </div></td>
           </tr>)}
         </tbody></table></div>)}

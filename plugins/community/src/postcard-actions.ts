@@ -11,6 +11,25 @@ async function postAction(body: Record<string, unknown>): Promise<Response | nul
 }
 
 
+/** Visible feedback for card actions — never fail silently. A 401
+ *  sends the visitor to sign in (returning here); other errors toast. */
+export function actionFeedback(res: Response | null, fallback = "Something went wrong. Try again."): void {
+  if (res?.status === 401) {
+    location.href = `/community/sdq/sign-in?returnTo=${encodeURIComponent(location.pathname + location.search)}`;
+    return;
+  }
+  const toast = document.createElement("div");
+  toast.setAttribute("role", "status");
+  toast.textContent = fallback;
+  toast.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;background:#1c1a18;color:#fff;padding:12px 18px;border-radius:999px;font-size:14px;font-weight:600;box-shadow:0 10px 30px rgb(0 0 0/.25);max-width:calc(100vw - 32px);text-align:center";
+  document.body.appendChild(toast);
+  window.setTimeout(() => toast.remove(), 3600);
+}
+export async function errorText(res: Response | null, fallback: string): Promise<string> {
+  const data = res ? await res.clone().json().catch(() => null) as { error?: string } | null : null;
+  return data?.error || fallback;
+}
+
 export const REPORT_REASON_OPTIONS: [string, string][] = [
   ["spam", "Spam or scam"],
   ["harassment", "Harassment or bullying"],
@@ -60,6 +79,8 @@ export async function reportWithReason(
   const reason = await pickReportReason();
   if (!reason) return false;
   const res = await postAction({ action: "report-content", target_type: targetType, target_id: targetId, reason });
+  if (!res?.ok) actionFeedback(res, await errorText(res, "Report failed. Try again."));
+  else actionFeedback(res, "Reported — moderators will review.");
   return !!res?.ok;
 }
 
@@ -129,7 +150,7 @@ export function initPostCardActions(): void {
       const el = btn as HTMLButtonElement;
       el.disabled = true;
       const res = await postAction({ action: "pin-post", post_id: el.dataset.pinPost, pinned: el.dataset.pinned !== "1" });
-      if (res?.ok) location.reload(); else el.disabled = false;
+      if (res?.ok) location.reload(); else { el.disabled = false; actionFeedback(res, await errorText(res, "Pin failed.")); }
     });
   });
   document.querySelectorAll("[data-delete-post]").forEach((el) => {
@@ -138,7 +159,7 @@ export function initPostCardActions(): void {
       if (!confirm("Delete this post? This cannot be undone.")) return;
       btn.disabled = true;
       const res = await postAction({ action: "delete-post", post_id: btn.dataset.deletePost });
-      if (res?.ok) btn.closest(".post")?.remove(); else btn.disabled = false;
+      if (res?.ok) btn.closest(".post")?.remove(); else { btn.disabled = false; actionFeedback(res, await errorText(res, "Delete failed.")); }
     });
   });
   document.querySelectorAll("[data-report-post]").forEach((el) => {
@@ -156,6 +177,7 @@ export function initPostCardActions(): void {
       if (btn.disabled) return;
       btn.disabled = true;
       const res = await postAction({ action: "toggle-like", target_type: "post", target_id: btn.dataset.likePost });
+      if (!res?.ok) actionFeedback(res, await errorText(res, "Like failed. Try again."));
       if (res?.ok) {
         const data = (await res.json()) as { liked: boolean; like_count: number };
         const count = btn.querySelector("[data-like-count]");

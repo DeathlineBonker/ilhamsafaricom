@@ -61,7 +61,7 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
 
 <script>
   import { initWysiwyg } from "../../../plugins/community/src/wysiwyg";
-  import { reportWithReason } from "../../../plugins/community/src/postcard-actions";
+  import { actionFeedback, reportWithReason } from "../../../plugins/community/src/postcard-actions";
   document.querySelectorAll("[data-report-comment]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
@@ -99,7 +99,8 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
         method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
         body: JSON.stringify({ action: "toggle-like", target_type: "comment", target_id: el.dataset.likeComment }),
       });
-      const out = (await res.json().catch(() => null)) as { like_count?: number } | null;
+      const out = (await res.clone().json().catch(() => null)) as { like_count?: number; error?: string } | null;
+      if (!res.ok) actionFeedback(res, out?.error || "Like failed. Try again.");
       if (res.ok && out) (el.querySelector("span") as HTMLElement).textContent = String(out.like_count);
       el.disabled = false;
     });

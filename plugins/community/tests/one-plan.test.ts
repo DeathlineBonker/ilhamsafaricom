@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
   derivedBenefits, gateForResource, migrateStackedGrants, planTransition,
-  postGate, requireOfferDuration, resolveGate, resolvePlan,
+  clampPostAudience, postGate, requireOfferDuration, resolveGate, resolvePlan,
   type OfferRow, type ResourceGateRow,
 } from "../src/rules";
 
@@ -174,6 +174,12 @@ describe("unified gate enforcement (quest/event/category/post)", () => {
     const own = postGate({ gate_tier: "vip", gate_level: 0, category_gate_tier: "free" });
     expect(check(own, actor("premium", 9)).denyReason).toBe("tier:vip");
     expect(postGate({})).toEqual({ tier: "free", level: 0 });
+    // Audience can narrow, never widen past the category gate.
+    expect(postGate({ gate_tier: "free", gate_level: 0, category_gate_tier: "premium", category_gate_level: 2 }))
+      .toEqual({ tier: "premium", level: 2 });
+    expect(clampPostAudience("free", "premium")).toBe("premium");
+    expect(clampPostAudience("vip", "premium")).toBe("vip");
+    expect(clampPostAudience(null, "premium")).toBeNull();
   });
   test("write paths enforce gate + grace + read-only category (source guards)", () => {
     const feed = src("plugins/community/src/feed.ts");

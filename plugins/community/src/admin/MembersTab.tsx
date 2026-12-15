@@ -7,8 +7,9 @@ import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import type { CourseRow, MemberDetail, MemberListResult } from "../rules";
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 
-export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
+export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner = false }: {
   notify: (msg: string) => void;
+  isOwner?: boolean;
   selection: string;
   onSelect: (id: string) => void;
   onDirtyChange: (dirty: boolean) => void;
@@ -269,7 +270,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
           <option value="name">Name</option>
         </select>
         <label className="cm-muted">Grant duration{" "}
-          <select value={grantDuration} onChange={(e) => setGrantDuration(e.target.value)} aria-label="Access duration for tier grants">
+          <select value={grantDuration} disabled={!isOwner} onChange={(e) => setGrantDuration(e.target.value)} aria-label="Access duration for tier grants">
             <option value="30">30 days</option>
             <option value="365">365 days</option>
             <option value="lifetime">Lifetime</option>
@@ -278,6 +279,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
         <button type="button" className="cm-secondary" disabled={!!busy || !result?.total} onClick={() => void exportCsv()}>Export CSV{result ? ` (${result.total})` : ""}</button>
       </div>
       {error && <p className="cm-error">{error}</p>}
+      {!isOwner && <p className="cm-muted">Tier grants are owner-only — you can moderate members, but changing paid access needs the community owner.</p>}
       {selectedCount > 0 && (
         <div className="cm-bulkbar">
           <strong>{selectedCount} selected</strong>
@@ -286,17 +288,18 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
               Select all {result.total} filtered
             </button>
           )}
-          <select value={bulkTier} onChange={(e) => setBulkTier(e.target.value)} aria-label="Bulk tier">
+          <select value={bulkTier} disabled={!isOwner} onChange={(e) => setBulkTier(e.target.value)} aria-label="Bulk tier">
             {TIER_SLOTS.map((slot) => (
               <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
             ))}
           </select>
-          <select value={grantDuration} onChange={(e) => setGrantDuration(e.target.value)} aria-label="Bulk grant duration">
+          <select value={grantDuration} disabled={!isOwner} onChange={(e) => setGrantDuration(e.target.value)} aria-label="Bulk grant duration">
             <option value="30">30 days</option>
             <option value="365">365 days</option>
             <option value="lifetime">Lifetime</option>
           </select>
           <button type="button" className="cm-secondary" disabled={!!busy}
+            disabled={!isOwner} title={!isOwner ? "Owner only" : undefined}
             onClick={() => void bulk("tier", bulkTier === "standard"
               ? "Reset tier to Standard for"
               : `Grant ${TIER_LABELS[bulkTier as keyof typeof TIER_LABELS]} (${grantDurationLabel}) to`)}>
@@ -345,7 +348,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                 <td>{m.email || "—"}</td>
                 <td><Badge variant={statusVariant(m.status)}>{m.status}</Badge></td>
                 <td>
-                  <select value={m.tier} disabled={!!busy} onClick={(e) => e.stopPropagation()} aria-label={`Tier for ${m.display_name || m.email}`} onChange={(e) => void assignTier(m.user_id, e.target.value, m.tier, m.display_name || m.email)}>
+                  <select value={m.tier} disabled={!!busy || !isOwner} title={!isOwner ? "Tier changes are owner-only" : undefined} onClick={(e) => e.stopPropagation()} aria-label={`Tier for ${m.display_name || m.email}`} onChange={(e) => void assignTier(m.user_id, e.target.value, m.tier, m.display_name || m.email)}>
                     {TIER_SLOTS.map((slot) => (
                       <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
                     ))}
@@ -394,7 +397,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
 
             <h4>Tier &amp; trust</h4>
             <div className="cm-actions">
-              <select value={detail.tier} disabled={!!busy} aria-label="Member tier"
+              <select value={detail.tier} disabled={!!busy || !isOwner} title={!isOwner ? "Tier changes are owner-only" : undefined} aria-label="Member tier"
                 onChange={(e) => void assignTier(detail.user_id, e.target.value, detail.tier, detail.display_name || detail.email)}>
                 {TIER_SLOTS.map((slot) => (
                   <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
@@ -415,7 +418,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
               </button>
               {detail.tier !== "standard" && (
                 <button type="button" className="cm-danger" disabled={!!busy}
-                  onClick={async () => { if (await ask({title:"Revoke paid access?",body:"Tier returns to Standard immediately (refund is manual).",confirmLabel:"Revoke access",danger:true})) { await call("tiers",{action:"revoke-tier",user_id:detail.user_id}); notify("Access revoked."); } }}>
+                  disabled={!isOwner} title={!isOwner ? "Owner only" : undefined} onClick={async () => { if (await ask({title:"Revoke paid access?",body:"Tier returns to Standard immediately (refund is manual).",confirmLabel:"Revoke access",danger:true})) { await call("tiers",{action:"revoke-tier",user_id:detail.user_id}); notify("Access revoked."); } }}>
                   Revoke plan
                 </button>
               )}

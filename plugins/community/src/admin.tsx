@@ -41,6 +41,7 @@ function parseHash(): { tab: string; selection: string; params: string } {
 export function CommunityAdmin() {
   const [route, setRoute] = useState(parseHash);
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
+  const isOwner = summary?.is_owner === true;
   // Role-aware tabs (audit M17): summary needs plugins:manage; an Editor
   // moderator only has comments:moderate, so probe and show Overview only.
   const [moderatorOnly, setModeratorOnly] = useState(false);
@@ -145,7 +146,7 @@ export function CommunityAdmin() {
       )}
       {visited.has("members") && (
         <div hidden={route.tab !== "members"}>
-          <MembersTab {...tabProps}
+          <MembersTab {...tabProps} isOwner={isOwner}
             selection={tabState.current.members?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
@@ -169,7 +170,7 @@ export function CommunityAdmin() {
       )}
       {visited.has("plans") && (
         <div hidden={route.tab !== "plans"}>
-          <PlansTab {...tabProps} params={tabState.current.plans?.params ?? ""} />
+          <PlansTab {...tabProps} isOwner={isOwner} params={tabState.current.plans?.params ?? ""} />
         </div>
       )}
       {visited.has("access") && (

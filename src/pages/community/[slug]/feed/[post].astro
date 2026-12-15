@@ -120,10 +120,14 @@ const date = displayDate(post.created_at);
   {user ? (
     <button id="like" data-post={post.id} type="button"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
   ) : (
-    <p class="meta"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> {post.like_count} · <a href={`${COMMUNITY_PATH}/sign-in`}>Sign in to join the discussion</a></p>
+    <button id="like" data-post={post.id} type="button" aria-label="Like post — sign in first"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
+    <span class="meta">· <a href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname)}`}>Sign in to join the discussion</a></span>
   )}
-  {(user && ((user.role ?? 0) >= 20 || user.id === post.author_id)) && (
+  {user?.id !== post.author_id || (user?.role ?? 0) >= 20 ? (
   <details class="post-menu"><summary aria-label="Post actions">⋯</summary><div class="post-menu__pop">
+  {user?.id !== post.author_id && (
+    <button id="report-post" data-post={post.id} type="button">Report</button>
+  )}
   {user && (user.role ?? 0) >= 20 && (
     <button id="pin-post" data-post={post.id} data-pinned={post.pinned === 1 ? "1" : "0"} type="button">
       {post.pinned === 1 ? "Unpin post" : "Pin post"}
@@ -135,7 +139,7 @@ const date = displayDate(post.created_at);
   {user && (user.id === post.author_id || (user.role ?? 0) >= 20) && (
     <button id="delete-post" data-post={post.id} type="button">Delete post</button>
   )}
-  </div></details>)}
+  </div></details>) : null}
   </div>
   {!postLocked && <CommentThread comments={comments} canComment={canComment} commentLock={commentLock} postId={post.id} viewerName={user?.name ?? ""} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} postAuthorId={post.author_id} />}
   {!postLocked && commentPage.hasMore && (
@@ -156,6 +160,7 @@ const date = displayDate(post.created_at);
 
 <script>
   import { clearMenuPosition, placeMenu } from "../../../../../plugins/community/src/menu-position";
+  import { actionFeedback, reportWithReason } from "../../../../../plugins/community/src/postcard-actions";
   // Post ⋯ menu: fixed + viewport-clamped on open (escapes the shell's
   // overflow-x clip; the old absolute menu rendered clipped at the
   // left edge), and it closes like a menu should — item click,
@@ -241,9 +246,17 @@ const date = displayDate(post.created_at);
       headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
       body: JSON.stringify({ action: "toggle-like", target_type: "post", target_id: btn.dataset.post }),
     });
-    const out = (await res.json().catch(() => null)) as { like_count?: number } | null;
+    const out = (await res.clone().json().catch(() => null)) as { like_count?: number; error?: string } | null;
+    if (!res.ok) actionFeedback(res, out?.error || "Like failed. Try again.");
     if (res.ok && out) (btn.querySelector("span") as HTMLElement).textContent = String(out.like_count);
     btn.disabled = false;
+  });
+  const reportBtn = document.getElementById("report-post") as HTMLButtonElement | null;
+  reportBtn?.addEventListener("click", async () => {
+    reportBtn.disabled = true;
+    const ok = await reportWithReason("post", reportBtn.dataset.post ?? "");
+    reportBtn.textContent = ok ? "Reported" : "Report";
+    reportBtn.disabled = ok;
   });
   const del = document.getElementById("delete-post") as HTMLButtonElement | null;
   del?.addEventListener("click", async () => {
