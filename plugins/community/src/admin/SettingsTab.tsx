@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { call } from "./api";
 import { MediaPicker } from "./MediaPicker";
 import { POSTING_GATES, type Category, type CommunitySummary, type PostingGate } from "../rules";
+import { dryRunPreview, parseDomainList } from "../automod";
 import { Badge, EmptyState, Row, SectionHeader, useConfirm } from "./ui";
 
 export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
@@ -21,6 +22,12 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [trialTier, setTrialTier] = useState("premium");
   const [trialDays, setTrialDays] = useState(7);
   const [watchedWords, setWatchedWords] = useState("");
+  const [automodEnabled, setAutomodEnabled] = useState(true);
+  const [blockedDomains, setBlockedDomains] = useState("");
+  const [holdShorteners, setHoldShorteners] = useState(true);
+  const [mentionLimit, setMentionLimit] = useState(5);
+  const [dryRunText, setDryRunText] = useState("");
+  const [dryRunTrusted, setDryRunTrusted] = useState(false);
   const [broadcastHours, setBroadcastHours] = useState(72);
   const [postingGate, setPostingGate] = useState<PostingGate>("first-post");
   const [raidMode, setRaidMode] = useState(false);
@@ -41,7 +48,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const dirty = !!summary && (
     name !== summary.community.name || description !== summary.community.description ||
     visibility !== summary.community.visibility || coverUrl !== summary.community.cover_url ||
-    joinMode !== summary.community.join_mode || trialEnabled !== (summary.community.trial_enabled !== 0) || trialTier !== (summary.community.trial_tier ?? "premium") || trialDays !== (summary.community.trial_days ?? 7) || watchedWords !== (summary.community.watched_words ?? "") || broadcastHours !== (summary.community.broadcast_min_interval_hours ?? 72) ||
+    joinMode !== summary.community.join_mode || trialEnabled !== (summary.community.trial_enabled !== 0) || trialTier !== (summary.community.trial_tier ?? "premium") || trialDays !== (summary.community.trial_days ?? 7) || watchedWords !== (summary.community.watched_words ?? "") || automodEnabled !== (summary.community.automod_enabled !== 0) || blockedDomains !== (summary.community.automod_blocked_domains ?? "") || holdShorteners !== (summary.community.automod_hold_shorteners !== 0) || mentionLimit !== (summary.community.automod_mention_limit ?? 5) || broadcastHours !== (summary.community.broadcast_min_interval_hours ?? 72) ||
     postingGate !== (summary.community.posting_gate ?? "first-post") || raidMode !== (summary.community.raid_mode === 1)
   );
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
@@ -61,6 +68,10 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       setTrialTier(data.community.trial_tier ?? "premium");
       setTrialDays(data.community.trial_days ?? 7);
       setWatchedWords(data.community.watched_words ?? "");
+      setAutomodEnabled(data.community.automod_enabled !== 0);
+      setBlockedDomains(data.community.automod_blocked_domains ?? "");
+      setHoldShorteners(data.community.automod_hold_shorteners !== 0);
+      setMentionLimit(data.community.automod_mention_limit ?? 5);
       setBroadcastHours(data.community.broadcast_min_interval_hours ?? 72);
       setPostingGate(data.community.posting_gate ?? "first-post");
       setRaidMode(data.community.raid_mode === 1);
@@ -110,7 +121,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     try {
       const data = await call<CommunitySummary>("update", {
         name, description, visibility, cover_url: coverUrl,
-        join_mode: joinMode, trial_enabled: trialEnabled, trial_tier: trialTier, trial_days: trialDays, watched_words: watchedWords, broadcast_min_interval_hours: broadcastHours,
+        join_mode: joinMode, trial_enabled: trialEnabled, trial_tier: trialTier, trial_days: trialDays, watched_words: watchedWords, automod_enabled: automodEnabled, automod_blocked_domains: blockedDomains, automod_hold_shorteners: holdShorteners, automod_mention_limit: mentionLimit, broadcast_min_interval_hours: broadcastHours,
         posting_gate: postingGate, raid_mode: raidMode,
       });
       setSummary(data as never);
@@ -192,6 +203,51 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       </div>
 
       <div className="cm-card">
+        <SectionHeader title="AutoMod" />
+        <p className="cm-muted">Holds suspicious posts/comments for review — never deletes or bans. Blocked domains hold even trusted members; shorteners, mention floods, and duplicates (same text within 24h) spare trusted members. Staff always publish.</p>
+        <label style={{display:"flex",gap:10,alignItems:"center",padding:"8px 0",cursor:"pointer"}}>
+          <input type="checkbox" checked={automodEnabled} onChange={(e)=>setAutomodEnabled(e.target.checked)} />
+          <span><strong>AutoMod on</strong></span>
+        </label>
+        <label>Blocked domains (one per line — subdomains included)</label>
+        <textarea value={blockedDomains} maxLength={4000} rows={3} placeholder={"spam.example\nscam-site.xyz"}
+          disabled={!automodEnabled} onChange={(e)=>setBlockedDomains(e.target.value)} />
+        <div className="cm-form-grid">
+          <label style={{display:"flex",gap:10,alignItems:"center",padding:"8px 0",cursor:"pointer"}}>
+            <input type="checkbox" checked={holdShorteners} disabled={!automodEnabled}
+              onChange={(e)=>setHoldShorteners(e.target.checked)} />
+            <span>Hold link shorteners (bit.ly, t.co, …)</span>
+          </label>
+          <div className="cm-field"><label>Mention limit per item (0 = off)</label>
+            <select value={mentionLimit} disabled={!automodEnabled} onChange={(e)=>setMentionLimit(Number(e.target.value))}>
+              <option value={0}>Off</option><option value={3}>3</option><option value={5}>5</option>
+              <option value={10}>10</option><option value={20}>20</option></select></div>
+        </div>
+        <label>Dry-run preview — test a sample against the settings above (unsaved included, nothing is posted)</label>
+        <textarea value={dryRunText} maxLength={2000} rows={3}
+          placeholder="Paste a sample post, e.g. check bit.ly/xyz @a @b @c @d @e @f"
+          onChange={(e)=>setDryRunText(e.target.value)} />
+        <label style={{display:"flex",gap:10,alignItems:"center",padding:"8px 0",cursor:"pointer"}}>
+          <input type="checkbox" checked={dryRunTrusted} onChange={(e)=>setDryRunTrusted(e.target.checked)} />
+          <span>Preview as trusted member</span>
+        </label>
+        {dryRunText.trim() && (() => {
+          const v = dryRunPreview({ text: dryRunText, watchedWords, trusted: dryRunTrusted,
+            config: { enabled: automodEnabled, blockedDomains: parseDomainList(blockedDomains),
+              holdShorteners, mentionLimit, duplicateWindowHours: 24 } });
+          return (
+            <p className="cm-muted" role="status">
+              {v.hold ? <>Held for review: <strong>{v.reasons.join("; ")}</strong></> : "Would publish (no hold)."}
+              {" "}· {v.links} link{v.links === 1 ? "" : "s"} · {v.mentions} mentions
+              {v.domains.length ? ` · domains: ${v.domains.join(", ")}` : ""}
+              {" "}· duplicate check needs the live feed, not previewed.
+            </p>
+          );
+        })()}
+        <div className="cm-actions"><button type="button" disabled={busy||!summary} onClick={()=>void save()}>Save AutoMod</button></div>
+      </div>
+
+      <div className="cm-card">
         <SectionHeader title="Who can post" />
         <p className="cm-muted">New members can always comment to help others first. Trusted members (3 approved items, or trusted by you) and staff always publish immediately. Until trusted or Level 2, members are sandboxed: max 1 link and 2 @mentions per item, excess waits for review.</p>
         {POSTING_GATES.map((g) => (
@@ -203,7 +259,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         ))}
         <label style={{ display: "flex", gap: 10, justifyContent: "flex-start", alignItems: "flex-start", padding: "10px 0", cursor: "pointer" }}>
           <input type="checkbox" checked={raidMode} onChange={(e) => setRaidMode(e.target.checked)} style={{ marginTop: 3 }} />
-          <span><strong>Raid mode</strong><br /><span className="cm-muted">Emergency brake: pause new joins and hold every non-staff post/comment (links included) for approval. Turn off when the raid passes.</span></span>
+          <span><strong>Raid mode</strong><br /><span className="cm-muted">Emergency brake: hold every non-staff post/comment (links included) for approval, and pause new joins — unless Turnstile keys are configured (TURNSTILE_SITE_KEY + TURNSTILE_SECRET_KEY), in which case new joins pass one verification instead. Turn off when the raid passes.</span></span>
         </label>
         <div className="cm-actions">
           <button type="button" disabled={busy || !summary} onClick={() => void save()}>

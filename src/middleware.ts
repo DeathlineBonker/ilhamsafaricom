@@ -10,6 +10,7 @@
 // landing pages, consume the cookie and resume the SSO bridge instead.
 import { defineMiddleware } from "astro:middleware";
 import { COMMUNITY_PATH, SUBSCRIBER_ROLE } from "../plugins/community/src/constants";
+import { cacheTagsForPath, PRIVATE_QUERY_PARAMS } from "../plugins/community/src/seo";
 
 const ADMIN_HTML = /^\/_emdash\/admin(\/|$)/;
 const AUTH_PAGES = /^\/_emdash\/admin\/(login|signup)(\/|$)/;
@@ -66,6 +67,25 @@ export const onRequest = defineMiddleware(async (context, next) => {
     return context.redirect(COMMUNITY_PATH, 302);
   }
   const response = await next();
+  if (pathname.startsWith("/community/") && context.request.method === "GET") {
+    // Contract 4 cache accuracy, enforced centrally so a page that
+    // forgets cannot leak a shared copy: personalized/search query
+    // params, signed-in renders, and Set-Cookie responses are private;
+    // remaining public pages carry Cache-Tag for targeted purge.
+    // Header-only — no Cache API (see note above, PR #134).
+    const cc = response.headers.get("Cache-Control") ?? "";
+    const personalized = PRIVATE_QUERY_PARAMS.some((k) => context.url.searchParams.has(k));
+    if (personalized || user || response.headers.has("Set-Cookie")) {
+      response.headers.set("Cache-Control", "private, no-store");
+      response.headers.delete("CDN-Cache-Control");
+      response.headers.delete("Cache-Tag");
+    } else if (cc.includes("s-maxage")) {
+      if (!response.headers.has("CDN-Cache-Control"))
+        response.headers.set("CDN-Cache-Control", cc);
+      if (!response.headers.has("Cache-Tag"))
+        response.headers.set("Cache-Tag", cacheTagsForPath(pathname).join(","));
+    }
+  }
   if (pathname.startsWith("/community/")) {
     // P2 hardening. No CSP: community pages use inline scripts by design;
     // a wrong CSP would break them. These three are safe everywhere.

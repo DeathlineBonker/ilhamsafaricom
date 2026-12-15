@@ -4,7 +4,7 @@
 // by /api/community/media/<key>. Lesson content itself stays tier-gated;
 // image URLs are unguessable UUIDs.
 import type { APIRoute } from "astro";
-import { checkRateLimit, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { checkRateLimits, clientIp, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const TYPES: Record<string, string> = {
@@ -34,7 +34,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     return Response.json({ success: false, error: { message: "CSRF" } }, { status: 403 });
   }
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
-  const rl = await checkRateLimit(env, "upload", (user as { id?: string }).id ?? "unknown");
+  const rl = await checkRateLimits(env, "upload", { userId: (user as { id?: string }).id, ip: clientIp(request) });
   if (!rl.success) return tooManyRequests(rl.retryAfter);
   const form = await request.formData().catch(() => null);
   const file = form?.get("file");

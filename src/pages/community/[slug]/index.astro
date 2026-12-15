@@ -13,7 +13,7 @@ import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plug
 import { peekInvite } from "../../../../plugins/community/src/invites";
 import { nextEvent } from "../../../../plugins/community/src/events";
 import { cacheControlFor, feedJsonLd } from "../../../../plugins/community/src/seo";
-import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { gateContext } from "../../../../plugins/community/src/tiers";
 
 const { slug } = Astro.params;
@@ -41,7 +41,7 @@ const showWelcome = Astro.url.searchParams.get("welcome") === "1";
 const category = Astro.url.searchParams.get("category");
 const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
 if (q) {
-  const rl = await checkRateLimit(await getEnv(), "search", clientIp(Astro.request));
+  const rl = await checkRateLimits(await getEnv(), "search", { userId: user?.id, ip: clientIp(Astro.request) });
   if (!rl.success) return tooManyRequests(rl.retryAfter);
 }
 const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);

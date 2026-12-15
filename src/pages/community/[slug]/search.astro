@@ -7,11 +7,11 @@ import PostCard from "../../../components/community/PostCard.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listPosts } from "../../../../plugins/community/src/feed";
-import { listCourses } from "../../../../plugins/community/src/classroom";
+import { searchCourses } from "../../../../plugins/community/src/classroom";
 import { listMembers } from "../../../../plugins/community/src/members";
 import { canReadPublic, richExcerpt } from "../../../../plugins/community/src/rules";
 import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
-import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { gateContext } from "../../../../plugins/community/src/tiers";
 
 const { slug } = Astro.params;
@@ -27,25 +27,33 @@ const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
 const tabParam = Astro.url.searchParams.get("t");
 const tab = tabParam === "classroom" || tabParam === "members" ? tabParam : "community";
 if (q) {
-  const rl = await checkRateLimit(await getEnv(), "search", clientIp(Astro.request));
+  const rl = await checkRateLimits(await getEnv(), "search", { userId: user?.id, ip: clientIp(Astro.request) });
   if (!rl.success) return tooManyRequests(rl.retryAfter);
 }
-const needle = q.toLowerCase();
+const PER_PAGE = 20;
+const pageParam = Math.max(1, Math.min(10000, Number(Astro.url.searchParams.get("page") ?? 1) || 1));
 const ctx = await gateContext(user?.id ?? null);
-const [feed, courses, members] = q
+// Contract 4: FTS relevance + real pagination on every tab. Only the
+// active tab pays for its page; counts come from total-only queries.
+const [feed, coursePage, members] = q
   ? await Promise.all([
-      listPosts(null, 1, 20, q, "default",
+      listPosts(null, tab === "community" ? pageParam : 1, PER_PAGE, q, "default",
         { userId: user?.id, tier: ctx.tier, level: ctx.level,
           activeMember: ctx.activeMember, staff: (user?.role ?? 0) >= 20 }),
-      listCourses(user?.id ?? null).then((cs) =>
-        cs.filter((c) => `${c.title} ${c.description}`.toLowerCase().includes(needle))),
+      searchCourses(user?.id ?? null, q, tab === "classroom" ? pageParam : 1, PER_PAGE),
       isActiveMember
-        ? listMembers({ search: q, status: "active", page_size: 20 })
-        : Promise.resolve({ members: [], total: 0, page: 1, page_size: 20 }),
+        ? listMembers({ search: q, status: "active", page: tab === "members" ? pageParam : 1, page_size: PER_PAGE })
+        : Promise.resolve({ members: [], total: 0, page: 1, page_size: PER_PAGE }),
     ])
-  : [{ posts: [], total: 0 }, [], { members: [], total: 0, page: 1, page_size: 20 }];
-const counts = { community: feed.total, classroom: courses.length, members: members.total };
-const href = (t: string) => `${COMMUNITY_PATH}/search?q=${encodeURIComponent(q)}${t === "community" ? "" : `&t=${t}`}`;
+  : [{ posts: [], total: 0 }, { courses: [], total: 0, page: 1, pages: 1 },
+     { members: [], total: 0, page: 1, page_size: PER_PAGE }];
+const courses = coursePage.courses;
+const counts = { community: feed.total, classroom: coursePage.total, members: members.total };
+const activeTotal = tab === "classroom" ? coursePage.total : tab === "members" ? members.total : feed.total;
+const pages = Math.max(1, Math.ceil(activeTotal / PER_PAGE));
+const page = Math.min(pageParam, pages);
+const href = (t: string, p = 1) =>
+  `${COMMUNITY_PATH}/search?q=${encodeURIComponent(q)}${t === "community" ? "" : `&t=${t}`}${p > 1 ? `&page=${p}` : ""}`;
 ---
 <CommunityLayout title="Search" community={community} isMember={isActiveMember} role={user?.role ?? 0} activeTab="none" rail={false}>
   <form class="sr__form" method="get" role="search">
@@ -75,6 +83,13 @@ const href = (t: string) => `${COMMUNITY_PATH}/search?q=${encodeURIComponent(q)}
         <a class="sr__row" href={`${COMMUNITY_PATH}/members?q=${encodeURIComponent(m.display_name || m.email)}`}>
           <strong>{m.display_name || "Member"}</strong><span>{m.tier}</span>
         </a>))}</div>)}
+  {q && pages > 1 && (
+    <nav class="sr__pager" aria-label="Search pages">
+      {page > 1 && <a href={href(tab, page - 1)}>← Previous</a>}
+      <span>Page {page} of {pages} · {activeTotal} results</span>
+      {page < pages && <a href={href(tab, page + 1)}>Next →</a>}
+    </nav>
+  )}
   <style>
     .sr__form { display: flex; gap: 8px; margin-bottom: 16px; }
     .sr__form input { flex: 1; min-width: 0; min-height: 48px; box-sizing: border-box; padding: 11px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; font: inherit; }
@@ -82,7 +97,7 @@ const href = (t: string) => `${COMMUNITY_PATH}/search?q=${encodeURIComponent(q)}
     .sr__tabs { display: flex; gap: 20px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; max-width: 100%; box-sizing: border-box; padding-right: 32px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); margin-bottom: 18px; -webkit-mask-image: linear-gradient(to right, black calc(100% - 32px), transparent); mask-image: linear-gradient(to right, black calc(100% - 32px), transparent); }
     .sr__tabs a { flex: none; white-space: nowrap; display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; padding: 8px 2px; color: inherit; opacity: .6; text-decoration: none; font-weight: 600; }
     .sr__tabs a.is-active { opacity: 1; box-shadow: inset 0 -3px 0 currentColor; }
-    .sr__empty { opacity: .7; }
+    .sr__empty { opacity: .7; } .sr__pager { display:flex; gap:16px; align-items:center; margin:16px 0; flex-wrap:wrap; } .sr__pager a { min-height:44px; display:inline-flex; align-items:center; }
     .sr__list { display: flex; flex-direction: column; gap: 12px; }
     .sr__row { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 56px; min-width: 0; box-sizing: border-box; padding: 14px 16px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; color: inherit; text-decoration: none; }
     .sr__row strong, .sr__row span { overflow-wrap: anywhere; } .sr__row span { opacity: .65; font-size: 14px; }
