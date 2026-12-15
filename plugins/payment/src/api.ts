@@ -355,6 +355,17 @@ const handlers = new Map<string, ConfirmationHandler>();
 export function registerConfirmationHandler(sourcePlugin: string, handler: ConfirmationHandler) {
   handlers.set(sourcePlugin, handler);
 }
+// Refund / proof-reject handlers: selling plugin revokes what it granted
+// and emails its buyer. Payment stays product-agnostic.
+const refundHandlers = new Map<string, ConfirmationHandler>();
+const rejectHandlers = new Map<string, ConfirmationHandler>();
+export function registerRefundHandler(s: string, h: ConfirmationHandler) { refundHandlers.set(s, h); }
+export function registerProofRejectHandler(s: string, h: ConfirmationHandler) { rejectHandlers.set(s, h); }
+async function dispatchTo(map: Map<string, ConfirmationHandler>, order: ConfirmedOrder, actor: string) {
+  const h = map.get(order.sourcePlugin); if (h) await h(order, actor);
+}
+export const dispatchRefund = (o: ConfirmedOrder, a: string) => dispatchTo(refundHandlers, o, a);
+export const dispatchProofReject = (o: ConfirmedOrder, a: string) => dispatchTo(rejectHandlers, o, a);
 
 export type DispatchResult = { ok: true } | { ok: false; error: string };
 

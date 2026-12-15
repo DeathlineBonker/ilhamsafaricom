@@ -6,7 +6,7 @@ import { isPaymentAdmin } from "./api";
 const orders = () => import("./orders");
 const input = z.object({
   action: z.enum([
-    "list", "check", "mark-paid", "retry-fulfillment", "cancel", "refund",
+    "list", "check", "mark-paid", "retry-fulfillment", "cancel", "refund", "reject-proof",
     "test", "test-xendit", "test-mayar", "test-stripe", "test-singapay",
   ]).default("list"),
   id: z.string().max(80).optional(),
@@ -51,9 +51,12 @@ export function createPlugin() {
           }
           if (ctx.input?.action === "cancel" && ctx.input?.id)
             return { order: await o.adminCancelOrder(ctx.input.id, actor), message: "Order cancelled." };
+          if (ctx.input?.action === "reject-proof" && ctx.input?.id)
+            return { order: await o.adminRejectProof(ctx.input.id, actor),
+              message: "Proof rejected. Buyer emailed and can upload a new proof." };
           if (ctx.input?.action === "refund" && ctx.input?.id)
             return { order: await o.adminRefundOrder(ctx.input.id, actor),
-              message: "Marked refunded. No provider refund was sent — refund the buyer and revoke access out of band." };
+              message: "Refunded and access revoked. No provider refund was sent — send the money back to the buyer." };
           return { orders: await o.listOrders() };
         },
       },

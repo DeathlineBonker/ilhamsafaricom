@@ -24,7 +24,7 @@ import {
 import { assertActiveMember, ensureMember } from "./store";
 import { grantEntitlement, listOffers, listTiers, memberEntitlement } from "./tiers";
 import {
-  registerConfirmationHandler,
+  registerConfirmationHandler, registerProofRejectHandler, registerRefundHandler,
   type ConfirmedOrder, type PaymentMethodId, type ProductSnapshot,
 } from "../../payment/src/api";
 import type { Order } from "../../payment/src/orders";
@@ -259,11 +259,44 @@ export async function fulfillCommunityOrder(order: ConfirmedOrder, actor: string
     const { getDb } = await import("./store");
     const m = await (await getDb()).prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?").bind(grant.userId, COMMUNITY_ID).first<{email:string}>().catch(()=>null);
     const email = (order as any).email || m?.email;
-    if (email) await notifyPlanActive({ userId: grant.userId, email, tierLabel: TIER_LABELS[grant.slot] }).catch(()=>0); }
+    if (email) await notifyPlanActive({ userId: grant.userId, email, tierLabel: TIER_LABELS[grant.slot], orderId: order.id }).catch(()=>0); }
 }
 
+async function buyerEmail(userId: string, order: ConfirmedOrder) {
+  const { getDb } = await import("./store");
+  const m = await (await getDb()).prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?").bind(userId, COMMUNITY_ID).first<{email:string}>().catch(()=>null);
+  return (order as any).email || m?.email || "";
+}
+/** Refund: revoke only what this order granted. If a later purchase is
+ *  the live plan, just mark this grant revoked and leave the plan. */
+export async function refundCommunityOrder(order: ConfirmedOrder, actor: string): Promise<void> {
+  const grant = parseCommunityOrderGrant(order);
+  const { getDb } = await import("./store");
+  const db = await getDb();
+  const latest = await db.prepare(
+    `SELECT source_ref FROM community_entitlement_grants WHERE community_id=? AND user_id=?
+     AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`).bind(COMMUNITY_ID, grant.userId).first<{source_ref:string|null}>().catch(()=>null);
+  if (latest?.source_ref === order.id) {
+    const { revokeTier } = await import("./tiers");
+    await revokeTier(grant.userId, actor, { reason: `refund order ${order.id}` });
+  } else {
+    await db.prepare("UPDATE community_entitlement_grants SET revoked_at=? WHERE source='payment' AND source_ref=?")
+      .bind(new Date().toISOString(), order.id).run();
+  }
+  const email = await buyerEmail(grant.userId, order);
+  if (email) { const { notifyRefund } = await import("./email");
+    await notifyRefund({ userId: grant.userId, email, orderId: order.id }).catch(()=>0); }
+}
+export async function rejectCommunityProof(order: ConfirmedOrder): Promise<void> {
+  const grant = parseCommunityOrderGrant(order);
+  const email = await buyerEmail(grant.userId, order);
+  if (email) { const { notifyProofRejected } = await import("./email");
+    await notifyProofRejected({ userId: grant.userId, email, orderId: order.id }).catch(()=>0); }
+}
 export function registerCommunityPaymentHandler(): void {
   registerConfirmationHandler(COMMUNITY_SOURCE_PLUGIN, fulfillCommunityOrder);
+  registerRefundHandler(COMMUNITY_SOURCE_PLUGIN, refundCommunityOrder);
+  registerProofRejectHandler(COMMUNITY_SOURCE_PLUGIN, rejectCommunityProof);
 }
 
 // Importing this module registers the handler (payment.ts webhook

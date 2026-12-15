@@ -7,7 +7,7 @@ import { LATE_PAYMENT_GRACE_HOURS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGI
 import { fetchMutations, matchMutations, type Mutation } from "./moota";
 import {
   availableMethods, parseMethodPrefs, canCancelOrder, canRefundOrder, canRetryFulfillment,
-  confirmedOrderFromRow, dedupeDecision, dispatchConfirmation, isHostedMethod,
+  confirmedOrderFromRow, dedupeDecision, dispatchConfirmation, dispatchProofReject, dispatchRefund, isHostedMethod,
   normalizeCreateOrderInput, nullableId, orderDescription, resolveReturnUrl,
   uniqueCodeFor, type CreateOrderInput, type FulfillmentStatus,
   type OrderStatus, type PaymentMethodId,
@@ -397,15 +397,31 @@ export async function adminCancelOrder(id: string, _actor: string): Promise<Orde
 /** Mark a paid order refunded. Bookkeeping only: no provider refund call
  *  is made, and revoking whatever fulfillment granted is the selling
  *  plugin's responsibility — the admin must do both out of band. */
-export async function adminRefundOrder(id: string, _actor: string): Promise<Order | null> {
+export async function adminRefundOrder(id: string, actor: string): Promise<Order | null> {
   const db = await getDb();
   const order = await getOrder(id);
   if (!order) return null;
   if (!canRefundOrder(order.status))
     throw new Error(`Only a paid order can be refunded (this one is ${order.status}).`);
+  // Revoke first: if the selling plugin fails, order stays paid and the
+  // admin can retry — never refunded-but-still-entitled.
+  await dispatchRefund(confirmedOrderFromRow(order), actor);
   await db.prepare(
     "UPDATE payment_orders SET status = 'refunded' WHERE id = ? AND status = 'paid'",
   ).bind(id).run();
+  return getOrder(id);
+}
+
+/** Reject a submitted proof: clear claim so buyer can re-upload; order
+ *  stays pending/expired. Selling plugin emails the buyer. */
+export async function adminRejectProof(id: string, actor: string): Promise<Order | null> {
+  const db = await getDb();
+  const order = await getOrder(id);
+  if (!order) return null;
+  if (!order.proof_url || !["pending", "expired"].includes(order.status))
+    throw new Error("No submitted proof to reject on this order.");
+  await db.prepare("UPDATE payment_orders SET proof_url = NULL, claimed_at = NULL WHERE id = ?").bind(id).run();
+  await dispatchProofReject(confirmedOrderFromRow(order), actor).catch(() => 0);
   return getOrder(id);
 }
 

@@ -237,7 +237,7 @@ export async function notifyPaymentProof(opts: { orderId: string; buyerName: str
   });
 }
 
-export async function notifyPlanActive(opts: { userId: string; email: string; tierLabel: string; origin?: string }) {
+export async function notifyPlanActive(opts: { userId: string; email: string; tierLabel: string; orderId?: string; origin?: string }) {
   if (!opts.email) return 0;
   return enqueueEmails({
     kind: "plan_active", category: "welcome", transactional: true,
@@ -246,10 +246,30 @@ export async function notifyPlanActive(opts: { userId: string; email: string; ti
       heading: `${opts.tierLabel} is active`,
       body: "Payment confirmed. Your plan is active now — everything included in it is unlocked.",
       ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH },
-    origin: opts.origin, dedupePrefix: `plan-active:${opts.userId}:${opts.tierLabel}`,
+    origin: opts.origin, dedupePrefix: `plan-active:${opts.orderId ?? `${opts.userId}:${opts.tierLabel}`}`,
   });
 }
 
+export async function notifyProofRejected(opts: { userId: string; email: string; orderId: string }) {
+  if (!opts.email) return 0;
+  return enqueueEmails({ kind: "proof_rejected", category: "welcome", transactional: true,
+    recipients: [{ user_id: opts.userId, email: opts.email }],
+    content: { subject: `[${COMMUNITY_NAME}] Transfer proof not accepted`,
+      heading: "We could not accept that proof",
+      body: "Your transfer proof did not match our bank record. Your order is still open — upload a clearer proof, or contact the admin. Do not transfer again unless the admin asks.",
+      ctaLabel: "Open checkout", ctaPath: `${COMMUNITY_PATH}/checkout?order=${opts.orderId}` },
+    dedupePrefix: `proof-rejected:${opts.orderId}:${Date.now()}` });
+}
+export async function notifyRefund(opts: { userId: string; email: string; orderId: string }) {
+  if (!opts.email) return 0;
+  return enqueueEmails({ kind: "refund", category: "welcome", transactional: true,
+    recipients: [{ user_id: opts.userId, email: opts.email }],
+    content: { subject: `[${COMMUNITY_NAME}] Order refunded`,
+      heading: "Your order was refunded",
+      body: "This order was refunded and the access it granted has been removed. The admin sends the money back to you directly.",
+      ctaLabel: "See plans", ctaPath: `${COMMUNITY_PATH}/plans` },
+    dedupePrefix: `refund:${opts.orderId}` });
+}
 export async function notifyModerationDecision(opts: { userId: string; email: string; decision: string; origin?: string }) {
   if (!opts.email) return 0;
   return enqueueEmails({
