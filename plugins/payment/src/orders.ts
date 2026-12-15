@@ -6,7 +6,7 @@ import { getPluginSetting } from "emdash";
 import { LATE_PAYMENT_GRACE_HOURS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS } from "./constants";
 import { fetchMutations, matchMutations, type Mutation } from "./moota";
 import {
-  availableMethods, canCancelOrder, canRefundOrder, canRetryFulfillment,
+  availableMethods, parseMethodPrefs, canCancelOrder, canRefundOrder, canRetryFulfillment,
   confirmedOrderFromRow, dedupeDecision, dispatchConfirmation, isHostedMethod,
   normalizeCreateOrderInput, nullableId, orderDescription, resolveReturnUrl,
   uniqueCodeFor, type CreateOrderInput, type FulfillmentStatus,
@@ -149,7 +149,7 @@ const getDb = async () => {
 };
 
 export async function paymentSettings() {
-  const [apiToken, webhookSecret, apiBase, bankName, bankAccountNumber, bankAccountName, xenditSecretKey, xenditWebhookToken, mayarApiKey, mayarWebhookToken, mayarApiBase, stripeSecretKey, stripeWebhookSecret, singapayClientId, singapayApiKey, singapayClientSecret, singapayAccountId, singapayApiBase] =
+  const [apiToken, webhookSecret, apiBase, bankName, bankAccountNumber, bankAccountName, xenditSecretKey, xenditWebhookToken, mayarApiKey, mayarWebhookToken, mayarApiBase, stripeSecretKey, stripeWebhookSecret, singapayClientId, singapayApiKey, singapayClientSecret, singapayAccountId, singapayApiBase, disabledMethods, methodOrder] =
     await Promise.all(Object.values(SETTINGS_KEYS).map((k) => getPluginSetting(PLUGIN_ID, k)));
   const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   return {
@@ -171,6 +171,7 @@ export async function paymentSettings() {
       apiBase: s(singapayApiBase) || SINGAPAY_DEFAULT_BASE,
     } as SingaPayConfig,
     singapayConfigured: !!(s(singapayClientId) && s(singapayApiKey) && s(singapayClientSecret) && s(singapayAccountId)),
+    disabledMethods: s(disabledMethods), methodOrder: s(methodOrder),
   };
 }
 
@@ -194,7 +195,7 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
   // configured means no order, not an order plus an error afterwards.
   if (!isHostedMethod(method) && !settings.bankConfigured)
     throw new Error("Bank account is not configured yet. Contact the admin before paying.");
-  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured });
+  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured }, parseMethodPrefs(settings.disabledMethods, settings.methodOrder));
   if (!methods.some((m) => m.id === method))
     throw new Error("That payment method is not available yet. Pick another method.");
   const db = await getDb();

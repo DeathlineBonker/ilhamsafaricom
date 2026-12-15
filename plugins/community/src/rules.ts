@@ -17,6 +17,8 @@ export interface Community {
   leaderboard_min_level: number;
   posting_gate?: PostingGate;
   raid_mode?: number;
+  trial_enabled?: number; trial_tier?: string; trial_days?: number;
+  watched_words?: string; broadcast_min_interval_hours?: number;
   // v14: explicit owner; null only before the first active member.
   owner_user_id: string | null;
 }
@@ -85,12 +87,15 @@ export const updateInputSchema = z.object({
   visibility: z.enum(["public", "private"]).optional(),
   cover_url: z.string().trim().max(500).optional(),
   join_mode: z.enum(["open", "invite"]).optional(),
-  moderation_default: z.enum(["first_time", "all", "none"]).optional(),
-  post_min_level: z.number().int().min(0).max(9).optional(),
   comment_min_level: z.number().int().min(0).max(9).optional(),
   leaderboard_min_level: z.number().int().min(0).max(9).optional(),
   posting_gate: z.enum(["off", "first-post", "level2", "level3"]).optional(),
   raid_mode: z.boolean().optional(),
+  trial_enabled: z.boolean().optional(),
+  trial_tier: z.enum(["premium", "vip"]).optional(),
+  trial_days: z.union([z.literal(3), z.literal(7), z.literal(14)]).optional(),
+  watched_words: z.string().max(2000).optional(),
+  broadcast_min_interval_hours: z.union([z.literal(24), z.literal(72), z.literal(168)]).optional(),
 });
 
 export interface OverviewStats {
@@ -238,7 +243,7 @@ export const categoryInputSchema = z.object({
   gate_tier: z.enum(["free", "member", "premium", "vip"]).optional(),
   gate_level: z.number().int().min(0).max(9).optional(),
   gate_read_only: z.boolean().optional(),
-  slowmode_seconds: z.number().int().min(0).max(86400).optional(),
+  slowmode_seconds: z.union([z.literal(0),z.literal(60),z.literal(300),z.literal(900),z.literal(3600)]).optional(),
 });
 
 // First-time moderation: untrusted members wait in the queue, trusted and
@@ -888,7 +893,7 @@ export const inviteInputSchema = z.object({
   email: z.string().trim().email().max(254).optional(),
   max_uses: z.number().int().min(1).max(1000).optional(),
   id: z.string().max(80).optional(),
-  expires_days: z.number().int().min(1).max(365).optional(),
+  expires_days: z.number().int().min(0).max(365).optional(),
   // Explicit access duration for a paid-tier invite (null = lifetime);
   // required on create/email for premium/vip, never silently lifetime.
   duration_days: z.number().int().positive().max(3650).nullable().optional(),
@@ -1455,6 +1460,11 @@ export function sandboxVerdict(input: {
 export function dmAllowed(input: { trusted: boolean; level: number; role: number }): boolean {
   return input.role >= 20 || input.trusted || input.level >= 2;
 }
+export const SLOWMODE_PRESETS = [0,60,300,900,3600] as const;
+export function normalizeSlowmode(s:number){return (SLOWMODE_PRESETS as readonly number[]).includes(s)?s:0;}
+/** Paid buys trust speed, not immunity: bypass level gate only. */
+export function paidBypassesLevelGate(tier:string, readOnly=false){return !readOnly && (tier==="premium"||tier==="vip");}
+export function annualFreeMonths(monthly:number, annual:number){ if(monthly<=0||annual<=0) return 0; return Math.round((12-annual/monthly)*10)/10; }
 /** Seconds left in a category slowmode window (0 = may post now). */
 export function slowmodeRemaining(lastAt: string | null, slowmodeSeconds: number, nowMs: number): number {
   if (!lastAt || slowmodeSeconds <= 0) return 0;

@@ -166,9 +166,10 @@ export const POST: APIRoute = async ({ locals, request }) => {
       return json({ ok: true, plan });
     }
     if (body.action === "start-trial") {
-      const { claimTrial } = await import("../../../plugins/community/src/tiers");
-      const expiry = await claimTrial(user.id, "premium", 7);
-      return json({ ok: true, tier: "premium", tier_expires_at: expiry });
+      const { claimTrial, trialSettings } = await import("../../../plugins/community/src/tiers");
+      const cfg = await trialSettings();
+      const expiry = await claimTrial(user.id);
+      return json({ ok: true, tier: cfg.tier, tier_expires_at: expiry });
     }
     if (body.action === "check-order" && body.order_id) {
       // Each check polls Moota: throttle so spam-clicks cannot amplify.

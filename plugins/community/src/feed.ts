@@ -18,6 +18,8 @@ import {
   sandboxVerdict,
   slowmodeRemaining,
   trustAfterApproval,
+  normalizeSlowmode,
+  paidBypassesLevelGate,
   TRUST_APPROVALS,
   type Category,
   type CommentRow,
@@ -266,8 +268,8 @@ async function moderationVerdict(
     db.prepare(
       "SELECT trusted, joined_at, points_total FROM community_memberships WHERE community_id = ? AND user_id = ?",
     ).bind(COMMUNITY_ID, author.id).first<{ trusted: number; joined_at: string; points_total: number }>(),
-    db.prepare("SELECT moderation_default, posting_gate, raid_mode FROM community WHERE id = ?")
-      .bind(COMMUNITY_ID).first<{ moderation_default: string; posting_gate: string; raid_mode: number }>(),
+    db.prepare("SELECT posting_gate, raid_mode, watched_words FROM community WHERE id = ?")
+      .bind(COMMUNITY_ID).first<{ posting_gate: string; raid_mode: number; watched_words: string }>(),
   ]);
   const trusted = m?.trusted === 1;
   const level = levelForPoints(m?.points_total ?? 0);
@@ -275,24 +277,24 @@ async function moderationVerdict(
   if (row?.raid_mode === 1)
     return { status: "pending", hold_reason: "raid mode: approval required" };
   if (text) {
-    const { checkSpam, countLinks } = await import("./spam");
-    const verdict = checkSpam(text, { joinedAt: m?.joined_at, trusted });
+    const { checkSpam, countLinks, parseWatchedWords } = await import("./spam");
+    const verdict = checkSpam(text, { joinedAt: m?.joined_at, trusted, watchedWords: parseWatchedWords(row?.watched_words) });
     if (verdict.hold) return { status: "pending", hold_reason: `spam: ${verdict.reason}` };
     // New-member sandbox (until trusted or Level 2): link/mention caps.
     const sandbox = sandboxVerdict({ text, links: countLinks(text), trusted, level, role: author.role });
     if (sandbox.hold) return { status: "pending", hold_reason: sandbox.reason };
   }
-  if (kind === "post") {
-    const gate = normalizePostingGate(row?.posting_gate);
-    if (gate === "off" || postingGateLevel(gate) > 0)
-      return { status: "published", hold_reason: "" }; // level enforced in assertActionLevel
-    return trusted
-      ? { status: "published", hold_reason: "" }
-      : { status: "pending", hold_reason: "moderation: first posts reviewed" };
+  const gate = normalizePostingGate(row?.posting_gate);
+  if (gate === "off") return { status: "published", hold_reason: "" };
+  // Paid bypasses the LEVEL gate (assertActionLevel) but first-post
+  // approval + sandbox still apply until trusted. Free members who
+  // reached the level publish; untrusted paid wait for one approval.
+  if (kind === "post" && postingGateLevel(gate) > 0) {
+    const ctx = await gateContext(author.id).catch(() => null);
+    const paid = !!ctx && paidBypassesLevelGate(ctx.tier, ctx.read_only);
+    if (!paid || trusted) return { status: "published", hold_reason: "" };
+    return { status: "pending", hold_reason: "moderation: first posts reviewed" };
   }
-  const mode = row?.moderation_default ?? "first_time";
-  if (mode === "none") return { status: "published", hold_reason: "" };
-  if (mode === "all") return { status: "pending", hold_reason: "moderation: all posts reviewed" };
   return trusted
     ? { status: "published", hold_reason: "" }
     : { status: "pending", hold_reason: "moderation: first posts reviewed" };
@@ -321,7 +323,7 @@ async function assertSlowmode(author: { id: string; role: number }, categoryId: 
 export async function setCategorySlowmode(id: string, seconds: number): Promise<Category[]> {
   const db = await getDb();
   await db.prepare("UPDATE community_categories SET slowmode_seconds = ? WHERE id = ? AND community_id = ?")
-    .bind(Math.max(0, Math.min(86400, Math.floor(seconds))), id, COMMUNITY_ID).run();
+    .bind(normalizeSlowmode(Math.floor(seconds)), id, COMMUNITY_ID).run();
   return listCategories();
 }
 
@@ -333,7 +335,11 @@ async function assertActionLevel(
 ): Promise<void> {
   if (author.role >= 20) return;
   const db = await getDb();
-  const col = action === "post" ? "post_min_level" : "comment_min_level";
+  if (action === "post") {
+    const ctx = await gateContext(author.id).catch(() => null);
+    if (ctx && paidBypassesLevelGate(ctx.tier, ctx.read_only)) return;
+  }
+  const col = action === "post" ? "posting_gate" : "comment_min_level";
   const row = await db.prepare(
     `SELECT c.${col} AS min_level, COALESCE(m.points_total, 0) AS points
      FROM community c
@@ -341,7 +347,7 @@ async function assertActionLevel(
        ON m.community_id = c.id AND m.user_id = ? AND m.status = 'active'
      WHERE c.id = ?`,
   ).bind(author.id, COMMUNITY_ID).first<{ min_level: number; points: number }>();
-  const minLevel = row?.min_level ?? 0;
+  const minLevel = action === "post" ? postingGateLevel(String(row?.min_level ?? "")) : Number(row?.min_level ?? 0);
   const points = row?.points ?? 0;
   if (!actionLevelAllowed(author.role, levelForPoints(points), minLevel))
     throw new Error(levelGateMessage(action, minLevel, points));

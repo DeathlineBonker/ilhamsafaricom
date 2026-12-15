@@ -24,12 +24,17 @@ export async function logAdmin(actor: string, action: string, target: string, de
 
 export async function getCommunityBySlug(slug: string): Promise<Community | null> {
   const db = await getDb();
-  return db
-    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default, post_min_level, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, owner_user_id FROM community WHERE slug = ?")
+  const community = await db
+    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, trial_enabled, trial_tier, trial_days, watched_words, broadcast_min_interval_hours, owner_user_id FROM community WHERE slug = ?")
     .bind(slug)
     .first<Community>();
+  return community ? withDerivedGate(community) : null;
 }
-
+export function withDerivedGate(c: Community): Community {
+  const gate = c.posting_gate ?? "first-post";
+  return { ...c, post_min_level: gate==="level2"?2:gate==="level3"?3:0,
+    moderation_default: gate==="off"?"none":"first_time" };
+}
 export interface MemberIdentity {
   id: string;
   email?: string | null;
@@ -183,13 +188,14 @@ export async function countMembers(communityId: string): Promise<number> {
 export async function getSummary(): Promise<CommunitySummary> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default, post_min_level, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, owner_user_id FROM community WHERE id = ?")
+    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, trial_enabled, trial_tier, trial_days, watched_words, broadcast_min_interval_hours, owner_user_id FROM community WHERE id = ?")
     .bind(COMMUNITY_ID)
     .first<Community>();
   if (!community) throw new Error("Community is not set up yet");
+  const derived = withDerivedGate(community);
   // Members are listed through members.ts (search/filter/pagination);
   // the summary only carries counts so it stays light at any scale.
-  return { community, member_count: await countMembers(COMMUNITY_ID) };
+  return { community: derived, member_count: await countMembers(COMMUNITY_ID) };
 }
 
 export async function updateCommunity(update: CommunityUpdate): Promise<CommunitySummary> {
@@ -198,8 +204,10 @@ export async function updateCommunity(update: CommunityUpdate): Promise<Communit
     .prepare(
       `UPDATE community SET name = ?, description = ?,
          visibility = COALESCE(?, visibility), cover_url = COALESCE(?, cover_url),
-         join_mode = COALESCE(?, join_mode), moderation_default = COALESCE(?, moderation_default),
-         post_min_level = COALESCE(?, post_min_level),
+         join_mode = COALESCE(?, join_mode),
+         trial_enabled = COALESCE(?, trial_enabled), trial_tier = COALESCE(?, trial_tier),
+         trial_days = COALESCE(?, trial_days), watched_words = COALESCE(?, watched_words),
+         broadcast_min_interval_hours = COALESCE(?, broadcast_min_interval_hours),
          comment_min_level = COALESCE(?, comment_min_level),
          leaderboard_min_level = COALESCE(?, leaderboard_min_level),
          posting_gate = COALESCE(?, posting_gate),
@@ -209,14 +217,9 @@ export async function updateCommunity(update: CommunityUpdate): Promise<Communit
     .bind(
       update.name, update.description, update.visibility ?? null, update.cover_url ?? null,
       update.join_mode ?? null,
-      // Posting gate is the owner-facing truth; keep legacy columns in
-      // sync so composer/leaderboard surfaces never disagree.
-      update.posting_gate
-        ? (update.posting_gate === "off" ? "none" : "first_time")
-        : update.moderation_default ?? null,
-      update.posting_gate
-        ? (update.posting_gate === "level2" ? 2 : update.posting_gate === "level3" ? 3 : 0)
-        : update.post_min_level ?? null,
+      update.trial_enabled === undefined ? null : update.trial_enabled ? 1 : 0,
+      update.trial_tier ?? null, update.trial_days ?? null,
+      update.watched_words ?? null, update.broadcast_min_interval_hours ?? null,
       update.comment_min_level ?? null,
       update.leaderboard_min_level ?? null,
       update.posting_gate ?? null,

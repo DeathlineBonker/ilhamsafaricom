@@ -36,6 +36,11 @@ export interface PaymentMethod {
   automatic: boolean;
 }
 
+export interface MethodPrefs { disabled?: PaymentMethodId[]; order?: PaymentMethodId[] }
+export function parseMethodPrefs(disabledCsv?: string|null, orderCsv?: string|null): MethodPrefs {
+  const parse=(v?:string|null):PaymentMethodId[]=>((v??"").split(",").map(x=>x.trim()).filter(isPaymentMethodId) as PaymentMethodId[]);
+  return { disabled: parse(disabledCsv), order: parse(orderCsv) };
+}
 export interface ProviderSettings {
   bankConfigured: boolean;
   mootaConfigured: boolean;
@@ -85,15 +90,18 @@ export const PAYMENT_METHODS: Record<PaymentMethodId, PaymentMethod> = {
 };
 
 /** Only methods the admin has actually set up are offered at checkout. */
-export function availableMethods(s: ProviderSettings): PaymentMethod[] {
-  const out: PaymentMethod[] = [];
-  if (s.xenditConfigured) out.push(PAYMENT_METHODS.xendit);
-  if (s.mayarConfigured) out.push(PAYMENT_METHODS.mayar);
-  if (s.stripeConfigured) out.push(PAYMENT_METHODS.stripe);
-  if (s.singapayConfigured) out.push(PAYMENT_METHODS.singapay);
-  if (s.bankConfigured && s.mootaConfigured) out.push(PAYMENT_METHODS.moota);
-  if (s.bankConfigured) out.push(PAYMENT_METHODS["manual-bank"]);
-  return out;
+export function availableMethods(s: ProviderSettings, prefs: MethodPrefs = {}): PaymentMethod[] {
+  const configured: PaymentMethodId[] = [];
+  if (s.xenditConfigured) configured.push("xendit");
+  if (s.mayarConfigured) configured.push("mayar");
+  if (s.stripeConfigured) configured.push("stripe");
+  if (s.singapayConfigured) configured.push("singapay");
+  if (s.bankConfigured && s.mootaConfigured) configured.push("moota");
+  if (s.bankConfigured) configured.push("manual-bank");
+  const disabled = new Set(prefs.disabled ?? []);
+  const ordered = [...(prefs.order ?? []).filter(id=>configured.includes(id)),
+    ...configured.filter(id=>!(prefs.order ?? []).includes(id))];
+  return ordered.filter(id=>!disabled.has(id)).map(id=>PAYMENT_METHODS[id]);
 }
 
 export function isPaymentMethodId(v: unknown): v is PaymentMethodId {

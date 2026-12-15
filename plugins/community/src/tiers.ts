@@ -78,6 +78,7 @@ export async function upsertOffer(
   actor = "admin",
 ) {
   if (o.tier === "standard") throw new Error("Standard is free — no offer needed.");
+  if (!Number.isInteger(o.price_idr) || o.price_idr <= 0) throw new Error("Offer price must be above Rp0 — deactivate the offer instead.");
   const duration = requireOfferDuration(o.duration_days);
   const db = await getDb();
   const id = o.id || `${COMMUNITY_ID}:${o.tier}:${duration ?? "lifetime"}`;
@@ -307,8 +308,19 @@ export async function trialClaimed(userId: string) {
   return !!(await db.prepare("SELECT 1 AS x FROM community_trial_claims WHERE user_id = ?").bind(userId).first());
 }
 
-/** Trial: Premium 7 days, once, then Standard (grace read-only after). */
-export async function claimTrial(userId: string, slot: TierSlot = "premium", days = 7) {
+export async function trialSettings(): Promise<{enabled:boolean;tier:TierSlot;days:number}> {
+  const db = await getDb();
+  const row = await db.prepare("SELECT trial_enabled, trial_tier, trial_days FROM community WHERE id = ?")
+    .bind(COMMUNITY_ID).first<{trial_enabled:number;trial_tier:string;trial_days:number}>().catch(()=>null);
+  return { enabled: row?.trial_enabled !== 0,
+    tier: row?.trial_tier === "vip" ? "vip" : "premium",
+    days: [3,7,14].includes(row?.trial_days ?? 7) ? row!.trial_days : 7 };
+}
+/** Trial: owner-configured tier/days (default Premium 7), once. */
+export async function claimTrial(userId: string) {
+  const cfg = await trialSettings();
+  if (!cfg.enabled) throw new Error("Trial is not available");
+  const slot = cfg.tier, days = cfg.days;
   const { plan, active } = await materializePlan(userId);
   if (!active || plan.tier !== "standard" || plan.pending_tier)
     throw new Error("Trial is for Standard members");

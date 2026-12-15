@@ -1,7 +1,7 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import { formatIdr, hmacSha256Hex, matchMutations, parseMutations, verifyWebhookSignature } from "../src/moota";
-import { availableMethods, isPaymentMethodId, validateSnapshot } from "../src/api";
+import { availableMethods, isPaymentMethodId, parseMethodPrefs, validateSnapshot } from "../src/api";
 
 describe("moota matching", () => {
   test("parses webhook array and matches exact total credit only", () => {
@@ -90,6 +90,7 @@ describe("Stage 1 method selection + snapshot", () => {
     expect(availableMethods({ bankConfigured: false, mootaConfigured: true })).toEqual([]);
     expect(availableMethods({ bankConfigured: true, mootaConfigured: false }).map(m => m.id)).toEqual(["manual-bank"]);
     expect(availableMethods({ bankConfigured: true, mootaConfigured: true }).map(m => m.id)).toEqual(["moota", "manual-bank"]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: true }, parseMethodPrefs("moota","manual-bank,moota")).map(m=>m.id)).toEqual(["manual-bank"]);
   });
   test("snapshot validates price and cleans benefits", () => {
     const s = validateSnapshot({ sourcePlugin: "community", productRef: "premium", title: "Premium membership", benefits: [" A ", "", "B"], periodLabel: "1 year", amountIdr: 100000 });

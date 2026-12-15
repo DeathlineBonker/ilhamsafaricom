@@ -6,18 +6,17 @@ describe("settings validation", () => {
   test("accepts visibility, join mode, moderation", () => {
     const parsed = updateInputSchema.parse({
       name: "SDQ", description: "", visibility: "private",
-      join_mode: "invite", moderation_default: "all",
+      join_mode: "invite", posting_gate: "level2",
     });
     expect(parsed.visibility).toBe("private");
   });
   test("accepts level gates 0-9, rejects out of range (Gate Stage 3)", () => {
     const parsed = updateInputSchema.parse({
       name: "SDQ", description: "",
-      post_min_level: 2, comment_min_level: 0, leaderboard_min_level: 9,
+      comment_min_level: 0, leaderboard_min_level: 9,
     });
-    expect(parsed.post_min_level).toBe(2);
     expect(parsed.leaderboard_min_level).toBe(9);
-    expect(() => updateInputSchema.parse({ name: "SDQ", description: "", post_min_level: 10 })).toThrow();
+
     expect(() => updateInputSchema.parse({ name: "SDQ", description: "", comment_min_level: -1 })).toThrow();
   });
   test("rejects unknown visibility", () => {
