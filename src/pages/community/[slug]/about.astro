@@ -137,19 +137,20 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
   .about-meta { margin: 8px 0 0; font-size: 14px; opacity: 0.7; }
   .about-owner { margin: 10px 0 0; font-size: 14px; font-weight: 600; }
   .about { font-size: 16px; line-height: 1.65; max-width: 62ch; }
-  .join { display: block; margin-top: 18px; padding: 13px; border-radius: 8px; background: var(--color-highlight); color: #1c1a18; text-decoration: none; font-weight: 750; font-size: 14px; letter-spacing: 0.04em; text-align: center; }
+  .join { display: flex; align-items: center; justify-content: center; min-height: 48px; box-sizing: border-box; margin-top: 18px; padding: 13px; border-radius: 8px; background: var(--color-highlight); color: #1c1a18; text-decoration: none; font-weight: 750; font-size: 14px; letter-spacing: 0.04em; text-align: center; }
   .reviews { margin-top: 18px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 22px; }
   .reviews-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
   .reviews h3 { margin: 0; font-size: 18px; }
   .reviews-sort { display: flex; gap: 6px; }
   .reviews-sort a { padding: 6px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: inherit; text-decoration: none; background: color-mix(in srgb, currentColor 7%, transparent); }
   .reviews-sort a.is-active { background: #1c1a18; color: #fbf9f5; }
-  .write-prompt { display: block; width: 100%; text-align: left; padding: 12px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); color: inherit; opacity: 0.75; font: inherit; font-size: 14.5px; cursor: pointer; margin-bottom: 8px; }
+  .write-prompt { display: flex; align-items: center; min-height: 48px; box-sizing: border-box; width: 100%; text-align: left; padding: 12px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); color: inherit; opacity: 0.75; font: inherit; font-size: 14.5px; cursor: pointer; margin-bottom: 8px; }
   .review { display: flex; gap: 12px; }
+  .review > div { flex: 1; min-width: 0; }
   .review[hidden] { display: none; }
   .about-owner { display: flex; align-items: center; gap: 8px; }
   .review-date { margin: 4px 0 0; font-size: 12.5px; opacity: 0.6; }
-  .see-more { display: block; width: 100%; margin-top: 14px; padding: 10px; border-radius: 8px; border: 0; background: color-mix(in srgb, currentColor 9%, transparent); color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
+  .see-more { display: flex; align-items: center; justify-content: center; min-height: 48px; box-sizing: border-box; width: 100%; margin-top: 14px; padding: 10px; border-radius: 8px; border: 0; background: color-mix(in srgb, currentColor 9%, transparent); color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
   #review-form[hidden] { display: none; }
   .avg { font-size: 14px; opacity: 0.75; font-weight: 600; }
   .review { padding: 10px 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
@@ -158,6 +159,6 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
   .review-empty { opacity: 0.65; font-size: 14px; }
   #review-form { display: grid; gap: 10px; margin-top: 16px; }
   #review-form select, #review-form textarea { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: transparent; color: inherit; font: inherit; }
-  #review-form button { justify-self: start; padding: 10px 18px; border-radius: 8px; border: 0; background: #3f5244; color: #fbf9f5; font-weight: 700; cursor: pointer; }
+  #review-form button { justify-self: start; min-height: 44px; display: inline-flex; align-items: center; box-sizing: border-box; padding: 10px 18px; border-radius: 8px; border: 0; background: #3f5244; color: #fbf9f5; font-weight: 700; cursor: pointer; }
 @media(max-width:640px){.about-body,.reviews{padding:16px}.reviews-head{flex-wrap:wrap}.reviews-sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.review{min-width:0}.review-body{overflow-wrap:anywhere}}
 </style>

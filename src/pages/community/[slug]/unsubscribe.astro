@@ -28,7 +28,7 @@ if (Astro.request.method === "POST") {
   failed = !done;
 }
 ---
-<CommunityLayout title="Unsubscribe" community={community} isMember={false} role={0} activeTab="none">
+<CommunityLayout title="Unsubscribe" community={community} isMember={false} role={0} activeTab="none" rail={false}>
   <section class="unsub">
     <h2>Unsubscribe</h2>
     {done ? (
@@ -46,10 +46,17 @@ if (Astro.request.method === "POST") {
     )}
   </section>
   <style>
-    .unsub { max-width: 520px; }
+    .unsub { max-width: 520px; width: 100%; margin-inline: auto; box-sizing: border-box; }
     .unsub h2 { font-size: 22px; margin: 0 0 12px; }
     .unsub p { line-height: 1.6; }
     .unsub__error { color: #b42318; }
-    .unsub button { min-height: 48px; padding: 12px 24px; border: 0; border-radius: 8px; background: #3f5244; color: #fbf9f5; font: inherit; font-weight: 650; cursor: pointer; }
+    .unsub button { min-height: 48px; box-sizing: border-box; padding: 12px 24px; border: 0; border-radius: 8px; background: #3f5244; color: #fbf9f5; font: inherit; font-weight: 650; cursor: pointer; }
+    @media (max-width: 640px) {
+      .unsub form { width: 100%; }
+      .unsub button { width: 100%; }
+    }
+    @media (max-width: 360px) {
+      .unsub h2 { font-size: 20px; }
+    }
   </style>
 </CommunityLayout>

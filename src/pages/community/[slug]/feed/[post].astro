@@ -353,4 +353,40 @@ const date = new Date(post.created_at).toLocaleDateString("en-GB", { day: "numer
     .delete-dialog__row button { min-height: 44px; }
   }
 .post-menu{position:relative;display:inline-block}.post-menu summary{cursor:pointer;list-style:none;padding:4px 8px;min-height:44px;display:inline-flex;align-items:center}.post-menu summary::-webkit-details-marker{display:none}.post-menu__pop{position:absolute;left:0;box-shadow:0 10px 30px rgba(0,0,0,.14);top:100%;background:var(--cm-bg,#fff);border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:8px;padding:6px;display:flex;flex-direction:column;z-index:20;min-width:140px}.post-menu__pop button{text-align:left;background:none;border:0;padding:8px;cursor:pointer;color:inherit}
+
+/* Responsive pass: 44px back/more/pending/edit/delete/menu targets and
+   long-word/URL overflow safety (comment actions live in CommentThread). */
+:global(.back-btn){width:44px;height:44px;min-width:44px;min-height:44px}
+.more-comments a{display:inline-flex;align-items:center;min-height:44px;padding-inline:4px}
+.pending-bar button,.pending-bar a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;border-radius:8px;box-sizing:border-box}
+.pending-bar a{color:inherit;font-weight:650}
+.post-menu summary{width:44px;height:44px;min-width:44px;justify-content:center;padding:0;box-sizing:border-box}
+.post-menu__pop{max-width:calc(100vw - 24px);box-sizing:border-box}
+.post-menu__pop button{display:flex;align-items:center;min-height:44px;padding:8px 10px;box-sizing:border-box;white-space:nowrap}
+#edit-post input,#edit-post textarea{min-height:44px;box-sizing:border-box;max-width:100%}
+#edit-post :global([contenteditable]){min-height:44px;box-sizing:border-box;max-width:100%}
+.edit-post__row button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box}
+.delete-dialog{max-width:calc(100vw - 24px)}
+.delete-dialog__row button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box}
+.post-actions button{flex:none;white-space:nowrap}
+.title,.body,.meta,.pending-bar,.more-comments{overflow-wrap:anywhere}
+.body{max-width:min(68ch,100%);min-width:0}
+.body a{overflow-wrap:anywhere;word-break:break-word}
+.body :global(pre){overflow-x:auto;max-width:100%}
+.body :global(img),.body :global(iframe),.body :global(video),.body :global(table){max-width:100%}
+.title-row{min-width:0}
+.meta--author{flex-wrap:wrap}
+.meta--author span{min-width:0;overflow-wrap:anywhere}
+@media(max-width:640px){
+  .post-actions button{padding:6px 12px;border-radius:999px;background:color-mix(in srgb,currentColor 7%,transparent)}
+  .post-menu summary{background:color-mix(in srgb,currentColor 7%,transparent);border-radius:999px}
+  #edit-post input{font-size:16px}
+  .edit-post__row button{flex:1 1 auto}
+  .delete-dialog__row button{flex:1 1 auto}
+}
+@media(max-width:360px){
+  .pending-bar{padding:10px 12px}
+  .title-row{gap:10px}
+  .post-actions{gap:8px}
+}
 </style>

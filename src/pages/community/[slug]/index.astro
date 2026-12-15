@@ -390,4 +390,44 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   .pager{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;align-items:center;margin-top:24px;font-size:14px} .pager a,.pager__cur,.pager__off{padding:6px 11px;border-radius:8px;text-decoration:none;color:inherit} .pager__cur{background:#1c1a18;color:#fbf9f5;font-weight:700} .pager__off{opacity:.4} .pager__range{width:100%;text-align:center;opacity:.6;font-size:13px;margin-top:4px} .pager__gap{padding:6px 2px;opacity:.5}
   .pager a { color: inherit; font-weight: 600; }
 @media(max-width:640px){.pills-row{max-width:100%;min-width:0;gap:6px}.pills{flex:1 1 auto;min-width:0;padding-right:8px;scroll-padding-right:8px;mask-image:linear-gradient(to right,black calc(100% - 28px),transparent)}.sort-menu{flex:none;margin-left:0}.sort-menu summary{width:44px;height:44px}.pill,.sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.composer__row{flex-wrap:wrap}.profile{width:calc(100vw - 24px);padding:24px 18px}.profile__close{width:44px;height:44px}.pager a{display:inline-flex;align-items:center;min-height:44px}}
+
+/* Responsive pass: every feed control is a 44px target; menus/dialogs
+   clamp to the viewport; pills keep slide + edge fade. */
+.pending__actions button,.pending__actions a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;border-radius:8px;box-sizing:border-box}
+.pending__more{display:inline-flex;align-items:center;min-height:44px;padding-inline:4px}
+#composer select,#composer input,#composer textarea{min-height:44px;box-sizing:border-box;max-width:100%}
+.composer__row button,.composer__cat{min-height:44px}
+.composer__row button{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box}
+.composer__editor{min-width:0}
+.composer__editor :global([contenteditable]),.composer__editor :global(textarea){min-height:44px;box-sizing:border-box;max-width:100%}
+.feed-search input[type="search"],.feed-search button{min-height:44px;box-sizing:border-box}
+.feed-search a{display:inline-flex;align-items:center;min-height:44px;padding-inline:4px}
+.event-line a{display:inline-flex;align-items:center;min-height:44px;padding-inline:2px;overflow-wrap:anywhere}
+.pager a,.pager__cur,.pager__off,.pager__gap{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:6px 10px;box-sizing:border-box}
+.sort-menu .sort{max-width:calc(100vw - 24px);min-width:min(150px,calc(100vw - 24px));box-sizing:border-box}
+.sort-menu summary{width:44px;height:44px}
+.sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}
+.pills{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.pill{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}
+.profile{max-width:calc(100vw - 24px)}
+.profile__close{width:44px;height:44px;min-width:44px;min-height:44px}
+@media(max-width:640px){
+  .pills{mask-image:linear-gradient(to right,black calc(100% - 28px),transparent);-webkit-mask-image:linear-gradient(to right,black calc(100% - 28px),transparent)}
+  .sort-menu .sort{right:0}
+}
+@media(max-width:360px){
+  .pending{padding:14px}
+  #composer{gap:8px;margin-bottom:14px}
+  .composer__head{gap:8px}
+  .composer__head :global(.cavatar){width:32px!important;height:32px!important}
+  .composer__row{gap:8px}
+  .composer__cat{flex:1 1 100%}
+  .composer__cat select{flex:1 1 auto;min-width:0}
+  .composer__actions{flex:1 1 auto;justify-content:flex-end;gap:8px}
+  .composer__row button{padding:8px 14px}
+  .pills-row{gap:4px;margin-bottom:14px}
+  .pill{padding-inline:12px}
+  .event-line{gap:4px 6px}
+  .pager{gap:4px}
+}
 </style>

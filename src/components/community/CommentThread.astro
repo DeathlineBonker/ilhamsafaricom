@@ -217,4 +217,32 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
   #comment-form textarea { padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; font: inherit; }
   #comment-form button[type="submit"] { align-self: flex-end; padding: 8px 18px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; background: #3f5244; color: #fbf9f5; } #comment-form button[type="submit"]:disabled { opacity: 0.55; }
   .form-note { font-size: 13px; opacity: 0.75; }
+
+  /* Responsive pass: pill actions, long-URL safety, no reply indent on mobile. */
+  .comments,.comment{min-width:0}
+  .comment>div{min-width:0;flex:1 1 auto}
+  .comment strong,.comment p{overflow-wrap:anywhere}
+  .comment p a{overflow-wrap:anywhere;word-break:break-word}
+  .comment p :global(img),.comment p :global(iframe),.comment p :global(video){max-width:100%}
+  .comment p :global(pre){overflow-x:auto;max-width:100%}
+  .comment__like,.comment__reply{display:inline-flex;align-items:center;gap:5px;min-height:40px;padding:6px 12px;margin:4px 6px 0 0;border-radius:999px;background:color-mix(in srgb,currentColor 6%,transparent);box-sizing:border-box;white-space:nowrap;vertical-align:middle}
+  .comment__reply{margin-left:0;opacity:.85}
+  .comment__like:hover,.comment__reply:hover{opacity:1;background:color-mix(in srgb,currentColor 11%,transparent)}
+  .replying{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .replying button{display:inline-flex;align-items:center;min-height:44px;padding:6px 10px}
+  #comment-form button[type="submit"]{min-height:44px}
+  #comment-form :global([contenteditable]),#comment-form textarea{min-height:44px;box-sizing:border-box;max-width:100%}
+  .comment button:not(.comment__like):not(.comment__reply){min-height:44px}
+  @media (max-width:640px){
+    .comment__like,.comment__reply{min-height:44px}
+    /* Replies live inside the parent body column (32px avatar + 10px gap);
+       pull them back to the card edge instead of stacking indent. */
+    .comment--reply{margin-left:-42px}
+    .comment--reply::before{display:none}
+    #comment-form button[type="submit"]{align-self:stretch;min-height:48px}
+  }
+  @media (max-width:360px){
+    .comments{gap:16px}
+    .comment__like,.comment__reply{padding-inline:10px}
+  }
 </style>
