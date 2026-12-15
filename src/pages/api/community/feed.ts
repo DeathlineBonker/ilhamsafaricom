@@ -31,6 +31,7 @@ import { submitReview } from "../../../../plugins/community/src/reviews";
 import { markAllRead, reportContent } from "../../../../plugins/community/src/notifications";
 import { getPrefs, updatePrefs } from "../../../../plugins/community/src/email";
 import { checkRateLimit, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { actorContext, assertNotSanctioned, isModeratorActor } from "../../../../plugins/community/src/admin-team";
 
 export const prerender = false;
 
@@ -104,7 +105,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const postId = (body as { post_id?: string }).post_id;
       if (!postId) return json({ error: "Missing post_id" }, 400);
       const pinned = (body as { pinned?: boolean }).pinned === true;
-      const ok = await setPinned(user.role ?? 10, postId, pinned);
+      const ok = await setPinned(user.role ?? 10, postId, pinned, user.id, String((body as any).reason ?? ""));
       return json({ ok, pinned }, ok ? 200 : 403);
     }
     if (body.action === "pin-comment") {
@@ -137,6 +138,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       return json(await withdrawQuest(author, b.submission_id));
     }
     if (body.action === "submit-quest") {
+      if ((user.role ?? 0) < 20) await assertNotSanctioned(user.id, "interact");
       const b = body as { quest_id?: string; body?: string; link_url?: string };
       if (!b.quest_id) return json({ error: "Missing quest_id" }, 400);
       return json(await submitQuest(author, b.quest_id, b.body ?? "", b.link_url ?? ""));
@@ -144,12 +146,14 @@ export const POST: APIRoute = async ({ locals, request }) => {
     if (body.action === "moderate") {
       // Slice 4: staff moderation in place (feed/post page), same backend
       // as the Manage queue. Server-side role check, never trust the UI.
-      if ((user.role ?? 0) < 20) return json({ error: "Staff only" }, 403);
-      const b = body as { mod_action?: string; target_type?: string; target_id?: string };
-      if (!["approve", "hide", "trust"].includes(b.mod_action ?? "")
+      const actorCtx = await actorContext(user.id, user.role ?? 0);
+      if (!isModeratorActor(actorCtx)) return json({ error: "Moderators only" }, 403);
+      const b = body as { mod_action?: string; target_type?: string; target_id?: string; reason?: string };
+      if (!["approve", "hide", "trust", "restore", "dismiss"].includes(b.mod_action ?? "")
         || !["post", "comment", "member"].includes(b.target_type ?? "") || !b.target_id)
         return json({ error: "Missing moderation target" }, 400);
-      await moderate(b.mod_action as never, b.target_type as never, b.target_id, user.id);
+      await moderate(b.mod_action as never, b.target_type as never, b.target_id, user.id,
+        { reason: b.reason ?? "", actorContext: actorCtx });
       return json({ ok: true });
     }
     if (body.action === "review-quest") {
@@ -158,7 +162,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       if (!b.submission_id || (b.decision !== "approved" && b.decision !== "rejected"))
         return json({ error: "Missing submission or decision" }, 400);
       const out = await reviewSubmission(user.id, b.submission_id, b.decision, String(b.note ?? "").slice(0, 1000));
-      await logAdmin(user.id, `quest.${b.decision}`, b.submission_id);
+      await logAdmin(user.id, `quest.${b.decision}`, b.submission_id, String(b.note ?? ""), String(b.note ?? ""));
       return json(out);
     }
     if (body.action === "report-content") {

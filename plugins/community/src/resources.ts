@@ -76,7 +76,7 @@ export interface ResourceGateInput {
 /** Set one resource's gate. Module/lesson/post accept gate_tier null
  *  (inherit). required_tier mirrors stay truthful for legacy filters. */
 export async function setResourceGate(
-  kind: ResourceKind, id: string, input: ResourceGateInput, actor = "admin",
+  kind: ResourceKind, id: string, input: ResourceGateInput, actor = "admin", reason = "",
 ): Promise<ResourceGateRow> {
   const db = await getDb();
   const table = TABLES[kind];
@@ -98,7 +98,7 @@ export async function setResourceGate(
         .bind(gate.gate_tier, gate.gate_level, gate.gate_mode, id).run();
     }
     await logAdmin(actor, "gate.set", `${kind}:${id}`,
-      gate.gate_mode === "inherit" ? "inherit" : `${gate.gate_tier} level ${gate.gate_level}`);
+      gate.gate_mode === "inherit" ? "inherit" : `${gate.gate_tier} level ${gate.gate_level}`, reason);
     return { kind, id, title: "", gate_tier: gate.gate_tier, gate_level: gate.gate_level, gate_mode: gate.gate_mode };
   }
   if (kind === "quest" || kind === "event") {
@@ -106,7 +106,7 @@ export async function setResourceGate(
     await db.prepare(
       `UPDATE ${table} SET gate_tier = ?, gate_level = ?, required_tier = ? WHERE id = ?`,
     ).bind(tier, level, requiredTierForGate(tier), id).run();
-    await logAdmin(actor, "gate.set", `${kind}:${id}`, `${tier} level ${level}`);
+    await logAdmin(actor, "gate.set", `${kind}:${id}`, `${tier} level ${level}`, reason);
     return { kind, id, title: "", gate_tier: tier, gate_level: level, gate_mode: "custom" };
   }
   if (kind === "category") {
@@ -115,24 +115,24 @@ export async function setResourceGate(
       "UPDATE community_categories SET gate_tier = ?, gate_level = ?, gate_read_only = ? WHERE id = ?",
     ).bind(tier, level, input.gate_read_only ? 1 : 0, id).run();
     await logAdmin(actor, "gate.set", `category:${id}`,
-      `${tier} level ${level}${input.gate_read_only ? " read-only" : ""}`);
+      `${tier} level ${level}${input.gate_read_only ? " read-only" : ""}`, reason);
     return { kind, id, title: "", gate_tier: tier, gate_level: level, read_only: !!input.gate_read_only };
   }
   // post: null audience = inherit category gate.
   await db.prepare("UPDATE community_posts SET gate_tier = ?, gate_level = ? WHERE id = ?")
     .bind(input.gate_tier ?? null, input.gate_tier ? level : 0, id).run();
   await logAdmin(actor, "gate.set", `post:${id}`,
-    input.gate_tier ? `${input.gate_tier} level ${level}` : "inherit category");
+    input.gate_tier ? `${input.gate_tier} level ${level}` : "inherit category", reason);
   return { kind, id, title: "", gate_tier: input.gate_tier ?? null, gate_level: level };
 }
 
 /** Bulk apply one gate to many resources (matrix selection). */
 export async function bulkSetResourceGate(
-  items: { kind: ResourceKind; id: string }[], input: ResourceGateInput, actor = "admin",
+  items: { kind: ResourceKind; id: string }[], input: ResourceGateInput, actor = "admin", reason = "",
 ): Promise<{ count: number }> {
   let count = 0;
   for (const item of items.slice(0, 500)) {
-    await setResourceGate(item.kind, item.id, input, actor);
+    await setResourceGate(item.kind, item.id, input, actor, reason);
     count++;
   }
   return { count };

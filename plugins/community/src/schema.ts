@@ -285,7 +285,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 22;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -802,6 +802,29 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       "CREATE INDEX IF NOT EXISTS idx_community_comments_feed ON community_comments (post_id, status, deleted_at, created_at DESC)",
       "CREATE INDEX IF NOT EXISTS idx_community_memberships_rail ON community_memberships (community_id, status, joined_at DESC)",
       "CREATE INDEX IF NOT EXISTS idx_community_categories_slug ON community_categories (community_id, slug)",
+    ]) await db.prepare(statement).run();
+    // v22 admin team & audit: granular moderators (global or per
+    // category), warn/mute/timeout sanctions, audit reason, timed bans.
+    await addColumn("community_admin_log", "reason", "reason TEXT NOT NULL DEFAULT ''");
+    await addColumn("community_bans", "expires_at", "expires_at TEXT");
+    await addColumn("community_bans", "reason", "reason TEXT NOT NULL DEFAULT ''");
+    for (const statement of [
+      `CREATE TABLE IF NOT EXISTS community_moderators (
+         community_id TEXT NOT NULL, user_id TEXT NOT NULL,
+         category_id TEXT NOT NULL DEFAULT '',
+         assigned_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+         PRIMARY KEY (community_id, user_id, category_id))`,
+      `CREATE TABLE IF NOT EXISTS community_member_sanctions (
+         id TEXT PRIMARY KEY, community_id TEXT NOT NULL, user_id TEXT NOT NULL,
+         kind TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+         actor TEXT NOT NULL DEFAULT '', expires_at TEXT,
+         revoked_at TEXT, revoked_by TEXT NOT NULL DEFAULT '',
+         created_at TEXT NOT NULL)`,
+      "CREATE INDEX IF NOT EXISTS idx_community_moderators_user ON community_moderators (community_id, user_id)",
+      "CREATE INDEX IF NOT EXISTS idx_community_sanctions_user ON community_member_sanctions (community_id, user_id, kind, expires_at)",
+      "CREATE INDEX IF NOT EXISTS idx_community_admin_log_time ON community_admin_log (community_id, created_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_community_posts_hidden ON community_posts (community_id, status, created_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_community_comments_hidden ON community_comments (community_id, status, created_at DESC)",
     ]) await db.prepare(statement).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",

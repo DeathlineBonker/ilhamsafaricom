@@ -1,7 +1,7 @@
 // Slice 8: member reviews on About (Skool pattern). One review per member,
 // editable by resubmitting; staff can hide from the dashboard.
 import { COMMUNITY_ID } from "./constants";
-import { assertActiveMember, getDb } from "./store";
+import { assertActiveMember, getDb, logAdmin } from "./store";
 
 export interface Review {
   id: string; user_id: string; author_name: string; author_avatar_url?: string;
@@ -43,9 +43,10 @@ export async function submitReview(user: { id: string; role?: number }, rating: 
   ).bind(crypto.randomUUID(), COMMUNITY_ID, userId, r, text, now, now).run();
   return { ok: true };
 }
-export async function setReviewStatus(id: string, status: "visible" | "hidden") {
+export async function setReviewStatus(id: string, status: "visible" | "hidden", actor = "admin", reason = "") {
   const db = await getDb();
   await db.prepare("UPDATE community_reviews SET status = ? WHERE id = ? AND community_id = ?")
     .bind(status, id, COMMUNITY_ID).run();
+  await logAdmin(actor, `review.${status}`, id, "", reason);
   return { id, status };
 }

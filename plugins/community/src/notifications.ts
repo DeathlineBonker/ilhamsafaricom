@@ -2,7 +2,7 @@
 // schema v6. Notifications are best-effort: a failed insert never breaks
 // the action that triggered it.
 import { COMMUNITY_ID } from "./constants";
-import { getDb, assertActiveMember } from "./store";
+import { getDb, assertActiveMember, logAdmin } from "./store";
 
 const uid = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
@@ -130,6 +130,8 @@ export async function reportContent(
     await db.prepare(`UPDATE ${table} SET status = 'hidden', hold_reason = 'reported' WHERE id = ?`)
       .bind(targetId).run();
     autoHidden = true;
+    await logAdmin("system", "moderation.auto-hide", `${targetType}:${targetId}`,
+      `weight ${total?.w ?? 0}`, cleanReason);
     const href = targetType === "post"
       ? `/community/sdq/feed/${(target as { slug?: string | null }).slug ?? targetId}`
       : `/community/sdq/feed/${(target as { post_id?: string }).post_id ?? ""}`;

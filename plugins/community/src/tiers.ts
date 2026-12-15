@@ -34,6 +34,7 @@ export async function listTiers(): Promise<TierRow[]> {
 export async function updateTier(
   slot: TierSlot,
   fields: { price_label?: string; price_idr?: number; benefits?: string; active?: boolean },
+  actor = "admin", reason = "",
 ): Promise<TierRow[]> {
   const db = await getDb();
   await listTiers();
@@ -55,6 +56,7 @@ export async function updateTier(
       slot,
     )
     .run();
+  await logAdmin(actor, "tier.update", slot, JSON.stringify(fields).slice(0, 500), reason);
   return listTiers();
 }
 
@@ -75,7 +77,7 @@ export async function listOffers(activeOnly = false): Promise<OfferRow[]> {
  *  Upserting a period replaces that period's offer for the tier. */
 export async function upsertOffer(
   o: { id?: string; tier: TierSlot; duration_days: number | null; price_idr: number; active?: boolean },
-  actor = "admin",
+  actor = "admin", reason = "",
 ) {
   if (o.tier === "standard") throw new Error("Standard is free — no offer needed.");
   if (!Number.isInteger(o.price_idr) || o.price_idr <= 0) throw new Error("Offer price must be above Rp0 — deactivate the offer instead.");
@@ -94,14 +96,14 @@ export async function upsertOffer(
      ON CONFLICT(id) DO UPDATE SET tier=excluded.tier,duration_days=excluded.duration_days,
        price_idr=excluded.price_idr,active=excluded.active`,
   ).bind(id, COMMUNITY_ID, o.tier, duration, o.price_idr, o.active === false ? 0 : 1).run();
-  await logAdmin(actor, "offer.upsert", id);
+  await logAdmin(actor, "offer.upsert", id, `${o.tier} ${o.duration_days ?? "lifetime"} Rp${o.price_idr}`, reason);
   return listOffers();
 }
-export async function deleteOffer(id: string, actor = "admin") {
+export async function deleteOffer(id: string, actor = "admin", reason = "") {
   const db = await getDb();
   await db.prepare("UPDATE community_tier_offers SET active=0 WHERE community_id=? AND id=?")
     .bind(COMMUNITY_ID, id).run();
-  await logAdmin(actor, "offer.deactivate", id);
+  await logAdmin(actor, "offer.deactivate", id, "", reason);
   return listOffers();
 }
 
@@ -189,7 +191,7 @@ export async function grantEntitlement(
   actor = "admin", source = "admin",
   opts: {
     sourceRef?: string | null; log?: boolean; now?: Date;
-    price_idr?: number | null; mode?: "scheduled" | "immediate";
+    price_idr?: number | null; mode?: "scheduled" | "immediate"; reason?: string;
     /** Checkout-promised transition, applied verbatim when the plan
      *  it was quoted against is still current (adapter checks). */
     snapshot?: PlanTransition;
@@ -238,7 +240,8 @@ export async function grantEntitlement(
   const plan = duplicate ? current : resolvePlan(transition, now);
   if (!duplicate && opts.log !== false)
     await logAdmin(actor, `member.plan.${transition.action}`,
-      `${userId} ${slot} ${duration === null ? "lifetime" : `${duration}d`} via ${source}: ${transition.explanation}`);
+      `${userId} ${slot} ${duration === null ? "lifetime" : `${duration}d`} via ${source}: ${transition.explanation}`,
+      opts.reason ?? "");
   return { ...plan, grant_expires_at: grantExpiry, duplicate,
     action: transition.action, credit_days: transition.credit_days,
     explanation: transition.explanation };
@@ -249,14 +252,14 @@ export async function grantEntitlement(
  *  Standard resets immediately unless mode is scheduled. */
 export async function assignTier(
   userId: string, slot: TierSlot, durationDays: number | null, actor = "admin",
-  mode: "scheduled" | "immediate" = "scheduled",
+  mode: "scheduled" | "immediate" = "scheduled", reason = "",
 ): Promise<TierRow[]> {
   if (slot === "standard") {
-    if (mode === "scheduled") await scheduleDowngrade(userId, "standard", actor);
-    else await revokeTier(userId, actor);
+    if (mode === "scheduled") await scheduleDowngrade(userId, "standard", actor, "scheduled", reason);
+    else await revokeTier(userId, actor, { reason });
     return listTiers();
   }
-  await grantEntitlement(userId, slot, requireExplicitDuration(durationDays), actor, "assign", { mode });
+  await grantEntitlement(userId, slot, requireExplicitDuration(durationDays), actor, "assign", { mode, reason });
   return listTiers();
 }
 
@@ -265,14 +268,14 @@ export async function assignTier(
  *  checkout/grantEntitlement so the pending plan is paid for. */
 export async function scheduleDowngrade(
   userId: string, slot: TierSlot = "standard", actor = "member",
-  mode: "scheduled" | "immediate" = "scheduled",
+  mode: "scheduled" | "immediate" = "scheduled", reason = "",
 ): Promise<ResolvedPlan> {
   if (slot !== "standard") throw new Error("Paid downgrades go through checkout.");
   const { plan: current, active } = await materializePlan(userId);
   if (!active) throw new Error("That member is not active.");
   const transition = planTransition(current, { tier: "standard", duration_days: null, mode });
   await writePlan(userId, transition);
-  await logAdmin(actor, `member.plan.${transition.action}`, `${userId}: ${transition.explanation}`);
+  await logAdmin(actor, `member.plan.${transition.action}`, `${userId}: ${transition.explanation}`, reason);
   return resolvePlan(transition);
 }
 
@@ -288,7 +291,7 @@ export async function cancelPendingPlan(userId: string, actor = "member"): Promi
 
 /** Explicit reset to Standard: revoke ledger grants + clear the plan
  *  (refund/admin path). History rows stay, marked revoked. */
-export async function revokeTier(userId: string, actor = "admin", opts: { log?: boolean } = {}) {
+export async function revokeTier(userId: string, actor = "admin", opts: { log?: boolean; reason?: string } = {}) {
   const db = await getDb();
   await db.prepare(
     "UPDATE community_entitlement_grants SET revoked_at = ? WHERE community_id = ? AND user_id = ? AND revoked_at IS NULL",
@@ -299,7 +302,7 @@ export async function revokeTier(userId: string, actor = "admin", opts: { log?: 
        pending_price_idr = NULL, plan_price_idr = NULL, plan_duration_days = NULL
      WHERE community_id = ? AND user_id = ?`,
   ).bind(COMMUNITY_ID, userId).run();
-  if (opts.log !== false) await logAdmin(actor, "member.plan.revoke", userId);
+  if (opts.log !== false) await logAdmin(actor, "member.plan.revoke", userId, "", opts.reason ?? "");
   return listTiers();
 }
 
@@ -364,6 +367,7 @@ export async function setOverride(
   resourceId: string,
   grant: boolean,
   actor = "admin",
+  reason = "",
 ): Promise<TierRow[]> {
   const db = await getDb();
   if (grant) {
@@ -383,7 +387,7 @@ export async function setOverride(
       .bind(userId, resourceType, resourceId)
       .run();
   }
-  await logAdmin(actor, grant ? "member.override-grant" : "member.override-revoke", `${userId} ${resourceType}:${resourceId}`);
+  await logAdmin(actor, grant ? "member.override-grant" : "member.override-revoke", `${userId} ${resourceType}:${resourceId}`, "", reason);
   return listTiers();
 }
 

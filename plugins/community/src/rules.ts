@@ -52,10 +52,17 @@ export interface MemberDetail extends MemberRow {
   comment_count: number;
   lessons_done: number;
   overrides: { resource_type: string; resource_id: string; resource_title?: string }[];
+  sanctions?: { id: string; kind: string; reason: string; actor: string; expires_at: string | null; created_at: string }[];
+  moderator_categories?: string[];
+  author_history?: {
+    posts_published: number; posts_hidden: number; comments_published: number;
+    comments_hidden: number; reports_received: number; reports_open: number;
+    sanctions: number; warnings: number; approved_count: number; trusted: number;
+  };
 }
 
 export const membersInputSchema = z.object({
-  action: z.enum(["list", "detail", "trusted", "status", "export", "bulk", "transfer-owner"]),
+  action: z.enum(["list", "detail", "trusted", "status", "export", "bulk", "transfer-owner", "sanction", "sanction-lift", "moderator", "moderators"]),
   search: z.string().trim().max(120).optional(),
   tier: z.enum(["standard", "premium", "vip"]).optional(),
   status: z.enum(["active", "banned", "removed"]).optional(),
@@ -73,6 +80,15 @@ export const membersInputSchema = z.object({
   duration_days: z.number().int().positive().max(3650).nullable().optional(),
   // Ban option: also hide the member's published posts/comments.
   hide_content: z.boolean().optional(),
+  // Contract 3: every consequential admin act carries a reason into
+  // the audit log; sanctions/moderator assignment are explicit.
+  reason: z.string().trim().max(500).optional(),
+  sanction_kind: z.enum(["warn", "mute", "timeout"]).optional(),
+  duration_hours: z.union([z.literal(1), z.literal(24), z.literal(168)]).nullable().optional(),
+  sanction_id: z.string().max(80).optional(),
+  category_id: z.string().max(80).optional(),
+  assign: z.boolean().optional(),
+  ban_days: z.number().int().positive().max(3650).nullable().optional(),
 });
 
 export interface CommunitySummary {
@@ -81,11 +97,16 @@ export interface CommunitySummary {
   is_owner?: boolean;
   viewer_role?: number;
   viewer_id?: string;
+  is_admin?: boolean;
+  is_moderator?: boolean;
+  moderator_categories?: string[];
+  can_export?: boolean;
 }
 
 export const summaryInputSchema = z.object({}).passthrough();
 
 export const updateInputSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
   name: z.string().trim().min(1).max(80),
   description: z.string().trim().max(500),
   visibility: z.enum(["public", "private"]).optional(),
@@ -117,7 +138,7 @@ export interface OverviewStats {
 
 export interface AdminLogEntry {
   actor: string; actor_name: string; action: string;
-  target: string; target_name: string; created_at: string;
+  target: string; target_name: string; detail?: string; reason?: string; created_at: string;
 }
 export type CommunityUpdate = z.infer<typeof updateInputSchema>;
 
@@ -230,16 +251,19 @@ export const toggleLikeSchema = z.object({
 });
 
 export const moderationInputSchema = z.object({
-  action: z.enum(["approve", "hide", "pin", "unpin", "trust", "dismiss", "bulk-approve", "bulk-hide"]),
+  action: z.enum(["approve", "hide", "pin", "unpin", "trust", "dismiss", "bulk-approve", "bulk-hide", "restore", "hidden"]),
   target_type: z.enum(["post", "comment", "member"]).optional(),
   target_id: z.string().min(1).max(80).optional(),
   items: z.array(z.object({
     target_type: z.enum(["post", "comment"]),
     target_id: z.string().min(1).max(80),
   })).max(500).optional(),
+  reason: z.string().trim().max(500).optional(),
+  page: z.number().int().min(1).max(100000).optional(),
 });
 
 export const categoryInputSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
   action: z.enum(["list", "create", "delete", "rename", "reorder", "slowmode"]),
   direction: z.enum(["up", "down"]).optional(),
   label: z.string().trim().min(1).max(60).optional(),
@@ -662,6 +686,7 @@ export interface TierRow {
 }
 
 export const tierInputSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
   action: z.enum(["list", "update", "assign", "override", "revoke", "offer-upsert", "offer-delete", "revoke-tier"]),
   slot: z.enum(TIER_SLOTS).optional(),
   price_label: z.string().trim().max(40).optional(),
@@ -857,6 +882,7 @@ export function derivedBenefits(
   return out;
 }
 export const resourceInputSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
   action: z.enum(["list", "set", "bulk-set"]),
   kind: z.enum(["course", "module", "lesson", "quest", "event", "category", "post"]).optional(),
   id: z.string().max(80).optional(),
@@ -903,6 +929,7 @@ export interface InviteRow {
 }
 
 export const inviteInputSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
   action: z.enum(["list", "create", "revoke", "email", "bulk-revoke", "resend"]),
   ids: z.array(z.string().max(80)).max(500).optional(),
   tier: z.enum(TIER_SLOTS).optional(),
@@ -975,6 +1002,7 @@ export interface LessonRow extends GateFields {
 }
 
 export const classroomInputSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
   action: z.enum(["list", "list-admin", "get-course", "create-course", "update-course", "delete-course", "bulk-courses", "create-lesson", "delete-lesson", "create-module", "rename-module", "delete-module", "list-modules", "list-lessons", "update-lesson", "reorder", "duplicate-course", "duplicate-lesson", "move-lesson-module", "gate.set", "resource-search"]),
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(2000).optional(),
@@ -1155,6 +1183,7 @@ export interface EventRow {
 }
 
 export const eventInputSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
   action: z.enum(["list", "create", "update", "delete"]),
   id: z.string().max(80).optional(),
   title: z.string().trim().min(1).max(200).optional(),
@@ -1326,6 +1355,7 @@ export interface SubmissionRow {
   status: string; review_note: string; created_at: string; reviewed_at: string | null;
 }
 export const questInputSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
   action: z.enum(["list", "create", "update", "delete", "review"]),
   id: z.string().max(80).optional(),
   title: z.string().trim().min(1).max(200).optional(),
