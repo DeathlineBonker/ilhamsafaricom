@@ -7,7 +7,7 @@ import { getDb, assertActiveMember, logAdmin } from "./store";
 const uid = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
 
-export type NotificationKind = "comment" | "like" | "quest_review" | "report" | "moderation" | "plan" | "event";
+export type NotificationKind = "comment" | "like" | "quest_review" | "report" | "moderation" | "plan" | "event" | "level_up";
 
 export async function notify(
   userId: string, actorId: string, kind: NotificationKind,
@@ -97,9 +97,9 @@ export async function reportContent(
   const db = await getDb();
   const cleanReason = (REPORT_REASONS as readonly string[]).includes(reason) ? reason : "other";
   const target = targetType === "post"
-    ? await db.prepare("SELECT author_id, status, slug FROM community_posts WHERE id = ? AND community_id = ? AND deleted_at IS NULL")
+    ? await db.prepare("SELECT author_id, status, slug, category_id FROM community_posts WHERE id = ? AND community_id = ? AND deleted_at IS NULL")
         .bind(targetId, COMMUNITY_ID).first<{ author_id: string; status: string; slug: string | null }>()
-    : await db.prepare("SELECT author_id, post_id, status FROM community_comments WHERE id = ? AND community_id = ? AND deleted_at IS NULL")
+    : await db.prepare("SELECT c.author_id, c.post_id, c.status, p.category_id FROM community_comments c LEFT JOIN community_posts p ON p.id = c.post_id WHERE c.id = ? AND c.community_id = ? AND c.deleted_at IS NULL")
         .bind(targetId, COMMUNITY_ID).first<{ author_id: string; post_id: string; status: string }>();
   if (!target) throw new Error("Content not found");
   if (target.author_id === reporter.id) throw new Error("You cannot report your own content");
@@ -144,6 +144,7 @@ export async function reportContent(
     void import("./email").then((m) => m.notifyReport({
       reportKey: `${targetType}:${targetId}:${autoHidden ? "hidden" : "open"}:${now().slice(0, 10)}`,
       targetType, reporterId: reporter.id,
+      categoryId: (target as { category_id?: string | null }).category_id ?? null,
     })).catch(() => {});
   }
   return { ok: true, auto_hidden: autoHidden };

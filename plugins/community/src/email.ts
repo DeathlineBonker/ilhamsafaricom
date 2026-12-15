@@ -6,13 +6,22 @@ import { longDate } from "./dates";
 import { COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_PATH } from "./constants";
 import { getDb } from "./store";
 
-export type EmailCategory = "announcements" | "quests" | "admin_alerts" | "welcome";
-export const EMAIL_CATEGORIES: EmailCategory[] = ["announcements", "quests", "admin_alerts", "welcome"];
+export type EmailCategory = "announcements" | "quests" | "events" | "comments" | "level_up" | "admin_alerts" | "welcome" | "transactional";
+export const EMAIL_CATEGORIES: EmailCategory[] = ["announcements", "quests", "events", "comments", "level_up", "admin_alerts", "welcome"];
+export type AdminAlertType = "reports" | "queue" | "payments" | "quests" | "system";
 
 export interface NotificationPrefs {
   announcements: boolean;
   quests: boolean;
+  events: boolean;
+  comments: boolean;
+  level_up: boolean;
   admin_alerts: boolean;
+  admin_reports: boolean;
+  admin_queue: boolean;
+  admin_payments: boolean;
+  admin_quests: boolean;
+  admin_system: boolean;
   welcome: boolean;
   /** Master switch for all non-transactional email. */
   email_all: boolean;
@@ -21,13 +30,15 @@ export interface NotificationPrefs {
 }
 
 export const DEFAULT_PREFS: NotificationPrefs = {
-  announcements: true, quests: true, admin_alerts: true, welcome: true, email_all: true, category_subs: [],
+  announcements: true, quests: true, events: true, comments: true, level_up: true,
+  admin_alerts: true, admin_reports: true, admin_queue: true, admin_payments: true,
+  admin_quests: true, admin_system: true, welcome: true, email_all: true, category_subs: [],
 };
 
 /** Pure opt-out decision (unit-tested). Transactional always sends. */
 export function prefsAllow(prefs: NotificationPrefs, category: EmailCategory, transactional = false): boolean {
-  if (transactional) return true;
-  return prefs.email_all && prefs[category];
+  if (transactional || category === "transactional") return true;
+  return prefs.email_all && prefs[category as keyof NotificationPrefs] === true;
 }
 
 /** Retry backoff minutes by attempt count (unit-tested). */
@@ -64,13 +75,18 @@ export async function resolveOrigin(origin?: string): Promise<string> {
   return row?.site_origin || "https://ilhamsafari.com";
 }
 
-interface PrefsRow {
-  announcements: number; quests: number; admin_alerts: number; welcome: number;
+interface PrefsRow { [k: string]: number | string | null | undefined;
   email_all: number; unsubscribe_token_hash: string; category_subs?: string | null;
 }
+const PREF_COLS = "announcements, quests, events, comments, level_up, admin_alerts, admin_reports, admin_queue, admin_payments, admin_quests, admin_system, welcome, email_all, unsubscribe_token_hash, category_subs";
+const boolCol = (r: PrefsRow, k: string) => r[k] === undefined || r[k] === null ? true : r[k] === 1;
 const toPrefs = (r: PrefsRow | null): NotificationPrefs => r ? {
-  announcements: r.announcements === 1, quests: r.quests === 1,
-  admin_alerts: r.admin_alerts === 1, welcome: r.welcome === 1, email_all: r.email_all === 1,
+  announcements: boolCol(r,"announcements"), quests: boolCol(r,"quests"), events: boolCol(r,"events"),
+  comments: boolCol(r,"comments"), level_up: boolCol(r,"level_up"),
+  admin_alerts: boolCol(r,"admin_alerts"), admin_reports: boolCol(r,"admin_reports"),
+  admin_queue: boolCol(r,"admin_queue"), admin_payments: boolCol(r,"admin_payments"),
+  admin_quests: boolCol(r,"admin_quests"), admin_system: boolCol(r,"admin_system"),
+  welcome: boolCol(r,"welcome"), email_all: r.email_all === 1,
   category_subs: (() => { try { const v = JSON.parse(r.category_subs ?? "[]"); return Array.isArray(v) ? v.filter((x: unknown) => typeof x === "string") : []; } catch { return []; } })(),
 } : { ...DEFAULT_PREFS };
 
@@ -87,7 +103,7 @@ async function ensurePrefs(userId: string): Promise<{ prefs: NotificationPrefs; 
      ON CONFLICT(community_id, user_id) DO UPDATE SET unsubscribe_token_hash = excluded.unsubscribe_token_hash`,
   ).bind(COMMUNITY_ID, userId, hash, nowIso()).run();
   const row = await db.prepare(
-    "SELECT announcements, quests, admin_alerts, welcome, email_all, unsubscribe_token_hash, category_subs FROM community_notification_prefs WHERE community_id = ? AND user_id = ?",
+    `SELECT ${PREF_COLS} FROM community_notification_prefs WHERE community_id = ? AND user_id = ?`,
   ).bind(COMMUNITY_ID, userId).first<PrefsRow>();
   return { prefs: toPrefs(row), token };
 }
@@ -95,7 +111,7 @@ async function ensurePrefs(userId: string): Promise<{ prefs: NotificationPrefs; 
 export async function getPrefs(userId: string): Promise<NotificationPrefs> {
   const db = await getDb();
   const row = await db.prepare(
-    "SELECT announcements, quests, admin_alerts, welcome, email_all, unsubscribe_token_hash, category_subs FROM community_notification_prefs WHERE community_id = ? AND user_id = ?",
+    `SELECT ${PREF_COLS} FROM community_notification_prefs WHERE community_id = ? AND user_id = ?`,
   ).bind(COMMUNITY_ID, userId).first<PrefsRow>();
   return toPrefs(row);
 }
@@ -104,8 +120,8 @@ export async function updatePrefs(userId: string, patch: Partial<NotificationPre
   await ensurePrefs(userId);
   const db = await getDb();
   const sets: string[] = []; const binds: unknown[] = [];
-  for (const key of [...EMAIL_CATEGORIES, "email_all"] as const) {
-    if (typeof patch[key] === "boolean") { sets.push(`${key} = ?`); binds.push(patch[key] ? 1 : 0); }
+  for (const key of [...EMAIL_CATEGORIES, "admin_reports", "admin_queue", "admin_payments", "admin_quests", "admin_system", "email_all"] as const) {
+    const v = (patch as Record<string, unknown>)[key]; if (typeof v === "boolean") { sets.push(`${key} = ?`); binds.push(v ? 1 : 0); }
   }
   if (Array.isArray(patch.category_subs)) {
     sets.push("category_subs = ?");
@@ -163,7 +179,7 @@ interface Recipient { user_id: string; email: string }
 export async function enqueueEmails(opts: {
   kind: string; category: EmailCategory; recipients: Recipient[];
   content: EmailContent; origin?: string; transactional?: boolean;
-  dedupePrefix: string;
+  dedupePrefix: string; adminType?: AdminAlertType;
 }): Promise<number> {
   try {
     const origin = await resolveOrigin(opts.origin);
@@ -173,6 +189,8 @@ export async function enqueueEmails(opts: {
       if (!r.email || !r.email.includes("@")) continue;
       const { prefs, token } = await ensurePrefs(r.user_id);
       if (!prefsAllow(prefs, opts.category, opts.transactional)) continue;
+      if (opts.category === "admin_alerts" && opts.adminType
+        && prefs[`admin_${opts.adminType}` as keyof NotificationPrefs] !== true) continue;
       const unsub = opts.transactional ? null
         : `${origin}${COMMUNITY_PATH}/unsubscribe?token=${token}&category=${opts.category}`;
       const rendered = renderEmail(opts.content, origin, unsub);
@@ -227,7 +245,7 @@ async function gatedMembers(excludeUserId: string | undefined, gateTier?: string
 
 export async function notifyPaymentProof(opts: { orderId: string; buyerName: string; totalLabel: string; origin?: string }) {
   return enqueueEmails({
-    kind: "payment_proof", category: "admin_alerts",
+    kind: "payment_proof", category: "admin_alerts", adminType: "payments",
     recipients: await staffMembers(),
     content: { subject: `[${COMMUNITY_NAME}] Payment proof submitted`,
       heading: "Payment proof waiting for confirmation",
@@ -240,7 +258,7 @@ export async function notifyPaymentProof(opts: { orderId: string; buyerName: str
 export async function notifyPlanActive(opts: { userId: string; email: string; tierLabel: string; orderId?: string; origin?: string }) {
   if (!opts.email) return 0;
   return enqueueEmails({
-    kind: "plan_active", category: "welcome", transactional: true,
+    kind: "plan_active", category: "transactional", transactional: true,
     recipients: [{ user_id: opts.userId, email: opts.email }],
     content: { subject: `Your ${opts.tierLabel} plan is active`,
       heading: `${opts.tierLabel} is active`,
@@ -252,7 +270,7 @@ export async function notifyPlanActive(opts: { userId: string; email: string; ti
 
 export async function notifyProofRejected(opts: { userId: string; email: string; orderId: string }) {
   if (!opts.email) return 0;
-  return enqueueEmails({ kind: "proof_rejected", category: "welcome", transactional: true,
+  return enqueueEmails({ kind: "proof_rejected", category: "transactional", transactional: true,
     recipients: [{ user_id: opts.userId, email: opts.email }],
     content: { subject: `[${COMMUNITY_NAME}] Transfer proof not accepted`,
       heading: "We could not accept that proof",
@@ -262,7 +280,7 @@ export async function notifyProofRejected(opts: { userId: string; email: string;
 }
 export async function notifyRefund(opts: { userId: string; email: string; orderId: string }) {
   if (!opts.email) return 0;
-  return enqueueEmails({ kind: "refund", category: "welcome", transactional: true,
+  return enqueueEmails({ kind: "refund", category: "transactional", transactional: true,
     recipients: [{ user_id: opts.userId, email: opts.email }],
     content: { subject: `[${COMMUNITY_NAME}] Order refunded`,
       heading: "Your order was refunded",
@@ -273,7 +291,7 @@ export async function notifyRefund(opts: { userId: string; email: string; orderI
 export async function notifyModerationDecision(opts: { userId: string; email: string; decision: string; origin?: string }) {
   if (!opts.email) return 0;
   return enqueueEmails({
-    kind: "moderation_decision", category: "welcome", transactional: true,
+    kind: "moderation_decision", category: "transactional", transactional: true,
     recipients: [{ user_id: opts.userId, email: opts.email }],
     content: { subject: `[${COMMUNITY_NAME}] Moderation update`,
       heading: "Moderation update", body: opts.decision,
@@ -377,7 +395,7 @@ export async function notifyQuestSubmission(opts: {
   submissionId: string; questTitle: string; memberName: string; submitterId: string; origin?: string;
 }) {
   return enqueueEmails({
-    kind: "quest_submission", category: "admin_alerts",
+    kind: "quest_submission", category: "admin_alerts", adminType: "quests",
     recipients: await staffMembers(opts.submitterId),
     content: {
       subject: `[${COMMUNITY_NAME}] Quest submission waiting for review`,
@@ -390,11 +408,11 @@ export async function notifyQuestSubmission(opts: {
 }
 
 export async function notifyReport(opts: {
-  reportKey: string; targetType: string; reporterId: string; origin?: string;
+  reportKey: string; targetType: string; reporterId: string; origin?: string; categoryId?: string | null;
 }) {
   return enqueueEmails({
-    kind: "report", category: "admin_alerts",
-    recipients: await staffMembers(opts.reporterId),
+    kind: "report", category: "admin_alerts", adminType: "reports",
+    recipients: await moderatorRecipients(opts.categoryId, opts.reporterId),
     content: {
       subject: `[${COMMUNITY_NAME}] Content reported`,
       heading: "Content reported",
@@ -415,11 +433,11 @@ export type SendFn = (msg: { to: string; subject: string; html: string; text: st
 export async function drainOutbox(send: SendFn, limit = DRAIN_BATCH): Promise<{ sent: number; failed: number; retried: number }> {
   const db = await getDb();
   const rows = await db.prepare(
-    `SELECT id, email, subject, html, text, attempts FROM community_email_outbox
+    `SELECT id, email, subject, html, text, attempts, kind FROM community_email_outbox
      WHERE community_id = ? AND status = 'pending' AND scheduled_at <= ?
      ORDER BY created_at ASC LIMIT ?`,
   ).bind(COMMUNITY_ID, nowIso(), limit)
-    .all<{ id: string; email: string; subject: string; html: string; text: string; attempts: number }>();
+    .all<{ id: string; email: string; subject: string; html: string; text: string; attempts: number; kind: string }>();
   let sent = 0, failed = 0, retried = 0;
   for (const row of rows.results ?? []) {
     const claim = await db.prepare(
@@ -440,6 +458,11 @@ export async function drainOutbox(send: SendFn, limit = DRAIN_BATCH): Promise<{ 
           "UPDATE community_email_outbox SET status = 'failed', attempts = ?, last_error = ? WHERE id = ?",
         ).bind(attempts, message, row.id).run();
         failed++;
+        if (row.kind !== "system_alert")
+          void notifyAdminAlert({ type: "system", kind: "system_alert",
+            subject: "Email delivery failing",
+            body: `An email (${row.kind}) failed after ${MAX_ATTEMPTS} attempts: ${message}. Check the Mailketing token/settings.`,
+            dedupeKey: `outbox-failed:${row.id}` }).catch(() => {});
       } else {
         await db.prepare(
           `UPDATE community_email_outbox SET status = 'pending', attempts = ?,
@@ -482,7 +505,7 @@ export async function sweepTierExpiryReminders(): Promise<number> {
         ? ` Your scheduled ${r.pending_tier} plan then starts automatically.`
         : " After that you keep read-only access for 3 days, then return to Standard. Renewing extends from your current expiry — no paid time is lost.";
       n += await enqueueEmails({
-        kind: "tier-expiring", category: "welcome", transactional: true,
+        kind: "tier-expiring", category: "transactional", transactional: true,
         recipients: [{ user_id: r.user_id, email: r.email }],
         content: {
           subject: `Your ${r.tier} plan ends in ${days} day${days > 1 ? "s" : ""}`,
@@ -524,7 +547,7 @@ export async function sweepEventReminders(nowMs = Date.now()): Promise<number> {
       const when = new Date(e.starts_at).toLocaleString("en-GB",
         { timeZone: e.timezone || "Asia/Makassar", dateStyle: "medium", timeStyle: "short" });
       const queued = await enqueueEmails({
-        kind: "event_reminder", category: "announcements", recipients,
+        kind: "event_reminder", category: "events", recipients,
         content: { subject: `[${COMMUNITY_NAME}] ${window === "1h" ? "Starting soon" : "Tomorrow"}: ${e.title}`,
           heading: e.title,
           body: `Starts ${when} (${e.timezone || "Asia/Makassar"}).${e.location ? ` Location: ${e.location}.` : ""}${e.join_url ? ` Join: ${e.join_url}` : ""}`,
@@ -536,6 +559,91 @@ export async function sweepEventReminders(nowMs = Date.now()): Promise<number> {
         for (const m of recipients)
           await notify(m.user_id, "system", "event",
             `${e.title} starts ${window === "1h" ? "within the hour" : "within a day"}`, `${COMMUNITY_PATH}/calendar`); }
+    }
+  }
+  return n;
+}
+
+// ---------- Mandatory / admin / level-up (notifications-complete) ----------
+export async function emailForUser(userId: string): Promise<string> {
+  const db = await getDb();
+  const row = await db.prepare("SELECT email FROM community_memberships WHERE community_id = ? AND user_id = ?")
+    .bind(COMMUNITY_ID, userId).first<{ email: string }>().catch(() => null);
+  return row?.email ?? "";
+}
+/** Transactional email to one member (ban, sanction, access change,
+ *  order instructions, moderator/ownership). Bypasses checklist. */
+export async function notifyMemberMandatory(opts: {
+  userId: string; email?: string; kind: string; subject: string; body: string;
+  ctaLabel?: string; ctaPath?: string; dedupeKey?: string;
+}) {
+  const email = opts.email || await emailForUser(opts.userId);
+  if (!email) return 0;
+  return enqueueEmails({ kind: opts.kind, category: "transactional", transactional: true,
+    recipients: [{ user_id: opts.userId, email }],
+    content: { subject: `[${COMMUNITY_NAME}] ${opts.subject}`, heading: opts.subject, body: opts.body,
+      ctaLabel: opts.ctaLabel ?? "Open the community", ctaPath: opts.ctaPath ?? COMMUNITY_PATH },
+    dedupePrefix: opts.dedupeKey ?? `${opts.kind}:${opts.userId}:${Date.now()}` });
+}
+/** Staff + assigned moderators (global, or scoped to categoryId). */
+export async function moderatorRecipients(categoryId?: string | null, excludeUserId?: string): Promise<Recipient[]> {
+  const staff = await staffMembers(excludeUserId);
+  const db = await getDb();
+  const rows = await db.prepare(
+    `SELECT DISTINCT m.user_id, mem.email FROM community_moderators m
+     JOIN community_memberships mem ON mem.community_id = m.community_id
+       AND mem.user_id = m.user_id AND mem.status = 'active' AND mem.email <> ''
+     WHERE m.community_id = ? AND (m.category_id = '' OR m.category_id = ?)`,
+  ).bind(COMMUNITY_ID, categoryId ?? "").all<Recipient>().catch(() => ({ results: [] as Recipient[] }));
+  const seen = new Set(staff.map((r) => r.user_id));
+  return [...staff, ...(rows.results ?? []).filter((r) => !seen.has(r.user_id) && r.user_id !== excludeUserId)];
+}
+export async function notifyAdminAlert(opts: {
+  type: AdminAlertType; kind: string; subject: string; body: string;
+  categoryId?: string | null; excludeUserId?: string; dedupeKey?: string;
+}) {
+  return enqueueEmails({ kind: opts.kind, category: "admin_alerts", adminType: opts.type,
+    recipients: await moderatorRecipients(opts.categoryId, opts.excludeUserId),
+    content: { subject: `[${COMMUNITY_NAME}] ${opts.subject}`, heading: opts.subject, body: opts.body,
+      ctaLabel: "Open Manage", ctaPath: `${COMMUNITY_PATH}/manage#overview` },
+    dedupePrefix: opts.dedupeKey ?? `${opts.kind}:${Date.now()}` });
+}
+export async function notifyLevelUp(userId: string, level: number) {
+  const email = await emailForUser(userId);
+  if (!email) return 0;
+  return enqueueEmails({ kind: "level_up", category: "level_up",
+    recipients: [{ user_id: userId, email }],
+    content: { subject: `You reached Level ${level} in ${COMMUNITY_NAME}`,
+      heading: `Level ${level} unlocked`,
+      body: `You reached Level ${level}. Anything gated at this level is now open to you. Keep creating — progress here is earned, never bought.`,
+      ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH },
+    dedupePrefix: `level-up:${userId}:${level}` });
+}
+
+/** Cron sweep: order expired/cancelled + fulfillment-failed alerts.
+ *  Dedupe per order makes each send once. Payment table may not exist
+ *  on a fresh install — fail open. */
+export async function sweepOrderAlerts(): Promise<number> {
+  const db = await getDb(); let n = 0;
+  const rows = await db.prepare(
+    `SELECT id, user_id, email, status, fulfillment_status, total FROM payment_orders
+     WHERE created_at > strftime('%Y-%m-%dT%H:%M:%SZ','now','-7 days')
+       AND (status IN ('expired','cancelled') OR fulfillment_status = 'failed') LIMIT 200`,
+  ).all<any>().catch(() => ({ results: [] as any[] }));
+  for (const r of rows.results ?? []) {
+    if (r.fulfillment_status === "failed") {
+      n += await notifyAdminAlert({ type: "system", kind: "fulfillment_failed",
+        subject: "Paid order fulfillment failed",
+        body: `Order ${r.id} was paid but granting access failed. Open the payment dashboard and retry fulfillment.`,
+        dedupeKey: `fulfillment-failed:${r.id}` });
+    } else if (r.user_id && r.email) {
+      n += await notifyMemberMandatory({ userId: r.user_id, email: r.email, kind: `order_${r.status}`,
+        subject: r.status === "expired" ? "Your order expired" : "Your order was cancelled",
+        body: r.status === "expired"
+          ? "Your payment order expired. If you already transferred, open checkout and submit your proof on the same order — do not transfer again. Otherwise start a new order from Plans."
+          : "Your payment order was cancelled. You can start a new order from Plans anytime.",
+        ctaLabel: "Open checkout", ctaPath: `${COMMUNITY_PATH}/checkout?order=${r.id}`,
+        dedupeKey: `order-${r.status}:${r.id}` });
     }
   }
   return n;

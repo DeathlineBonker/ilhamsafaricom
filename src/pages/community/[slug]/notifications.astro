@@ -28,8 +28,18 @@ const ago = displayDate;
       ["email_all", "All community email", prefs.email_all],
       ["announcements", "Admin announcements", prefs.announcements],
       ["quests", "Quest updates", prefs.quests],
+      ["events", "Event reminders", prefs.events],
+      ["comments", "Comments on my posts", prefs.comments],
+      ["level_up", "Level up", prefs.level_up],
       ["welcome", "Welcome email", prefs.welcome],
-      ...((user.role ?? 0) >= 20 ? [["admin_alerts", "Admin alerts (reports, quest submissions)", prefs.admin_alerts]] : []),
+      ...((user.role ?? 0) >= 20 ? [
+        ["admin_alerts", "Admin alerts (master)", prefs.admin_alerts],
+        ["admin_reports", "Admin: reports", prefs.admin_reports],
+        ["admin_queue", "Admin: moderation queue", prefs.admin_queue],
+        ["admin_payments", "Admin: payments", prefs.admin_payments],
+        ["admin_quests", "Admin: quest submissions", prefs.admin_quests],
+        ["admin_system", "Admin: system failures", prefs.admin_system],
+      ] : []),
     ].map(([key, label, on]) => (
       <label class="nt__pref">
         <input type="checkbox" data-pref={key} checked={on as boolean} /> {label}

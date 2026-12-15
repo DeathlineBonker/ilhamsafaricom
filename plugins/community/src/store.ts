@@ -434,6 +434,12 @@ export async function transferOwnership(
   ).bind(newOwnerId, new Date().toISOString(), COMMUNITY_ID, ownerId).run() as { meta?: { changes?: number } };
   if (!res.meta?.changes) return { ok: false, error: "Ownership changed concurrently; try again" };
   await audit(actorId, "community.transfer-owner", newOwnerId);
+  void import("./email").then(async (m) => {
+    await m.notifyMemberMandatory({ userId: newOwnerId, kind: "ownership_received",
+      subject: "You are now the community owner", body: "Ownership of the community was transferred to you." });
+    await m.notifyMemberMandatory({ userId: actorId, kind: "ownership_transferred",
+      subject: "Community ownership transferred", body: "You transferred community ownership. This is a security record." });
+  }).catch(() => {});
   return { ok: true, owner_user_id: newOwnerId };
 }
 

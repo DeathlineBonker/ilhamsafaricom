@@ -149,7 +149,7 @@ export async function createCommunityOrder(
     pending_starts_at: transition.pending_starts_at,
   };
   const { createOrderForProduct } = await import("../../payment/src/orders");
-  return createOrderForProduct({
+  const order = await createOrderForProduct({
     buyer: { userId: user.id, email: user.email ?? null, name: user.name ?? null },
     snapshot,
     method,
@@ -157,6 +157,13 @@ export async function createCommunityOrder(
     metadata: { ...metadata },
     dedupeKey: communityDedupeKey(user.id, slot, offer.id),
   });
+  void import("./email").then((m) => m.notifyMemberMandatory({ userId: user.id,
+    email: user.email ?? undefined, kind: "order_created",
+    subject: "Payment instructions for your order",
+    body: `Your ${TIER_LABELS[slot]} order total is Rp${Number((order as any).total ?? offer.price_idr).toLocaleString("id-ID")} (exact amount, including the unique code). Transfer that exact amount to the bank account shown at checkout, then upload your proof there. The order expires at ${String((order as any).expires_at ?? "").slice(0, 16).replace("T", " ")} UTC.`,
+    ctaLabel: "Open checkout", ctaPath: `/community/sdq/checkout?order=${order.id}`,
+    dedupeKey: `order-created:${order.id}` })).catch(() => {});
+  return order;
 }
 
 export interface CommunityGrant {

@@ -558,6 +558,11 @@ export async function createPost(
       gateTier: clampPostAudience(input.gate_tier, categoryGateTier),
       gateLevel: input.gate_tier ? (input.gate_level ?? 0) : 0, origin: input.origin }).catch(() => 0);
   }
+  if (status === "pending")
+    void import("./email").then((m) => m.notifyAdminAlert({ type: "queue", kind: "queue_pending",
+      subject: "Post waiting for approval", categoryId, excludeUserId: author.id,
+      body: `A post is waiting in the moderation queue (${verdict.hold_reason || "approval required"}).`,
+      dedupeKey: `queue-post:${id}` })).catch(() => {});
   return { id, slug, status, broadcast };
 }
 
@@ -611,7 +616,30 @@ export async function createComment(
     await notify(post.author_id, author.id, "comment",
       parentId ? "replied in your post" : "commented on your post",
       `/community/sdq/feed/${input.post_id}`);
+    if (parentId) {
+      const parent = await db.prepare("SELECT author_id FROM community_comments WHERE id = ?")
+        .bind(parentId).first<{ author_id: string }>().catch(() => null);
+      if (parent && parent.author_id !== post.author_id)
+        await notify(parent.author_id, author.id, "comment", "replied to your comment",
+          `/community/sdq/feed/${input.post_id}`);
+    }
+    void import("./email").then(async (m) => {
+      const email = await m.emailForUser(post.author_id);
+      if (email && post.author_id !== author.id)
+        await m.enqueueEmails({ kind: "comment", category: "comments",
+          recipients: [{ user_id: post.author_id, email }],
+          content: { subject: "New comment on your post", heading: "New comment",
+            body: "Someone commented on your post.", ctaLabel: "Read it",
+            ctaPath: `/community/sdq/feed/${input.post_id}` },
+          dedupePrefix: `comment:${id}` });
+    }).catch(() => {});
   }
+  if (status === "pending")
+    void import("./email").then((m) => m.notifyAdminAlert({ type: "queue", kind: "queue_pending",
+      subject: "Comment waiting for approval", categoryId: postCat?.category_id ?? null,
+      excludeUserId: author.id,
+      body: `A comment is waiting in the moderation queue (${verdict.hold_reason || "approval required"}).`,
+      dedupeKey: `queue-comment:${id}` })).catch(() => {});
   return { id, status };
 }
 

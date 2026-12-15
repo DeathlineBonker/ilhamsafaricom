@@ -37,9 +37,18 @@ export async function awardPoints(
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   ).bind(crypto.randomUUID(), COMMUNITY_ID, userId, source, points, dedupeKey, now()).run();
   if ((res as { meta?: { changes?: number } }).meta?.changes) {
+    const before = await db.prepare("SELECT points_total FROM community_memberships WHERE community_id = ? AND user_id = ?")
+      .bind(COMMUNITY_ID, userId).first<{ points_total: number }>().catch(() => null);
     await db.prepare(
       "UPDATE community_memberships SET points_total = points_total + ? WHERE community_id = ? AND user_id = ?",
     ).bind(points, COMMUNITY_ID, userId).run();
+    const oldLevel = levelForPoints(before?.points_total ?? 0);
+    const newLevel = levelForPoints((before?.points_total ?? 0) + points);
+    if (newLevel > oldLevel) {
+      await notify(userId, "system", "level_up",
+        `You reached Level ${newLevel}. Level-gated content is now open.`, "/community/sdq/leaderboard").catch(() => {});
+      void import("./email").then((m) => m.notifyLevelUp(userId, newLevel)).catch(() => {});
+    }
   }
 }
 

@@ -145,7 +145,15 @@ export async function materializePlan(
   const changed = plan.tier !== row.tier || plan.expires_at !== (row.tier === "standard" ? null : row.expires_at)
     || plan.pending_tier !== (row.pending_tier ?? null)
     || plan.pending_starts_at !== (row.pending_starts_at ?? null);
-  if (changed && !plan.read_only) await writePlan(userId, plan);
+  if (changed && !plan.read_only) {
+    await writePlan(userId, plan);
+    if (plan.tier !== row.tier)
+      void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: "plan_transition",
+        subject: `Your plan is now ${plan.tier}`,
+        body: plan.tier === "standard"
+          ? "Your paid plan and grace period ended. You are back on Standard — renew anytime from Plans."
+          : `Your scheduled ${plan.tier} plan has started.` })).catch(() => {});
+  }
   // During grace the stored row keeps the expired plan (that is how
   // grace is derived); it flips to Standard/pending when grace ends
   // or a pending plan comes due.
@@ -238,6 +246,10 @@ export async function grantEntitlement(
     if (!duplicate) await writePlan(userId, transition);
   }
   const plan = duplicate ? current : resolvePlan(transition, now);
+  if (!duplicate && source !== "payment")
+    void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: "access_granted",
+      subject: `Your ${slot} access was updated`,
+      body: `${transition.explanation}${grantExpiry ? ` Until ${grantExpiry.slice(0, 10)}.` : ""}` })).catch(() => {});
   if (!duplicate && opts.log !== false)
     await logAdmin(actor, `member.plan.${transition.action}`,
       `${userId} ${slot} ${duration === null ? "lifetime" : `${duration}d`} via ${source}: ${transition.explanation}`,
@@ -276,6 +288,8 @@ export async function scheduleDowngrade(
   const transition = planTransition(current, { tier: "standard", duration_days: null, mode });
   await writePlan(userId, transition);
   await logAdmin(actor, `member.plan.${transition.action}`, `${userId}: ${transition.explanation}`, reason);
+  void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: "downgrade_scheduled",
+    subject: "Your plan change is scheduled", body: transition.explanation })).catch(() => {});
   return resolvePlan(transition);
 }
 
@@ -286,6 +300,8 @@ export async function cancelPendingPlan(userId: string, actor = "member"): Promi
     pending_starts_at: null, pending_price_idr: null };
   await writePlan(userId, cleared);
   await logAdmin(actor, "member.plan.pending-cancelled", userId);
+  void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: "pending_cancelled",
+    subject: "Scheduled plan change cancelled", body: "Your scheduled plan change was cancelled. Your current plan continues." })).catch(() => {});
   return cleared;
 }
 
@@ -303,6 +319,10 @@ export async function revokeTier(userId: string, actor = "admin", opts: { log?: 
      WHERE community_id = ? AND user_id = ?`,
   ).bind(COMMUNITY_ID, userId).run();
   if (opts.log !== false) await logAdmin(actor, "member.plan.revoke", userId, "", opts.reason ?? "");
+  if (!String(opts.reason ?? "").startsWith("refund"))
+    void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: "access_revoked",
+      subject: "Your paid access was removed",
+      body: `Your plan was reset to Standard.${opts.reason ? ` Reason: ${opts.reason}` : ""}` })).catch(() => {});
   return listTiers();
 }
 
@@ -388,6 +408,9 @@ export async function setOverride(
       .run();
   }
   await logAdmin(actor, grant ? "member.override-grant" : "member.override-revoke", `${userId} ${resourceType}:${resourceId}`, "", reason);
+  void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: grant ? "override_granted" : "override_revoked",
+    subject: grant ? "Extra access granted" : "Extra access removed",
+    body: grant ? "An admin granted you access to a specific resource." : "An admin removed your access to a specific resource." })).catch(() => {});
   return listTiers();
 }
 

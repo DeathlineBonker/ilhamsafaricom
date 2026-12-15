@@ -199,6 +199,8 @@ export async function setTrusted(actor: string, userId: string, trusted: boolean
 //   as a fresh Standard member. Posts/comments/progress history are kept.
 export async function setStatus(actor: string, userId: string, status: string, opts: { hideContent?: boolean; purgeContent?: boolean; reason?: string; banDays?: number | null; actorContext?: ActorContext } = {}): Promise<MemberDetail | null> {
   const db = await getDb();
+  const targetEmail = (await db.prepare("SELECT email FROM community_memberships WHERE community_id = ? AND user_id = ?")
+    .bind(COMMUNITY_ID, userId).first<{ email: string }>().catch(() => null))?.email ?? "";
   // The explicit owner can never be banned/removed out from under the
   // community; transfer ownership first.
   if (status !== "active" && actor === userId)
@@ -220,6 +222,9 @@ export async function setStatus(actor: string, userId: string, status: string, o
     await db.prepare("DELETE FROM community_entitlement_grants WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
     await db.prepare("DELETE FROM community_memberships WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
     await logAdmin(actor, "member.removed", userId, opts.hideContent ? "content hidden" : "", opts.reason ?? "");
+    void import("./email").then((m) => m.notifyMemberMandatory({ userId, email: targetEmail, kind: "member_removed",
+      subject: "You were removed from the community",
+      body: `Your membership was removed.${opts.reason ? ` Reason: ${opts.reason}` : ""}` })).catch(() => {});
     return null;
   }
   if (status === "banned") {
@@ -236,6 +241,12 @@ export async function setStatus(actor: string, userId: string, status: string, o
     .prepare("UPDATE community_memberships SET status = ? WHERE community_id = ? AND user_id = ?")
     .bind(status, COMMUNITY_ID, userId)
     .run();
+  void import("./email").then((m) => m.notifyMemberMandatory({ userId, email: targetEmail,
+    kind: status === "banned" ? "member_banned" : "member_reinstated",
+    subject: status === "banned" ? "You were banned from the community" : "Your membership is active again",
+    body: status === "banned"
+      ? `Your account was banned${opts.banDays ? ` for ${opts.banDays} day(s)` : ""}.${opts.reason ? ` Reason: ${opts.reason}` : ""} You cannot post or use paid access while banned.`
+      : "Your ban was lifted and your membership is active again." })).catch(() => {});
   await logAdmin(actor, `member.${status}`, userId,
     [opts.hideContent ? "content hidden" : opts.purgeContent ? "content purged" : "",
      opts.banDays ? `${opts.banDays}d` : ""].filter(Boolean).join("; "), opts.reason ?? "");
