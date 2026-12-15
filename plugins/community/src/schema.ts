@@ -285,7 +285,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 23;
+export const SCHEMA_VERSION = 24;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -890,6 +890,105 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       const n = await db.prepare(`SELECT COUNT(*) AS n FROM ${fts}`).first<{ n: number }>().catch(() => null);
       if ((n?.n ?? 0) === 0) await db.prepare(backfill).run().catch(() => {});
     }
+    // v24 denormalized counts (option 1, no new services): stored
+    // like/comment counts + last_comment_at maintained by triggers so
+    // EVERY write path (toggle, moderation hide/restore, ban sweep,
+    // delete) stays consistent without app-level bookkeeping. Points
+    // already live in memberships.points_total; reconcile it here.
+    await addColumn("community_posts", "like_count", "like_count INTEGER NOT NULL DEFAULT 0");
+    await addColumn("community_posts", "comment_count", "comment_count INTEGER NOT NULL DEFAULT 0");
+    await addColumn("community_posts", "last_comment_at", "last_comment_at TEXT");
+    await addColumn("community_comments", "like_count", "like_count INTEGER NOT NULL DEFAULT 0");
+    // Membership activity counts: deleted_at IS NULL, any status —
+    // exactly the directory/memberDetail definition today.
+    await addColumn("community_memberships", "post_count", "post_count INTEGER NOT NULL DEFAULT 0");
+    await addColumn("community_memberships", "comment_count", "comment_count INTEGER NOT NULL DEFAULT 0");
+    for (const statement of [
+      `UPDATE community_posts SET
+         like_count = (SELECT COUNT(*) FROM community_likes l WHERE l.target_type='post' AND l.target_id=community_posts.id),
+         comment_count = (SELECT COUNT(*) FROM community_comments cm WHERE cm.post_id=community_posts.id AND cm.status='published' AND cm.deleted_at IS NULL),
+         last_comment_at = (SELECT MAX(cm.created_at) FROM community_comments cm WHERE cm.post_id=community_posts.id AND cm.status='published' AND cm.deleted_at IS NULL)`,
+      `UPDATE community_comments SET like_count = (SELECT COUNT(*) FROM community_likes l WHERE l.target_type='comment' AND l.target_id=community_comments.id)`,
+      `UPDATE community_memberships SET points_total = COALESCE((SELECT SUM(points) FROM community_point_events pe WHERE pe.community_id=community_memberships.community_id AND pe.user_id=community_memberships.user_id),0),
+         post_count = (SELECT COUNT(*) FROM community_posts p WHERE p.community_id=community_memberships.community_id AND p.author_id=community_memberships.user_id AND p.deleted_at IS NULL),
+         comment_count = (SELECT COUNT(*) FROM community_comments cm WHERE cm.community_id=community_memberships.community_id AND cm.author_id=community_memberships.user_id AND cm.deleted_at IS NULL)`,
+      "CREATE INDEX IF NOT EXISTS idx_memberships_points ON community_memberships (community_id, status, points_total DESC, joined_at ASC)",
+      "CREATE INDEX IF NOT EXISTS idx_posts_top ON community_posts (community_id, status, deleted_at, like_count DESC, comment_count DESC, created_at DESC)",
+      // Likes -> stored count on the target row.
+      `CREATE TRIGGER IF NOT EXISTS trg_likes_count_insert AFTER INSERT ON community_likes BEGIN
+         UPDATE community_posts SET like_count = like_count + 1 WHERE id = NEW.target_id AND NEW.target_type='post';
+         UPDATE community_comments SET like_count = like_count + 1 WHERE id = NEW.target_id AND NEW.target_type='comment';
+       END`,
+      `CREATE TRIGGER IF NOT EXISTS trg_likes_count_delete AFTER DELETE ON community_likes BEGIN
+         UPDATE community_posts SET like_count = MAX(0, like_count - 1) WHERE id = OLD.target_id AND OLD.target_type='post';
+         UPDATE community_comments SET like_count = MAX(0, like_count - 1) WHERE id = OLD.target_id AND OLD.target_type='comment';
+       END`,
+      // Comments -> post comment_count/last_comment_at. Recompute from
+      // the post's own indexed comments: one post, never a table scan,
+      // and correct for insert/hide/restore/delete/edit-status alike.
+      `CREATE TRIGGER IF NOT EXISTS trg_comments_count_insert AFTER INSERT ON community_comments BEGIN
+         UPDATE community_posts SET
+           comment_count = (SELECT COUNT(*) FROM community_comments cm WHERE cm.post_id=NEW.post_id AND cm.status='published' AND cm.deleted_at IS NULL),
+           last_comment_at = (SELECT MAX(cm.created_at) FROM community_comments cm WHERE cm.post_id=NEW.post_id AND cm.status='published' AND cm.deleted_at IS NULL)
+         WHERE id = NEW.post_id;
+       END`,
+      `CREATE TRIGGER IF NOT EXISTS trg_comments_count_update AFTER UPDATE OF status, deleted_at, post_id ON community_comments BEGIN
+         UPDATE community_posts SET
+           comment_count = (SELECT COUNT(*) FROM community_comments cm WHERE cm.post_id=OLD.post_id AND cm.status='published' AND cm.deleted_at IS NULL),
+           last_comment_at = (SELECT MAX(cm.created_at) FROM community_comments cm WHERE cm.post_id=OLD.post_id AND cm.status='published' AND cm.deleted_at IS NULL)
+         WHERE id = OLD.post_id;
+         UPDATE community_posts SET
+           comment_count = (SELECT COUNT(*) FROM community_comments cm WHERE cm.post_id=NEW.post_id AND cm.status='published' AND cm.deleted_at IS NULL),
+           last_comment_at = (SELECT MAX(cm.created_at) FROM community_comments cm WHERE cm.post_id=NEW.post_id AND cm.status='published' AND cm.deleted_at IS NULL)
+         WHERE id = NEW.post_id;
+       END`,
+      `CREATE TRIGGER IF NOT EXISTS trg_comments_count_delete AFTER DELETE ON community_comments BEGIN
+         UPDATE community_posts SET
+           comment_count = (SELECT COUNT(*) FROM community_comments cm WHERE cm.post_id=OLD.post_id AND cm.status='published' AND cm.deleted_at IS NULL),
+           last_comment_at = (SELECT MAX(cm.created_at) FROM community_comments cm WHERE cm.post_id=OLD.post_id AND cm.status='published' AND cm.deleted_at IS NULL)
+         WHERE id = OLD.post_id;
+       END`,
+      // Membership activity counts + rejoin heal: remove deletes the
+      // membership row while content/events survive, so a fresh row
+      // recomputes its totals from source on insert.
+      `CREATE TRIGGER IF NOT EXISTS trg_posts_member_count_insert AFTER INSERT ON community_posts
+       WHEN NEW.deleted_at IS NULL BEGIN
+         UPDATE community_memberships SET post_count = post_count + 1
+         WHERE community_id = NEW.community_id AND user_id = NEW.author_id;
+       END`,
+      `CREATE TRIGGER IF NOT EXISTS trg_posts_member_count_update AFTER UPDATE OF deleted_at ON community_posts
+       WHEN (OLD.deleted_at IS NULL) <> (NEW.deleted_at IS NULL) BEGIN
+         UPDATE community_memberships SET post_count = MAX(0, post_count + CASE WHEN NEW.deleted_at IS NULL THEN 1 ELSE -1 END)
+         WHERE community_id = NEW.community_id AND user_id = NEW.author_id;
+       END`,
+      `CREATE TRIGGER IF NOT EXISTS trg_posts_member_count_delete AFTER DELETE ON community_posts
+       WHEN OLD.deleted_at IS NULL BEGIN
+         UPDATE community_memberships SET post_count = MAX(0, post_count - 1)
+         WHERE community_id = OLD.community_id AND user_id = OLD.author_id;
+       END`,
+      `CREATE TRIGGER IF NOT EXISTS trg_comments_member_count_insert AFTER INSERT ON community_comments
+       WHEN NEW.deleted_at IS NULL BEGIN
+         UPDATE community_memberships SET comment_count = comment_count + 1
+         WHERE community_id = NEW.community_id AND user_id = NEW.author_id;
+       END`,
+      `CREATE TRIGGER IF NOT EXISTS trg_comments_member_count_update AFTER UPDATE OF deleted_at ON community_comments
+       WHEN (OLD.deleted_at IS NULL) <> (NEW.deleted_at IS NULL) BEGIN
+         UPDATE community_memberships SET comment_count = MAX(0, comment_count + CASE WHEN NEW.deleted_at IS NULL THEN 1 ELSE -1 END)
+         WHERE community_id = NEW.community_id AND user_id = NEW.author_id;
+       END`,
+      `CREATE TRIGGER IF NOT EXISTS trg_comments_member_count_delete AFTER DELETE ON community_comments
+       WHEN OLD.deleted_at IS NULL BEGIN
+         UPDATE community_memberships SET comment_count = MAX(0, comment_count - 1)
+         WHERE community_id = OLD.community_id AND user_id = OLD.author_id;
+       END`,
+      `CREATE TRIGGER IF NOT EXISTS trg_membership_heal_insert AFTER INSERT ON community_memberships BEGIN
+         UPDATE community_memberships SET
+           points_total = COALESCE((SELECT SUM(points) FROM community_point_events pe WHERE pe.community_id=NEW.community_id AND pe.user_id=NEW.user_id),0),
+           post_count = (SELECT COUNT(*) FROM community_posts p WHERE p.community_id=NEW.community_id AND p.author_id=NEW.user_id AND p.deleted_at IS NULL),
+           comment_count = (SELECT COUNT(*) FROM community_comments cm WHERE cm.community_id=NEW.community_id AND cm.author_id=NEW.user_id AND cm.deleted_at IS NULL)
+         WHERE community_id = NEW.community_id AND user_id = NEW.user_id;
+       END`,
+    ]) await db.prepare(statement).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

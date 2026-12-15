@@ -47,24 +47,24 @@ const [feed, coursePage, members] = q
         ? listMembers({ search: q, status: "active", page: tab === "members" ? pageParam : 1, page_size: PER_PAGE, countOnly: tab !== "members" })
         : Promise.resolve({ members: [], total: 0, page: 1, page_size: PER_PAGE }),
     ])
-  : [{ posts: [], total: 0 }, { courses: [], total: 0, page: 1, pages: 1 },
+  : [{ posts: [], total: 0, hasMore: false }, { courses: [], total: 0, page: 1, pages: 1 },
      { members: [], total: 0, page: 1, page_size: PER_PAGE }];
 const courses = coursePage.courses;
 const counts = { community: feed.total, classroom: coursePage.total, members: members.total };
 const activeTotal = tab === "classroom" ? coursePage.total : tab === "members" ? members.total : feed.total;
-const pages = Math.max(1, Math.ceil(activeTotal / PER_PAGE));
-const page = Math.min(pageParam, pages);
+const pages = tab === "community" ? pageParam + (feed.hasMore ? 1 : 0) : Math.max(1, Math.ceil(activeTotal / PER_PAGE));
+const page = tab === "community" ? pageParam : Math.min(pageParam, pages);
 const href = (t: string, p = 1) =>
   `${COMMUNITY_PATH}/search?q=${encodeURIComponent(q)}${t === "community" ? "" : `&t=${t}`}${p > 1 ? `&page=${p}` : ""}`;
 ---
-<CommunityLayout title="Search" community={community} isMember={isActiveMember} role={user?.role ?? 0} activeTab="none" rail={false}>
+<CommunityLayout gateCtx={ctx} title="Search" community={community} isMember={isActiveMember} role={user?.role ?? 0} activeTab="none" rail={false}>
   <form class="sr__form" method="get" role="search">
     <input type="search" name="q" value={q} placeholder="Search" aria-label="Search community" maxlength="100" autofocus />
     <button type="submit">Search</button>
   </form>
   {q && (
     <nav class="sr__tabs" aria-label="Search results">
-      <a href={href("community")} class:list={[{ "is-active": tab === "community" }]}>Community {counts.community}</a>
+      <a href={href("community")} class:list={[{ "is-active": tab === "community" }]}>Community {counts.community}{feed.hasMore ? "+" : ""}</a>
       <a href={href("classroom")} class:list={[{ "is-active": tab === "classroom" }]}>Classroom {counts.classroom}</a>
       {isActiveMember && <a href={href("members")} class:list={[{ "is-active": tab === "members" }]}>Members {counts.members}</a>}
     </nav>
@@ -88,7 +88,7 @@ const href = (t: string, p = 1) =>
   {q && pages > 1 && (
     <nav class="sr__pager" aria-label="Search pages">
       {page > 1 && <a href={href(tab, page - 1)}>← Previous</a>}
-      <span>Page {page} of {pages} · {activeTotal} results</span>
+      <span>Page {page}{tab === "community" ? "" : ` of ${pages} · ${activeTotal} results`}</span>
       {page < pages && <a href={href(tab, page + 1)}>Next →</a>}
     </nav>
   )}

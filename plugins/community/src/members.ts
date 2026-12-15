@@ -80,8 +80,8 @@ export async function memberDetail(userId: string): Promise<MemberDetail | null>
   const counts = await db
     .prepare(
       `SELECT
-        (SELECT COUNT(*) FROM community_posts WHERE community_id = ? AND author_id = ? AND deleted_at IS NULL) AS posts,
-        (SELECT COUNT(*) FROM community_comments WHERE community_id = ? AND author_id = ? AND deleted_at IS NULL) AS comments,
+        COALESCE((SELECT post_count FROM community_memberships WHERE community_id = ? AND user_id = ?), 0) AS posts,
+        COALESCE((SELECT comment_count FROM community_memberships WHERE community_id = ? AND user_id = ?), 0) AS comments,
         (SELECT COUNT(*) FROM community_progress WHERE user_id = ?) AS lessons_done`,
     )
     .bind(COMMUNITY_ID, userId, COMMUNITY_ID, userId, userId)
