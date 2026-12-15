@@ -33,7 +33,6 @@ const filter: DirectoryFilter = Astro.url.searchParams.get("t") === "admin" ? "a
 const pageParam = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
 const [counts, directory] = await Promise.all([directoryCounts(), listDirectory(q, filter, pageParam)]);
 const members = directory.members;
-const total = directory.total;
 const inviteUrl = new URL(`${COMMUNITY_PATH}/join`, Astro.url.origin).href;
 const joined = longDate;
 const pillHref = (t: string, page = 1) => {
@@ -93,11 +92,11 @@ const isStaff = (user?.role ?? 0) >= 20;
       })}
     </div>
   )}
-  <p class="showing">Showing {members.length} of {total} users{directory.pages > 1 && <> · Page {directory.page} of {directory.pages}</>}</p>
-  {directory.pages > 1 && (
+  <p class="showing">Showing {members.length} users{directory.page > 1 && <> · Page {directory.page}</>}</p>
+  {(directory.page > 1 || directory.hasMore) && (
     <nav class="pager" aria-label="Member pages">
       {directory.page > 1 && <a href={pillHref(filterKey, directory.page - 1)} aria-label="Previous page">‹</a>}
-      {directory.page < directory.pages && <a href={pillHref(filterKey, directory.page + 1)} aria-label="Next page">›</a>}
+      {directory.hasMore && <a href={pillHref(filterKey, directory.page + 1)} aria-label="Next page">›</a>}
     </nav>
   )}
   {members.map((m) => {

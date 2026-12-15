@@ -115,15 +115,14 @@ const POST_SELECT = `
          p.gate_tier, p.gate_level, c.gate_tier AS category_gate_tier,
          c.gate_level AS category_gate_level, c.gate_read_only AS category_read_only,
          p.title, substr(p.body, 1, 1200) AS body, p.status, p.pinned, p.created_at, p.image_url, p.edited_at,
-         (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'post' AND l.target_id = p.id) AS like_count,
-         COALESCE((SELECT SUM(points) FROM community_point_events pe WHERE pe.user_id = p.author_id AND pe.community_id = p.community_id), 0) AS author_points,
+         p.like_count AS like_count,
+         COALESCE(am.points_total, 0) AS author_points,
          (p.author_id = ${ownerUserIdSql("p.community_id")}) AS author_is_owner,
-         (SELECT COUNT(*) FROM community_comments cm WHERE cm.post_id = p.id AND cm.status = 'published' AND cm.deleted_at IS NULL) AS comment_count,
-         (SELECT MAX(cm.created_at) FROM community_comments cm WHERE cm.post_id = p.id AND cm.status = 'published' AND cm.deleted_at IS NULL) AS last_comment_at,
-         (CASE WHEN EXISTS(SELECT 1 FROM community_memberships m3
-                WHERE m3.community_id = p.community_id AND m3.user_id = p.author_id AND m3.status = 'active')
+         p.comment_count AS comment_count,
+         p.last_comment_at AS last_comment_at,
+         (CASE WHEN am.status = 'active'
            THEN ${effectiveTierSql("p.community_id", "p.author_id")} ELSE 'standard' END) AS author_tier,
-         (SELECT m3.joined_at FROM community_memberships m3 WHERE m3.community_id = p.community_id AND m3.user_id = p.author_id) AS author_joined_at,
+         am.joined_at AS author_joined_at,
          COALESCE(pr.bio, '') AS author_bio,
          (SELECT GROUP_CONCAT(name, '|') FROM (
             SELECT COALESCE(cp.display_name, 'Member') AS name,
@@ -143,7 +142,8 @@ const POST_SELECT = `
             ORDER BY MAX(cm.created_at) DESC, cm.author_id LIMIT 5)) AS commenter_avatars
   FROM community_posts p
   LEFT JOIN community_profiles pr ON pr.user_id = p.author_id
-  LEFT JOIN community_categories c ON c.id = p.category_id`;
+  LEFT JOIN community_categories c ON c.id = p.category_id
+  LEFT JOIN community_memberships am ON am.community_id = p.community_id AND am.user_id = p.author_id`;
 
 export type FeedSort = "default" | "new" | "top";
 // Skool sort: Default = pinned first then recent activity order by post date;
@@ -172,8 +172,8 @@ export async function listPosts(
   query: string | null = null,
   sort: FeedSort = "default",
   viewer: FeedViewer = {},
-  opts: { countOnly?: boolean } = {},
-): Promise<{ posts: PostRow[]; total: number }> {
+  opts: { countOnly?: boolean; exactTotal?: boolean } = {},
+): Promise<{ posts: PostRow[]; total: number; hasMore: boolean }> {
   const db = await getDb();
   const q = (query ?? "").trim().slice(0, 100);
   const match = q ? ftsQuery(q) : null;
@@ -213,10 +213,25 @@ export async function listPosts(
     ...(q && !match ? [like, like] : []),
     viewer.userId ?? "", viewerRank, viewerLevel];
   if (opts.countOnly) {
+    // Capped count for tab badges: never scan past 100 matches.
     const count = await db.prepare(
-      `SELECT COUNT(*) AS n FROM ${countFrom} WHERE ${matchClause}${where}`,
+      `SELECT COUNT(*) AS n FROM (SELECT 1 FROM ${countFrom} WHERE ${matchClause}${where} LIMIT 100)`,
     ).bind(...(match ? [match] : []), ...binds).first<{ n: number }>();
-    return { posts: [], total: count?.n ?? 0 };
+    const total = count?.n ?? 0;
+    return { posts: [], total, hasMore: total >= 100 };
+  }
+  const offset = (Math.max(1, page) - 1) * perPage;
+  if (!opts.exactTotal) {
+    // hasMore: fetch one extra row instead of an exact COUNT scan.
+    // total is a lower bound (offset + rows seen); exactTotal callers
+    // (sitemap, MCP) opt in explicitly.
+    const rows = await db.prepare(
+      `${postSelect} WHERE ${matchClause}${where} ORDER BY ${order} LIMIT ? OFFSET ?`,
+    ).bind(...(match ? [match] : []), ...binds, perPage + 1, offset).all<PostRow>();
+    const all = rows.results ?? [];
+    const hasMore = all.length > perPage;
+    const posts = hasMore ? all.slice(0, perPage) : all;
+    return { posts, total: offset + posts.length + (hasMore ? 1 : 0), hasMore };
   }
   const [count, rows] = await Promise.all([
     db.prepare(
@@ -224,9 +239,10 @@ export async function listPosts(
     ).bind(...(match ? [match] : []), ...binds).first<{ n: number }>(),
     db.prepare(
       `${postSelect} WHERE ${matchClause}${where} ORDER BY ${order} LIMIT ? OFFSET ?`,
-    ).bind(...(match ? [match] : []), ...binds, perPage, (Math.max(1, page) - 1) * perPage).all<PostRow>(),
+    ).bind(...(match ? [match] : []), ...binds, perPage, offset).all<PostRow>(),
   ]);
-  return { posts: rows.results ?? [], total: count?.n ?? 0 };
+  const total = count?.n ?? 0;
+  return { posts: rows.results ?? [], total, hasMore: offset + perPage < total };
 }
 
 // Permalink lookup: slug (canonical) or legacy UUID (redirected by page).
@@ -269,7 +285,7 @@ export async function listComments(
     `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
             COALESCE(pr.avatar_url, '') AS author_avatar_url,
             CASE WHEN cm.deleted_at IS NULL THEN cm.body ELSE '' END AS body, cm.status, cm.created_at, cm.deleted_at,
-            (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'comment' AND l.target_id = cm.id) AS like_count,
+            cm.like_count AS like_count,
             (cm.id = (SELECT pinned_comment_id FROM community_posts WHERE id = cm.post_id)) AS pinned
      FROM community_comments cm
      LEFT JOIN community_profiles pr ON pr.user_id = cm.author_id
@@ -595,11 +611,12 @@ export async function toggleLike(
       .bind(COMMUNITY_ID, userId, targetType, targetId, now())
       .run();
   }
+  // Stored count, maintained by trigger on the like row just written.
   const count = await db
-    .prepare(
-      "SELECT COUNT(*) AS n FROM community_likes WHERE target_type = ? AND target_id = ?",
-    )
-    .bind(targetType, targetId)
+    .prepare(targetType === "post"
+      ? "SELECT like_count AS n FROM community_posts WHERE id = ?"
+      : "SELECT like_count AS n FROM community_comments WHERE id = ?")
+    .bind(targetId)
     .first<{ n: number }>();
   await onLikeToggled(userId, targetType, targetId, !existing);
   if (!existing && target) {

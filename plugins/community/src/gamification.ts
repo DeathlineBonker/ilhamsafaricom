@@ -98,7 +98,7 @@ export const DIRECTORY_PAGE = 50;
 // previously 4 correlated subqueries ran for every member before LIMIT.
 export async function listDirectory(
   search = "", filter: DirectoryFilter = "members", page = 1, perPage = DIRECTORY_PAGE,
-): Promise<{ members: DirectoryMember[]; total: number; page: number; pages: number }> {
+): Promise<{ members: DirectoryMember[]; total: number; page: number; pages: number; hasMore: boolean }> {
   const db = await getDb();
   const like = `%${search.replace(/[%_]/g, "")}%`;
   const size = Math.min(100, Math.max(1, perPage));
@@ -106,32 +106,32 @@ export async function listDirectory(
        AND (? = 'members' OR m.staff_role >= 20 OR m.user_id = ${OWNER})
        AND (? = '' OR COALESCE(pr.display_name, '') LIKE ?)`;
   const binds = [COMMUNITY_ID, filter, search, like];
-  const totalRow = await db.prepare(
-    `SELECT COUNT(*) AS n FROM community_memberships m
-     LEFT JOIN community_profiles pr ON pr.user_id = m.user_id WHERE ${where}`,
-  ).bind(...binds).first<{ n: number }>();
-  const total = totalRow?.n ?? 0;
-  const pages = Math.max(1, Math.ceil(total / size));
-  const current = Math.min(Math.max(1, page), pages);
+  // hasMore instead of exact COUNT: fetch size+1 below. total/pages are
+  // lower bounds; directoryCounts() carries the exact pill numbers.
+  const current = Math.max(1, page);
   const rows = await db.prepare(
     `SELECT page.user_id, page.display_name, page.avatar_url, page.bio, page.tier, page.joined_at,
             page.points, page.is_owner, page.staff_role,
-            (SELECT COUNT(*) FROM community_posts p WHERE p.author_id = page.user_id AND p.deleted_at IS NULL) AS post_count,
-            (SELECT COUNT(*) FROM community_comments cm WHERE cm.author_id = page.user_id AND cm.deleted_at IS NULL) AS comment_count,
+            page.post_count AS post_count,
+            page.comment_count AS comment_count,
             (SELECT COUNT(*) FROM community_progress pg WHERE pg.user_id = page.user_id) AS lessons_done
      FROM (
        SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
               COALESCE(pr.avatar_url, '') AS avatar_url,
               COALESCE(pr.bio, '') AS bio, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier, m.joined_at,
-              m.points_total AS points,
+              m.points_total AS points, m.post_count, m.comment_count,
               (m.user_id = ${OWNER}) AS is_owner, m.staff_role
        FROM community_memberships m
        LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
        WHERE ${where}
        ORDER BY points DESC, m.joined_at ASC LIMIT ? OFFSET ?
      ) page`,
-  ).bind(...binds, size, (current - 1) * size).all<DirectoryMember>();
-  return { members: rows.results ?? [], total, page: current, pages };
+  ).bind(...binds, size + 1, (current - 1) * size).all<DirectoryMember>();
+  const all = rows.results ?? [];
+  const hasMore = all.length > size;
+  const members = hasMore ? all.slice(0, size) : all;
+  const total = (current - 1) * size + members.length + (hasMore ? 1 : 0);
+  return { members, total, page: current, pages: current + (hasMore ? 1 : 0), hasMore };
 }
 
 export type LeaderboardPeriod = "7d" | "30d" | "all";
@@ -144,22 +144,37 @@ export async function leaderboard(period: LeaderboardPeriod, limit = 50): Promis
   const cached = leaderboardCache.get(cacheKey);
   if (cached && Date.now() - cached.at < 60_000) return cached.rows;
   const db = await getDb();
-  const since = period === "all" ? "1970-01-01"
-    : new Date(Date.now() - (period === "7d" ? 7 : 30) * 86400000).toISOString();
+  if (period === "all") {
+    // All-time reads stored points_total via index, no event aggregation.
+    const rows = await db.prepare(
+      `SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
+              COALESCE(pr.avatar_url, '') AS avatar_url, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier,
+              m.points_total AS points, m.points_total AS total_points,
+              (m.user_id = ${OWNER}) AS is_owner
+       FROM community_memberships m
+       LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
+       WHERE m.community_id = ? AND m.status = 'active'
+       ORDER BY m.points_total DESC, m.joined_at ASC LIMIT ?`,
+    ).bind(COMMUNITY_ID, limit).all<LeaderboardRow>();
+    const result = rows.results ?? [];
+    leaderboardCache.set(cacheKey, { at: Date.now(), rows: result });
+    return result;
+  }
+  const since = new Date(Date.now() - (period === "7d" ? 7 : 30) * 86400000).toISOString();
   const rows = await db.prepare(
     `SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
             COALESCE(pr.avatar_url, '') AS avatar_url, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier,
-            COALESCE(SUM(CASE WHEN pe.created_at >= ? THEN pe.points ELSE 0 END), 0) AS points,
-            COALESCE(SUM(pe.points), 0) AS total_points,
+            COALESCE(pe.points, 0) AS points,
+            m.points_total AS total_points,
             (m.user_id = ${OWNER}) AS is_owner
      FROM community_memberships m
      LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
-     LEFT JOIN community_point_events pe
-       ON pe.user_id = m.user_id AND pe.community_id = m.community_id
+     LEFT JOIN (SELECT user_id, SUM(points) AS points FROM community_point_events
+                WHERE community_id = ? AND created_at >= ? GROUP BY user_id) pe
+       ON pe.user_id = m.user_id
      WHERE m.community_id = ? AND m.status = 'active'
-     GROUP BY m.user_id
      ORDER BY points DESC, total_points DESC, m.joined_at ASC LIMIT ?`,
-  ).bind(since, COMMUNITY_ID, limit).all<LeaderboardRow>();
+  ).bind(COMMUNITY_ID, since, COMMUNITY_ID, limit).all<LeaderboardRow>();
   const result = rows.results ?? [];
   leaderboardCache.set(cacheKey, { at: Date.now(), rows: result });
   return result;
@@ -366,7 +381,7 @@ export async function reviewSubmission(
 export async function memberPoints(userId: string): Promise<number> {
   const db = await getDb();
   const row = await db.prepare(
-    `SELECT COALESCE(SUM(points), 0) AS points FROM community_point_events
+    `SELECT points_total AS points FROM community_memberships
      WHERE user_id = ? AND community_id = ?`,
   ).bind(userId, COMMUNITY_ID).first<{ points: number }>();
   return row?.points ?? 0;
@@ -376,8 +391,7 @@ export async function memberPoints(userId: string): Promise<number> {
 export async function levelDistribution(): Promise<number[]> {
   const db = await getDb();
   const rows = await db.prepare(
-    `SELECT COALESCE((SELECT SUM(pe.points) FROM community_point_events pe
-                      WHERE pe.user_id = m.user_id AND pe.community_id = m.community_id), 0) AS points
+    `SELECT m.points_total AS points
      FROM community_memberships m
      WHERE m.community_id = ? AND m.status = 'active'`,
   ).bind(COMMUNITY_ID).all<{ points: number }>();
@@ -434,8 +448,8 @@ export async function directoryMember(userId: string): Promise<DirectoryMember |
             COALESCE(pr.bio, '') AS bio, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier, m.joined_at,
             m.points_total AS points,
             (m.user_id = ${OWNER}) AS is_owner, m.staff_role,
-            (SELECT COUNT(*) FROM community_posts p WHERE p.author_id = m.user_id AND p.deleted_at IS NULL) AS post_count,
-            (SELECT COUNT(*) FROM community_comments cm WHERE cm.author_id = m.user_id AND cm.deleted_at IS NULL) AS comment_count,
+            m.post_count AS post_count,
+            m.comment_count AS comment_count,
             (SELECT COUNT(*) FROM community_progress pg WHERE pg.user_id = m.user_id) AS lessons_done
      FROM community_memberships m
      LEFT JOIN community_profiles pr ON pr.user_id = m.user_id

@@ -5,9 +5,9 @@
 // shows where you are and the next step, nothing else competes.
 import Base from "./Base.astro";
 import type { Community } from "../../plugins/community/src/rules";
-import { memberTier } from "../../plugins/community/src/tiers";
+import { gateContext, type GateContext } from "../../plugins/community/src/tiers";
 import { railData, viewerMembership } from "../../plugins/community/src/store";
-import { leaderboard, memberLevel } from "../../plugins/community/src/gamification";
+import { leaderboard } from "../../plugins/community/src/gamification";
 import { robotsFor } from "../../plugins/community/src/seo";
 import { pendingCounts } from "../../plugins/community/src/feed";
 import { actorContext, isModeratorActor } from "../../plugins/community/src/admin-team";
@@ -29,22 +29,22 @@ interface Props {
   image?: string | null;
   hideRailMobile?: boolean;
   focus?: boolean;
+  gateCtx?: GateContext;
 }
-const { title, community, memberCount, isMember, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd, image, hideRailMobile = false, focus = false } = Astro.props;
+const { title, community, memberCount, isMember, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd, image, hideRailMobile = false, focus = false, gateCtx } = Astro.props;
 // Entitlement: private community meta never carries page content (post body,
 // course copy) into OG/description, even for a signed-in member view.
 const isPrivate = community.visibility === "private";
-const [railInfo, railBoard, viewerTier, viewer, pending, unread, viewerLevel, viewerActor] = await Promise.all([
+const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor] = await Promise.all([
   rail ? railData(memberCount) : Promise.resolve(null),
   rail ? leaderboard("30d", 5).catch(() => []) : Promise.resolve([]),
-  Astro.locals.user ? memberTier(Astro.locals.user.id) : Promise.resolve("standard" as const),
+  gateCtx ? Promise.resolve(gateCtx) : gateContext(Astro.locals.user?.id ?? null),
   Astro.locals.user ? viewerMembership(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),
   // Slice 4: staff see queue badges on the tabs where they act.
   (Astro.locals.user?.role ?? 0) >= 20
     ? pendingCounts().catch(() => ({ moderation: 0, quests: 0 }))
     : Promise.resolve({ moderation: 0, quests: 0 }),
   Astro.locals.user ? unreadCount(Astro.locals.user.id) : Promise.resolve(0),
-  Astro.locals.user ? memberLevel(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),
   Astro.locals.user ? actorContext(Astro.locals.user.id, Astro.locals.user.role ?? 0).catch(() => null) : Promise.resolve(null),
 ]);
 // Manage menu only for staff/owner/assigned moderators — never ordinary
@@ -57,6 +57,8 @@ const base = `/community/${community.slug}`;
 // One persona entry for visitors: join page carries the sign-in switch,
 // and returnTo brings them back to the surface they acted from.
 const personaHref = `${base}/join?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`;
+const viewerTier = viewerGate.tier;
+const viewerLevel = viewerGate.activeMember ? { level: viewerGate.level, points: viewerGate.points } : null;
 const showUpgrade = !!isMember && viewerTier !== "vip" && viewer?.is_owner !== 1;
 const upgradeLabel = viewerTier === "premium" ? "UPGRADE TO VIP" : "UPGRADE";
 // P1-10 truthful UI: a signed-in account that left (or was banned) is

@@ -82,6 +82,7 @@ export const memberReadHandlers = {
       input.category ?? null, page, 30, input.q ?? null, input.sort ?? "default",
       { userId: c.userId, tier: c.gate.tier, level: c.gate.level,
         activeMember: c.gate.activeMember, staff: c.staff },
+      { exactTotal: true },
     );
     return {
       ok: true,
@@ -140,7 +141,7 @@ export const memberReadHandlers = {
     }
     const { posts, total } = await listPosts(null, 1, 20, q, "default",
       { userId: c.userId, tier: c.gate.tier, level: c.gate.level,
-        activeMember: c.gate.activeMember, staff: c.staff });
+        activeMember: c.gate.activeMember, staff: c.staff }, { exactTotal: true });
     return { ok: true, type, q, posts: posts.map(publicPost), total };
   },
 

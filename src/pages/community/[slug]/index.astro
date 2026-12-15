@@ -56,13 +56,13 @@ const [upcomingEvent, ctx, memberCount, categories] = await Promise.all([
   privateGate ? Promise.resolve([]) : listCategories(),
 ]);
 const [feed, pending] = await Promise.all([
-  privateGate ? Promise.resolve({ posts: [], total: 0 })
+  privateGate ? Promise.resolve({ posts: [], total: 0, hasMore: false })
     : listPosts(category, page, 30, q || null, sort,
       { userId: user?.id, tier: ctx.tier, level: ctx.level,
         activeMember: ctx.activeMember, staff: (user?.role ?? 0) >= 20 }),
   (user?.role ?? 0) >= 20 && !privateGate ? moderationQueue(1).catch(() => null) : Promise.resolve(null),
 ]);
-const pages = Math.max(1, Math.ceil(feed.total / 30));
+const pages = page + (feed.hasMore ? 1 : 0); // hasMore pager, no exact COUNT
 const feedHref = (over: { page?: number; category?: string | null; sort?: FeedSort; q?: string | null }) => {
   const params = new URLSearchParams();
   const cat = over.category === undefined ? category : over.category;
@@ -78,7 +78,7 @@ const feedHref = (over: { page?: number; category?: string | null; sort?: FeedSo
 const pageHref = (p: number) => feedHref({ page: p });
 const pageWindow = [...new Set([1, 2, 3, 4, 5, page - 1, page, page + 1, pages].filter((n) => n >= 1 && n <= pages))].sort((a, b) => a - b);
 const rangeFrom = feed.total === 0 ? 0 : (page - 1) * 30 + 1;
-const rangeTo = Math.min(feed.total, page * 30);
+const rangeTo = (page - 1) * 30 + feed.posts.length;
 const authors = [...new Map(feed.posts.map((post) => [post.author_id, post])).values()];
 const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 // Gate Stage 3: post minimum level (default off); server enforces in feed.ts.
@@ -96,7 +96,7 @@ const composerGate = privateGate ? null
 const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`;
 ---
 
-<CommunityLayout
+<CommunityLayout gateCtx={ctx}
   title={community.name}
   community={community}
   memberCount={memberCount}
@@ -226,7 +226,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
         </>
       ))}
       {page < pages ? <a href={pageHref(page + 1)}>Next</a> : <span class="pager__off">Next</span>}
-      <span class="pager__range">{rangeFrom}-{rangeTo} of {feed.total}</span>
+      <span class="pager__range">{rangeFrom}-{rangeTo}{feed.hasMore ? "+" : ""}</span>
     </nav>
   )}
   {authors.map((post) => {
