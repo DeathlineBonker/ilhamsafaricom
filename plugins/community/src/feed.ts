@@ -107,7 +107,7 @@ const POST_SELECT = `
          c.slug AS category_slug, c.label AS category_label,
          p.gate_tier, p.gate_level, c.gate_tier AS category_gate_tier,
          c.gate_level AS category_gate_level, c.gate_read_only AS category_read_only,
-         p.title, p.body, p.status, p.pinned, p.created_at, p.image_url, p.edited_at,
+         p.title, substr(p.body, 1, 1200) AS body, p.status, p.pinned, p.created_at, p.image_url, p.edited_at,
          (SELECT COUNT(*) FROM community_likes l WHERE l.target_type = 'post' AND l.target_id = p.id) AS like_count,
          COALESCE((SELECT SUM(points) FROM community_point_events pe WHERE pe.user_id = p.author_id AND pe.community_id = p.community_id), 0) AS author_points,
          (p.author_id = ${ownerUserIdSql("p.community_id")}) AS author_is_owner,
@@ -206,7 +206,7 @@ export async function listPosts(
 export async function getPost(idOrSlug: string): Promise<PostRow | null> {
   const db = await getDb();
   return db
-    .prepare(`${POST_SELECT} WHERE (p.id = ? OR p.slug = ?) AND p.deleted_at IS NULL`)
+    .prepare(`${POST_SELECT.replace("substr(p.body, 1, 1200) AS body", "p.body")} WHERE (p.id = ? OR p.slug = ?) AND p.deleted_at IS NULL`)
     .bind(idOrSlug, idOrSlug)
     .first<PostRow>();
 }

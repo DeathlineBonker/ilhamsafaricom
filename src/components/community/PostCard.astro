@@ -1,5 +1,5 @@
 ---
-import { levelForPoints, linkify, postDisplay, type PostRow } from "../../../plugins/community/src/rules";
+import { levelForPoints, linkify, postDisplay, richExcerpt, type PostRow } from "../../../plugins/community/src/rules";
 import { displayDate, fullDateTime } from "../../../plugins/community/src/dates";
 import ShareButton from "./ShareButton.astro";
 import Avatar from "./Avatar.astro";
@@ -45,7 +45,7 @@ const ago = displayDate;
         <a class="post__title" href={href}>{display.title}</a>
         {shareable && <ShareButton url={`${Astro.url.origin}${href}`} title={display.title} medium="post" label="Share" />}
       </div>
-      {display.body && <p class="post__body" set:html={linkify(display.body)} />}
+      {display.body && <p class="post__body" set:html={linkify(richExcerpt(display.body, 280))} />}
     </div>
     {post.image_url && (
       <a class="post__thumb" href={href} aria-label={display.title}>
