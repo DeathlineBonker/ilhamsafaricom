@@ -80,6 +80,24 @@ export async function searchCourses(
   return { courses: rows.results ?? [], total, page: current, pages };
 }
 
+/** Search-cache hydration: published-only re-check in D1, order kept. */
+export async function hydrateSearchCourses(ids: string[], userId: string | null): Promise<CourseRow[]> {
+  if (!ids.length) return [];
+  const db = await getDb();
+  const rows = await db.prepare(
+    `SELECT c.id, c.title, c.description, c.cover_url, c.required_tier, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order,
+            (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
+            (SELECT COUNT(*) FROM community_progress p
+               JOIN community_lessons l2 ON l2.id = p.lesson_id
+              WHERE l2.course_id = c.id AND p.user_id = ?) AS done_count
+     FROM community_courses c
+     WHERE c.community_id = ? AND c.status = 'published'
+       AND c.id IN (${ids.map(() => "?").join(",")})`,
+  ).bind(userId ?? "", COMMUNITY_ID, ...ids).all<CourseRow>();
+  const byId = new Map((rows.results ?? []).map((r) => [r.id, r]));
+  return ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
+}
+
 export async function getCourse(id: string, userId: string | null): Promise<CourseRow | null> {
   const db = await getDb();
   return db

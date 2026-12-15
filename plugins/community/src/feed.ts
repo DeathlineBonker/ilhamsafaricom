@@ -245,6 +245,27 @@ export async function listPosts(
   return { posts: rows.results ?? [], total, hasMore: offset + perPage < total };
 }
 
+/** Search-cache hydration: cached IDs re-checked against D1 with the
+ *  exact gate clause listPosts uses, order preserved. A post hidden,
+ *  deleted, or re-gated since the cache write drops out here. */
+export async function hydrateSearchPosts(ids: string[], viewer: FeedViewer = {}): Promise<PostRow[]> {
+  if (!ids.length) return [];
+  const db = await getDb();
+  const viewerRank = viewer.staff ? 99
+    : viewer.activeMember ? 1 + tierRank(viewer.tier ?? "standard") : 0;
+  const viewerLevel = viewer.staff ? 99 : viewer.activeMember ? (viewer.level ?? 1) : 0;
+  const rankSql = (col: string) => `(CASE ${col} WHEN 'vip' THEN 3 WHEN 'premium' THEN 2 WHEN 'member' THEN 1 WHEN 'standard' THEN 1 ELSE 0 END)`;
+  const rows = await db.prepare(
+    `${POST_SELECT} WHERE p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL
+       AND p.id IN (${ids.map(() => "?").join(",")})
+       AND (p.author_id = ?
+         OR (MAX(${rankSql("p.gate_tier")}, ${rankSql("c.gate_tier")}) <= ?
+             AND MAX(COALESCE(p.gate_level,0), COALESCE(c.gate_level,0)) <= ?))`,
+  ).bind(COMMUNITY_ID, ...ids, viewer.userId ?? "", viewerRank, viewerLevel).all<PostRow>();
+  const byId = new Map((rows.results ?? []).map((r) => [r.id, r]));
+  return ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
+}
+
 // Permalink lookup: slug (canonical) or legacy UUID (redirected by page).
 export async function getPost(idOrSlug: string): Promise<PostRow | null> {
   const db = await getDb();
