@@ -357,7 +357,8 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
 
   /* Responsive pass: search shrink, stat/board targets, dialogs, sticky tabs. */
   .cm__stats-row a,.cm__board-all{display:inline-flex;align-items:center;min-height:40px;box-sizing:border-box}
-  .cm__stats-row a{padding-inline:2px}
+  /* gap: inline-flex trims the space between <strong> count and its label */
+  .cm__stats-row a{padding-inline:2px;gap:.35em}
   .cm__board-all{margin-top:4px;padding-inline:2px}
   :global(.cm dialog){max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);box-sizing:border-box}
   @media (max-width:1024px){
