@@ -102,6 +102,45 @@ export function cacheControlFor(visibility: string, loggedIn: boolean): string {
     ? "private, no-store"
     : "public, max-age=0, s-maxage=30, stale-while-revalidate=60";
 }
+// Contract 4 cache accuracy. Shared caching stays header-only (s-maxage);
+// the Cache API visitor middleware caused site-wide 404s (PR #134) and
+// must not return. Accuracy rules:
+// - only anonymous + public is shared-cacheable (above);
+// - search/personalized query params are never shared-cached, even for
+//   anonymous visitors (results are volatile + rate-limit bypass);
+// - Cache-Tag names each surface so a purge (dashboard/API) can drop
+//   exactly it; without a purge, s-maxage+SWR bounds staleness to <=90s.
+export const PRIVATE_QUERY_PARAMS = ["q", "welcome", "notice", "invite", "token", "turnstile"];
+export function cacheTagsForPath(pathname: string): string[] {
+  const tags = ["community"];
+  if (/\/feed\//.test(pathname)) tags.push("community-feed", "community-post");
+  else if (/\/classroom/.test(pathname)) tags.push("community-classroom");
+  else if (/\/members/.test(pathname)) tags.push("community-members");
+  else if (/\/about/.test(pathname)) tags.push("community-about");
+  else if (/\/plans/.test(pathname)) tags.push("community-plans");
+  else if (/\/calendar/.test(pathname)) tags.push("community-calendar");
+  else if (/\/leaderboard/.test(pathname)) tags.push("community-leaderboard");
+  else if (/\/quests/.test(pathname)) tags.push("community-quests");
+  else tags.push("community-feed");
+  return tags;
+}
+const NEVER_SHARED = /\/(search|join|sign-in|checkout|profile|notifications|manage|confirm-setting|unsubscribe)(\/|$)/;
+export function cacheHeadersFor(input: {
+  visibility: string; loggedIn: boolean; pathname: string;
+  searchParams?: URLSearchParams; setCookie?: boolean;
+}): Record<string, string> {
+  const personalized = !!input.searchParams
+    && PRIVATE_QUERY_PARAMS.some((k) => input.searchParams!.has(k));
+  const shared = input.visibility !== "private" && !input.loggedIn
+    && !personalized && !input.setCookie && !NEVER_SHARED.test(input.pathname);
+  if (!shared) return { "Cache-Control": "private, no-store" };
+  const cc = cacheControlFor(input.visibility, input.loggedIn);
+  return {
+    "Cache-Control": cc,
+    "CDN-Cache-Control": cc,
+    "Cache-Tag": cacheTagsForPath(input.pathname).join(","),
+  };
+}
 // Discovery files (robots/sitemap/llms) must flip fast on a visibility
 // switch and must never serve stale: short s-maxage, no SWR.
 export const DISCOVERY_CACHE_CONTROL = "public, max-age=0, s-maxage=60";

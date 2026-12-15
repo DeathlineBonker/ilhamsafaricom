@@ -38,6 +38,46 @@ export async function listCourses(userId: string | null): Promise<CourseRow[]> {
   return rows.results ?? [];
 }
 
+/** Contract 4: FTS course search with pagination (was: load every course
+ *  and substring-filter in memory). Published only; gate fields ride
+ *  along so the UI can lock exactly as the classroom grid does. */
+export async function searchCourses(
+  userId: string | null, query: string, page = 1, perPage = 20,
+): Promise<{ courses: CourseRow[]; total: number; page: number; pages: number }> {
+  const db = await getDb();
+  const q = query.trim().slice(0, 100);
+  const { ftsQuery } = await import("./feed");
+  const match = q ? ftsQuery(q) : null;
+  const like = `%${escapeLike(q.toLowerCase())}%`;
+  const clause = !q ? "" : match
+    ? " AND c.id IN (SELECT course_id FROM community_courses_fts WHERE community_courses_fts MATCH ?)"
+    : " AND (LOWER(c.title) LIKE ? ESCAPE '\\' OR LOWER(c.description) LIKE ? ESCAPE '\\')";
+  const binds: unknown[] = [COMMUNITY_ID, ...(q ? (match ? [match] : [like, like]) : [])];
+  const totalRow = await db.prepare(
+    `SELECT COUNT(*) AS n FROM community_courses c
+     WHERE c.community_id = ? AND c.status = 'published'${clause}`,
+  ).bind(...binds).first<{ n: number }>();
+  const total = totalRow?.n ?? 0;
+  const { page: current, pages } = clampPage(total, page, perPage);
+  const order = match
+    ? `(SELECT bm25(community_courses_fts, 0, 4.0, 1.0) FROM community_courses_fts
+         WHERE community_courses_fts.course_id = c.id AND community_courses_fts MATCH ?) ASC,
+       c.sort_order, c.created_at`
+    : "c.sort_order, c.created_at";
+  const rows = await db.prepare(
+    `SELECT c.id, c.title, c.description, c.cover_url, c.required_tier, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order,
+            (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
+            (SELECT COUNT(*) FROM community_progress p
+               JOIN community_lessons l2 ON l2.id = p.lesson_id
+              WHERE l2.course_id = c.id AND p.user_id = ?) AS done_count
+     FROM community_courses c
+     WHERE c.community_id = ? AND c.status = 'published'${clause}
+     ORDER BY ${order} LIMIT ? OFFSET ?`,
+  ).bind(userId ?? "", ...binds, ...(match ? [match] : []), perPage, (current - 1) * perPage)
+    .all<CourseRow>();
+  return { courses: rows.results ?? [], total, page: current, pages };
+}
+
 export async function getCourse(id: string, userId: string | null): Promise<CourseRow | null> {
   const db = await getDb();
   return db

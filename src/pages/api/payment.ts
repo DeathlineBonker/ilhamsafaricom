@@ -19,7 +19,7 @@ import { verifyStripeSignature } from "../../../plugins/payment/src/providers/st
 import { verifySingaPayWebhook } from "../../../plugins/payment/src/providers/singapay";
 import { parseMutations, verifyWebhookSignature } from "../../../plugins/payment/src/moota";
 import { isPaymentMethodId } from "../../../plugins/payment/src/api";
-import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../plugins/community/src/ratelimit";
+import { checkRateLimit, checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../plugins/community/src/ratelimit";
 
 export const prerender = false;
 const json = (data: unknown, status = 200) =>
@@ -126,7 +126,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
     if (body.action === "create-order") {
       // P1-7/12: order creation is POST-only (checkout page no longer
       // creates on GET) and rate-limited in its own bucket.
-      const rl = await checkRateLimit(await getEnv(), "createOrder", user.id);
+      const rl = await checkRateLimits(await getEnv(), "createOrder", { userId: user.id, ip: clientIp(request) });
       if (!rl.success) return tooManyRequests(rl.retryAfter);
       if (!(TIER_SLOTS as readonly string[]).includes(body.tier ?? ""))
         return json({ error: "Unknown plan" }, 400);
@@ -173,7 +173,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
     }
     if (body.action === "check-order" && body.order_id) {
       // Each check polls Moota: throttle so spam-clicks cannot amplify.
-      const rl = await checkRateLimit(await getEnv(), "checkOrder", user.id);
+      const rl = await checkRateLimits(await getEnv(), "checkOrder", { userId: user.id, ip: clientIp(request) });
       if (!rl.success) return tooManyRequests(rl.retryAfter);
       const order = await getOrder(body.order_id);
       if (!order || (order.user_id !== user.id && (user.role ?? 0) < 20))

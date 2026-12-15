@@ -20,6 +20,8 @@ export interface Community {
   raid_mode?: number;
   trial_enabled?: number; trial_tier?: string; trial_days?: number;
   watched_words?: string; broadcast_min_interval_hours?: number;
+  automod_enabled?: number; automod_blocked_domains?: string;
+  automod_hold_shorteners?: number; automod_mention_limit?: number;
   // v14: explicit owner; null only before the first active member.
   owner_user_id: string | null;
 }
@@ -120,6 +122,10 @@ export const updateInputSchema = z.object({
   trial_tier: z.enum(["premium", "vip"]).optional(),
   trial_days: z.union([z.literal(3), z.literal(7), z.literal(14)]).optional(),
   watched_words: z.string().max(2000).optional(),
+  automod_enabled: z.boolean().optional(),
+  automod_blocked_domains: z.string().max(4000).optional(),
+  automod_hold_shorteners: z.boolean().optional(),
+  automod_mention_limit: z.number().int().min(0).max(50).optional(),
   broadcast_min_interval_hours: z.union([z.literal(24), z.literal(72), z.literal(168)]).optional(),
 });
 
@@ -251,7 +257,7 @@ export const toggleLikeSchema = z.object({
 });
 
 export const moderationInputSchema = z.object({
-  action: z.enum(["approve", "hide", "pin", "unpin", "trust", "dismiss", "bulk-approve", "bulk-hide", "restore", "hidden"]),
+  action: z.enum(["approve", "hide", "pin", "unpin", "trust", "dismiss", "bulk-approve", "bulk-hide", "restore", "hidden", "signal-dismiss"]),
   target_type: z.enum(["post", "comment", "member"]).optional(),
   target_id: z.string().min(1).max(80).optional(),
   items: z.array(z.object({

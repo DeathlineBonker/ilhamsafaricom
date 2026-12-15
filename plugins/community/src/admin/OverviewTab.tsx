@@ -32,11 +32,14 @@ interface QueueItem {
 }
 interface HiddenItem { kind: "post" | "comment"; id: string; author_name: string; title: string;
   excerpt: string; category_label: string | null; hold_reason: string; created_at: string }
+interface ReviewSignal { id: string; user_id: string; author_name: string;
+  signal_type: string; detail: string; created_at: string }
 interface Queue {
   items: QueueItem[];
   total: number;
   page: number;
   pages: number;
+  signals?: ReviewSignal[];
 }
 
 export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
@@ -255,6 +258,33 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
           </p>
         )}
       </div>
+
+      {(queue?.signals?.length ?? 0) > 0 && (
+        <div className="cm-card">
+          <SectionHeader title={<>Identity review<span className="cm-muted"> ({queue!.signals!.length})</span></>} />
+          <p className="cm-muted">Ban-evasion signals (hashed email/IP match, join velocity). These members are not banned — their posts/comments hold until you dismiss. Ban from Members if the evidence convinces you.</p>
+          {queue!.signals!.map((sig) => (
+            <Row key={sig.id}
+              title={sig.author_name || "Member"}
+              badges={<Badge variant="muted">{sig.signal_type.replace(/_/g, " ")}</Badge>}
+              meta={<>{sig.detail} · {dateTime(sig.created_at)}</>}
+              actions={<>
+                <button type="button" className="cm-ghost" disabled={busy}
+                  onClick={() => onNavigate?.("members", sig.user_id)}>View member</button>
+                <button type="button" className="cm-secondary" disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await call("moderate", { action: "signal-dismiss", target_id: sig.id, reason: reason || undefined });
+                      notify("Signal dismissed — member's content publishes normally again.");
+                      await load(queue?.page ?? 1);
+                    } catch (e) { setError(e instanceof Error ? e.message : "Dismiss failed."); }
+                    finally { setBusy(false); }
+                  }}>Dismiss — member is fine</button>
+              </>} />
+          ))}
+        </div>
+      )}
 
       <div className="cm-card">
         <SectionHeader title={<>Hidden content{hidden ? <span className="cm-muted"> ({hidden.total})</span> : ""}</>} />

@@ -183,6 +183,15 @@ export async function listPosts(
   const searchClause = !q ? ""
     : match ? " AND p.id IN (SELECT post_id FROM community_posts_fts WHERE community_posts_fts MATCH ?)"
     : " AND (p.title LIKE ? ESCAPE '\\' OR p.body LIKE ? ESCAPE '\\')";
+  // Relevance order for FTS search (title-weighted bm25), unless the
+  // viewer explicitly picked New/Top. POST_SELECT has no FTS join, so
+  // rank via a correlated subquery on the matched row.
+  const order = match && sort === "default"
+    ? `(SELECT bm25(community_posts_fts, 0, 4.0, 1.0) FROM community_posts_fts
+         WHERE community_posts_fts.post_id = p.id AND community_posts_fts MATCH ?) ASC,
+       p.created_at DESC`
+    : feedOrder(sort);
+  const orderBinds = match && sort === "default" ? [match] : [];
   // Unified gate filter: locked posts never reach list/search/sitemap
   // (title+excerpt would leak). Staff and the author always see theirs.
   const viewerRank = viewer.staff ? 99
@@ -203,8 +212,8 @@ export async function listPosts(
       `SELECT COUNT(*) AS n FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id WHERE ${where}`,
     ).bind(...binds).first<{ n: number }>(),
     db.prepare(
-      `${POST_SELECT} WHERE ${where} ORDER BY ${feedOrder(sort)} LIMIT ? OFFSET ?`,
-    ).bind(...binds, perPage, (page - 1) * perPage).all<PostRow>(),
+      `${POST_SELECT} WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`,
+    ).bind(...binds, ...orderBinds, perPage, (Math.max(1, page) - 1) * perPage).all<PostRow>(),
   ]);
   return { posts: rows.results ?? [], total: count?.n ?? 0 };
 }
@@ -275,20 +284,45 @@ async function moderationVerdict(
   const db = await getDb();
   const [m, row] = await Promise.all([
     db.prepare(
-      "SELECT trusted, joined_at, points_total FROM community_memberships WHERE community_id = ? AND user_id = ?",
-    ).bind(COMMUNITY_ID, author.id).first<{ trusted: number; joined_at: string; points_total: number }>(),
-    db.prepare("SELECT posting_gate, raid_mode, watched_words FROM community WHERE id = ?")
-      .bind(COMMUNITY_ID).first<{ posting_gate: string; raid_mode: number; watched_words: string }>(),
+      "SELECT trusted, joined_at, points_total, COALESCE(evasion_review, 0) AS evasion_review FROM community_memberships WHERE community_id = ? AND user_id = ?",
+    ).bind(COMMUNITY_ID, author.id).first<{ trusted: number; joined_at: string; points_total: number; evasion_review: number }>(),
+    db.prepare("SELECT posting_gate, raid_mode, watched_words, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit FROM community WHERE id = ?")
+      .bind(COMMUNITY_ID).first<{ posting_gate: string; raid_mode: number; watched_words: string; automod_enabled: number; automod_blocked_domains: string; automod_hold_shorteners: number; automod_mention_limit: number }>(),
   ]);
   const trusted = m?.trusted === 1;
   const level = levelForPoints(m?.points_total ?? 0);
   // Raid mode: every non-staff item waits, links included.
   if (row?.raid_mode === 1)
     return { status: "pending", hold_reason: "raid mode: approval required" };
+  // Ban-evasion review flag: content holds until a human dismisses the
+  // signal. Not a ban — the member can still read and queue content.
+  if (m?.evasion_review === 1)
+    return { status: "pending", hold_reason: "evasion review: identity signal awaiting moderator" };
   if (text) {
     const { checkSpam, countLinks, parseWatchedWords } = await import("./spam");
     const verdict = checkSpam(text, { joinedAt: m?.joined_at, trusted, watchedWords: parseWatchedWords(row?.watched_words) });
     if (verdict.hold) return { status: "pending", hold_reason: `spam: ${verdict.reason}` };
+    // Contract 4 AutoMod: blocked/shortener domains, mention flood,
+    // duplicate fingerprint inside the window (any author — spam waves
+    // copy each other; same-author repost is the common case).
+    const { evaluateAutoMod, automodConfigFromRow, contentFingerprint } = await import("./automod");
+    const config = automodConfigFromRow(row);
+    let duplicate = false;
+    const fp = config.enabled && !trusted ? contentFingerprint(text) : null;
+    if (fp) {
+      const since = new Date(Date.now() - config.duplicateWindowHours * 3600000).toISOString();
+      const hit = await db.prepare(
+        `SELECT id FROM community_posts WHERE community_id = ? AND content_fingerprint = ?
+           AND created_at > ? AND deleted_at IS NULL
+         UNION ALL
+         SELECT id FROM community_comments WHERE community_id = ? AND content_fingerprint = ?
+           AND created_at > ? AND deleted_at IS NULL LIMIT 1`,
+      ).bind(COMMUNITY_ID, fp, since, COMMUNITY_ID, fp, since)
+        .first<{ id: string }>().catch(() => null);
+      duplicate = !!hit;
+    }
+    const auto = evaluateAutoMod(text, config, { trusted, duplicate });
+    if (auto.hold) return { status: "pending", hold_reason: auto.reasons.join("; ") };
     // New-member sandbox (until trusted or Level 2): link/mention caps.
     const sandbox = sandboxVerdict({ text, links: countLinks(text), trusted, level, role: author.role });
     if (sandbox.hold) return { status: "pending", hold_reason: sandbox.reason };
@@ -411,11 +445,12 @@ export async function createPost(
   const status = verdict.status;
   await db
     .prepare(
-      `INSERT INTO community_posts (id, community_id, author_id, category_id, title, body, status, pinned, created_at, updated_at, image_url, slug, gate_tier, gate_level, hold_reason)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO community_posts (id, community_id, author_id, category_id, title, body, status, pinned, created_at, updated_at, image_url, slug, gate_tier, gate_level, hold_reason, content_fingerprint)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(id, COMMUNITY_ID, author.id, categoryId, input.title, input.body, status, now(), now(), input.image_url ?? "", slug,
-      clampPostAudience(input.gate_tier, categoryGateTier), input.gate_tier ? (input.gate_level ?? 0) : 0, verdict.hold_reason)
+      clampPostAudience(input.gate_tier, categoryGateTier), input.gate_tier ? (input.gate_level ?? 0) : 0, verdict.hold_reason,
+      (await import("./automod")).contentFingerprint(`${input.title} ${input.body}`))
     .run();
   // Admin announcement broadcast: staff opt-in per post, published only,
   // frequency brake inside broadcastAnnouncement (-1 = brake blocked).
@@ -470,10 +505,11 @@ export async function createComment(
   const status = verdict.status;
   await db
     .prepare(
-      `INSERT INTO community_comments (id, community_id, post_id, parent_id, author_id, body, status, created_at, hold_reason)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO community_comments (id, community_id, post_id, parent_id, author_id, body, status, created_at, hold_reason, content_fingerprint)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .bind(id, COMMUNITY_ID, input.post_id, parentId, author.id, input.body, status, now(), verdict.hold_reason)
+    .bind(id, COMMUNITY_ID, input.post_id, parentId, author.id, input.body, status, now(), verdict.hold_reason,
+      (await import("./automod")).contentFingerprint(input.body))
     .run();
   if (status === "published") {
     await notify(post.author_id, author.id, "comment",
@@ -592,6 +628,9 @@ export interface ModerationQueue {
   posts: PostRow[];
   comments: (CommentRow & { post_title: string })[];
   items: QueueItem[];
+  // Contract 4 ban-evasion review signals (staff/global moderator only;
+  // category-scoped moderators never see identity evidence).
+  signals?: import("./evasion").ReviewSignal[];
 }
 
 // Pure pagination math for the unified moderation queue. Unit-tested.
@@ -619,7 +658,8 @@ export async function pendingCounts(): Promise<{ moderation: number; quests: num
         (SELECT COUNT(*) FROM community_quest_submissions WHERE community_id = ? AND status = 'pending') AS quests`,
   ).bind(COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID)
     .first<{ moderation: number; quests: number }>();
-  return { moderation: row?.moderation ?? 0, quests: row?.quests ?? 0 };
+  const signals = await (await import("./evasion")).openSignalCount().catch(() => 0);
+  return { moderation: (row?.moderation ?? 0) + signals, quests: row?.quests ?? 0 };
 }
 
 /** One-door queue (Contract 1): pending first-posts, spam holds,
@@ -776,7 +816,8 @@ export async function moderationQueue(page = 1, actor?: ActorContext): Promise<M
       status: c.status, hold_reason: c.hold_reason ?? "", category_id: c.category_id ?? null,
       author_history: historyByAuthor.get(c.author_id) ?? emptyHistory, ...base }] : [];
   });
-  return { posts, comments, items, total, page: current, pages };
+  const signals = scoped ? [] : await (await import("./evasion")).listReviewSignals().catch(() => []);
+  return { posts, comments, items, total, page: current, pages, signals };
 }
 
 /** Resolve every open report on a target + tell reporters the outcome. */
@@ -1011,12 +1052,24 @@ export function editNeedsHold(input: {
 async function editVerdict(
   author: { id: string; role: number }, oldText: string, newText: string,
 ): Promise<ModerationVerdict> {
-  const { checkSpam, countLinks } = await import("./spam");
+  const { checkSpam, countLinks, parseWatchedWords } = await import("./spam");
   const db = await getDb();
-  const m = await db.prepare(
-    "SELECT trusted, joined_at FROM community_memberships WHERE community_id = ? AND user_id = ?",
-  ).bind(COMMUNITY_ID, author.id).first<{ trusted: number; joined_at: string }>();
-  const spam = checkSpam(newText, { joinedAt: m?.joined_at, trusted: m?.trusted === 1 });
+  const [m, row] = await Promise.all([
+    db.prepare(
+      "SELECT trusted, joined_at, COALESCE(evasion_review, 0) AS evasion_review FROM community_memberships WHERE community_id = ? AND user_id = ?",
+    ).bind(COMMUNITY_ID, author.id).first<{ trusted: number; joined_at: string; evasion_review: number }>(),
+    db.prepare("SELECT watched_words, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit FROM community WHERE id = ?")
+      .bind(COMMUNITY_ID).first<any>().catch(() => null),
+  ]);
+  if (author.role < 20 && m?.evasion_review === 1)
+    return { status: "pending", hold_reason: "evasion review: identity signal awaiting moderator" };
+  const spam = checkSpam(newText, { joinedAt: m?.joined_at, trusted: m?.trusted === 1,
+    watchedWords: parseWatchedWords(row?.watched_words) });
+  if (author.role < 20) {
+    const { evaluateAutoMod, automodConfigFromRow } = await import("./automod");
+    const auto = evaluateAutoMod(newText, automodConfigFromRow(row), { trusted: m?.trusted === 1 });
+    if (auto.hold) return { status: "pending", hold_reason: auto.reasons.join("; ") };
+  }
   if (editNeedsHold({
     spamHold: spam.hold, oldLinks: countLinks(oldText), newLinks: countLinks(newText),
     trusted: m?.trusted === 1, role: author.role,
@@ -1043,8 +1096,9 @@ export async function editComment(
   const verdict = row.status === "hidden"
     ? { status: "hidden", hold_reason: "" }
     : await editVerdict({ id: userId, role }, row.body, text);
-  await db.prepare("UPDATE community_comments SET body = ?, status = ?, hold_reason = ? WHERE id = ?")
-    .bind(text, verdict.status, verdict.hold_reason, commentId).run();
+  await db.prepare("UPDATE community_comments SET body = ?, status = ?, hold_reason = ?, content_fingerprint = ? WHERE id = ?")
+    .bind(text, verdict.status, verdict.hold_reason,
+      (await import("./automod")).contentFingerprint(text), commentId).run();
   return { ok: true, status: verdict.status };
 }
 export async function deleteComment(userId: string, role: number, commentId: string): Promise<boolean> {
@@ -1077,8 +1131,9 @@ export async function editPost(
     ? { status: "hidden", hold_reason: "" }
     : await editVerdict({ id: userId, role }, `${row.title} ${row.body}`, `${input.title} ${input.body}`);
   await db.prepare(
-    "UPDATE community_posts SET title = ?, body = ?, image_url = ?, edited_at = ?, updated_at = ?, status = ?, hold_reason = ? WHERE id = ?",
+    "UPDATE community_posts SET title = ?, body = ?, image_url = ?, edited_at = ?, updated_at = ?, status = ?, hold_reason = ?, content_fingerprint = ? WHERE id = ?",
   ).bind(input.title, input.body, input.image_url ?? row.image_url ?? "", now(), now(),
-    verdict.status, verdict.hold_reason, input.post_id).run();
+    verdict.status, verdict.hold_reason,
+    (await import("./automod")).contentFingerprint(`${input.title} ${input.body}`), input.post_id).run();
   return { ok: true, status: verdict.status };
 }

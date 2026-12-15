@@ -5,16 +5,22 @@ import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/sr
 import { peekInvite, redeemInvite } from "../../../../plugins/community/src/invites";
 import { ensureMember, getCommunityBySlug, isMember, reactivateIfLeft } from "../../../../plugins/community/src/store";
 import { TIER_LABELS } from "../../../../plugins/community/src/rules";
-import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { turnstileConfig, verifyTurnstile, raidJoinDecision } from "../../../../plugins/community/src/turnstile";
+import { recordJoinSignal } from "../../../../plugins/community/src/evasion";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
+Astro.response.headers.set("Cache-Control", "private, no-store");
+const env = await getEnv().catch(() => ({} as Record<string, unknown>));
+const turnstile = turnstileConfig(env);
 const invite = Astro.url.searchParams.get("invite");
-if (invite) {
-  // Invite-code brute-force brake (per IP).
-  const rl = await checkRateLimit(await getEnv(), "join", clientIp(Astro.request));
+if (invite && Astro.request.method !== "POST") {
+  // Invite-code brute-force brake (IP + account when signed in).
+  const rl = await checkRateLimits(env, "join",
+    { userId: Astro.locals.user?.id, ip: clientIp(Astro.request) });
   if (!rl.success) return tooManyRequests(rl.retryAfter);
 }
 const planParam = Astro.url.searchParams.get("plan");
@@ -34,15 +40,40 @@ if (offerParam) signInParams.set("offer", offerParam);
 const signInQs = signInParams.toString();
 const user = Astro.locals.user;
 if (user && Astro.request.method === "POST") {
+  // Contract 4 join throttle: every join POST counts against BOTH the
+  // account and IP buckets (10/min each), invite or not.
+  const rl = await checkRateLimits(env, "join", { userId: user.id, ip: clientIp(Astro.request) });
+  if (!rl.success) return tooManyRequests(rl.retryAfter);
   // P0: explicit join only — open mode, staff, or a VALID invite. A bogus
   // code never creates membership in a private/invite-only community,
   // and banned accounts cannot rejoin through /join.
   const inviteOk = invite ? await peekInvite(invite, user.email ?? "") : false;
   const already = await isMember(community.id, user.id);
+  // Ban-evasion evidence (hashed email/IP velocity) -> review queue.
+  // Best-effort, never auto-bans, never blocks the join by itself.
+  // Existing members re-clicking Join are not a signup wave.
+  if (!already) await recordJoinSignal(user, clientIp(Astro.request));
+  // Raid brake: paused unless Turnstile is configured AND verified.
+  let raidVerified = false;
+  if (community.raid_mode === 1 && !already && (user.role ?? 0) < 20 && turnstile) {
+    const form = await Astro.request.formData().catch(() => null);
+    const token = form?.get("cf-turnstile-response");
+    const verdict = await verifyTurnstile(turnstile,
+      typeof token === "string" ? token : null, clientIp(Astro.request));
+    raidVerified = verdict.ok;
+    if (!raidVerified) {
+      const back = new URLSearchParams({ turnstile: "failed",
+        ...(invite ? { invite } : {}), ...(planParam ? { plan: planParam } : {}),
+        ...(offerParam ? { offer: offerParam } : {}) });
+      return Astro.redirect(`${COMMUNITY_PATH}/join?${back.toString()}`);
+    }
+  }
+  const raid = raidJoinDecision({ raidMode: community.raid_mode === 1,
+    staff: (user.role ?? 0) >= 20, configured: !!turnstile, verified: raidVerified });
   const mayJoin = already || (user.role ?? 0) >= 20
-    || (community.raid_mode !== 1 && (community.join_mode !== "invite" || inviteOk));
+    || (raid === "allow" && (community.join_mode !== "invite" || inviteOk));
   if (!mayJoin) return Astro.redirect(`${COMMUNITY_PATH}/about?notice=join-unavailable`);
-  const status = await ensureMember(community.id, user, { explicitJoin: true });
+  const status = await ensureMember(community.id, user, { explicitJoin: true, raidVerified });
   if (status === "banned" || status === "raid-paused") return Astro.redirect(`${COMMUNITY_PATH}/about?notice=join-unavailable`);
   await reactivateIfLeft(user.id);
   if (invite && inviteOk) await redeemInvite(invite, user);
@@ -71,12 +102,24 @@ if (invite) {
 }
 ---
 
-{community.raid_mode === 1 && (user?.role ?? 0) < 20 ? (
+{community.raid_mode === 1 && (user?.role ?? 0) < 20 && !(user && turnstile) ? (
   <AuthCard community={community} heading="Joining is paused" switchLabel="Sign in"
     switchHref={`${COMMUNITY_PATH}/sign-in${signInQs ? `?${signInQs}` : ""}`} notice="New joins are temporarily paused while we handle a wave of spam. Existing members can sign in as usual — please try again soon." />
 ) : user ? (
-  <AuthCard community={community} heading="Join the community" notice={`One click and you are in${planLabel ? ` — then pick your ${planLabel} access` : ""}.`}>
-    <form method="POST" action={`${COMMUNITY_PATH}/join?${new URLSearchParams({ ...(planParam ? { plan: planParam } : {}), ...(offerParam ? { offer: offerParam } : {}), ...(invite ? { invite } : {}) }).toString()}`}><button type="submit" style="width:100%;padding:14px;background:#111;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer">JOIN GROUP</button></form>
+  <AuthCard community={community} heading="Join the community" notice={community.raid_mode === 1
+      ? (Astro.url.searchParams.get("turnstile") === "failed"
+          ? "That verification did not pass — please try the check again."
+          : "We are handling a wave of spam, so joining needs one quick verification.")
+      : `One click and you are in${planLabel ? ` — then pick your ${planLabel} access` : ""}.`}>
+    <form method="POST" action={`${COMMUNITY_PATH}/join?${new URLSearchParams({ ...(planParam ? { plan: planParam } : {}), ...(offerParam ? { offer: offerParam } : {}), ...(invite ? { invite } : {}) }).toString()}`}>
+      {community.raid_mode === 1 && turnstile && (
+        <>
+          <div class="cf-turnstile" data-sitekey={turnstile.siteKey} style="margin:0 0 14px"></div>
+          <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer is:inline></script>
+        </>
+      )}
+      <button type="submit" style="width:100%;padding:14px;background:#111;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer">JOIN GROUP</button>
+    </form>
   </AuthCard>
 ) : inviteOnly ? (
   <AuthCard community={community} heading="Invite only" switchLabel="Sign in"

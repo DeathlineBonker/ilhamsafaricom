@@ -58,6 +58,30 @@ export async function checkRateLimit(
   return checkInIsolate(`${kind}:${key}`, cfg.limit, cfg.period);
 }
 
+/**
+ * Contract 4: account AND IP buckets together. A single bucket is
+ * dodgeable (rotate accounts from one IP, or one account across IPs);
+ * both must pass. Unknown IP (off-Cloudflare) skips the IP bucket rather
+ * than collapsing everyone into one shared "unknown" limit; anonymous
+ * callers pass only ip, signed-in only userId is not enough anymore.
+ */
+export async function checkRateLimits(
+  env: Record<string, unknown> | null | undefined,
+  kind: RateLimitKind,
+  who: { userId?: string | null; ip?: string | null },
+): Promise<{ success: boolean; retryAfter: number; limitedBy?: "account" | "ip" }> {
+  const checks: Promise<{ success: boolean; retryAfter: number; limitedBy: "account" | "ip" }>[] = [];
+  if (who.userId) checks.push(checkRateLimit(env, kind, `user:${who.userId}`)
+    .then((r) => ({ ...r, limitedBy: "account" as const })));
+  if (who.ip && who.ip !== "unknown") checks.push(checkRateLimit(env, kind, `ip:${who.ip}`)
+    .then((r) => ({ ...r, limitedBy: "ip" as const })));
+  if (!checks.length) return checkRateLimit(env, kind, "unknown");
+  const results = await Promise.all(checks);
+  const blocked = results.filter((r) => !r.success)
+    .sort((a, b) => b.retryAfter - a.retryAfter)[0];
+  return blocked ?? { success: true, retryAfter: 0 };
+}
+
 export async function getEnv(): Promise<Record<string, unknown>> {
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
   return env;

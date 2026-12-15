@@ -148,14 +148,22 @@ export async function hideMemberContent(userId: string, purge = false): Promise<
 
 async function writeTombstone(actor: string, userId: string, kind: "ban" | "removed", hideContent: boolean, reason = "", expiresAt: string | null = null) {
   const db = await getDb();
+  // Contract 4: capture hashed email/IP on the tombstone so a rejoin
+  // with the same identity surfaces as a review signal (never auto-ban).
+  const hashes = kind === "ban"
+    ? await (await import("./evasion")).banHashesFor(userId).catch(() => ({ email_hash: "", ip_hash: "" }))
+    : { email_hash: "", ip_hash: "" };
   await db.prepare(
-    `INSERT INTO community_bans (community_id, user_id, kind, banned_by, reason, hide_content, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO community_bans (community_id, user_id, kind, banned_by, reason, hide_content, expires_at, created_at, email_hash, ip_hash)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(community_id, user_id) DO UPDATE SET kind = excluded.kind,
        banned_by = excluded.banned_by, reason = excluded.reason,
        hide_content = excluded.hide_content, expires_at = excluded.expires_at,
-       created_at = excluded.created_at`,
-  ).bind(COMMUNITY_ID, userId, kind, actor, reason, hideContent ? 1 : 0, expiresAt, new Date().toISOString()).run();
+       created_at = excluded.created_at,
+       email_hash = CASE WHEN excluded.email_hash != '' THEN excluded.email_hash ELSE community_bans.email_hash END,
+       ip_hash = CASE WHEN excluded.ip_hash != '' THEN excluded.ip_hash ELSE community_bans.ip_hash END`,
+  ).bind(COMMUNITY_ID, userId, kind, actor, reason, hideContent ? 1 : 0, expiresAt, new Date().toISOString(),
+    hashes.email_hash, hashes.ip_hash).run();
 }
 
 export async function setTrusted(actor: string, userId: string, trusted: boolean, reason = ""): Promise<MemberDetail | null> {

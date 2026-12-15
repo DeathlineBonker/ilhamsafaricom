@@ -25,7 +25,7 @@ export async function logAdmin(actor: string, action: string, target: string, de
 export async function getCommunityBySlug(slug: string): Promise<Community | null> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, trial_enabled, trial_tier, trial_days, watched_words, broadcast_min_interval_hours, owner_user_id FROM community WHERE slug = ?")
+    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, trial_enabled, trial_tier, trial_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, owner_user_id FROM community WHERE slug = ?")
     .bind(slug)
     .first<Community>();
   return community ? withDerivedGate(community) : null;
@@ -92,7 +92,7 @@ export async function assertActiveMember(user: { id: string; role?: number }): P
 export async function ensureMember(
   communityId: string,
   user: MemberIdentity,
-  opts: { explicitJoin?: boolean } = {},
+  opts: { explicitJoin?: boolean; raidVerified?: boolean } = {},
 ): Promise<string | null> {
   const db = await getDb();
   const row = await db.prepare(
@@ -145,17 +145,21 @@ export async function ensureMember(
   }
   const mayCreate = opts.explicitJoin || (user.role ?? 0) >= 20; // no silent auto-join: explicit JOIN click (staff ensure for Manage)
   if (!mayCreate) return null;
-  // Raid mode pauses NEW joins (existing members/staff unaffected).
-  if ((user.role ?? 0) < 20) {
+  // Raid mode pauses NEW joins (existing members/staff unaffected),
+  // unless the join door verified a Turnstile token (Contract 4).
+  if ((user.role ?? 0) < 20 && !opts.raidVerified) {
     const raid = await db.prepare("SELECT raid_mode FROM community WHERE id = ?")
       .bind(communityId).first<{ raid_mode: number }>().catch(() => null);
     if (raid?.raid_mode === 1) return "raid-paused";
   }
+  const flagged = await db.prepare(
+    "SELECT id FROM community_review_signals WHERE community_id = ? AND user_id = ? AND status = 'open' LIMIT 1",
+  ).bind(communityId, user.id).first<{ id: string }>().catch(() => null);
   await Promise.all([
     db.prepare(
-      `INSERT OR IGNORE INTO community_memberships (id, community_id, user_id, email, status, joined_at, staff_role)
-       VALUES (?, ?, ?, ?, 'active', ?, ?)`,
-    ).bind(`${communityId}:${user.id}`, communityId, user.id, user.email ?? "", now, user.role ?? 0).run(),
+      `INSERT OR IGNORE INTO community_memberships (id, community_id, user_id, email, status, joined_at, staff_role, evasion_review)
+       VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
+    ).bind(`${communityId}:${user.id}`, communityId, user.id, user.email ?? "", now, user.role ?? 0, flagged ? 1 : 0).run(),
     profileUpsert.run(),
   ]);
   if ((user.role ?? 0) >= 50) await db.prepare(
@@ -189,7 +193,7 @@ export async function countMembers(communityId: string): Promise<number> {
 export async function getSummary(): Promise<CommunitySummary> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, trial_enabled, trial_tier, trial_days, watched_words, broadcast_min_interval_hours, owner_user_id FROM community WHERE id = ?")
+    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, trial_enabled, trial_tier, trial_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, owner_user_id FROM community WHERE id = ?")
     .bind(COMMUNITY_ID)
     .first<Community>();
   if (!community) throw new Error("Community is not set up yet");
@@ -214,6 +218,10 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
          leaderboard_min_level = COALESCE(?, leaderboard_min_level),
          posting_gate = COALESCE(?, posting_gate),
          raid_mode = COALESCE(?, raid_mode),
+         automod_enabled = COALESCE(?, automod_enabled),
+         automod_blocked_domains = COALESCE(?, automod_blocked_domains),
+         automod_hold_shorteners = COALESCE(?, automod_hold_shorteners),
+         automod_mention_limit = COALESCE(?, automod_mention_limit),
          updated_at = ? WHERE id = ?`,
     )
     .bind(
@@ -226,6 +234,10 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
       update.leaderboard_min_level ?? null,
       update.posting_gate ?? null,
       update.raid_mode === undefined ? null : update.raid_mode ? 1 : 0,
+      update.automod_enabled === undefined ? null : update.automod_enabled ? 1 : 0,
+      update.automod_blocked_domains ?? null,
+      update.automod_hold_shorteners === undefined ? null : update.automod_hold_shorteners ? 1 : 0,
+      update.automod_mention_limit ?? null,
       new Date().toISOString(), COMMUNITY_ID,
     )
     .run();
@@ -428,8 +440,11 @@ export async function leaveCommunity(userId: string): Promise<{ ok: boolean; err
 export async function reactivateIfLeft(userId: string): Promise<void> {
   const db = await getDb();
   await db.prepare(
-    "UPDATE community_memberships SET status = 'active', joined_at = ? WHERE community_id = ? AND user_id = ? AND status = 'left'",
-  ).bind(new Date().toISOString(), COMMUNITY_ID, userId).run();
+    `UPDATE community_memberships SET status = 'active', joined_at = ?,
+       evasion_review = CASE WHEN EXISTS (SELECT 1 FROM community_review_signals
+         WHERE community_id = ? AND user_id = ? AND status = 'open') THEN 1 ELSE evasion_review END
+     WHERE community_id = ? AND user_id = ? AND status = 'left'`,
+  ).bind(new Date().toISOString(), COMMUNITY_ID, userId, COMMUNITY_ID, userId).run();
 }
 
 // --- Critical settings guard (visibility / join mode) ---

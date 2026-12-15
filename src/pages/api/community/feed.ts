@@ -30,7 +30,7 @@ import { reviewSubmission, submitQuest, withdrawQuest } from "../../../../plugin
 import { submitReview } from "../../../../plugins/community/src/reviews";
 import { markAllRead, reportContent } from "../../../../plugins/community/src/notifications";
 import { getPrefs, updatePrefs } from "../../../../plugins/community/src/email";
-import { checkRateLimit, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { actorContext, assertNotSanctioned, isModeratorActor } from "../../../../plugins/community/src/admin-team";
 
 export const prerender = false;
@@ -38,7 +38,15 @@ export const prerender = false;
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      // Mutations are never shared-cached; tags name what a purge should
+      // drop (Cache-Tag on the public pages). s-maxage bounds staleness
+      // even when no purge runs. No Cache API middleware (PR #134 404).
+      "Cache-Control": "private, no-store",
+      "Cache-Tag": "community,community-feed",
+      "X-Cache-Invalidate": "community,community-feed",
+    },
   });
 
 export const POST: APIRoute = async ({ locals, request }) => {
@@ -52,7 +60,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
     | null;
   if (!body?.action) return json({ error: "Missing action" }, 400);
   // P0 rate limits: likes get their own bucket, everything else is a write.
-  const rl = await checkRateLimit(await getEnv(), body.action === "toggle-like" ? "like" : "write", user.id);
+  const rl = await checkRateLimits(await getEnv(), body.action === "toggle-like" ? "like" : "write", { userId: user.id, ip: clientIp(request) });
   if (!rl.success) return tooManyRequests(rl.retryAfter);
   if (body.action === "leave-community") {
     const out = await leaveCommunity(user.id);

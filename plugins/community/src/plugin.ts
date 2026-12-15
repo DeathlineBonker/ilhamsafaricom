@@ -184,6 +184,14 @@ export function createPlugin() {
           const actorContext = await at.actorContext(String(ctx.user?.id ?? ""), ctx.user?.role ?? 0);
           if (!at.isModeratorActor(actorContext)) throw new Error("Moderators only.");
           if (i.action === "hidden") return f.hiddenContent(i.page ?? 1, actorContext);
+          if (i.action === "signal-dismiss" && i.target_id) {
+            // Identity evidence is staff/global-moderator territory:
+            // category-scoped moderators cannot dismiss evasion signals.
+            if (!at.isStaffActor(actorContext) && !actorContext.moderatorCategories.includes(""))
+              throw new Error("Only staff can dismiss identity review signals.");
+            const out = await (await import("./evasion")).resolveReviewSignal(i.target_id, actor, i.reason ?? "");
+            return { ...out, queue: await f.moderationQueue(1, actorContext) };
+          }
           if ((i.action === "bulk-approve" || i.action === "bulk-hide") && i.items?.length)
             return f.moderateBulk(i.action === "bulk-approve" ? "approve" : "hide", i.items, actor,
               { reason: i.reason, actorContext });

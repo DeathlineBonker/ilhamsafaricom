@@ -285,7 +285,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 23;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -826,6 +826,70 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       "CREATE INDEX IF NOT EXISTS idx_community_posts_hidden ON community_posts (community_id, status, created_at DESC)",
       "CREATE INDEX IF NOT EXISTS idx_community_comments_hidden ON community_comments (community_id, status, created_at DESC)",
     ]) await db.prepare(statement).run();
+    // v23 Contract 4 hardening: AutoMod settings, duplicate fingerprints,
+    // ban-evasion identity/review signals, comment+course FTS, search idx.
+    await addColumn("community", "automod_enabled", "automod_enabled INTEGER NOT NULL DEFAULT 1");
+    await addColumn("community", "automod_blocked_domains", "automod_blocked_domains TEXT NOT NULL DEFAULT ''");
+    await addColumn("community", "automod_hold_shorteners", "automod_hold_shorteners INTEGER NOT NULL DEFAULT 1");
+    await addColumn("community", "automod_mention_limit", "automod_mention_limit INTEGER NOT NULL DEFAULT 5");
+    await addColumn("community_posts", "content_fingerprint", "content_fingerprint TEXT");
+    await addColumn("community_comments", "content_fingerprint", "content_fingerprint TEXT");
+    await addColumn("community_memberships", "evasion_review", "evasion_review INTEGER NOT NULL DEFAULT 0");
+    await addColumn("community_bans", "email_hash", "email_hash TEXT NOT NULL DEFAULT ''");
+    await addColumn("community_bans", "ip_hash", "ip_hash TEXT NOT NULL DEFAULT ''");
+    for (const statement of [
+      `CREATE TABLE IF NOT EXISTS community_identity_signals (
+         id TEXT PRIMARY KEY, community_id TEXT NOT NULL, user_id TEXT NOT NULL,
+         email_hash TEXT NOT NULL DEFAULT '', ip_hash TEXT NOT NULL DEFAULT '',
+         kind TEXT NOT NULL DEFAULT 'join', created_at TEXT NOT NULL)`,
+      `CREATE TABLE IF NOT EXISTS community_review_signals (
+         id TEXT PRIMARY KEY, community_id TEXT NOT NULL, user_id TEXT NOT NULL,
+         signal_type TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+         status TEXT NOT NULL DEFAULT 'open', resolved_by TEXT, resolved_at TEXT,
+         created_at TEXT NOT NULL)`,
+    ]) await db.prepare(statement).run();
+    for (const statement of [
+      "CREATE INDEX IF NOT EXISTS idx_identity_ip_time ON community_identity_signals (community_id, ip_hash, created_at)",
+      "CREATE INDEX IF NOT EXISTS idx_identity_user_time ON community_identity_signals (community_id, user_id, created_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_identity_email ON community_identity_signals (community_id, email_hash)",
+      "CREATE INDEX IF NOT EXISTS idx_review_signals_open ON community_review_signals (community_id, status, created_at)",
+      "CREATE INDEX IF NOT EXISTS idx_review_signals_user ON community_review_signals (community_id, user_id, status)",
+      "CREATE INDEX IF NOT EXISTS idx_bans_email_hash ON community_bans (community_id, kind, email_hash)",
+      "CREATE INDEX IF NOT EXISTS idx_bans_ip_hash ON community_bans (community_id, kind, ip_hash)",
+      "CREATE INDEX IF NOT EXISTS idx_posts_fingerprint ON community_posts (community_id, content_fingerprint, created_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_comments_fingerprint ON community_comments (community_id, content_fingerprint, created_at DESC)",
+      // Search: member directory + course title lookups without full scans.
+      "CREATE INDEX IF NOT EXISTS idx_profiles_display_name ON community_profiles (LOWER(display_name))",
+      "CREATE INDEX IF NOT EXISTS idx_memberships_email_lower ON community_memberships (community_id, LOWER(email))",
+      "CREATE INDEX IF NOT EXISTS idx_courses_search ON community_courses (community_id, status, sort_order)",
+      // FTS5 for comments + courses (posts FTS exists since v3). Standalone
+      // tables kept in sync by triggers; gates/status filter on base tables.
+      "CREATE VIRTUAL TABLE IF NOT EXISTS community_comments_fts USING fts5(comment_id UNINDEXED, body)",
+      `CREATE TRIGGER IF NOT EXISTS trg_comments_fts_insert AFTER INSERT ON community_comments BEGIN
+         INSERT INTO community_comments_fts (comment_id, body) VALUES (new.id, new.body); END`,
+      `CREATE TRIGGER IF NOT EXISTS trg_comments_fts_update AFTER UPDATE OF body ON community_comments BEGIN
+         DELETE FROM community_comments_fts WHERE comment_id = old.id;
+         INSERT INTO community_comments_fts (comment_id, body) VALUES (new.id, new.body); END`,
+      `CREATE TRIGGER IF NOT EXISTS trg_comments_fts_delete AFTER DELETE ON community_comments BEGIN
+         DELETE FROM community_comments_fts WHERE comment_id = old.id; END`,
+      "CREATE VIRTUAL TABLE IF NOT EXISTS community_courses_fts USING fts5(course_id UNINDEXED, title, description)",
+      `CREATE TRIGGER IF NOT EXISTS trg_courses_fts_insert AFTER INSERT ON community_courses BEGIN
+         INSERT INTO community_courses_fts (course_id, title, description) VALUES (new.id, new.title, new.description); END`,
+      `CREATE TRIGGER IF NOT EXISTS trg_courses_fts_update AFTER UPDATE OF title, description ON community_courses BEGIN
+         DELETE FROM community_courses_fts WHERE course_id = old.id;
+         INSERT INTO community_courses_fts (course_id, title, description) VALUES (new.id, new.title, new.description); END`,
+      `CREATE TRIGGER IF NOT EXISTS trg_courses_fts_delete AFTER DELETE ON community_courses BEGIN
+         DELETE FROM community_courses_fts WHERE course_id = old.id; END`,
+    ]) await db.prepare(statement).run();
+    for (const [fts, backfill] of [
+      ["community_comments_fts", "INSERT INTO community_comments_fts (comment_id, body) SELECT id, body FROM community_comments"],
+      ["community_courses_fts", "INSERT INTO community_courses_fts (course_id, title, description) SELECT id, title, description FROM community_courses"],
+      // Heal posts FTS if it ever drifted empty while posts exist.
+      ["community_posts_fts", "INSERT INTO community_posts_fts (post_id, title, body) SELECT id, title, body FROM community_posts"],
+    ] as const) {
+      const n = await db.prepare(`SELECT COUNT(*) AS n FROM ${fts}`).first<{ n: number }>().catch(() => null);
+      if ((n?.n ?? 0) === 0) await db.prepare(backfill).run().catch(() => {});
+    }
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();
