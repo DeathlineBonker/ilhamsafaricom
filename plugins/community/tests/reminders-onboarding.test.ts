@@ -10,10 +10,13 @@ describe("stage 5 reminders onboarding", () => {
     expect(e).toContain("gatedMembers(undefined, e.gate_tier, e.gate_level)");
     expect(src("plugins/community/src/plugin.ts")).toContain("sweepEventReminders()");
   });
-  test("onboarding card once, dismiss persists", () => {
+  test("no welcome banner on feed; composer picks a category", () => {
     expect(src("plugins/community/src/store.ts")).toContain("completeOnboarding");
     expect(src("src/pages/api/community/feed.ts")).toContain("complete-onboarding");
-    expect(src("src/pages/community/[slug]/index.astro")).toContain("needsOnboarding");
+    const feed = src("src/pages/community/[slug]/index.astro");
+    expect(feed).not.toContain("Welcome in!");
+    expect(feed).not.toContain("Audience");
+    expect(feed).toContain('name="category_slug"');
   });
   test("money/access in-app notifications", () => {
     const a = src("plugins/community/src/payment-adapter.ts");

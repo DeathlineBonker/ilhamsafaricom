@@ -9,7 +9,7 @@ import GateModal from "../../../components/community/GateModal.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
 import { TIER_LABELS, actionLevelAllowed, paidBypassesLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, linkify, postDisplay, richExcerpt } from "../../../../plugins/community/src/rules";
-import { countMembers, ensureMember, getCommunityBySlug, needsOnboarding } from "../../../../plugins/community/src/store";
+import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { peekInvite } from "../../../../plugins/community/src/invites";
 import { nextEvent } from "../../../../plugins/community/src/events";
 import { cacheControlFor, feedJsonLd } from "../../../../plugins/community/src/seo";
@@ -38,7 +38,6 @@ if (user) {
 }
 const privateGate = !canReadPublic(community, user, memberStatus);
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
-const showWelcome = Astro.url.searchParams.get("welcome") === "1" || (!!user && memberStatus === "active" && await needsOnboarding(user.id));
 const category = Astro.url.searchParams.get("category");
 const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
 if (q) {
@@ -128,17 +127,6 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
       )}
     </section>
   )}
-  {showWelcome && isActiveMember && (
-    <section class="level-cta"><p><strong>Welcome in!</strong> Your first step: introduce yourself below, or pick your first quest.</p>
-    <p class="level-cta__actions"><a href={`${COMMUNITY_PATH}/quests`}>First quest</a><a href={`${COMMUNITY_PATH}/classroom`}>Start learning</a><button type="button" id="onboarding-done">Got it</button></p></section>
-    <script is:inline>
-      document.getElementById("onboarding-done")?.addEventListener("click", (e) => {
-        e.currentTarget.closest("section")?.remove();
-        fetch("/api/community/feed", { method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ action: "complete-onboarding" }) }).catch(() => null);
-      });
-    </script>
-  )}
   {composerGate && (
     <>
       <button type="button" class="composer-gate" data-gate-open={`gate-${composerGate}`}
@@ -175,14 +163,9 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
         <div class="composer__editor" data-wys data-name="content" data-title-first data-label="Write a post" data-placeholder="Write something — first line is the title"></div>
       </div>
       <div class="composer__row composer__row--end" hidden>
-        <input type="hidden" name="category_slug" value={category ?? ""} />
-        <label class="composer__cat">Audience
-          <select name="gate_tier" aria-label="Post audience">
-            <option value="">Category default</option>
-            <option value="free">Free (visitor)</option>
-            <option value="member">Members (Standard+)</option>
-            <option value="premium">Premium</option>
-            <option value="vip">VIP</option>
+        <label class="composer__cat">Category
+          <select name="category_slug" aria-label="Post category">
+            {categories.map((c) => <option value={c.slug} selected={category === c.slug}>{c.label}</option>)}
           </select>
         </label>
         {(user.role ?? 0) >= 20 && (
@@ -337,7 +320,6 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
         title: postTitle,
         body: postBody,
         category_slug: data.get("category_slug") || undefined,
-        gate_tier: data.get("gate_tier") || undefined,
         email_members: data.get("email_members") === "on" || undefined,
       }),
     });
@@ -389,12 +371,6 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   .pending__actions button, .pending__actions a { padding: 6px 2px; border: 0; background: none; color: inherit; opacity:.75; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; text-decoration: none; }
   .pending__approve { background: #3f5244 !important; border-color: #3f5244 !important; color: #fbf9f5 !important; }
   .pending__more { font-size: 13.5px; font-weight: 650; color: #2563eb; }
-  .level-cta { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; padding: 16px 18px; margin-bottom: 18px; }
-  .level-cta p { margin: 0; font-size: 14.5px; line-height: 1.55; }
-  .level-cta__bar { height: 8px; border-radius: 999px; background: color-mix(in srgb, currentColor 14%, transparent); margin-top: 12px; overflow: hidden; }
-  .level-cta__bar span { display: block; height: 100%; background: #b7791f; border-radius: 999px; }
-  .level-cta__actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px !important; }
-  .level-cta__actions a { padding: 10px 16px; min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; border-radius: 8px; background: #3f5244; color: #fbf9f5; font-weight: 650; font-size: 14px; text-decoration: none; }
   .composer-gate { display: flex; gap: 10px; align-items: center; width: 100%; box-sizing: border-box; min-height: 60px; margin-bottom: 18px; padding: 10px 14px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 12px; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
   .composer-gate:hover { background: color-mix(in srgb, currentColor 4%, transparent); }
   .composer-gate__text { opacity: 0.55; font-size: 16px; }
