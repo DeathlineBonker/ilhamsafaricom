@@ -19,6 +19,8 @@ export interface Community {
   posting_gate?: PostingGate;
   raid_mode?: number;
   trial_enabled?: number; trial_tier?: string; trial_days?: number;
+  // v26 Stage 4: daily post quota per tier (0 = unlimited).
+  quota_standard?: number; quota_premium?: number; quota_vip?: number;
   watched_words?: string; broadcast_min_interval_hours?: number;
   automod_enabled?: number; automod_blocked_domains?: string;
   automod_hold_shorteners?: number; automod_mention_limit?: number;
@@ -121,6 +123,10 @@ export const updateInputSchema = z.object({
   trial_enabled: z.boolean().optional(),
   trial_tier: z.enum(["premium", "vip"]).optional(),
   trial_days: z.union([z.literal(3), z.literal(7), z.literal(14)]).optional(),
+  // Stage 4 daily post quota per tier, owner-only (0 = unlimited).
+  quota_standard: z.number().int().min(0).max(1000).optional(),
+  quota_premium: z.number().int().min(0).max(1000).optional(),
+  quota_vip: z.number().int().min(0).max(1000).optional(),
   watched_words: z.string().max(2000).optional(),
   automod_enabled: z.boolean().optional(),
   automod_blocked_domains: z.string().max(4000).optional(),
@@ -1195,6 +1201,8 @@ export interface EventRow {
   gate_tier?: string | null;
   gate_level?: number | null;
   status: string;
+  // v26 Stage 4: participant cap set by admin (null/0 = unlimited).
+  capacity?: number | null;
   going_count: number;
   my_rsvp: string | null;
 }
@@ -1214,6 +1222,8 @@ export const eventInputSchema = z.object({
   required_tier: z.enum(TIER_SLOTS).optional(),
   gate_tier: z.enum(["free", "member", "premium", "vip"]).optional(),
   gate_level: z.number().int().min(0).max(9).optional(),
+  // Participant quota (null/0 = unlimited seats).
+  capacity: z.number().int().min(0).max(100000).nullable().optional(),
   status: z.enum(["draft", "published"]).optional(),
 });
 export type EventInput = z.infer<typeof eventInputSchema>;

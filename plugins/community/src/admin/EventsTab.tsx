@@ -33,7 +33,7 @@ const fmt = (iso: string, tz: string) =>
 interface Draft {
   id?: string; title: string; description: string; starts: string; ends: string;
   timezone: string; location: string; join_url: string; cover_url: string;
-  required_tier: TierSlot; gate_tier: string; gate_level: number; status: "draft" | "published";
+  required_tier: TierSlot; gate_tier: string; gate_level: number; capacity: number; status: "draft" | "published";
 }
 // Smart defaults (audit v2): reuse last timezone/tier/location/duration.
 const lastEvent = (): Partial<Draft> & { durationMin?: number } => {
@@ -50,7 +50,7 @@ const blank = (): Draft => {
     starts: toLocalInput(start.toISOString(), tz),
     ends: toLocalInput(end.toISOString(), tz),
     timezone: tz, location: last.location ?? "", join_url: last.join_url ?? "", cover_url: "",
-    required_tier: last.required_tier ?? "standard", gate_tier: "member", gate_level: 0, status: "draft",
+    required_tier: last.required_tier ?? "standard", gate_tier: "member", gate_level: 0, capacity: 0, status: "draft",
   };
 };
 
@@ -82,7 +82,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
       starts: toLocalInput(found.starts_at, found.timezone),
       ends: toLocalInput(found.ends_at, found.timezone),
       timezone: found.timezone, location: found.location, join_url: found.join_url, cover_url: found.cover_url ?? "",
-      required_tier: found.required_tier, gate_tier: found.gate_tier ?? "member", gate_level: found.gate_level ?? 0, status: found.status === "published" ? "published" : "draft",
+      required_tier: found.required_tier, gate_tier: found.gate_tier ?? "member", gate_level: found.gate_level ?? 0, capacity: found.capacity ?? 0, status: found.status === "published" ? "published" : "draft",
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [events, selection]);
@@ -105,7 +105,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
         starts_at: fromLocalInput(draft.starts, draft.timezone),
         ends_at: fromLocalInput(draft.ends, draft.timezone),
         timezone: draft.timezone, location: draft.location, join_url: draft.join_url.trim(), cover_url: draft.cover_url.trim(),
-        required_tier: draft.required_tier, gate_tier: draft.gate_tier, gate_level: draft.gate_level, status: publish ? "published" : draft.status,
+        required_tier: draft.required_tier, gate_tier: draft.gate_tier, gate_level: draft.gate_level, capacity: draft.capacity > 0 ? draft.capacity : null, status: publish ? "published" : draft.status,
       };
       await call("events", body);
       try { localStorage.setItem("sdq-last-event", JSON.stringify({
@@ -148,7 +148,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
             <Badge variant={tierVariant(event.required_tier)}>{TIER_LABELS[event.required_tier]}</Badge>
             <Badge variant={statusVariant(event.status)}>{event.status}</Badge>
           </>}
-          meta={`${fmt(event.starts_at, event.timezone)} (${event.timezone}) · ${event.going_count} going${event.location ? ` · ${event.location}` : ""}`}
+          meta={`${fmt(event.starts_at, event.timezone)} (${event.timezone}) · ${event.going_count} going${event.capacity ? ` / ${event.capacity} seats${event.going_count >= event.capacity ? " · Full" : ""}` : ""}${event.location ? ` · ${event.location}` : ""}`}
           actions={
             <OverflowMenu>
               <button type="button" className="cm-ghost" onClick={() => onSelect(event.id)}>Edit event</button>
@@ -221,6 +221,12 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
                   <option key={i} value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>
                 ))}
               </select>
+            </div>
+            <div className="cm-field">
+              <label>Participant quota (0 = unlimited)</label>
+              <input type="number" min={0} max={100000} step={1} inputMode="numeric" value={draft.capacity}
+                onChange={(e) => edit({ capacity: Math.max(0, Math.min(100000, Math.floor(Number(e.target.value) || 0))) })}
+                placeholder="0 = unlimited seats" />
             </div>
             <div className="cm-field">
               <label>Location</label>

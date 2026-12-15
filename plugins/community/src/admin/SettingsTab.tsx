@@ -21,6 +21,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [trialEnabled, setTrialEnabled] = useState(true);
   const [trialTier, setTrialTier] = useState("premium");
   const [trialDays, setTrialDays] = useState(7);
+  const [quotas, setQuotas] = useState({ standard: 0, premium: 0, vip: 0 });
   const [watchedWords, setWatchedWords] = useState("");
   const [automodEnabled, setAutomodEnabled] = useState(true);
   const [blockedDomains, setBlockedDomains] = useState("");
@@ -48,7 +49,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const dirty = !!summary && (
     name !== summary.community.name || description !== summary.community.description ||
     visibility !== summary.community.visibility || coverUrl !== summary.community.cover_url ||
-    joinMode !== summary.community.join_mode || trialEnabled !== (summary.community.trial_enabled !== 0) || trialTier !== (summary.community.trial_tier ?? "premium") || trialDays !== (summary.community.trial_days ?? 7) || watchedWords !== (summary.community.watched_words ?? "") || automodEnabled !== (summary.community.automod_enabled !== 0) || blockedDomains !== (summary.community.automod_blocked_domains ?? "") || holdShorteners !== (summary.community.automod_hold_shorteners !== 0) || mentionLimit !== (summary.community.automod_mention_limit ?? 5) || broadcastHours !== (summary.community.broadcast_min_interval_hours ?? 72) ||
+    joinMode !== summary.community.join_mode || trialEnabled !== (summary.community.trial_enabled !== 0) || trialTier !== (summary.community.trial_tier ?? "premium") || trialDays !== (summary.community.trial_days ?? 7) || quotas.standard !== (summary.community.quota_standard ?? 0) || quotas.premium !== (summary.community.quota_premium ?? 0) || quotas.vip !== (summary.community.quota_vip ?? 0) || watchedWords !== (summary.community.watched_words ?? "") || automodEnabled !== (summary.community.automod_enabled !== 0) || blockedDomains !== (summary.community.automod_blocked_domains ?? "") || holdShorteners !== (summary.community.automod_hold_shorteners !== 0) || mentionLimit !== (summary.community.automod_mention_limit ?? 5) || broadcastHours !== (summary.community.broadcast_min_interval_hours ?? 72) ||
     postingGate !== (summary.community.posting_gate ?? "first-post") || raidMode !== (summary.community.raid_mode === 1)
   );
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
@@ -67,6 +68,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       setTrialEnabled(data.community.trial_enabled !== 0);
       setTrialTier(data.community.trial_tier ?? "premium");
       setTrialDays(data.community.trial_days ?? 7);
+      setQuotas({ standard: data.community.quota_standard ?? 0, premium: data.community.quota_premium ?? 0, vip: data.community.quota_vip ?? 0 });
       setWatchedWords(data.community.watched_words ?? "");
       setAutomodEnabled(data.community.automod_enabled !== 0);
       setBlockedDomains(data.community.automod_blocked_domains ?? "");
@@ -121,7 +123,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     try {
       const data = await call<CommunitySummary>("update", {
         name, description, visibility, cover_url: coverUrl,
-        join_mode: joinMode, trial_enabled: trialEnabled, trial_tier: trialTier, trial_days: trialDays, watched_words: watchedWords, automod_enabled: automodEnabled, automod_blocked_domains: blockedDomains, automod_hold_shorteners: holdShorteners, automod_mention_limit: mentionLimit, broadcast_min_interval_hours: broadcastHours,
+        join_mode: joinMode, trial_enabled: trialEnabled, trial_tier: trialTier, trial_days: trialDays, quota_standard: quotas.standard, quota_premium: quotas.premium, quota_vip: quotas.vip, watched_words: watchedWords, automod_enabled: automodEnabled, automod_blocked_domains: blockedDomains, automod_hold_shorteners: holdShorteners, automod_mention_limit: mentionLimit, broadcast_min_interval_hours: broadcastHours,
         posting_gate: postingGate, raid_mode: raidMode,
       });
       setSummary(data as never);
@@ -200,6 +202,21 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         <textarea value={watchedWords} maxLength={2000} rows={3} placeholder="judi online, pinjol ilegal"
           onChange={(e)=>setWatchedWords(e.target.value)} />
         <div className="cm-actions"><button type="button" disabled={busy||!summary} onClick={()=>void save()}>Save controls</button></div>
+      </div>
+
+      <div className="cm-card">
+        <SectionHeader title="Daily post quota" />
+        <p className="cm-muted">Owner only. Max new posts per member per day (Asia/Makassar), per plan. 0 = unlimited. Staff are exempt; comments are not counted. Premium and VIP held content is also reviewed first in the moderation queue.</p>
+        <div className="cm-form-grid">
+          {([["standard", "Standard posts / day"], ["premium", "Premium posts / day"], ["vip", "VIP posts / day"]] as const).map(([key, label]) => (
+            <div className="cm-field" key={key}><label>{label} (0 = unlimited)</label>
+              <input type="number" min={0} max={1000} step={1} inputMode="numeric"
+                value={quotas[key]} disabled={!summary?.is_owner}
+                onChange={(e) => setQuotas((q) => ({ ...q, [key]: Math.max(0, Math.min(1000, Math.floor(Number(e.target.value) || 0))) }))} /></div>
+          ))}
+        </div>
+        {!summary?.is_owner && <p className="cm-muted">Only the community owner can change the daily post quota.</p>}
+        <div className="cm-actions"><button type="button" disabled={busy||!summary} onClick={()=>void save()}>Save quota</button></div>
       </div>
 
       <div className="cm-card">

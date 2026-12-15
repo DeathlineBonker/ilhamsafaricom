@@ -10,6 +10,7 @@ import { listEvents } from "../../../../plugins/community/src/events";
 import { TIER_LABELS, addToCalendarLinks, gateForResource, gateLabel, monthCells, canReadInside, linkify, resolveGate } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { gateContext } from "../../../../plugins/community/src/tiers";
+import { eventFull, spotsLeft } from "../../../../plugins/community/src/tier-experience";
 
 import { cacheControlFor } from "../../../../plugins/community/src/seo";
 const { slug } = Astro.params;
@@ -68,6 +69,13 @@ const fmtTime = (iso: string, tz: string) => new Intl.DateTimeFormat("en-US", {
   timeZone: tz || "Asia/Makassar", hour: "numeric", minute: "2-digit", hour12: true,
 }).format(new Date(iso)).toLowerCase().replace(/\s/g, "");
 const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_url || "";
+// Stage 4 participant quota label: "" when unlimited.
+const spotsLabel = (e: (typeof events)[number]) => {
+  const left = spotsLeft(e.capacity, e.going_count);
+  return left === null ? "" : left === 0 ? "Full" : `${left} spot${left === 1 ? "" : "s"} left`;
+};
+const rsvpBlocked = (e: (typeof events)[number]) =>
+  !isStaff && e.my_rsvp !== "going" && eventFull(e.capacity, e.going_count);
 ---
 
 <CommunityLayout title="Calendar" community={community} memberCount={memberCount}
@@ -147,6 +155,7 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
                 {fmtTime(e.starts_at, e.timezone)}–{fmtTime(e.ends_at, e.timezone)} ({e.timezone})
                 {e.location && <> · {e.location}</>}
                 {" "}· <span data-going={e.id}>{e.going_count}</span> going
+                {spotsLabel(e) && <> · <span data-spots={e.id}>{spotsLabel(e)}</span></>}
               </p>
             </div>
           </article>
@@ -168,7 +177,7 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
       </p>
       {e.location && <p class="event-modal__meta">{e.location}</p>}
       {e.description && <p class="event-modal__desc" set:html={linkify(e.description, { youtube: true })} />}
-      <p class="event-modal__meta"><span data-going={e.id}>{e.going_count}</span> going</p>
+      <p class="event-modal__meta"><span data-going={e.id}>{e.going_count}</span> going{spotsLabel(e) && <> · <span data-spots={e.id}>{spotsLabel(e)}</span></>}</p>
       <div class="event-modal__foot">
       {unlocked[i] ? (
         <>
@@ -182,9 +191,10 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
               <a href={links.ics} download={`${e.title}.ics`}>Other (.ics)</a>
             </div>
           </details>
-          <div class="event__actions" data-rsvp={e.id}>
+          <div class="event__actions" data-rsvp={e.id} data-capacity={e.capacity ?? ""} data-staff={isStaff ? "1" : ""}>
             <button type="button" data-status="going" aria-pressed={e.my_rsvp === "going"}
-              class:list={["rsvp", { "rsvp--on": e.my_rsvp === "going" }]}>Going</button>
+              disabled={rsvpBlocked(e)}
+              class:list={["rsvp", { "rsvp--on": e.my_rsvp === "going" }]}>{rsvpBlocked(e) ? "Full" : "Going"}</button>
             <button type="button" data-status="not_going" aria-pressed={e.my_rsvp === "not_going"}
               class:list={["rsvp", { "rsvp--on": e.my_rsvp === "not_going" }]}>Not going</button>
             {e.join_url && <a class="join-link" href={e.join_url} target="_blank" rel="noreferrer">Join event ↗</a>}
@@ -230,6 +240,7 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
             {Array.from({ length: 10 }, (_, i) => <option value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>)}
           </select></label>
           <label>Location<input name="location" maxlength="300" placeholder="Online / place" /></label>
+          <label>Participant quota (0 = unlimited)<input name="capacity" type="number" min="0" max="100000" step="1" inputmode="numeric" placeholder="0 = unlimited seats" /></label>
           <label>Status<select name="status"><option value="published">Published</option><option value="draft">Draft</option></select></label>
           <label>Join link<input name="join_url" maxlength="500" inputmode="url" placeholder="https://…" /></label>
           <label>Cover image URL<input name="cover_url" maxlength="500" inputmode="url" placeholder="https://… (optional)" /></label>
@@ -285,10 +296,27 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
           document.querySelectorAll(`[data-going="${eventId}"]`).forEach((el) => {
             el.textContent = String(data?.going_count);
           });
+          const cap = Number((group as HTMLElement).dataset.capacity || 0);
+          if (cap > 0 && typeof data?.going_count === "number") {
+            const left = Math.max(0, cap - data.going_count);
+            document.querySelectorAll(`[data-spots="${eventId}"]`).forEach((el) => {
+              el.textContent = left === 0 ? "Full" : `${left} spot${left === 1 ? "" : "s"} left`;
+            });
+            const goingBtn = group.querySelector<HTMLButtonElement>('button[data-status="going"]');
+            if (goingBtn && !(group as HTMLElement).dataset.staff) {
+              const blocked = left === 0 && data?.status !== "going";
+              goingBtn.disabled = blocked;
+              goingBtn.textContent = blocked ? "Full" : "Going";
+            }
+          }
         } catch {
           btn.textContent = "Try again";
         } finally {
-          group.querySelectorAll("button").forEach((b) => (b.disabled = false));
+          group.querySelectorAll("button").forEach((b) => {
+            // Keep a Full going-button disabled (server-rendered or just filled).
+            if (b.dataset.status === "going" && b.textContent === "Full") return;
+            b.disabled = false;
+          });
         }
       });
     });
@@ -331,7 +359,7 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
       set("starts", toLocal(start.toISOString(), tz));
       set("ends", toLocal(end.toISOString(), tz));
       set("timezone", tz); set("gate_tier", ev?.gate_tier ?? "member"); set("gate_level", String(ev?.gate_level ?? 0));
-      set("location", ev?.location ?? ""); set("join_url", ev?.join_url ?? "");
+      set("location", ev?.location ?? ""); set("capacity", String(ev?.capacity ?? 0)); set("join_url", ev?.join_url ?? "");
       set("cover_url", ev?.cover_url ?? ""); set("status", ev?.status ?? "published");
       document.querySelectorAll("dialog[open]").forEach((d) => (d as HTMLDialogElement).close());
       editor.showModal();
@@ -364,7 +392,7 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
           title: String(fd.get("title")).trim(), description: String(fd.get("description")),
           starts_at: fromLocal(String(fd.get("starts")), tz),
           ends_at: fromLocal(String(fd.get("ends")), tz),
-          timezone: tz, location: String(fd.get("location")),
+          timezone: tz, location: String(fd.get("location")), capacity: Number(fd.get("capacity") ?? 0) > 0 ? Number(fd.get("capacity")) : null,
           join_url: String(fd.get("join_url")).trim(), cover_url: String(fd.get("cover_url")).trim(),
           gate_tier: String(fd.get("gate_tier")), gate_level: Number(fd.get("gate_level") ?? 0), status: String(fd.get("status")),
         });

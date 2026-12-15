@@ -8,6 +8,7 @@ import {
   type TierSlot,
 } from "./rules";
 import { getDb, logAdmin } from "./store";
+import { tierExperienceBenefits, type TierQuotas } from "./tier-experience";
 
 const TABLES: Record<ResourceKind, string> = {
   course: "community_courses", module: "community_modules", lesson: "community_lessons",
@@ -19,7 +20,7 @@ export interface ResourceList { resources: ResourceGateRow[]; benefits: Record<T
 
 export async function listResources(): Promise<ResourceList> {
   const db = await getDb();
-  const [courses, modules, lessons, quests, events, categories, posts] = await Promise.all([
+  const [courses, modules, lessons, quests, events, categories, posts, quotaRow] = await Promise.all([
     db.prepare(`SELECT id, title, gate_tier, gate_level, gate_mode, status FROM community_courses
       WHERE community_id = ? ORDER BY sort_order, created_at`).bind(COMMUNITY_ID).all<any>(),
     db.prepare(`SELECT m.id, m.title, m.gate_tier, m.gate_level, m.gate_mode, c.status, c.gate_tier AS parent_gate_tier
@@ -42,6 +43,9 @@ export async function listResources(): Promise<ResourceList> {
       FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id
       WHERE p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL
       ORDER BY p.created_at DESC LIMIT 200`).bind(COMMUNITY_ID).all<any>(),
+    // Stage 4: quota config drives the derived quota/priority lines.
+    db.prepare("SELECT quota_standard, quota_premium, quota_vip FROM community WHERE id = ?")
+      .bind(COMMUNITY_ID).first<TierQuotas>().catch(() => null),
   ]);
   const rows = (kind: ResourceKind, list: any[] | undefined): ResourceGateRow[] =>
     (list ?? []).map((r) => ({
@@ -64,7 +68,13 @@ export async function listResources(): Promise<ResourceList> {
   ];
   // Benefits promise only published resources (categories always live).
   const promised = resources.filter((r) => r.kind === "category" || r.status === "published");
-  return { resources, benefits: derivedBenefits(promised) };
+  const benefits = derivedBenefits(promised);
+  // Stage 4 honest lines from the real quota/priority behaviour —
+  // derived here so Plans, checkout, and the Access matrix all agree.
+  const extra = tierExperienceBenefits(quotaRow ?? {});
+  for (const slot of ["standard", "premium", "vip"] as const)
+    benefits[slot].lines.push(...extra[slot]);
+  return { resources, benefits };
 }
 
 export interface ResourceGateInput {

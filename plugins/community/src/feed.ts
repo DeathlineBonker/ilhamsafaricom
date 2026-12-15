@@ -14,6 +14,7 @@ import {
   richExcerpt,
   slugifyPostTitle,
   tierRank,
+  TIER_LABELS,
   normalizePostingGate,
   postingGateLevel,
   sandboxVerdict,
@@ -30,6 +31,7 @@ import { assertPlanCanWrite, gateContext } from "./tiers";
 import { assertActiveMember, getDb, logAdmin, chunkBinds } from "./store";
 import { assertNotSanctioned, canModerateCategory, isStaffActor, type ActorContext } from "./admin-team";
 import { effectiveTierSql, ownerUserIdSql } from "./schema";
+import { anyQuotaSet, makassarDayBounds, priorityRankSql, quotaForTier } from "./tier-experience";
 import { onLikeToggled } from "./gamification";
 import { notify } from "./notifications";
 
@@ -462,6 +464,36 @@ async function memberTrust(userId: string): Promise<boolean> {
   return row?.trusted === 1;
 }
 
+/** Stage 4 daily post quota (owner-set per tier, 0 = unlimited).
+ *  Staff exempt. Counts today's non-deleted posts in Asia/Makassar —
+ *  pending/hidden count too, so the cap cannot be dodged by spam that
+ *  lands in review. No quota configured = one cheap config read only. */
+async function assertDailyQuota(author: { id: string; role: number }): Promise<void> {
+  if (author.role >= 20) return;
+  const db = await getDb();
+  const quotas = await db.prepare(
+    "SELECT quota_standard, quota_premium, quota_vip FROM community WHERE id = ?",
+  ).bind(COMMUNITY_ID).first<{ quota_standard: number; quota_premium: number; quota_vip: number }>()
+    .catch(() => null);
+  if (!quotas || !anyQuotaSet(quotas)) return;
+  const tier = (await gateContext(author.id)).tier;
+  const quota = quotaForTier(tier, quotas);
+  if (quota <= 0) return;
+  const { start, end } = makassarDayBounds();
+  const row = await db.prepare(
+    `SELECT COUNT(*) AS n FROM community_posts
+      WHERE community_id = ? AND author_id = ? AND deleted_at IS NULL
+        AND created_at >= ? AND created_at < ?`,
+  ).bind(COMMUNITY_ID, author.id, start, end).first<{ n: number }>();
+  if ((row?.n ?? 0) >= quota) {
+    const label = TIER_LABELS[tier];
+    throw new Error(
+      `Daily post limit reached: your ${label} plan allows ${quota} post${quota === 1 ? "" : "s"} per day. `
+      + `Try again tomorrow (Asia/Makassar)${tier === "vip" ? "." : ", or upgrade your plan for a higher limit."}`,
+    );
+  }
+}
+
 export async function createPost(
   author: { id: string; role: number },
   input: { title: string; body: string; category_slug?: string; image_url?: string;
@@ -470,6 +502,7 @@ export async function createPost(
   await assertCanWrite(author);
   await assertPlanCanWrite(author.id, author.role);
   await assertActionLevel(author, "post");
+  await assertDailyQuota(author);
   const db = await getDb();
   let categoryId: string | null = null;
   let categoryGateTier: string | null = null;
@@ -764,24 +797,32 @@ export async function moderationQueue(page = 1, actor?: ActorContext): Promise<M
   ).bind(COMMUNITY_ID, ...scopeBinds, COMMUNITY_ID, ...scopeBinds, COMMUNITY_ID, ...scopeBinds, ...scopeBinds).first<{ n: number }>();
   const total = countRow?.n ?? 0;
   const { pages, current, offset } = queuePage(total, page, limit);
+  // Stage 4 priority: VIP authors' held/reported items review first,
+  // then Premium, then Standard; oldest waiting first within a tier.
+  // Author comes from the target row itself (report rows join back to
+  // their post/comment), tier from the one-plan membership state.
   const targets = await db.prepare(
-    `SELECT kind, id, MIN(since) AS since FROM (
-       SELECT 'post' AS kind, p.id AS id, p.created_at AS since
+    `SELECT kind, id, MIN(since) AS since, MAX(author_id) AS author_id FROM (
+       SELECT 'post' AS kind, p.id AS id, p.created_at AS since, p.author_id AS author_id
          FROM community_posts p
         WHERE p.community_id = ? AND p.deleted_at IS NULL AND p.status = 'pending'${postScope}
        UNION ALL
-       SELECT 'comment', cm.id, cm.created_at
+       SELECT 'comment', cm.id, cm.created_at, cm.author_id
          FROM community_comments cm
         WHERE cm.community_id = ? AND cm.deleted_at IS NULL AND cm.status = 'pending'${commentScope}
        UNION ALL
-       SELECT r.target_type, r.target_id, r.created_at
+       SELECT r.target_type, r.target_id, r.created_at,
+              COALESCE(rp.author_id, rc.author_id, '')
          FROM community_reports r
+         LEFT JOIN community_posts rp
+           ON r.target_type = 'post' AND rp.id = r.target_id AND rp.deleted_at IS NULL
+         LEFT JOIN community_comments rc
+           ON r.target_type = 'comment' AND rc.id = r.target_id AND rc.deleted_at IS NULL
         WHERE r.community_id = ? AND r.status = 'open'${reportScope}
-          AND ((r.target_type = 'post' AND EXISTS (SELECT 1 FROM community_posts p
-                  WHERE p.id = r.target_id AND p.deleted_at IS NULL))
-            OR (r.target_type = 'comment' AND EXISTS (SELECT 1 FROM community_comments cm
-                  WHERE cm.id = r.target_id AND cm.deleted_at IS NULL)))
-     ) GROUP BY kind, id ORDER BY since ASC, id ASC LIMIT ? OFFSET ?`,
+          AND (rp.id IS NOT NULL OR rc.id IS NOT NULL)
+     ) GROUP BY kind, id
+     ORDER BY ${priorityRankSql(effectiveTierSql(`'${COMMUNITY_ID}'`, "author_id"))} DESC,
+              since ASC, id ASC LIMIT ? OFFSET ?`,
   ).bind(COMMUNITY_ID, ...scopeBinds, COMMUNITY_ID, ...scopeBinds, COMMUNITY_ID, ...scopeBinds, ...scopeBinds, limit, offset)
     .all<{ kind: string; id: string; since: string }>();
   const rows = targets.results ?? [];
