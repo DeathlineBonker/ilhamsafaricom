@@ -12,6 +12,7 @@ import { robotsFor } from "../../plugins/community/src/seo";
 import { pendingCounts } from "../../plugins/community/src/feed";
 import { actorContext, isModeratorActor } from "../../plugins/community/src/admin-team";
 import { unreadCount } from "../../plugins/community/src/notifications";
+import { currentStats, statsHeaders } from "../../plugins/community/src/instrument";
 import Avatar from "../components/community/Avatar.astro";
 import { avatarUrlFromIdentity } from "../../plugins/community/src/rules";
 
@@ -30,8 +31,12 @@ interface Props {
   hideRailMobile?: boolean;
   focus?: boolean;
   gateCtx?: GateContext;
+  // Page already knows these (ensureMember + community row): passing
+  // them skips a duplicate viewerMembership query per render.
+  viewerStatus?: string | null;
+  viewerIsOwner?: boolean;
 }
-const { title, community, memberCount, isMember, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd, image, hideRailMobile = false, focus = false, gateCtx } = Astro.props;
+const { title, community, memberCount, isMember, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd, image, hideRailMobile = false, focus = false, gateCtx, viewerStatus: viewerStatusProp, viewerIsOwner } = Astro.props;
 // Entitlement: private community meta never carries page content (post body,
 // course copy) into OG/description, even for a signed-in member view.
 const isPrivate = community.visibility === "private";
@@ -39,14 +44,25 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor] = 
   rail ? railData(memberCount) : Promise.resolve(null),
   rail ? leaderboard("30d", 5).catch(() => []) : Promise.resolve([]),
   gateCtx ? Promise.resolve(gateCtx) : gateContext(Astro.locals.user?.id ?? null),
-  Astro.locals.user ? viewerMembership(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),
+  viewerStatusProp !== undefined
+    ? Promise.resolve({ status: viewerStatusProp, is_owner: viewerIsOwner ? 1 : 0 })
+    : Astro.locals.user ? viewerMembership(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),
   // Slice 4: staff see queue badges on the tabs where they act.
   (Astro.locals.user?.role ?? 0) >= 20
     ? pendingCounts().catch(() => ({ moderation: 0, quests: 0 }))
     : Promise.resolve({ moderation: 0, quests: 0 }),
   Astro.locals.user ? unreadCount(Astro.locals.user.id) : Promise.resolve(0),
-  Astro.locals.user ? actorContext(Astro.locals.user.id, Astro.locals.user.role ?? 0).catch(() => null) : Promise.resolve(null),
+  Astro.locals.user ? actorContext(Astro.locals.user.id, Astro.locals.user.role ?? 0,
+    community.owner_user_id ?? undefined).catch(() => null) : Promise.resolve(null),
 ]);
+// Render instrumentation (search page starts it): total queries incl.
+// layout, so cache hit/miss can be judged against real D1 work.
+const renderStats = currentStats();
+if (renderStats) {
+  for (const [k, v] of Object.entries(statsHeaders(renderStats))) {
+    try { Astro.response.headers.set(k, v); } catch { /* headers already sent */ }
+  }
+}
 // Manage menu only for staff/owner/assigned moderators — never ordinary
 // members (truthful role from membership + moderator assignment, not a
 // stale page prop).
