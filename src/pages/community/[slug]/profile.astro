@@ -1,6 +1,7 @@
 ---
 // Own profile: one identity card, nothing else competing (Skool pattern).
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
@@ -26,7 +27,7 @@ const [memberCount, level, tier, viewer, activity] = await Promise.all([
 ]);
 const name = user.name || user.email || "Member";
 const joinedLabel = viewer?.joined_at
-  ? new Date(viewer.joined_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+  ? longDate(viewer.joined_at)
   : "";
 ---
 

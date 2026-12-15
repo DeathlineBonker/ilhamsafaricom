@@ -2,6 +2,7 @@
 // Leaderboards, Skool 1:1: no rail, self card + level ladder, three
 // period cards side by side (top 10, medals), points explainer modal.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { avatarUrlFromIdentity } from "../../../../plugins/community/src/rules";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
@@ -48,7 +49,7 @@ const boards = [
   { title: "Leaderboard (30-day)", rows: month, plus: true },
   { title: "Leaderboard (all-time)", rows: all, plus: false },
 ];
-const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "Asia/Singapore" });
+const updated = fullDateTime(new Date().toISOString());
 ---
 
 <CommunityLayout title="Leaderboards" community={community} memberCount={memberCount}

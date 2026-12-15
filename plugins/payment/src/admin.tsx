@@ -1,5 +1,6 @@
 /** Payment dashboard: Moota plug-and-play settings + orders. Secrets write-only. */
 import type { PluginAdminExports } from "emdash";
+import { longDate, dateTime } from "../../community/src/dates";
 import { apiFetch, parseApiResponse } from "emdash/plugin-utils";
 import * as React from "react";
 
@@ -236,7 +237,7 @@ function PaymentPage() {
               {o.fulfillment_status === "failed" && o.fulfillment_error &&
                 <span className="pay-sub">{o.fulfillment_error}</span>}
             </td>
-            <td>{o.created_at.slice(0, 16).replace("T", " ")}</td>
+            <td>{dateTime(o.created_at)}</td>
             <td><div className="pay-actions">
               {(o.status === "pending" || o.status === "expired") &&
                 <button className="pay-btn pay-ghost" disabled={busy}

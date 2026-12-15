@@ -1,5 +1,6 @@
 ---
 import ShareButton from "../../../components/community/ShareButton.astro";
+import { shortDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
@@ -80,7 +81,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
           <div>
             <p class="review-head"><strong>{r.author_name || "Member"}</strong> <span aria-label={`${r.rating} of 5`}>{stars(r.rating)}</span></p>
             {r.body && <p class="review-body" set:html={linkify(r.body, { youtube: true })} />}
-            <p class="review-date">{new Date(r.created_at).toLocaleDateString("en-GB", { month: "short", year: "numeric" })}</p>
+            <p class="review-date"><time datetime={r.created_at} title={fullDateTime(r.created_at)}>{shortDate(r.created_at)}</time></p>
           </div>
         </article>
       ))}

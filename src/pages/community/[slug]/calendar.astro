@@ -37,7 +37,7 @@ const shift = (d: number) => {
 };
 const viewHref = (v: string) =>
   `${COMMUNITY_PATH}/calendar?month=${monthKey}${v === "list" ? "&cv=list" : ""}`;
-const todayKey = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Singapore",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
+const todayKey = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Makassar",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
 
 const [memberCount, events, ctx] = await Promise.all([
   countMembers(community.id),
@@ -59,11 +59,11 @@ events.forEach((e, i) => {
 const monthEvents = events
   .map((e, i) => ({ e, i }))
   .filter(({ e }) => e.starts_at.slice(0, 7) === monthKey);
-const fmtDay = (iso: string, tz: string) => new Intl.DateTimeFormat("en-GB", {
-  timeZone: tz, weekday: "short", day: "numeric", month: "short",
+const fmtDay = (iso: string, tz: string) => new Intl.DateTimeFormat("en-US", {
+  timeZone: tz || "Asia/Makassar", weekday: "short", month: "short", day: "numeric",
 }).format(new Date(iso));
-const fmtTime = (iso: string, tz: string) => new Intl.DateTimeFormat("en-GB", {
-  timeZone: tz, hour: "numeric", minute: "2-digit", hour12: true,
+const fmtTime = (iso: string, tz: string) => new Intl.DateTimeFormat("en-US", {
+  timeZone: tz || "Asia/Makassar", hour: "numeric", minute: "2-digit", hour12: true,
 }).format(new Date(iso)).toLowerCase().replace(/\s/g, "");
 const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_url || "";
 ---
@@ -216,7 +216,7 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
           <label>Starts<input type="datetime-local" name="starts" required /></label>
           <label>Ends<input type="datetime-local" name="ends" required /></label>
           <label>Timezone<select name="timezone">
-            {["Asia/Jakarta","Asia/Singapore","Asia/Kuala_Lumpur","Asia/Makassar","Asia/Jayapura","UTC","Asia/Tokyo","Europe/London","America/New_York","America/Los_Angeles"].map((tz) => <option value={tz}>{tz}</option>)}
+            {["Asia/Jakarta","Asia/Makassar","Asia/Kuala_Lumpur","Asia/Makassar","Asia/Jayapura","UTC","Asia/Tokyo","Europe/London","America/New_York","America/Los_Angeles"].map((tz) => <option value={tz}>{tz}</option>)}
           </select></label>
           <label>Audience<select name="gate_tier">
             <option value="free">Free (visitor)</option>
@@ -319,7 +319,7 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
     };
     const openEditor = (ev?: any) => {
       form.reset(); errorEl.hidden = true;
-      const tz = ev?.timezone ?? "Asia/Singapore";
+      const tz = ev?.timezone ?? "Asia/Makassar";
       const start = ev ? new Date(ev.starts_at) : new Date(Date.now() + 86400000);
       if (!ev) start.setMinutes(0, 0, 0);
       const end = ev ? new Date(ev.ends_at) : new Date(start.getTime() + 3600000);

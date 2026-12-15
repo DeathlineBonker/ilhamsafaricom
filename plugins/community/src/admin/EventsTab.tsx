@@ -7,7 +7,7 @@ import { WysiwygField } from "./WysiwygField";
 import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 import { TIER_LABELS, type EventRow, type TierSlot } from "../rules";
 
-const TIMEZONES = ["Asia/Jakarta", "Asia/Singapore", "Asia/Kuala_Lumpur", "Asia/Makassar", "Asia/Jayapura", "UTC", "Asia/Tokyo", "Europe/London", "America/New_York", "America/Los_Angeles"];
+const TIMEZONES = ["Asia/Jakarta", "Asia/Makassar", "Asia/Kuala_Lumpur", "Asia/Makassar", "Asia/Jayapura", "UTC", "Asia/Tokyo", "Europe/London", "America/New_York", "America/Los_Angeles"];
 
 // ISO -> datetime-local value in the event timezone.
 function toLocalInput(iso: string, tz: string): string {
@@ -41,7 +41,7 @@ const lastEvent = (): Partial<Draft> & { durationMin?: number } => {
 };
 const blank = (): Draft => {
   const last = lastEvent();
-  const tz = last.timezone && TIMEZONES.includes(last.timezone) ? last.timezone : "Asia/Singapore";
+  const tz = last.timezone && TIMEZONES.includes(last.timezone) ? last.timezone : "Asia/Makassar";
   const start = new Date(Date.now() + 86400000);
   start.setMinutes(0, 0, 0);
   const end = new Date(start.getTime() + (last.durationMin ?? 60) * 60000);

@@ -1,5 +1,6 @@
 ---
 import { levelForPoints, linkify, postDisplay, type PostRow } from "../../../plugins/community/src/rules";
+import { displayDate, fullDateTime } from "../../../plugins/community/src/dates";
 import ShareButton from "./ShareButton.astro";
 import Avatar from "./Avatar.astro";
 
@@ -8,22 +9,14 @@ const { post, base, canPin = false, shareable = false, viewerId = "", viewerRole
 const isAuthor = !!viewerId && viewerId === post.author_id;
 const canDelete = isAuthor || viewerRole >= 20;
 const href = `${base}/feed/${post.slug ?? post.id}`;
-const rel = (() => { const m = Math.max(1, Math.round((Date.now() - new Date(post.created_at).getTime()) / 60000));
-  if (m < 60) return `${m}m`; const h = Math.round(m / 60); if (h < 24) return `${h}h`;
-  const d = Math.round(h / 24); return d < 7 ? `${d}d` : new Date(post.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" }); })();
+const rel = displayDate(post.created_at);
 const display = postDisplay(post.title, post.body);
 const commenterNames = (post.commenter_names ?? "").split("|").slice(0, 5);
 const commenterAvatars = (post.commenter_avatars ?? "").split("|");
 const commenters = commenterNames
   .map((name, i) => ({ name, avatar_url: commenterAvatars[i] ?? "" }))
   .filter((c) => c.name);
-const ago = (iso: string) => {
-  const mins = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.round(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.round(hours / 24)}d ago`;
-};
+const ago = displayDate;
 ---
 
 <article class:list={["post", { "post--pinned": post.pinned === 1 }]} data-post-href={href}>
@@ -43,7 +36,7 @@ const ago = (iso: string) => {
     <button type="button" class="post__avatar" data-author={post.author_id} aria-label={`View ${post.author_name || "Member"} profile`}><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={38} level={levelForPoints(post.author_points ?? 0)} /></button>
     <span>
       <button type="button" class="post__author" data-author={post.author_id}>{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</button>
-      <span class="post__meta"><a href={href}>{rel}</a>{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${base}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span>
+      <span class="post__meta"><a href={href}><time datetime={post.created_at} title={fullDateTime(post.created_at)}>{rel}</time></a>{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${base}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span>
     </span>
   </header>
   <div class="post__main">
@@ -75,7 +68,7 @@ const ago = (iso: string) => {
       </span>
     )}
     {post.last_comment_at && (
-      <a class="post__new" href={href}>{Date.now() - new Date(post.last_comment_at).getTime() < 86400000 ? "New" : "Last"} comment {ago(post.last_comment_at)}</a>
+      <a class="post__new" href={href}>{Date.now() - new Date(post.last_comment_at).getTime() < 86400000 ? "New" : "Last"} comment <time datetime={post.last_comment_at} title={fullDateTime(post.last_comment_at)}>{ago(post.last_comment_at)}</time></a>
     )}
   </footer>
 </article>

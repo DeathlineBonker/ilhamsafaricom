@@ -3,6 +3,7 @@
 // divided rows, profile popup. No Online pill: there is no presence /
 // last-active data, and we do not fake it.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
@@ -32,8 +33,7 @@ const [counts, directory] = await Promise.all([directoryCounts(), listDirectory(
 const members = directory.members;
 const total = directory.total;
 const inviteUrl = new URL(`${COMMUNITY_PATH}/join`, Astro.url.origin).href;
-const joined = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+const joined = longDate;
 const pillHref = (t: string, page = 1) => {
   const p = new URLSearchParams();
   if (t === "admin") p.set("t", "admin");
@@ -82,7 +82,7 @@ const isStaff = (user?.role ?? 0) >= 20;
               </span>
               {m.bio && <span class="row__bio">{m.bio}</span>}
               <small>
-                📅 Joined {joined(m.joined_at)} · {TIER_LABELS[m.tier as TierSlot] ?? m.tier}
+                📅 Joined <time datetime={m.joined_at} title={fullDateTime(m.joined_at)}>{joined(m.joined_at)}</time> · {TIER_LABELS[m.tier as TierSlot] ?? m.tier}
                 {" "}· Level {levelForPoints(m.points)} · {m.points} points
               </small>
             </span>
@@ -113,7 +113,7 @@ const isStaff = (user?.role ?? 0) >= 20;
           {m.points} points{toNext !== null && <> · {toNext} {toNext === 1 ? "point" : "points"} to level up</>}
         </p>
         <p class="profile__meta">
-          {TIER_LABELS[m.tier as TierSlot] ?? m.tier} · Joined {joined(m.joined_at)}
+          {TIER_LABELS[m.tier as TierSlot] ?? m.tier} · Joined <time datetime={m.joined_at} title={fullDateTime(m.joined_at)}>{joined(m.joined_at)}</time>
         </p>
         {m.bio && <p class="profile__bio">{m.bio}</p>}
         {isStaff && (

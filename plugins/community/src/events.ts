@@ -48,7 +48,7 @@ function checked(input: EventInput) {
     description: input.description ?? "",
     starts_at: new Date(input.starts_at).toISOString(),
     ends_at: new Date(input.ends_at).toISOString(),
-    timezone: input.timezone ?? "Asia/Singapore",
+    timezone: input.timezone ?? "Asia/Makassar",
     location: input.location ?? "",
     join_url: input.join_url ?? "",
     cover_url: input.cover_url ?? "",

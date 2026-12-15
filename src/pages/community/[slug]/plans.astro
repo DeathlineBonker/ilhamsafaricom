@@ -1,6 +1,7 @@
 ---
 // Plans page, Skool pattern: tier cards, CURRENT PLAN, JOIN <TIER>.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, annualFreeMonths, canReadInside, durationLabel } from "../../../../plugins/community/src/rules";
@@ -29,12 +30,12 @@ const [memberCount, tiers, plan, viewer, offers, trialUsed, benefits] = await Pr
 ]);
 const current = plan?.tier ?? "standard";
 const planLabel = plan
-  ? `${TIER_LABELS[plan.tier]}${plan.expires_at ? ` until ${plan.expires_at.slice(0, 10)}` : plan.tier !== "standard" ? " lifetime" : ""}`
-    + (plan.read_only ? ` · read-only grace until ${plan.grace_until?.slice(0, 10)}` : "")
-    + (plan.pending_tier ? ` · then ${TIER_LABELS[plan.pending_tier]} from ${plan.pending_starts_at?.slice(0, 10)}` : "")
+  ? `${TIER_LABELS[plan.tier]}${plan.expires_at ? ` until ${longDate(plan.expires_at)}` : plan.tier !== "standard" ? " lifetime" : ""}`
+    + (plan.read_only ? ` · read-only grace until ${longDate(plan.grace_until!)}` : "")
+    + (plan.pending_tier ? ` · then ${TIER_LABELS[plan.pending_tier]} from ${longDate(plan.pending_starts_at!)}` : "")
   : "";
 const joinedLabel = viewer?.joined_at
-  ? new Date(viewer.joined_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+  ? longDate(viewer.joined_at)
   : "";
 // Leave group lives here (the rail Settings popup is gone); invite
 // lives on Members (INVITE). The owner cannot leave.
@@ -122,9 +123,9 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
           </form>
         )}
         {user && isActiveMember && current === tier.slot ? (
-          <span class="plan__current">CURRENT PLAN{plan?.expires_at ? ` · until ${plan.expires_at.slice(0,10)}` : tier.slot!=="standard" ? " · Lifetime" : ""}{plan?.read_only ? " · read-only grace" : ""}</span>
+          <span class="plan__current">CURRENT PLAN{plan?.expires_at ? ` · until ${longDate(plan.expires_at)}` : tier.slot!=="standard" ? " · Lifetime" : ""}{plan?.read_only ? " · read-only grace" : ""}</span>
         ) : user && isActiveMember && plan?.pending_tier === tier.slot ? (
-          <span class="plan__current">SCHEDULED · from {plan.pending_starts_at?.slice(0,10)}</span>
+          <span class="plan__current">SCHEDULED · from {longDate(plan.pending_starts_at!)}</span>
         ) : user && isActiveMember && tier.slot === "standard" && current !== "standard" ? (
           <button type="button" class="plan__join" id="downgrade-standard">Downgrade to Standard</button>
         ) : user && isActiveMember && tier.slot !== "standard" && !offers.some(o=>o.tier===tier.slot&&o.price_idr>0) ? (
@@ -149,7 +150,7 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend 
   )}
   {user && <p class="plans-foot">Your plan: {planLabel}{joinedLabel ? ` · Member since ${joinedLabel}` : ""}. Prepaid — no auto-renew. Upgrades convert remaining time to credit days; downgrades start after your current plan ends unless you confirm forfeiting it.</p>}
   {user && isActiveMember && plan?.pending_tier && (
-    <p class="plans-foot">Scheduled: {TIER_LABELS[plan.pending_tier]} from {plan.pending_starts_at?.slice(0,10)}.
+    <p class="plans-foot">Scheduled: {TIER_LABELS[plan.pending_tier]} from {longDate(plan.pending_starts_at!)}.
       <button type="button" id="cancel-pending" class="plan__join">Cancel scheduled downgrade</button>
       <span id="pending-msg" role="status"></span></p>
   )}

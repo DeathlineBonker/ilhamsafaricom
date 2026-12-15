@@ -1,6 +1,7 @@
 ---
 // Community root = feed (Skool pattern). Visitor reads; member writes.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import { communityNotFound } from "../../../../plugins/community/src/notfound";
 import PostCard from "../../../components/community/PostCard.astro";
 import Avatar from "../../../components/community/Avatar.astro";
@@ -185,7 +186,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
     <p class="event-line">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
       <a href={`${COMMUNITY_PATH}/calendar`}><strong>{upcomingEvent.title}</strong></a>
-      <span data-event-countdown data-starts={upcomingEvent.starts_at} data-ends={upcomingEvent.ends_at}>is happening {new Intl.DateTimeFormat("en-GB", { timeZone: upcomingEvent.timezone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(upcomingEvent.starts_at))}</span>
+      <span data-event-countdown data-starts={upcomingEvent.starts_at} data-ends={upcomingEvent.ends_at}>is happening {new Intl.DateTimeFormat("en-US", { timeZone: upcomingEvent.timezone || "Asia/Makassar", weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(upcomingEvent.starts_at))}</span>
       <span>· {upcomingEvent.going_count} going</span>
     </p>
   )}
@@ -235,7 +236,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
         <h2>{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</h2>
         <p class="profile__level">Level {level} - {levelTitle(level)}</p>
         <p class="profile__meta">{post.author_points ?? 0} points{toNext !== null && <> · {toNext} {toNext === 1 ? "point" : "points"} to level up</>}</p>
-        <p class="profile__meta">{TIER_LABELS[(post.author_tier ?? "standard") as TierSlot] ?? post.author_tier}{post.author_joined_at && <> · Joined {new Date(post.author_joined_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</>}</p>
+        <p class="profile__meta">{TIER_LABELS[(post.author_tier ?? "standard") as TierSlot] ?? post.author_tier}{post.author_joined_at && <> · Joined {longDate(post.author_joined_at)}</>}</p>
         {post.author_bio && <p class="profile__bio">{post.author_bio}</p>}
       </dialog>
     );
