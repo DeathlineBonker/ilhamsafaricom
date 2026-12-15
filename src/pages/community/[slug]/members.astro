@@ -47,7 +47,7 @@ const filterKey = filter === "admins" ? "admin" : "members";
 const isStaff = (user?.role ?? 0) >= 20;
 ---
 
-<CommunityLayout title="Members" community={community} memberCount={counts.members}
+<CommunityLayout viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Members" community={community} memberCount={counts.members}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="members">
   <div class="toolbar">
     <nav class="pills" aria-label="Member filters">

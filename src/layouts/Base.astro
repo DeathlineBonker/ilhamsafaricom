@@ -46,10 +46,12 @@ const [
 	alternates,
 ] = await Promise.all([
 	getSiteSettingsWithCacheHint(),
-	getMenuWithCacheHint("primary", { locale: currentLocale }),
-	getMenuWithCacheHint("footer_product", { locale: currentLocale }),
-	getMenuWithCacheHint("footer_company", { locale: currentLocale }),
-	getMenuWithCacheHint("footer_support", { locale: currentLocale }),
+	// Community surfaces render chrome={false}: menus never display,
+	// so don't pay 4 EmDash data calls per member render.
+	chrome ? getMenuWithCacheHint("primary", { locale: currentLocale }) : Promise.resolve({ data: null, cacheHint: null }),
+	chrome ? getMenuWithCacheHint("footer_product", { locale: currentLocale }) : Promise.resolve({ data: null, cacheHint: null }),
+	chrome ? getMenuWithCacheHint("footer_company", { locale: currentLocale }) : Promise.resolve({ data: null, cacheHint: null }),
+	chrome ? getMenuWithCacheHint("footer_support", { locale: currentLocale }) : Promise.resolve({ data: null, cacheHint: null }),
 	// hreflang alternates for this content entry (empty on custom pages).
 	// Also feeds the locale switcher: each alternate is the same page in
 	// the other locale, resolved by translation group.
@@ -68,7 +70,7 @@ if (cacheHints && Astro.cache?.enabled) {
 		footerCompanyResult,
 		footerSupportResult,
 	]) {
-		Astro.cache.set(result.cacheHint);
+		if (result.cacheHint) Astro.cache.set(result.cacheHint);
 	}
 }
 
