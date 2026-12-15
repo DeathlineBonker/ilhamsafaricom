@@ -1,43 +1,31 @@
 ---
 import { sanitizeHref } from "emdash";
 import { toParagraphs } from "../../utils/text";
-// One explorer replaces the duplicated Features list + five full-screen
-// Splits. Data comes from those same CMS blocks; preview is a native
-// mock panel (no stock photo forced into a portrait crop), tabs are
-// radio inputs so it works without JS and stays accessible.
+import BentoServices from "../home21/BentoServices";
+// "What gets built" as an Aceternity-style bento grid (21st.dev
+// pattern, vendored in ../home21) with CSS micro-demos per service.
+// Replaces the duplicated Features list + five full-screen Splits;
+// data still comes from those same CMS blocks, EN and ID alike.
 interface Service { headline?: string; eyebrow?: string; body?: string; points?: string; cta_label?: string; cta_url?: string }
 interface Props { headline?: string; services: Service[] }
 const { headline = "What gets built", services } = Astro.props;
-const items = services.filter((s) => s.headline);
+const id = Astro.currentLocale === "id";
+const items = services.filter((s) => s.headline).map((s) => ({
+  headline: s.headline!,
+  eyebrow: s.eyebrow,
+  body: toParagraphs(s.body)[0],
+  points: (s.points ?? "").split("\n").map((pt) => pt.trim()).filter(Boolean),
+  ctaLabel: s.cta_label,
+  ctaUrl: s.cta_url ? sanitizeHref(s.cta_url) : undefined,
+}));
 ---
 <section class="section explorer">
   <div class="container">
+    <p class="eyebrow">{id ? "Untuk pemilik bisnis" : "For business owners"}</p>
     <h2 class="section-headline">{headline}</h2>
-    <p class="lead">For business owners who want time back: pick a need, see what you get.</p>
-    <div class="explorer__grid">
-      {items.map((s, i) => (
-        <>
-          <input class="explorer__radio" type="radio" name="service" id={`svc-${i}`} checked={i === 0} />
-          <label class="explorer__tab" for={`svc-${i}`}>{s.headline}</label>
-          <article class="explorer__panel">
-            {s.eyebrow && <p class="eyebrow">{s.eyebrow}</p>}
-            <h3>{s.headline}</h3>
-            {toParagraphs(s.body).map((p) => <p>{p}</p>)}
-            {s.points && <ul>{s.points.split("\n").map((pt) => pt.trim()).filter(Boolean).map((pt) => <li>{pt}</li>)}</ul>}
-            {s.cta_label && s.cta_url && <a class="btn btn-primary" href={sanitizeHref(s.cta_url)}>{s.cta_label}</a>}
-          </article>
-        </>
-      ))}
-    </div>
+    <p class="lead">{id
+      ? "Setiap tile adalah sistem nyata yang mengembalikan waktumu — bukan janji, tapi yang kupakai dan kuajarkan di komunitas."
+      : "Every tile is a real system that gives your time back — not a promise, but what I use and teach inside the community."}</p>
+    <BentoServices services={items} client:visible />
   </div>
 </section>
-<style>
-  .explorer__grid{display:grid;grid-template-columns:minmax(220px,1fr) 2fr;gap:.5rem 2rem;margin-top:2rem}
-  .explorer__radio{position:absolute;opacity:0}
-  .explorer__tab{grid-column:1;cursor:pointer;padding:.9rem 1rem;border:1px solid var(--border,#ddd);border-radius:.75rem;min-height:44px}
-  .explorer__panel{display:none;grid-column:2;grid-row:1/span 99;border:1px solid var(--border,#ddd);border-radius:1rem;padding:1.5rem}
-  .explorer__radio:checked+.explorer__tab{font-weight:700}
-  .explorer__radio:checked+.explorer__tab+.explorer__panel{display:block}
-  .explorer__radio:focus-visible+.explorer__tab{outline:2px solid currentColor;outline-offset:2px}
-  @media(max-width:760px){.explorer__grid{grid-template-columns:1fr}.explorer__panel{grid-column:1;grid-row:auto}}
-</style>

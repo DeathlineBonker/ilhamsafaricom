@@ -258,7 +258,7 @@ const wordmarkLength = [...siteTitle].length;
 													class="panel__link"
 													href={isLoggedIn ? "/community/sdq" : "/community/sdq/join?source=nav"}
 												>
-													{isLoggedIn ? "Community" : "Join free"}
+													{isLoggedIn ? (currentLocale === "id" ? "Komunitas" : "Community") : (currentLocale === "id" ? "Gabung gratis" : "Join free")}
 												</a>
 											</li>
 											{userRole >= 20 && (
