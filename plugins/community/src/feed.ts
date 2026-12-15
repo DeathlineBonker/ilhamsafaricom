@@ -13,6 +13,12 @@ import {
   richExcerpt,
   slugifyPostTitle,
   tierRank,
+  normalizePostingGate,
+  postingGateLevel,
+  sandboxVerdict,
+  slowmodeRemaining,
+  trustAfterApproval,
+  TRUST_APPROVALS,
   type Category,
   type CommentRow,
   type PostRow,
@@ -30,7 +36,7 @@ export async function listCategories(): Promise<Category[]> {
   const db = await getDb();
   const rows = await db
     .prepare(
-      `SELECT c.id, c.slug, c.label, c.sort_order, c.gate_tier, c.gate_level, c.gate_read_only,
+      `SELECT c.id, c.slug, c.label, c.sort_order, c.gate_tier, c.gate_level, c.gate_read_only, c.slowmode_seconds,
          (SELECT COUNT(*) FROM community_posts p WHERE p.category_id = c.id AND p.deleted_at IS NULL) AS post_count
        FROM community_categories c WHERE c.community_id = ? ORDER BY c.sort_order, c.label`,
     )
@@ -252,32 +258,71 @@ const assertCanWrite = assertActiveMember;
 // (spam phrase vs first-post vs edit), not just that it waits.
 export interface ModerationVerdict { status: "published" | "pending"; hold_reason: string }
 async function moderationVerdict(
-  author: { id: string; role: number }, text = "",
+  author: { id: string; role: number }, text = "", kind: "post" | "comment" = "post",
 ): Promise<ModerationVerdict> {
   if (author.role >= 20) return { status: "published", hold_reason: "" };
-  // P2 spam hold applies even when moderation_default is "none": banned
-  // phrases and new-member link floods always wait for a human.
-  if (text) {
-    const { checkSpam } = await import("./spam");
-    const db0 = await getDb();
-    const m = await db0.prepare(
-      "SELECT trusted, joined_at FROM community_memberships WHERE community_id = ? AND user_id = ?",
-    ).bind(COMMUNITY_ID, author.id).first<{ trusted: number; joined_at: string }>();
-    const verdict = checkSpam(text, { joinedAt: m?.joined_at, trusted: m?.trusted === 1 });
-    if (verdict.hold) return { status: "pending", hold_reason: `spam: ${verdict.reason}` };
-  }
   const db = await getDb();
-  const row = await db
-    .prepare("SELECT moderation_default FROM community WHERE id = ?")
-    .bind(COMMUNITY_ID)
-    .first<{ moderation_default: string }>();
+  const [m, row] = await Promise.all([
+    db.prepare(
+      "SELECT trusted, joined_at, points_total FROM community_memberships WHERE community_id = ? AND user_id = ?",
+    ).bind(COMMUNITY_ID, author.id).first<{ trusted: number; joined_at: string; points_total: number }>(),
+    db.prepare("SELECT moderation_default, posting_gate, raid_mode FROM community WHERE id = ?")
+      .bind(COMMUNITY_ID).first<{ moderation_default: string; posting_gate: string; raid_mode: number }>(),
+  ]);
+  const trusted = m?.trusted === 1;
+  const level = levelForPoints(m?.points_total ?? 0);
+  // Raid mode: every non-staff item waits, links included.
+  if (row?.raid_mode === 1)
+    return { status: "pending", hold_reason: "raid mode: approval required" };
+  if (text) {
+    const { checkSpam, countLinks } = await import("./spam");
+    const verdict = checkSpam(text, { joinedAt: m?.joined_at, trusted });
+    if (verdict.hold) return { status: "pending", hold_reason: `spam: ${verdict.reason}` };
+    // New-member sandbox (until trusted or Level 2): link/mention caps.
+    const sandbox = sandboxVerdict({ text, links: countLinks(text), trusted, level, role: author.role });
+    if (sandbox.hold) return { status: "pending", hold_reason: sandbox.reason };
+  }
+  if (kind === "post") {
+    const gate = normalizePostingGate(row?.posting_gate);
+    if (gate === "off" || postingGateLevel(gate) > 0)
+      return { status: "published", hold_reason: "" }; // level enforced in assertActionLevel
+    return trusted
+      ? { status: "published", hold_reason: "" }
+      : { status: "pending", hold_reason: "moderation: first posts reviewed" };
+  }
   const mode = row?.moderation_default ?? "first_time";
   if (mode === "none") return { status: "published", hold_reason: "" };
   if (mode === "all") return { status: "pending", hold_reason: "moderation: all posts reviewed" };
-  const trusted = await memberTrust(author.id);
   return trusted
     ? { status: "published", hold_reason: "" }
     : { status: "pending", hold_reason: "moderation: first posts reviewed" };
+}
+
+/** Category slowmode: one post/comment per window per member. Staff exempt. */
+async function assertSlowmode(author: { id: string; role: number }, categoryId: string | null): Promise<void> {
+  if (author.role >= 20 || !categoryId) return;
+  const db = await getDb();
+  const cat = await db.prepare("SELECT slowmode_seconds FROM community_categories WHERE id = ?")
+    .bind(categoryId).first<{ slowmode_seconds: number }>().catch(() => null);
+  const secs = cat?.slowmode_seconds ?? 0;
+  if (secs <= 0) return;
+  const last = await db.prepare(
+    `SELECT MAX(created_at) AS at FROM (
+       SELECT created_at FROM community_posts WHERE community_id = ? AND author_id = ? AND category_id = ?
+       UNION ALL
+       SELECT c.created_at FROM community_comments c JOIN community_posts p ON p.id = c.post_id
+       WHERE c.community_id = ? AND c.author_id = ? AND p.category_id = ?)`,
+  ).bind(COMMUNITY_ID, author.id, categoryId, COMMUNITY_ID, author.id, categoryId)
+    .first<{ at: string | null }>();
+  const wait = slowmodeRemaining(last?.at ?? null, secs, Date.now());
+  if (wait > 0) throw new Error(`Slowmode: wait ${wait}s before posting in this category again.`);
+}
+
+export async function setCategorySlowmode(id: string, seconds: number): Promise<Category[]> {
+  const db = await getDb();
+  await db.prepare("UPDATE community_categories SET slowmode_seconds = ? WHERE id = ? AND community_id = ?")
+    .bind(Math.max(0, Math.min(86400, Math.floor(seconds))), id, COMMUNITY_ID).run();
+  return listCategories();
 }
 
 // Gate Stage 3: optional post/comment minimum level (admin setting,
@@ -338,6 +383,7 @@ export async function createPost(
       if (!gate.allowed) throw new Error("This category is for a higher tier");
     }
   }
+  await assertSlowmode(author, categoryId);
   const id = uid();
   const baseSlug = slugifyPostTitle(input.title);
   let slug = baseSlug;
@@ -398,8 +444,11 @@ export async function createComment(
     if (!parent) throw new Error("Parent comment not found");
     parentId = parent.parent_id ?? parent.id;
   }
+  const postCat = await db.prepare("SELECT category_id FROM community_posts WHERE id = ?")
+    .bind(input.post_id).first<{ category_id: string | null }>();
+  await assertSlowmode(author, postCat?.category_id ?? null);
   const id = uid();
-  const verdict = await moderationVerdict(author, input.body);
+  const verdict = await moderationVerdict(author, input.body, "comment");
   const status = verdict.status;
   await db
     .prepare(
@@ -685,9 +734,9 @@ export async function moderate(
   if (action === "trust" && targetType === "member") {
     await db
       .prepare(
-        "UPDATE community_memberships SET trusted = 1 WHERE community_id = ? AND user_id = ?",
+        "UPDATE community_memberships SET trusted = 1, approved_count = MAX(approved_count, ?) WHERE community_id = ? AND user_id = ?",
       )
-      .bind(COMMUNITY_ID, targetId)
+      .bind(TRUST_APPROVALS, COMMUNITY_ID, targetId)
       .run();
     // Trusting also approves everything of theirs still queued (audit M8),
     // but never resurrects auto-hidden reported content.
@@ -711,6 +760,22 @@ export async function moderate(
       await db.prepare(`UPDATE ${table} SET status = ?, hold_reason = ''${extra} WHERE id = ?`).bind(...binds).run();
       await resolveReports(actor, targetType, targetId,
         action === "hide" ? "actioned" : "dismissed", href);
+      // Gradual trust: each approval counts; 3 approvals -> trusted.
+      // Only pending->published counts (re-approving reported published
+      // content must not farm trust).
+      if (action === "approve" && row && row.status === "pending") {
+        const m = await db.prepare(
+          "SELECT approved_count, trusted FROM community_memberships WHERE community_id = ? AND user_id = ?",
+        ).bind(COMMUNITY_ID, row.author_id).first<{ approved_count: number; trusted: number }>();
+        if (m && m.trusted !== 1) {
+          const next = trustAfterApproval(m.approved_count ?? 0);
+          await db.prepare(
+            "UPDATE community_memberships SET approved_count = ?, trusted = ? WHERE community_id = ? AND user_id = ?",
+          ).bind(next.count, next.trusted ? 1 : 0, COMMUNITY_ID, row.author_id).run();
+          if (next.trusted) await notify(row.author_id, actor, "moderation",
+            "You are now a trusted member — your posts publish immediately.", href);
+        }
+      }
       if (row && row.status !== status) {
         await notify(row.author_id, actor, "moderation",
           action === "approve"

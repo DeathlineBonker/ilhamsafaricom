@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { call } from "./api";
 import { MediaPicker } from "./MediaPicker";
-import type { Category, CommunitySummary } from "../rules";
+import { POSTING_GATES, type Category, type CommunitySummary, type PostingGate } from "../rules";
 import { Badge, EmptyState, Row, SectionHeader, useConfirm } from "./ui";
 
 export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
@@ -18,6 +18,8 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [coverUrl, setCoverUrl] = useState("");
   const [joinMode, setJoinMode] = useState("open");
   const [moderation, setModeration] = useState("first_time");
+  const [postingGate, setPostingGate] = useState<PostingGate>("first-post");
+  const [raidMode, setRaidMode] = useState(false);
   // Gate Stage 3: level gates, saved immediately per tap (0 = off).
   const [levelGates, setLevelGates] = useState({ post: 0, comment: 0, leaderboard: 0 });
   const [gateBusy, setGateBusy] = useState("");
@@ -35,7 +37,8 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const dirty = !!summary && (
     name !== summary.community.name || description !== summary.community.description ||
     visibility !== summary.community.visibility || coverUrl !== summary.community.cover_url ||
-    joinMode !== summary.community.join_mode || moderation !== summary.community.moderation_default
+    joinMode !== summary.community.join_mode || moderation !== summary.community.moderation_default ||
+    postingGate !== (summary.community.posting_gate ?? "first-post") || raidMode !== (summary.community.raid_mode === 1)
   );
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
@@ -51,6 +54,8 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       setCoverUrl(data.community.cover_url);
       setJoinMode(data.community.join_mode);
       setModeration(data.community.moderation_default);
+      setPostingGate(data.community.posting_gate ?? "first-post");
+      setRaidMode(data.community.raid_mode === 1);
       setLevelGates({
         post: data.community.post_min_level ?? 0,
         comment: data.community.comment_min_level ?? 0,
@@ -99,6 +104,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       const data = await call<CommunitySummary>("update", {
         name, description, visibility, cover_url: coverUrl,
         join_mode: joinMode, moderation_default: moderation,
+        posting_gate: postingGate, raid_mode: raidMode,
       });
       setSummary(data as never);
       if ((data as { pending_confirmation?: unknown }).pending_confirmation) {
@@ -145,10 +151,10 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
             </select>
           </div>
           <div className="cm-field">
-            <label>Moderation</label>
+            <label>Comment moderation</label>
             <select value={moderation} onChange={(e) => setModeration(e.target.value)}>
-              <option value="first_time">First post waits for approval</option>
-              <option value="all">Every post waits for approval</option>
+              <option value="first_time">New members wait for approval</option>
+              <option value="all">Every comment waits for approval</option>
               <option value="none">No approval queue</option>
             </select>
           </div>
@@ -164,10 +170,30 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       </div>
 
       <div className="cm-card">
+        <SectionHeader title="Who can post" />
+        <p className="cm-muted">New members can always comment to help others first. Trusted members (3 approved items, or trusted by you) and staff always publish immediately. Until trusted or Level 2, members are sandboxed: max 1 link and 2 @mentions per item, excess waits for review.</p>
+        {POSTING_GATES.map((g) => (
+          <label key={g.key} className="cm-row" style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 0", cursor: "pointer" }}>
+            <input type="radio" name="posting-gate" checked={postingGate === g.key}
+              onChange={() => setPostingGate(g.key)} style={{ marginTop: 3 }} />
+            <span><strong>{g.label}</strong><br /><span className="cm-muted">{g.tradeoff}</span></span>
+          </label>
+        ))}
+        <label className="cm-row" style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 0", cursor: "pointer" }}>
+          <input type="checkbox" checked={raidMode} onChange={(e) => setRaidMode(e.target.checked)} style={{ marginTop: 3 }} />
+          <span><strong>Raid mode</strong><br /><span className="cm-muted">Emergency brake: pause new joins and hold every non-staff post/comment (links included) for approval. Turn off when the raid passes.</span></span>
+        </label>
+        <div className="cm-actions">
+          <button type="button" disabled={busy || !summary} onClick={() => void save()}>
+            {busy ? "Saving…" : "Save posting rules"}
+          </button>
+        </div>
+      </div>
+
+      <div className="cm-card">
         <SectionHeader title="Level gates" />
         <p className="cm-muted">Minimum member level (XP). Off = every member. Staff always bypass. Each tap saves immediately.</p>
         {([
-          ["post", "Who can post"],
           ["comment", "Who can comment"],
           ["leaderboard", "Who can see leaderboards"],
         ] as const).map(([key, label]) => (
@@ -242,6 +268,16 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
                   <button type="button" className="cm-ghost" aria-label={`Move ${c.label} down`} disabled={idx >= categories.length - 1}
                     onClick={() => move("down")}>↓</button>
                   <button type="button" className="cm-ghost" onClick={() => { setRenaming(c.id); setRenameLabel(c.label); }}>Rename</button>
+                  <select aria-label={`Slowmode for ${c.label}`} value={String(c.slowmode_seconds ?? 0)}
+                    onChange={(e) => void call<Category[]>("categories", { action: "slowmode", id: c.id, slowmode_seconds: Number(e.target.value) })
+                      .then((rows) => { setCategories(rows); notify("Slowmode saved."); })
+                      .catch(() => setError("Could not save slowmode."))}>
+                    <option value="0">Slowmode off</option>
+                    <option value="60">Slowmode 1m</option>
+                    <option value="300">Slowmode 5m</option>
+                    <option value="900">Slowmode 15m</option>
+                    <option value="3600">Slowmode 1h</option>
+                  </select>
                   <button type="button" className="cm-danger" disabled={deletingCat === c.id} onClick={async () => {
                     const n = c.post_count ?? 0;
                     if (!(await ask({ title: `Delete category "${c.label}"?`, body: n > 0 ? `${n} post${n === 1 ? "" : "s"} in it become uncategorized. This cannot be undone.` : "This cannot be undone.", confirmLabel: "Delete category", danger: true }))) return;
