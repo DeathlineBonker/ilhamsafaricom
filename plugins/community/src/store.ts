@@ -3,15 +3,13 @@
 import { COMMUNITY_ID } from "./constants";
 import { avatarUrlFromIdentity, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
 import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
-import { instrumentDb } from "./instrument";
 
 export const getDb = async (): Promise<D1DatabaseLike> => {
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
   const db = env.DB as D1DatabaseLike | undefined;
   if (!db) throw new Error("Community storage binding (DB) is unavailable");
   await ensureSchema(db);
-  // Counted only while a page started render stats (search); raw otherwise.
-  return instrumentDb(db);
+  return db;
 };
 
 /** Admin audit log entry. Lives in store (not members) so tiers.ts can
