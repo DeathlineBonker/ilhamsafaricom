@@ -133,6 +133,16 @@ const invalidOrder = !!orderId && !order;
         expiry — tap check below. After that, contact the admin with your transfer
         proof; they can mark this order paid and activate your membership.</p>
       <button class="co-btn" id="co-check" type="button">I already paid — check now</button>
+      {(order.method === "manual-bank" || order.method === "moota") && (<>
+        <p class="co-note">Transferred already? Upload your proof here — the admin is
+          notified and can activate this same order. Do not transfer again.</p>
+        {order.proof_url
+          ? <p class="co-note">Proof submitted ✓ — waiting for admin confirmation. You can replace it below.</p>
+          : null}
+        <label class="co-note">Transfer proof image
+          <input type="file" id="co-proof" accept="image/png,image/jpeg,image/webp" /></label>
+        <button class="co-btn" id="co-paid" type="button">I have paid — submit proof</button>
+      </>)}
       <p class="co-status" id="co-status" role="status"></p>
       <p class="co-note">Not paid yet? <a href={`${COMMUNITY_PATH}/checkout?tier=${orderTier}`}>Create a new order</a>
         (new exact total).</p>

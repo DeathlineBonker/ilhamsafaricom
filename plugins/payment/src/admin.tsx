@@ -254,10 +254,14 @@ function PaymentPage() {
               {o.status === "paid" && o.fulfillment_status === "failed" &&
                 <button className="pay-btn pay-ghost" disabled={busy}
                   onClick={() => void call("retry-fulfillment", o.id)}>Retry fulfillment</button>}
+              {o.proof_url && (o.status === "pending" || o.status === "expired") &&
+                <button className="pay-btn pay-ghost" disabled={busy}
+                  onClick={() => { if (window.confirm("Reject this proof? The buyer is emailed and can upload a new proof. The order stays open."))
+                    void call("reject-proof", o.id); }}>Reject proof</button>}
               {o.status === "paid" &&
                 <button className="pay-btn pay-ghost" disabled={busy}
-                  onClick={() => { if (window.confirm("Mark this order refunded? This only records the refund — it does not send money back or revoke access."))
-                    void call("refund", o.id); }}>Record refund</button>}
+                  onClick={() => { if (window.confirm("Refund this order? Access granted by it is revoked and the buyer emailed. You still send the money back yourself."))
+                    void call("refund", o.id); }}>Refund + revoke</button>}
             </div></td>
           </tr>)}
         </tbody></table></div>)}
