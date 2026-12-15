@@ -14,6 +14,7 @@ import Testimonials from "./blocks/Testimonials.astro";
 import Text from "./blocks/Text.astro";
 import ServiceExplorer from "./blocks/ServiceExplorer.astro";
 import HomeFunnel from "./HomeFunnel.astro";
+import HomeBlog from "./HomeBlog.astro";
 
 interface Props {
 	value?: PageContentBlock[] | null;
@@ -35,10 +36,11 @@ const marketingComponents = defineBlockComponents<PageContentBlock>({
 	marketing_contact: Contact,
 	marketing_text: Text,
 });
-type Segment = {kind:"blocks";blocks:PageContentBlock[]}|{kind:"funnel"}|{kind:"explorer";headline?:string;services:PageContentBlock[]};
+type Segment = {kind:"blocks";blocks:PageContentBlock[]}|{kind:"funnel"}|{kind:"blog"}|{kind:"explorer";headline?:string;services:PageContentBlock[]};
 const segments: Segment[] = [];
 if (homeFunnel && value?.length) {
   let buf: PageContentBlock[] = [];
+  let blogPlaced = false;
   const flush = () => { if (buf.length) { segments.push({kind:"blocks",blocks:buf}); buf=[]; } };
   for (let i=0;i<value.length;i++) {
     const b=value[i];
@@ -47,11 +49,14 @@ if (homeFunnel && value?.length) {
       while (value[i+1]?._type==="marketing_split") services.push(value[++i]);
       if (services.length>1) { flush(); segments.push({kind:"explorer",headline:b.headline,services}); continue; }
     }
+    // Blog sits before the closing CTA, or at the end if there is none.
+    if (b._type==="marketing_cta" && i===value.length-1) { flush(); segments.push({kind:"blog"}); blogPlaced = true; }
     buf.push(b);
     if (b._type==="marketing_hero") { flush(); segments.push({kind:"funnel"}); }
   }
   flush();
+  if (!blogPlaced) segments.push({kind:"blog"});
 }
 ---
 
-{segments.length ? segments.map((s)=> s.kind==="funnel" ? <HomeFunnel/> : s.kind==="explorer" ? <ServiceExplorer headline={s.headline} services={s.services as never[]}/> : <Blocks value={s.blocks} components={marketingComponents}/>) : <Blocks {value} components={marketingComponents} />}
+{segments.length ? segments.map((s)=> s.kind==="funnel" ? <HomeFunnel/> : s.kind==="blog" ? <HomeBlog/> : s.kind==="explorer" ? <ServiceExplorer headline={s.headline} services={s.services as never[]}/> : <Blocks value={s.blocks} components={marketingComponents}/>) : <Blocks {value} components={marketingComponents} />}
