@@ -3,13 +3,15 @@
 import { COMMUNITY_ID } from "./constants";
 import { avatarUrlFromIdentity, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
 import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
+import { instrumentDb } from "./instrument";
 
 export const getDb = async (): Promise<D1DatabaseLike> => {
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
   const db = env.DB as D1DatabaseLike | undefined;
   if (!db) throw new Error("Community storage binding (DB) is unavailable");
   await ensureSchema(db);
-  return db;
+  // Counted only while a page started render stats (search); raw otherwise.
+  return instrumentDb(db);
 };
 
 /** Admin audit log entry. Lives in store (not members) so tiers.ts can
@@ -103,19 +105,29 @@ export async function ensureMember(
   opts: { explicitJoin?: boolean; raidVerified?: boolean } = {},
 ): Promise<string | null> {
   const db = await getDb();
+  // One query for everything the steady-state path needs: membership,
+  // ban tombstone, owner claim state, staff_role, stored avatar. The
+  // old shape paid banRecord + 2-3 no-op writes on EVERY page render,
+  // which is pure queue time on single-threaded D1 under concurrency.
   const row = await db.prepare(
-    `SELECT c.visibility, c.join_mode, m.status AS status
+    `SELECT c.visibility, c.join_mode, c.owner_user_id, m.status AS status,
+            m.staff_role AS staff_role, b.kind AS ban_kind,
+            p.avatar_url AS profile_avatar, (p.user_id IS NOT NULL) AS has_profile
      FROM community c
      LEFT JOIN community_memberships m ON m.community_id = c.id AND m.user_id = ?
+     LEFT JOIN community_bans b ON b.community_id = c.id AND b.user_id = ?
+       AND (b.expires_at IS NULL OR b.expires_at > ?)
+     LEFT JOIN community_profiles p ON p.user_id = ?
      WHERE c.id = ?`,
-  ).bind(user.id, communityId).first<{ visibility: string; join_mode: string; status: string | null }>();
+  ).bind(user.id, user.id, new Date().toISOString(), user.id, communityId)
+    .first<{ visibility: string; join_mode: string; owner_user_id: string | null;
+      status: string | null; staff_role: number | null; ban_kind: string | null;
+      profile_avatar: string | null; has_profile: number }>();
   if (!row) return null;
-  const ban = await banRecord(user.id);
-  if (ban?.kind === "ban") return "banned";
-  if (ban?.kind === "removed" && !opts.explicitJoin) return "removed";
-  if (ban?.kind === "removed" && opts.explicitJoin) {
-    const db0 = await getDb();
-    await db0.prepare("DELETE FROM community_bans WHERE community_id = ? AND user_id = ?")
+  if (row.ban_kind === "ban") return "banned";
+  if (row.ban_kind === "removed" && !opts.explicitJoin) return "removed";
+  if (row.ban_kind === "removed" && opts.explicitJoin) {
+    await db.prepare("DELETE FROM community_bans WHERE community_id = ? AND user_id = ?")
       .bind(communityId, user.id).run();
   }
   const now = new Date().toISOString();
@@ -133,22 +145,26 @@ export async function ensureMember(
        AND community_profiles.avatar_url <> excluded.avatar_url`,
   ).bind(user.id, user.name ?? "", avatarUrl, now);
   if (row.status) {
-    // Existing member (any status): keep staff_role/profile truthful only.
-    await Promise.all([
-      // Claim explicit ownership if unset (fresh DB): first active
-      // member to arrive becomes owner; atomic, never overwrites.
-      ...(row.status === "active" && (user.role ?? 0) >= 50
-        ? [db.prepare(
-            "UPDATE community SET owner_user_id = ? WHERE id = ? AND owner_user_id IS NULL",
-          ).bind(user.id, communityId).run()]
-        : []),
-      ...(user.role !== undefined
-        ? [db.prepare(
-            "UPDATE community_memberships SET staff_role = ? WHERE community_id = ? AND user_id = ? AND staff_role <> ?",
-          ).bind(user.role, communityId, user.id, user.role).run()]
-        : []),
-      profileUpsert.run(),
-    ]);
+    // Existing member (any status): keep staff_role/profile truthful
+    // only, and only write when something actually differs — the
+    // steady state is zero writes per render.
+    const writes: Promise<unknown>[] = [];
+    // Claim explicit ownership if unset (fresh DB): first active
+    // member to arrive becomes owner; atomic, never overwrites.
+    if (row.status === "active" && (user.role ?? 0) >= 50 && !row.owner_user_id) {
+      writes.push(db.prepare(
+        "UPDATE community SET owner_user_id = ? WHERE id = ? AND owner_user_id IS NULL",
+      ).bind(user.id, communityId).run());
+    }
+    if (user.role !== undefined && row.staff_role !== user.role) {
+      writes.push(db.prepare(
+        "UPDATE community_memberships SET staff_role = ? WHERE community_id = ? AND user_id = ? AND staff_role <> ?",
+      ).bind(user.role, communityId, user.id, user.role).run());
+    }
+    if (!row.has_profile || (avatarUrl !== "" && row.profile_avatar !== avatarUrl)) {
+      writes.push(profileUpsert.run());
+    }
+    if (writes.length) await Promise.all(writes);
     return row.status;
   }
   const mayCreate = opts.explicitJoin || (user.role ?? 0) >= 20; // no silent auto-join: explicit JOIN click (staff ensure for Manage)

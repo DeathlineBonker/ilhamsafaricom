@@ -44,10 +44,13 @@ export function banLimitDays(a: ActorContext, requested?: number | null): number
   return days;
 }
 
-export async function actorContext(userId: string, role = 0): Promise<ActorContext> {
+export async function actorContext(
+  userId: string, role = 0, knownOwnerId?: string | null,
+): Promise<ActorContext> {
   const db = await getDb();
   const [ownerId, membership, mods] = await Promise.all([
-    currentOwnerId(),
+    // Pages/layout already loaded the community row; don't re-read it.
+    knownOwnerId !== undefined ? Promise.resolve(knownOwnerId) : currentOwnerId(),
     db.prepare("SELECT staff_role FROM community_memberships WHERE community_id = ? AND user_id = ?")
       .bind(COMMUNITY_ID, userId).first<{ staff_role: number }>().catch(() => null),
     db.prepare("SELECT category_id FROM community_moderators WHERE community_id = ? AND user_id = ?")
