@@ -255,6 +255,11 @@ export async function fulfillCommunityOrder(order: ConfirmedOrder, actor: string
     mode: grant.mode,
     snapshot,
   });
+  { const { notifyPlanActive } = await import("./email");
+    const { getDb } = await import("./store");
+    const m = await (await getDb()).prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?").bind(grant.userId, COMMUNITY_ID).first<{email:string}>().catch(()=>null);
+    const email = (order as any).email || m?.email;
+    if (email) await notifyPlanActive({ userId: grant.userId, email, tierLabel: TIER_LABELS[grant.slot] }).catch(()=>0); }
 }
 
 export function registerCommunityPaymentHandler(): void {

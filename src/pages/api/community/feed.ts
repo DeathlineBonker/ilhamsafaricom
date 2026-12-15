@@ -81,7 +81,9 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const patch: Record<string, boolean> = {};
       for (const k of ["announcements", "quests", "admin_alerts", "welcome", "email_all"])
         if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
-      return json({ prefs: await updatePrefs(user.id, patch) });
+      const patch2: any = { ...patch };
+      if (Array.isArray(b.category_subs)) patch2.category_subs = b.category_subs;
+      return json({ prefs: await updatePrefs(user.id, patch2) });
     }
     if (body.action === "edit-post") {
       const out = await editPost(user.id, editPostSchema.parse(body), user.role ?? 10);

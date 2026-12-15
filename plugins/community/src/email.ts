@@ -16,10 +16,12 @@ export interface NotificationPrefs {
   welcome: boolean;
   /** Master switch for all non-transactional email. */
   email_all: boolean;
+  /** Category slugs member subscribed to for new-post email. */
+  category_subs: string[];
 }
 
 export const DEFAULT_PREFS: NotificationPrefs = {
-  announcements: true, quests: true, admin_alerts: true, welcome: true, email_all: true,
+  announcements: true, quests: true, admin_alerts: true, welcome: true, email_all: true, category_subs: [],
 };
 
 /** Pure opt-out decision (unit-tested). Transactional always sends. */
@@ -64,11 +66,12 @@ export async function resolveOrigin(origin?: string): Promise<string> {
 
 interface PrefsRow {
   announcements: number; quests: number; admin_alerts: number; welcome: number;
-  email_all: number; unsubscribe_token_hash: string;
+  email_all: number; unsubscribe_token_hash: string; category_subs?: string | null;
 }
 const toPrefs = (r: PrefsRow | null): NotificationPrefs => r ? {
   announcements: r.announcements === 1, quests: r.quests === 1,
   admin_alerts: r.admin_alerts === 1, welcome: r.welcome === 1, email_all: r.email_all === 1,
+  category_subs: (() => { try { const v = JSON.parse(r.category_subs ?? "[]"); return Array.isArray(v) ? v.filter((x: unknown) => typeof x === "string") : []; } catch { return []; } })(),
 } : { ...DEFAULT_PREFS };
 
 /** Prefs row is created lazily. The unsubscribe token rotates on every
@@ -84,7 +87,7 @@ async function ensurePrefs(userId: string): Promise<{ prefs: NotificationPrefs; 
      ON CONFLICT(community_id, user_id) DO UPDATE SET unsubscribe_token_hash = excluded.unsubscribe_token_hash`,
   ).bind(COMMUNITY_ID, userId, hash, nowIso()).run();
   const row = await db.prepare(
-    "SELECT announcements, quests, admin_alerts, welcome, email_all, unsubscribe_token_hash FROM community_notification_prefs WHERE community_id = ? AND user_id = ?",
+    "SELECT announcements, quests, admin_alerts, welcome, email_all, unsubscribe_token_hash, category_subs FROM community_notification_prefs WHERE community_id = ? AND user_id = ?",
   ).bind(COMMUNITY_ID, userId).first<PrefsRow>();
   return { prefs: toPrefs(row), token };
 }
@@ -92,7 +95,7 @@ async function ensurePrefs(userId: string): Promise<{ prefs: NotificationPrefs; 
 export async function getPrefs(userId: string): Promise<NotificationPrefs> {
   const db = await getDb();
   const row = await db.prepare(
-    "SELECT announcements, quests, admin_alerts, welcome, email_all, unsubscribe_token_hash FROM community_notification_prefs WHERE community_id = ? AND user_id = ?",
+    "SELECT announcements, quests, admin_alerts, welcome, email_all, unsubscribe_token_hash, category_subs FROM community_notification_prefs WHERE community_id = ? AND user_id = ?",
   ).bind(COMMUNITY_ID, userId).first<PrefsRow>();
   return toPrefs(row);
 }
@@ -103,6 +106,10 @@ export async function updatePrefs(userId: string, patch: Partial<NotificationPre
   const sets: string[] = []; const binds: unknown[] = [];
   for (const key of [...EMAIL_CATEGORIES, "email_all"] as const) {
     if (typeof patch[key] === "boolean") { sets.push(`${key} = ?`); binds.push(patch[key] ? 1 : 0); }
+  }
+  if (Array.isArray(patch.category_subs)) {
+    sets.push("category_subs = ?");
+    binds.push(JSON.stringify([...new Set(patch.category_subs.filter((x) => typeof x === "string" && /^[a-z0-9-]{1,64}$/.test(x)))].slice(0, 50)));
   }
   if (sets.length) {
     await db.prepare(
@@ -201,6 +208,99 @@ async function staffMembers(excludeUserId?: string): Promise<Recipient[]> {
   return (rows.results ?? []).filter((r) => r.user_id !== excludeUserId);
 }
 
+const TIER_RANK: Record<string, number> = { free: 0, standard: 0, premium: 1, vip: 2 };
+/** Members whose tier+level pass a post gate (announcement/category mail
+ *  must never leak gated content to members without access). */
+async function gatedMembers(excludeUserId: string | undefined, gateTier?: string | null, gateLevel = 0): Promise<Recipient[]> {
+  const need = TIER_RANK[gateTier ?? "free"] ?? 0;
+  if (need === 0 && !gateLevel) return activeMembers(excludeUserId);
+  const db = await getDb();
+  const rows = await db.prepare(
+    `SELECT user_id, email, tier, points_total FROM community_memberships
+     WHERE community_id = ? AND status = 'active' AND email <> ''`,
+  ).bind(COMMUNITY_ID).all<Recipient & { tier: string; points_total: number }>();
+  const { levelForPoints } = await import("./rules").catch(() => ({ levelForPoints: (_p: number) => 1 }));
+  return (rows.results ?? []).filter((r) => r.user_id !== excludeUserId
+    && (TIER_RANK[r.tier] ?? 0) >= need
+    && (!gateLevel || levelForPoints(r.points_total ?? 0) >= gateLevel));
+}
+
+export async function notifyPaymentProof(opts: { orderId: string; buyerName: string; totalLabel: string; origin?: string }) {
+  return enqueueEmails({
+    kind: "payment_proof", category: "admin_alerts",
+    recipients: await staffMembers(),
+    content: { subject: `[${COMMUNITY_NAME}] Payment proof submitted`,
+      heading: "Payment proof waiting for confirmation",
+      body: `${opts.buyerName || "A member"} submitted transfer proof for ${opts.totalLabel}. Open the payment dashboard, check the proof against your bank, then confirm.`,
+      ctaLabel: "Open payment dashboard", ctaPath: "/_emdash/admin/plugins/payment/payment" },
+    origin: opts.origin, dedupePrefix: `payment-proof:${opts.orderId}:${Date.now()}`,
+  });
+}
+
+export async function notifyPlanActive(opts: { userId: string; email: string; tierLabel: string; origin?: string }) {
+  if (!opts.email) return 0;
+  return enqueueEmails({
+    kind: "plan_active", category: "welcome", transactional: true,
+    recipients: [{ user_id: opts.userId, email: opts.email }],
+    content: { subject: `Your ${opts.tierLabel} plan is active`,
+      heading: `${opts.tierLabel} is active`,
+      body: "Payment confirmed. Your plan is active now — everything included in it is unlocked.",
+      ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH },
+    origin: opts.origin, dedupePrefix: `plan-active:${opts.userId}:${opts.tierLabel}`,
+  });
+}
+
+export async function notifyModerationDecision(opts: { userId: string; email: string; decision: string; origin?: string }) {
+  if (!opts.email) return 0;
+  return enqueueEmails({
+    kind: "moderation_decision", category: "welcome", transactional: true,
+    recipients: [{ user_id: opts.userId, email: opts.email }],
+    content: { subject: `[${COMMUNITY_NAME}] Moderation update`,
+      heading: "Moderation update", body: opts.decision,
+      ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH },
+    origin: opts.origin, dedupePrefix: `moderation:${opts.userId}:${Date.now()}`,
+  });
+}
+
+export async function notifyQuestDecision(opts: { userId: string; email: string; approved: boolean; points: number; origin?: string }) {
+  if (!opts.email) return 0;
+  return enqueueEmails({
+    kind: "quest_decision", category: "quests",
+    recipients: [{ user_id: opts.userId, email: opts.email }],
+    content: { subject: opts.approved ? "Quest approved" : "Quest sent back for revision",
+      heading: opts.approved ? `Quest approved (+${opts.points} pts)` : "Quest sent back for revision",
+      body: opts.approved ? "Your quest submission was approved and points were added." : "Your quest submission needs another pass. Open Quests to see the review.",
+      ctaLabel: "Open Quests", ctaPath: `${COMMUNITY_PATH}/quests` },
+    origin: opts.origin, dedupePrefix: `quest-decision:${opts.userId}:${Date.now()}`,
+  });
+}
+
+/** New-post email to members subscribed to that category (gate-checked). */
+export async function notifyCategorySubscribers(opts: {
+  postId: string; slug: string; title: string; categorySlug: string; authorId: string;
+  gateTier?: string | null; gateLevel?: number; origin?: string;
+}) {
+  const db = await getDb();
+  const rows = await db.prepare(
+    `SELECT m.user_id, m.email, p.category_subs FROM community_memberships m
+     JOIN community_notification_prefs p ON p.user_id = m.user_id AND p.community_id = m.community_id
+     WHERE m.community_id = ? AND m.status = 'active' AND m.email <> ''`,
+  ).bind(COMMUNITY_ID).all<Recipient & { category_subs: string | null }>().catch(() => ({ results: [] as any[] }));
+  const subs = (rows.results ?? []).filter((r: any) => {
+    try { return JSON.parse(r.category_subs ?? "[]").includes(opts.categorySlug); } catch { return false; }
+  });
+  if (!subs.length) return 0;
+  const allowed = new Set((await gatedMembers(opts.authorId, opts.gateTier, opts.gateLevel)).map((r) => r.user_id));
+  return enqueueEmails({
+    kind: "category_post", category: "announcements",
+    recipients: subs.filter((r: any) => allowed.has(r.user_id)),
+    content: { subject: `[${COMMUNITY_NAME}] New post: ${opts.title}`, heading: opts.title,
+      body: "A new post was published in a category you follow.",
+      ctaLabel: "Read the post", ctaPath: `${COMMUNITY_PATH}/feed/${opts.slug}` },
+    origin: opts.origin, dedupePrefix: `category-post:${opts.postId}`,
+  });
+}
+
 // ---------- Phase 2 events ----------
 
 /** Admin announcement broadcast with frequency brake (Skool: 72h default,
@@ -208,6 +308,7 @@ async function staffMembers(excludeUserId?: string): Promise<Recipient[]> {
  *  Returns queued count, or -1 when the brake blocks it. */
 export async function broadcastAnnouncement(opts: {
   postId: string; slug: string; title: string; body: string; authorId: string; origin?: string;
+  gateTier?: string | null; gateLevel?: number;
 }): Promise<number> {
   const db = await getDb();
   const row = await db.prepare(
@@ -225,7 +326,7 @@ export async function broadcastAnnouncement(opts: {
   if (!claim.meta?.changes) return -1;
   return enqueueEmails({
     kind: "announcement", category: "announcements",
-    recipients: await activeMembers(opts.authorId),
+    recipients: await gatedMembers(opts.authorId, opts.gateTier, opts.gateLevel),
     content: {
       subject: `[${COMMUNITY_NAME}] ${opts.title}`,
       heading: opts.title,

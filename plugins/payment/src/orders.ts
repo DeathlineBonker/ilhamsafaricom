@@ -42,6 +42,7 @@ export interface Order {
   fulfillment_error: string | null;
   mutation_id: string | null; created_at: string; expires_at: string; paid_at: string | null;
   provider_invoice_id?: string | null; provider_invoice_url?: string | null;
+  proof_url?: string | null; claimed_at?: string | null;
   offer_id?: string | null; duration_days?: number | null;
 }
 
@@ -128,6 +129,8 @@ const getDb = async () => {
     ["fulfillment_status", "TEXT NOT NULL DEFAULT 'pending'"],
     ["fulfillment_error", "TEXT"],
     ["buyer_name", "TEXT NOT NULL DEFAULT ''"],
+    ["proof_url", "TEXT"],
+    ["claimed_at", "TEXT"],
   ] as const) if (!names.has(name)) {
     await db.prepare(`ALTER TABLE payment_orders ADD COLUMN ${name} ${ddl}`).run();
     if (name === "fulfillment_status") {
@@ -328,6 +331,22 @@ async function markPaid(db: any, order: Order, mutationId: string | null, actor:
   if ((res.meta?.changes ?? 0) === 0) return false; // already paid/terminal: idempotent
   await runFulfillment(db, { ...order, status: "paid" }, actor);
   return true;
+}
+
+/** Buyer claims manual payment + proof image URL (uploaded via media).
+ *  Only pending/expired manual/moota orders, owner only. Idempotent-ish:
+ *  re-submit replaces proof and refreshes claimed_at. */
+export async function submitPaymentProof(id: string, userId: string, proofUrl: string): Promise<Order> {
+  if (!/^\/api\/community\/media\/community\/[A-Za-z0-9._-]+$/.test(proofUrl))
+    throw new Error("Upload a proof image first.");
+  const db = await getDb();
+  const order = rowToOrder(await db.prepare("SELECT * FROM payment_orders WHERE id = ?").bind(id).first());
+  if (!order || order.user_id !== userId) throw new Error("Order not found");
+  if (!["pending","expired"].includes(order.status)) throw new Error("This order is not awaiting payment.");
+  if (!["manual-bank","moota"].includes(order.method)) throw new Error("Proof upload is for bank transfer orders.");
+  await db.prepare("UPDATE payment_orders SET proof_url = ?, claimed_at = ? WHERE id = ?")
+    .bind(proofUrl, new Date().toISOString(), id).run();
+  return rowToOrder(await db.prepare("SELECT * FROM payment_orders WHERE id = ?").bind(id).first());
 }
 
 export async function adminMarkPaid(id: string, actor: string): Promise<Order | null> {

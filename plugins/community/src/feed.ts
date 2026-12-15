@@ -514,7 +514,16 @@ export async function createPost(
     broadcast = await broadcastAnnouncement({
       postId: id, slug, title: input.title, body: input.body,
       authorId: author.id, origin: input.origin,
+      gateTier: clampPostAudience(input.gate_tier, categoryGateTier),
+      gateLevel: input.gate_tier ? (input.gate_level ?? 0) : 0,
     });
+  }
+  if (status === "published" && input.category_slug && !input.email_members) {
+    const { notifyCategorySubscribers } = await import("./email");
+    void notifyCategorySubscribers({ postId: id, slug, title: input.title,
+      categorySlug: input.category_slug, authorId: author.id,
+      gateTier: clampPostAudience(input.gate_tier, categoryGateTier),
+      gateLevel: input.gate_tier ? (input.gate_level ?? 0) : 0, origin: input.origin }).catch(() => 0);
   }
   return { id, slug, status, broadcast };
 }
@@ -967,11 +976,14 @@ export async function moderate(
         }
       }
       if (row && row.status !== status) {
-        await notify(row.author_id, actor, "moderation",
-          action === "approve"
-            ? `Your ${targetType} was approved and is now visible.`
-            : `Your ${targetType} was hidden by a moderator.`,
-          href);
+        const text = action === "approve"
+          ? `Your ${targetType} was approved and is now visible.`
+          : `Your ${targetType} was hidden by a moderator.`;
+        await notify(row.author_id, actor, "moderation", text, href);
+        const { notifyModerationDecision } = await import("./email");
+        const m = await db.prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?")
+          .bind(row.author_id, COMMUNITY_ID).first<{ email: string }>().catch(() => null);
+        if (m?.email) void notifyModerationDecision({ userId: row.author_id, email: m.email, decision: text }).catch(() => 0);
       }
     } else if (targetType === "post" && (action === "pin" || action === "unpin")) {
       await db.prepare("UPDATE community_posts SET pinned = ?, updated_at = ? WHERE id = ?")

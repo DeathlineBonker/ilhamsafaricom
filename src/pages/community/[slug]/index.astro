@@ -178,6 +178,11 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
             <option value="vip">VIP</option>
           </select>
         </label>
+        {(user.role ?? 0) >= 20 && (
+          <label class="composer__broadcast">
+            <input type="checkbox" name="email_members" /> Email members (announcement)
+          </label>
+        )}
         <span class="composer__actions">
           <button type="button" id="composer-cancel" class="composer__cancel">Cancel</button>
           <button type="submit">Post</button>
@@ -326,6 +331,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
         body: postBody,
         category_slug: data.get("category_slug") || undefined,
         gate_tier: data.get("gate_tier") || undefined,
+        email_members: data.get("email_members") === "on" || undefined,
       }),
     });
     const out = (await res.json().catch(() => ({}))) as { id?: string; slug?: string; status?: string; broadcast?: number; error?: string };

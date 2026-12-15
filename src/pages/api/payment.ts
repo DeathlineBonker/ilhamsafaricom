@@ -5,7 +5,7 @@ import { COMMUNITY_ID } from "../../../plugins/community/src/constants";
 import { ensureMember } from "../../../plugins/community/src/store";
 import { TIER_SLOTS, safeErrorMessage, type TierSlot } from "../../../plugins/community/src/rules";
 import {
-  applyMayarWebhook, applyMutations, applySingaPayWebhook, applyStripeEvent, applyXenditCallback, checkPayments, getOrder, mayarPaymentForOrder, paymentSettings, singapayLinkForOrder, stripeCheckoutForOrder, xenditInvoiceForOrder,
+  applyMayarWebhook, applyMutations, applySingaPayWebhook, applyStripeEvent, applyXenditCallback, checkPayments, getOrder, mayarPaymentForOrder, paymentSettings, singapayLinkForOrder, stripeCheckoutForOrder, submitPaymentProof, xenditInvoiceForOrder,
 } from "../../../plugins/payment/src/orders";
 // Community adapter: importing it registers the fulfillment handler in
 // this isolate (webhooks confirm here), and order creation goes through
@@ -119,7 +119,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
   if (!user) return json({ error: "Sign in first" }, 401);
   if (request.headers.get("X-EmDash-Request") !== "1")
     return json({ error: "Missing required header" }, 403);
-  let body: { action?: string; tier?: string; order_id?: string; method?: string; offer_id?: string; downgrade_mode?: string };
+  let body: { action?: string; tier?: string; order_id?: string; method?: string; offer_id?: string; downgrade_mode?: string; proof_url?: string };
   try { body = JSON.parse(raw); } catch { return json({ error: "Invalid JSON" }, 400); }
   await ensureMember(COMMUNITY_ID, user);
   try {
@@ -170,6 +170,16 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const cfg = await trialSettings();
       const expiry = await claimTrial(user.id);
       return json({ ok: true, tier: cfg.tier, tier_expires_at: expiry });
+    }
+    if (body.action === "submit-proof" && body.order_id) {
+      const rl = await checkRateLimits(await getEnv(), "checkOrder", { userId: user.id, ip: clientIp(request) });
+      if (!rl.success) return tooManyRequests(rl.retryAfter);
+      const order = await submitPaymentProof(body.order_id, user.id, body.proof_url ?? "");
+      const { notifyPaymentProof } = await import("../../../plugins/community/src/email");
+      const { formatIdr } = await import("../../../plugins/payment/src/moota");
+      await notifyPaymentProof({ orderId: order.id, buyerName: user.name || order.buyer_name || order.email,
+        totalLabel: formatIdr(order.total), origin: new URL(request.url).origin }).catch(() => 0);
+      return json({ ok: true, order: communityOrderView(order) });
     }
     if (body.action === "check-order" && body.order_id) {
       // Each check polls Moota: throttle so spam-clicks cannot amplify.

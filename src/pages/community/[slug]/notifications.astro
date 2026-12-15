@@ -6,6 +6,7 @@ import { COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { getCommunityBySlug, isMember } from "../../../../plugins/community/src/store";
 import { listNotifications } from "../../../../plugins/community/src/notifications";
 import { getPrefs } from "../../../../plugins/community/src/email";
+import { listCategories } from "../../../../plugins/community/src/feed";
 export const prerender = false;
 const community = await getCommunityBySlug(Astro.params.slug ?? COMMUNITY_SLUG);
 const user = Astro.locals.user;
@@ -16,6 +17,7 @@ if (!member) return Astro.redirect(`/community/${community.slug}`);
 const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
 const { items, total, pages } = await listNotifications(user.id, page);
 const prefs = await getPrefs(user.id);
+const categories = await listCategories().catch(() => []);
 const ago = displayDate;
 ---
 <CommunityLayout title="Notifications" community={community} isMember={member} role={user.role ?? 0} activeTab="none" rail={false}>
@@ -33,7 +35,13 @@ const ago = displayDate;
         <input type="checkbox" data-pref={key} checked={on as boolean} /> {label}
       </label>
     ))}
-    <p class="nt__pref-note">Transactional email (invites, payments, security) always sends.</p>
+    <h3>New posts by category</h3>
+    {categories.map((c) => (
+      <label class="nt__pref">
+        <input type="checkbox" data-cat={c.slug} checked={prefs.category_subs.includes(c.slug)} /> {c.label}
+      </label>
+    ))}
+    <p class="nt__pref-note">Transactional email (invites, payments, moderation, security) always sends and cannot be turned off.</p>
   </section>
   {items.length === 0
     ? <p class="nt__empty">No notifications yet. <a href={`/community/${community.slug}`}>Browse the feed</a> to get started.</p>
@@ -63,6 +71,14 @@ const ago = displayDate;
           body: JSON.stringify({ action: "update-email-prefs", [input.dataset.pref as string]: input.checked }),
         }).catch(() => null);
         input.disabled = false;
+      });
+    });
+    document.querySelectorAll("[data-cat]").forEach((el) => {
+      el.addEventListener("change", async () => {
+        const subs = [...document.querySelectorAll("[data-cat]:checked")].map((x) => (x as HTMLInputElement).dataset.cat);
+        await fetch("/api/community/feed", { method: "POST",
+          headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+          body: JSON.stringify({ action: "update-email-prefs", category_subs: subs }) }).catch(() => null);
       });
     });
     document.getElementById("nt-read")?.addEventListener("click", async (e) => {
