@@ -11,11 +11,13 @@ import { leaderboard, levelDistribution, levelUnlocks, memberLevel } from "../..
 import { LEVEL_THRESHOLDS, LEVEL_TITLES, actionLevelAllowed, canReadInside, pointsToLevel } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 
+import { cacheControlFor } from "../../../../plugins/community/src/seo";
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityNotFound();
 const user = Astro.locals.user;
+Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const memberStatus = user ? await ensureMember(community.id, user) : null;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
