@@ -423,7 +423,7 @@ export interface GateContext {
   pending_tier: TierSlot | null;
   pending_starts_at: string | null;
 }
-export async function gateContext(userId: string | null): Promise<GateContext> {
+export async function gateContext(userId: string | null, opts: { overrides?: boolean } = {}): Promise<GateContext> {
   const empty: GateContext = { activeMember: false, tier: "standard", tier_expires_at: null,
     points: 0, level: 1, overrides: new Set(), read_only: false,
     pending_tier: null, pending_starts_at: null };
@@ -431,8 +431,11 @@ export async function gateContext(userId: string | null): Promise<GateContext> {
   const db = await getDb();
   const [{ plan, active, points }, ov] = await Promise.all([
     materializePlan(userId),
-    db.prepare("SELECT resource_type, resource_id FROM community_overrides WHERE user_id = ?")
-      .bind(userId).all<{ resource_type: string; resource_id: string }>(),
+    // Feed/search/layout never consume overrides; skip that query there.
+    opts.overrides === false
+      ? Promise.resolve({ results: [] as { resource_type: string; resource_id: string }[] })
+      : db.prepare("SELECT resource_type, resource_id FROM community_overrides WHERE user_id = ?")
+          .bind(userId).all<{ resource_type: string; resource_id: string }>(),
   ]);
   if (!active) return empty;
   return {

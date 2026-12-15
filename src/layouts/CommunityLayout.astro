@@ -12,6 +12,7 @@ import { robotsFor } from "../../plugins/community/src/seo";
 import { pendingCounts } from "../../plugins/community/src/feed";
 import { actorContext, isModeratorActor } from "../../plugins/community/src/admin-team";
 import { unreadCount } from "../../plugins/community/src/notifications";
+import { sharedCached } from "../../plugins/community/src/shared-cache";
 import Avatar from "../components/community/Avatar.astro";
 import { avatarUrlFromIdentity } from "../../plugins/community/src/rules";
 
@@ -40,9 +41,11 @@ const { title, community, memberCount, isMember, role = 0, activeTab = "communit
 // course copy) into OG/description, even for a signed-in member view.
 const isPrivate = community.visibility === "private";
 const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor] = await Promise.all([
-  rail ? railData(memberCount) : Promise.resolve(null),
-  rail ? leaderboard("30d", 5).catch(() => []) : Promise.resolve([]),
-  gateCtx ? Promise.resolve(gateCtx) : gateContext(Astro.locals.user?.id ?? null),
+  // Rail + board are identical for every viewer: 60s shared KV cache
+  // instead of 4 D1 statements per member render (HTML unchanged).
+  rail ? sharedCached("rail", () => railData(memberCount)) : Promise.resolve(null),
+  rail ? sharedCached("board30d5", () => leaderboard("30d", 5)).catch(() => []) : Promise.resolve([]),
+  gateCtx ? Promise.resolve(gateCtx) : gateContext(Astro.locals.user?.id ?? null, { overrides: false }),
   viewerStatusProp !== undefined
     ? Promise.resolve({ status: viewerStatusProp, is_owner: viewerIsOwner ? 1 : 0 })
     : Astro.locals.user ? viewerMembership(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),

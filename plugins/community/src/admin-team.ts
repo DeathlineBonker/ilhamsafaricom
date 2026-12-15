@@ -48,14 +48,22 @@ export async function actorContext(
   userId: string, role = 0, knownOwnerId?: string | null,
 ): Promise<ActorContext> {
   const db = await getDb();
-  const [ownerId, membership, mods] = await Promise.all([
+  const [ownerId, rows] = await Promise.all([
     // Pages/layout already loaded the community row; don't re-read it.
     knownOwnerId !== undefined ? Promise.resolve(knownOwnerId) : currentOwnerId(),
-    db.prepare("SELECT staff_role FROM community_memberships WHERE community_id = ? AND user_id = ?")
-      .bind(COMMUNITY_ID, userId).first<{ staff_role: number }>().catch(() => null),
-    db.prepare("SELECT category_id FROM community_moderators WHERE community_id = ? AND user_id = ?")
-      .bind(COMMUNITY_ID, userId).all<{ category_id: string }>().catch(() => ({ results: [] as { category_id: string }[] })),
+    // One statement for staff_role + moderator categories (was two).
+    db.prepare(
+      `SELECT m.staff_role AS staff_role, mod.category_id AS category_id
+       FROM (SELECT ? AS uid) u
+       LEFT JOIN community_memberships m ON m.community_id = ? AND m.user_id = u.uid
+       LEFT JOIN community_moderators mod ON mod.community_id = ? AND mod.user_id = u.uid`,
+    ).bind(userId, COMMUNITY_ID, COMMUNITY_ID)
+      .all<{ staff_role: number | null; category_id: string | null }>()
+      .catch(() => ({ results: [] as { staff_role: number | null; category_id: string | null }[] })),
   ]);
+  const membership = rows.results?.[0] ?? null;
+  const mods = { results: (rows.results ?? []).filter((r) => r.category_id)
+    .map((r) => ({ category_id: r.category_id as string })) };
   return {
     userId,
     role: Math.max(role, membership?.staff_role ?? 0),

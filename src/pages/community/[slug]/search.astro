@@ -38,7 +38,7 @@ if (q) {
 }
 const PER_PAGE = 20;
 const pageParam = Math.max(1, Math.min(500, Number(Astro.url.searchParams.get("page") ?? 1) || 1));
-const ctx = await gateContext(user?.id ?? null);
+const ctx = await gateContext(user?.id ?? null, { overrides: false });
 // Contract 4: FTS relevance + real pagination on every tab. Only the
 // active tab pays for its page; counts come from total-only queries.
 // Orchestrate step 1: hot-query IDs cached in KV 45s per audience;
@@ -56,15 +56,21 @@ const [feed, coursePage, members] = await (async () => !q
      { members: [], total: 0, page: 1, page_size: PER_PAGE }]
   : cached
   ? await Promise.all([
-      hydrateSearchPosts(cached.postIds, viewer)
-        .then((posts) => ({ posts, total: cached.feedTotal, hasMore: cached.feedHasMore })),
-      hydrateSearchCourses(cached.courseIds, user?.id ?? null)
-        .then((courses) => ({ courses, total: cached.courseTotal, page: pageParam,
-          pages: Math.max(1, Math.ceil(cached.courseTotal / PER_PAGE)) })),
-      isActiveMember
+      // Only the active tab renders; non-active totals come from cache.
+      tab === "community"
+        ? hydrateSearchPosts(cached.postIds, viewer)
+            .then((posts) => ({ posts, total: cached.feedTotal, hasMore: cached.feedHasMore }))
+        : Promise.resolve({ posts: [], total: cached.feedTotal, hasMore: cached.feedHasMore }),
+      tab === "classroom"
+        ? hydrateSearchCourses(cached.courseIds, user?.id ?? null)
+            .then((courses) => ({ courses, total: cached.courseTotal, page: pageParam,
+              pages: Math.max(1, Math.ceil(cached.courseTotal / PER_PAGE)) }))
+        : Promise.resolve({ courses: [], total: cached.courseTotal, page: pageParam,
+            pages: Math.max(1, Math.ceil(cached.courseTotal / PER_PAGE)) }),
+      tab === "members" && isActiveMember
         ? hydrateSearchMembers(cached.memberIds)
             .then((rows) => ({ members: rows, total: cached.memberTotal, page: pageParam, page_size: PER_PAGE }))
-        : Promise.resolve({ members: [], total: 0, page: 1, page_size: PER_PAGE }),
+        : Promise.resolve({ members: [], total: cached.memberTotal, page: pageParam, page_size: PER_PAGE }),
     ])
   : await Promise.all([
       listPosts(null, tab === "community" ? pageParam : 1, PER_PAGE, q, "default",

@@ -15,6 +15,7 @@ import { nextEvent } from "../../../../plugins/community/src/events";
 import { cacheControlFor, feedJsonLd } from "../../../../plugins/community/src/seo";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { gateContext } from "../../../../plugins/community/src/tiers";
+import { sharedCached } from "../../../../plugins/community/src/shared-cache";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
@@ -51,9 +52,9 @@ const sort: FeedSort = sortParam === "new" || sortParam === "top" ? sortParam : 
 // (needs gate ctx) alongside staff pending queue.
 const [upcomingEvent, ctx, memberCount, categories] = await Promise.all([
   privateGate ? Promise.resolve(null) : nextEvent(user?.id ?? null).catch(() => null),
-  gateContext(user?.id ?? null),
+  gateContext(user?.id ?? null, { overrides: false }),
   countMembers(community.id),
-  privateGate ? Promise.resolve([]) : listCategories(),
+  privateGate ? Promise.resolve([]) : sharedCached("categories", () => listCategories()),
 ]);
 const [feed, pending] = await Promise.all([
   privateGate ? Promise.resolve({ posts: [], total: 0, hasMore: false })
@@ -96,7 +97,7 @@ const composerGate = privateGate ? null
 const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`;
 ---
 
-<CommunityLayout gateCtx={ctx}
+<CommunityLayout gateCtx={ctx} viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id}
   title={community.name}
   community={community}
   memberCount={memberCount}
