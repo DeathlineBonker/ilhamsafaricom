@@ -6,11 +6,7 @@ import type { APIRoute } from "astro";
 import { COMMUNITY_ID } from "../../../../plugins/community/src/constants";
 import { ensureMember } from "../../../../plugins/community/src/store";
 import { TIER_SLOTS, safeErrorMessage, type TierSlot } from "../../../../plugins/community/src/rules";
-import {
-  communityOrderView, createCommunityOrder, registerCommunityPaymentHandler,
-} from "../../../../plugins/community/src/payment-adapter";
-registerCommunityPaymentHandler();
-import { payPath } from "../../../../plugins/payment/src/api";
+import { createCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../lib/ratelimit";
 
 export const prerender = false;
@@ -35,7 +31,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       // (/pay/<id>) is where the buyer chooses how to pay.
       const order = await createCommunityOrder(user, body.tier as TierSlot, undefined, body.offer_id,
         { downgrade_mode: body.downgrade_mode === "immediate" ? "immediate" : "scheduled" });
-      return json({ order: communityOrderView(order), pay_url: payPath(order.id) });
+      return json({ order, pay_url: order.payUrl });
     }
     if (body.action === "schedule-downgrade") {
       const { scheduleDowngrade } = await import("../../../../plugins/community/src/tiers");

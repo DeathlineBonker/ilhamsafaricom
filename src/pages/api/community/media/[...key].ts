@@ -16,8 +16,10 @@ export const GET: APIRoute = async ({ params, locals }) => {
   if (!key.startsWith("community/") || key.includes("..")) {
     return new Response("Not found", { status: 404 });
   }
-  // Private prefix (payment proof): uploader or staff only, never
-  // world-readable, never shared-cached.
+  // Private prefix (LEGACY payment proof, written before the cashier
+  // service took proof over): read-only transition so old proof links
+  // keep working for uploader/staff; new proof is payment-owned and
+  // never lands here. Never world-readable, never shared-cached.
   if (key.startsWith("community/private/")) {
     const user = locals.user;
     if (!user) return new Response("Not found", { status: 404 });

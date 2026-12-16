@@ -140,10 +140,12 @@ describe("Henry decisions: 3 breakpoints, sheet dialogs, shared plugin skin", ()
     const skin = read("../../../src/styles/plugin-admin.css");
     expect(skin).toContain(".pay-root,.mk-root,.ei-root,.ca-root");
     expect(skin).toContain("--pa-sage:var(--color-brand,light-dark(#3F5244,#7C9282))");
-    for (const p of ["../../payment/src/admin.tsx", "../../mailketing/src/admin.tsx",
+    for (const p of ["../../mailketing/src/admin.tsx",
       "../../email-inbox/src/admin.tsx", "../../connected-apps/src/admin.tsx"]) {
       expect(read(p)).toContain("plugin-admin.css?raw");
     }
+    // Payment admin is standalone by contract P6 (no site CSS import).
+    expect(read("../../payment/src/admin.tsx")).not.toContain("plugin-admin.css");
     expect(read("../../connected-apps/src/admin.tsx")).toContain('className="ca-root space-y-6"');
   });
 });

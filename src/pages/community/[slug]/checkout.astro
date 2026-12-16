@@ -12,12 +12,13 @@ import { TIER_LABELS, durationLabel, planBenefitLines, soldPlanSlots, type TierS
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement } from "../../../../plugins/community/src/tiers";
 import { previewCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
+import { payPath } from "../../../../plugins/payment/src/public";
 import { planBenefits } from "../../../../plugins/community/src/resources";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const orderId = Astro.url.searchParams.get("order");
-if (orderId) return Astro.redirect(`/pay/${encodeURIComponent(orderId)}`);
+if (orderId) return Astro.redirect(payPath(orderId));
 const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
 const user = Astro.locals.user;

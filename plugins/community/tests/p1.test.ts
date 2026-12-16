@@ -25,7 +25,8 @@ describe("P1-13 generic client errors", () => {
   });
   test("feed + payment routes use the safe mapper", () => {
     expect(src("src/pages/api/community/feed.ts")).toContain("safeErrorMessage");
-    expect(src("src/pages/api/payment.ts")).toContain("safePaymentError");
+    // Payment route is a thin forwarder; safe errors live in the plugin.
+    expect(src("src/pages/api/payment.ts")).toContain("handlePaymentRequest(request,");
   });
 });
 
@@ -82,7 +83,7 @@ describe("P1-12 rate-limit buckets + IP trust", () => {
     const bindings = Object.values(RATE_LIMITS).map((r) => r.binding);
     expect(new Set(bindings).size).toBe(bindings.length);
     expect(src("src/pages/api/community/plan.ts")).toContain('"createOrder"');
-    expect(src("src/pages/api/payment.ts")).toContain('"webhook"');
+    expect(src("src/pages/api/payment.ts")).toContain("handlePaymentRequest");
   });
   test("x-forwarded-for is not trusted; cf-connecting-ip is", () => {
     const spoof = new Request("https://x.test", { headers: { "x-forwarded-for": "1.2.3.4" } });
@@ -97,7 +98,7 @@ describe("P1-7/10/14 flow wiring", () => {
     const co = src("src/pages/community/[slug]/checkout.astro");
     expect(co).not.toContain("createOrder(");
     expect(co).toContain('action: "create-order"');
-    expect(co).toContain("/pay/${encodeURIComponent(orderId)}"); // old order links -> payment page
+    expect(co).toContain("payPath(orderId)"); // old order links -> payment page via public door
     const pay = src("plugins/payment/src/PayPage.astro");
     expect(pay).toContain("check_error"); // Moota outage surfaced
     expect(pay).toContain("Do <strong>not</strong>"); // expired: don't pay again

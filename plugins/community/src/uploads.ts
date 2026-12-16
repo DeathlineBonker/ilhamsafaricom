@@ -5,8 +5,9 @@
 // (ED-22): plain body/description AND Portable Text body_pt/
 // description_pt for posts, comments, reviews, quest submissions,
 // lessons, courses, events and quests — an image embedded in a body
-// must never be deleted as an orphan — plus covers, post image and
-// payment proof.
+// must never be deleted as an orphan — plus covers and post image.
+// Payment proof is the cashier's (payment plugin owns its storage,
+// retention and deletion); this scan never reads payment tables.
 import { getDb } from "./store";
 
 export const MEMBER_DAILY_UPLOADS = 20;
@@ -17,7 +18,8 @@ export function isOrphan(
   key: string, referenced: Set<string>, uploadedAt: Date, now = new Date(),
 ): boolean {
   if (referenced.has(key)) return false;
-  // Private files (payment proof) are evidence: never orphan-deleted.
+  // Private prefix = legacy payment proof (pre-cashier-service):
+  // payment owns it, community orphan cleanup never deletes it.
   if (key.startsWith("community/private/")) return false;
   return now.getTime() - uploadedAt.getTime() > ORPHAN_GRACE_DAYS * 86400000;
 }
@@ -71,7 +73,6 @@ export const ORPHAN_REFERENCE_QUERIES: string[] = [
   "SELECT cover_url AS u FROM community WHERE cover_url != ''",
   mediaLike("community", "description"),
   mediaLike("community", "description_pt"),
-  "SELECT proof_url AS u FROM payment_orders WHERE proof_url IS NOT NULL AND proof_url != ''",
 ];
 
 export async function uploadQuotaExceeded(userId: string, bytes: number): Promise<boolean> {

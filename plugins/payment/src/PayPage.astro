@@ -1,60 +1,109 @@
 ---
 // Payment plugin's own buyer page (hosted at /pay/<order> by a thin site
 // route — EmDash plugins cannot mount public pages). Generic: renders any
-// selling plugin's order from its snapshot. Method selection, exact total,
-// bank details, proof upload and status all live here, not in the seller.
-import { PAYMENT_METHODS, parseSnapshot, type PaymentMethod } from "./api";
-import { formatIdr } from "./moota";
-import type { Order } from "./orders";
+// selling plugin's order from its snapshot. Authorization (session owner,
+// payment admin, or guest order token from the order email), method
+// selection, exact total, bank details, proof upload and status all live
+// here, not in the seller. Proof uploads go to payment's own endpoint
+// (/api/payment), never to a selling plugin.
+import {
+  PAYMENT_METHODS, availableMethods, isPaymentTeam, parseMethodPrefs,
+  parseSnapshot, resolveReturnUrl, type PaymentMethod,
+} from "./api";
+import { getOrder, paymentSettings, type Order } from "./orders";
+import { verifyGuestToken } from "./public";
+import { formatIdr } from "./format";
 
 interface Props {
-  order: Order;
-  methods: PaymentMethod[];
-  bank: { configured: boolean; name: string; accountNumber: string; accountName: string };
-  returnHref: string;
+  orderId: string;
+  /** Guest order token from the ?t= link in the order email. */
+  guestToken?: string;
+  /** Session user from the host route, if signed in. */
+  user?: { id: string; role?: number | null } | null;
+  origin: string;
+  signInHref?: string;
 }
-const { order, methods, bank, returnHref } = Astro.props;
-const snapshot = parseSnapshot(order.product_snapshot);
-const title = snapshot?.title ?? order.product_title ?? "Purchase";
-const benefits = snapshot?.benefits ?? [];
-const hosted = ["xendit", "mayar", "stripe", "singapay"].includes(order.method);
-const bankMethod = order.method === "manual-bank" || order.method === "moota";
-const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
+const { orderId, guestToken = "", user = null, origin, signInHref } = Astro.props;
+
+let order: Order | null = orderId ? await getOrder(orderId).catch(() => null) : null;
+let authorized = !!order && !!user &&
+  (order.user_id === user.id || isPaymentTeam(user));
+if (order && !authorized && guestToken) {
+  // Token verified against the order's stored hash by payment itself,
+  // never trusted from the URL alone.
+  authorized = await verifyGuestToken(order, guestToken).catch(() => false);
+}
+const view: Order | null = authorized ? order : null;
+
+const snapshot = view ? parseSnapshot(view.product_snapshot) : null;
+const title = snapshot?.title ?? view?.product_title ?? "Purchase";
+// Neutral display lines; legacy snapshots carry them as benefits.
+const benefits: string[] =
+  (snapshot as any)?.displayLines ?? snapshot?.benefits ?? [];
+const description: string | undefined = snapshot?.description;
+const hosted = !!view && ["xendit", "mayar", "stripe", "singapay"].includes(view.method);
+const bankMethod = !!view && (view.method === "manual-bank" || view.method === "moota");
+const expiresLabel = view ? new Date(view.expires_at).toLocaleString("en-GB", {
   timeZone: "Asia/Makassar", day: "numeric", month: "short", year: "numeric",
   hour: "2-digit", minute: "2-digit",
-}) + " WITA";
+}) + " WITA" : "";
+const settings = view ? await paymentSettings().catch(() => null) : null;
+const methods: PaymentMethod[] = settings ? availableMethods(
+  { bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured,
+    xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured,
+    stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured },
+  parseMethodPrefs(settings.disabledMethods, settings.methodOrder)) : [];
+const bank = settings
+  ? { configured: settings.bankConfigured, name: settings.bankName,
+      accountNumber: settings.bankAccountNumber, accountName: settings.bankAccountName }
+  : { configured: false, name: "", accountNumber: "", accountName: "" };
+const returnHref = view ? resolveReturnUrl(view, origin) : "/";
 ---
-<section class="pay" data-order={order.id}>
+{view ? (
+<section class="pay" data-order={view.id} data-guest-token={guestToken || undefined}>
   <p class="pay-eyebrow">Payment</p>
   <h1 class="pay-title">{title}</h1>
   {snapshot?.periodLabel && <p class="pay-period">{snapshot.periodLabel}</p>}
-  {order.status === "paid" && (
+  {description && <p class="pay-period">{description}</p>}
+  {view.status === "paid" && (
     <div class="pay-card">
       <p class="pay-paid">Paid ✓</p>
-      {order.fulfillment_status === "failed"
+      {view.fulfillment_status === "failed"
         ? <p>Payment received. Activating your purchase needs an admin retry — contact the admin with this page link; do not pay again.</p>
         : <p>Your payment is confirmed. Thank you.</p>}
       <a class="pay-btn" href={returnHref}>Continue</a>
     </div>
   )}
 
-  {(order.status === "cancelled" || order.status === "refunded") && (
+  {view.status === "cancelled" && (
     <div class="pay-card">
-      <p><strong>Order {order.status}.</strong></p>
+      <p><strong>Order cancelled.</strong></p>
       <p class="pay-note">There is nothing to pay on this order. If you already transferred, do not transfer again — contact the admin with your proof.</p>
       <a class="pay-btn" href={returnHref}>Continue</a>
     </div>
   )}
 
-  {order.status === "expired" && (
+  {view.status === "refunded" && (
+    <div class="pay-card">
+      <p><strong>Order refunded.</strong></p>
+      <p class="pay-note">There is nothing to pay on this order, and anything it
+        granted has been revoked. Refunds are sent back <strong>manually by the
+        admin</strong> — the payment provider does not return the money
+        automatically — so it can take a little while to arrive. If it has not
+        arrived yet, contact the admin with this page link; do not pay again.</p>
+      <a class="pay-btn" href={returnHref}>Continue</a>
+    </div>
+  )}
+
+  {view.status === "expired" && (
     <div class="pay-card">
       <p><strong>This order expired.</strong></p>
       {bankMethod ? (<>
-        <p class="pay-note">Already transferred {formatIdr(order.total)}? Do <strong>not</strong> transfer
+        <p class="pay-note">Already transferred {formatIdr(view.total)}? Do <strong>not</strong> transfer
           again. Late transfers are matched automatically for 72 hours after expiry — tap check below.
           After that, upload your proof here and the admin can activate this same order.</p>
         <button class="pay-btn" id="pay-check" type="button">I already paid — check now</button>
-        {order.proof_url && <p class="pay-note">Proof submitted ✓ — waiting for admin confirmation. You can replace it below.</p>}
+        {view.proof_url && <p class="pay-note">Proof submitted ✓ — waiting for admin confirmation. You can replace it below.</p>}
         <label class="pay-note">Transfer proof image
           <input type="file" id="pay-proof" accept="image/png,image/jpeg,image/webp" /></label>
         <button class="pay-btn" id="pay-paid" type="button">I have paid — submit proof</button>
@@ -66,28 +115,28 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
     </div>
   )}
 
-  {order.status === "pending" && (
+  {view.status === "pending" && (
     <div class="pay-card">
       <div class="pay-amount-row">
-        <p class="pay-amount">{formatIdr(order.method === "unselected" ? order.amount_idr : order.total)}</p>
-        {bankMethod && <button type="button" class="pay-copy" data-copy={String(order.total)} aria-label="Copy exact total">Copy total</button>}
+        <p class="pay-amount">{formatIdr(view.method === "unselected" ? view.amount_idr : view.total)}</p>
+        {bankMethod && <button type="button" class="pay-copy" data-copy={String(view.total)} aria-label="Copy exact total">Copy total</button>}
       </div>
-      {order.proof_url
+      {view.proof_url
         ? <p class="pay-note"><strong>Status: Proof submitted</strong> — waiting for admin confirmation. Do not transfer again.</p>
-        : order.method === "unselected"
+        : view.method === "unselected"
         ? <p class="pay-note"><strong>Status: Pending</strong> — choose how to pay. Bank transfer adds a
             small unique code to the total so your payment is matched automatically. This order expires {expiresLabel}.</p>
         : <p class="pay-note"><strong>Status: Pending</strong> — waiting for your payment.
-            Method: <strong>{PAYMENT_METHODS[order.method as keyof typeof PAYMENT_METHODS]?.label ?? order.method}</strong>.
+            Method: <strong>{PAYMENT_METHODS[view.method as keyof typeof PAYMENT_METHODS]?.label ?? view.method}</strong>.
             This order expires {expiresLabel}.</p>}
 
-      {!order.proof_url && order.method === "unselected" && methods.length > 0 && (
+      {!view.proof_url && view.method === "unselected" && methods.length > 0 && (
         <>
           <p class="pay-label">Payment method</p>
           <div class="pay-methods" role="radiogroup" aria-label="Payment method">
             {methods.map((m) => (
               <label class="pay-method">
-                <input type="radio" name="pay-method" value={m.id} checked={order.method === m.id} />
+                <input type="radio" name="pay-method" value={m.id} checked={view.method === m.id} />
                 <span><strong>{m.label}</strong><small>{m.detail}</small></span>
               </label>
             ))}
@@ -101,10 +150,10 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
 
       {hosted && (
         <>
-          <p class="pay-note">Pay securely with {PAYMENT_METHODS[order.method as keyof typeof PAYMENT_METHODS]?.label ?? order.method}.
+          <p class="pay-note">Pay securely with {PAYMENT_METHODS[view.method as keyof typeof PAYMENT_METHODS]?.label ?? view.method}.
             Your purchase activates automatically after payment.</p>
-          {order.provider_invoice_url
-            ? <a class="pay-btn" href={order.provider_invoice_url}>Pay now</a>
+          {view.provider_invoice_url
+            ? <a class="pay-btn" href={view.provider_invoice_url}>Pay now</a>
             : <p class="pay-error">Invoice is being prepared — refresh shortly.</p>}
           <p class="pay-note">Already paid? Confirmation is automatic — refresh this page shortly.</p>
         </>
@@ -113,7 +162,7 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
       {bankMethod && (
         <>
           <p class="pay-note">Transfer the <strong>exact total</strong> above
-            ({formatIdr(order.amount_idr)} + unique code {order.unique_code}).
+            ({formatIdr(view.amount_idr)} + unique code {view.unique_code}).
             The unique code is how your payment is matched.</p>
           {bank.configured ? (
             <dl class="pay-bank">
@@ -122,7 +171,7 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
               <div><dt>Account name</dt><dd>{bank.accountName}</dd></div>
             </dl>
           ) : <p class="pay-error">Bank account is not configured yet. Contact the admin before paying.</p>}
-          {order.method === "moota" ? (
+          {view.method === "moota" ? (
             <>
               <p class="pay-note">After transferring, tap below — confirmation is automatic once the mutation arrives.</p>
               <button class="pay-btn" id="pay-check" type="button">I have paid — check now</button>
@@ -131,7 +180,7 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
             <>
               <p class="pay-note">After transferring, upload your transfer proof and tap I have paid.
                 The admin is notified, checks it against the bank, and activates your purchase.</p>
-              {order.proof_url && <p class="pay-note">Proof submitted ✓ — waiting for admin confirmation. You can replace it below.</p>}
+              {view.proof_url && <p class="pay-note">Proof submitted ✓ — waiting for admin confirmation. You can replace it below.</p>}
               <label class="pay-note">Transfer proof image
                 <input type="file" id="pay-proof" accept="image/png,image/jpeg,image/webp" /></label>
               <button class="pay-btn" id="pay-paid" type="button">I have paid — submit proof</button>
@@ -139,13 +188,13 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
           )}
         </>
       )}
-      {!order.proof_url && order.method !== "unselected" && methods.length > 0 && (
+      {!view.proof_url && view.method !== "unselected" && methods.length > 0 && (
         <details class="pay-change">
           <summary>Change payment method</summary>
           <div class="pay-methods" role="radiogroup" aria-label="Payment method">
             {methods.map((m) => (
               <label class="pay-method">
-                <input type="radio" name="pay-method" value={m.id} checked={order.method === m.id} />
+                <input type="radio" name="pay-method" value={m.id} checked={view.method === m.id} />
                 <span><strong>{m.label}</strong><small>{m.detail}</small></span>
               </label>
             ))}
@@ -167,6 +216,21 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
     </details>
   )}
 </section>
+) : (
+  <section class="pay">
+    <p class="pay-eyebrow">Payment</p>
+    <h1 class="pay-title">Order not found</h1>
+    <div class="pay-card">
+      <p class="pay-note">This order may belong to another account, the link may
+        be wrong, or the guest link from your order email may have expired.
+        No payment was taken by opening this page.</p>
+      <p class="pay-note">Bought as a guest? Open the payment link from your
+        order email again — it carries your access token.</p>
+      {signInHref && <a class="pay-btn" href={signInHref}>Sign in</a>}
+      <a class="pay-link" href="/">Go home</a>
+    </div>
+  </section>
+)}
 <script>
   const box = document.querySelector<HTMLElement>(".pay");
   // N3: copy account number / exact total (raw digits) instead of
@@ -190,11 +254,18 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
     });
   });
   const status = document.getElementById("pay-status");
+  // Guest buyers authorize with the order token from their email link;
+  // signed-in buyers authorize with their session cookie. Both ride
+  // along on every action so either door works.
+  const guestToken = box?.dataset.guestToken ?? "";
+  const withToken = (body: Record<string, unknown>) => guestToken
+    ? { ...body, guest_token: guestToken }
+    : body;
   const post = async (body: Record<string, unknown>) => {
     const res = await fetch("/api/payment", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(withToken(body)),
     });
     return { res, data: (await res.json().catch(() => ({}))) as any };
   };
@@ -231,13 +302,31 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
     if (!file) { status.textContent = "Choose your transfer proof image first."; return; }
     paidBtn.disabled = true; status.textContent = "Uploading proof…";
     try {
-      const form = new FormData(); form.append("file", file); form.append("purpose", "proof");
-      const up = await fetch("/api/community/upload", { method: "POST", headers: { "X-EmDash-Request": "1" }, body: form });
-      const upData = await up.json() as { data?: { url?: string }; error?: { message?: string } };
-      if (!up.ok || !upData.data?.url) throw new Error(upData.error?.message ?? "Upload failed");
-      const { res, data } = await post({ action: "submit-proof", order_id: box.dataset.order, proof_url: upData.data.url });
-      if (!res.ok || !data.ok) throw new Error(data.error ?? "Submit failed");
-      status.textContent = "Proof submitted ✓ Admin notified — your purchase activates after confirmation.";
+      // Proof belongs to payment: upload straight to payment's own
+      // endpoint, authorized by session or guest token. The handler
+      // either submits in one step (returns the order) or returns a
+      // proof_url to confirm with submit-proof.
+      const form = new FormData();
+      form.append("action", "upload-proof");
+      form.append("order_id", box.dataset.order ?? "");
+      if (guestToken) form.append("guest_token", guestToken);
+      form.append("file", file);
+      const up = await fetch("/api/payment", { method: "POST", headers: { "X-EmDash-Request": "1" }, body: form });
+      const upData = await up.json().catch(() => ({})) as {
+        ok?: boolean; order?: unknown; proof_url?: string;
+        data?: { url?: string }; error?: string | { message?: string };
+      };
+      const upError = typeof upData.error === "string" ? upData.error : upData.error?.message;
+      if (!up.ok || upData.ok === false) throw new Error(upError ?? "Upload failed");
+      const proofUrl = upData.proof_url ?? upData.data?.url;
+      if (!upData.order && proofUrl) {
+        const { res, data } = await post({ action: "submit-proof", order_id: box.dataset.order, proof_url: proofUrl });
+        if (!res.ok || !data.ok) throw new Error(data.error ?? "Submit failed");
+      } else if (!upData.order && !proofUrl) {
+        throw new Error(upError ?? "Upload failed");
+      }
+      status.textContent = "Proof submitted \u2713 Admin notified \u2014 your purchase activates after confirmation.";
+      setTimeout(() => location.reload(), 1200);
     } catch (e) { status.textContent = e instanceof Error ? e.message : "Submit failed. Try again."; }
     paidBtn.disabled = false;
   });

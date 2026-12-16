@@ -6,12 +6,11 @@ import {
   inviteGrantNeeded, planTransition, requireExplicitDuration, resolvePlan,
 } from "../src/rules";
 import {
-  communityDedupeKey, communityOrderMetadata, communityOrderView,
+  communityDedupeKey, communityOrderMetadata,
   parseCommunityOrderGrant, COMMUNITY_RETURN_URL,
 } from "../src/payment-adapter";
 import { effectiveTierSql } from "../src/schema";
-import type { ConfirmedOrder } from "../../payment/src/api";
-import type { Order } from "../../payment/src/orders";
+import type { ConfirmedOrder } from "../../payment/src/public";
 
 const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
 const now = new Date("2026-12-14T00:00:00Z");
@@ -75,10 +74,14 @@ describe("inviteGrantNeeded (one plan)", () => {
 });
 
 const confirmed = (over: Partial<ConfirmedOrder>): ConfirmedOrder => ({
-  id: "order-1", sourcePlugin: "community", productRef: "premium",
-  userId: "u1", buyerEmail: "a@b.c", buyerName: "A",
-  snapshot: null, metadata: {}, currency: "IDR",
-  amountIdr: 100000, total: 100000, method: "manual-bank", ...over,
+  id: "order-1", orderId: "order-1", sourcePlugin: "community", seller: "community",
+  productRef: "premium", userId: "u1", buyerEmail: "a@b.c", email: "a@b.c", buyerName: "A",
+  product: null, snapshot: null,
+  buyer: { userId: "u1", email: "a@b.c", name: "A" },
+  metadata: {}, currency: "IDR", amountIdr: 100000, amount: 100000, total: 100000, method: "manual-bank",
+  status: "paid", createdAt: "2026-12-16T00:00:00Z",
+  paidAt: "2026-12-16T00:00:00Z", proof: null,
+  expiresAt: "2026-12-17T00:00:00Z", ...over,
 });
 
 describe("parseCommunityOrderGrant (adapter fulfillment)", () => {
@@ -92,12 +95,9 @@ describe("parseCommunityOrderGrant (adapter fulfillment)", () => {
       metadata: { community_id: "sdq", tier: "premium", duration_days: null },
     })).durationDays).toBeNull();
   });
-  test("legacy order: snapshot fallback (synthesized from legacy columns)", () => {
+  test("tier falls back to product ref when metadata has no tier", () => {
     expect(parseCommunityOrderGrant(confirmed({
-      snapshot: {
-        sourcePlugin: "community", productRef: "premium", title: "Premium membership",
-        benefits: [], amountIdr: 100000, offerId: "o1", durationDays: 30,
-      },
+      metadata: { community_id: "sdq", offer_id: "o1", duration_days: 30 },
     }))).toMatchObject({ userId: "u1", slot: "premium", durationDays: 30 });
   });
   test("missing duration fails fulfillment instead of silent lifetime", () => {
@@ -105,7 +105,7 @@ describe("parseCommunityOrderGrant (adapter fulfillment)", () => {
   });
   test("guest order and foreign community are refused", () => {
     expect(() => parseCommunityOrderGrant(confirmed({
-      userId: null, metadata: { tier: "premium", duration_days: 30 },
+      buyer: { userId: null, email: "guest@b.c", name: "" }, metadata: { tier: "premium", duration_days: 30 },
     }))).toThrow("no member");
     expect(() => parseCommunityOrderGrant(confirmed({
       metadata: { community_id: "other", tier: "premium", duration_days: 30 },
@@ -122,26 +122,37 @@ describe("adapter order building helpers", () => {
     expect(communityDedupeKey("u1", "vip", "off1")).toBe("community:u1:vip:off1");
     expect(COMMUNITY_RETURN_URL).toBe("/community/sdq/plans");
   });
-  test("compat view fills legacy tier fields from metadata", () => {
-    const view = communityOrderView({
-      id: "o1", community_id: null, tier: null, product_ref: "premium",
-      offer_id: null, duration_days: null,
-      metadata: JSON.stringify({ community_id: "sdq", tier: "premium", offer_id: "off1", duration_days: 30 }),
-    } as unknown as Order);
-    expect(view.tier).toBe("premium");
-    expect(view.community_id).toBe("sdq");
-    expect(view.offer_id).toBe("off1");
-    expect(view.duration_days).toBe(30);
+  test("adapter uses only the payment public door, no cashier email/table", () => {
+    const a = src("plugins/community/src/payment-adapter.ts");
+    expect(a).toContain('from "../../payment/src/public"');
+    expect(a).not.toContain("payment/src/api");
+    expect(a).not.toContain("payment/src/orders");
+    expect(a).not.toContain("payment_orders");
+    expect(a).not.toContain("as any");
+    expect(a).toContain("registerSeller(COMMUNITY_SOURCE_PLUGIN");
+    expect(a).toContain("onPaid: fulfillCommunityOrder");
+    expect(a).toContain("onRefund: refundCommunityOrder");
+    expect(a).toContain("onProofRejected: rejectCommunityProof");
+    // Cashier emails are payment's; only product plan-active remains.
+    expect(a).not.toContain("order_created");
+    expect(a).not.toContain("notifyRefund");
+    expect(a).not.toContain("notifyProofRejected");
+    expect(a).toContain("notifyPlanActive");
   });
 });
 
 describe("one-plan wiring (source guards)", () => {
-  test("handler registered in createPlugin and payment route isolate", () => {
+  test("ONE declarative registration at plugin activation, nowhere else", () => {
     expect(src("plugins/community/src/plugin.ts")).toContain("registerCommunityPaymentHandler()");
-    expect(src("src/pages/api/payment.ts")).toContain("registerCommunityPaymentHandler()");
+    // No other registration points in community/site seller files.
+    for (const f of ["src/pages/api/community/plan.ts",
+      "src/pages/community/[slug]/checkout.astro",
+      "plugins/community/src/email.ts", "plugins/community/src/uploads.ts"])
+      expect(src(f)).not.toContain("registerCommunityPaymentHandler");
     expect(src("src/pages/api/community/plan.ts")).toContain("createCommunityOrder");
-    expect(src("src/pages/api/payment.ts")).not.toContain("createCommunityOrder");
-    expect(src("src/pages/api/payment.ts")).not.toContain("createOrder(user");
+    expect(src("src/pages/api/community/plan.ts")).toContain("order.payUrl");
+    expect(src("src/pages/api/community/plan.ts")).not.toContain("payment/src/");
+    expect(src("src/pages/community/[slug]/checkout.astro")).toContain("payPath(orderId)");
   });
   test("no silent-lifetime grant paths remain (only revoke/leave reset)", () => {
     for (const f of ["invites.ts", "members.ts", "payment-adapter.ts"]) {
