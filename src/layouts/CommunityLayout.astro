@@ -12,9 +12,7 @@ import { leaderboard } from "../../plugins/community/src/gamification";
 import { robotsFor } from "../../plugins/community/src/seo";
 import { pendingCounts } from "../../plugins/community/src/feed";
 import { actorContext, isModeratorActor } from "../../plugins/community/src/admin-team";
-import { listNotifications, unreadCount } from "../../plugins/community/src/notifications";
-import { referralStats } from "../../plugins/community/src/referral";
-import { getPrefs } from "../../plugins/community/src/email";
+import { unreadCount } from "../../plugins/community/src/notifications";
 import { longDate } from "../../plugins/community/src/dates";
 import { TIER_LABELS } from "../../plugins/community/src/rules";
 import { sharedCached } from "../../plugins/community/src/shared-cache";
@@ -45,7 +43,7 @@ const { title, community, memberCount, isMember, role = 0, activeTab = "communit
 // Entitlement: private community meta never carries page content (post body,
 // course copy) into OG/description, even for a signed-in member view.
 const isPrivate = community.visibility === "private";
-const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, railTiers, bellItems, referral, prefs] = await Promise.all([
+const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, railTiers] = await Promise.all([
   // Rail + board are identical for every viewer: 60s shared KV cache
   // instead of 4 D1 statements per member render (HTML unchanged).
   rail ? sharedCached("rail", () => railData(memberCount)) : Promise.resolve(null),
@@ -55,19 +53,16 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, ra
     ? Promise.resolve({ status: viewerStatusProp, is_owner: viewerIsOwner ? 1 : 0 })
     : Astro.locals.user ? viewerMembership(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),
   // Slice 4: staff see queue badges on the tabs where they act.
-  (Astro.locals.user?.role ?? 0) >= 20
+  !focus && (Astro.locals.user?.role ?? 0) >= 20
     ? pendingCounts().catch(() => ({ moderation: 0, quests: 0 }))
     : Promise.resolve({ moderation: 0, quests: 0 }),
-  Astro.locals.user ? unreadCount(Astro.locals.user.id) : Promise.resolve(0),
-  Astro.locals.user ? actorContext(Astro.locals.user.id, Astro.locals.user.role ?? 0,
+  !focus && Astro.locals.user ? unreadCount(Astro.locals.user.id) : Promise.resolve(0),
+  !focus && Astro.locals.user ? actorContext(Astro.locals.user.id, Astro.locals.user.role ?? 0,
     community.owner_user_id ?? undefined).catch(() => null) : Promise.resolve(null),
   // Rail join price: same tier source as About/Plans, shared-cached.
   rail && !isMember ? sharedCached("tiers", () => listTiers()).catch(() => []) : Promise.resolve([]),
-  // Tahap 2.5 Skool shell: bell dropdown + settings modal live in the
-  // shell, so their data loads with it (member only, fail-open).
-  Astro.locals.user && isMember ? listNotifications(Astro.locals.user.id, 1).then((r) => r.items.slice(0, 12)).catch(() => []) : Promise.resolve([]),
-  Astro.locals.user && isMember ? referralStats(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),
-  Astro.locals.user && isMember ? getPrefs(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),
+  // Perf Stage C: bell items / referral / prefs are lazy — loaded
+  // from /api/community/shell on first open, not on every render.
 ]);
 // Manage menu only for staff/owner/assigned moderators — never ordinary
 // members (truthful role from membership + moderator assignment, not a
@@ -98,12 +93,11 @@ const NOTICES: Record<string,string> = {
   "join-unavailable": "Joining is not available for this account right now. Contact the admin if you think this is a mistake.",
 };
 const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
-const referralLink = referral?.code ? `${Astro.url.origin}${base}/join?ref=${referral.code}` : "";
 const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 ---
 
 <Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.description} image={isPrivate ? community.cover_url || null : image || community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false}>
-  <section class:list={["cm", { "cm--focus": focus }]} data-editor-account={Astro.locals.user?.id ?? "anon"}>
+  <section class:list={["cm", { "cm--focus": focus }]} data-editor-account={Astro.locals.user?.id ?? "anon"} data-community-base={base}>
     {!focus && (
     <div class="cm__head">
       <a class="cm__identity" href={base} aria-label={`${community.name} home`}>
@@ -127,12 +121,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
           </summary>
           <div class="cm__bell-pop" role="menu" aria-label="Notifications">
             <div class="cm__bell-head"><strong>Notifications</strong>{unread > 0 && <button type="button" data-bell-read>Mark all as read</button>}</div>
-            {bellItems.length === 0
-              ? <p class="cm__bell-empty">No notifications yet.</p>
-              : <ul class="cm__bell-list">{bellItems.map((n) => (
-                  <li class:list={["cm__bell-item", { "cm__bell-item--unread": !n.read_at }]}>
-                    <a href={n.href || base}>{n.actor_name && <strong>{n.actor_name} </strong>}{n.text}</a>
-                  </li>))}</ul>}
+            <ul class="cm__bell-list" data-bell-list><li class="cm__bell-empty">Loading…</li></ul>
             <a class="cm__bell-all" href={`${base}/notifications`}>See all notifications</a>
           </div>
         </details>
@@ -239,17 +228,14 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       <div class="cm__settings-body">
         <section data-settings-panel="invite">
           <h2>Invite members</h2>
-          {referral?.enabled && referralLink ? <>
-            <p>Share your link. When a friend joins and first pays for Premium or VIP, you get <strong>{referral.rewardDays} days</strong> of the same plan, added to your expiry.</p>
-            <div class="cm__invite-row"><input id="cm-invite-link" readonly value={referralLink} aria-label="Your invite link" /><button type="button" id="cm-invite-copy">Copy</button></div>
-            <p class="cm__settings-note">{referral.joined} joined through your link · {referral.paying} paying · {referral.daysEarned} reward days earned</p>
-          </> : <p>Share {community.name} with this link:</p>}
-          {!(referral?.enabled && referralLink) && <div class="cm__invite-row"><input id="cm-invite-link" readonly value={`${Astro.url.origin}${base}/about`} aria-label="Community link" /><button type="button" id="cm-invite-copy">Copy</button></div>}
+          <p data-invite-copy>Share {community.name} with this link:</p>
+          <div class="cm__invite-row"><input id="cm-invite-link" readonly value={`${Astro.url.origin}${base}/about`} aria-label="Your invite link" /><button type="button" id="cm-invite-copy">Copy</button></div>
+          <p class="cm__settings-note" data-invite-stats hidden></p>
         </section>
         <section data-settings-panel="notifications" hidden>
           <h2>Notifications</h2>
-          {prefs && [["email_all","All community email",prefs.email_all],["announcements","Admin announcements",prefs.announcements],["quests","Quest updates",prefs.quests],["events","Event reminders",prefs.events],["comments","Comments on my posts",prefs.comments],["level_up","Level up",prefs.level_up]].map(([key,label,on]) => (
-            <label class="cm__pref"><span>{label}</span><input type="checkbox" data-cm-pref={key} checked={on as boolean} /></label>
+          {[["email_all","All community email"],["announcements","Admin announcements"],["quests","Quest updates"],["events","Event reminders"],["comments","Comments on my posts"],["level_up","Level up"]].map(([key,label]) => (
+            <label class="cm__pref"><span>{label}</span><input type="checkbox" data-cm-pref={key} disabled /></label>
           ))}
           <p class="cm__settings-note">Transactional email (invites, payments, moderation, security) always sends. <a href={`${base}/notifications`}>All notification settings</a></p>
         </section>
@@ -315,6 +301,48 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // modal, post hybrid modal, image lightbox. Pages stay pages for
   // search/plans; /pay stays a page (payment plugin boundary).
   const bell = document.querySelector<HTMLDetailsElement>(".cm__bell-wrap");
+  // Perf Stage C: bell/settings data loads on first open only.
+  const communityBase = document.querySelector<HTMLElement>(".cm")?.dataset.communityBase ?? "/community/sdq";
+  let bellLoaded = false;
+  const loadBell = async () => {
+    if (bellLoaded) return; bellLoaded = true;
+    const list = document.querySelector("[data-bell-list]");
+    const data = await fetch("/api/community/shell?part=bell", { headers: { "X-EmDash-Request": "1" } })
+      .then((r) => r.ok ? r.json() : null).catch(() => null) as { items?: { href: string; actor_name: string; text: string; read_at: string | null }[] } | null;
+    if (!list) return;
+    if (!data?.items?.length) { list.innerHTML = '<li class="cm__bell-empty">No notifications yet.</li>'; return; }
+    list.replaceChildren(...data.items.map((n) => {
+      const li = document.createElement("li");
+      li.className = "cm__bell-item" + (n.read_at ? "" : " cm__bell-item--unread");
+      const a = document.createElement("a");
+      a.href = n.href || communityBase;
+      if (n.actor_name) { const s = document.createElement("strong"); s.textContent = n.actor_name + " "; a.appendChild(s); }
+      a.appendChild(document.createTextNode(n.text));
+      li.appendChild(a); return li;
+    }));
+  };
+  bell?.addEventListener("toggle", () => { if (bell.open) void loadBell(); });
+  let settingsLoaded = false;
+  const loadSettings = async () => {
+    if (settingsLoaded) return; settingsLoaded = true;
+    const data = await fetch("/api/community/shell?part=settings", { headers: { "X-EmDash-Request": "1" } })
+      .then((r) => r.ok ? r.json() : null).catch(() => null) as {
+        referral?: { enabled: boolean; rewardDays: number; code: string; joined: number; paying: number; daysEarned: number } | null;
+        prefs?: Record<string, boolean> | null } | null;
+    const ref = data?.referral;
+    if (ref?.enabled && ref.code) {
+      const input = document.getElementById("cm-invite-link") as HTMLInputElement | null;
+      if (input) input.value = `${location.origin}${communityBase}/join?ref=${ref.code}`;
+      const copy = document.querySelector("[data-invite-copy]");
+      if (copy) copy.innerHTML = `Share your link. When a friend joins and first pays for Premium or VIP, you get <strong>${ref.rewardDays} days</strong> of the same plan, added to your expiry.`;
+      const stats = document.querySelector<HTMLElement>("[data-invite-stats]");
+      if (stats) { stats.hidden = false; stats.textContent = `${ref.joined} joined through your link · ${ref.paying} paying · ${ref.daysEarned} reward days earned`; }
+    }
+    document.querySelectorAll<HTMLInputElement>("[data-cm-pref]").forEach((input) => {
+      if (data?.prefs) input.checked = !!data.prefs[input.dataset.cmPref as string];
+      input.disabled = false;
+    });
+  };
   document.addEventListener("click", (e) => {
     if (bell?.open && !bell.contains(e.target as Node)) bell.open = false;
   });
@@ -344,6 +372,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   document.querySelectorAll("[data-settings-open]").forEach((el) =>
     el.addEventListener("click", () => {
       showSettingsTab((el as HTMLElement).dataset.settingsOpen || "invite");
+      void loadSettings();
       if (me) me.open = false;
       settings?.showModal();
     }));
@@ -360,10 +389,12 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   settings?.querySelectorAll("[data-cm-pref]").forEach((el) =>
     el.addEventListener("change", async () => {
       const input = el as HTMLInputElement;
+      const next = input.checked;
       input.disabled = true;
-      await fetch("/api/community/feed", { method: "POST",
+      const res = await fetch("/api/community/feed", { method: "POST",
         headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "update-email-prefs", [input.dataset.cmPref as string]: input.checked }) }).catch(() => null);
+        body: JSON.stringify({ action: "update-email-prefs", [input.dataset.cmPref as string]: next }) }).catch(() => null);
+      if (!res?.ok) input.checked = !next; // rollback: UI must not lie
       input.disabled = false;
     }));
   settings?.querySelector("[data-leave-group]")?.addEventListener("click", async () => {
@@ -372,7 +403,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     const res = await fetch("/api/community/feed", { method: "POST",
       headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
       body: JSON.stringify({ action: "leave-community" }) }).catch(() => null);
-    if (res?.ok) location.reload();
+    if (res?.ok) location.href = `${communityBase}/about`;
   });
   // Post modal (Skool): no post page. Click fetches the native
   // PostModal fragment (?post=<slug>&partial=1) into this dialog;
@@ -381,6 +412,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   const postModal = document.getElementById("cm-post-modal") as HTMLDialogElement | null;
   const postContent = document.getElementById("cm-post-content") as HTMLElement | null;
   let postPushed = false;
+  const loadedFragmentScripts = new Set<string>();
   let postTrigger: HTMLElement | null = null;
   const runFragmentScripts = (doc: Document) => {
     doc.querySelectorAll('link[rel="stylesheet"]').forEach((l) => {
@@ -390,12 +422,16 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
         document.head.appendChild(link);
       }
     });
+    // Fragment behaviour is delegated once (PostModal/CommentThread
+    // register document listeners behind a guard), so scripts load
+    // exactly once — no cache-bust re-execution, no listener pile-up.
     doc.querySelectorAll("script[src]").forEach((sc) => {
       const src = (sc as HTMLScriptElement).getAttribute("src");
-      if (!src) return;
+      if (!src || loadedFragmentScripts.has(src)) return;
+      loadedFragmentScripts.add(src);
       const el = document.createElement("script");
       el.type = "module";
-      el.src = src + (src.includes("?") ? "&" : "?") + "pm=" + Date.now();
+      el.src = src;
       document.body.appendChild(el);
     });
   };
@@ -408,7 +444,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   const fetchPostPartial = (slug: string) => {
     let hit = postCache.get(slug);
     if (!hit) {
-      hit = fetch(`${location.pathname}?post=${encodeURIComponent(slug)}&partial=1`,
+      hit = fetch(`${communityBase}?post=${encodeURIComponent(slug)}&partial=1`,
         { headers: { "X-Partial": "post" } }).then((r) => {
           if (!r.ok) throw new Error("partial failed");
           return r.text();
@@ -463,16 +499,21 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     return true;
   };
   let openSeq = 0;
+  let currentPostHref = "";
+  let directPost = false;
   const openPost = async (href: string, trigger: HTMLElement) => {
     if (!postModal || !postContent) return false;
-    const slug = href.split("/").filter(Boolean).pop() ?? "";
+    const url = new URL(href, location.href);
+    const slug = url.pathname.split("/").filter(Boolean).pop() ?? "";
+    const edit = url.searchParams.get("edit") === "1";
+    currentPostHref = href; directPost = false;
     const seq = ++openSeq;
     postTrigger = trigger;
     if (!instantFromCard(trigger))
       postContent.innerHTML = '<p style="padding:28px 36px">Loading…</p>';
     if (!postModal.open) postModal.showModal();
     postContent.scrollTop = 0;
-    history.pushState({ cmPost: href }, "", href);
+    history.pushState({ cmPost: href, seq }, "", href);
     postPushed = true;
     try {
       const doc = new DOMParser().parseFromString(await fetchPostPartial(slug), "text/html");
@@ -483,6 +524,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       postContent.replaceChildren(frag);
       runFragmentScripts(doc);
       postContent.scrollTop = top;
+      if (edit) document.getElementById("edit-post-btn")?.click();
     } catch {
       if (seq === openSeq)
         postContent.innerHTML = '<p style="padding:28px 36px">Could not load this post. Close and try again.</p>';
@@ -503,16 +545,37 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   document.addEventListener("focusin", prefetchPost);
   document.addEventListener("touchstart", prefetchPost, { passive: true });
   const closePost = () => { if (postModal?.open) postModal.close(); };
+  let expectedPopstates = 0;
   postModal?.addEventListener("close", () => {
     openSeq++;
-    postCache.clear(); // like/comment/edit inside must not replay stale
-    if (postPushed) { postPushed = false; history.back(); }
+    // Cache survives close; explicit invalidation on mutation below
+    // (cm:post-invalidate) keeps like/comment/edit from replaying stale.
+    if (postPushed) { postPushed = false; expectedPopstates++; history.back(); }
+    else if (directPost) { directPost = false; history.replaceState(null, "", communityBase); }
     postTrigger?.focus();
+  });
+  document.addEventListener("cm:post-invalidate", (e) => {
+    const slug = (e as CustomEvent<{ slug?: string }>).detail?.slug
+      ?? location.pathname.split("/").filter(Boolean).pop() ?? "";
+    postCache.delete(slug);
   });
   postModal?.querySelector("[data-post-close]")?.addEventListener("click", closePost);
   postModal?.addEventListener("click", (e) => { if (e.target === postModal) closePost(); });
   addEventListener("popstate", () => {
+    // A popstate we caused by closing must not close a post opened
+    // immediately after (close A -> open B race).
+    if (expectedPopstates > 0) {
+      expectedPopstates--;
+      if (postModal?.open && currentPostHref) history.replaceState(history.state, "", currentPostHref);
+      return;
+    }
     if (postModal?.open) { postPushed = false; postModal.close(); }
+  });
+  // Card body clicks arrive here from postcard-actions: same modal,
+  // same instant paint, never a document navigation.
+  document.addEventListener("cm:open-post", (e) => {
+    const detail = (e as CustomEvent<{ href: string; trigger: HTMLElement }>).detail;
+    if (detail?.href) void openPost(detail.href, detail.trigger);
   });
   document.addEventListener("click", (e) => {
     const a = (e.target as HTMLElement).closest?.("a[href]") as HTMLAnchorElement | null;
@@ -522,14 +585,15 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     if (url.origin !== location.origin) return;
     if (!/^\/community\/[^/]+\/feed\/[^/]+$/.test(url.pathname)) return;
     e.preventDefault();
-    void openPost(url.pathname, a);
+    void openPost(url.pathname + url.search, a);
   });
   // Direct link: feed rendered with PostModal in the slot — open it
   // and put the slug URL back in the address bar.
   if (postModal && postContent?.querySelector(".cm-postmodal-content")) {
     const slug = new URLSearchParams(location.search).get("post");
     postModal.showModal();
-    if (slug) history.replaceState({ cmPost: slug }, "", `${location.pathname}/feed/${slug}`);
+    directPost = true;
+    if (slug) { currentPostHref = `${communityBase}/feed/${slug}`; history.replaceState({ cmPost: slug }, "", currentPostHref); }
   }
   // Image lightbox (MR-12): body images open full-size; card thumbs
   // keep opening the post.

@@ -21,14 +21,20 @@ export async function listEventsAdmin(): Promise<EventRow[]> {
   return rows.results ?? [];
 }
 
-/** Published events from 7 days ago onward (month grid + upcoming list). */
-export async function listEvents(userId: string | null): Promise<EventRow[]> {
+/** Published events in a bounded window (default: last 7d .. +180d,
+ *  max 100) so the calendar never loads/renders an unbounded set. */
+export async function listEvents(
+  userId: string | null,
+  window?: { from?: string; to?: string; limit?: number },
+): Promise<EventRow[]> {
   const db = await getDb();
-  const since = new Date(Date.now() - 7 * 86400000).toISOString();
+  const since = window?.from ?? new Date(Date.now() - 7 * 86400000).toISOString();
+  const until = window?.to ?? new Date(Date.now() + 180 * 86400000).toISOString();
+  const limit = Math.min(200, Math.max(1, window?.limit ?? 100));
   const rows = await db.prepare(
-    `${SELECT} WHERE e.community_id = ? AND e.status = 'published' AND e.ends_at >= ?
-     ORDER BY e.starts_at ASC LIMIT 200`,
-  ).bind(userId ?? "", COMMUNITY_ID, since).all<EventRow>();
+    `${SELECT} WHERE e.community_id = ? AND e.status = 'published' AND e.ends_at >= ? AND e.starts_at <= ?
+     ORDER BY e.starts_at ASC LIMIT ?`,
+  ).bind(userId ?? "", COMMUNITY_ID, since, until, limit).all<EventRow>();
   return rows.results ?? [];
 }
 

@@ -26,8 +26,8 @@ import {
   type CommentRow,
   type PostRow,
 } from "./rules";
-import { assertPlanCanWrite, gateContext } from "./tiers";
-import { assertActiveMember, getDb, logAdmin, chunkBinds } from "./store";
+import { assertPlanCanWrite, gateContext, type GateContext } from "./tiers";
+import { assertActiveMember, getDb, logAdmin, chunkBinds, type DeferFn } from "./store";
 import { assertNotSanctioned, canModerateCategory, isStaffActor, type ActorContext } from "./admin-team";
 import { effectiveTierSql, ownerUserIdSql } from "./schema";
 import { anyQuotaSet, makassarDayBounds, priorityRankSql, quotaForTier } from "./tier-experience";
@@ -39,6 +39,19 @@ import {
 
 const now = () => new Date().toISOString();
 const uid = () => crypto.randomUUID();
+
+/** Stage D mutation options: `defer` (waitUntil-backed, from the API
+ *  route) takes notifications/email/broadcast/mention side effects
+ *  out of the response path. Without it (plugin routes, tests) the
+ *  same effects are awaited exactly as before. */
+export interface MutationOpts { defer?: DeferFn }
+async function sideEffect(opts: MutationOpts | undefined, p: Promise<unknown>): Promise<void> {
+  if (opts?.defer) opts.defer(p); else await p;
+}
+function fireSide(opts: MutationOpts | undefined, p: Promise<unknown>): void {
+  if (opts?.defer) opts.defer(p);
+  else void Promise.resolve(p).catch(() => {});
+}
 
 export async function listCategories(): Promise<Category[]> {
   const db = await getDb();
@@ -326,9 +339,15 @@ export async function listComments(
 }
 
 // P0: active membership required for every write (staff bypass inside).
+// Stage D: membership/ban and sanction checks are independent queries —
+// run them in one wave, still surface the membership error first.
 const assertCanWrite = async (author: { id: string; role: number }) => {
-  await assertActiveMember(author);
-  if (author.role < 20) await assertNotSanctioned(author.id, "write");
+  const active = assertActiveMember(author);
+  const sanction = author.role < 20
+    ? assertNotSanctioned(author.id, "write") : Promise.resolve();
+  sanction.catch(() => {}); // awaited below; avoid unhandled if active throws
+  await active;
+  await sanction;
 };
 
 // Community moderation setting (Admin Depth C): first_time | all | none.
@@ -337,7 +356,7 @@ const assertCanWrite = async (author: { id: string; role: number }) => {
 export interface ModerationVerdict { status: "published" | "pending"; hold_reason: string }
 async function moderationVerdict(
   author: { id: string; role: number }, text = "", kind: "post" | "comment" = "post",
-  mentionCount?: number,
+  mentionCount?: number, ctx?: GateContext | null,
 ): Promise<ModerationVerdict> {
   if (author.role >= 20) return { status: "published", hold_reason: "" };
   const db = await getDb();
@@ -392,8 +411,8 @@ async function moderationVerdict(
   // approval + sandbox still apply until trusted. Free members who
   // reached the level publish; untrusted paid wait for one approval.
   if (kind === "post" && postingGateLevel(gate) > 0) {
-    const ctx = await gateContext(author.id).catch(() => null);
-    const paid = !!ctx && paidBypassesLevelGate(ctx.tier, ctx.read_only);
+    const gateCtx = ctx ?? await gateContext(author.id).catch(() => null);
+    const paid = !!gateCtx && paidBypassesLevelGate(gateCtx.tier, gateCtx.read_only);
     if (!paid || trusted) return { status: "published", hold_reason: "" };
     return { status: "pending", hold_reason: "moderation: first posts reviewed" };
   }
@@ -403,12 +422,16 @@ async function moderationVerdict(
 }
 
 /** Category slowmode: one post/comment per window per member. Staff exempt. */
-async function assertSlowmode(author: { id: string; role: number }, categoryId: string | null): Promise<void> {
+async function assertSlowmode(
+  author: { id: string; role: number }, categoryId: string | null,
+  knownSecs?: number | null,
+): Promise<void> {
   if (author.role >= 20 || !categoryId) return;
   const db = await getDb();
-  const cat = await db.prepare("SELECT slowmode_seconds FROM community_categories WHERE id = ?")
-    .bind(categoryId).first<{ slowmode_seconds: number }>().catch(() => null);
-  const secs = cat?.slowmode_seconds ?? 0;
+  // Stage D: create-post/comment already loaded the category row —
+  // passing its slowmode_seconds skips this duplicate query.
+  const secs = knownSecs ?? (await db.prepare("SELECT slowmode_seconds FROM community_categories WHERE id = ?")
+    .bind(categoryId).first<{ slowmode_seconds: number }>().catch(() => null))?.slowmode_seconds ?? 0;
   if (secs <= 0) return;
   const last = await db.prepare(
     `SELECT MAX(created_at) AS at FROM (
@@ -435,23 +458,28 @@ export async function setCategorySlowmode(id: string, seconds: number, actor = "
 // Staff bypass. One query: setting + author's points aggregate.
 async function assertActionLevel(
   author: { id: string; role: number }, action: "post" | "comment",
+  ctx?: GateContext | null,
 ): Promise<void> {
   if (author.role >= 20) return;
   const db = await getDb();
-  if (action === "post") {
-    const ctx = await gateContext(author.id).catch(() => null);
-    if (ctx && paidBypassesLevelGate(ctx.tier, ctx.read_only)) return;
-  }
+  // Stage D: shared GateContext carries tier/read_only/points — the
+  // old shape re-ran gateContext AND a points join here.
+  const gateCtx = ctx ?? (action === "post"
+    ? await gateContext(author.id).catch(() => null) : null);
+  if (action === "post" && gateCtx && paidBypassesLevelGate(gateCtx.tier, gateCtx.read_only)) return;
   const col = action === "post" ? "posting_gate" : "comment_min_level";
-  const row = await db.prepare(
-    `SELECT c.${col} AS min_level, COALESCE(m.points_total, 0) AS points
-     FROM community c
-     LEFT JOIN community_memberships m
-       ON m.community_id = c.id AND m.user_id = ? AND m.status = 'active'
-     WHERE c.id = ?`,
-  ).bind(author.id, COMMUNITY_ID).first<{ min_level: number; points: number }>();
+  const row = gateCtx
+    ? await db.prepare(`SELECT ${col} AS min_level FROM community WHERE id = ?`)
+        .bind(COMMUNITY_ID).first<{ min_level: number }>()
+    : await db.prepare(
+        `SELECT c.${col} AS min_level, COALESCE(m.points_total, 0) AS points
+         FROM community c
+         LEFT JOIN community_memberships m
+           ON m.community_id = c.id AND m.user_id = ? AND m.status = 'active'
+         WHERE c.id = ?`,
+      ).bind(author.id, COMMUNITY_ID).first<{ min_level: number; points: number }>();
   const minLevel = action === "post" ? postingGateLevel(String(row?.min_level ?? "")) : Number(row?.min_level ?? 0);
-  const points = row?.points ?? 0;
+  const points = gateCtx?.points ?? (row as { points?: number } | null)?.points ?? 0;
   if (!actionLevelAllowed(author.role, levelForPoints(points), minLevel))
     throw new Error(levelGateMessage(action, minLevel, points));
 }
@@ -492,7 +520,15 @@ async function mentionRecipients(
 async function notifyStoredMentions(opts: {
   actorId: string; body_pt: string | null; kind: "post" | "comment";
   href: string; contentKey: string; gate: { tier: string; level: number };
+  defer?: DeferFn;
 }): Promise<void> {
+  // With a defer context the whole resolve+notify chain leaves the
+  // response path; without one it is awaited as before.
+  if (opts.defer) {
+    const { defer, ...rest } = opts;
+    defer(notifyStoredMentions(rest));
+    return;
+  }
   if (!opts.body_pt) return;
   let ids: string[] = [];
   try {
@@ -507,7 +543,9 @@ async function notifyStoredMentions(opts: {
  *  Staff exempt. Counts today's non-deleted posts in Asia/Makassar —
  *  pending/hidden count too, so the cap cannot be dodged by spam that
  *  lands in review. No quota configured = one cheap config read only. */
-async function assertDailyQuota(author: { id: string; role: number }): Promise<void> {
+async function assertDailyQuota(
+  author: { id: string; role: number }, ctx?: GateContext | null,
+): Promise<void> {
   if (author.role >= 20) return;
   const db = await getDb();
   const quotas = await db.prepare(
@@ -515,7 +553,7 @@ async function assertDailyQuota(author: { id: string; role: number }): Promise<v
   ).bind(COMMUNITY_ID).first<{ quota_standard: number; quota_premium: number; quota_vip: number }>()
     .catch(() => null);
   if (!quotas || !anyQuotaSet(quotas)) return;
-  const tier = (await gateContext(author.id)).tier;
+  const tier = (ctx ?? await gateContext(author.id)).tier;
   const quota = quotaForTier(tier, quotas);
   if (quota <= 0) return;
   const { start, end } = makassarDayBounds();
@@ -537,40 +575,68 @@ export async function createPost(
   author: { id: string; role: number },
   input: { title: string; body: string; body_pt?: string; category_slug: string; image_url?: string;
     email_members?: boolean; origin?: string },
-): Promise<{ id: string; slug: string; status: string; broadcast?: number }> {
-  await assertCanWrite(author);
-  await assertPlanCanWrite(author.id, author.role);
-  await assertActionLevel(author, "post");
-  await assertDailyQuota(author);
-  const rich = await resolveMemberMentions(
-    normalizeRichBody(input.body, input.body_pt, "member"));
-  input = { ...input, body: rich.body };
+  opts: MutationOpts = {},
+): Promise<{ id: string; slug: string; status: string; broadcast?: number;
+  broadcast_queued?: boolean }> {
   const db = await getDb();
-  const cat = await db
-    .prepare("SELECT id, gate_tier, gate_level, gate_read_only FROM community_categories WHERE community_id = ? AND slug = ?")
+  // Stage D wave 1: membership/sanction, the ONE shared GateContext
+  // (plan + level + quota + category gate + verdict all read it —
+  // previously gateContext ran up to 4x), mention resolution, and the
+  // category row are independent. Queries run in parallel; throws
+  // still surface in the original assert order below.
+  const canWrite = assertCanWrite(author);
+  const ctxP = author.role < 20
+    ? gateContext(author.id) : Promise.resolve<GateContext | null>(null);
+  const richP = resolveMemberMentions(
+    normalizeRichBody(input.body, input.body_pt, "member"));
+  const catP = db
+    .prepare("SELECT id, gate_tier, gate_level, gate_read_only, slowmode_seconds FROM community_categories WHERE community_id = ? AND slug = ?")
     .bind(COMMUNITY_ID, input.category_slug)
-    .first<{ id: string; gate_tier: string | null; gate_level: number; gate_read_only: number }>();
+    .first<{ id: string; gate_tier: string | null; gate_level: number;
+      gate_read_only: number; slowmode_seconds: number | null }>();
+  for (const p of [ctxP, richP, catP]) p.catch(() => {});
+  await canWrite;
+  const ctx = await ctxP;
+  await assertPlanCanWrite(author.id, author.role, ctx);
+  // Wave 2: level setting + quota config/count, independent of each
+  // other; level error still surfaces before quota.
+  const levelP = assertActionLevel(author, "post", ctx);
+  const quotaP = assertDailyQuota(author, ctx);
+  quotaP.catch(() => {});
+  await levelP;
+  await quotaP;
+  const rich = await richP;
+  input = { ...input, body: rich.body };
+  const cat = await catP;
   if (!cat) throw new Error("Choose a category.");
   const categoryId = cat.id;
   const categoryGateTier = cat.gate_tier ?? null;
   const categoryGateLevel = cat.gate_level ?? 0;
-  {
-    if (author.role < 20) {
-      if (cat.gate_read_only === 1) throw new Error("This category is read-only.");
-      const ctx = await gateContext(author.id);
-      const gate = resolveGate(
-        [{ gate_tier: cat.gate_tier ?? "free", gate_level: cat.gate_level ?? 0, gate_mode: "custom" }],
-        { loggedIn: true, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level });
-      if (!gate.allowed) throw new Error("This category is for a higher tier");
-    }
+  if (author.role < 20 && ctx) {
+    if (cat.gate_read_only === 1) throw new Error("This category is read-only.");
+    const gate = resolveGate(
+      [{ gate_tier: cat.gate_tier ?? "free", gate_level: cat.gate_level ?? 0, gate_mode: "custom" }],
+      { loggedIn: true, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level });
+    if (!gate.allowed) throw new Error("This category is for a higher tier");
   }
-  await assertSlowmode(author, categoryId);
   const id = uid();
   const baseSlug = slugifyPostTitle(input.title);
+  // Wave 3: slowmode last-post check, slug collision set, and the
+  // moderation verdict are independent. Slug is ONE prefix query
+  // (was one query per collision); exact suffixes filtered in JS so
+  // "base-foo" from another title never blocks "base-2".
+  const slowP = assertSlowmode(author, categoryId, cat.slowmode_seconds);
+  const slugP = db.prepare(
+    "SELECT slug FROM community_posts WHERE community_id = ? AND (slug = ? OR slug LIKE ?)",
+  ).bind(COMMUNITY_ID, baseSlug, `${baseSlug}-%`).all<{ slug: string }>();
+  const verdictP = moderationVerdict(
+    author, `${input.title} ${input.body}`, "post", rich.mentionCount, ctx);
+  for (const p of [slugP, verdictP]) p.catch(() => {});
+  await slowP;
+  const taken = new Set((await slugP).results?.map((r) => r.slug) ?? []);
   let slug = baseSlug;
-  for (let n = 2; await db.prepare("SELECT id FROM community_posts WHERE community_id = ? AND slug = ?").bind(COMMUNITY_ID, slug).first(); n++)
-    slug = `${baseSlug}-${n}`;
-  const verdict = await moderationVerdict(author, `${input.title} ${input.body}`, "post", rich.mentionCount);
+  for (let n = 2; taken.has(slug); n++) slug = `${baseSlug}-${n}`;
+  const verdict = await verdictP;
   const status = verdict.status;
   await db
     .prepare(
@@ -581,53 +647,98 @@ export async function createPost(
       null, 0, verdict.hold_reason,
       (await import("./automod")).contentFingerprint(`${input.title} ${input.body}`))
     .run();
-  // Admin announcement broadcast: staff opt-in per post, published only,
-  // frequency brake inside broadcastAnnouncement (-1 = brake blocked).
+  // Admin announcement broadcast: staff opt-in per post, published only.
+  // Stage D: brake claim stays synchronous (-1 = brake blocked, the
+  // poster learns immediately); recipient resolution + outbox inserts
+  // move behind waitUntil, so `broadcast` (queued count) is only
+  // known on the no-defer path — deferred returns broadcast_queued.
   let broadcast: number | undefined;
+  let broadcastQueued: boolean | undefined;
   if (input.email_members && author.role >= 20 && status === "published") {
-    const { broadcastAnnouncement } = await import("./email");
-    broadcast = await broadcastAnnouncement({
+    const email = await import("./email");
+    const bOpts = {
       postId: id, slug, title: input.title, body: input.body, bodyPt: rich.body_pt,
       authorId: author.id, origin: input.origin,
       gateTier: categoryGateTier,
       gateLevel: categoryGateLevel,
-    });
+    };
+    if (opts.defer) {
+      if (await email.claimBroadcast()) {
+        opts.defer(email.enqueueBroadcast(bOpts));
+        broadcastQueued = true;
+      } else broadcast = -1;
+    } else {
+      broadcast = await email.broadcastAnnouncement(bOpts);
+    }
   }
   if (status === "published" && !input.email_members) {
-    const { notifyCategorySubscribers } = await import("./email");
-    void notifyCategorySubscribers({ postId: id, slug, title: input.title,
+    fireSide(opts, import("./email").then((m) => m.notifyCategorySubscribers({
+      postId: id, slug, title: input.title,
       categorySlug: input.category_slug, authorId: author.id,
       gateTier: categoryGateTier,
-      gateLevel: categoryGateLevel, origin: input.origin }).catch(() => 0);
+      gateLevel: categoryGateLevel, origin: input.origin })));
   }
   if (status === "published" && rich.memberIds.length) {
-    const recipients = await mentionRecipients(rich.memberIds, {
-      tier: categoryGateTier ?? "free", level: categoryGateLevel });
-    await notifyMentions({ actorId: author.id, memberIds: recipients,
-      kind: "post", href: `/community/sdq/feed/${slug}`, contentKey: `post:${id}` });
+    await sideEffect(opts, (async () => {
+      const recipients = await mentionRecipients(rich.memberIds, {
+        tier: categoryGateTier ?? "free", level: categoryGateLevel });
+      await notifyMentions({ actorId: author.id, memberIds: recipients,
+        kind: "post", href: `/community/sdq/feed/${slug}`, contentKey: `post:${id}` });
+    })());
   }
   if (status === "pending")
-    void import("./email").then((m) => m.notifyAdminAlert({ type: "queue", kind: "queue_pending",
+    fireSide(opts, import("./email").then((m) => m.notifyAdminAlert({ type: "queue", kind: "queue_pending",
       subject: "Post waiting for approval", categoryId, excludeUserId: author.id,
       body: `A post is waiting in the moderation queue (${verdict.hold_reason || "approval required"}).`,
-      dedupeKey: `queue-post:${id}` })).catch(() => {});
-  return { id, slug, status, broadcast };
+      dedupeKey: `queue-post:${id}` })));
+  return { id, slug, status, broadcast, broadcast_queued: broadcastQueued };
 }
 
 export async function createComment(
   author: { id: string; role: number },
   input: { post_id: string; parent_id?: string; body: string; body_pt?: string },
+  opts: MutationOpts = {},
 ): Promise<{ id: string; status: string }> {
-  await assertCanWrite(author);
-  await assertPlanCanWrite(author.id, author.role);
-  await assertActionLevel(author, "comment");
   const db = await getDb();
-  const post = await getPost(input.post_id);
+  // Stage D wave 1 (see createPost): asserts, shared GateContext,
+  // post row, mention resolution, parent row, and category/slowmode
+  // are independent queries. Throws surface in original order.
+  const canWrite = assertCanWrite(author);
+  const ctxP = author.role < 20
+    ? gateContext(author.id) : Promise.resolve<GateContext | null>(null);
+  const postP = getPost(input.post_id);
+  const richP = resolveMemberMentions(
+    normalizeRichBody(input.body, input.body_pt, "member"));
+  // One reply level: a reply to a reply attaches to the top-level
+  // parent; top_author_id rides along so the reply notify needs no
+  // second parent query after INSERT.
+  const parentP = input.parent_id
+    ? db.prepare(
+        `SELECT cm.id, cm.parent_id, cm.author_id,
+                COALESCE(tp.author_id, cm.author_id) AS top_author_id
+           FROM community_comments cm
+           LEFT JOIN community_comments tp ON tp.id = cm.parent_id
+          WHERE cm.id = ? AND cm.post_id = ?`,
+      ).bind(input.parent_id, input.post_id)
+        .first<{ id: string; parent_id: string | null; author_id: string;
+          top_author_id: string }>()
+    : Promise.resolve(null);
+  const postCatP = db.prepare(
+    `SELECT p.category_id, c.slowmode_seconds FROM community_posts p
+      LEFT JOIN community_categories c ON c.id = p.category_id
+      WHERE p.id = ?`,
+  ).bind(input.post_id)
+    .first<{ category_id: string | null; slowmode_seconds: number | null }>();
+  for (const p of [ctxP, postP, richP, parentP, postCatP]) p.catch(() => {});
+  await canWrite;
+  const ctx = await ctxP;
+  await assertPlanCanWrite(author.id, author.role, ctx);
+  await assertActionLevel(author, "comment", ctx);
+  const post = await postP;
   if (!post || post.status !== "published") throw new Error("Post not found");
-  if (author.role < 20) {
+  if (author.role < 20 && ctx) {
     if (post.category_read_only === 1) throw new Error("This category is read-only.");
     if (post.author_id !== author.id) {
-      const ctx = await gateContext(author.id);
       const gate = postGate(post);
       const result = resolveGate(
         [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
@@ -636,25 +747,27 @@ export async function createComment(
       if (!result.allowed) throw new Error("This post is for a higher tier");
     }
   }
-  // One reply level: a reply to a reply attaches to the top-level parent.
   let parentId: string | null = null;
+  let parentAuthorId: string | null = null;
   if (input.parent_id) {
-    const parent = await db
-      .prepare("SELECT id, parent_id FROM community_comments WHERE id = ? AND post_id = ?")
-      .bind(input.parent_id, input.post_id)
-      .first<{ id: string; parent_id: string | null }>();
+    const parent = await parentP;
     if (!parent) throw new Error("Parent comment not found");
     parentId = parent.parent_id ?? parent.id;
+    parentAuthorId = parent.top_author_id;
   }
-  const rich = await resolveMemberMentions(
-    normalizeRichBody(input.body, input.body_pt, "member"));
+  const rich = await richP;
   if (!rich.body.trim()) throw new Error("Write a comment first.");
   input = { ...input, body: rich.body };
-  const postCat = await db.prepare("SELECT category_id FROM community_posts WHERE id = ?")
-    .bind(input.post_id).first<{ category_id: string | null }>();
-  await assertSlowmode(author, postCat?.category_id ?? null);
+  const postCat = await postCatP;
   const id = uid();
-  const verdict = await moderationVerdict(author, input.body, "comment", rich.mentionCount);
+  // Wave 2: slowmode + verdict independent.
+  const slowP = assertSlowmode(
+    author, postCat?.category_id ?? null, postCat?.slowmode_seconds);
+  const verdictP = moderationVerdict(
+    author, input.body, "comment", rich.mentionCount, ctx);
+  verdictP.catch(() => {});
+  await slowP;
+  const verdict = await verdictP;
   const status = verdict.status;
   await db
     .prepare(
@@ -665,24 +778,24 @@ export async function createComment(
       (await import("./automod")).contentFingerprint(input.body))
     .run();
   if (status === "published") {
-    await notify(post.author_id, author.id, "comment",
-      parentId ? "replied in your post" : "commented on your post",
-      `/community/sdq/feed/${input.post_id}`);
-    if (parentId) {
-      const parent = await db.prepare("SELECT author_id FROM community_comments WHERE id = ?")
-        .bind(parentId).first<{ author_id: string }>().catch(() => null);
-      if (parent && parent.author_id !== post.author_id)
-        await notify(parent.author_id, author.id, "comment", "replied to your comment",
+    // Stage D: author/parent/mention notifications leave the
+    // response path together behind waitUntil when available.
+    await sideEffect(opts, (async () => {
+      await notify(post.author_id, author.id, "comment",
+        parentId ? "replied in your post" : "commented on your post",
+        `/community/sdq/feed/${input.post_id}`);
+      if (parentId && parentAuthorId && parentAuthorId !== post.author_id)
+        await notify(parentAuthorId, author.id, "comment", "replied to your comment",
           `/community/sdq/feed/${input.post_id}`);
-    }
-    if (rich.memberIds.length) {
-      const gate = postGate(post);
-      const recipients = await mentionRecipients(rich.memberIds, gate);
-      await notifyMentions({ actorId: author.id, memberIds: recipients,
-        kind: "comment", href: `/community/sdq/feed/${input.post_id}`,
-        contentKey: `comment:${id}` });
-    }
-    void import("./email").then(async (m) => {
+      if (rich.memberIds.length) {
+        const gate = postGate(post);
+        const recipients = await mentionRecipients(rich.memberIds, gate);
+        await notifyMentions({ actorId: author.id, memberIds: recipients,
+          kind: "comment", href: `/community/sdq/feed/${input.post_id}`,
+          contentKey: `comment:${id}` });
+      }
+    })());
+    fireSide(opts, import("./email").then(async (m) => {
       const email = await m.emailForUser(post.author_id);
       if (email && post.author_id !== author.id)
         await m.enqueueEmails({ kind: "comment", category: "comments",
@@ -691,14 +804,14 @@ export async function createComment(
             body: "Someone commented on your post.", ctaLabel: "Read it",
             ctaPath: `/community/sdq/feed/${input.post_id}` },
           dedupePrefix: `comment:${id}` });
-    }).catch(() => {});
+    }));
   }
   if (status === "pending")
-    void import("./email").then((m) => m.notifyAdminAlert({ type: "queue", kind: "queue_pending",
+    fireSide(opts, import("./email").then((m) => m.notifyAdminAlert({ type: "queue", kind: "queue_pending",
       subject: "Comment waiting for approval", categoryId: postCat?.category_id ?? null,
       excludeUserId: author.id,
       body: `A comment is waiting in the moderation queue (${verdict.hold_reason || "approval required"}).`,
-      dedupeKey: `queue-comment:${id}` })).catch(() => {});
+      dedupeKey: `queue-comment:${id}` })));
   return { id, status };
 }
 
@@ -706,39 +819,50 @@ export async function toggleLike(
   user: { id: string; role?: number },
   targetType: "post" | "comment",
   targetId: string,
+  opts: MutationOpts = {},
 ): Promise<{ liked: boolean; like_count: number }> {
-  await assertActiveMember(user);
-  if ((user.role ?? 0) < 20) await assertNotSanctioned(user.id, "interact");
-  await assertPlanCanWrite(user.id, user.role ?? 0);
   const userId = user.id;
   const db = await getDb();
+  // Stage D wave 1: membership/ban, sanction, shared GateContext
+  // (plan read-only + gate), target, and existing-like are all
+  // independent reads. Throws surface in original order below.
   // Only published, visible targets can be liked (no points for pending/
   // hidden/deleted content). Un-liking stays allowed if it was hidden since.
   const gateCols = `p.gate_tier, p.gate_level, c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level`;
-  const target = targetType === "post"
-    ? await db.prepare(
+  const activeP = assertActiveMember(user);
+  const sanctionP = (user.role ?? 0) < 20
+    ? assertNotSanctioned(user.id, "interact") : Promise.resolve();
+  const ctxP = (user.role ?? 0) < 20
+    ? gateContext(userId) : Promise.resolve<GateContext | null>(null);
+  const targetP = targetType === "post"
+    ? db.prepare(
         `SELECT p.author_id AS x, p.id AS post_id, ${gateCols} FROM community_posts p
          LEFT JOIN community_categories c ON c.id = p.category_id
          WHERE p.id = ? AND p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL`,
       ).bind(targetId, COMMUNITY_ID).first<any>()
-    : await db.prepare(
+    : db.prepare(
         `SELECT cm.author_id AS x, p.id AS post_id, ${gateCols} FROM community_comments cm
          JOIN community_posts p ON p.id = cm.post_id
          LEFT JOIN community_categories c ON c.id = p.category_id
          WHERE cm.id = ? AND cm.community_id = ? AND cm.status = 'published'
            AND cm.deleted_at IS NULL AND p.status = 'published' AND p.deleted_at IS NULL`,
       ).bind(targetId, COMMUNITY_ID).first<any>();
-  const existing = await db
+  const existingP = db
     .prepare(
       "SELECT 1 AS x FROM community_likes WHERE user_id = ? AND target_type = ? AND target_id = ?",
     )
     .bind(userId, targetType, targetId)
     .first<{ x: number }>();
+  for (const p of [sanctionP, ctxP, targetP, existingP]) p.catch(() => {});
+  await activeP;
+  await sanctionP;
+  const ctx = await ctxP;
+  await assertPlanCanWrite(user.id, user.role ?? 0, ctx);
+  const [target, existing] = await Promise.all([targetP, existingP]);
   if (!existing && !target) throw new Error("Post not found");
   // Like checks the same gate as reading: no points/activity on a post
   // the liker cannot open. Un-liking stays allowed (existing branch).
-  if (!existing && target && target.x !== userId && (user.role ?? 0) < 20) {
-    const ctx = await gateContext(userId);
+  if (!existing && target && target.x !== userId && (user.role ?? 0) < 20 && ctx) {
     const gate = postGate(target);
     const result = resolveGate(
       [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
@@ -762,17 +886,21 @@ export async function toggleLike(
       .run();
   }
   // Stored count, maintained by trigger on the like row just written.
-  const count = await db
-    .prepare(targetType === "post"
+  // Count read and points award are independent — one wave. Points
+  // stay awaited (not deferred): a rapid like→unlike must not let a
+  // deferred award land after the revoke.
+  const [count] = await Promise.all([
+    db.prepare(targetType === "post"
       ? "SELECT like_count AS n FROM community_posts WHERE id = ?"
       : "SELECT like_count AS n FROM community_comments WHERE id = ?")
-    .bind(targetId)
-    .first<{ n: number }>();
-  await onLikeToggled(userId, targetType, targetId, !existing);
+      .bind(targetId)
+      .first<{ n: number }>(),
+    onLikeToggled(userId, targetType, targetId, !existing),
+  ]);
   if (!existing && target) {
-    await notify(target.x, userId, "like",
+    await sideEffect(opts, notify(target.x, userId, "like",
       targetType === "post" ? "liked your post" : "liked your comment",
-      targetType === "post" ? `/community/sdq/feed/${targetId}` : "/community/sdq");
+      targetType === "post" ? `/community/sdq/feed/${targetId}` : "/community/sdq"));
   }
   return { liked: !existing, like_count: count?.n ?? 0 };
 }
@@ -1024,6 +1152,7 @@ export async function moderationQueue(page = 1, actor?: ActorContext): Promise<M
 async function resolveReports(
   actor: string, targetType: "post" | "comment", targetId: string,
   resolution: "actioned" | "dismissed", href: string,
+  opts: MutationOpts = {},
 ): Promise<void> {
   const db = await getDb();
   const open = (await db.prepare(
@@ -1039,9 +1168,11 @@ async function resolveReports(
   const text = resolution === "actioned"
     ? `Thanks for reporting — a moderator reviewed that ${targetType} and took action.`
     : `Thanks for reporting — a moderator reviewed that ${targetType} and kept it.`;
-  for (const reporterId of [...new Set(open.map((r) => r.reporter_id))]) {
-    await notify(reporterId, actor, "moderation", text, href);
-  }
+  const reporterIds = [...new Set(open.map((r) => r.reporter_id))];
+  await sideEffect(opts, (async () => {
+    for (const reporterId of reporterIds)
+      await notify(reporterId, actor, "moderation", text, href);
+  })());
 }
 
 export async function moderate(
@@ -1049,7 +1180,8 @@ export async function moderate(
   targetType: "post" | "comment" | "member",
   targetId: string,
   actor = "moderator",
-  opts: { skipQueue?: boolean; reason?: string; actorContext?: ActorContext } = {},
+  opts: { skipQueue?: boolean; reason?: string; actorContext?: ActorContext;
+    defer?: DeferFn } = {},
 ): Promise<ModerationQueue> {
   const db = await getDb();
   if (action === "trust" && targetType === "member") {
@@ -1081,12 +1213,12 @@ export async function moderate(
     for (const held of heldPosts)
       await notifyStoredMentions({ actorId: targetId, body_pt: held.body_pt,
         kind: "post", href: `/community/sdq/feed/${held.slug ?? held.id}`,
-        contentKey: `post:${held.id}`,
+        contentKey: `post:${held.id}`, defer: opts.defer,
         gate: { tier: held.gate_tier ?? "free", level: held.gate_level ?? 0 } });
     for (const held of heldComments)
       await notifyStoredMentions({ actorId: targetId, body_pt: held.body_pt,
         kind: "comment", href: `/community/sdq/feed/${held.post_id}`,
-        contentKey: `comment:${held.id}`, gate: postGate(held) });
+        contentKey: `comment:${held.id}`, gate: postGate(held), defer: opts.defer });
     await logAdmin(actor, "moderation.trust", targetId, "", opts.reason ?? "");
   } else if (targetType === "post" || targetType === "comment") {
     const table = targetType === "post" ? "community_posts" : "community_comments";
@@ -1116,24 +1248,24 @@ export async function moderate(
       const extra = targetType === "post" ? ", updated_at = ?" : "";
       const binds = targetType === "post" ? [now(), targetId] : [targetId];
       await db.prepare(`UPDATE ${table} SET status = 'published', hold_reason = '', deleted_at = NULL${extra} WHERE id = ? AND status = 'hidden'`).bind(...binds).run();
-      await resolveReports(actor, targetType, targetId, "dismissed", href);
+      await resolveReports(actor, targetType, targetId, "dismissed", href, opts);
       if (row) {
-        await notify(row.author_id, actor, "moderation",
-          `Your ${targetType} was restored and is visible again.`, href);
+        await sideEffect(opts, notify(row.author_id, actor, "moderation",
+          `Your ${targetType} was restored and is visible again.`, href));
         await notifyStoredMentions({ actorId: row.author_id, body_pt: row.body_pt ?? null,
           kind: targetType, href, contentKey: `${targetType}:${targetId}`,
-          gate: postGate(row) });
+          gate: postGate(row), defer: opts.defer });
       }
     } else if (action === "dismiss") {
       // Keep content as-is; reports are reviewed and closed.
-      await resolveReports(actor, targetType, targetId, "dismissed", href);
+      await resolveReports(actor, targetType, targetId, "dismissed", href, opts);
     } else if (action === "approve" || action === "hide") {
       const status = action === "approve" ? "published" : "hidden";
       const extra = targetType === "post" ? ", updated_at = ?" : "";
       const binds = targetType === "post" ? [status, now(), targetId] : [status, targetId];
       await db.prepare(`UPDATE ${table} SET status = ?, hold_reason = ''${extra} WHERE id = ?`).bind(...binds).run();
       await resolveReports(actor, targetType, targetId,
-        action === "hide" ? "actioned" : "dismissed", href);
+        action === "hide" ? "actioned" : "dismissed", href, opts);
       // Gradual trust: each approval counts; 3 approvals -> trusted.
       // Only pending->published counts (re-approving reported published
       // content must not farm trust).
@@ -1146,24 +1278,26 @@ export async function moderate(
           await db.prepare(
             "UPDATE community_memberships SET approved_count = ?, trusted = ? WHERE community_id = ? AND user_id = ?",
           ).bind(next.count, next.trusted ? 1 : 0, COMMUNITY_ID, row.author_id).run();
-          if (next.trusted) await notify(row.author_id, actor, "moderation",
-            "You are now a trusted member — your posts publish immediately.", href);
+          if (next.trusted) await sideEffect(opts, notify(row.author_id, actor, "moderation",
+            "You are now a trusted member — your posts publish immediately.", href));
         }
       }
       // Held content approved: mentions notify now, not while pending.
       if (action === "approve" && row && row.status === "pending")
         await notifyStoredMentions({ actorId: row.author_id, body_pt: row.body_pt ?? null,
           kind: targetType, href, contentKey: `${targetType}:${targetId}`,
-          gate: postGate(row) });
+          gate: postGate(row), defer: opts.defer });
       if (row && row.status !== status) {
         const text = action === "approve"
           ? `Your ${targetType} was approved and is now visible.`
           : `Your ${targetType} was hidden by a moderator.`;
-        await notify(row.author_id, actor, "moderation", text, href);
-        const { notifyModerationDecision } = await import("./email");
-        const m = await db.prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?")
-          .bind(row.author_id, COMMUNITY_ID).first<{ email: string }>().catch(() => null);
-        if (m?.email) void notifyModerationDecision({ userId: row.author_id, email: m.email, decision: text }).catch(() => 0);
+        await sideEffect(opts, notify(row.author_id, actor, "moderation", text, href));
+        fireSide(opts, (async () => {
+          const { notifyModerationDecision } = await import("./email");
+          const m = await db.prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?")
+            .bind(row.author_id, COMMUNITY_ID).first<{ email: string }>().catch(() => null);
+          if (m?.email) await notifyModerationDecision({ userId: row.author_id, email: m.email, decision: text });
+        })());
       }
     } else if (targetType === "post" && (action === "pin" || action === "unpin")) {
       await db.prepare("UPDATE community_posts SET pinned = ?, updated_at = ? WHERE id = ?")
@@ -1181,12 +1315,13 @@ export async function moderateBulk(
   action: "approve" | "hide" | "restore",
   items: { target_type: "post" | "comment"; target_id: string }[],
   actor = "moderator",
-  opts: { reason?: string; actorContext?: ActorContext } = {},
+  opts: { reason?: string; actorContext?: ActorContext; defer?: DeferFn } = {},
 ): Promise<{ count: number }> {
   let count = 0;
   for (const item of items.slice(0, 500)) {
     await moderate(action, item.target_type, item.target_id, actor,
-      { skipQueue: true, reason: opts.reason, actorContext: opts.actorContext });
+      { skipQueue: true, reason: opts.reason, actorContext: opts.actorContext,
+        defer: opts.defer });
     count++;
   }
   await logAdmin(actor, `moderation.bulk-${action}`, `${count} items`,
@@ -1336,11 +1471,11 @@ async function editVerdict(
 
 export async function editComment(
   userId: string, commentId: string, body: string, role = 0, body_pt?: string,
+  opts: MutationOpts = {},
 ): Promise<{ ok: boolean; status?: string }> {
   const text = body.trim();
   if (!text || text.length > 2000) return { ok: false };
-  await assertActiveMember({ id: userId, role });
-  if (role < 20) await assertNotSanctioned(userId, "write");
+  await assertCanWrite({ id: userId, role });
   await assertPlanCanWrite(userId, role);
   const db = await getDb();
   const row = await db.prepare(
@@ -1367,9 +1502,11 @@ export async function editComment(
     catch { /* legacy row */ }
     const fresh = row.status === "published"
       ? rich.memberIds.filter((id) => !oldIds.has(id)) : rich.memberIds;
-    const recipients = await mentionRecipients(fresh, postGate(row));
-    await notifyMentions({ actorId: userId, memberIds: recipients, kind: "comment",
-      href: `/community/sdq/feed/${row.post_id}`, contentKey: `comment:${commentId}` });
+    await sideEffect(opts, (async () => {
+      const recipients = await mentionRecipients(fresh, postGate(row));
+      await notifyMentions({ actorId: userId, memberIds: recipients, kind: "comment",
+        href: `/community/sdq/feed/${row.post_id}`, contentKey: `comment:${commentId}` });
+    })());
   }
   return { ok: true, status: verdict.status };
 }
@@ -1391,9 +1528,9 @@ export async function editPost(
   userId: string,
   input: { post_id: string; title: string; body: string; body_pt?: string; image_url?: string },
   role = 0,
+  opts: MutationOpts = {},
 ): Promise<{ ok: boolean; status?: string }> {
-  await assertActiveMember({ id: userId, role });
-  if (role < 20) await assertNotSanctioned(userId, "write");
+  await assertCanWrite({ id: userId, role });
   await assertPlanCanWrite(userId, role);
   const db = await getDb();
   const row = await db.prepare(
@@ -1422,10 +1559,12 @@ export async function editPost(
     catch { /* legacy row */ }
     const fresh = row.status === "published"
       ? rich.memberIds.filter((id) => !oldIds.has(id)) : rich.memberIds;
-    const recipients = await mentionRecipients(fresh, postGate(row));
-    await notifyMentions({ actorId: userId, memberIds: recipients, kind: "post",
-      href: `/community/sdq/feed/${row.slug ?? input.post_id}`,
-      contentKey: `post:${input.post_id}` });
+    await sideEffect(opts, (async () => {
+      const recipients = await mentionRecipients(fresh, postGate(row));
+      await notifyMentions({ actorId: userId, memberIds: recipients, kind: "post",
+        href: `/community/sdq/feed/${row.slug ?? input.post_id}`,
+        contentKey: `post:${input.post_id}` });
+    })());
   }
   return { ok: true, status: verdict.status };
 }

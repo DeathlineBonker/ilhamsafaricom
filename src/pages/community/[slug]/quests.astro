@@ -110,30 +110,46 @@ const statusLabel: Record<string, string> = {
 </CommunityLayout>
 
 <script>
+  import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
   document.querySelectorAll<HTMLFormElement>("[data-review-form]").forEach((form) => {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const submitter = (e as SubmitEvent).submitter as HTMLButtonElement | null;
       const msg = form.querySelector<HTMLElement>(".form-msg")!;
+      const decision = submitter?.value ?? "approved";
+      const item = form.closest<HTMLElement>("[data-review-item]");
+      const section = item?.closest<HTMLElement>(".review") ?? null;
+      const heading = section?.querySelector("h2") ?? null;
+      const prevHeading = heading?.textContent ?? "";
       form.querySelectorAll("button").forEach((b) => ((b as HTMLButtonElement).disabled = true));
+      // Optimistic: the card leaves the queue immediately; a failed
+      // review puts it back — no page reload.
+      if (item) item.hidden = true;
+      if (heading && section)
+        heading.textContent = `Waiting for review (${section.querySelectorAll("[data-review-item]:not([hidden])").length})`;
       const res = await fetch("/api/community/feed", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
         body: JSON.stringify({
           action: "review-quest", submission_id: form.dataset.reviewForm,
-          decision: submitter?.value ?? "approved",
+          decision,
           note: String(new FormData(form).get("note") ?? ""),
         }),
-      });
-      if (res.ok) location.reload();
-      else {
-        const out = (await res.json().catch(() => null)) as { error?: string } | null;
+      }).catch(() => null);
+      if (res?.ok) {
+        item?.remove();
+        if (section && !section.querySelector("[data-review-item]")) section.remove();
+        actionFeedback(res, decision === "approved" ? "Approved — points awarded." : "Sent back to the member.");
+      } else {
+        const out = res ? (await res.json().catch(() => null)) as { error?: string } | null : null;
+        if (item) item.hidden = false;
+        if (heading) heading.textContent = prevHeading;
         msg.textContent = out?.error ?? "Review failed";
         form.querySelectorAll("button").forEach((b) => ((b as HTMLButtonElement).disabled = false));
       }
     });
   });
-  document.querySelectorAll<HTMLButtonElement>("[data-withdraw]").forEach((btn) => {
+  const bindWithdraw = (btn: HTMLButtonElement) => {
     btn.addEventListener("click", async () => {
       const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
       if (!(await confirmDialog({ title: "Withdraw this submission?", body: "You can submit again afterwards.", confirmLabel: "Withdraw", danger: true }))) return;
@@ -142,16 +158,30 @@ const statusLabel: Record<string, string> = {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
         body: JSON.stringify({ action: "withdraw-quest", submission_id: btn.dataset.withdraw }),
-      });
-      if (res.ok) location.reload();
-      else {
-        const out = (await res.json().catch(() => null)) as { error?: string } | null;
+      }).catch(() => null);
+      if (res?.ok) {
+        // Status clears in place: note + meta label go, the submit
+        // toggle goes back to a first submission — no reload.
+        const quest = btn.closest(".quest");
+        btn.closest(".quest__note")?.remove();
+        const strong = quest?.querySelector(".quest__meta strong");
+        if (strong) {
+          const prev = strong.previousSibling;
+          if (prev?.nodeType === Node.TEXT_NODE) prev.textContent = (prev.textContent ?? "").replace(/\s*·\s*$/, "");
+          strong.remove();
+        }
+        const summary = quest?.querySelector(".submit summary");
+        if (summary) summary.textContent = "Submit your work";
+        actionFeedback(res, "Submission withdrawn.");
+      } else {
+        const out = res ? (await res.json().catch(() => null)) as { error?: string } | null : null;
         const msg = btn.parentElement?.querySelector<HTMLElement>(".form-msg");
         if (msg) msg.textContent = out?.error ?? "Withdraw failed";
         btn.disabled = false;
       }
     });
-  });
+  };
+  document.querySelectorAll<HTMLButtonElement>("[data-withdraw]").forEach(bindWithdraw);
   document.querySelectorAll<HTMLFormElement>("[data-quest-form]").forEach((form) => {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -169,10 +199,45 @@ const statusLabel: Record<string, string> = {
             body: String(data.get("body") ?? ""), body_pt: String(data.get("body_pt") ?? ""), link_url: String(data.get("link_url") ?? ""),
           }),
         });
-        const out = (await res.json().catch(() => null)) as { error?: string } | null;
+        const out = (await res.json().catch(() => null)) as { error?: string; id?: string } | null;
         if (!res.ok) throw new Error(out?.error ?? "Submit failed");
         msg.textContent = "Submitted — a mentor will review it.";
-        setTimeout(() => location.reload(), 900);
+        // Status updates in place immediately — no delayed reload.
+        const quest = form.closest(".quest");
+        const meta = quest?.querySelector(".quest__meta");
+        if (meta) {
+          let strong = meta.querySelector("strong");
+          if (!strong) {
+            meta.append(" · ");
+            strong = document.createElement("strong");
+            meta.appendChild(strong);
+          }
+          strong.textContent = "In review";
+        }
+        quest?.querySelectorAll(".quest__note").forEach((n) => {
+          if (n.textContent?.trim().startsWith("Mentor:")) n.remove();
+        });
+        const summary = quest?.querySelector(".submit summary");
+        if (summary) summary.textContent = "Update submission";
+        if (quest && out?.id && !quest.querySelector("[data-withdraw]")) {
+          const note = document.createElement("p");
+          note.className = "quest__note";
+          note.append("In review. Changed your mind? ");
+          const w = document.createElement("button");
+          w.type = "button";
+          w.className = "quest__withdraw";
+          w.dataset.withdraw = out.id;
+          w.textContent = "Withdraw submission";
+          const m = document.createElement("span");
+          m.className = "form-msg";
+          m.setAttribute("role", "status");
+          note.appendChild(w); note.appendChild(document.createTextNode(" ")); note.appendChild(m);
+          const submitEl = quest.querySelector(".submit"); submitEl?.parentNode?.insertBefore(note, submitEl);
+          bindWithdraw(w);
+        }
+        form.closest("details")?.removeAttribute("open");
+        btn.disabled = false;
+        actionFeedback(res, "Submitted — a mentor will review it.");
       } catch (err) {
         msg.textContent = err instanceof Error ? err.message : "Submit failed";
         btn.disabled = false;

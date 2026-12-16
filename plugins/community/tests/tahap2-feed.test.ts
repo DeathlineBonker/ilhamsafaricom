@@ -49,8 +49,8 @@ describe("tahap2 E2E feedback fixes", () => {
     const thread = src("src/components/community/CommentThread.astro");
     expect(thread).toContain(".replying[hidden]{display:none}");
     // Published, held, and cancel all go through clearReply.
-    expect(thread.match(/clearReply\(\)/g)?.length).toBeGreaterThanOrEqual(2);
-    expect(thread).toContain('addEventListener("click", clearReply)');
+    expect(thread.match(/clearReply\(form\)/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(thread).toContain('target.closest("#reply-cancel")');
     expect(thread).toContain('replying__name") as HTMLElement).textContent = ""');
   });
   test("slash/insert menus use Suggestion + Floating UI at the cursor", () => {

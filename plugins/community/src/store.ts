@@ -12,6 +12,32 @@ export const getDb = async (): Promise<D1DatabaseLike> => {
   return db;
 };
 
+/** Stage D: side effects that must not block the mutation response
+ *  (notifications, email enqueue, broadcast, mention notify) run via
+ *  the Workers execution context so the isolate stays alive for them.
+ *  Astro's Cloudflare adapter exposes it as `locals.cfContext`
+ *  (older shapes: `locals.runtime.ctx`). No context (tests, plugin
+ *  routes, local dev) falls back to fire-and-forget `void` — same
+ *  best-effort semantics these effects already had, never a throw
+ *  into the response path. */
+export type DeferFn = (promise: Promise<unknown>) => void;
+export function defer(locals: unknown, promise: Promise<unknown>): void {
+  const p = Promise.resolve(promise).catch(() => {});
+  const l = locals as {
+    cfContext?: { waitUntil?: (p: Promise<unknown>) => void };
+    runtime?: { ctx?: { waitUntil?: (p: Promise<unknown>) => void };
+      waitUntil?: (p: Promise<unknown>) => void };
+  } | null | undefined;
+  const ctx = l?.cfContext ?? l?.runtime?.ctx ?? l?.runtime;
+  try {
+    if (ctx && typeof ctx.waitUntil === "function") { ctx.waitUntil(p); return; }
+  } catch { /* context already closed: fall through to void */ }
+  void p;
+}
+export function makeDefer(locals: unknown): DeferFn {
+  return (promise) => defer(locals, promise);
+}
+
 /** Admin audit log entry. Lives in store (not members) so tiers.ts can
  *  log entitlement grants without a tiers <-> members import cycle. */
 export async function logAdmin(actor: string, action: string, target: string, detail = "", reason = ""): Promise<void> {

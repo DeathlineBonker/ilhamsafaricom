@@ -71,6 +71,7 @@ const ago = displayDate;
       </>
     )}
   <script>
+    import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
     document.querySelectorAll("[data-pref]").forEach((el) => {
       el.addEventListener("change", async () => {
         const input = el as HTMLInputElement;
@@ -93,13 +94,42 @@ const ago = displayDate;
     });
     document.getElementById("nt-read")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget as HTMLButtonElement;
+      if (btn.disabled) return;
+      // Optimistic: clear unread styling + the bell badge now, roll
+      // everything back if the server refuses — no page reload.
+      const unreadItems = [...document.querySelectorAll(".nt__item--unread")];
+      const bellItems = [...document.querySelectorAll(".cm__bell-item--unread")];
+      const badge = document.querySelector("[data-bell-badge]");
+      const badgeParent = badge?.parentElement ?? null;
+      const badgeNext = badge?.nextSibling ?? null;
+      const bellRead = document.querySelector<HTMLElement>("[data-bell-read]");
+      const bell = document.querySelector(".cm__bell");
+      const bellLabel = bell?.getAttribute("aria-label") ?? null;
+      const prevText = btn.textContent;
       btn.disabled = true;
+      btn.textContent = "Marking…";
+      unreadItems.forEach((el) => el.classList.remove("nt__item--unread"));
+      bellItems.forEach((el) => el.classList.remove("cm__bell-item--unread"));
+      badge?.remove();
+      if (bellRead) bellRead.hidden = true;
+      bell?.setAttribute("aria-label", "Notifications");
       const res = await fetch("/api/community/feed", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
         body: JSON.stringify({ action: "mark-notifications-read" }),
-      });
-      if (res.ok) location.reload(); else btn.disabled = false;
+      }).catch(() => null);
+      if (res?.ok) {
+        btn.textContent = "All read";
+      } else {
+        unreadItems.forEach((el) => el.classList.add("nt__item--unread"));
+        bellItems.forEach((el) => el.classList.add("cm__bell-item--unread"));
+        if (badge && badgeParent) badgeParent.insertBefore(badge, badgeNext);
+        if (bellRead) bellRead.hidden = false;
+        if (bell && bellLabel) bell.setAttribute("aria-label", bellLabel);
+        btn.disabled = false;
+        btn.textContent = prevText;
+        actionFeedback(res, "Could not mark notifications read.");
+      }
     });
   </script>
   <style>

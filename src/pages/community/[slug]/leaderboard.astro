@@ -21,19 +21,19 @@ Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility
 const memberStatus = user ? await ensureMember(community.id, user) : null;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
-const [memberCount, dist, unlocks, me] = await Promise.all([
+// One wave: boards load with the rest; the level gate still decides
+// whether they render (below-gate viewers never see rankings).
+const [memberCount, dist, unlocks, me, week, month, all] = await Promise.all([
   countMembers(community.id),
   levelDistribution(),
   levelUnlocks().catch(() => ({} as Record<number, string[]>)),
   memberLevel(user?.id ?? null),
+  leaderboard("7d", 10),
+  leaderboard("30d", 10),
+  leaderboard("all", 10),
 ]);
-// Gate Stage 3: optional leaderboard minimum level (default off).
-// Staff bypass; below the gate rankings are not even fetched.
 const boardMin = community.leaderboard_min_level ?? 0;
 const boardAllowed = actionLevelAllowed(user?.role ?? 0, me.level, boardMin);
-const [week, month, all] = boardAllowed
-  ? await Promise.all([leaderboard("7d", 10), leaderboard("30d", 10), leaderboard("all", 10)])
-  : [[], [], []];
 // Action gates also open at their level: name them on the ladder.
 const ladderUnlocks: Record<number, string[]> = { ...unlocks };
 for (const [min, label] of [

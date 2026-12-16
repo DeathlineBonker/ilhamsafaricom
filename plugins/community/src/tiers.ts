@@ -380,9 +380,21 @@ export async function memberTier(userId: string): Promise<TierSlot> {
   return (await memberEntitlement(userId)).tier;
 }
 
-/** Grace read-only write guard: post/comment/submit/RSVP/progress. */
-export async function assertPlanCanWrite(userId: string, role = 0): Promise<void> {
+/** Grace read-only write guard: post/comment/submit/RSVP/progress.
+ *  Stage D: callers that already loaded a GateContext pass it in —
+ *  gateContext materializes the same plan, so re-loading it here was
+ *  a duplicate round-trip per mutation. Only valid alongside an
+ *  active-membership assert (gateContext reports read_only=false
+ *  for non-members, whom assertActiveMember already rejected). */
+export async function assertPlanCanWrite(
+  userId: string, role = 0, ctx?: Pick<GateContext, "read_only"> | null,
+): Promise<void> {
   if (role >= 20) return;
+  if (ctx) {
+    if (ctx.read_only)
+      throw new Error("Your plan is in its 3-day grace period (read-only). Renew to post, comment, or submit again.");
+    return;
+  }
   const { plan } = await materializePlan(userId);
   if (plan.read_only)
     throw new Error("Your plan is in its 3-day grace period (read-only). Renew to post, comment, or submit again.");

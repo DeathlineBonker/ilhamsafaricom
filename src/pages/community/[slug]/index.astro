@@ -466,18 +466,26 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
         email_members: data.get("email_members") === "on" || undefined,
       }),
     });
-    const out = (await res.json().catch(() => ({}))) as { id?: string; slug?: string; status?: string; broadcast?: number; error?: string };
+    const out = (await res.json().catch(() => ({}))) as { id?: string; slug?: string; status?: string; broadcast?: number; broadcast_queued?: boolean; error?: string };
     if (res.ok && out.broadcast === -1) {
       note.hidden = false;
       note.textContent = "Posted. Announcement email skipped: broadcast frequency limit reached.";
-    } else if (res.ok && typeof out.broadcast === "number") {
+    } else if (res.ok && (typeof out.broadcast === "number" || out.broadcast_queued)) {
       note.hidden = false;
-      note.textContent = `Posted. Announcement email queued for ${out.broadcast} members.`;
+      note.textContent = typeof out.broadcast === "number"
+        ? `Posted. Announcement email queued for ${out.broadcast} members.`
+        : "Posted. Announcement email queued.";
     }
-    if (res.ok && out.status === "published" && out.id && new URLSearchParams(location.search).get("category")) {
-      location.reload(); return;
-    }
-    if (res.ok && out.status === "published" && out.id) {
+    const filterCategory = new URLSearchParams(location.search).get("category");
+    if (res.ok && out.status === "published" && out.id && filterCategory
+      && filterCategory !== String(data.get("category_slug"))) {
+      // Published outside the active category filter: confirm with a
+      // toast instead of reloading into a list it does not belong to.
+      const select = form.querySelector("select[name=category_slug]") as HTMLSelectElement | null;
+      const label = select?.selectedOptions[0]?.textContent?.replace(/\s*🔒\s*$/, "").trim();
+      collapseComposer();
+      actionFeedback(res, label ? `Posted in ${label} — switch category to see it.` : "Posted — switch category to see it.");
+    } else if (res.ok && out.status === "published" && out.id) {
       document.querySelector(".empty")?.remove();
       const card = document.createElement("article");
       card.className = "post";

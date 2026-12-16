@@ -356,27 +356,35 @@ export async function notifyCategorySubscribers(opts: {
 
 // ---------- Phase 2 events ----------
 
-/** Admin announcement broadcast with frequency brake (Skool: 72h default,
- *  admin-configurable via community.broadcast_min_interval_hours).
- *  Returns queued count, or -1 when the brake blocks it. */
-export async function broadcastAnnouncement(opts: {
+export interface BroadcastOpts {
   postId: string; slug: string; title: string; body: string; bodyPt?: string; authorId: string; origin?: string;
   gateTier?: string | null; gateLevel?: number;
-}): Promise<number> {
+}
+
+/** Stage D split: the brake claim is two cheap queries and stays in
+ *  the response path (the poster must learn "blocked by frequency
+ *  limit" synchronously); recipient resolution + per-recipient
+ *  outbox inserts are the expensive part and move behind waitUntil
+ *  via enqueueBroadcast. Returns false when the brake blocks. */
+export async function claimBroadcast(): Promise<boolean> {
   const db = await getDb();
   const row = await db.prepare(
     "SELECT broadcast_min_interval_hours, last_broadcast_at FROM community WHERE id = ?",
   ).bind(COMMUNITY_ID).first<{ broadcast_min_interval_hours: number; last_broadcast_at: string | null }>();
   const intervalMs = (row?.broadcast_min_interval_hours ?? 72) * 3600 * 1000;
   if (row?.last_broadcast_at && Date.now() - new Date(row.last_broadcast_at).getTime() < intervalMs)
-    return -1;
+    return false;
   // Claim the brake first so two staff posts cannot both broadcast.
   const claim = await db.prepare(
     `UPDATE community SET last_broadcast_at = ? WHERE id = ?
        AND (last_broadcast_at IS NULL OR last_broadcast_at <= ?)`,
   ).bind(nowIso(), COMMUNITY_ID, new Date(Date.now() - intervalMs).toISOString())
     .run() as { meta?: { changes?: number } };
-  if (!claim.meta?.changes) return -1;
+  return !!claim.meta?.changes;
+}
+
+/** Enqueue a claimed broadcast. Call only after claimBroadcast(). */
+export async function enqueueBroadcast(opts: BroadcastOpts): Promise<number> {
   return enqueueEmails({
     kind: "announcement", category: "announcements",
     recipients: await gatedMembers(opts.authorId, opts.gateTier, opts.gateLevel),
@@ -390,6 +398,15 @@ export async function broadcastAnnouncement(opts: {
     },
     origin: opts.origin, dedupePrefix: `announcement:${opts.postId}`,
   });
+}
+
+/** Admin announcement broadcast with frequency brake (Skool: 72h default,
+ *  admin-configurable via community.broadcast_min_interval_hours).
+ *  Returns queued count, or -1 when the brake blocks it. Synchronous
+ *  claim+enqueue for callers without a defer context. */
+export async function broadcastAnnouncement(opts: BroadcastOpts): Promise<number> {
+  if (!(await claimBroadcast())) return -1;
+  return enqueueBroadcast(opts);
 }
 
 export async function sendWelcome(user: { id: string; email?: string | null; name?: string | null }, origin?: string) {

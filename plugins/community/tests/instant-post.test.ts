@@ -31,7 +31,7 @@ describe("instant post contract", () => {
   test("approve/hide/trust optimistic, no reload, queue not recomputed", () => {
     expect(index).toContain("Optimistic moderation");
     expect(index).not.toContain('if (res.ok) location.reload(); else el.disabled = false;\n    });\n  });\n  const form');
-    expect(postModal).toContain("Optimistic moderation inside the modal");
+    expect(postModal).toContain("delegated once");
     expect(api).toContain("skipQueue: true");
   });
 });

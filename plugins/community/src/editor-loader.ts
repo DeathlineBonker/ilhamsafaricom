@@ -117,9 +117,12 @@ export function installLazyEditors(root: Document = document): () => void {
           : [...n.querySelectorAll<HTMLElement>("[data-wys]")];
         for (const el of editors) {
           arm(el);
-          // Dynamically added editor = user just opened it (edit
-          // comment/reply): initialize now, don't wait for a click.
-          void initEditor(el).catch(() => {});
+          // Editors inside the post modal stay lazy until focus/click
+          // intent (reading a post must not init two TipTap instances);
+          // elsewhere a dynamically added editor = user just opened it
+          // (edit comment/reply): initialize now.
+          if (!el.closest("#cm-post-modal"))
+            void initEditor(el).catch(() => {});
         }
       });
     }

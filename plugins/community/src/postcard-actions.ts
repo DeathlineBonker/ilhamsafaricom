@@ -116,7 +116,7 @@ export function initPostCardActions(): void {
       hasSelection: !!window.getSelection()?.toString(),
       modifier: e.metaKey || e.ctrlKey || e.shiftKey,
     });
-    if (action === "open") location.href = href;
+    if (action === "open") document.dispatchEvent(new CustomEvent("cm:open-post", { detail: { href, trigger: card } }));
     else if (action === "new-tab") window.open(href, "_blank", "noopener");
   });
   const closeAll = (except?: HTMLElement | null) =>
@@ -148,9 +148,11 @@ export function initPostCardActions(): void {
   document.querySelectorAll("[data-pin-post]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
-      el.disabled = true;
-      const res = await postAction({ action: "pin-post", post_id: el.dataset.pinPost, pinned: el.dataset.pinned !== "1" });
-      if (res?.ok) location.reload(); else { el.disabled = false; actionFeedback(res, await errorText(res, "Pin failed.")); }
+      const wasPinned = el.dataset.pinned === "1";
+      el.dataset.pinned = wasPinned ? "0" : "1";
+      el.textContent = wasPinned ? "Pin post" : "Unpin post";
+      const res = await postAction({ action: "pin-post", post_id: el.dataset.pinPost, pinned: !wasPinned });
+      if (!res?.ok) { el.dataset.pinned = wasPinned ? "1" : "0"; el.textContent = wasPinned ? "Unpin post" : "Pin post"; actionFeedback(res, await errorText(res, "Pin failed.")); }
     });
   });
   document.querySelectorAll("[data-delete-post]").forEach((el) => {
@@ -176,8 +178,15 @@ export function initPostCardActions(): void {
     el.addEventListener("click", async () => {
       const btn = el as HTMLButtonElement;
       if (btn.disabled) return;
+      // Optimistic: count/pressed flip in the click frame, rollback on fail.
+      const countEl = btn.querySelector("[data-like-count]");
+      const prevCount = Number(countEl?.textContent ?? 0);
+      const wasPressed = btn.getAttribute("aria-pressed") === "true";
+      if (countEl) countEl.textContent = String(prevCount + (wasPressed ? -1 : 1));
+      btn.setAttribute("aria-pressed", wasPressed ? "false" : "true");
       btn.disabled = true;
       const res = await postAction({ action: "toggle-like", target_type: "post", target_id: btn.dataset.likePost });
+      if (!res?.ok && countEl) { countEl.textContent = String(prevCount); btn.setAttribute("aria-pressed", wasPressed ? "true" : "false"); }
       if (!res?.ok) actionFeedback(res, await errorText(res, "Like failed. Try again."));
       if (res?.ok) {
         const data = (await res.json()) as { liked: boolean; like_count: number };

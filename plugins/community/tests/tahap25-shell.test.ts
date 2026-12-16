@@ -17,7 +17,7 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
 
   test("post native modal: no post page, slug redirects to feed+modal", () => {
     expect(layout).toContain('id="cm-post-modal"');
-    expect(layout).toContain("history.pushState({ cmPost: href }");
+    expect(layout).toContain("history.pushState({ cmPost: href, seq }");
     expect(layout).toContain('addEventListener("popstate"');
     expect(layout).toContain("partial=1");
     expect(layout).not.toContain("<iframe");

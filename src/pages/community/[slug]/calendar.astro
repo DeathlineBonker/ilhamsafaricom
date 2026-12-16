@@ -259,6 +259,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
 
 <script>
   import { initEditor } from "../../../../plugins/community/src/editor-loader";
+  import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
   import type { Wysiwyg } from "../../../../plugins/community/src/wysiwyg";
   // Visitor timezone line (Skool: "5:11pm Makassar time" under the month).
   const tzEl = document.querySelector("[data-tz-line]");
@@ -278,46 +279,63 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   });
   document.querySelectorAll("[data-rsvp]").forEach((group) => {
     const eventId = (group as HTMLElement).dataset.rsvp!;
+    const cap = Number((group as HTMLElement).dataset.capacity || 0);
+    const isStaffGroup = !!(group as HTMLElement).dataset.staff;
+    // Paint one RSVP state everywhere it shows (pressed, going count,
+    // spots left, Full) — used optimistically on click, then to
+    // reconcile with the server or roll back on failure.
+    const paintRsvp = (status: string | null, going: number | null) => {
+      document.querySelectorAll(`[data-rsvp="${eventId}"] button[data-status]`).forEach((b) => {
+        const on = (b as HTMLElement).dataset.status === status;
+        b.classList.toggle("rsvp--on", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
+      if (typeof going !== "number") return;
+      document.querySelectorAll(`[data-going="${eventId}"]`).forEach((el) => {
+        el.textContent = String(going);
+      });
+      if (cap <= 0) return;
+      const left = Math.max(0, cap - going);
+      document.querySelectorAll(`[data-spots="${eventId}"]`).forEach((el) => {
+        el.textContent = left === 0 ? "Full" : `${left} spot${left === 1 ? "" : "s"} left`;
+      });
+      const goingBtn = group.querySelector<HTMLButtonElement>('button[data-status="going"]');
+      if (goingBtn && !isStaffGroup) {
+        const blocked = left === 0 && status !== "going";
+        goingBtn.textContent = blocked ? "Full" : "Going";
+        goingBtn.dataset.full = blocked ? "1" : "";
+      }
+    };
     group.querySelectorAll<HTMLButtonElement>("button[data-status]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         if (btn.disabled) return;
+        const prevStatus = group.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.dataset.status ?? null;
+        const prevGoing = Number(document.querySelector(`[data-going="${eventId}"]`)?.textContent ?? NaN);
+        const nextStatus = btn.dataset.status!;
+        const delta = prevStatus === nextStatus ? 0
+          : nextStatus === "going" ? 1 : prevStatus === "going" ? -1 : 0;
+        // Optimistic: pressed + count move now, server confirms behind.
+        paintRsvp(nextStatus, Number.isFinite(prevGoing) ? Math.max(0, prevGoing + delta) : null);
         group.querySelectorAll("button").forEach((b) => (b.disabled = true));
+        let res: Response | null = null;
         try {
-          const res = await fetch("/api/community/feed", {
+          res = await fetch("/api/community/feed", {
             method: "POST",
             headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-            body: JSON.stringify({ action: "rsvp-event", event_id: eventId, status: btn.dataset.status }),
+            body: JSON.stringify({ action: "rsvp-event", event_id: eventId, status: nextStatus }),
           });
           const data = (await res.json().catch(() => null)) as { error?: string; status?: string; going_count?: number } | null;
           if (!res.ok) throw new Error(data?.error ?? "RSVP failed");
-          document.querySelectorAll(`[data-rsvp="${eventId}"] button[data-status]`).forEach((b) => {
-            const on = (b as HTMLElement).dataset.status === data?.status;
-            b.classList.toggle("rsvp--on", on);
-            b.setAttribute("aria-pressed", String(on));
-          });
-          document.querySelectorAll(`[data-going="${eventId}"]`).forEach((el) => {
-            el.textContent = String(data?.going_count);
-          });
-          const cap = Number((group as HTMLElement).dataset.capacity || 0);
-          if (cap > 0 && typeof data?.going_count === "number") {
-            const left = Math.max(0, cap - data.going_count);
-            document.querySelectorAll(`[data-spots="${eventId}"]`).forEach((el) => {
-              el.textContent = left === 0 ? "Full" : `${left} spot${left === 1 ? "" : "s"} left`;
-            });
-            const goingBtn = group.querySelector<HTMLButtonElement>('button[data-status="going"]');
-            if (goingBtn && !(group as HTMLElement).dataset.staff) {
-              const blocked = left === 0 && data?.status !== "going";
-              goingBtn.disabled = blocked;
-              goingBtn.textContent = blocked ? "Full" : "Going";
-            }
-          }
-        } catch {
-          btn.textContent = "Try again";
+          paintRsvp(data?.status ?? nextStatus,
+            typeof data?.going_count === "number" ? data.going_count : null);
+        } catch (err) {
+          // Roll the optimistic paint back and say so.
+          paintRsvp(prevStatus, Number.isFinite(prevGoing) ? prevGoing : null);
+          actionFeedback(res, err instanceof Error ? err.message : "RSVP failed. Try again.");
         } finally {
           group.querySelectorAll("button").forEach((b) => {
-            // Keep a Full going-button disabled (server-rendered or just filled).
-            if (b.dataset.status === "going" && b.textContent === "Full") return;
-            b.disabled = false;
+            // Keep a Full going-button disabled (just filled or already was).
+            b.disabled = b.dataset.status === "going" && b.dataset.full === "1";
           });
         }
       });
@@ -393,16 +411,47 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
       if (!res.ok || !doc?.success) throw new Error(doc?.error?.message || `Request failed (${res.status})`);
       return doc.data;
     };
+    // Drop every surface node for one event (grid chip, agenda row,
+    // list card, modal) plus its editor-cache entry — used by delete
+    // and by saving an event back to draft. No page reload.
+    const removeEventNodes = (id: string) => {
+      document.querySelectorAll(`[data-event="${id}"]`).forEach((el) => {
+        const article = el.closest(".event");
+        if (article) article.remove(); else el.remove();
+      });
+      const modal = document.getElementById(`event-${id}`) as HTMLDialogElement | null;
+      modal?.close();
+      modal?.remove();
+      const i = all.findIndex((e: any) => e.id === id);
+      if (i >= 0) all.splice(i, 1);
+      const list = document.querySelector(".up-list");
+      if (list && !list.querySelector(".event")) {
+        const p = document.createElement("p");
+        p.className = "empty";
+        p.textContent = "No events";
+        list.replaceWith(p);
+      }
+      const agenda = document.querySelector(".cal-agenda");
+      if (agenda && !agenda.querySelector(".cal-agenda__item") && !agenda.querySelector(".empty")) {
+        const p = document.createElement("p");
+        p.className = "empty";
+        p.textContent = "No events this month.";
+        agenda.appendChild(p);
+      }
+    };
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       if (saveBtn.disabled) return;
       const fd = new FormData(form);
       const tz = String(fd.get("timezone"));
       saveBtn.disabled = true; saveBtn.textContent = "Saving…"; errorEl.hidden = true;
+      const eventId = String(fd.get("id") ?? "");
+      const newTitle = String(fd.get("title")).trim();
+      const newStatus = String(fd.get("status"));
       try {
         await callEvents({
           action: fd.get("id") ? "update" : "create", id: fd.get("id") || undefined,
-          title: String(fd.get("title")).trim(), description: String(fd.get("description") ?? ""),
+          title: newTitle, description: String(fd.get("description") ?? ""),
           description_pt: String(fd.get("description_pt") ?? ""),
           starts_at: fromLocal(String(fd.get("starts")), tz),
           ends_at: fromLocal(String(fd.get("ends")), tz),
@@ -410,7 +459,42 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
           join_url: String(fd.get("join_url")).trim(), cover_url: String(fd.get("cover_url")).trim(),
           gate_tier: String(fd.get("gate_tier")), gate_level: Number(fd.get("gate_level") ?? 0), status: String(fd.get("status")),
         });
-        editor.close(); location.reload();
+        editor.close();
+        saveBtn.disabled = false; saveBtn.textContent = "Save event";
+        if (eventId && newStatus !== "published") {
+          // Drafts are not listed, so its nodes leave the calendar.
+          removeEventNodes(eventId);
+          actionFeedback(null, "Event saved as draft.");
+        } else if (eventId) {
+          // Title updates everywhere it is identifiable; other fields
+          // (time, place, cover) refresh on the next natural load.
+          const entry = all.find((e: any) => e.id === eventId);
+          if (entry) entry.title = newTitle;
+          document.querySelectorAll(`[data-event="${eventId}"]`).forEach((el) => {
+            if (el.classList.contains("cal-chip")) {
+              const t = el.textContent ?? "";
+              const i = t.indexOf(" - ");
+              el.textContent = i >= 0 ? `${t.slice(0, i + 3)}${newTitle}` : newTitle;
+              el.setAttribute("title", newTitle);
+            } else if (el.classList.contains("event__title")) {
+              el.textContent = newTitle;
+            } else if (el.classList.contains("cal-agenda__item")) {
+              const t = el.querySelector(".cal-agenda__title");
+              if (t) t.textContent = newTitle + (t.textContent?.includes("🔒") ? " 🔒" : "");
+            } else if (el.classList.contains("event__thumb")) {
+              el.setAttribute("aria-label", newTitle);
+            }
+          });
+          const modal = document.getElementById(`event-${eventId}`);
+          const h2 = modal?.querySelector("h2");
+          if (h2) h2.textContent = newTitle;
+          modal?.setAttribute("aria-label", newTitle);
+          const del = modal?.querySelector<HTMLElement>("[data-delete-event]");
+          if (del) del.dataset.title = newTitle;
+          actionFeedback(null, "Event saved.");
+        } else {
+          actionFeedback(null, "Event created.");
+        }
       } catch (err) {
         errorEl.textContent = err instanceof Error ? err.message : "Save failed";
         errorEl.hidden = false;
@@ -422,10 +506,15 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
         const el = b as HTMLElement;
         const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
         if (!(await confirmDialog({ title: `Delete “${el.dataset.title}”?`, body: "The event and its RSVPs are deleted.", confirmLabel: "Delete event", danger: true }))) return;
+        const delBtn = b as HTMLButtonElement;
+        if (delBtn.disabled) return;
+        delBtn.disabled = true;
         try {
           await callEvents({ action: "delete", id: el.dataset.deleteEvent });
-          location.reload();
+          removeEventNodes(el.dataset.deleteEvent!);
+          actionFeedback(null, "Event deleted.");
         } catch (err) {
+          delBtn.disabled = false;
           alert(err instanceof Error ? err.message : "Delete failed");
         }
       }));
