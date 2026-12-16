@@ -13,7 +13,7 @@ import {
 import { listCategories, listComments, listPosts, getPost } from "../feed";
 import {
   getCourse, getCourseAdmin, getLessonBody, getLessonWithCourse,
-  listCourses, listLessons, listModules, orderedLessons,
+  listCourses, listLessons, listModules, orderedLessons, searchCourses,
 } from "../classroom";
 import { listEvents } from "../events";
 import {
@@ -126,12 +126,10 @@ export const memberReadHandlers = {
     const q = String(input.q).trim().slice(0, 100);
     const type = input.type ?? "community";
     if (type === "classroom") {
-      const needle = q.toLowerCase();
-      const courses = (await listCourses(c.userId))
-        .filter((course) =>
-          `${course.title} ${course.description}`.toLowerCase().includes(needle))
-        .map((course) => publicCourse(course, c));
-      return { ok: true, type, q, courses, total: courses.length };
+      // Same FTS search as the web search page (one implementation):
+      // published only, bm25 order, gate fields for publicCourse.
+      const { courses, total } = await searchCourses(c.userId, q, 1, 20);
+      return { ok: true, type, q, courses: courses.map((course) => publicCourse(course, c)), total };
     }
     if (type === "members") {
       assertActiveMemberCaller(c);

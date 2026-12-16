@@ -10,7 +10,7 @@
 // (emailed visibility/join-mode changes only, string-valued changes).
 import { z } from "astro/zod";
 import { actorContext, issueSanction } from "../admin-team";
-import { COMMUNITY_ID } from "../constants";
+import { COMMUNITY_ID, formatIdr } from "../constants";
 import { broadcastAnnouncement, broadcastBrakeWaitMs } from "../email";
 import { createPost, getPost } from "../feed";
 import { memberDetail, setStatus } from "../members";
@@ -20,7 +20,7 @@ import { assignTier, revokeTier, upsertOffer } from "../tiers";
 import {
   assertOwnerCaller, assertWriteScope, fail, publicMember, type Caller,
 } from "./guard";
-import { auditMcp } from "./write";
+import { auditMcp, rateGate } from "./write";
 
 export const SENSITIVE_ACTIONS = [
   "grant_tier", "revoke_tier", "ban_member", "mute_member",
@@ -136,7 +136,7 @@ async function validateAndSummarize(
   if (action === "upsert_plan_offer") {
     return {
       target: `offer:${p.tier}:${p.duration_days ?? "lifetime"}`,
-      summary: `Set the ${p.tier} ${durationLabel(p.duration_days)} plan offer to Rp${p.price_idr.toLocaleString("id-ID")}${p.active === false ? " (inactive)" : ""}. This changes what members pay at checkout.`,
+      summary: `Set the ${p.tier} ${durationLabel(p.duration_days)} plan offer to ${formatIdr(p.price_idr)}${p.active === false ? " (inactive)" : ""}. This changes what members pay at checkout.`,
     };
   }
   // Member-targeted actions.
@@ -260,6 +260,7 @@ export const sensitiveHandlers = {
   async preview_sensitive_action(c: Caller, input: any, ctx: any) {
     assertWriteScope(ctx, "staff");
     await assertOwnerCaller(c);
+    await rateGate(c);
     const action = input.action as SensitiveAction;
     const payload = sensitivePayloadSchemas[action].parse(input.payload ?? {}) as any;
     const { summary, target } = await validateAndSummarize(c, action, payload);
@@ -287,6 +288,7 @@ export const sensitiveHandlers = {
   async confirm_sensitive_action(c: Caller, input: any, ctx: any) {
     assertWriteScope(ctx, "staff");
     await assertOwnerCaller(c);
+    await rateGate(c);
     const db = await getDb();
     const tokenHash = await sha256(String(input.confirm_token));
     const row = await db.prepare(

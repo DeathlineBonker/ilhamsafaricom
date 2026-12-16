@@ -1,4 +1,7 @@
 import { longDate } from "./dates";
+import { TIER_SLOTS, tierRank, type TierSlot } from "./constants";
+export { TIER_SLOTS, tierRank, formatIdr } from "./constants";
+export type { TierSlot } from "./constants";
 // Pure types and validation for the Community plugin. No I/O, no bindings.
 // Testable with `bun test plugins/community/tests`.
 import { z } from "astro/zod";
@@ -106,6 +109,7 @@ export interface CommunitySummary {
   is_moderator?: boolean;
   moderator_categories?: string[];
   can_export?: boolean;
+  capabilities?: { canSetGate: boolean; canViewGates: boolean; canExportPii: boolean };
 }
 
 export const summaryInputSchema = z.object({}).passthrough();
@@ -115,7 +119,7 @@ export const updateInputSchema = z.object({
   name: z.string().trim().min(1).max(80),
   description: z.string().trim().max(500),
   visibility: z.enum(["public", "private"]).optional(),
-  cover_url: z.string().trim().max(500).optional(),
+  cover_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Cover must be an http(s) or site-relative URL").optional(),
   join_mode: z.enum(["open", "invite"]).optional(),
   comment_min_level: z.number().int().min(0).max(9).optional(),
   leaderboard_min_level: z.number().int().min(0).max(9).optional(),
@@ -293,12 +297,6 @@ export const categoryInputSchema = z.object({
   slowmode_seconds: z.union([z.literal(0),z.literal(60),z.literal(300),z.literal(900),z.literal(3600)]).optional(),
 });
 
-// First-time moderation: untrusted members wait in the queue, trusted and
-// staff publish immediately. One rule, one place.
-export function initialStatus(trusted: boolean, role: number): ContentStatus {
-  return trusted || role >= 20 ? "published" : "pending";
-}
-
 // Persistent post permalink slug (Skool pattern): from title at creation,
 // never changes on edit so shared links keep working.
 export function slugifyPostTitle(title: string): string {
@@ -317,15 +315,13 @@ export function slugifyCategory(label: string): string {
 
 // ---------- Tiers (Slice 3): fixed Skool slots, never renamed ----------
 
-export const TIER_SLOTS = ["standard", "premium", "vip"] as const;
-export type TierSlot = (typeof TIER_SLOTS)[number];
 export const TIER_LABELS: Record<TierSlot, string> = {
   standard: "Standard",
   premium: "Premium",
   vip: "VIP",
 };
-export const tierRank = (slot: string): number =>
-  Math.max(0, TIER_SLOTS.indexOf(slot as TierSlot));
+// TIER_SLOTS / TierSlot / tierRank / formatIdr: single source in
+// constants.ts, re-exported above (C2/C3). Do not re-define here.
 
 // One access door: tier rank sufficient, or a per-member override exists.
 export function canAccess(
@@ -370,17 +366,6 @@ export function availablePlanPeriods(
   return PLAN_PERIODS.filter((period) => offers.some((o) =>
     o.active === 1 && o.price_idr > 0 && soldSlots.includes(o.tier)
     && o.duration_days === period.days));
-}
-export function effectiveTier(tier: string, expiresAt: string | null | undefined, now = new Date()): TierSlot {
-  const t = (TIER_SLOTS as readonly string[]).includes(tier) ? tier as TierSlot : "standard";
-  if (t === "standard" || !expiresAt) return t;
-  return new Date(expiresAt).getTime() > now.getTime() ? t : "standard";
-}
-export function stackedExpiry(currentTier: string, currentExpiry: string | null, slot: string, durationDays: number | null, now = new Date()): string | null {
-  if (durationDays === null) return null;
-  if (currentTier !== "standard" && !currentExpiry) return null; // lifetime never shortened
-  const base = currentTier === slot && currentExpiry && new Date(currentExpiry) > now ? new Date(currentExpiry) : now;
-  return new Date(base.getTime() + durationDays * 86400000).toISOString();
 }
 export const durationLabel = (d: number | null) => d === null ? "Lifetime access" : `${d} days access`;
 
@@ -821,8 +806,10 @@ export function normalizeGateInput(target: GateTarget, input: GateSetInput): Nor
     gate_mode: "custom",
   };
 }
-/** Staff only (Editor/mentor role >= 20, same bar as every staff gate). */
-export function canSetGate(role: number): boolean { return role >= 20; }
+// Gate capability truth lives in admin-team.ts (canSetGate = owner
+// only, canViewGates = staff). The old role-only canSetGate here said
+// staff could set gates while every server route required the owner
+// (C2) — do not re-add a role-only gate predicate.
 /** Legacy required_tier mirror of a course gate (filters/badges pre-gate). */
 export function requiredTierForGate(tier: GateTier | null): TierSlot {
   return tier === "premium" || tier === "vip" ? tier : "standard";
@@ -893,7 +880,6 @@ export interface ResourceGateRow {
 export interface DerivedBenefits {
   counts: Record<ResourceKind, number>;
   names: Record<ResourceKind, string[]>;
-  lines: string[];
   levelGated?: Record<ResourceKind, boolean>;
   /** Quota/priority lines from real config (tier-experience). */
   experience?: string[];
@@ -926,19 +912,9 @@ export function derivedBenefits(
       if (r.gate_level > 1) levelGated[r.kind] = true;
       names[r.kind].push(r.gate_level > 1 ? `${r.title} (Level ${r.gate_level})` : r.title);
     }
-    const lines: string[] = [];
-    for (const kind of RESOURCE_KINDS) {
-      const n = counts[kind];
-      if (!n) continue;
-      const [one, many] = BENEFIT_LABEL[kind];
-      const shown = names[kind].slice(0, 4).join(", ");
-      const more = n > 4 ? ` +${n - 4} more` : "";
-      const note = levelGated[kind] ? " — level-gated ones open as you level up" : "";
-      lines.push(kind === "post"
-        ? `${n} ${n === 1 ? one : many} included${note}`
-        : `${n} ${n === 1 ? one : many} included: ${shown}${more}${note}`);
-    }
-    out[slot] = { counts, names, lines, levelGated, experience: [] };
+    // No pre-rendered lines here: planBenefitLines() is the one
+    // surface format, derived from counts + levelGated.
+    out[slot] = { counts, names, levelGated, experience: [] };
   }
   return out;
 }
@@ -1151,8 +1127,8 @@ export const classroomInputSchema = z.object({
   course_id: z.string().max(80).optional(),
   lesson_id: z.string().max(80).optional(),
   body: z.string().trim().max(20000).optional(),
-  video_url: z.string().trim().max(500).optional(),
-  cover_url: z.string().trim().max(500).optional(),
+  video_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Video URL must be http(s)").optional(),
+  cover_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Cover must be an http(s) or site-relative URL").optional(),
   module_id: z.string().max(80).optional(),
   body_json: z.string().max(200000).optional(),
   status: z.enum(["draft", "published"]).optional(),
@@ -1181,13 +1157,6 @@ export function videoEmbedUrl(url: string): string | null {
   const vm = url.match(/vimeo\.com\/(\d+)/);
   if (vm) return `https://player.vimeo.com/video/${vm[1]}`;
   return null;
-}
-
-// Private community: only signed-in users see inside; visitors get About only.
-// (Legacy helper; page gates use canReadPublic/canReadInside below, which
-// also require an ACTIVE membership — P0 security fix.)
-export function isPrivateGate(visibility: string, user: unknown): boolean {
-  return visibility === "private" && !user;
 }
 
 // ---------- Membership gate (P0 security) ----------
@@ -1220,13 +1189,6 @@ export function canReadInside(c: GateCommunity, user: GateUser, status: string |
 /** Every member write requires an active membership (staff bypass). */
 export function writeAllowed(role: number, status: string | null): boolean {
   return role >= 20 || status === "active";
-}
-/** Any paid plan can be bought: same = extend, higher = upgrade with
- *  credit, lower = scheduled downgrade (or immediate forfeit). Free
- *  Standard is never a checkout. */
-export function checkoutAllowed(currentTier: string, slot: string): boolean {
-  void currentTier;
-  return slot === "premium" || slot === "vip";
 }
 /** Invite redeem is never a ban/leave bypass: active members only (P1-8). */
 export function inviteRedeemAllowed(status: string | null | undefined): boolean {
@@ -1337,8 +1299,8 @@ export const eventInputSchema = z.object({
   ends_at: z.string().trim().max(40).optional(),
   timezone: z.string().trim().min(1).max(60).optional(),
   location: z.string().trim().max(300).optional(),
-  join_url: z.string().trim().max(500).optional(),
-  cover_url: z.string().trim().max(500).optional(),
+  join_url: z.string().trim().max(500).refine((v) => isSafeUrl(v, { httpsOnly: true }), "Join link must start with https://").optional(),
+  cover_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Cover must be an http(s) or site-relative URL").optional(),
   required_tier: z.enum(TIER_SLOTS).optional(),
   gate_tier: z.enum(["free", "member", "premium", "vip"]).optional(),
   gate_level: z.number().int().min(0).max(9).optional(),
@@ -1521,13 +1483,16 @@ export type QuestInput = z.infer<typeof questInputSchema>;
 
 /** Only http(s) (and site-relative) URLs may be stored/rendered for
  * lesson links, images and video embeds — blocks javascript:/data: XSS. */
-export function isSafeUrl(raw: string): boolean {
+export function isSafeUrl(raw: string, opts?: { httpsOnly?: boolean }): boolean {
   const url = (raw ?? "").trim();
   if (!url) return true;
-  if (url.startsWith("/") && !url.startsWith("//")) return true;
+  if (!opts?.httpsOnly && url.startsWith("/") && !url.startsWith("//")) return true;
   try {
     const parsed = new URL(url);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
+    if (parsed.username || parsed.password || !parsed.hostname) return false;
+    return opts?.httpsOnly
+      ? parsed.protocol === "https:"
+      : parsed.protocol === "https:" || parsed.protocol === "http:";
   } catch { return false; }
 }
 
@@ -1624,12 +1589,13 @@ export function trustAfterApproval(approvedCount: number): { count: number; trus
   return { count, trusted: count >= TRUST_APPROVALS };
 }
 /** Sandbox until trusted or Level 2: at most 1 link and 2 @mentions per
- *  item; excess is HELD for review, never silently dropped. There is no
- *  DM surface yet — dmAllowed() is the guard a future DM route must call. */
+ *  item; excess is HELD for review, never silently dropped. */
 export const SANDBOX_LINK_LIMIT = 1;
 export const SANDBOX_MENTION_LIMIT = 2;
+/** The one mention counter (sandbox + AutoMod): @name mentions; emails
+ *  (name@host) do not count (preceded by a word char or @). */
 export function countMentions(text: string): number {
-  return (text.match(/(^|\s)@[A-Za-z0-9_.-]{1,}/g) ?? []).length;
+  return (text.match(/(?<![\w@])@[A-Za-z0-9_][A-Za-z0-9_.-]{0,30}/g) ?? []).length;
 }
 export function sandboxVerdict(input: {
   text: string; links: number; trusted: boolean; level: number; role: number;
@@ -1642,9 +1608,6 @@ export function sandboxVerdict(input: {
   if ((input.mentions ?? countMentions(input.text)) > SANDBOX_MENTION_LIMIT)
     return { hold: true, reason: `sandbox: new member mention limit (${SANDBOX_MENTION_LIMIT})` };
   return { hold: false, reason: "" };
-}
-export function dmAllowed(input: { trusted: boolean; level: number; role: number }): boolean {
-  return input.role >= 20 || input.trusted || input.level >= 2;
 }
 export const SLOWMODE_PRESETS = [0,60,300,900,3600] as const;
 export function normalizeSlowmode(s:number){return (SLOWMODE_PRESETS as readonly number[]).includes(s)?s:0;}

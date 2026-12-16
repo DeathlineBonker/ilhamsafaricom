@@ -3,7 +3,7 @@
 // (global or one category). Money/PII stays owner/admin; moderation
 // is scoped; a category moderator can only act inside their category
 // and can only issue a short, reasoned, reversible ban.
-import { COMMUNITY_ID } from "./constants";
+import { ADMIN_ROLE, COMMUNITY_ID, COMMUNITY_PATH, STAFF_ROLE } from "./constants";
 import { currentOwnerId, getDb, logAdmin } from "./store";
 import { notify } from "./notifications";
 
@@ -15,8 +15,24 @@ export interface ActorContext {
   moderatorCategories: string[];
 }
 
-export const isAdminActor = (a: ActorContext) => a.isOwner || a.role >= 50;
-export const isStaffActor = (a: ActorContext) => isAdminActor(a) || a.role >= 20;
+export const isAdminActor = (a: ActorContext) => a.isOwner || a.role >= ADMIN_ROLE;
+export const isStaffActor = (a: ActorContext) => isAdminActor(a) || a.role >= STAFF_ROLE;
+
+/** Capability truth (C2): ONE table read by server handlers and sent
+ *  to Manage UI via summary.capabilities, so a button can never promise
+ *  what the server refuses. Setting an access gate is OWNER-only
+ *  (gate = paid-value authority); staff may only view/search gates. */
+export const canSetGate = (a: ActorContext) => a.isOwner;
+export const canViewGates = isStaffActor;
+/** Export contains member emails (PII): owner/admin only. */
+export const canExportPii = isAdminActor;
+export function capabilitiesFor(a: ActorContext) {
+  return {
+    canSetGate: canSetGate(a),
+    canViewGates: canViewGates(a),
+    canExportPii: canExportPii(a),
+  };
+}
 export const isModeratorActor = (a: ActorContext) =>
   isStaffActor(a) || a.moderatorCategories.length > 0;
 
@@ -27,10 +43,6 @@ export function canModerateCategory(a: ActorContext, categoryId: string | null |
   if (a.moderatorCategories.includes("")) return true;
   return !!categoryId && a.moderatorCategories.includes(categoryId);
 }
-
-/** Export contains member emails (PII): owner/admin only, never a
- *  moderator or ordinary staff editor. */
-export const canExportPii = isAdminActor;
 
 /** Limited moderator ban: max 7 days, reason required, never staff,
  *  owner, or self. Admin/owner bans may be permanent. */
@@ -202,7 +214,7 @@ export async function issueSanction(
     subject: label, body: `${label}. Reason: ${reason.trim()}${expires ? ` Until ${expires.slice(0, 10)}.` : ""}` })).catch(() => {});
   await notify(userId, actor.userId, "moderation",
     `${label}: ${reason.trim()}${expires ? ` (until ${expires.slice(0, 10)})` : ""}`,
-    "/community/sdq").catch(() => {});
+    COMMUNITY_PATH).catch(() => {});
   return { id, kind, expires_at: expires };
 }
 

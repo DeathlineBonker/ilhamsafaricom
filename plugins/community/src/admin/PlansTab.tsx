@@ -6,6 +6,7 @@ import { call } from "./api";
 import { BENEFIT_CATEGORIES, BENEFIT_CATEGORY_LABELS, TIER_LABELS, TIER_SLOTS, parseBenefitHidden, planBenefitLines, soldPlanSlots } from "../rules";
 import type { DerivedBenefits, InviteRow, OfferRow, TierRow, TierSlot } from "../rules";
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
+import { COMMUNITY_PATH, formatIdr } from "../constants";
 
 interface InviteResult {
   invites: InviteRow[];
@@ -108,7 +109,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
     try {
       const { tiers: rows } = await call<{ tiers: TierRow[] }>("tiers", {
         action: "update", slot: tier.slot,
-        price_label: tier.price_label, price_idr: tier.price_idr ?? 0, benefits: tier.benefits, active: tier.active === 1,
+        price_label: tier.price_label, benefits: tier.benefits, active: tier.active === 1,
         benefit_hidden: parseBenefitHidden(tier.benefit_hidden),
       });
       // Merge only the saved tier; keep other cards' unsaved edits (audit M6).
@@ -148,7 +149,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
     if (slot === "standard") return "Free";
     const active = offers.filter((o) => o.tier === slot && o.active === 1 && o.price_idr > 0);
     if (!active.length) return "No offers yet — add duration + price";
-    return active.map((o) => `${o.duration_days === null ? "Lifetime" : `${o.duration_days} days`} · Rp${o.price_idr.toLocaleString("id-ID")}`).join(" · ");
+    return active.map((o) => `${o.duration_days === null ? "Lifetime" : `${o.duration_days} days`} · ${formatIdr(o.price_idr)}`).join(" · ");
   };
 
   return (
@@ -260,7 +261,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
                   <label>Access offers (owner only)</label>
                   {offers.filter(o=>o.tier===tier.slot).length===0 && <p className="cm-muted">No offers yet — add duration + price below. Members cannot buy this plan until an offer exists.</p>}
                   {offers.filter(o=>o.tier===tier.slot).map(o=>(
-                    <p key={o.id}>{o.duration_days===null?"Lifetime":`${o.duration_days} days`} · Rp{o.price_idr.toLocaleString("id-ID")} {o.active?"":"(inactive)"}
+                    <p key={o.id}>{o.duration_days===null?"Lifetime":`${o.duration_days} days`} · {formatIdr(o.price_idr)} {o.active?"":"(inactive)"}
                     {o.active===1 && <button type="button" className="cm-ghost" onClick={async()=>{const r=await call<any>("tiers",{action:"offer-delete",offer_id:o.id});setOffers(r.offers);}}>Deactivate</button>}</p>
                   ))}
                   <label>Period</label>
@@ -390,7 +391,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
         )}
         {invites && invites.invites.length === 0 && <EmptyState>No invites match.</EmptyState>}
         {invites?.invites.map((inv) => {
-          const link = `${window.location.origin}/community/sdq/join?invite=${inv.code}`;
+          const link = `${window.location.origin}${COMMUNITY_PATH}/join?invite=${inv.code}`;
           const expired = inv.expires_at && new Date(inv.expires_at) <= new Date();
           const status = expired && inv.status === "active" ? "expired" : inv.status;
           return (

@@ -552,7 +552,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
       } catch { /* storage blocked: editing still works */ }
     }
     // ED-38: character count near the profile limit.
-    const state = charCountState(portableCharCount(pt), profile);
+    const state = charCountState(portableCharCount(pt), profile, root.dataset.surface);
     count.hidden = !state.near;
     count.textContent = state.near
       ? `${state.count.toLocaleString("en-US")} / ${state.limit.toLocaleString("en-US")}${state.over ? " — too long" : ""}`

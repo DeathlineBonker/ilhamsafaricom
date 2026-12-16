@@ -10,13 +10,15 @@ import richBodyCss from "../../../../src/styles/rich-body.css?raw";
 
 export const css = `
 .cm-root{
-  --cm-paper:light-dark(#FBF9F5,#181816);
-  --cm-linen:light-dark(#F4F0E8,#23221E);
-  --cm-ink:light-dark(#1C1A18,#EAE6DF);
-  --cm-graphite:light-dark(#5E5953,#B8B2A6);
-  --cm-hairline:light-dark(#E3DDD3,#2E2C27);
-  --cm-sage:light-dark(#3F5244,#7C9282);
-  --cm-sage-ink:light-dark(#FBF9F5,#181816);
+  /* C6: alias to theme.css --color-* (values identical); literal
+     fallback kept for contexts where theme.css is not loaded. */
+  --cm-paper:var(--color-bg,light-dark(#FBF9F5,#181816));
+  --cm-linen:var(--color-surface,light-dark(#F4F0E8,#23221E));
+  --cm-ink:var(--color-text,light-dark(#1C1A18,#EAE6DF));
+  --cm-graphite:var(--color-text-secondary,light-dark(#5E5953,#B8B2A6));
+  --cm-hairline:var(--color-border,light-dark(#E3DDD3,#2E2C27));
+  --cm-sage:var(--color-brand,light-dark(#3F5244,#7C9282));
+  --cm-sage-ink:var(--color-on-brand,light-dark(#FBF9F5,#181816));
   --cm-danger:#c0392b;
   max-width:1120px;margin:0 auto;padding:4px 0 64px;font-size:15px;line-height:1.5;
 }
@@ -111,7 +113,7 @@ export const css = `
 .cm-root button.cm-manage-item{width:auto;white-space:nowrap;border:1px solid var(--cm-hairline);border-radius:999px;padding:9px 14px}
 .cm-root button.cm-manage-item--on{box-shadow:none;border-color:var(--cm-sage)}
 }
-.cm-toast{position:sticky;top:12px;background:var(--cm-ink);color:var(--cm-paper);padding:10px 16px;border-radius:10px;font-size:13px;z-index:30;margin-top:16px}
+.cm-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--cm-ink);color:var(--cm-paper);padding:10px 16px;border-radius:10px;font-size:13px;z-index:80;margin:0;max-width:calc(100vw - 32px);text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.25)}
 .cm-quicklinks{display:flex;gap:16px;flex-wrap:wrap;margin:12px 0 0;font-size:13px}
 .cm-quicklinks a{font-weight:600}
 .cm-root table{width:100%;border-collapse:collapse;font-size:14px;margin-top:8px}

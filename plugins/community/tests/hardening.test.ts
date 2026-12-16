@@ -157,10 +157,11 @@ describe("cache accuracy headers", () => {
 describe("schema v23", () => {
   test("migration carries automod/signals/fts", () => {
     const src = readFileSync(new URL("../src/schema.ts", import.meta.url), "utf8");
-    expect(src).toContain("SCHEMA_VERSION = 31");
+    expect(src).toContain("SCHEMA_VERSION = 32");
     for (const needle of ["automod_blocked_domains", "content_fingerprint",
       "community_identity_signals", "community_review_signals", "evasion_review",
-      "community_comments_fts", "community_courses_fts", "idx_profiles_display_name"])
+      "community_courses_fts", "idx_profiles_display_name",
+      "DROP TRIGGER IF EXISTS trg_comments_fts_insert"])
       expect(src).toContain(needle);
   });
 });

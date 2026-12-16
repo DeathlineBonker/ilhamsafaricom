@@ -158,6 +158,8 @@ export interface ResolvedRichBody {
   body_pt: string;
   memberIds: string[];
   mentionCount: number;
+  /** Live labels for render callers (id -> name, null = departed). */
+  mentionNames: Record<string, string | null>;
 }
 
 /**
@@ -171,18 +173,21 @@ export async function resolveMemberMentions(
 ): Promise<ResolvedRichBody> {
   let pt: PortableText;
   try { pt = JSON.parse(rich.body_pt) as PortableText; }
-  catch { return { ...rich, memberIds: [], mentionCount: 0 }; }
+  catch { return { ...rich, memberIds: [], mentionCount: 0, mentionNames: {} }; }
   const mentions = collectMemberMentions(pt);
-  if (!mentions.length) return { ...rich, memberIds: [], mentionCount: 0 };
+  if (!mentions.length) return { ...rich, memberIds: [], mentionCount: 0, mentionNames: {} };
   const active = await activeMemberNames(mentions.map((m) => m.id));
+  const mentionNames = Object.fromEntries(
+    [...new Set(mentions.map((m) => m.id))].map((id) => [id, active.get(id) ?? null]));
   const resolved = resolveMentionsInPortable(pt, active);
   if (!resolved.changed)
-    return { ...rich, memberIds: resolved.memberIds, mentionCount: resolved.mentionCount };
+    return { ...rich, memberIds: resolved.memberIds, mentionCount: resolved.mentionCount, mentionNames };
   return {
     body: portableToPlain(resolved.pt),
     body_pt: JSON.stringify(resolved.pt),
     memberIds: resolved.memberIds,
     mentionCount: resolved.mentionCount,
+    mentionNames,
   };
 }
 
@@ -198,6 +203,25 @@ export async function mentionNameMap(
   const ids = [...new Set(collectMemberMentions(pt).map((m) => m.id))];
   const active = await activeMemberNames(ids);
   return new Map(ids.map((id) => [id, active.get(id) ?? null]));
+}
+
+/** Same live labels as a JSON record for API payloads (Manage queue,
+ *  reviews, quest submissions): one query for many rows' PT, so admin
+ *  render callers pass mentionNames exactly like RichBody does
+ *  instead of showing the stored (possibly stale) label. */
+export async function mentionNamesRecord(
+  ptJsons: (string | null | undefined)[],
+): Promise<Record<string, string | null>> {
+  const ids = new Set<string>();
+  for (const json of ptJsons) {
+    if (!json) continue;
+    try {
+      for (const m of collectMemberMentions(JSON.parse(json) as PortableText)) ids.add(m.id);
+    } catch { /* legacy row: no PT, no chips */ }
+  }
+  if (!ids.size) return {};
+  const active = await activeMemberNames([...ids]);
+  return Object.fromEntries([...ids].map((id) => [id, active.get(id) ?? null]));
 }
 
 /**

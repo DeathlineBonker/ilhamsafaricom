@@ -18,14 +18,14 @@ describe("benefits honest", () => {
   test("past events, inherited posts, in-course lessons not double-counted", () => {
     const b = derivedBenefits(rows, now);
     expect(b.premium.counts).toMatchObject({ event: 1, post: 1, course: 1, lesson: 0 });
-    expect(b.premium.lines.join(" ")).not.toContain("Past Live");
+    expect(b.premium.names.event.join(" ")).not.toContain("Past Live");
+    expect("lines" in b.premium).toBe(false);
     expect(b.vip.counts.lesson).toBe(1);
   });
-  test("level-gated wording is honest, not 'unlocked'", () => {
+  test("level-gated resources are flagged for planBenefitLines", () => {
     const b = derivedBenefits(rows, now);
-    expect(b.vip.lines.join(" ")).toContain("VIP lesson (Level 3)");
-    expect(b.vip.lines.join(" ")).toContain("open as you level up");
-    expect(b.vip.lines.join(" ")).not.toContain("unlocked");
+    expect(b.vip.names.lesson).toContain("VIP lesson (Level 3)");
+    expect(b.vip.levelGated?.lesson).toBe(true);
   });
   test("supplementary text cleaned, capped, deduped vs derived", () => {
     expect(supplementaryBenefits("✓ Priority support\npriority support\n- 1 course included: Foundations", ["1 course included: Foundations"]))

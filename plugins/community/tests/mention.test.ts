@@ -1,7 +1,8 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import { annotateMentionLocks, collectMentions, parseInternalUrl, validMentionAttrs } from "../src/mention";
-import { canSetGate, isSafeUrl, tiptapUrlsSafe } from "../src/rules";
+import { isSafeUrl, tiptapUrlsSafe } from "../src/rules";
+import { canSetGate, canViewGates } from "../src/admin-team";
 
 describe("mention", () => {
   test("parse internal urls", () => {
@@ -31,7 +32,8 @@ describe("mention", () => {
     expect(isSafeUrl("/community/sdq")).toBe(true);
     expect(isSafeUrl("javascript:alert(1)")).toBe(false);
     expect(tiptapUrlsSafe({ type: "resourceMention", attrs: { href: "/community/sdq/classroom/c1" } })).toBe(true);
-    expect(canSetGate(20)).toBe(true);
-    expect(canSetGate(10)).toBe(false);
+    const staff = { userId: "u", role: 20, isOwner: false, moderatorCategories: [] };
+    expect(canSetGate(staff)).toBe(false);
+    expect(canViewGates(staff)).toBe(true);
   });
 });

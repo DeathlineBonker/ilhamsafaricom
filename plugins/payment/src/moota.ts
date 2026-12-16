@@ -123,6 +123,6 @@ export async function fetchMutations(
   return parseMutations(await res.json());
 }
 
-export function formatIdr(amount: number): string {
-  return "Rp" + Math.round(amount).toLocaleString("id-ID");
-}
+// Single source in community constants (C3); re-exported so payment
+// callers/tests keep one import door.
+export { formatIdr } from "../../community/src/constants";

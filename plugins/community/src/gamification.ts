@@ -2,11 +2,12 @@
 // Points sources: like received (+1, Skool), lesson done (+2), quest
 // approved by a human mentor (+quest.points, the differentiation).
 // Every award is deduped by dedupe_key; un-like/un-done removes the event.
-import { COMMUNITY_ID } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import { effectiveTierSql, ownerUserIdSql } from "./schema";
 import { normalizeRichBody } from "./portable";
 import {
   gateForResource,
+  isSafeUrl,
   levelForPoints,
   requiredTierForGate,
   resolveGate,
@@ -25,6 +26,7 @@ export { levelForPoints, levelProgress, levelTitle, pointsToNextLevel } from "./
 import { assertActiveMember, getDb } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
 import { notify } from "./notifications";
+import { mentionNamesRecord } from "./member-mentions";
 
 const now = () => new Date().toISOString();
 
@@ -47,7 +49,7 @@ export async function awardPoints(
     const newLevel = levelForPoints((before?.points_total ?? 0) + points);
     if (newLevel > oldLevel) {
       await notify(userId, "system", "level_up",
-        `You reached Level ${newLevel}. Level-gated content is now open.`, "/community/sdq/leaderboard").catch(() => {});
+        `You reached Level ${newLevel}. Level-gated content is now open.`, `${COMMUNITY_PATH}/leaderboard`).catch(() => {});
       void import("./email").then((m) => m.notifyLevelUp(userId, newLevel)).catch(() => {});
     }
   }
@@ -227,7 +229,8 @@ export async function listQuestsAdmin(): Promise<QuestRow[]> {
   return rows.results ?? [];
 }
 
-export async function listSubmissions(status = "pending"): Promise<SubmissionRow[]> {
+export async function listSubmissions(status = "pending"):
+  Promise<(SubmissionRow & { mention_names: Record<string, string | null> })[]> {
   const db = await getDb();
   const rows = await db.prepare(
     `SELECT s.id, s.quest_id, q.title AS quest_title,
@@ -240,7 +243,9 @@ export async function listSubmissions(status = "pending"): Promise<SubmissionRow
      WHERE s.community_id = ? AND (? = 'all' OR s.status = ?)
      ORDER BY s.created_at ASC LIMIT 200`,
   ).bind(COMMUNITY_ID, status, status).all<SubmissionRow>();
-  return rows.results ?? [];
+  const subs = rows.results ?? [];
+  const names = await mentionNamesRecord(subs.map((s) => s.body_pt)).catch(() => ({}));
+  return subs.map((s) => ({ ...s, mention_names: names }));
 }
 
 function checkedQuest(input: QuestInput) {
@@ -299,7 +304,7 @@ export async function submitQuest(
   if (!body.trim() && !linkUrl.trim()) throw new Error("Write your submission or add a link");
   const rich = normalizeRichBody(body, body_pt, "member"); body = rich.body;
   if (body.length > 5000 || linkUrl.length > 500) throw new Error("Submission is too long");
-  if (linkUrl && !/^https:\/\//.test(linkUrl)) throw new Error("Link must start with https://");
+  if (linkUrl && !isSafeUrl(linkUrl, { httpsOnly: true })) throw new Error("Link must start with https://");
   const db = await getDb();
   const quest = await db.prepare(
     "SELECT title, required_tier, gate_tier, gate_level, status, points FROM community_quests WHERE id = ? AND community_id = ?",
@@ -391,7 +396,7 @@ export async function reviewSubmission(
     if (m?.email) void notifyQuestDecision({ userId: sub.user_id, email: m.email, approved: decision==="approved", points: sub.points }).catch(()=>0); }
   await notify(sub.user_id, reviewerId, "quest_review",
     decision === "approved" ? `quest approved (+${sub.points} pts)` : "quest sent back for revision",
-    "/community/sdq/quests");
+    `${COMMUNITY_PATH}/quests`);
   return { id: submissionId, status: decision };
 }
 

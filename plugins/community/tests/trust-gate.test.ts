@@ -1,7 +1,7 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import {
-  POSTING_GATES, TRUST_APPROVALS, countMentions, dmAllowed,
+  POSTING_GATES, TRUST_APPROVALS, countMentions,
   normalizePostingGate, postingGateLevel, sandboxVerdict,
   slowmodeRemaining, trustAfterApproval, updateInputSchema,
 } from "../src/rules";
@@ -45,12 +45,9 @@ describe("new-member sandbox", () => {
     expect(sandboxVerdict({ ...base, text: "@a @b @c", links: 0 }).hold).toBe(true);
     expect(sandboxVerdict({ ...base, text: "mail me a@b.com", links: 0 }).hold).toBe(false);
   });
-  test("trusted / level2 / staff exempt; DM guard mirrors sandbox", () => {
-    for (const over of [{ trusted: true }, { level: 2 }, { role: 20 }]) {
+  test("trusted / level2 / staff exempt", () => {
+    for (const over of [{ trusted: true }, { level: 2 }, { role: 20 }])
       expect(sandboxVerdict({ ...base, ...over, text: "@a @b @c", links: 9 }).hold).toBe(false);
-      expect(dmAllowed({ ...base, ...over })).toBe(true);
-    }
-    expect(dmAllowed(base)).toBe(false);
   });
 });
 

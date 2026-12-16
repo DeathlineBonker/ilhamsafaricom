@@ -66,7 +66,7 @@ const date = displayDate(post.created_at);
   {user && user.id === post.author_id && (
     <form id="edit-post" hidden data-post-id={post.id}>
       <input name="title" value={display.title} maxlength="200" required aria-label="Post title" />
-      <div data-wys data-name="body" data-pt={display.body === post.body ? post.body_pt : undefined} data-hint data-label="Post body" data-placeholder="Write…">{display.body}</div>
+      <div data-wys data-name="body" data-surface="post" data-pt={display.body === post.body ? post.body_pt : undefined} data-hint data-label="Post body" data-placeholder="Write…">{display.body}</div>
       <div class="edit-post__row">
         <button type="button" id="edit-post-cancel">Cancel</button>
         <button type="submit">Save changes</button>
@@ -260,7 +260,9 @@ const date = displayDate(post.created_at);
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
       const menu = document.querySelector<HTMLDetailsElement>(".cm-postmodal-content .post-menu");
-      if (menu?.open) { menu.open = false; menu.querySelector("summary")?.focus(); }
+      // Layered Escape: menu first — preventDefault stops the native
+      // dialog cancel, so the post modal itself stays open.
+      if (menu?.open) { e.preventDefault(); e.stopPropagation(); menu.open = false; menu.querySelector("summary")?.focus(); }
     });
     document.addEventListener("scroll", (e) => {
       const menu = document.querySelector<HTMLDetailsElement>(".cm-postmodal-content .post-menu");

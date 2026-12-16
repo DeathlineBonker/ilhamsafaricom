@@ -5,6 +5,7 @@ import { longDate } from "./dates";
 // cron hook. Nothing here sends synchronously inside a member request.
 import { COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_PATH } from "./constants";
 import { getDb } from "./store";
+import { effectiveTierSql } from "./schema";
 import { parsePortableText, renderPortableEmailHtml, truncatePortable } from "./portable";
 
 export type EmailCategory = "announcements" | "quests" | "events" | "comments" | "level_up" | "admin_alerts" | "welcome" | "transactional";
@@ -248,9 +249,14 @@ async function gatedMembers(excludeUserId: string | undefined, gateTier?: string
   const need = TIER_RANK[gateTier ?? "free"] ?? 0;
   if (need === 0 && !gateLevel) return activeMembers(excludeUserId);
   const db = await getDb();
+  // Effective tier, never the raw column: an expired/pending/grace plan
+  // must not receive gated content (announcement, category mail, event
+  // reminder join_url) just because m.tier still says premium/vip.
   const rows = await db.prepare(
-    `SELECT user_id, email, tier, points_total FROM community_memberships
-     WHERE community_id = ? AND status = 'active' AND email <> ''`,
+    `SELECT m.user_id, m.email, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier,
+            m.points_total
+     FROM community_memberships m
+     WHERE m.community_id = ? AND m.status = 'active' AND m.email <> ''`,
   ).bind(COMMUNITY_ID).all<Recipient & { tier: string; points_total: number }>();
   const { levelForPoints } = await import("./rules").catch(() => ({ levelForPoints: (_p: number) => 1 }));
   return (rows.results ?? []).filter((r) => r.user_id !== excludeUserId

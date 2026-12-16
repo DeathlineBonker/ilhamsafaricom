@@ -97,7 +97,7 @@ const statusLabel: Record<string, string> = {
           <details class="submit" open={q.my_status === "rejected"}>
             <summary>{q.my_status === "pending" ? "Update submission" : "Submit your work"}</summary>
             <form data-quest-form={q.id}>
-              <div data-wys data-name="body" data-pt={q.my_body_pt ?? undefined} data-hint data-label="Your submission" data-placeholder="What did you make? Paste your work or describe it…">{q.my_body ?? ""}</div>
+              <div data-wys data-name="body" data-surface="quests" data-pt={q.my_body_pt ?? undefined} data-hint data-label="Your submission" data-placeholder="What did you make? Paste your work or describe it…">{q.my_body ?? ""}</div>
               <input name="link_url" type="url" maxlength="500" placeholder="Link to your work (https://…)" value={q.my_link_url ?? ""} />
               <button type="submit">Submit for review</button>
               <span class="form-msg" role="status"></span>
@@ -260,7 +260,6 @@ const statusLabel: Record<string, string> = {
   .review input { flex: 1; min-width: 180px; min-height: 44px; box-sizing: border-box; font: inherit; padding: 9px 13px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; }
   .review button { padding: 6px 14px; min-height: 44px; display: inline-flex; align-items: center; box-sizing: border-box; border: 0; border-radius: 999px; background: none; color: inherit; opacity:.75; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; }
   .review__approve { background: #3f5244 !important; border-color: #3f5244 !important; color: #fbf9f5 !important; }
-  .empty { opacity: 0.65; }
   .list { display: flex; flex-direction: column; gap: 14px; }
   .quest { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 18px; }
   .quest__head { display: flex; justify-content: space-between; gap: 14px; align-items: start; }

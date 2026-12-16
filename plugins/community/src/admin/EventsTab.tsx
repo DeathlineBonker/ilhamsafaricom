@@ -179,7 +179,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
             </div>
             <div className="cm-field cm-field--wide">
               <label>Description</label>
-              <WysiwygField label="Event description" placeholder="What is this event about? Type / for commands"
+              <WysiwygField surface="event-description" label="Event description" placeholder="What is this event about? Type / for commands"
                 value={draft.description} valuePt={draft.description_pt}
                 onChange={(description, description_pt) => edit({ description, description_pt })} />
             </div>
