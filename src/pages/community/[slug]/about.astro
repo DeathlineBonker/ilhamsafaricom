@@ -121,7 +121,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
       const res = await fetch("/api/community/feed", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "submit-review", rating: Number(new FormData(f).get("rating")), body: String(new FormData(f).get("body") ?? "") }),
+        body: JSON.stringify({ action: "submit-review", rating: Number(new FormData(f).get("rating")), body: String(new FormData(f).get("body") ?? ""), body_pt: String(new FormData(f).get("body_pt") ?? "") }),
       });
       if (res.ok) location.reload(); else msg.textContent = "Could not post review.";
     });

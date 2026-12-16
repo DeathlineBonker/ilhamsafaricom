@@ -97,8 +97,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
       return json(await toggleLike(author, i.target_type, i.target_id));
     }
     if (body.action === "submit-review") {
-      const b = body as { rating?: number; body?: string };
-      return json(await submitReview(author, Number(b.rating), String(b.body ?? "")));
+      const b = body as { rating?: number; body?: string; body_pt?: string };
+      return json(await submitReview(author, Number(b.rating), String(b.body ?? ""), b.body_pt));
     }
     if (body.action === "toggle-progress") {
       const lessonId = (body as { lesson_id?: string }).lesson_id;
@@ -125,9 +125,9 @@ export const POST: APIRoute = async ({ locals, request }) => {
       return json({ ok }, ok ? 200 : 403);
     }
     if (body.action === "edit-comment") {
-      const b = body as { comment_id?: string; body?: string };
+      const b = body as { comment_id?: string; body?: string; body_pt?: string };
       if (!b.comment_id || !b.body) return json({ error: "Missing comment" }, 400);
-      const out = await editComment(user.id, b.comment_id, b.body, user.role ?? 10);
+      const out = await editComment(user.id, b.comment_id, b.body, user.role ?? 10, b.body_pt);
       return json(out, out.ok ? 200 : 403);
     }
     if (body.action === "delete-comment") {
@@ -149,9 +149,9 @@ export const POST: APIRoute = async ({ locals, request }) => {
     }
     if (body.action === "submit-quest") {
       if ((user.role ?? 0) < 20) await assertNotSanctioned(user.id, "interact");
-      const b = body as { quest_id?: string; body?: string; link_url?: string };
+      const b = body as { quest_id?: string; body?: string; body_pt?: string; link_url?: string };
       if (!b.quest_id) return json({ error: "Missing quest_id" }, 400);
-      return json(await submitQuest(author, b.quest_id, b.body ?? "", b.link_url ?? ""));
+      return json(await submitQuest(author, b.quest_id, b.body ?? "", b.link_url ?? "", b.body_pt));
     }
     if (body.action === "moderate") {
       // Slice 4: staff moderation in place (feed/post page), same backend

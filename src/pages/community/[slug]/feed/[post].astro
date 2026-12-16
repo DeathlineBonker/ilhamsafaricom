@@ -8,6 +8,7 @@ import CommentThread from "../../../../components/community/CommentThread.astro"
 import Avatar from "../../../../components/community/Avatar.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { COMMENTS_PAGE, getPost, listComments } from "../../../../../plugins/community/src/feed";
+import { renderBodyHtml } from "../../../../../plugins/community/src/portable";
 import { actionLevelAllowed, canReadInside, extractYouTubeIds, gateLabel, linkify, pointsToLevel, postDisplay, postGate, resolveGate, richExcerpt } from "../../../../../plugins/community/src/rules";
 import { gateContext } from "../../../../../plugins/community/src/tiers";
 import { memberLevel } from "../../../../../plugins/community/src/gamification";
@@ -94,8 +95,8 @@ const date = displayDate(post.created_at);
     </section>
   )}
   {!postLocked && post.image_url && <img class="post-image" src={post.image_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
-  {!postLocked && display.body && <div class="body" set:html={linkify(display.body)} />}
-  {!postLocked && extractYouTubeIds(display.body).map((vid) => (
+  {!postLocked && display.body && <div class="body" set:html={(post.body_pt && /listItem|blockquote|"h[23]"/.test(post.body_pt) ? renderBodyHtml(display.body, post.body_pt) : null) ?? linkify(display.body)} />}
+  {!postLocked && !(post.body_pt && /listItem|blockquote|"h[23]"/.test(post.body_pt)) && extractYouTubeIds(display.body).map((vid) => (
     <button type="button" class="yt" data-yt={vid} aria-label="Play YouTube video">
       <img src={`https://i.ytimg.com/vi/${vid}/hqdefault.jpg`} alt="" width="1280" height="720" loading="lazy" decoding="async" />
       <span class="yt__play" aria-hidden="true">▶</span>
@@ -215,7 +216,7 @@ const date = displayDate(post.created_at);
     const res = await fetch("/api/community/feed", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-      body: JSON.stringify({ action: "edit-post", post_id: editForm.dataset.postId, title: data.get("title"), body: data.get("body") ?? "" }),
+      body: JSON.stringify({ action: "edit-post", post_id: editForm.dataset.postId, title: data.get("title"), body: data.get("body") ?? "", body_pt: data.get("body_pt") ?? "" }),
     });
     if (res.ok) {
       const out = (await res.clone().json().catch(() => null)) as { status?: string } | null;

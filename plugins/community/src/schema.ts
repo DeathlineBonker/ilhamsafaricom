@@ -2,6 +2,7 @@
 // Later slices add their own tables; nothing is created before it is needed.
 import { COMMUNITY_DESCRIPTION, COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_SLUG } from "./constants";
 import { migrateStackedGrants, type EntitlementGrant, type OfferRow } from "./rules";
+import { legacyTextToPortable } from "./portable";
 
 export type D1Prepared = {
   bind(...values: unknown[]): D1Prepared;
@@ -285,7 +286,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 28;
+export const SCHEMA_VERSION = 29;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1016,6 +1017,15 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       created_at TEXT NOT NULL, rewarded_at TEXT,
       UNIQUE (community_id, referred_id))`).run();
     await db.prepare("CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON community_referrals (community_id, referrer_id, status)").run();
+    // v29 editor contract: Portable Text canonical beside plain projection.
+    for (const [t,c] of [["community_posts","body_pt"],["community_comments","body_pt"],["community_reviews","body_pt"],["community_quest_submissions","body_pt"],["community_lessons","body_pt"],["community_courses","description_pt"],["community_events","description_pt"],["community_quests","description_pt"]] as const)
+      await addColumn(t, c, `${c} TEXT NOT NULL DEFAULT ''`);
+    // E5 backfill: legacy plain -> PT once (idempotent, empty only).
+    for (const [t, src, dst] of [["community_posts","body","body_pt"],["community_comments","body","body_pt"],["community_reviews","body","body_pt"],["community_quest_submissions","body","body_pt"],["community_courses","description","description_pt"],["community_events","description","description_pt"],["community_quests","description","description_pt"]] as const) {
+      const rows = (await db.prepare(`SELECT id, ${src} AS v FROM ${t} WHERE ${dst} = '' AND ${src} != '' LIMIT 5000`).all<{ id: string; v: string }>()).results ?? [];
+      for (const r of rows)
+        await db.prepare(`UPDATE ${t} SET ${dst} = ? WHERE id = ?`).bind(JSON.stringify(legacyTextToPortable(r.v)), r.id).run();
+    }
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

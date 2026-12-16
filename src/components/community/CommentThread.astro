@@ -1,6 +1,7 @@
 ---
 import { displayDate, fullDateTime } from "../../../plugins/community/src/dates";
 import { linkify, type CommentRow } from "../../../plugins/community/src/rules";
+import { renderBodyHtml } from "../../../plugins/community/src/portable";
 import Avatar from "./Avatar.astro";
 
 interface Props { comments: CommentRow[]; canComment: boolean; postId: string; viewerName?: string; viewerAvatarUrl?: string | null; viewerId?: string; viewerRole?: number; postAuthorId?: string;
@@ -19,7 +20,7 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
       <Avatar name={c.author_name} avatarUrl={c.author_avatar_url} size={32} />
       <div>
         <strong>{c.author_name || "Member"}</strong> <time class="comment__time" datetime={c.created_at} title={fullDateTime(c.created_at)}>{displayDate(c.created_at)}</time>{c.pinned === 1 && <span class="comment__pinned">📌 Pinned</span>}
-        <p data-raw={c.deleted_at ? "" : c.body} set:html={c.deleted_at ? "This comment was deleted." : linkify(c.body, { youtube: true })} />
+        <p data-raw={c.deleted_at ? "" : c.body} set:html={c.deleted_at ? "This comment was deleted." : renderBodyHtml(c.body, c.body_pt) ?? linkify(c.body, { youtube: true })} />
         <button type="button" class="comment__meta comment__like" data-like-comment={c.id} aria-label="Like comment"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{c.like_count}</span></button>
         {canComment && !c.deleted_at && (
           <button class="comment__reply" data-reply={c.id} data-reply-name={c.author_name || "Member"} type="button">Reply</button>
@@ -33,7 +34,7 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
             <Avatar name={r.author_name} avatarUrl={r.author_avatar_url} size={32} />
             <div>
               <strong>{r.author_name || "Member"}</strong> <time class="comment__time" datetime={r.created_at} title={fullDateTime(r.created_at)}>{displayDate(r.created_at)}</time>
-              <p data-raw={r.deleted_at ? "" : r.body} set:html={r.deleted_at ? "This comment was deleted." : linkify(r.body, { youtube: true })} />
+              <p data-raw={r.deleted_at ? "" : r.body} set:html={r.deleted_at ? "This comment was deleted." : renderBodyHtml(r.body, r.body_pt) ?? linkify(r.body, { youtube: true })} />
               <button type="button" class="comment__meta comment__like" data-like-comment={r.id} aria-label="Like comment"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{r.like_count}</span></button>
               {viewerId === r.author_id && !r.deleted_at && <button class="comment__reply" data-edit-comment={r.id} type="button">Edit</button>}
               {(viewerId === r.author_id || viewerRole >= 20) && !r.deleted_at && <button class="comment__reply" data-delete-comment={r.id} type="button">Delete</button>}
@@ -128,6 +129,7 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
         post_id: form.dataset.post,
         parent_id: data.get("parent_id") || undefined,
         body: editor?.getText() ?? data.get("body"),
+        body_pt: String(data.get("body_pt") ?? ""),
       }),
     });
     const out = (await res.json().catch(() => ({}))) as { status?: string; error?: string };
@@ -188,7 +190,7 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
       el.disabled = true; saveBtn.disabled = true;
       const res = await fetch("/api/community/feed", { method: "POST",
         headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "edit-comment", comment_id: el.dataset.editComment, body: next }) });
+        body: JSON.stringify({ action: "edit-comment", comment_id: el.dataset.editComment, body: next, body_pt: wrap.querySelector<HTMLInputElement>("input[name=body_pt]")?.value ?? "" }) });
       if (res.ok) {
         const out = (await res.clone().json().catch(() => null)) as { status?: string } | null;
         if (out?.status === "pending") alert("Your edit is waiting for moderator approval.");

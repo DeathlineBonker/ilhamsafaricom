@@ -4,6 +4,7 @@
 // Every award is deduped by dedupe_key; un-like/un-done removes the event.
 import { COMMUNITY_ID } from "./constants";
 import { effectiveTierSql, ownerUserIdSql } from "./schema";
+import { normalizeRichBody } from "./portable";
 import {
   gateForResource,
   levelForPoints,
@@ -260,9 +261,9 @@ export async function createQuest(input: QuestInput): Promise<{ id: string }> {
   const db = await getDb();
   const id = crypto.randomUUID();
   await db.prepare(
-    `INSERT INTO community_quests (id, community_id, title, description, points, required_tier, gate_tier, gate_level, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(id, COMMUNITY_ID, v.title, v.description, v.points, v.required_tier, v.gate_tier, v.gate_level, v.status, now(), now()).run();
+    `INSERT INTO community_quests (id, community_id, title, description, description_pt, points, required_tier, gate_tier, gate_level, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(id, COMMUNITY_ID, v.title, v.description, normalizeRichBody(v.description, undefined, "admin").body_pt, v.points, v.required_tier, v.gate_tier, v.gate_level, v.status, now(), now()).run();
   return { id };
 }
 
@@ -270,10 +271,10 @@ export async function updateQuest(id: string, input: QuestInput): Promise<{ id: 
   const v = checkedQuest(input);
   const db = await getDb();
   await db.prepare(
-    `UPDATE community_quests SET title = ?, description = ?, points = ?,
+    `UPDATE community_quests SET title = ?, description = ?, description_pt = ?, points = ?,
        required_tier = ?, gate_tier = ?, gate_level = ?, status = ?, updated_at = ?
      WHERE id = ? AND community_id = ?`,
-  ).bind(v.title, v.description, v.points, v.required_tier, v.gate_tier, v.gate_level, v.status, now(), id, COMMUNITY_ID).run();
+  ).bind(v.title, v.description, normalizeRichBody(v.description, undefined, "admin").body_pt, v.points, v.required_tier, v.gate_tier, v.gate_level, v.status, now(), id, COMMUNITY_ID).run();
   return { id };
 }
 
@@ -288,11 +289,12 @@ export async function deleteQuest(id: string): Promise<{ id: string; deleted: tr
 /** Member submits work for mentor review. One live submission per quest:
  *  a pending one is replaced, an approved one locks the quest. */
 export async function submitQuest(
-  user: { id: string; role: number }, questId: string, body: string, linkUrl: string,
+  user: { id: string; role: number }, questId: string, body: string, linkUrl: string, body_pt?: string,
 ): Promise<{ id: string; status: string }> {
   await assertActiveMember(user);
   await assertPlanCanWrite(user.id, user.role);
   if (!body.trim() && !linkUrl.trim()) throw new Error("Write your submission or add a link");
+  const rich = normalizeRichBody(body, body_pt, "member"); body = rich.body;
   if (body.length > 5000 || linkUrl.length > 500) throw new Error("Submission is too long");
   if (linkUrl && !/^https:\/\//.test(linkUrl)) throw new Error("Link must start with https://");
   const db = await getDb();
@@ -318,16 +320,16 @@ export async function submitQuest(
     // P1-9: updating a pending submission re-snapshots the points on
     // offer, so the member always knows what approval will award.
     await db.prepare(
-      "UPDATE community_quest_submissions SET body = ?, link_url = ?, points_snapshot = ?, created_at = ? WHERE id = ? AND status = 'pending'",
-    ).bind(body.trim(), linkUrl.trim(), quest.points, now(), existing.id).run();
+      "UPDATE community_quest_submissions SET body = ?, body_pt = ?, link_url = ?, points_snapshot = ?, created_at = ? WHERE id = ? AND status = 'pending'",
+    ).bind(body.trim(), rich.body_pt, linkUrl.trim(), quest.points, now(), existing.id).run();
     return { id: existing.id, status: "pending" };
   }
   const id = crypto.randomUUID();
   await db.prepare(
     `INSERT INTO community_quest_submissions
-       (id, community_id, quest_id, user_id, body, link_url, status, points_snapshot, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-  ).bind(id, COMMUNITY_ID, questId, user.id, body.trim(), linkUrl.trim(), quest.points, now()).run();
+       (id, community_id, quest_id, user_id, body, body_pt, link_url, status, points_snapshot, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+  ).bind(id, COMMUNITY_ID, questId, user.id, body.trim(), rich.body_pt, linkUrl.trim(), quest.points, now()).run();
   // Phase 2: mentor/admin alert (queued email, deduped per submission).
   const profile = await db.prepare(
     "SELECT display_name FROM community_profiles WHERE user_id = ?",

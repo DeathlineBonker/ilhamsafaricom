@@ -360,6 +360,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
         action: "create-post",
         title: postTitle,
         body: postBody,
+        body_pt: String(data.get("content_pt") ?? ""),
         category_slug: data.get("category_slug"),
         email_members: data.get("email_members") === "on" || undefined,
       }),
