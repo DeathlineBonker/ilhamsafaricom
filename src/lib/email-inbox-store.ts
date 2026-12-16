@@ -33,6 +33,42 @@ export interface IncomingEmailMessage {
   rawSize: number;
 }
 
+// A0: the inbox DDL lives in the repo. These tables were inherited from
+// orchestra with no CREATE TABLE anywhere, so a fresh database failed
+// ingest. Idempotent; legacy tables gain updated_at/updated_by (used by
+// updateMessages) if missing.
+let inboxSchemaReady: Promise<void> | null = null;
+export function ensureInboxSchema(DB: D1DatabaseLike): Promise<void> {
+  inboxSchemaReady ??= (async () => {
+    await DB.batch([
+      DB.prepare(`CREATE TABLE IF NOT EXISTS email_inbox_messages (
+        id TEXT PRIMARY KEY, message_id TEXT NOT NULL, recipient TEXT NOT NULL,
+        recipient_domain TEXT NOT NULL DEFAULT '', recipient_alias TEXT NOT NULL DEFAULT '',
+        sender TEXT NOT NULL DEFAULT '', sender_name TEXT NOT NULL DEFAULT '',
+        reply_to TEXT, subject TEXT NOT NULL DEFAULT '', snippet TEXT NOT NULL DEFAULT '',
+        text_body TEXT, html_body TEXT, headers_json TEXT NOT NULL DEFAULT '{}',
+        raw_size INTEGER NOT NULL DEFAULT 0, is_unread INTEGER NOT NULL DEFAULT 1,
+        is_starred INTEGER NOT NULL DEFAULT 0, is_archived INTEGER NOT NULL DEFAULT 0,
+        received_at TEXT NOT NULL, created_at INTEGER NOT NULL,
+        updated_at INTEGER, updated_by TEXT)`),
+      DB.prepare(`CREATE TABLE IF NOT EXISTS email_inbox_attachments (
+        id TEXT PRIMARY KEY, message_id TEXT NOT NULL, filename TEXT NOT NULL,
+        content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+        size_bytes INTEGER NOT NULL DEFAULT 0, r2_key TEXT NOT NULL,
+        created_at INTEGER NOT NULL)`),
+      DB.prepare("CREATE INDEX IF NOT EXISTS idx_email_inbox_list ON email_inbox_messages (is_archived, created_at DESC)"),
+      DB.prepare("CREATE INDEX IF NOT EXISTS idx_email_inbox_domain ON email_inbox_messages (recipient_domain, created_at DESC)"),
+      DB.prepare("CREATE INDEX IF NOT EXISTS idx_email_inbox_attach_msg ON email_inbox_attachments (message_id)"),
+    ]);
+    const cols = await DB.prepare("PRAGMA table_info(email_inbox_messages)").all<{ name: string }>();
+    const names = new Set((cols.results ?? []).map((r) => r.name));
+    for (const [name, ddl] of [["updated_at", "INTEGER"], ["updated_by", "TEXT"]] as const)
+      if (!names.has(name))
+        await DB.prepare(`ALTER TABLE email_inbox_messages ADD COLUMN ${name} ${ddl}`).run();
+  })().catch((err) => { inboxSchemaReady = null; throw err; });
+  return inboxSchemaReady;
+}
+
 const getEnv = async () => (await import("virtual:emdash/env")).env as unknown as { DB: D1DatabaseLike; MEDIA: R2BucketLike };
 
 // The Worker email() event passes its own env: outside a fetch request the virtual module
@@ -40,6 +76,7 @@ const getEnv = async () => (await import("virtual:emdash/env")).env as unknown a
 export async function ingestEmail(message: IncomingEmailMessage, eventEnv?: { DB?: unknown; MEDIA?: unknown }): Promise<{ id: string; sender: string; subject: string }> {
   const { DB, MEDIA } = (eventEnv?.DB && eventEnv?.MEDIA ? eventEnv : await getEnv()) as { DB: D1DatabaseLike; MEDIA: R2BucketLike };
   if (!DB || !MEDIA) throw new Error("Email inbox storage bindings are unavailable");
+  await ensureInboxSchema(DB);
   if (!message.to) throw new Error("Email envelope is missing a recipient");
   if (!Number.isFinite(message.rawSize) || message.rawSize < 0 || message.rawSize > 10 * 1024 * 1024) {
     throw new Error(`Email exceeds inbox processing limit (10 MiB; received ${message.rawSize} bytes)`);
@@ -154,6 +191,7 @@ const summaryColumns = `id,message_id,recipient,recipient_domain,recipient_alias
 
 export async function listMessages(filter: InboxFilter & { limit?: number; offset?: number }) {
   const { DB } = await getEnv();
+  await ensureInboxSchema(DB);
   const limit = Math.max(1, Math.min(100, Math.trunc(filter.limit ?? 20)));
   const offset = Math.max(0, Math.trunc(filter.offset ?? 0));
   const where: string[] = [];
