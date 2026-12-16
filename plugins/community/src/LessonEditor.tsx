@@ -77,10 +77,18 @@ const SlashCommands = Extension.create({
           const place = (rect: DOMRect | null | undefined) => {
             if (!el || !rect) return;
             el.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - el.offsetWidth - 8))}px`;
-            const below = rect.bottom + 6;
-            const fitsBelow = below + el.offsetHeight <= window.innerHeight - 8;
-            const top = fitsBelow || rect.top - el.offsetHeight - 6 < 8 ? below : rect.top - el.offsetHeight - 6;
-            el.style.top = `${Math.min(Math.max(8, top), Math.max(8, window.innerHeight - el.offsetHeight - 8))}px`;
+            // Flip above the cursor when below-space is the smaller
+            // side, and cap height to that side so the menu never
+            // runs past the viewport edge (it scrolls inside).
+            const gap = 6, pad = 8;
+            const belowSpace = window.innerHeight - rect.bottom - gap - pad;
+            const aboveSpace = rect.top - gap - pad;
+            const flipUp = belowSpace < Math.min(el.scrollHeight, 320)
+              && aboveSpace > belowSpace;
+            const available = flipUp ? aboveSpace : belowSpace;
+            el.style.maxHeight = `${Math.max(0, Math.min(320, available))}px`;
+            const top = flipUp ? rect.top - gap - el.offsetHeight : rect.bottom + gap;
+            el.style.top = `${Math.min(Math.max(pad, top), Math.max(pad, window.innerHeight - el.offsetHeight - pad))}px`;
           };
           const paint = () => {
             if (!el) return;
@@ -96,6 +104,8 @@ const SlashCommands = Extension.create({
                 commandFn?.(items[Number((node as HTMLElement).dataset.idx)]);
               });
             });
+            el.querySelector(`[data-idx="${selected}"]`)
+              ?.scrollIntoView({ block: "nearest" });
           };
           return {
             onStart: (props: any) => {

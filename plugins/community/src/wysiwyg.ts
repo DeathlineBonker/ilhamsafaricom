@@ -122,6 +122,14 @@ export function filterSlashCommands(query: string, richProfile: boolean): SlashC
   return scored.sort((a, b) => a.score - b.score).map((s) => s.c);
 }
 
+/** Pure: floating-menu max-height. Never floor above the space the
+ *  viewport actually offers (the old 160px floor pushed the slash
+ *  menu off-screen near the bottom edge); the menu scrolls inside. */
+export function menuMaxHeight(availableHeight: number, cap = 340): number {
+  if (!Number.isFinite(availableHeight) || availableHeight <= 0) return 0;
+  return Math.max(0, Math.min(cap, Math.floor(availableHeight)));
+}
+
 export const SHORTCUTS: [string, string][] = [
   ["/", "Insert image, video, link, mention, list…"],
   ["@", "Mention a member"],
@@ -375,6 +383,8 @@ function injectStyles() {
 .wys__warning{margin:4px 0 0;font-size:12.5px;color:#b45309}
 .wys__alt{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:13px}
 .wys__alt input{flex:1;min-width:180px;box-sizing:border-box;padding:9px 11px;min-height:40px;border-radius:9px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);background:transparent;color:inherit;font:inherit;font-size:15px}
+.wys__alt[hidden]{display:none}
+.wys__bubble button[hidden]{display:none}
 .wys__alt button{min-height:40px;border:0;border-radius:9px;background:none;color:inherit;font:inherit;cursor:pointer;opacity:.75}`;
   document.head.appendChild(style);
 }
@@ -499,6 +509,15 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     try { localStorage.setItem(SLASH_USED_KEY, "1"); } catch { /* ignore */ }
     updateHint();
   };
+  // Alt/remove controls exist only for a selected (attached) image.
+  // .wys__alt is display:flex, so the [hidden] guard above is what
+  // actually hides it when no image is selected.
+  function refreshAltPanel() {
+    const isImage = editor.isActive("image");
+    altPanel.hidden = !isImage;
+    if (isImage && document.activeElement !== altInput)
+      altInput.value = String(editor.getAttributes("image").alt ?? "");
+  }
   function updateHint() {
     if (!hint.isConnected) return;
     hint.hidden = slashUsed() || !editor.isEmpty;
@@ -616,8 +635,8 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
           size({
             padding: 8,
             apply({ availableHeight, availableWidth, elements }) {
-              elements.floating.style.maxHeight = `${Math.max(160, availableHeight)}px`;
-              elements.floating.style.maxWidth = `${Math.max(240, availableWidth)}px`;
+              elements.floating.style.maxHeight = `${menuMaxHeight(availableHeight, Number.POSITIVE_INFINITY)}px`;
+              elements.floating.style.maxWidth = `${menuMaxHeight(availableWidth, Number.POSITIVE_INFINITY)}px`;
             },
           }),
         ],
@@ -1047,13 +1066,15 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     };
   };
 
+  // Flip above the cursor when the menu would overflow the viewport
+  // bottom, then cap height to the space on the chosen side.
   const floatingMiddleware = [
+    flip({ padding: 8 }),
     shift({ padding: 8 }),
     size({
       padding: 8,
       apply({ availableHeight, elements }) {
-        elements.floating.style.maxHeight =
-          `${Math.max(160, Math.min(340, availableHeight))}px`;
+        elements.floating.style.maxHeight = `${menuMaxHeight(availableHeight)}px`;
       },
     }),
   ];
@@ -1338,15 +1359,8 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
         return true;
       },
     },
-    onUpdate: () => { sync(true); updateHint(); refreshBubble(); },
-    onSelectionUpdate: () => {
-      refreshBubble();
-      // ED-24: alt text panel for the selected image.
-      const isImage = editor.isActive("image");
-      altPanel.hidden = !isImage;
-      if (isImage && document.activeElement !== altInput)
-        altInput.value = String(editor.getAttributes("image").alt ?? "");
-    },
+    onUpdate: () => { sync(true); updateHint(); refreshBubble(); refreshAltPanel(); },
+    onSelectionUpdate: () => { refreshBubble(); refreshAltPanel(); },
   });
 
   plusBtn.addEventListener("click", () => insertTrigger("/"));
@@ -1388,7 +1402,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
   });
   altRemove.addEventListener("click", () => {
     editor.chain().focus().deleteSelection().run();
-    altPanel.hidden = true;
+    refreshAltPanel();
   });
 
   const setText = (text: string) => {
@@ -1400,10 +1414,12 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     suppressDraft = false;
     sync(false);
     updateHint();
+    refreshAltPanel();
   };
   sync(false);
   updateHint();
   refreshBubble();
+  refreshAltPanel();
   const setPortable = (pt: PortableText | string | null | undefined) => {
     const parsed = typeof pt === "string" ? parsePortableText(pt) : pt;
     suppressDraft = true;
@@ -1414,6 +1430,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     suppressDraft = false;
     sync(false);
     updateHint();
+    refreshAltPanel();
   };
   const api: Wysiwyg = {
     command: (id) => runCommand(id),

@@ -2,7 +2,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
-  filterSlashCommands, normalizeUrl, splitUrlPunctuation, validateInsertUrl,
+  filterSlashCommands, menuMaxHeight, normalizeUrl, splitUrlPunctuation,
+  validateInsertUrl,
 } from "../src/wysiwyg";
 import {
   collectMemberMentions, resolveMentionsInPortable,
@@ -169,5 +170,40 @@ describe("R2/R3 wiring (source contract)", () => {
     expect(feed).toContain("notifyStoredMentions");
     const notif = src("plugins/community/src/notifications.ts");
     expect(notif).toContain('"mention"');
+  });
+});
+
+describe("editor refine defects: alt panel + slash viewport", () => {
+  test("menu max-height caps to viewport space, never floors past it", () => {
+    expect(menuMaxHeight(500)).toBe(340);
+    expect(menuMaxHeight(200)).toBe(200);
+    // Near the bottom edge the old 160px floor overflowed.
+    expect(menuMaxHeight(40)).toBe(40);
+    expect(menuMaxHeight(0)).toBe(0);
+    expect(menuMaxHeight(-5)).toBe(0);
+    expect(menuMaxHeight(Number.NaN)).toBe(0);
+  });
+  test("slash/mention menus flip before shift/size", () => {
+    const wys = src("plugins/community/src/wysiwyg.ts");
+    const mw = wys.slice(wys.indexOf("const floatingMiddleware"));
+    expect(mw.indexOf("flip({ padding: 8 })")).toBeGreaterThan(-1);
+    expect(mw.indexOf("flip({ padding: 8 })"))
+      .toBeLessThan(mw.indexOf("shift({ padding: 8 })"));
+    expect(mw).toContain("menuMaxHeight(availableHeight)");
+    expect(wys).not.toContain("Math.max(160, Math.min(340, availableHeight))");
+    const lesson = src("plugins/community/src/LessonEditor.tsx");
+    expect(lesson).toContain("flipUp");
+    expect(lesson).toContain("el.style.maxHeight");
+  });
+  test("alt/remove panel only for a selected image, hidden really hides", () => {
+    const wys = src("plugins/community/src/wysiwyg.ts");
+    // display:flex on .wys__alt would override the hidden attribute.
+    expect(wys).toContain(".wys__alt[hidden]{display:none}");
+    expect(wys).toContain("altPanel.hidden = !isImage");
+    expect(wys).toContain('const isImage = editor.isActive("image")');
+    // Refreshed on update/selection/content-replace, not selection only.
+    expect(wys.match(/refreshAltPanel\(\)/g)?.length).toBeGreaterThanOrEqual(5);
+    const lesson = src("plugins/community/src/LessonEditor.tsx");
+    expect(lesson).toContain('{editor.isActive("image") && (');
   });
 });
