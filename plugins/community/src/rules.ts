@@ -994,8 +994,30 @@ export function planBenefitLines(
   if (slot === "standard" && !hidden.has("feed")) lines.push("Community feed access");
   if (!hidden.has("quota_priority"))
     lines.push(...(derived?.[slot]?.experience ?? []));
-  // Manual = additional, below the selected system lines.
-  lines.push(...supplementaryBenefits(opts.manual));
+  // Manual = additional, below the selected system lines — but never a
+  // repeat of one. Exact repeats dedupe via supplementaryBenefits;
+  // the common legacy manual lines that restate a system line in other
+  // words ("All Premium courses", "All courses included", "Community
+  // feed access" inherited via "Everything in …") drop too. A manual
+  // line naming a higher tier than this slot is not a duplicate.
+  const tierWords = ["standard", "premium", "vip"].slice(0, tierRank(slot) + 1);
+  const restatesSystem = (line: string): boolean => {
+    const l = line.trim().toLowerCase().replace(/[.!]+$/, "");
+    if (/^(community )?feed access$/.test(l))
+      return slot !== "standard" || !hidden.has("feed");
+    const all = l.match(/^all (?:(free|standard|premium|vip) )?(courses?|categories|quests?|events?)( included)?$/);
+    if (!all) return false;
+    if (all[1] && all[1] !== "free" && !tierWords.includes(all[1])) return false;
+    const kind = { course: "course", courses: "course", categories: "category",
+      quest: "quest", quests: "quest", event: "event", events: "event" }[all[2]];
+    const cat = BENEFIT_KIND.find(([, k]) => k === kind)?.[0];
+    // Duplicate only when that kind's system line (or the tier below
+    // it, via "Everything in …") is actually shown.
+    return !!cat && !hidden.has(cat) && !!derived
+      && (derived[slot]?.counts[kind as ResourceKind] ?? 0) > 0;
+  };
+  lines.push(...supplementaryBenefits(opts.manual, lines)
+    .filter((line) => !restatesSystem(line)));
   return lines;
 }
 export const resourceInputSchema = z.object({

@@ -53,10 +53,38 @@ describe("plan benefit summary", () => {
       "Everything in Standard", "2 Premium courses",
       "Private Premium chat", "Templates library",
     ]);
-    // Manual never replaces system lines, even when it mentions courses.
+    // Manual never replaces system lines, and a manual line restating
+    // a system line is dropped instead of shown twice.
     const dup = planBenefitLines("premium", d, { manual: "All Premium courses" });
     expect(dup).toContain("2 Premium courses");
-    expect(dup[dup.length - 1]).toBe("All Premium courses");
+    expect(dup).not.toContain("All Premium courses");
+  });
+
+  test("manual duplicates of system lines dedupe, real extras stay", () => {
+    const d = derivedBenefits([
+      ...rows("course", "member", 1), ...rows("course", "premium", 1),
+      ...rows("course", "vip", 1), ...rows("category", "free", 7),
+    ]);
+    expect(planBenefitLines("standard", d, {
+      manual: "Community feed access\nWeekly public lesson",
+    })).toEqual([
+      "1 free course", "7 categories", "Community feed access",
+      "Weekly public lesson",
+    ]);
+    expect(planBenefitLines("premium", d, {
+      manual: "All Premium courses\nCommunity feed access\nPrivate Premium chat",
+    })).toEqual([
+      "Everything in Standard", "1 Premium course", "Private Premium chat",
+    ]);
+    expect(planBenefitLines("vip", d, {
+      manual: "All courses included\nAll Premium courses\n1-on-1 monthly call",
+    })).toEqual([
+      "Everything in Premium", "1 VIP course", "1-on-1 monthly call",
+    ]);
+    // Hidden system category: the manual line is the only promise, kept.
+    expect(planBenefitLines("premium", d, {
+      hidden: ["courses"], manual: "All Premium courses",
+    })).toContain("All Premium courses");
   });
 
   test("quota/priority selectable; parse hidden is safe", () => {
