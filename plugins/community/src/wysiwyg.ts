@@ -64,6 +64,13 @@ export function slashPlacement(
  * editor: above it sits the Title field, and the insert form must
  * never cover the title the member just typed. Below wins when it
  * fits or simply has more room; otherwise fall back to above.
+ *
+ * neverAbove is the hard version for surfaces where a Title field sits
+ * directly above the editor in layout coordinates (composer dialog,
+ * edit-post form). There "above" overlaps the Title at every scroll
+ * position — scrolling the dialog moves Title and editor together —
+ * so the panel stays below and is height-capped / scrolled into view
+ * instead of flipping up over the Title when space below shrinks.
  */
 export function popPlacement(
   spaceAbove: number,
@@ -71,10 +78,22 @@ export function popPlacement(
   popHeight: number,
   preferBelow = false,
   gap = 6,
+  neverAbove = false,
 ): SlashPlacement {
+  if (neverAbove) return "below";
   if (!preferBelow) return slashPlacement(spaceAbove, spaceBelow, popHeight, gap);
   if (popHeight + gap <= spaceBelow) return "below";
   return spaceBelow >= spaceAbove ? "below" : "above";
+}
+
+/**
+ * Height cap for the popup on its chosen side. No tall floor: a
+ * 120px minimum used to push the panel past the dialog/viewport edge
+ * when less room was available, clipping the Insert row. 44px keeps
+ * one tap target reachable; the panel scrolls internally beyond it.
+ */
+export function popMaxHeight(available: number): number {
+  return Math.max(44, Math.min(320, available));
 }
 
 const isImageUrl = (url: string) =>
@@ -317,28 +336,59 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     range.setEnd(node, sel.anchorOffset);
     range.deleteContents();
   };
+  // The open panel's below-preference, remembered so scroll/resize
+  // re-placement tracks the dialog scroll with the same placement
+  // intent instead of re-deciding from scratch — re-deciding on
+  // scroll is what flipped the media panel up over the Title when
+  // focusing its input scrolled the dialog and shrank space below.
+  let popPreferBelow = false;
   const closePop = () => {
     pop.hidden = true; pop.replaceChildren();
     pop.classList.remove("wys__pop--below"); pop.style.maxHeight = "";
+    popPreferBelow = false;
+  };
+  // A Title input directly before the editor in the same form
+  // (composer dialog, edit-post) must never be covered.
+  const hasTitleAbove = () => {
+    const title = root.closest("form")?.querySelector('input[name="title"]');
+    return !!title && !!(title.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING);
   };
   // Flip below the input when the space above cannot hold the popup;
   // cap its height to the chosen side so it never leaves the viewport.
-  const placePop = (preferBelow = false) => {
+  // No argument = re-place on scroll/resize with the remembered intent.
+  const placePop = (preferBelow?: boolean) => {
     if (pop.hidden) return;
+    if (preferBelow !== undefined) popPreferBelow = preferBelow;
     pop.style.maxHeight = "";
     const rect = root.getBoundingClientRect();
     // Inside a modal composer the dialog, not the viewport, bounds the
-    // popup — and below is preferred so it never covers the Title.
+    // popup — and below is required so it never covers the Title.
     const dialog = root.closest("dialog");
     const bounds = dialog?.getBoundingClientRect();
     const boundTop = Math.max(0, bounds?.top ?? 0);
     const boundBottom = Math.min(window.innerHeight, bounds?.bottom ?? window.innerHeight);
     const spaceAbove = rect.top - boundTop;
     const spaceBelow = boundBottom - rect.bottom;
-    const side = popPlacement(spaceAbove, spaceBelow, pop.offsetHeight, preferBelow || !!dialog);
+    const side = popPlacement(
+      spaceAbove, spaceBelow, pop.offsetHeight,
+      popPreferBelow || !!dialog, 6, !!dialog || hasTitleAbove(),
+    );
     pop.classList.toggle("wys__pop--below", side === "below");
     const available = (side === "below" ? spaceBelow : spaceAbove) - 12;
-    pop.style.maxHeight = `${Math.max(120, Math.min(320, available))}px`;
+    pop.style.maxHeight = `${popMaxHeight(available)}px`;
+  };
+  // On open inside a dialog, scroll the dialog just enough that the
+  // whole below-editor panel (Insert row included) is inside it,
+  // instead of flipping the panel above the editor over the Title.
+  // Open-only: scroll tracking afterwards must not fight the member
+  // scrolling back up.
+  const revealPopInDialog = () => {
+    const dialog = root.closest("dialog");
+    if (!dialog) return;
+    pop.style.maxHeight = "";
+    const desiredBottom = root.getBoundingClientRect().bottom + 6 + pop.offsetHeight;
+    const excess = desiredBottom - dialog.getBoundingClientRect().bottom + 12;
+    if (excess > 0) dialog.scrollTop += excess;
   };
   const askInline = (label: string, placeholder: string, done: (v: string) => void) => {
     pop.replaceChildren();
@@ -357,7 +407,9 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     });
     pop.appendChild(form);
     pop.hidden = false;
-    // Media insert opens below the editor, never over the Title above it.
+    // Media insert opens below the editor, never over the Title above
+    // it; reveal it by scrolling the dialog, not by flipping above.
+    revealPopInDialog();
     placePop(true);
     input.focus();
   };
@@ -394,7 +446,9 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
       return b;
     }));
     pop.hidden = false;
-    placePop();
+    // Slash menu: above by default; dialog/Title surfaces force below
+    // inside placePop. Explicit false clears any stale media intent.
+    placePop(false);
   };
 
   file.addEventListener("change", async () => {
