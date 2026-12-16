@@ -273,7 +273,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
 <script>
   import { initWysiwyg } from "../../../../plugins/community/src/wysiwyg";
   import { linkify as renderRich } from "../../../../plugins/community/src/richtext";
-  import { initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
+  import { actionFeedback, initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
   initPostCardActions();
   document.getElementById("pills-more")?.addEventListener("click", (e) => {
     document.querySelector(".pills")?.classList.toggle("pills--expanded");
@@ -389,10 +389,14 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
       if (postBody) { const p = document.createElement("p"); p.innerHTML = renderRich(postBody); card.appendChild(p); }
       const list = document.getElementById("feed-list"); if (list) list.insertBefore(card, list.firstChild);
       collapseComposer();
+    } else if (res.ok) {
+      // Held for moderation: the note lives inside the dialog that is
+      // about to close, so confirm with a toast the member can see.
+      collapseComposer();
+      actionFeedback(res, "Post submitted — waiting for moderator approval.");
     } else {
       note.hidden = false;
-      note.textContent = res.ok ? "Waiting for approval." : (out.error ?? "Failed.");
-      if (res.ok) collapseComposer();
+      note.textContent = out.error ?? "Failed.";
     }
     sending = false;
     submitBtn.disabled = false;

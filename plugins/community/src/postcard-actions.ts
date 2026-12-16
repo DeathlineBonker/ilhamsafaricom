@@ -45,7 +45,7 @@ export function pickReportReason(): Promise<string | null> {
   return new Promise((resolve) => {
     const dialog = document.createElement("dialog");
     dialog.setAttribute("aria-label", "Report content");
-    dialog.style.cssText = "border:1px solid rgb(0 0 0/.15);border-radius:16px;padding:20px;max-width:min(400px,calc(100vw - 32px));width:100%";
+    dialog.style.cssText = "position:fixed;inset:0;margin:auto;height:fit-content;max-height:calc(100dvh - 32px);overflow-y:auto;box-sizing:border-box;border:1px solid rgb(0 0 0/.15);border-radius:16px;padding:20px;max-width:min(400px,calc(100vw - 32px));width:100%";
     const title = document.createElement("h3");
     title.textContent = "Report to moderators";
     title.style.cssText = "margin:0 0 6px;font-size:17px";

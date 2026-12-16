@@ -86,12 +86,14 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
       editor?.focus();
     });
   });
-  document.getElementById("reply-cancel")?.addEventListener("click", () => {
+  const clearReply = () => {
     if (!form) return;
     (form.elements.namedItem("parent_id") as HTMLInputElement).value = "";
     delete form.dataset.parent;
     (form.querySelector(".replying") as HTMLElement).hidden = true;
-  });
+    (form.querySelector(".replying__name") as HTMLElement).textContent = "";
+  };
+  document.getElementById("reply-cancel")?.addEventListener("click", clearReply);
   document.querySelectorAll("[data-like-comment]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
@@ -145,12 +147,12 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
       if (parentEl) parentEl.appendChild(div);
       else form.parentNode?.insertBefore(div, form);
       form.reset(); editor?.clear();
-      delete form.dataset.parent;
-      (form.querySelector(".replying") as HTMLElement).hidden = true;
+      clearReply();
+      note.hidden = true;
     } else {
       note.hidden = false;
       note.textContent = res.ok ? "Waiting for approval." : (out.error ?? "Failed.");
-      if (res.ok) { form.reset(); editor?.clear(); }
+      if (res.ok) { form.reset(); editor?.clear(); clearReply(); }
     }
     sending = false;
     submitBtn.disabled = false;
@@ -252,6 +254,7 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
   .comment__reply{margin-left:0;opacity:.85}
   .comment__like:hover,.comment__reply:hover{opacity:1;background:color-mix(in srgb,currentColor 11%,transparent)}
   .replying{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .replying[hidden]{display:none}
   .replying button{display:inline-flex;align-items:center;min-height:44px;padding:6px 10px}
   #comment-form button[type="submit"]{min-height:44px}
   #comment-form :global([contenteditable]),#comment-form textarea{min-height:44px;box-sizing:border-box;max-width:100%}
