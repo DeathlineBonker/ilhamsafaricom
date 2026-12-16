@@ -8,6 +8,12 @@
 	// also writes this into generated config; explicit here because
 	// deploys use this file + custom src/worker.ts entrypoint).
 	"cache": { "enabled": true },
+	// Logs on staging too: without them auth/session failures are invisible
+	// server-side and every login fix is blind (login loop 2026-12-16).
+	"observability": {
+		"enabled": true,
+		"logs": { "enabled": true, "invocation_logs": true },
+	},
 	"ratelimits": [
 		{ "name": "RL_WRITE", "namespace_id": "731001", "simple": { "limit": 30, "period": 60 } },
 		{ "name": "RL_LIKE", "namespace_id": "731002", "simple": { "limit": 60, "period": 60 } },
@@ -36,6 +42,11 @@
 	// namespace here. Separate from this site's own SESSION binding, which
 	// stays untouched; production points at the MCP worker's SESSION_KV.
 	"kv_namespaces": [
+		// Legacy Astro session KV, pinned explicitly: it used to exist only
+		// via adapter injection + wrangler provisioning, so a deploy could
+		// silently rebind sessions to an empty namespace. Sessions now live
+		// in D1 (src/lib/d1-session-driver.ts); this stays for rollback.
+		{ "binding": "SESSION", "id": "4c0571a58bb34bf594be6b3dd35f6de1" },
 		{ "binding": "MCP_SSO_KV", "id": "44115d67476b40f7a2f13af6a48f2a04" },
 		{ "binding": "SEARCH_CACHE_KV", "id": "93d23ec2b7564cea9ce7bf2201cba46c" },
 	],
@@ -56,6 +67,10 @@
 		"staging": {
 			"name": "ilhamsafaricom-staging",
 			"cache": { "enabled": true },
+			"observability": {
+				"enabled": true,
+				"logs": { "enabled": true, "invocation_logs": true },
+			},
 			"ratelimits": [
 				{ "name": "RL_WRITE", "namespace_id": "731001", "simple": { "limit": 30, "period": 60 } },
 				{ "name": "RL_LIKE", "namespace_id": "731002", "simple": { "limit": 60, "period": 60 } },
@@ -82,6 +97,7 @@
 			// Staging SSO tickets go to the old staging session KV, never the
 			// production namespace the live MCP worker reads.
 			"kv_namespaces": [
+				{ "binding": "SESSION", "id": "4c0571a58bb34bf594be6b3dd35f6de1" },
 				{ "binding": "MCP_SSO_KV", "id": "44115d67476b40f7a2f13af6a48f2a04" },
 				{ "binding": "SEARCH_CACHE_KV", "id": "93d23ec2b7564cea9ce7bf2201cba46c" },
 			],
@@ -122,6 +138,7 @@
 			// Same namespace the github-mcp-worker reads as SESSION_KV
 			// (ilhamsafari-sessions-prod). Separate from this site's SESSION.
 			"kv_namespaces": [
+				{ "binding": "SESSION", "id": "663869ef2d97485197c8dfa473371b7c" },
 				{ "binding": "MCP_SSO_KV", "id": "76a0e969da1e4d80aff9873f0ecbe2bf" },
 				{ "binding": "SEARCH_CACHE_KV", "id": "dcb9dd7ec8f147c186fa522f4ffd8cdf" },
 			],

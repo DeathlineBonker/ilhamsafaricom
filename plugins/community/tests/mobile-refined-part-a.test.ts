@@ -13,11 +13,12 @@ const confirm = read("../src/confirm-dialog.ts");
 const styles = read("../src/admin/styles.ts");
 const page = (p: string) => read(`../../../src/pages/community/[slug]/${p}`);
 
-describe("§4 session 14 days", () => {
-  test("ttl and cookie maxAge are both exactly 1209600, once each", () => {
+describe("§4 session sliding hard cap", () => {
+  test("idle 14d sliding in driver, ttl/cookie = 90d hard cap, once each", () => {
     expect(config).toContain("session: {");
-    expect(config.match(/ttl: 1209600/g)).toHaveLength(1);
-    expect(config.match(/cookie: \{ maxAge: 1209600 \}/g)).toHaveLength(1);
+    expect(config).toContain("idleTtl: 1209600, hardCapTtl: 7776000");
+    expect(config.match(/ttl: 7776000/g)).toHaveLength(1);
+    expect(config.match(/cookie: \{ maxAge: 7776000 \}/g)).toHaveLength(1);
     // Session block sits after the adapter, before integrations.
     expect(config.indexOf("adapter: cloudflare()")).toBeLessThan(
       config.indexOf("session: {"),
