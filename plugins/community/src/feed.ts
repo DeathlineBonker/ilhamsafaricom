@@ -44,7 +44,13 @@ const uid = () => crypto.randomUUID();
  *  route) takes notifications/email/broadcast/mention side effects
  *  out of the response path. Without it (plugin routes, tests) the
  *  same effects are awaited exactly as before. */
-export interface MutationOpts { defer?: DeferFn }
+export interface MutationOpts {
+  defer?: DeferFn;
+  /** MCP announcement draft: publish the post but send no email at
+   *  all (no broadcast, no category-subscriber mail). Broadcasting is
+   *  a separate owner-confirmed action. */
+  suppressCategoryEmail?: boolean;
+}
 async function sideEffect(opts: MutationOpts | undefined, p: Promise<unknown>): Promise<void> {
   if (opts?.defer) opts.defer(p); else await p;
 }
@@ -671,7 +677,7 @@ export async function createPost(
       broadcast = await email.broadcastAnnouncement(bOpts);
     }
   }
-  if (status === "published" && !input.email_members) {
+  if (status === "published" && !input.email_members && !opts.suppressCategoryEmail) {
     fireSide(opts, import("./email").then((m) => m.notifyCategorySubscribers({
       postId: id, slug, title: input.title,
       categorySlug: input.category_slug, authorId: author.id,

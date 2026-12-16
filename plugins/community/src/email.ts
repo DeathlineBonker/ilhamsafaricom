@@ -366,6 +366,19 @@ export interface BroadcastOpts {
  *  limit" synchronously); recipient resolution + per-recipient
  *  outbox inserts are the expensive part and move behind waitUntil
  *  via enqueueBroadcast. Returns false when the brake blocks. */
+/** Read-only brake check (no claim): ms until a broadcast may send,
+ *  0 when clear. MCP preview uses it so a blocked broadcast fails
+ *  before a confirmation token is issued or consumed. */
+export async function broadcastBrakeWaitMs(): Promise<number> {
+  const db = await getDb();
+  const row = await db.prepare(
+    "SELECT broadcast_min_interval_hours, last_broadcast_at FROM community WHERE id = ?",
+  ).bind(COMMUNITY_ID).first<{ broadcast_min_interval_hours: number; last_broadcast_at: string | null }>();
+  if (!row?.last_broadcast_at) return 0;
+  const intervalMs = (row.broadcast_min_interval_hours ?? 72) * 3600 * 1000;
+  return Math.max(0, new Date(row.last_broadcast_at).getTime() + intervalMs - Date.now());
+}
+
 export async function claimBroadcast(): Promise<boolean> {
   const db = await getDb();
   const row = await db.prepare(

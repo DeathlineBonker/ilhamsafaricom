@@ -21,6 +21,6 @@ describe("manual loop + notifications", () => {
   test("announcement UI + category checklist", () => {
     expect(src("src/pages/community/[slug]/index.astro")).toContain("email_members");
     expect(src("src/pages/community/[slug]/notifications.astro")).toContain("data-cat");
-    expect(src("plugins/community/src/schema.ts")).toContain("SCHEMA_VERSION = 29");
+    expect(src("plugins/community/src/schema.ts")).toContain("SCHEMA_VERSION = 30");
   });
 });

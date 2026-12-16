@@ -8,7 +8,7 @@ import {
   type Community, type CourseRow, type EventRow, type GateActor,
   type LessonRow, type ModuleRow, type PostRow, type CommentRow,
 } from "../rules";
-import { getCommunityBySlug, membershipStatus, userStaffRole, viewerMembership } from "../store";
+import { currentOwnerId, getCommunityBySlug, membershipStatus, userStaffRole, viewerMembership } from "../store";
 import { parsePortableText, type PortableText } from "../portable";
 import { gateContext, type GateContext } from "../tiers";
 
@@ -90,6 +90,66 @@ export function assertCanReadInside(c: Caller): void {
 export function assertActiveMemberCaller(c: Caller): void {
   if (!c.activeMember)
     fail("FORBIDDEN", "Your membership is not active.");
+}
+
+/** Staff gate for Stage 2 write tools (handler-level defense in depth;
+ *  the route permission plugins:manage is also checked by the host). */
+export function assertStaffCaller(c: Caller): void {
+  if (c.role < 20)
+    fail("FORBIDDEN", "Staff only.");
+}
+
+/** Owner gate for Stage 3 sensitive tools: EmDash Admin role AND the
+ *  explicit community owner (currentOwnerId). Role alone is not enough
+ *  — same rule as tier/billing authority in the plugin routes. */
+export async function assertOwnerCaller(c: Caller): Promise<string> {
+  if (c.role < 50)
+    fail("FORBIDDEN", "Only the community owner can do this.");
+  const ownerId = await currentOwnerId();
+  if (!ownerId || c.userId !== ownerId)
+    fail("FORBIDDEN", "Only the community owner can do this.");
+  return ownerId!;
+}
+
+// ---------- Token-scope defense (known host gap) ----------
+// Host finding (EmDash mcp route + PluginRouteRegistry, verified in
+// node_modules/emdash dist): a plugin MCP tool call is gated only by
+// the mcp:tools:community token scope plus hasPermission(role) for the
+// route permission. The token's content scopes are NOT checked, so a
+// token consented for content:read + mcp:tools:community can call a
+// write tool whenever the user's role passes the route permission.
+// The route ctx handed to this plugin ({ user, input, request,
+// requestMeta, ui, ...host context }) does not expose tokenScopes, so
+// we cannot distinguish a read-only token from a write token today.
+// Defense: if a future host exposes scopes on ctx (any of the shapes
+// below), write handlers require a write scope; while scopes are not
+// exposed this is a no-op so the owner flow keeps working. The route
+// permission levels (content:create / plugins:manage) remain the
+// enforced floor and are asserted in tests/mcp-write.test.ts.
+export function tokenScopesFromCtx(ctx: any): string[] | null {
+  const raw = ctx?.tokenScopes ?? ctx?.scopes ?? ctx?.auth?.scopes
+    ?? ctx?.token?.scopes ?? ctx?.user?.scopes;
+  if (Array.isArray(raw)) {
+    const scopes = raw.filter((s) => typeof s === "string");
+    return scopes.length ? scopes : null;
+  }
+  if (typeof raw === "string" && raw.trim())
+    return raw.trim().split(/\s+/);
+  return null;
+}
+
+/** Require a write-capable token scope when the host exposes scopes.
+ *  Member writes need content:write; staff/owner writes need an
+ *  admin-class scope. "admin" satisfies both (host hasScope rule). */
+export function assertWriteScope(ctx: any, level: "member" | "staff"): void {
+  const scopes = tokenScopesFromCtx(ctx);
+  if (!scopes) return; // not exposed by host: see gap note above
+  const required = level === "member"
+    ? ["content:write", "admin"]
+    : ["plugins:manage", "settings:manage", "admin"];
+  if (!required.some((s) => scopes.includes(s)))
+    fail("FORBIDDEN",
+      `This connection is read-only for community writes; reconnect with ${required[0]} scope.`);
 }
 
 export function gateActor(c: Caller, override = false): GateActor {
