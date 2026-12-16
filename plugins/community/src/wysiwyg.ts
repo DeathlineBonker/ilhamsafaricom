@@ -58,6 +58,25 @@ export function slashPlacement(
   return spaceBelow > spaceAbove ? "below" : "above";
 }
 
+/**
+ * Popup placement with an optional below preference. The media-insert
+ * form (and any popup inside a modal composer) prefers below the
+ * editor: above it sits the Title field, and the insert form must
+ * never cover the title the member just typed. Below wins when it
+ * fits or simply has more room; otherwise fall back to above.
+ */
+export function popPlacement(
+  spaceAbove: number,
+  spaceBelow: number,
+  popHeight: number,
+  preferBelow = false,
+  gap = 6,
+): SlashPlacement {
+  if (!preferBelow) return slashPlacement(spaceAbove, spaceBelow, popHeight, gap);
+  if (popHeight + gap <= spaceBelow) return "below";
+  return spaceBelow >= spaceAbove ? "below" : "above";
+}
+
 const isImageUrl = (url: string) =>
   /\.(png|jpe?g|webp|gif)(\?[^\s]*)?$/i.test(url) ||
   /^\/api\/community\/media\/community\/[A-Za-z0-9-]+\.(png|jpg|webp|gif)$/.test(url);
@@ -304,13 +323,19 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
   };
   // Flip below the input when the space above cannot hold the popup;
   // cap its height to the chosen side so it never leaves the viewport.
-  const placePop = () => {
+  const placePop = (preferBelow = false) => {
     if (pop.hidden) return;
     pop.style.maxHeight = "";
     const rect = root.getBoundingClientRect();
-    const spaceAbove = rect.top;
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const side = slashPlacement(spaceAbove, spaceBelow, pop.offsetHeight);
+    // Inside a modal composer the dialog, not the viewport, bounds the
+    // popup — and below is preferred so it never covers the Title.
+    const dialog = root.closest("dialog");
+    const bounds = dialog?.getBoundingClientRect();
+    const boundTop = Math.max(0, bounds?.top ?? 0);
+    const boundBottom = Math.min(window.innerHeight, bounds?.bottom ?? window.innerHeight);
+    const spaceAbove = rect.top - boundTop;
+    const spaceBelow = boundBottom - rect.bottom;
+    const side = popPlacement(spaceAbove, spaceBelow, pop.offsetHeight, preferBelow || !!dialog);
     pop.classList.toggle("wys__pop--below", side === "below");
     const available = (side === "below" ? spaceBelow : spaceAbove) - 12;
     pop.style.maxHeight = `${Math.max(120, Math.min(320, available))}px`;
@@ -332,7 +357,8 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     });
     pop.appendChild(form);
     pop.hidden = false;
-    placePop();
+    // Media insert opens below the editor, never over the Title above it.
+    placePop(true);
     input.focus();
   };
   const runCommand = (id: string) => {
@@ -455,8 +481,8 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     // Plain text paste: strip formatting by inserting text only.
     else if (text) { e.preventDefault(); insertText(e.clipboardData?.getData("text") ?? ""); }
   });
-  window.addEventListener("resize", placePop);
-  document.addEventListener("scroll", placePop, { capture: true, passive: true });
+  window.addEventListener("resize", () => placePop());
+  document.addEventListener("scroll", () => placePop(), { capture: true, passive: true });
   box.addEventListener("blur", () => setTimeout(() => { if (!pop.contains(document.activeElement)) closePop(); }, 120));
 
   setText(initial.trim());
