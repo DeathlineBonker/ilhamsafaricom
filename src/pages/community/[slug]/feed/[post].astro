@@ -59,6 +59,9 @@ const commentLock = user && !canComment && viewerLevel
       pointsToGo: pointsToLevel(viewerLevel.points, commentMin) }
   : null;
 const display = postDisplay(post.title, post.body);
+// Tahap 2.5 post hybrid: ?embed=1 renders the same post page without
+// shell chrome for the routed modal; direct links stay full pages.
+const embed = Astro.url.searchParams.get("embed") === "1";
 const date = displayDate(post.created_at);
 ---
 
@@ -70,12 +73,14 @@ const date = displayDate(post.created_at);
   role={user?.role ?? 0}
   activeTab="community"
   hideRailMobile={true}
+  rail={!embed}
+  focus={embed}
   indexable={!postLocked && community.visibility !== "private" && post.status === "published" && gate.tier === "free"}
   image={community.visibility !== "private" && post.status === "published" && gate.tier === "free" ? post.image_url || community.cover_url || null : null}
   description={community.visibility !== "private" && post.status === "published" && gate.tier === "free" ? bodyExcerpt(display.body, display.body === post.body ? post.body_pt : undefined, 160) || display.title : undefined}
   jsonLd={community.visibility !== "private" && post.status === "published" && gate.tier === "free" ? postJsonLd({ title: display.title, body: display.body, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`, author: post.author_name, datePublished: post.created_at, dateModified: post.edited_at, commentCount: post.comment_count, likeCount: post.like_count, communityName: community.name, communityUrl: `${Astro.url.origin}${COMMUNITY_PATH}`, image: post.image_url || community.cover_url || undefined }) : null}
 >
-  <BackButton href={COMMUNITY_PATH} label="Back to Community" />
+  {!embed && <BackButton href={COMMUNITY_PATH} label="Back to Community" />}
   {post.status !== "published" && (user?.role ?? 0) >= 20 && (
     <div class="pending-bar">
       <strong>Waiting for moderation</strong>
