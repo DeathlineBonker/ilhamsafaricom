@@ -94,7 +94,7 @@ describe("N3 visitor sticky join bar", () => {
 describe("N3 pay copy buttons", () => {
   test("account number and exact total copy raw values, 44px", () => {
     expect(pay).toContain("data-copy={bank.accountNumber}");
-    expect(pay).toContain("data-copy={String(order.total)}");
+    expect(pay).toContain("data-copy={String(view.total)}");
     // Total copy only where the exact unique-code total is payable.
     expect(pay).toContain("{bankMethod && <button");
     expect(pay).toContain("navigator.clipboard.writeText(text)");

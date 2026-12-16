@@ -85,10 +85,10 @@ describe("notify dedupe (v32)", () => {
     expect(n).toContain("INSERT OR IGNORE INTO community_notifications");
     expect(n).toContain("dedupeKey");
     const pay = src("plugins/community/src/payment-adapter.ts");
-    expect(pay).toContain("dedupeKey: `plan-active:${order.id}`");
-    expect(pay).toContain("dedupeKey: `refund:${order.id}`");
+    expect(pay).toContain("dedupeKey: `plan-active:${order.orderId}`");
+    expect(pay).toContain("dedupeKey: `refund:${order.orderId}`");
     // Proof-reject can legitimately repeat per order: no dedupe key.
-    expect(pay).not.toContain("proof-rejected:${order.id}` });");
+    expect(pay).not.toContain("proof-rejected:${order.orderId}` });");
   });
 
   test("schema: column + partial unique index; replay is a no-op", async () => {

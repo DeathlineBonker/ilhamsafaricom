@@ -249,7 +249,7 @@ async function staffMembers(excludeUserId?: string): Promise<Recipient[]> {
   const db = await getDb();
   const rows = await db.prepare(
     // Owner included explicitly: explicit owner may have staff_role 0,
-    // and proof/admin alerts must reach them (E2E defect).
+    // and admin alerts must reach them (E2E defect).
     `SELECT m.user_id, m.email FROM community_memberships m
      LEFT JOIN community c ON c.id = m.community_id
      WHERE m.community_id = ? AND m.status = 'active' AND m.email <> ''
@@ -280,18 +280,6 @@ async function gatedMembers(excludeUserId: string | undefined, gateTier?: string
     && (!gateLevel || levelForPoints(r.points_total ?? 0) >= gateLevel));
 }
 
-export async function notifyPaymentProof(opts: { orderId: string; buyerName: string; totalLabel: string; origin?: string; eventKey?: string }) {
-  return enqueueEmails({
-    kind: "payment_proof", category: "admin_alerts", adminType: "payments",
-    recipients: await staffMembers(),
-    content: { subject: `[${COMMUNITY_NAME}] Payment proof submitted`,
-      heading: "Payment proof waiting for confirmation",
-      body: `${opts.buyerName || "A member"} submitted transfer proof for ${opts.totalLabel}. Open the payment dashboard, check the proof against your bank, then confirm.`,
-      ctaLabel: "Open payment dashboard", ctaPath: "/_emdash/admin/plugins/payment/payment" },
-    origin: opts.origin, dedupePrefix: `payment-proof:${opts.orderId}:${opts.eventKey ?? "submitted"}`,
-  });
-}
-
 export async function notifyPlanActive(opts: { userId: string; email: string; tierLabel: string; orderId?: string; origin?: string; scheduled?: boolean }) {
   if (!opts.email) return 0;
   return enqueueEmails({
@@ -310,26 +298,6 @@ export async function notifyPlanActive(opts: { userId: string; email: string; ti
   });
 }
 
-export async function notifyProofRejected(opts: { userId: string; email: string; orderId: string; eventKey?: string }) {
-  if (!opts.email) return 0;
-  return enqueueEmails({ kind: "proof_rejected", category: "transactional", transactional: true,
-    recipients: [{ user_id: opts.userId, email: opts.email }],
-    content: { subject: `[${COMMUNITY_NAME}] Transfer proof not accepted`,
-      heading: "We could not accept that proof",
-      body: "Your transfer proof did not match our bank record. Your order is still open — upload a clearer proof, or contact the admin. Do not transfer again unless the admin asks.",
-      ctaLabel: "Open checkout", ctaPath: `${COMMUNITY_PATH}/checkout?order=${opts.orderId}` },
-    dedupePrefix: `proof-rejected:${opts.orderId}:${opts.eventKey ?? "rejected"}` });
-}
-export async function notifyRefund(opts: { userId: string; email: string; orderId: string; kept?: string }) {
-  if (!opts.email) return 0;
-  return enqueueEmails({ kind: "refund", category: "transactional", transactional: true,
-    recipients: [{ user_id: opts.userId, email: opts.email }],
-    content: { subject: `[${COMMUNITY_NAME}] Order refunded`,
-      heading: "Your order was refunded",
-      body: `This order was refunded and the access it granted has been removed.${opts.kept ?? ""} The admin sends the money back to you directly.`,
-      ctaLabel: "See plans", ctaPath: `${COMMUNITY_PATH}/plans` },
-    dedupePrefix: `refund:${opts.orderId}` });
-}
 export async function notifyModerationDecision(opts: { userId: string; email: string; decision: string; origin?: string; eventKey?: string }) {
   if (!opts.email) return 0;
   return enqueueEmails({
@@ -668,7 +636,8 @@ export async function emailForUser(userId: string): Promise<string> {
   return row?.email ?? "";
 }
 /** Transactional email to one member (ban, sanction, access change,
- *  order instructions, moderator/ownership). Bypasses checklist. */
+ *  moderator/ownership). Bypasses checklist. Cashier/order email is
+ *  payment's, never sent from here. */
 export async function notifyMemberMandatory(opts: {
   userId: string; email?: string; kind: string; subject: string; body: string;
   ctaLabel?: string; ctaPath?: string; dedupeKey?: string;
@@ -716,31 +685,3 @@ export async function notifyLevelUp(userId: string, level: number) {
     dedupePrefix: `level-up:${userId}:${level}` });
 }
 
-/** Cron sweep: order expired/cancelled + fulfillment-failed alerts.
- *  Dedupe per order makes each send once. Payment table may not exist
- *  on a fresh install — fail open. */
-export async function sweepOrderAlerts(): Promise<number> {
-  const db = await getDb(); let n = 0;
-  const rows = await db.prepare(
-    `SELECT id, user_id, email, status, fulfillment_status, total FROM payment_orders
-     WHERE created_at > strftime('%Y-%m-%dT%H:%M:%SZ','now','-7 days')
-       AND (status IN ('expired','cancelled') OR fulfillment_status = 'failed') LIMIT 200`,
-  ).all<any>().catch(() => ({ results: [] as any[] }));
-  for (const r of rows.results ?? []) {
-    if (r.fulfillment_status === "failed") {
-      n += await notifyAdminAlert({ type: "system", kind: "fulfillment_failed",
-        subject: "Paid order fulfillment failed",
-        body: `Order ${r.id} was paid but granting access failed. Open the payment dashboard and retry fulfillment.`,
-        dedupeKey: `fulfillment-failed:${r.id}` });
-    } else if (r.user_id && r.email) {
-      n += await notifyMemberMandatory({ userId: r.user_id, email: r.email, kind: `order_${r.status}`,
-        subject: r.status === "expired" ? "Your order expired" : "Your order was cancelled",
-        body: r.status === "expired"
-          ? "Your payment order expired. If you already transferred, open checkout and submit your proof on the same order — do not transfer again. Otherwise start a new order from Plans."
-          : "Your payment order was cancelled. You can start a new order from Plans anytime.",
-        ctaLabel: "Open checkout", ctaPath: `${COMMUNITY_PATH}/checkout?order=${r.id}`,
-        dedupeKey: `order-${r.status}:${r.id}` });
-    }
-  }
-  return n;
-}

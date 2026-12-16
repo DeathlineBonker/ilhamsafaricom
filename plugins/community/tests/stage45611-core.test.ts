@@ -53,7 +53,7 @@ describe("stage 4 refund replay", () => {
   });
   test("refund door replays, never resets the whole plan", () => {
     const adapter = src("plugins/community/src/payment-adapter.ts");
-    expect(adapter).toContain("refundGrant(grant.userId, \"payment\", order.id, actor)");
+    expect(adapter).toContain("refundGrant(grant.userId, \"payment\", order.orderId, actor)");
     expect(adapter).not.toContain("revokeTier(grant.userId");
     expect(src("plugins/community/src/referral.ts")).toContain("refundGrant(row.referrer_id, \"referral\"");
     // grant idempotency scoped per member
@@ -114,7 +114,6 @@ describe("stage 5 notification/email", () => {
   test("no Date.now dedupe keys; event identity instead", () => {
     expect(email).not.toMatch(/dedupePrefix:.*Date\.now/);
     expect(email).toContain("eventKey");
-    expect(src("src/pages/api/payment.ts")).toContain("eventKey: order.proof_url");
     expect(src("plugins/community/src/gamification.ts")).toContain("submissionId })");
   });
   test("event reminder bell deduped and independent of email queue", () => {
@@ -179,7 +178,7 @@ describe("stage 11 payment boundary", () => {
   const orders = src("plugins/payment/src/orders.ts");
   test("method required to move money", () => {
     expect(orders).toContain("if (order.method === \"unselected\") return false;");
-    expect(orders).toContain("method != 'unselected'");
+    expect(orders).toContain("method IN ('manual-bank', 'moota')");
     expect(orders).toContain("Buyer has not picked a payment method yet");
   });
   test("money audit log covers the transitions", () => {

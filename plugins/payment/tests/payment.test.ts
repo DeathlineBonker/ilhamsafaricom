@@ -431,9 +431,13 @@ describe("A1 stored-row helpers", () => {
 
 describe("A1 fulfillment dispatch", () => {
   const order = (sourcePlugin: string): ConfirmedOrder => ({
-    id: "o1", sourcePlugin, productRef: "p1", userId: null,
-    buyerEmail: "a@b.c", buyerName: "A", snapshot: null, metadata: {},
-    currency: "IDR", amountIdr: 50000, total: 50000, method: "xendit",
+    id: "o1", orderId: "o1", sourcePlugin, seller: sourcePlugin, productRef: "p1", userId: null,
+    buyerEmail: "a@b.c", email: "a@b.c", buyerName: "A",
+    buyer: { userId: null, email: "a@b.c", name: "A" },
+    snapshot: null, product: null, metadata: {},
+    currency: "IDR", amountIdr: 50000, amount: 50000, total: 50000, method: "xendit",
+    status: "paid", proof: null, paidAt: null, expiresAt: "2026-12-17T00:00:00Z",
+    createdAt: "2026-12-16T00:00:00Z",
   });
   test("no handler registered -> failure with reason, never throws", async () => {
     const r = await dispatchConfirmation(order("unregistered-plugin"), "test");

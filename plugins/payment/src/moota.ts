@@ -63,7 +63,7 @@ export function mutationInWindow(
 
 /** Credit mutations whose amount exactly equals an order total. */
 export function matchMutations<
-  T extends { id: string; total: number; created_at?: string; expires_at?: string },
+  T extends { id: string; total: number; created_at?: string; expires_at?: string; method?: string },
 >(
   orders: T[],
   mutations: Mutation[],
@@ -74,6 +74,10 @@ export function matchMutations<
   const account = opts.accountNumber ? digits(opts.accountNumber) : "";
   const out: { order: T; mutation: Mutation }[] = [];
   for (const order of orders) {
+    // Bank mutations only ever pay bank-transfer orders: a transfer
+    // equal to a hosted (Xendit/Stripe/...) order total must not mark
+    // that hosted order paid via Moota.
+    if (order.method && order.method !== "manual-bank" && order.method !== "moota") continue;
     const mutation = credits.find(
       (m) => m.amount === order.total
         && !(m.mutation_id && used.has(m.mutation_id))
@@ -123,6 +127,6 @@ export async function fetchMutations(
   return parseMutations(await res.json());
 }
 
-// Single source in community constants (C3); re-exported so payment
-// callers/tests keep one import door.
-export { formatIdr } from "../../community/src/constants";
+// Payment-owned format (format.ts); re-exported so existing payment
+// callers/tests keep one import door. Never import a seller for this.
+export { formatIdr } from "./format";

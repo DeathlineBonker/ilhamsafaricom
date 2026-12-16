@@ -50,9 +50,9 @@ const resources = () => import("./resources");
 const adminTeam = () => import("./admin-team");
 
 export function createPlugin() {
-  // Fulfillment handler must exist in every isolate that can confirm a
-  // payment (admin mark-paid/retry runs through the payment plugin
-  // route in an isolate where this plugin is also loaded). Idempotent.
+  // THE one declarative seller registration on the payment cashier
+  // (contract §4.2): onPaid/onRefund/onProofRejected declared here at
+  // plugin activation, nowhere else. Payment owns order/proof/email.
   registerCommunityPaymentHandler();
   return definePlugin({
     id: PLUGIN_ID,
@@ -74,7 +74,6 @@ export function createPlugin() {
         await sweepTierExpiryReminders().catch(()=>0);
         const { sweepEventReminders } = await import("./email");
         await sweepEventReminders().catch(()=>0);
-        await (await import("./email")).sweepOrderAlerts().catch(()=>0);
         await drainOutbox((msg) => ctx.email.send(msg));
       },
     },

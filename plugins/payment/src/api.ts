@@ -13,6 +13,10 @@ export interface ProductSnapshot {
   title: string;
   description?: string;
   benefits: string[];
+  /** Neutral display lines for /pay + email (benefits, period, details).
+   *  Preferred over benefits/periodLabel for new sellers; validateSnapshot
+   *  derives it from benefits+periodLabel when absent. Max 20. */
+  displayLines?: string[];
   /** e.g. "1 year — 2 months free"; owned by the selling plugin. */
   periodLabel?: string;
   durationDays?: number | null;
@@ -133,13 +137,19 @@ export function validateSnapshot(s: ProductSnapshot): ProductSnapshot {
   // currency would silently charge the IDR amount under a foreign label.
   if (currency !== "IDR")
     throw new Error(`Currency ${currency || "(empty)"} is not supported yet — orders are charged in IDR.`);
+  const benefits = (s.benefits ?? []).map((b) => b.trim()).filter(Boolean).slice(0, 20);
+  const displayLines = ((s.displayLines ?? []).map((b) => b.trim()).filter(Boolean).length
+    ? (s.displayLines ?? []).map((b) => b.trim()).filter(Boolean)
+    : [...benefits, ...(s.periodLabel?.trim() ? [s.periodLabel.trim()] : [])]
+  ).slice(0, 20);
   return {
     ...s,
     sourcePlugin: s.sourcePlugin.trim(),
     productRef: s.productRef.trim(),
     title: s.title.trim(),
     currency,
-    benefits: (s.benefits ?? []).map((b) => b.trim()).filter(Boolean).slice(0, 20),
+    benefits: benefits.length ? benefits : displayLines,
+    displayLines,
   };
 }
 
@@ -243,6 +253,16 @@ export function dedupeDecision(
   return same ? "reuse" : "retire";
 }
 
+/** Dedupe keys are namespaced per seller so two sellers can never
+ *  collide/reuse each other's pending order. Already-namespaced keys
+ *  (e.g. community's "community:<user>:<slot>:<offer>") pass through. */
+export function namespacedDedupeKey(seller: string, key: string | null | undefined): string | null {
+  const k = (key ?? "").trim();
+  if (!k) return null;
+  const ns = seller.trim();
+  return k === ns || k.startsWith(`${ns}:`) ? k : `${ns}:${k}`;
+}
+
 // --- Order state transitions (pure; orders.ts enforces them in SQL) ---------
 
 export function canCancelOrder(status: OrderStatus): boolean {
@@ -260,6 +280,30 @@ export function canRetryFulfillment(order: { status: OrderStatus; fulfillment_st
 export const PAYMENT_ADMIN_MIN_ROLE = 50;
 export function isPaymentAdmin(user: { id?: unknown; role?: unknown } | null | undefined): boolean {
   return !!user?.id && typeof user.role === "number" && user.role >= PAYMENT_ADMIN_MIN_ROLE;
+}
+
+/** Who is acting on the cashier. Callers (plugin route / host) MUST pass
+ *  isOwner explicitly — payment cannot know a seller's owner. Decisions
+ *  (Henry, 2026-12-16): mark-paid / reject-proof / cancel / retry are
+ *  team work (role >= 20 or admin); refund is owner-only (role >= 50
+ *  AND isOwner === true). Missing owner flag = refund refused. */
+export interface PaymentActor {
+  id?: string | null;
+  role?: number | null;
+  isOwner?: boolean;
+  isAdmin?: boolean;
+}
+export const PAYMENT_TEAM_MIN_ROLE = 20;
+export function isPaymentTeam(actor: PaymentActor | null | undefined): boolean {
+  return !!actor?.id && (actor.isAdmin === true
+    || (typeof actor.role === "number" && actor.role >= PAYMENT_TEAM_MIN_ROLE));
+}
+export const canMarkPaid = isPaymentTeam;
+export const canRejectProof = isPaymentTeam;
+export const canCancelPaymentOrder = isPaymentTeam;
+export function canRefundPaymentOrder(actor: PaymentActor | null | undefined): boolean {
+  return !!actor?.id && actor.isOwner === true
+    && typeof actor.role === "number" && actor.role >= PAYMENT_ADMIN_MIN_ROLE;
 }
 
 // --- Stored-row helpers ------------------------------------------------------
@@ -307,23 +351,40 @@ export function orderDescription(order: { product_title?: string | null }): stri
 // --- Fulfillment -------------------------------------------------------------
 
 export interface ConfirmedOrder {
+  /** Same as orderId (legacy field name). */
   id: string;
+  orderId: string;
+  /** Same as seller (legacy field name). */
   sourcePlugin: string;
+  seller: string;
   productRef: string;
   /** Null for guest orders. */
   userId: string | null;
   buyerEmail: string;
+  /** Same as buyerEmail. */
+  email: string;
   buyerName: string;
+  buyer: { userId: string | null; email: string; name: string };
   snapshot: ProductSnapshot | null;
+  /** Same as snapshot. */
+  product: ProductSnapshot | null;
   metadata: Record<string, unknown>;
   currency: string;
   amountIdr: number;
+  /** Same as amountIdr (pre-unique-code amount). */
+  amount: number;
   total: number;
   method: OrderMethod;
+  status: OrderStatus;
+  proof: { url: string; submittedAt: string | null } | null;
+  paidAt: string | null;
+  expiresAt: string | null;
+  createdAt: string | null;
 }
 
 /** Build the handler payload from a stored order row, tolerating legacy
- *  rows that predate snapshot/metadata/currency columns. */
+ *  rows that predate snapshot/metadata/currency columns. No seller is
+ *  ever assumed: a row without source_plugin reads as seller "". */
 export function confirmedOrderFromRow(row: {
   id: string; source_plugin?: string | null; product_ref?: string | null;
   tier?: string | null; user_id?: string | null; email?: string | null;
@@ -331,48 +392,98 @@ export function confirmedOrderFromRow(row: {
   product_snapshot?: string | null; metadata?: string | null;
   currency?: string | null; amount_idr: number; total: number;
   method: OrderMethod; offer_id?: string | null; duration_days?: number | null;
+  status?: OrderStatus | null; proof_url?: string | null;
+  claimed_at?: string | null; paid_at?: string | null;
+  expires_at?: string | null; created_at?: string | null;
 }): ConfirmedOrder {
-  const sourcePlugin = row.source_plugin?.trim() || "community";
+  const sourcePlugin = row.source_plugin?.trim() || "";
   const productRef = row.product_ref?.trim() || row.tier?.trim() || "";
   const snapshot = parseSnapshot(row.product_snapshot) ?? (productRef ? {
     sourcePlugin, productRef,
     title: row.product_title?.trim() || "Purchase",
-    benefits: [], amountIdr: row.amount_idr,
+    benefits: [], displayLines: [], amountIdr: row.amount_idr,
     offerId: row.offer_id ?? undefined, durationDays: row.duration_days ?? null,
     currency: row.currency?.trim() || "IDR",
   } : null);
+  const userId = nullableId(row.user_id);
+  const email = row.email ?? "";
+  const name = row.buyer_name ?? "";
   return {
-    id: row.id, sourcePlugin, productRef,
-    userId: nullableId(row.user_id),
-    buyerEmail: row.email ?? "",
-    buyerName: row.buyer_name ?? "",
-    snapshot,
+    id: row.id, orderId: row.id, sourcePlugin, seller: sourcePlugin, productRef,
+    userId, buyerEmail: email, email, buyerName: name,
+    buyer: { userId, email, name },
+    snapshot, product: snapshot,
     metadata: parseMetadata(row.metadata),
     currency: row.currency?.trim() || "IDR",
-    amountIdr: row.amount_idr, total: row.total, method: row.method,
+    amountIdr: row.amount_idr, amount: row.amount_idr,
+    total: row.total, method: row.method,
+    status: row.status ?? "pending",
+    proof: row.proof_url ? { url: row.proof_url, submittedAt: row.claimed_at ?? null } : null,
+    paidAt: row.paid_at ?? null,
+    expiresAt: row.expires_at ?? null,
+    createdAt: row.created_at ?? null,
   };
 }
 
-type ConfirmationHandler = (order: ConfirmedOrder, actor: string) => Promise<void>;
+export type ConfirmationHandler = (order: ConfirmedOrder, actor: string) => Promise<void>;
 const handlers = new Map<string, ConfirmationHandler>();
+const refundHandlers = new Map<string, ConfirmationHandler>();
+const rejectHandlers = new Map<string, ConfirmationHandler>();
+
+export interface SellerHandlers {
+  /** Required. Idempotent: may be retried / race the original dispatch. */
+  onPaid: ConfirmationHandler;
+  /** Required before any refund of this seller's orders can execute;
+   *  refund without it throws explicitly (never a silent no-op). */
+  onRefund?: ConfirmationHandler;
+  /** Required before proof rejection of this seller's orders can
+   *  execute; rejection without it throws explicitly. Cashier email is
+   *  sent by payment either way once rejection proceeds. */
+  onProofRejected?: ConfirmationHandler;
+}
+
+/** THE one registration point: a selling plugin declares its handlers
+ *  once at activation. Idempotent — safe to call in every isolate. */
+export function registerSeller(seller: string, sellerHandlers: SellerHandlers): void {
+  const id = seller?.trim();
+  if (!id) throw new Error("registerSeller needs a seller id.");
+  if (typeof sellerHandlers?.onPaid !== "function")
+    throw new Error(`registerSeller("${id}") needs an onPaid handler.`);
+  handlers.set(id, sellerHandlers.onPaid);
+  if (sellerHandlers.onRefund) refundHandlers.set(id, sellerHandlers.onRefund);
+  if (sellerHandlers.onProofRejected) rejectHandlers.set(id, sellerHandlers.onProofRejected);
+}
+export function hasSellerHandler(
+  seller: string, kind: "onPaid" | "onRefund" | "onProofRejected",
+): boolean {
+  const map = kind === "onPaid" ? handlers : kind === "onRefund" ? refundHandlers : rejectHandlers;
+  return map.has(seller);
+}
+export function registeredSellers(): string[] { return [...handlers.keys()]; }
 
 /** Selling plugins register once, keyed by snapshot.sourcePlugin.
  *  Handlers MUST be idempotent: fulfillment can be retried by an admin,
- *  and a retry may race the original dispatch. */
+ *  and a retry may race the original dispatch. Prefer registerSeller. */
 export function registerConfirmationHandler(sourcePlugin: string, handler: ConfirmationHandler) {
   handlers.set(sourcePlugin, handler);
 }
-// Refund / proof-reject handlers: selling plugin revokes what it granted
-// and emails its buyer. Payment stays product-agnostic.
-const refundHandlers = new Map<string, ConfirmationHandler>();
-const rejectHandlers = new Map<string, ConfirmationHandler>();
 export function registerRefundHandler(s: string, h: ConfirmationHandler) { refundHandlers.set(s, h); }
 export function registerProofRejectHandler(s: string, h: ConfirmationHandler) { rejectHandlers.set(s, h); }
-async function dispatchTo(map: Map<string, ConfirmationHandler>, order: ConfirmedOrder, actor: string) {
-  const h = map.get(order.sourcePlugin); if (h) await h(order, actor);
+
+/** Refund/reject NEVER no-op silently: a missing handler blocks the
+ *  admin action with an explicit error before money/access state moves. */
+export async function dispatchRefund(order: ConfirmedOrder, actor: string): Promise<void> {
+  const h = refundHandlers.get(order.sourcePlugin);
+  if (!h) throw new Error(
+    `No refund handler registered for seller "${order.sourcePlugin}" — refund blocked. Register onRefund via registerSeller first.`);
+  await h(order, actor);
 }
-export const dispatchRefund = (o: ConfirmedOrder, a: string) => dispatchTo(refundHandlers, o, a);
-export const dispatchProofReject = (o: ConfirmedOrder, a: string) => dispatchTo(rejectHandlers, o, a);
+export async function dispatchProofReject(order: ConfirmedOrder, actor: string): Promise<void> {
+  const h = rejectHandlers.get(order.sourcePlugin);
+  if (!h) throw new Error(
+    `No proof-rejected handler registered for seller "${order.sourcePlugin}" — proof rejection blocked. Register onProofRejected via registerSeller first.`);
+  await h(order, actor);
+}
 
 export type DispatchResult = { ok: true } | { ok: false; error: string };
 
@@ -401,6 +512,7 @@ export function safePaymentError(e: unknown, fallback = "Payment failed. Try aga
 
 /** Buyer-safe order view: no seller metadata, no mutation internals. */
 export function publicOrderView<T extends object>(order: T) {
-  const { metadata: _m, mutation_id: _mut, dedupe_key: _d, ...rest } = order as any;
+  const { metadata: _m, mutation_id: _mut, dedupe_key: _d,
+    guest_token_hash: _g, guest_token: _gt, ...rest } = order as any;
   return rest;
 }

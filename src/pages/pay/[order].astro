@@ -1,39 +1,27 @@
 ---
-import { COMMUNITY_PATH, isAdminRole } from "../../../plugins/community/src/constants";
 // Thin host route for the payment plugin's buyer page. EmDash plugins
-// cannot mount public pages, so this file only authenticates, loads the
-// order, and renders payment's generic PayPage — all checkout UI/logic
-// lives in plugins/payment. Seller plugins send buyers here after
-// creating an order; buyers pick the method on this page.
+// cannot mount public pages, so this file only hands the order id, the
+// session user (if any) and the guest order token (?t= from the order
+// email) to payment's PayPage — authorization, order loading, method
+// selection, proof upload and status all live in plugins/payment.
+// Guests with a valid token pay without an account; signed-in buyers
+// use their session. No seller handler registration happens here.
 import Base from "../../layouts/Base.astro";
 import PayPage from "../../../plugins/payment/src/PayPage.astro";
-import { getOrder, paymentSettings } from "../../../plugins/payment/src/orders";
-import { availableMethods, parseMethodPrefs, resolveReturnUrl } from "../../../plugins/payment/src/api";
-// Register seller fulfillment handlers in this isolate (paid status and
-// any confirmation triggered from here need them).
-import { registerCommunityPaymentHandler } from "../../../plugins/community/src/payment-adapter";
-registerCommunityPaymentHandler();
+import { COMMUNITY_PATH } from "../../../plugins/community/src/constants";
 
-const user = Astro.locals.user;
-if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname)}`);
-const order = await getOrder(Astro.params.order ?? "");
-const mine = order && (order.user_id === user.id || isAdminRole(user.role));
-const settings = await paymentSettings();
-const methods = availableMethods(
-  { bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured },
-  parseMethodPrefs(settings.disabledMethods, settings.methodOrder));
-const returnHref = order ? resolveReturnUrl(order, Astro.url.origin) : "/";
+const user = Astro.locals.user ?? null;
+const guestToken = Astro.url.searchParams.get("t") ?? "";
+// Site sign-in door, shown by PayPage only when neither a session nor a
+// valid guest token authorizes the order.
+const signInHref = `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname)}`;
 ---
 <Base title="Payment" chrome={false} cacheHints={false}>
-  {mine && order ? (
-    <PayPage order={order} methods={methods}
-      bank={{ configured: settings.bankConfigured, name: settings.bankName, accountNumber: settings.bankAccountNumber, accountName: settings.bankAccountName }}
-      returnHref={returnHref} />
-  ) : (
-    <section style="max-width:560px;margin:0 auto;padding:32px 16px">
-      <h1>Order not found</h1>
-      <p>It may belong to another account, or the link is wrong. No payment was taken by opening this page.</p>
-      <a href="/" style="display:inline-flex;align-items:center;min-height:44px">Go home</a>
-    </section>
-  )}
+  <PayPage
+    orderId={Astro.params.order ?? ""}
+    guestToken={guestToken}
+    user={user ? { id: user.id, role: user.role } : null}
+    origin={Astro.url.origin}
+    signInHref={signInHref}
+  />
 </Base>

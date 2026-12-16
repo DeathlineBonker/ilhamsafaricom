@@ -12,7 +12,8 @@ describe("notifications complete", () => {
   test("mandatory + admin wiring present", () => {
     expect(src("plugins/community/src/members.ts")).toContain("member_banned");
     expect(src("plugins/community/src/admin-team.ts")).toContain("moderator_assigned");
-    expect(src("plugins/community/src/payment-adapter.ts")).toContain("order_created");
+    expect(src("plugins/community/src/payment-adapter.ts")).not.toContain("order_created"); // cashier email = payment
+    expect(src("plugins/community/src/payment-adapter.ts")).toContain("notifyPlanActive");
     expect(src("plugins/community/src/feed.ts")).toContain("queue_pending");
     expect(src("plugins/community/src/gamification.ts")).toContain("notifyLevelUp");
     expect(src("plugins/community/src/email.ts")).toContain("moderatorRecipients");

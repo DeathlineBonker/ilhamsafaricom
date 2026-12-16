@@ -10,11 +10,13 @@ describe("stage1 authority + private proof", () => {
     expect(plugin).toContain('i.action === "override" || i.action === "revoke") && !isOwner');
     expect(plugin.match(/Only the community owner can set access gates/g)?.length).toBeGreaterThanOrEqual(5);
   });
-  test("proof uploads private, media guarded, orphan-safe", () => {
-    expect(src("plugins/payment/src/PayPage.astro")).toContain('append("purpose", "proof")');
-    expect(src("src/pages/api/community/upload.ts")).toContain("community/private/proof/");
+  test("proof is payment-owned; legacy private proof orphan-safe + guarded read", () => {
+    // Community no longer accepts or scans proof.
+    expect(src("src/pages/api/community/upload.ts")).not.toContain("community/private/proof/");
+    expect(src("plugins/community/src/uploads.ts")).not.toContain("payment_orders");
+    // Legacy proof under community/private/ stays readable (uploader/
+    // staff) during transition and is never orphan-deleted.
     expect(src("src/pages/api/community/media/[...key].ts")).toContain('key.startsWith("community/private/")');
-    expect(src("plugins/community/src/uploads.ts")).toContain("payment_orders WHERE proof_url");
     const old = new Date(Date.now() - 30 * 86400000);
     expect(isOrphan("community/private/proof/x.png", new Set(), old)).toBe(false);
     expect(isOrphan("community/x.png", new Set(), old)).toBe(true);

@@ -72,12 +72,12 @@ export const POST: APIRoute = async ({ request, locals }) => {
       );
     }
   }
-  // Payment proof is private: purpose=proof lands under a private
-  // prefix the media route only serves to uploader/staff.
-  const purpose = form?.get("purpose");
-  const key = purpose === "proof"
-    ? `community/private/proof/${crypto.randomUUID()}.${ext}`
-    : `community/${crypto.randomUUID()}.${ext}`;
+  // Community media only. Payment proof uploads go to the payment
+  // cashier's own door — purpose=proof is no longer accepted here.
+  if (form?.get("purpose") === "proof") {
+    return Response.json({ success: false, error: { message: "Payment proof is uploaded on the payment page." } }, { status: 400 });
+  }
+  const key = `community/${crypto.randomUUID()}.${ext}`;
   await media.put(key, bytes, { httpMetadata: { contentType: file.type } });
   const { recordUpload } = await import("../../../../plugins/community/src/uploads");
   await recordUpload(key, userId, file.size).catch(() => {});
