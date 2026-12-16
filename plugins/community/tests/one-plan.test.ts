@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
   derivedBenefits, gateForResource, migrateStackedGrants, planTransition,
-  clampPostAudience, postGate, requireOfferDuration, resolveGate, resolvePlan,
+  postGate, requireOfferDuration, resolveGate, resolvePlan,
   type OfferRow, type ResourceGateRow,
 } from "../src/rules";
 
@@ -167,7 +167,7 @@ describe("unified gate enforcement (quest/event/category/post)", () => {
     expect(gateForResource({ required_tier: "vip" })).toEqual({ tier: "vip", level: 0 });
     expect(gateForResource({ required_tier: "standard" })).toEqual({ tier: "member", level: 0 });
   });
-  test("category gate + per-post audience override + inherit", () => {
+  test("category gate is the post gate (legacy per-post rows still read stricter)", () => {
     const inherited = postGate({ gate_tier: null, category_gate_tier: "premium", category_gate_level: 2 });
     expect(inherited).toEqual({ tier: "premium", level: 2 });
     expect(check(inherited, actor("standard", 9)).allowed).toBe(false);
@@ -177,9 +177,6 @@ describe("unified gate enforcement (quest/event/category/post)", () => {
     // Audience can narrow, never widen past the category gate.
     expect(postGate({ gate_tier: "free", gate_level: 0, category_gate_tier: "premium", category_gate_level: 2 }))
       .toEqual({ tier: "premium", level: 2 });
-    expect(clampPostAudience("free", "premium")).toBe("premium");
-    expect(clampPostAudience("vip", "premium")).toBe("vip");
-    expect(clampPostAudience(null, "premium")).toBeNull();
   });
   test("write paths enforce gate + grace + read-only category (source guards)", () => {
     const feed = src("plugins/community/src/feed.ts");

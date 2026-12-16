@@ -88,7 +88,7 @@ if (user && Astro.request.method === "POST") {
   if (planLabel && planParam !== "standard" && offerParam) {
     return Astro.redirect(`${COMMUNITY_PATH}/checkout?tier=${planParam}&offer=${encodeURIComponent(offerParam)}`);
   }
-  return Astro.redirect(planLabel && planParam !== "standard" ? `${COMMUNITY_PATH}/plans` : `${COMMUNITY_PATH}?welcome=1`);
+  return Astro.redirect(planLabel && planParam !== "standard" ? `${COMMUNITY_PATH}/plans` : COMMUNITY_PATH);
 }
 const alreadyMember = user ? await isMember(community.id, user.id) : false;
 if (alreadyMember) {

@@ -7,7 +7,6 @@ import {
   levelForPoints,
   levelGateMessage,
   postGate,
-  clampPostAudience,
   resolveGate,
   slugifyCategory,
   postDisplay,
@@ -496,24 +495,24 @@ async function assertDailyQuota(author: { id: string; role: number }): Promise<v
 
 export async function createPost(
   author: { id: string; role: number },
-  input: { title: string; body: string; category_slug?: string; image_url?: string;
-    email_members?: boolean; origin?: string; gate_tier?: string; gate_level?: number },
+  input: { title: string; body: string; category_slug: string; image_url?: string;
+    email_members?: boolean; origin?: string },
 ): Promise<{ id: string; slug: string; status: string; broadcast?: number }> {
   await assertCanWrite(author);
   await assertPlanCanWrite(author.id, author.role);
   await assertActionLevel(author, "post");
   await assertDailyQuota(author);
   const db = await getDb();
-  let categoryId: string | null = null;
-  let categoryGateTier: string | null = null;
-  if (input.category_slug) {
-    const cat = await db
-      .prepare("SELECT id, gate_tier, gate_level, gate_read_only FROM community_categories WHERE community_id = ? AND slug = ?")
-      .bind(COMMUNITY_ID, input.category_slug)
-      .first<{ id: string; gate_tier: string | null; gate_level: number; gate_read_only: number }>();
-    categoryId = cat?.id ?? null;
-    categoryGateTier = cat?.gate_tier ?? null;
-    if (cat && author.role < 20) {
+  const cat = await db
+    .prepare("SELECT id, gate_tier, gate_level, gate_read_only FROM community_categories WHERE community_id = ? AND slug = ?")
+    .bind(COMMUNITY_ID, input.category_slug)
+    .first<{ id: string; gate_tier: string | null; gate_level: number; gate_read_only: number }>();
+  if (!cat) throw new Error("Choose a category.");
+  const categoryId = cat.id;
+  const categoryGateTier = cat.gate_tier ?? null;
+  const categoryGateLevel = cat.gate_level ?? 0;
+  {
+    if (author.role < 20) {
       if (cat.gate_read_only === 1) throw new Error("This category is read-only.");
       const ctx = await gateContext(author.id);
       const gate = resolveGate(
@@ -536,7 +535,7 @@ export async function createPost(
        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(id, COMMUNITY_ID, author.id, categoryId, input.title, input.body, status, now(), now(), input.image_url ?? "", slug,
-      clampPostAudience(input.gate_tier, categoryGateTier), input.gate_tier ? (input.gate_level ?? 0) : 0, verdict.hold_reason,
+      null, 0, verdict.hold_reason,
       (await import("./automod")).contentFingerprint(`${input.title} ${input.body}`))
     .run();
   // Admin announcement broadcast: staff opt-in per post, published only,
@@ -547,16 +546,16 @@ export async function createPost(
     broadcast = await broadcastAnnouncement({
       postId: id, slug, title: input.title, body: input.body,
       authorId: author.id, origin: input.origin,
-      gateTier: clampPostAudience(input.gate_tier, categoryGateTier),
-      gateLevel: input.gate_tier ? (input.gate_level ?? 0) : 0,
+      gateTier: categoryGateTier,
+      gateLevel: categoryGateLevel,
     });
   }
-  if (status === "published" && input.category_slug && !input.email_members) {
+  if (status === "published" && !input.email_members) {
     const { notifyCategorySubscribers } = await import("./email");
     void notifyCategorySubscribers({ postId: id, slug, title: input.title,
       categorySlug: input.category_slug, authorId: author.id,
-      gateTier: clampPostAudience(input.gate_tier, categoryGateTier),
-      gateLevel: input.gate_tier ? (input.gate_level ?? 0) : 0, origin: input.origin }).catch(() => 0);
+      gateTier: categoryGateTier,
+      gateLevel: categoryGateLevel, origin: input.origin }).catch(() => 0);
   }
   if (status === "pending")
     void import("./email").then((m) => m.notifyAdminAlert({ type: "queue", kind: "queue_pending",
@@ -1130,9 +1129,16 @@ export async function hiddenContent(page = 1, actor?: ActorContext) {
 export async function setPinned(role: number, postId: string, pinned: boolean, actor = "staff", reason = ""): Promise<boolean> {
   if (role < 20) return false;
   const db = await getDb();
-  const post = await db.prepare("SELECT id FROM community_posts WHERE id = ? AND status = 'published'")
-    .bind(postId).first<{ id: string }>();
+  const post = await db.prepare("SELECT id, pinned FROM community_posts WHERE id = ? AND status = 'published'")
+    .bind(postId).first<{ id: string; pinned: number }>();
   if (!post) return false;
+  // Skool pins at most 3 posts to the feed.
+  if (pinned && post.pinned !== 1) {
+    const row = await db.prepare(
+      "SELECT COUNT(*) AS n FROM community_posts WHERE community_id = ? AND pinned = 1 AND status = 'published' AND deleted_at IS NULL",
+    ).bind(COMMUNITY_ID).first<{ n: number }>();
+    if ((row?.n ?? 0) >= 3) throw new Error("You can pin up to 3 posts. Unpin one first.");
+  }
   await db.prepare("UPDATE community_posts SET pinned = ?, updated_at = ? WHERE id = ?")
     .bind(pinned ? 1 : 0, new Date().toISOString(), postId).run();
   await logAdmin(actor, pinned ? "moderation.pin" : "moderation.unpin", `post:${postId}`, "", reason);

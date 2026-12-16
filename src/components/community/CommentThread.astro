@@ -3,16 +3,17 @@ import { displayDate, fullDateTime } from "../../../plugins/community/src/dates"
 import { linkify, type CommentRow } from "../../../plugins/community/src/rules";
 import Avatar from "./Avatar.astro";
 
-interface Props { comments: CommentRow[]; canComment: boolean; postId: string; viewerName?: string; viewerId?: string; viewerRole?: number; postAuthorId?: string;
+interface Props { comments: CommentRow[]; canComment: boolean; postId: string; viewerName?: string; viewerAvatarUrl?: string | null; viewerId?: string; viewerRole?: number; postAuthorId?: string;
   // Gate Stage 3: set when the comment minimum level locks this viewer.
   commentLock?: { minLevel: number; level: number; points: number; pointsToGo: number } | null }
-const { comments, canComment, postId, viewerName = "", viewerId = "", viewerRole = 0, commentLock = null, postAuthorId = "" } = Astro.props;
+const { comments, canComment, postId, viewerName = "", viewerAvatarUrl = null, viewerId = "", viewerRole = 0, commentLock = null, postAuthorId = "" } = Astro.props;
 const canPin = viewerId !== "" && (viewerId === postAuthorId || viewerRole >= 20);
 const top = comments.filter((c) => !c.parent_id);
 const replies = (id: string) => comments.filter((c) => c.parent_id === id);
 ---
 
 <section class="comments" data-post={postId}>
+  <h3 class="comments__head">{comments.length} {comments.length === 1 ? "comment" : "comments"}</h3>
   {top.map((c) => (
     <div class="comment">
       <Avatar name={c.author_name} avatarUrl={c.author_avatar_url} size={32} />
@@ -52,7 +53,8 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
   {canComment && (
     <form id="comment-form" data-post={postId} data-viewer={viewerName}>
       <input type="hidden" name="parent_id" />
-      <div data-wys data-name="body" data-enter-send data-hint data-label="Write a comment" data-placeholder="Write a comment — type / for commands, Enter to send"></div>
+      <Avatar name={viewerName || "You"} avatarUrl={viewerAvatarUrl} size={32} />
+      <div data-wys data-name="body" data-enter-send data-hint data-label="Write a comment" data-placeholder="Write a comment…"></div>
       <span class="replying" hidden>Replying to <span class="replying__name"></span> <button type="button" id="reply-cancel">Cancel</button></span><button type="submit">Comment</button>
       <span class="form-note" hidden></span>
     </form>
@@ -207,6 +209,9 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
 </script>
 
 <style>
+  .comments__head { margin: 28px 0 14px; font-size: 17px; }
+  #comment-form { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+  #comment-form [data-wys] { flex: 1; min-width: 200px; }
   .level-cta { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; padding: 16px 18px; }
   .level-cta p { margin: 0; font-size: 14.5px; line-height: 1.55; }
   .level-cta__actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px !important; }

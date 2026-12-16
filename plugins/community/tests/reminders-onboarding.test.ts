@@ -11,8 +11,8 @@ describe("stage 5 reminders onboarding", () => {
     expect(src("plugins/community/src/plugin.ts")).toContain("sweepEventReminders()");
   });
   test("no welcome banner on feed; composer picks a category", () => {
-    expect(src("plugins/community/src/store.ts")).toContain("completeOnboarding");
-    expect(src("src/pages/api/community/feed.ts")).toContain("complete-onboarding");
+    expect(src("src/pages/api/community/feed.ts")).not.toContain("complete-onboarding");
+    expect(src("src/pages/community/[slug]/join.astro")).not.toContain("welcome=1");
     const feed = src("src/pages/community/[slug]/index.astro");
     expect(feed).not.toContain("Welcome in!");
     expect(feed).not.toContain("Audience");

@@ -8,7 +8,7 @@ import Avatar from "../../../components/community/Avatar.astro";
 import GateModal from "../../../components/community/GateModal.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
-import { TIER_LABELS, actionLevelAllowed, paidBypassesLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, linkify, postDisplay, richExcerpt } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, actionLevelAllowed, audienceRank, paidBypassesLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, linkify, postDisplay, richExcerpt } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { peekInvite } from "../../../../plugins/community/src/invites";
 import { nextEvent } from "../../../../plugins/community/src/events";
@@ -151,35 +151,63 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
       )}
       {composerGate === "join" && (
         <GateModal id="gate-join" title={`Join ${community.name}`}
-          body="Members can post, comment, and join quests. Join free, or sign in if you already have an account."
-          ctaLabel="Join or sign in" ctaHref={joinHref} />
+          body="Join free to post and comment."
+          ctaLabel="Join free" ctaHref={joinHref} />
       )}
     </>
   )}
   {user && isActiveMember && !privateGate && canPost && !ctx.read_only && (
-    <form id="composer">
-      <div class="composer__head">
+    <>
+      <button type="button" class="composer-gate" id="composer-open" aria-haspopup="dialog" aria-label="Write something">
         <Avatar name={user.name || user.email} avatarUrl={(user as { avatarUrl?: string | null }).avatarUrl} size={38} />
-        <div class="composer__editor" data-wys data-name="content" data-title-first data-label="Write a post" data-placeholder="Write something — first line is the title"></div>
-      </div>
-      <div class="composer__row composer__row--end" hidden>
-        <label class="composer__cat">Category
-          <select name="category_slug" aria-label="Post category">
-            {categories.map((c) => <option value={c.slug} selected={category === c.slug}>{c.label}</option>)}
-          </select>
-        </label>
-        {(user.role ?? 0) >= 20 && (
-          <label class="composer__broadcast">
-            <input type="checkbox" name="email_members" /> Email members (announcement)
-          </label>
-        )}
-        <span class="composer__actions">
-          <button type="button" id="composer-cancel" class="composer__cancel">Cancel</button>
-          <button type="submit">Post</button>
-        </span>
-      </div>
-      <span class="form-note" hidden></span>
-    </form>
+        <span class="composer-gate__text">Write something</span>
+      </button>
+      <dialog id="composer-dialog" class="composer-dialog" aria-label="Write a post">
+        <form id="composer" method="dialog">
+          <div class="composer-dialog__head">
+            <Avatar name={user.name || user.email} avatarUrl={(user as { avatarUrl?: string | null }).avatarUrl} size={38} />
+            <strong>{user.name || user.email}</strong>
+            <button type="button" id="composer-close" class="composer-dialog__close" aria-label="Close">✕</button>
+          </div>
+          <input name="title" required maxlength="200" placeholder="Title" aria-label="Post title" autocomplete="off" />
+          <div class="composer__editor" data-wys data-name="content" data-label="Write a post" data-placeholder="Write something…"></div>
+          <div class="composer__media" role="group" aria-label="Add media">
+            <button type="button" data-media="image">Image</button>
+            <button type="button" data-media="youtube">Video</button>
+            <button type="button" data-media="link">Link</button>
+            <button type="button" data-media="mention">Mention</button>
+          </div>
+          <div class="composer__row">
+            <label class="composer__cat">Category
+              <select name="category_slug" required aria-label="Post category">
+                <option value="" disabled selected={!category}>Select a category</option>
+                {categories.map((c) => {
+                  const gateTier = c.gate_tier ?? "free";
+                  const locked = (user.role ?? 0) < 20 && (c.gate_read_only === 1
+                    || audienceRank(gateTier) > audienceRank(ctx.tier === "standard" ? "member" : ctx.tier)
+                    || (c.gate_level ?? 0) > ctx.level);
+                  const gateNote = c.gate_read_only ? " · Read-only"
+                    : gateTier === "premium" ? " · Premium" : gateTier === "vip" ? " · VIP"
+                    : gateTier === "member" ? " · Members" : "";
+                  const levelNote = (c.gate_level ?? 0) > 0 ? ` · Level ${c.gate_level}+` : "";
+                  return <option value={c.slug} selected={category === c.slug} disabled={locked}>{c.label}{gateNote}{levelNote}{locked ? " 🔒" : ""}</option>;
+                })}
+              </select>
+            </label>
+            {(user.role ?? 0) >= 20 && (
+              <label class="composer__broadcast">
+                <input type="checkbox" name="email_members" /> Email members (announcement)
+              </label>
+            )}
+            <span class="composer__actions">
+              <button type="button" id="composer-cancel" class="composer__cancel">Cancel</button>
+              <button type="submit">Post</button>
+            </span>
+          </div>
+          <span class="form-note" hidden></span>
+        </form>
+      </dialog>
+    </>
   )}
   {upcomingEvent && (
     <p class="event-line">
@@ -202,9 +230,9 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
     <details class="sort-menu">
       <summary aria-label="Sort posts" title="Sort"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></summary>
       <nav class="sort" aria-label="Sort posts">
-      <a href={feedHref({ sort: "default" })} class:list={[{ "is-active": sort === "default" }]}>Default</a>
+      <a href={feedHref({ sort: "default" })} class:list={[{ "is-active": sort === "default" }]}>Default · pinned first</a>
       <a href={feedHref({ sort: "new" })} class:list={[{ "is-active": sort === "new" }]}>New</a>
-      <a href={feedHref({ sort: "top" })} class:list={[{ "is-active": sort === "top" }]}>Top</a>
+      <a href={feedHref({ sort: "top" })} class:list={[{ "is-active": sort === "top" }]}>Top · most liked</a>
       </nav>
     </details>
   </div>
@@ -222,10 +250,10 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
         </>
       ))}
       {page < pages ? <a href={pageHref(page + 1)}>Next</a> : <span class="pager__off">Next</span>}
-      <span class="pager__range">{rangeFrom}-{rangeTo}{feed.hasMore ? "+" : ""}</span>
+      <span class="pager__range">Showing {rangeFrom}–{rangeTo}{feed.hasMore ? " of more" : ""}</span>
     </nav>
   )}
-  {authors.map((post) => {
+  {user && authors.map((post) => {
     const level = levelForPoints(post.author_points ?? 0);
     const toNext = pointsToNextLevel(post.author_points ?? 0);
     return (
@@ -244,7 +272,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
 
 <script>
   import { initWysiwyg } from "../../../../plugins/community/src/wysiwyg";
-  import { linkify as renderRich, splitFirstLineTitle } from "../../../../plugins/community/src/richtext";
+  import { linkify as renderRich } from "../../../../plugins/community/src/richtext";
   import { initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
   initPostCardActions();
   document.getElementById("pills-more")?.addEventListener("click", (e) => {
@@ -288,30 +316,43 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
     });
   });
   const form = document.getElementById("composer") as HTMLFormElement | null;
+  const dialog = document.getElementById("composer-dialog") as HTMLDialogElement | null;
+  const openBtn = document.getElementById("composer-open");
   const editorEl = form?.querySelector("[data-wys]") as HTMLElement | null;
   const editor = editorEl ? initWysiwyg(editorEl) : null;
-  editorEl?.addEventListener("focusin", () => {
-    form?.querySelectorAll(".composer__row[hidden]").forEach((el) => ((el as HTMLElement).hidden = false));
+  openBtn?.addEventListener("click", () => {
+    dialog?.showModal();
+    (form?.querySelector("input[name=title]") as HTMLInputElement | null)?.focus();
+  });
+  const closeComposer = () => { dialog?.close(); (openBtn as HTMLElement | null)?.focus(); };
+  document.getElementById("composer-close")?.addEventListener("click", closeComposer);
+  dialog?.addEventListener("click", (e) => { if (e.target === dialog) closeComposer(); });
+  form?.querySelectorAll("[data-media]").forEach((btn) => {
+    btn.addEventListener("click", () =>
+      editor?.command((btn as HTMLElement).dataset.media as "image" | "youtube" | "link" | "mention"));
   });
   const collapseComposer = () => {
     form?.reset();
     editor?.clear();
-    form?.querySelectorAll(".composer__row").forEach((el) => ((el as HTMLElement).hidden = true));
+    closeComposer();
   };
   document.getElementById("composer-cancel")?.addEventListener("click", collapseComposer);
-  form?.addEventListener("keydown", (e) => { if (e.key === "Escape") collapseComposer(); });
   let sending = false;
   form?.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (sending) return;
+    const data = new FormData(form);
+    const note = form.querySelector(".form-note") as HTMLElement;
+    const postTitle = String(data.get("title") ?? "").trim();
+    const postBody = String(editor?.getText() ?? "").trim();
+    if (!postTitle || !data.get("category_slug")) {
+      note.hidden = false;
+      note.textContent = !postTitle ? "Add a title." : "Select a category.";
+      return;
+    }
     sending = true;
     const submitBtn = form.querySelector("button[type=submit]") as HTMLButtonElement;
     submitBtn.disabled = true;
-    const data = new FormData(form);
-    const note = form.querySelector(".form-note") as HTMLElement;
-    // Title = first real text line; media/URL lines stay in the body.
-    const { title: postTitle, body: postBody } =
-      splitFirstLineTitle(String(editor?.getText() ?? data.get("content") ?? ""));
     const res = await fetch("/api/community/feed", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
@@ -319,7 +360,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
         action: "create-post",
         title: postTitle,
         body: postBody,
-        category_slug: data.get("category_slug") || undefined,
+        category_slug: data.get("category_slug"),
         email_members: data.get("email_members") === "on" || undefined,
       }),
     });
@@ -336,7 +377,6 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
     }
     if (res.ok && out.status === "published" && out.id) {
       document.querySelector(".empty")?.remove();
-      // In-place prepend (was full location.reload + every query again).
       const card = document.createElement("article");
       card.className = "post";
       card.dataset.postHref = `/community/sdq/feed/${out.slug ?? out.id}`;
@@ -346,8 +386,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
       link.textContent = postTitle;
       link.style.cssText = "display:block;font-size:19px;font-weight:700;color:inherit;text-decoration:none";
       card.appendChild(link);
-      const bodyText = postBody;
-      if (bodyText) { const p = document.createElement("p"); p.innerHTML = renderRich(bodyText); card.appendChild(p); }
+      if (postBody) { const p = document.createElement("p"); p.innerHTML = renderRich(postBody); card.appendChild(p); }
       const list = document.getElementById("feed-list"); if (list) list.insertBefore(card, list.firstChild);
       collapseComposer();
     } else {
@@ -374,6 +413,15 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   .composer-gate { display: flex; gap: 10px; align-items: center; width: 100%; box-sizing: border-box; min-height: 60px; margin-bottom: 18px; padding: 10px 14px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 12px; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
   .composer-gate:hover { background: color-mix(in srgb, currentColor 4%, transparent); }
   .composer-gate__text { opacity: 0.55; font-size: 16px; }
+  .composer-dialog { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 20px; width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; position: fixed; inset: 0; margin: auto; height: fit-content; }
+  .composer-dialog::backdrop { background: rgba(20,18,16,0.55); }
+  .composer-dialog__head { display: flex; gap: 10px; align-items: center; }
+  .composer-dialog__head strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .composer-dialog__close { width: 44px; height: 44px; flex: none; border-radius: 50%; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; cursor: pointer; }
+  #composer input[name="title"] { font-size: 19px; font-weight: 700; }
+  .composer__media { display: flex; gap: 8px; flex-wrap: wrap; }
+  .composer__media button { min-height: 44px; padding: 8px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .composer__media button:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
   #composer { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
   #composer input, #composer textarea, #composer select {
     padding: 11px 14px; border-radius: 10px; font: inherit; color: inherit;

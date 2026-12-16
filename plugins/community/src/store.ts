@@ -592,18 +592,3 @@ export async function applySettingConfirmation(token: string, actor: string): Pr
   await audit(actor, "settings.confirmation_applied", JSON.stringify(pending.changes));
   return pending.changes;
 }
-
-/** Onboarding first-action card: shown until dismissed/completed once. */
-export async function needsOnboarding(userId: string): Promise<boolean> {
-  try { const db = await getDb();
-    const r = await db.prepare("SELECT onboarded_at FROM community_memberships WHERE community_id=? AND user_id=? AND status='active'")
-      .bind(COMMUNITY_ID, userId).first<{ onboarded_at: string | null }>();
-    return !!r && !r.onboarded_at;
-  } catch { return false; }
-}
-export async function completeOnboarding(userId: string): Promise<{ ok: true }> {
-  const db = await getDb();
-  await db.prepare("UPDATE community_memberships SET onboarded_at=? WHERE community_id=? AND user_id=? AND onboarded_at IS NULL")
-    .bind(new Date().toISOString(), COMMUNITY_ID, userId).run();
-  return { ok: true };
-}
