@@ -1093,8 +1093,19 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
           container,
           placement: "bottom-start",
           offset: { mainAxis: 6 },
+          // Our middleware already carries flip({padding:8}); the
+          // plugin default would prepend a second, unpadded flip.
+          flip: false,
           floatingUi: { strategy: "fixed", middleware: floatingMiddleware },
           allow: notInCode,
+          // onStart fires with empty items while items() resolves
+          // async, so the first position was computed for an empty
+          // menu below the cursor; the full list then painted
+          // clipped at the viewport bottom before autoUpdate
+          // repositioned/flipped it. Seeding the full list makes
+          // the first (still hidden) positioning see the real
+          // height, so flip decides correctly on first open.
+          initialItems: filterSlashCommands("", richProfile),
           items: ({ query }) => filterSlashCommands(query, richProfile),
           command: ({ editor: ed, range, props }) => {
             ed.chain().focus().deleteRange(range).run();
@@ -1116,6 +1127,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
           container,
           placement: "bottom-start",
           offset: { mainAxis: 6 },
+          flip: false,
           floatingUi: { strategy: "fixed", middleware: floatingMiddleware },
           debounce: 200,
           allow: notInCode,
