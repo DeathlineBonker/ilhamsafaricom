@@ -108,6 +108,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
     </div>
 
     {view === "grid" ? (
+      <>
       <div class="cal-grid" role="grid" aria-label={monthLabel}>
         {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => <span class="cal-dow">{d}</span>)}
         {cells.map((cell) => (
@@ -123,6 +124,9 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
           </div>
         ))}
       </div>
+      {/* U3 one list on phone: grid view shows this agenda only
+          (grid hidden <=640); list view shows the event cards.
+          Never both lists for the same events. */}
       <section class="cal-agenda" aria-label={`Events in ${monthLabel}`}>
         <h3>{monthLabel}</h3>
         {monthEvents.length === 0 ? <p class="cm-empty">No events this month.</p> : monthEvents.map(({ e, i }) => (
@@ -132,6 +136,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
           </button>
         ))}
       </section>
+      </>
     ) : monthEvents.length === 0 ? (
       <p class="cm-empty">No events</p>
     ) : (
@@ -280,7 +285,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
     el.addEventListener("click", () => {
       const dlg = document.getElementById(`event-${(el as HTMLElement).dataset.event}`) as HTMLDialogElement | null;
       dlg?.showModal();
-      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); }, { once: true });
+      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
     });
   });
   document.querySelectorAll("[data-rsvp]").forEach((group) => {
@@ -625,7 +630,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
     .cal-grid { display: none; }
     .cal-agenda { display: block; margin-top: 16px; }
     .cal-agenda h3 { margin: 0 0 8px; font-size: 15px; }
-    .cal-agenda__item { display: flex; flex-direction: column; gap: 1px; width: 100%; min-height: 44px; box-sizing: border-box; text-align: left; padding: 9px 2px; border: 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); background: none; color: inherit; font: inherit; cursor: pointer; }
+    .cal-agenda__item { display: flex; flex-direction: column; gap: 1px; width: 100%; min-height: var(--control-h-sm,44px); box-sizing: border-box; text-align: left; padding: 9px 2px; border: 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); background: none; color: inherit; font: inherit; cursor: pointer; }
     .cal-agenda__when { font-size: 12.5px; opacity: 0.65; }
     .cal-agenda__title { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
   }
@@ -657,4 +662,16 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
     .cal-grid .cal-chip { display: flex; align-items: center; min-height: 34px; padding: 6px 7px; box-sizing: border-box; }
     .cal-cell { min-height: 118px; }
   }
+  /* U3 density: card tokens; event title is a text link (shares its
+     card row, no forced 44px); timezone line drops on phone -- each
+     event still carries its own time. */
+  .cal-card { padding: var(--card-pad,20px); }
+  .up-list { gap: var(--card-gap,12px); }
+  .event { padding: var(--card-pad,20px); }
+  .event__title { min-height: 0; }
+  @media (max-width: 640px) {
+    .cal-card { padding: var(--card-pad,16px); }
+    .cal-tz { display: none; }
+  }
+  @media (max-width: 360px) { .cal-card { padding: var(--card-pad,12px); } }
 </style>

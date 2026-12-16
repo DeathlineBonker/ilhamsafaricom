@@ -147,7 +147,7 @@ export async function reportContent(
       `weight ${total?.w ?? 0}`, cleanReason);
     const href = targetType === "post"
       ? `${COMMUNITY_PATH}/feed/${(target as { slug?: string | null }).slug ?? targetId}`
-      : `${COMMUNITY_PATH}/feed/${(target as { post_id?: string }).post_id ?? ""}`;
+      : `${COMMUNITY_PATH}/feed/${(target as { post_id?: string }).post_id ?? ""}?comment=${targetId}`;
     const note = notify(target.author_id, reporter.id, "moderation",
       `Your ${targetType} was hidden after member reports and is waiting for moderator review.`, href);
     if (opts.defer) opts.defer(note); else await note;

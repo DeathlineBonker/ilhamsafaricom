@@ -1,8 +1,12 @@
 /** In-page confirm modal replacing native confirm() (invisible to
- *  automation, unstyled, and inconsistent across surfaces). Centered
+ *  automation, unstyled, and inconsistent across surfaces).
  *  Centering is owned solely by the global .cm dialog rule in
  *  CommunityLayout; this file sets size/appearance only and mounts
- *  inside .cm so that rule applies. */
+ *  inside .cm so that rule applies. On phone a short decision is a
+ *  bottom sheet hugging its content (contract refine §3): stacked
+ *  full-width buttons, confirm/alt above, Cancel quiet below, no X.
+ *  The sheet CSS travels with this module so the same geometry holds
+ *  outside .cm (EmDash admin host), where CommunityLayout is absent. */
 import { pushEscape } from "./escape-stack";
 
 export type ConfirmChoice = "confirm" | "alt" | "cancel";
@@ -29,6 +33,7 @@ function buildDialog(opts: {
   cancelLabel?: string; danger?: boolean; altDanger?: boolean;
 }): Promise<ConfirmChoice> {
   return new Promise((resolve) => {
+    ensureConfirmSheetCss();
     const dlg = document.createElement("dialog");
     dlg.className = "cm-confirm";
     dlg.setAttribute("aria-label", opts.title);
@@ -50,6 +55,7 @@ function buildDialog(opts: {
       dlg.appendChild(p);
     }
     const row = document.createElement("div");
+    row.className = "cm-confirm__row";
     row.style.cssText = "display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin-top:20px";
     const mkBtn = (label: string, danger: boolean, primary: boolean) => {
       const b = document.createElement("button");
@@ -61,8 +67,11 @@ function buildDialog(opts: {
       return b;
     };
     const cancel = mkBtn(opts.cancelLabel ?? "Cancel", false, false);
+    cancel.className = "cm-confirm__cancel";
     const alt = opts.altLabel ? mkBtn(opts.altLabel, !!opts.altDanger, false) : null;
+    if (alt) alt.className = "cm-confirm__alt";
     const ok = mkBtn(opts.confirmLabel ?? "Confirm", !!opts.danger, true);
+    ok.className = "cm-confirm__ok";
     row.appendChild(cancel);
     if (alt) row.appendChild(alt);
     row.appendChild(ok);
@@ -79,4 +88,22 @@ function buildDialog(opts: {
     dlg.showModal();
     cancel.focus();
   });
+}
+
+/** Phone sheet geometry for the short-decision class. !important
+ *  because the dialog/row/buttons carry inline desktop styles. */
+function ensureConfirmSheetCss(): void {
+  if (document.getElementById("cm-confirm-sheet-css")) return;
+  const style = document.createElement("style");
+  style.id = "cm-confirm-sheet-css";
+  style.textContent = `
+@media (max-width:640px), (orientation:landscape) and (max-height:500px){
+  dialog.cm-confirm{left:0 !important;right:0 !important;bottom:var(--kb-inset,0px) !important;top:auto !important;translate:none !important;margin:0 !important;width:100dvw !important;max-width:100dvw !important;height:fit-content !important;max-height:calc(var(--vvh,100dvh) - max(12px,env(safe-area-inset-top,0px))) !important;border-radius:16px 16px 0 0 !important;padding:24px 20px max(24px,calc(12px + env(safe-area-inset-bottom,0px))) !important}
+  .cm-confirm__row{flex-direction:column !important;flex-wrap:nowrap !important}
+  .cm-confirm__row button{width:100%;min-height:52px !important}
+  .cm-confirm__ok{order:1}
+  .cm-confirm__alt{order:2}
+  .cm-confirm__cancel{order:3}
+}`;
+  document.head.appendChild(style);
 }

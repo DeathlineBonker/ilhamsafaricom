@@ -154,7 +154,7 @@ const isStaff = isStaffRole(user?.role);
     el.addEventListener("click", () => {
       const dlg = document.getElementById(`member-${(el as HTMLElement).dataset.member}`) as HTMLDialogElement | null;
       dlg?.showModal();
-      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); }, { once: true });
+      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
     });
   });
   document.querySelectorAll("[data-tier-assign]").forEach((el) => {

@@ -47,9 +47,9 @@ const myLevel = me.level;
 const toNext = me.toNext;
 const ringPct = me.pct;
 const boards = [
-  { title: "Leaderboard (7-day)", rows: week, plus: true },
-  { title: "Leaderboard (30-day)", rows: month, plus: true },
-  { title: "Leaderboard (all-time)", rows: all, plus: false },
+  { key: "7d", label: "7 days", title: "Leaderboard (7-day)", rows: week, plus: true },
+  { key: "30d", label: "30 days", title: "Leaderboard (30-day)", rows: month, plus: true },
+  { key: "all", label: "All time", title: "Leaderboard (all-time)", rows: all, plus: false },
 ];
 const updated = fullDateTime(new Date().toISOString());
 ---
@@ -98,9 +98,20 @@ const updated = fullDateTime(new Date().toISOString());
       </p>
     </section>
   ) : (
+  <div class="boards-wrap">
+    {/* U3 phone: one board at a time behind a segmented period
+        switch (radio + :has, no JS); desktop keeps all three. */}
+    <div class="board-seg" role="radiogroup" aria-label="Leaderboard period">
+      {boards.map((b) => (
+        <>
+          <input type="radio" name="board-period" id={`bp-${b.key}`} checked={b.key === "30d"} />
+          <label for={`bp-${b.key}`}>{b.label}</label>
+        </>
+      ))}
+    </div>
   <div class="boards">
     {boards.map((b) => (
-      <section class="card cm-card board">
+      <section class="card cm-card board" data-period={b.key}>
         <h2>{b.title}</h2>
         {b.rows.length === 0 && <p class="cm-empty">No points yet.</p>}
         <ol>
@@ -117,10 +128,12 @@ const updated = fullDateTime(new Date().toISOString());
       </section>
     ))}
   </div>
+  </div>
   )}
-  {/* M5: ladder after the boards -- standings first, levels second. */}
-  <section class="card cm-card ladder-card" aria-label="Levels">
-    <h2 class="ladder-card__title">Levels</h2>
+  {/* M5: ladder after the boards -- standings first, levels second.
+      U3: collapsed behind its title on phone, open on desktop. */}
+  <details class="card cm-card ladder-card" open>
+    <summary class="ladder-card__title">Levels</summary>
     <ol class="ladder">
       {LEVEL_TITLES.map((title, i) => (
         <li class:list={[{ "ladder--on": user && myLevel >= i + 1 }]}>
@@ -131,7 +144,7 @@ const updated = fullDateTime(new Date().toISOString());
         </li>
       ))}
     </ol>
-  </section>
+  </details>
   <dialog class="points" id="points-dialog" aria-label="How points work">
     <form method="dialog"><button class="points__close" aria-label="Close">✕</button></form>
     <h2>Points</h2>
@@ -147,16 +160,23 @@ const updated = fullDateTime(new Date().toISOString());
 </CommunityLayout>
 
 <script>
+  // Ladder: open on desktop, collapsed on phone (user can expand).
+  const ladder = document.querySelector<HTMLDetailsElement>(".ladder-card");
+  const phoneMq = window.matchMedia("(max-width: 640px)");
+  const syncLadder = () => { if (ladder) ladder.open = !phoneMq.matches; };
+  syncLadder();
+  phoneMq.addEventListener("change", syncLadder);
   const dlg = document.getElementById("points-dialog") as HTMLDialogElement | null;
   document.getElementById("points-help")?.addEventListener("click", () => dlg?.showModal());
   dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
 </script>
 
 <style>
-  .card { padding: 20px; } /* border/radius: .cm-card primitive (D4) */
+  .card { padding: var(--card-pad,20px); } /* border/radius: .cm-card primitive (D4) */
   .top { display: block; }
   .ladder-card { margin-top: 16px; }
-  .ladder-card__title { margin: 0 0 14px; font-size: 16px; }
+  .ladder-card__title { margin: 0; font-size: 16px; font-weight: 700; list-style: none; }
+  .ladder-card__title::-webkit-details-marker { display: none; }
   .self { display: flex; gap: 16px; align-items: center; min-width: 0; }
   .self > div { min-width: 0; }
   .ring { width: 88px; height: 88px; border-radius: 50%; display: grid; place-items: center; flex: none; }
@@ -165,7 +185,7 @@ const updated = fullDateTime(new Date().toISOString());
   .self__next { margin: 0; font-size: 13.5px; opacity: 0.75; display: flex; align-items: center; gap: 6px; }
   .help { flex: none; width: 26px; height: 26px; min-height: 26px; aspect-ratio: 1; border-radius: 50%; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); background: none; color: inherit; font-size: 12px; cursor: pointer; display: grid; place-items: center; padding: 0; position: relative; }
   .help::after { content: ""; position: absolute; inset: -9px; border-radius: 50%; }
-  .ladder { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(5, auto); grid-auto-flow: column; gap: 10px 28px; }
+  .ladder { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(5, auto); grid-auto-flow: column; gap: 10px 28px; }
   @media (max-width: 1024px) { .ladder { grid-template-columns: 1fr 1fr; gap: 10px 20px; } }
   @media (max-width: 640px) { .ladder { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-flow: row; } }
   .ladder li { display: flex; gap: 12px; align-items: center; opacity: 0.55; }
@@ -205,5 +225,23 @@ const updated = fullDateTime(new Date().toISOString());
   .points li { display: flex; justify-content: space-between; padding: 7px 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); font-size: 14px; }
   .points__close { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; cursor: pointer; }
   .points__ok { width: 100%; padding: 11px; border: 0; border-radius: 9px; background: color-mix(in srgb, currentColor 12%, transparent); color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
-@media(max-width:640px){.boards{gap:12px}.ladder{gap:8px}.points{width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}.points__close{width:44px;height:44px}.card{padding:16px}.self{gap:12px}.ring{width:72px;height:72px}.ring :global(.cavatar){width:56px !important;height:56px !important;font-size:19px !important}}
+@media(max-width:640px){.boards{gap:var(--card-gap,12px)}.ladder{gap:8px}.points{width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}.points__close{width:44px;height:44px}.card{padding:var(--card-pad,16px)}.self{gap:12px}.ring{width:72px;height:72px}.ring :global(.cavatar){width:56px !important;height:56px !important;font-size:19px !important}}
+  /* U3 segmented board (phone only) + ladder collapse affordance. */
+  .board-seg { display: none; }
+  @media (min-width: 641px) { .ladder-card__title { pointer-events: none; } }
+  @media (max-width: 640px) {
+    .board-seg { position: relative; display: flex; gap: 4px; padding: 4px; margin-bottom: var(--card-gap,12px); border-radius: 999px; background: color-mix(in srgb, currentColor 8%, transparent); }
+    .board-seg input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+    .board-seg label { flex: 1; display: grid; place-items: center; min-height: var(--control-h-sm,44px); border-radius: 999px; font-size: 13px; font-weight: 650; opacity: 0.65; cursor: pointer; }
+    .board-seg input:checked + label { background: var(--color-surface,#fff); color: var(--color-text); opacity: 1; box-shadow: 0 1px 4px rgb(0 0 0/.12); }
+    .board-seg input:focus-visible + label { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+    .boards .board { display: none; }
+    .boards-wrap:has(#bp-7d:checked) .board[data-period="7d"],
+    .boards-wrap:has(#bp-30d:checked) .board[data-period="30d"],
+    .boards-wrap:has(#bp-all:checked) .board[data-period="all"] { display: block; }
+    .board h2 { display: none; }
+    .ladder-card__title { display: flex; align-items: center; justify-content: space-between; min-height: var(--control-h-sm,44px); cursor: pointer; }
+    .ladder-card__title::after { content: "▾"; opacity: 0.55; }
+    .ladder-card[open] .ladder-card__title::after { content: "▴"; }
+  }
 </style>

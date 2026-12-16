@@ -52,15 +52,17 @@ describe("N3 keyboard: one visualViewport owner", () => {
 
 describe("N3 comment bar sticky compact + PostModal phone padding", () => {
   test("comment form sticks to the sheet bottom, one compact row", () => {
-    expect(comments).toContain("#comment-form{position:sticky;bottom:0");
-    expect(comments).toContain("grid-template-columns:32px minmax(0,1fr) auto");
-    expect(comments).toContain('#comment-form button[type="submit"]{grid-column:3;grid-row:1');
-    // Compact until focused: hint bar hidden, editor height capped.
-    expect(comments).toContain("#comment-form:not(:focus-within) :global(.wys__bar){display:none}");
-    expect(comments).toContain("max-height:min(calc(var(--vvh,100dvh)*.3),260px)");
+    expect(comments).toContain("position: sticky; bottom: 0");
+    // C4: avatar 28 + editor + icon send 44 on one stretched row.
+    expect(comments).toContain("grid-template-columns: 28px minmax(0, 1fr) 44px");
+    expect(comments).toContain("grid-template-areas:");
+    expect(comments).toContain('aria-label="Send comment"');
+    // Hint/bar out of the alignment row; editor height capped.
+    expect(comments).toContain("#comment-form :global(.wys__bar) { display: none; }");
+    expect(comments).toContain("max-height: min(calc(var(--vvh, 100dvh) * 0.3), 260px)");
     // Spans the modal padding at both widths.
-    expect(comments).toContain("margin:0 -36px");
-    expect(comments).toContain("margin:0 -16px");
+    expect(comments).toContain("margin: 24px -36px 0");
+    expect(comments).toContain("margin-inline: -16px");
   });
 
   test("PostModal phone padding replaces desktop 28/36/40", () => {

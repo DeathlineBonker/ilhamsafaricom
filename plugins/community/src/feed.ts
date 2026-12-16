@@ -4,6 +4,7 @@ import { COMMUNITY_ID, COMMUNITY_PATH, isStaffRole, staffRoleSql } from "./const
 import { bodyExcerpt, normalizeRichBody } from "./portable";
 import {
   actionLevelAllowed,
+  COMMENT_MAX_CHARS,
   effectiveGateAllows,
   levelForPoints,
   levelGateMessage,
@@ -316,20 +317,26 @@ export async function getPost(idOrSlug: string): Promise<PostRow | null> {
     .first<PostRow>();
 }
 
-export const COMMENTS_PAGE = 50;
+export const COMMENTS_PAGE = 20;
 // Paginated by top-level thread: first `limit` parents (chronological)
 // plus all their replies, so a viral post never renders 5,000 comments.
-// "Show more" grows the limit; total = top-level thread count.
+// "Show more" grows the limit in-modal (append, C6); total = top-level
+// thread count, totalComments = every visible comment (header count).
 export async function listComments(
-  postId: string, limit = COMMENTS_PAGE,
-): Promise<{ comments: CommentRow[]; total: number; hasMore: boolean }> {
+  postId: string, limit = COMMENTS_PAGE, viewerId?: string | null,
+): Promise<{ comments: CommentRow[]; total: number; totalComments: number; hasMore: boolean }> {
   const db = await getDb();
   const capped = Math.min(500, Math.max(1, limit));
   const visible = `cm.post_id = ? AND cm.status = 'published'
     AND (cm.deleted_at IS NULL OR EXISTS (SELECT 1 FROM community_comments r
       WHERE r.parent_id = cm.id AND r.deleted_at IS NULL AND r.status = 'published'))`;
-  const [totalRow, parents] = await Promise.all([
+  const [totalRow, totalCommentsRow, parents] = await Promise.all([
     db.prepare(`SELECT COUNT(*) AS n FROM community_comments cm WHERE ${visible} AND cm.parent_id IS NULL`)
+      .bind(postId).first<{ n: number }>(),
+    // Same definition as posts.comment_count (trigger-maintained):
+    // published and not deleted, replies included.
+    db.prepare(`SELECT COUNT(*) AS n FROM community_comments
+                WHERE post_id = ? AND status = 'published' AND deleted_at IS NULL`)
       .bind(postId).first<{ n: number }>(),
     db.prepare(`SELECT cm.id FROM community_comments cm WHERE ${visible} AND cm.parent_id IS NULL
                 ORDER BY (cm.id = (SELECT pinned_comment_id FROM community_posts WHERE id = ?)) DESC,
@@ -338,7 +345,8 @@ export async function listComments(
   ]);
   const parentIds = (parents.results ?? []).map((r) => r.id);
   const total = totalRow?.n ?? 0;
-  if (!parentIds.length) return { comments: [], total, hasMore: false };
+  const totalComments = totalCommentsRow?.n ?? 0;
+  if (!parentIds.length) return { comments: [], total, totalComments, hasMore: false };
   // 40 parents/chunk: ids bind twice (id + parent_id) + postId <= 90.
   const all: CommentRow[] = [];
   for (const part of chunkBinds(parentIds, 40)) {
@@ -348,6 +356,9 @@ export async function listComments(
             COALESCE(pr.avatar_url, '') AS author_avatar_url,
             CASE WHEN cm.deleted_at IS NULL THEN cm.body ELSE '' END AS body, CASE WHEN cm.deleted_at IS NULL THEN cm.body_pt ELSE '' END AS body_pt, cm.status, cm.created_at, cm.deleted_at,
             cm.like_count AS like_count,
+            EXISTS (SELECT 1 FROM community_likes lk
+                    WHERE lk.target_type = 'comment' AND lk.target_id = cm.id
+                      AND lk.user_id = ?) AS liked_by_me,
             (cm.id = (SELECT pinned_comment_id FROM community_posts WHERE id = cm.post_id)) AS pinned
      FROM community_comments cm
      LEFT JOIN community_profiles pr ON pr.user_id = cm.author_id
@@ -355,11 +366,11 @@ export async function listComments(
        AND (cm.id IN (${ph}) OR cm.parent_id IN (${ph}))
        AND (cm.deleted_at IS NULL OR cm.parent_id IS NULL)
      ORDER BY cm.created_at ASC, cm.id ASC`,
-  ).bind(postId, ...part, ...part).all<CommentRow>();
+  ).bind(viewerId ?? "", postId, ...part, ...part).all<CommentRow>();
   all.push(...(rows.results ?? []));
   }
   all.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
-  return { comments: all, total, hasMore: total > parentIds.length };
+  return { comments: all, total, totalComments, hasMore: total > parentIds.length };
 }
 
 // P0: active membership required for every write (staff bypass inside).
@@ -738,9 +749,11 @@ export async function createPost(
 
 export async function createComment(
   author: { id: string; role: number },
-  input: { post_id: string; parent_id?: string; body: string; body_pt?: string },
+  input: { post_id: string; parent_id?: string; reply_to_id?: string;
+    body: string; body_pt?: string },
   opts: MutationOpts = {},
 ): Promise<{ id: string; status: string; body: string; body_pt: string;
+  parent_id: string | null; reply_to_id: string | null;
   mention_names: Record<string, string | null> }> {
   const db = await getDb();
   // Stage D wave 1 (see createPost): asserts, shared GateContext,
@@ -752,17 +765,21 @@ export async function createComment(
   const postP = getPost(input.post_id);
   const richP = resolveMemberMentions(
     normalizeRichBody(input.body, input.body_pt, "member"));
-  // One reply level: a reply to a reply attaches to the top-level
-  // parent; top_author_id rides along so the reply notify needs no
-  // second parent query after INSERT.
-  const parentP = input.parent_id
+  // One reply level (2-level Skool thread, C3): a reply to a reply
+  // attaches to the top-level root, but reply_to_id names the exact
+  // comment answered so the notification reaches that person, not the
+  // root author. The target row is verified in this post; a parent_id
+  // that disagrees with the target's root is rejected, never trusted.
+  const replyTargetId = input.reply_to_id || input.parent_id;
+  const parentP = replyTargetId
     ? db.prepare(
         `SELECT cm.id, cm.parent_id, cm.author_id,
                 COALESCE(tp.author_id, cm.author_id) AS top_author_id
            FROM community_comments cm
            LEFT JOIN community_comments tp ON tp.id = cm.parent_id
-          WHERE cm.id = ? AND cm.post_id = ?`,
-      ).bind(input.parent_id, input.post_id)
+          WHERE cm.id = ? AND cm.post_id = ? AND cm.deleted_at IS NULL
+            AND cm.status = 'published'`,
+      ).bind(replyTargetId, input.post_id)
         .first<{ id: string; parent_id: string | null; author_id: string;
           top_author_id: string }>()
     : Promise.resolve(null);
@@ -791,16 +808,21 @@ export async function createComment(
     }
   }
   let parentId: string | null = null;
-  let parentAuthorId: string | null = null;
-  if (input.parent_id) {
+  let replyToAuthorId: string | null = null;
+  if (replyTargetId) {
     const parent = await parentP;
     if (!parent) throw new Error("Parent comment not found");
     parentId = parent.parent_id ?? parent.id;
-    parentAuthorId = parent.top_author_id;
+    if (input.parent_id && input.parent_id !== parentId
+      && input.parent_id !== parent.id)
+      throw new Error("Parent comment not found");
+    // The person actually answered: the reply_to target when given,
+    // else the root author (legacy parent_id-only callers).
+    replyToAuthorId = input.reply_to_id ? parent.author_id : parent.top_author_id;
   }
   const rich = await richP;
   if (!rich.body.trim()) throw new Error("Write a comment first.");
-  if (rich.body.length > 5000) throw new Error("Comment is too long — max 5,000 characters.");
+  if (rich.body.length > COMMENT_MAX_CHARS) throw new Error("Comment is too long — max 5,000 characters.");
   input = { ...input, body: rich.body };
   const postCat = await postCatP;
   const id = uid();
@@ -824,18 +846,26 @@ export async function createComment(
   if (status === "published") {
     // Stage D: author/parent/mention notifications leave the
     // response path together behind waitUntil when available.
+    // C8: comment notifications deep-link to the comment itself
+    // (?comment=<id> scrolls + highlights in the post modal).
+    const commentHref = `${COMMUNITY_PATH}/feed/${post.slug ?? input.post_id}?comment=${id}`;
     await sideEffect(opts, (async () => {
       await notify(post.author_id, author.id, "comment",
         parentId ? "replied in your post" : "commented on your post",
-        `${COMMUNITY_PATH}/feed/${input.post_id}`);
-      if (parentId && parentAuthorId && parentAuthorId !== post.author_id)
-        await notify(parentAuthorId, author.id, "comment", "replied to your comment",
-          `${COMMUNITY_PATH}/feed/${input.post_id}`);
+        commentHref);
+      if (parentId && replyToAuthorId && replyToAuthorId !== post.author_id)
+        await notify(replyToAuthorId, author.id, "comment", "replied to your comment",
+          commentHref);
       if (rich.memberIds.length) {
         const gate = postGate(post);
-        const recipients = await mentionRecipients(rich.memberIds, gate, input.post_id);
+        // The @mention prefilled for a reply-to-reply must not double-
+        // notify the person already told "replied to your comment"
+        // (nor the post author, already told above).
+        const mentionIds = rich.memberIds.filter(
+          (mid) => mid !== replyToAuthorId && mid !== post.author_id);
+        const recipients = await mentionRecipients(mentionIds, gate, input.post_id);
         await notifyMentions({ actorId: author.id, memberIds: recipients,
-          kind: "comment", href: `${COMMUNITY_PATH}/feed/${input.post_id}`,
+          kind: "comment", href: commentHref,
           contentKey: `comment:${id}` });
       }
     })());
@@ -856,7 +886,9 @@ export async function createComment(
       excludeUserId: author.id,
       body: `A comment is waiting in the moderation queue (${verdict.hold_reason || "approval required"}).`,
       dedupeKey: `queue-comment:${id}` })));
-  return { id, status, body: rich.body, body_pt: rich.body_pt, mention_names: rich.mentionNames };
+  return { id, status, body: rich.body, body_pt: rich.body_pt,
+    parent_id: parentId, reply_to_id: input.reply_to_id ?? null,
+    mention_names: rich.mentionNames };
 }
 
 export async function toggleLike(
@@ -944,7 +976,9 @@ export async function toggleLike(
   if (!existing && target) {
     await sideEffect(opts, notify(target.x, userId, "like",
       targetType === "post" ? "liked your post" : "liked your comment",
-      targetType === "post" ? `${COMMUNITY_PATH}/feed/${targetId}` : COMMUNITY_PATH));
+      // C8 deep link: a liked comment opens its post at the comment.
+      targetType === "post" ? `${COMMUNITY_PATH}/feed/${targetId}`
+        : `${COMMUNITY_PATH}/feed/${target.post_id}?comment=${targetId}`));
   }
   return { liked: !existing, like_count: count?.n ?? 0 };
 }
@@ -1264,7 +1298,7 @@ export async function moderate(
         gate: postGate(held) });
     for (const held of heldComments)
       await notifyStoredMentions({ actorId: targetId, body_pt: held.body_pt,
-        kind: "comment", href: `${COMMUNITY_PATH}/feed/${held.post_id}`,
+        kind: "comment", href: `${COMMUNITY_PATH}/feed/${held.post_id}?comment=${held.id}`,
         contentKey: `comment:${held.id}`, gate: postGate(held), postId: held.post_id, defer: opts.defer });
     await logAdmin(actor, "moderation.trust", targetId, "", opts.reason ?? "");
   } else if (targetType === "post" || targetType === "comment") {
@@ -1527,7 +1561,8 @@ export async function editComment(
 ): Promise<{ ok: boolean; status?: string; body?: string; body_pt?: string;
   mention_names?: Record<string, string | null> }> {
   const text = body.trim();
-  if (!text || text.length > 2000) return { ok: false };
+  // C7: edit limit = create limit (was 2,000 vs 5,000).
+  if (!text || text.length > COMMENT_MAX_CHARS) return { ok: false };
   await assertCanWrite({ id: userId, role });
   await assertPlanCanWrite(userId, role);
   const db = await getDb();
@@ -1558,7 +1593,8 @@ export async function editComment(
     await sideEffect(opts, (async () => {
       const recipients = await mentionRecipients(fresh, postGate(row), row.post_id);
       await notifyMentions({ actorId: userId, memberIds: recipients, kind: "comment",
-        href: `${COMMUNITY_PATH}/feed/${row.post_id}`, contentKey: `comment:${commentId}` });
+        href: `${COMMUNITY_PATH}/feed/${row.post_id}?comment=${commentId}`,
+        contentKey: `comment:${commentId}` });
     })());
   }
   return { ok: true, status: verdict.status, body: rich.body,
