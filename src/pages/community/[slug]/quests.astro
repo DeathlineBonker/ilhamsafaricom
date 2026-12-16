@@ -164,7 +164,7 @@ const statusLabel: Record<string, string> = {
           headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
           body: JSON.stringify({
             action: "submit-quest", quest_id: form.dataset.questForm,
-            body: String(data.get("body") ?? ""), link_url: String(data.get("link_url") ?? ""),
+            body: String(data.get("body") ?? ""), body_pt: String(data.get("body_pt") ?? ""), link_url: String(data.get("link_url") ?? ""),
           }),
         });
         const out = (await res.json().catch(() => null)) as { error?: string } | null;

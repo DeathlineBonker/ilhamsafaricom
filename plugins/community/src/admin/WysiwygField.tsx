@@ -19,6 +19,7 @@ export function WysiwygField(props: {
     if (!ref.current) return;
     ref.current.dataset.wys = "";
     ref.current.dataset.hint = "";
+    ref.current.dataset.profile = "admin";
     ref.current.dataset.label = props.label ?? "Description";
     ref.current.dataset.placeholder = props.placeholder ?? "Write… type / for commands";
     ref.current.textContent = props.value;

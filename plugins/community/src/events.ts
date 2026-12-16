@@ -2,6 +2,7 @@
 // TODO(reminder): Mailketing reminder before start needs a cron/scheduled
 // hook that does not exist yet — RSVP data is stored so it can send later.
 import { COMMUNITY_ID } from "./constants";
+import { normalizeRichBody } from "./portable";
 import { gateForResource, requiredTierForGate, resolveGate, validEventTimes, type EventInput, type EventRow } from "./rules";
 import { assertActiveMember, getDb } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
@@ -70,10 +71,10 @@ export async function createEvent(input: EventInput): Promise<{ id: string }> {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   await db.prepare(
-    `INSERT INTO community_events (id, community_id, title, description, starts_at, ends_at,
+    `INSERT INTO community_events (id, community_id, title, description, description_pt, starts_at, ends_at,
        timezone, location, join_url, cover_url, required_tier, gate_tier, gate_level, capacity, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(id, COMMUNITY_ID, v.title, v.description, v.starts_at, v.ends_at, v.timezone,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(id, COMMUNITY_ID, v.title, v.description, normalizeRichBody(v.description, undefined, "admin").body_pt, v.starts_at, v.ends_at, v.timezone,
     v.location, v.join_url, v.cover_url, v.required_tier, v.gate_tier, v.gate_level, v.capacity, v.status, now, now).run();
   return { id };
 }
@@ -82,11 +83,11 @@ export async function updateEvent(id: string, input: EventInput): Promise<{ id: 
   const v = checked(input);
   const db = await getDb();
   await db.prepare(
-    `UPDATE community_events SET title = ?, description = ?, starts_at = ?, ends_at = ?,
+    `UPDATE community_events SET title = ?, description = ?, description_pt = ?, starts_at = ?, ends_at = ?,
        timezone = ?, location = ?, join_url = ?, cover_url = ?, required_tier = ?,
        gate_tier = ?, gate_level = ?, capacity = ?, status = ?, updated_at = ?
      WHERE id = ? AND community_id = ?`,
-  ).bind(v.title, v.description, v.starts_at, v.ends_at, v.timezone, v.location,
+  ).bind(v.title, v.description, normalizeRichBody(v.description, undefined, "admin").body_pt, v.starts_at, v.ends_at, v.timezone, v.location,
     v.join_url, v.cover_url, v.required_tier, v.gate_tier, v.gate_level, v.capacity, v.status, new Date().toISOString(), id, COMMUNITY_ID).run();
   return { id };
 }

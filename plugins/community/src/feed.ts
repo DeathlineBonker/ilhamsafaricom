@@ -1,6 +1,7 @@
 // Feed data door (Slice 2). All feed SQL lives here; pages, the member API
 // route, and plugin moderation routes call these functions only.
 import { COMMUNITY_ID } from "./constants";
+import { normalizeRichBody } from "./portable";
 import {
   actionLevelAllowed,
   initialStatus,
@@ -115,7 +116,7 @@ const POST_SELECT = `
          c.slug AS category_slug, c.label AS category_label,
          p.gate_tier, p.gate_level, c.gate_tier AS category_gate_tier,
          c.gate_level AS category_gate_level, c.gate_read_only AS category_read_only,
-         p.title, substr(p.body, 1, 1200) AS body, p.status, p.pinned, p.created_at, p.image_url, p.edited_at,
+         p.title, substr(p.body, 1, 1200) AS body, p.body_pt, p.status, p.pinned, p.created_at, p.image_url, p.edited_at,
          p.like_count AS like_count,
          COALESCE(am.points_total, 0) AS author_points,
          (p.author_id = ${ownerUserIdSql("p.community_id")}) AS author_is_owner,
@@ -306,7 +307,7 @@ export async function listComments(
   const rows = await db.prepare(
     `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
             COALESCE(pr.avatar_url, '') AS author_avatar_url,
-            CASE WHEN cm.deleted_at IS NULL THEN cm.body ELSE '' END AS body, cm.status, cm.created_at, cm.deleted_at,
+            CASE WHEN cm.deleted_at IS NULL THEN cm.body ELSE '' END AS body, CASE WHEN cm.deleted_at IS NULL THEN cm.body_pt ELSE '' END AS body_pt, cm.status, cm.created_at, cm.deleted_at,
             cm.like_count AS like_count,
             (cm.id = (SELECT pinned_comment_id FROM community_posts WHERE id = cm.post_id)) AS pinned
      FROM community_comments cm
@@ -495,13 +496,14 @@ async function assertDailyQuota(author: { id: string; role: number }): Promise<v
 
 export async function createPost(
   author: { id: string; role: number },
-  input: { title: string; body: string; category_slug: string; image_url?: string;
+  input: { title: string; body: string; body_pt?: string; category_slug: string; image_url?: string;
     email_members?: boolean; origin?: string },
 ): Promise<{ id: string; slug: string; status: string; broadcast?: number }> {
   await assertCanWrite(author);
   await assertPlanCanWrite(author.id, author.role);
   await assertActionLevel(author, "post");
   await assertDailyQuota(author);
+  const rich = normalizeRichBody(input.body, input.body_pt, "member"); input = { ...input, body: rich.body };
   const db = await getDb();
   const cat = await db
     .prepare("SELECT id, gate_tier, gate_level, gate_read_only FROM community_categories WHERE community_id = ? AND slug = ?")
@@ -531,10 +533,10 @@ export async function createPost(
   const status = verdict.status;
   await db
     .prepare(
-      `INSERT INTO community_posts (id, community_id, author_id, category_id, title, body, status, pinned, created_at, updated_at, image_url, slug, gate_tier, gate_level, hold_reason, content_fingerprint)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO community_posts (id, community_id, author_id, category_id, title, body, body_pt, status, pinned, created_at, updated_at, image_url, slug, gate_tier, gate_level, hold_reason, content_fingerprint)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .bind(id, COMMUNITY_ID, author.id, categoryId, input.title, input.body, status, now(), now(), input.image_url ?? "", slug,
+    .bind(id, COMMUNITY_ID, author.id, categoryId, input.title, input.body, rich.body_pt, status, now(), now(), input.image_url ?? "", slug,
       null, 0, verdict.hold_reason,
       (await import("./automod")).contentFingerprint(`${input.title} ${input.body}`))
     .run();
@@ -567,7 +569,7 @@ export async function createPost(
 
 export async function createComment(
   author: { id: string; role: number },
-  input: { post_id: string; parent_id?: string; body: string },
+  input: { post_id: string; parent_id?: string; body: string; body_pt?: string },
 ): Promise<{ id: string; status: string }> {
   await assertCanWrite(author);
   await assertPlanCanWrite(author.id, author.role);
@@ -597,6 +599,9 @@ export async function createComment(
     if (!parent) throw new Error("Parent comment not found");
     parentId = parent.parent_id ?? parent.id;
   }
+  const rich = normalizeRichBody(input.body, input.body_pt, "member");
+  if (!rich.body.trim()) throw new Error("Write a comment first.");
+  input = { ...input, body: rich.body };
   const postCat = await db.prepare("SELECT category_id FROM community_posts WHERE id = ?")
     .bind(input.post_id).first<{ category_id: string | null }>();
   await assertSlowmode(author, postCat?.category_id ?? null);
@@ -605,10 +610,10 @@ export async function createComment(
   const status = verdict.status;
   await db
     .prepare(
-      `INSERT INTO community_comments (id, community_id, post_id, parent_id, author_id, body, status, created_at, hold_reason, content_fingerprint)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO community_comments (id, community_id, post_id, parent_id, author_id, body, body_pt, status, created_at, hold_reason, content_fingerprint)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .bind(id, COMMUNITY_ID, input.post_id, parentId, author.id, input.body, status, now(), verdict.hold_reason,
+    .bind(id, COMMUNITY_ID, input.post_id, parentId, author.id, input.body, rich.body_pt, status, now(), verdict.hold_reason,
       (await import("./automod")).contentFingerprint(input.body))
     .run();
   if (status === "published") {
@@ -1222,7 +1227,7 @@ async function editVerdict(
 }
 
 export async function editComment(
-  userId: string, commentId: string, body: string, role = 0,
+  userId: string, commentId: string, body: string, role = 0, body_pt?: string,
 ): Promise<{ ok: boolean; status?: string }> {
   const text = body.trim();
   if (!text || text.length > 2000) return { ok: false };
@@ -1235,11 +1240,12 @@ export async function editComment(
   if (!row || row.author_id !== userId) return { ok: false };
   // Edit re-check (Contract 1): a clean published comment edited into
   // spam/link-flood goes back to the hold queue, never stays live.
+  const rich = normalizeRichBody(text, body_pt, "member");
   const verdict = row.status === "hidden"
     ? { status: "hidden", hold_reason: "" }
-    : await editVerdict({ id: userId, role }, row.body, text);
-  await db.prepare("UPDATE community_comments SET body = ?, status = ?, hold_reason = ?, content_fingerprint = ? WHERE id = ?")
-    .bind(text, verdict.status, verdict.hold_reason,
+    : await editVerdict({ id: userId, role }, row.body, rich.body);
+  await db.prepare("UPDATE community_comments SET body = ?, body_pt = ?, status = ?, hold_reason = ?, content_fingerprint = ? WHERE id = ?")
+    .bind(rich.body, rich.body_pt, verdict.status, verdict.hold_reason,
       (await import("./automod")).contentFingerprint(text), commentId).run();
   return { ok: true, status: verdict.status };
 }
@@ -1259,7 +1265,7 @@ export async function deleteComment(userId: string, role: number, commentId: str
 // back to the hold queue; grace read-only is enforced.
 export async function editPost(
   userId: string,
-  input: { post_id: string; title: string; body: string; image_url?: string },
+  input: { post_id: string; title: string; body: string; body_pt?: string; image_url?: string },
   role = 0,
 ): Promise<{ ok: boolean; status?: string }> {
   await assertActiveMember({ id: userId, role });
@@ -1269,12 +1275,13 @@ export async function editPost(
   const row = await db.prepare("SELECT author_id, image_url, title, body, status FROM community_posts WHERE id = ? AND deleted_at IS NULL")
     .bind(input.post_id).first<{ author_id: string; image_url: string; title: string; body: string; status: string }>();
   if (!row || row.author_id !== userId) return { ok: false };
+  const rich = normalizeRichBody(input.body, input.body_pt, "member"); input = { ...input, body: rich.body };
   const verdict = row.status === "hidden"
     ? { status: "hidden", hold_reason: "" }
     : await editVerdict({ id: userId, role }, `${row.title} ${row.body}`, `${input.title} ${input.body}`);
   await db.prepare(
-    "UPDATE community_posts SET title = ?, body = ?, image_url = ?, edited_at = ?, updated_at = ?, status = ?, hold_reason = ?, content_fingerprint = ? WHERE id = ?",
-  ).bind(input.title, input.body, input.image_url ?? row.image_url ?? "", now(), now(),
+    "UPDATE community_posts SET title = ?, body = ?, body_pt = ?, image_url = ?, edited_at = ?, updated_at = ?, status = ?, hold_reason = ?, content_fingerprint = ? WHERE id = ?",
+  ).bind(input.title, input.body, rich.body_pt, input.image_url ?? row.image_url ?? "", now(), now(),
     verdict.status, verdict.hold_reason,
     (await import("./automod")).contentFingerprint(`${input.title} ${input.body}`), input.post_id).run();
   return { ok: true, status: verdict.status };

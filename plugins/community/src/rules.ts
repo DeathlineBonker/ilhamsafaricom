@@ -190,6 +190,7 @@ export interface PostRow {
   category_label: string | null;
   title: string;
   body: string;
+  body_pt?: string;
   status: ContentStatus;
   pinned: number;
   image_url?: string;
@@ -220,6 +221,7 @@ export interface CommentRow {
   author_name: string;
   author_avatar_url?: string;
   body: string;
+  body_pt?: string;
   status: ContentStatus;
   like_count: number;
   created_at: string;
@@ -235,6 +237,7 @@ export const postImageUrlSchema = z.string().trim().max(300)
 export const createPostSchema = z.object({
   title: z.string().trim().min(1).max(200),
   body: z.string().trim().max(10000).default(""),
+  body_pt: z.string().max(120000).optional(),
   // Category is required (Skool): the admin-set category gate is the
   // only audience a post has. No per-post audience (ENG-09).
   category_slug: z.string().trim().min(1).max(60),
@@ -246,6 +249,7 @@ export const editPostSchema = z.object({
   post_id: z.string().min(1).max(80),
   title: z.string().trim().min(1).max(200),
   body: z.string().trim().max(10000).default(""),
+  body_pt: z.string().max(120000).optional(),
   image_url: postImageUrlSchema,
 });
 
@@ -256,7 +260,8 @@ export { extractYouTubeIds, isEmbedLine, linkify, postDisplay, richExcerpt, spli
 export const createCommentSchema = z.object({
   post_id: z.string().min(1).max(80),
   parent_id: z.string().max(80).optional(),
-  body: z.string().trim().min(1).max(5000),
+  body: z.string().trim().max(5000).default(""),
+  body_pt: z.string().max(120000).optional(),
 });
 
 export const toggleLikeSchema = z.object({
