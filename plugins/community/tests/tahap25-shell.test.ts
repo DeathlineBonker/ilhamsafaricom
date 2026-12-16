@@ -47,6 +47,12 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
     // Members INVITE opens the same modal (Skool one component)
     expect(members).toContain('data-settings-open="invite">INVITE');
     expect(members).not.toContain("data-invite");
+    // Centered like composer/report dialogs, not anchored top-left:
+    // explicit fixed+inset+margin auto (UA dialog centering is not
+    // relied on), fit-content height so margin auto centers vertically.
+    expect(layout).toContain(
+      ".cm__settings{position:fixed;inset:0;margin:auto;height:fit-content;",
+    );
   });
 
   test("MR-12 image lightbox", () => {
