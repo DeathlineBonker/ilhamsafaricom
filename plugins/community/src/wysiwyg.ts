@@ -322,7 +322,7 @@ function injectStyles() {
   stylesInjected = true;
   const style = document.createElement("style");
   style.textContent = `
-.wys{position:relative}
+.wys{position:relative;display:flex;flex-direction:column;min-height:0}.wys__mount{flex:1 1 auto;min-height:var(--wys-min-height,48px);display:flex;flex-direction:column}.wys__mount>.wys__box{flex:1 1 auto;min-height:0}
 .wys__box{padding:12px 14px;border-radius:12px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);font:inherit;font-size:16px;line-height:1.55;min-height:var(--wys-min-height,48px);outline:none;overflow-wrap:anywhere;max-height:var(--wys-max-height,min(50dvh,420px));overflow-y:auto;overscroll-behavior:contain}
 .wys__box:focus{border-color:color-mix(in srgb,currentColor 45%,transparent)}
 .wys__box p{margin:0 0 .55em}.wys__box p:last-child{margin-bottom:0}
@@ -415,6 +415,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
   // is one: a top-layer <dialog> covers anything appended to <body>.
   const container: HTMLElement = root.closest("dialog") ?? root;
   const mount = document.createElement("div");
+  mount.className = "wys__mount";
   const file = document.createElement("input");
   file.type = "file";
   file.accept = UPLOAD_ACCEPT;

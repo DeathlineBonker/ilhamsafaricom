@@ -35,3 +35,12 @@ describe("instant post contract", () => {
     expect(api).toContain("skipQueue: true");
   });
 });
+
+describe("composer fill contract", () => {
+  const wys = read("../src/wysiwyg.ts");
+  test("editor mount stretches so body box fills modal height", () => {
+    expect(wys).toContain('mount.className = "wys__mount"');
+    expect(wys).toContain(".wys__mount{flex:1 1 auto");
+    expect(wys).toContain(".wys__mount>.wys__box{flex:1 1 auto;min-height:0}");
+  });
+});
