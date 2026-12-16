@@ -289,7 +289,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 29;
+export const SCHEMA_VERSION = 30;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1071,6 +1071,27 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
             .bind(JSON.stringify(pt), r.id).run();
       }
     }
+    // v30 MCP write tools (Stages 1-3): two-step confirmation tokens
+    // for owner-sensitive actions (grant/revoke tier, ban/mute,
+    // broadcast, plan offer). Token stored hashed, single-use, 10-min
+    // expiry, bound to actor + action + payload hash. Distinct from
+    // community_setting_confirmations (emailed visibility/join-mode
+    // changes only), which cannot carry an arbitrary action payload.
+    await db.prepare(
+      `CREATE TABLE IF NOT EXISTS community_mcp_confirmations (
+         id TEXT PRIMARY KEY, community_id TEXT NOT NULL,
+         actor_id TEXT NOT NULL, action TEXT NOT NULL,
+         payload_json TEXT NOT NULL, payload_hash TEXT NOT NULL,
+         summary TEXT NOT NULL DEFAULT '',
+         token_hash TEXT NOT NULL,
+         expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL)`,
+    ).run();
+    await db.prepare(
+      "CREATE INDEX IF NOT EXISTS idx_mcp_confirmations_token ON community_mcp_confirmations (community_id, token_hash)",
+    ).run();
+    await db.prepare(
+      "CREATE INDEX IF NOT EXISTS idx_mcp_confirmations_actor ON community_mcp_confirmations (community_id, actor_id, expires_at)",
+    ).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

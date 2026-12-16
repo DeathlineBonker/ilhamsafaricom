@@ -1,12 +1,20 @@
-// MCP tool declarations (Contract 1: member read tools).
+// MCP tool declarations (Contract 1: member read tools; Stages 1-3:
+// member/staff/owner write tools).
 // Official EmDash pattern: each tool references a private JSON route with
 // an explicit permission and a Zod input schema. Tool names surface as
 // community__<name> on the site MCP server; callers need the
 // mcp:tools:community OAuth scope plus the route permission, and handlers
-// still enforce membership/tier/level gates per user.
+// still enforce membership/tier/level gates per user. Identity is only
+// ctx.user; no write schema accepts an actor user_id.
 import { z } from "astro/zod";
+import { postImageUrlSchema } from "../rules";
 import { errorResult, resolveCaller } from "./guard";
 import { memberReadHandlers, type MemberReadTool } from "./member-read";
+import { sensitiveHandlers, SENSITIVE_ACTIONS, type SensitiveTool } from "./sensitive";
+import {
+  memberWriteHandlers, staffWriteHandlers,
+  type MemberWriteTool, type StaffWriteTool,
+} from "./write";
 
 const empty = z.object({}).strict();
 const id = z.string().trim().min(1).max(80);
@@ -114,21 +122,27 @@ const DESCRIPTIONS: Record<MemberReadTool, string> = {
     "Get a share URL and title for a post, course, or the community itself. Read-only; nothing is recorded.",
 };
 
-const routeName = (tool: MemberReadTool) => `mcp/${tool}`;
+const routeName = (tool: string) => `mcp/${tool}`;
+
+type Handler = (
+  caller: Awaited<ReturnType<typeof resolveCaller>>,
+  input: any,
+  ctx: any,
+) => Promise<unknown>;
 
 /** Private routes backing the MCP tools. One thin route per tool. */
-export function memberReadRoutes() {
+function makeRoutes(
+  handlers: Record<string, Handler>,
+  schemas: Record<string, z.ZodTypeAny>,
+  permissions: Record<string, string>,
+) {
   const routes: Record<string, unknown> = {};
-  for (const tool of Object.keys(memberReadHandlers) as MemberReadTool[]) {
-    const schema = memberReadSchemas[tool];
-    const handler = memberReadHandlers[tool] as (
-      caller: Awaited<ReturnType<typeof resolveCaller>>,
-      input: any,
-      ctx: any,
-    ) => Promise<unknown>;
+  for (const tool of Object.keys(handlers)) {
+    const schema = schemas[tool];
+    const handler = handlers[tool];
     routes[routeName(tool)] = {
       input: schema,
-      permission: "content:read",
+      permission: permissions[tool],
       request: { body: "json" },
       handler: async (ctx: any) => {
         try {
@@ -144,17 +158,284 @@ export function memberReadRoutes() {
   return routes;
 }
 
-/** mcp.tools declaration for definePlugin(). All Contract 1 tools are
- *  read-only, so destructive is false across the board. */
-export function memberReadTools() {
+function makeTools(
+  handlers: Record<string, Handler>,
+  schemas: Record<string, z.ZodTypeAny>,
+  descriptions: Record<string, string>,
+  destructive: Record<string, boolean>,
+) {
   const tools: Record<string, unknown> = {};
-  for (const tool of Object.keys(memberReadHandlers) as MemberReadTool[]) {
+  for (const tool of Object.keys(handlers)) {
     tools[tool] = {
-      description: DESCRIPTIONS[tool],
+      description: descriptions[tool],
       route: routeName(tool),
-      input: memberReadSchemas[tool],
-      destructive: false,
+      input: schemas[tool],
+      destructive: destructive[tool],
     };
   }
   return tools;
+}
+
+const readPermissions = Object.fromEntries(
+  Object.keys(memberReadHandlers).map((t) => [t, "content:read"]));
+const readDestructive = Object.fromEntries(
+  Object.keys(memberReadHandlers).map((t) => [t, false]));
+
+export function memberReadRoutes() {
+  return makeRoutes(
+    memberReadHandlers as Record<string, Handler>,
+    memberReadSchemas, readPermissions);
+}
+
+/** mcp.tools declaration for definePlugin(). All Contract 1 tools are
+ *  read-only, so destructive is false across the board. */
+export function memberReadTools() {
+  return makeTools(
+    memberReadHandlers as Record<string, Handler>,
+    memberReadSchemas, DESCRIPTIONS, readDestructive);
+}
+
+// ---------- Stages 1-3: write tools ----------
+
+export type WriteTool = MemberWriteTool | StaffWriteTool | SensitiveTool;
+
+const reason = z.string().trim().max(500).optional();
+const bodyText = z.string().trim().max(10000).optional();
+const bodyPt = z.string().max(120000).optional();
+const tierSlot = z.enum(["standard", "premium", "vip"]);
+const gateTier = z.enum(["free", "member", "premium", "vip"]);
+const gateLevel = z.number().int().min(0).max(9).optional();
+const publishStatus = z.enum(["draft", "published"]).optional();
+const prefBool = z.boolean().optional();
+
+export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
+  // Stage 1: member writes, acting as self only.
+  create_post: z.object({
+    title: z.string().trim().min(1).max(200),
+    body: bodyText,
+    body_pt: bodyPt,
+    category_slug: z.string().trim().min(1).max(60),
+    image_url: postImageUrlSchema,
+    reason,
+  }).strict(),
+  create_comment: z.object({
+    post_id: id,
+    parent_id: id.optional(),
+    body: z.string().trim().max(5000).optional(),
+    body_pt: bodyPt,
+    reason,
+  }).strict().refine(
+    (v) => !!(v.body?.trim() || v.body_pt), "body or body_pt is required"),
+  toggle_like: z.object({
+    target_type: z.enum(["post", "comment"]),
+    target_id: id,
+    reason,
+  }).strict(),
+  rsvp_event: z.object({
+    event_id: id,
+    status: z.enum(["going", "not_going"]),
+    reason,
+  }).strict(),
+  submit_quest: z.object({
+    quest_id: id,
+    body: z.string().trim().max(5000).optional(),
+    body_pt: bodyPt,
+    link_url: z.string().trim().max(500)
+      .regex(/^https:\/\//, "Link must start with https://").optional(),
+    reason,
+  }).strict().refine(
+    (v) => !!(v.body?.trim() || v.body_pt || v.link_url),
+    "body, body_pt, or link_url is required"),
+  mark_lesson_done: z.object({
+    lesson_id: id,
+    done: z.boolean().optional(),
+    reason,
+  }).strict(),
+  update_email_preferences: z.object({
+    announcements: prefBool,
+    quests: prefBool,
+    events: prefBool,
+    comments: prefBool,
+    level_up: prefBool,
+    welcome: prefBool,
+    email_all: prefBool,
+    category_subs: z.array(
+      z.string().trim().regex(/^[a-z0-9-]{1,64}$/)).max(50).optional(),
+    // Staff only; silently dropped for members in the handler.
+    admin_alerts: prefBool,
+    admin_reports: prefBool,
+    admin_queue: prefBool,
+    admin_payments: prefBool,
+    admin_quests: prefBool,
+    admin_system: prefBool,
+    reason,
+  }).strict().refine(
+    (v) => Object.keys(v).some((k) => k !== "reason"),
+    "at least one preference is required"),
+  // Stage 2: staff writes.
+  moderate: z.object({
+    action: z.enum(["approve", "hide", "trust", "dismiss", "restore"]),
+    target_type: z.enum(["post", "comment", "member"]),
+    target_id: id,
+    reason,
+  }).strict(),
+  pin_post: z.object({
+    post_id: id,
+    pinned: z.boolean().optional(),
+    reason,
+  }).strict(),
+  create_event: z.object({
+    title: z.string().trim().min(1).max(200),
+    description: z.string().trim().max(4000).optional(),
+    description_pt: bodyPt,
+    starts_at: z.string().trim().min(1).max(40),
+    ends_at: z.string().trim().min(1).max(40),
+    timezone: z.string().trim().min(1).max(60).optional(),
+    location: z.string().trim().max(300).optional(),
+    join_url: z.string().trim().max(500).optional(),
+    cover_url: z.string().trim().max(500).optional(),
+    required_tier: tierSlot.optional(),
+    gate_tier: gateTier.optional(),
+    gate_level: gateLevel,
+    capacity: z.number().int().min(0).max(100000).nullable().optional(),
+    status: publishStatus,
+    reason,
+  }).strict(),
+  create_course: z.object({
+    title: z.string().trim().min(1).max(200),
+    description: z.string().trim().max(2000).optional(),
+    description_pt: bodyPt,
+    required_tier: tierSlot.optional(),
+    cover_url: z.string().trim().max(500).optional(),
+    status: publishStatus,
+    reason,
+  }).strict(),
+  create_quest: z.object({
+    title: z.string().trim().min(1).max(200),
+    description: z.string().trim().max(4000).optional(),
+    description_pt: bodyPt,
+    points: z.number().int().min(1).max(1000).optional(),
+    required_tier: tierSlot.optional(),
+    gate_tier: gateTier.optional(),
+    gate_level: gateLevel,
+    status: publishStatus,
+    reason,
+  }).strict(),
+  create_category: z.object({
+    label: z.string().trim().min(1).max(60),
+    gate_tier: gateTier.optional(),
+    gate_level: gateLevel,
+    gate_read_only: z.boolean().optional(),
+    reason,
+  }).strict(),
+  create_announcement_draft: z.object({
+    title: z.string().trim().min(1).max(200),
+    body: bodyText,
+    body_pt: bodyPt,
+    image_url: postImageUrlSchema,
+    reason,
+  }).strict(),
+  // Stage 3: owner-sensitive, two-step. Payload is validated against
+  // the per-action schema in sensitive.ts at preview and confirm.
+  preview_sensitive_action: z.object({
+    action: z.enum(SENSITIVE_ACTIONS),
+    payload: z.record(z.string(), z.unknown()),
+  }).strict(),
+  confirm_sensitive_action: z.object({
+    confirm_token: z.string().trim().min(32).max(128),
+  }).strict(),
+};
+
+/** Route permission per write tool. Host RBAC: content:create is
+ *  Contributor (role 20), plugins:manage is Admin (role 50); handlers
+ *  additionally enforce active-member / staff (role>=20) / owner. */
+export const writePermissions: Record<WriteTool, string> = {
+  create_post: "content:create",
+  create_comment: "content:create",
+  toggle_like: "content:create",
+  rsvp_event: "content:create",
+  submit_quest: "content:create",
+  mark_lesson_done: "content:create",
+  update_email_preferences: "content:create",
+  moderate: "plugins:manage",
+  pin_post: "plugins:manage",
+  create_event: "plugins:manage",
+  create_course: "plugins:manage",
+  create_quest: "plugins:manage",
+  create_category: "plugins:manage",
+  create_announcement_draft: "plugins:manage",
+  preview_sensitive_action: "plugins:manage",
+  confirm_sensitive_action: "plugins:manage",
+};
+
+/** destructive per EmDash docs: publish / hide / charge-class actions
+ *  are true; reversible member actions, pin, category, and the
+ *  no-op preview step are false. Confirm executes the sensitive
+ *  action, so it is true. */
+export const writeDestructive: Record<WriteTool, boolean> = {
+  create_post: false,
+  create_comment: false,
+  toggle_like: false,
+  rsvp_event: false,
+  submit_quest: false,
+  mark_lesson_done: false,
+  update_email_preferences: false,
+  moderate: true,
+  pin_post: false,
+  create_event: true,
+  create_course: true,
+  create_quest: true,
+  create_category: false,
+  create_announcement_draft: true,
+  preview_sensitive_action: false,
+  confirm_sensitive_action: true,
+};
+
+const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
+  create_post:
+    "Create a feed post as the signed-in member. Plain body is converted to Portable Text server-side (or pass body_pt). Same category gate, quota, slowmode, and moderation verdict as the web composer; untrusted members may land in the approval queue (status pending). Never emails members.",
+  create_comment:
+    "Comment on a published post as the signed-in member, optionally replying to parent_id. Same gates and moderation verdict as the web; may land pending.",
+  toggle_like:
+    "Like or unlike a published post or comment as the signed-in member. Returns the new liked state and like_count.",
+  rsvp_event:
+    "RSVP going or not_going to a published event as the signed-in member. Tier gate and capacity enforced server-side.",
+  submit_quest:
+    "Submit work for a published quest as the signed-in member (body and/or https link_url) for mentor review. Replaces a pending submission; an approved quest is locked.",
+  mark_lesson_done:
+    "Mark a lesson done (default) or not done (done=false) for the signed-in member. Idempotent; gate enforced when marking done. Returns course progress.",
+  update_email_preferences:
+    "Update the signed-in member's own email preferences (announcements, quests, events, comments, level_up, welcome, email_all master switch, category_subs). Admin alert keys apply to staff only.",
+  moderate:
+    "Staff moderation: approve, hide, dismiss reports on, or restore a post/comment, or trust a member (target_type member, approves their queued content). Same category scope and audit as Manage.",
+  pin_post:
+    "Staff: pin (default) or unpin (pinned=false) a published post. At most 3 pinned posts.",
+  create_event:
+    "Staff: create a calendar event, draft by default (status published to publish immediately). Setting a paid-tier or level access gate is owner-only.",
+  create_course:
+    "Staff: create a course, draft by default (status published to publish immediately). A premium/vip required_tier gate is owner-only.",
+  create_quest:
+    "Staff: create a quest, draft by default (status published to publish immediately). Setting a paid-tier or level access gate is owner-only.",
+  create_category:
+    "Staff: create a feed category. A paid-tier, level, or read-only gate is owner-only. Returns the category list.",
+  create_announcement_draft:
+    "Staff: publish a post in the Announcements category WITHOUT emailing anyone. To email members, the owner then runs broadcast_announcement via preview_sensitive_action with this post_id.",
+  preview_sensitive_action:
+    "Owner only, step 1 of 2: validate a sensitive action and get a summary plus a single-use confirm_token (10 minutes). Nothing executes yet. action + payload: grant_tier {user_id, tier, duration_days (days or null=lifetime, required for paid), mode?, reason?}; revoke_tier {user_id, reason?}; ban_member {user_id, ban_days?, hide_content?, reason}; mute_member {user_id, duration_hours 1|24|168, reason}; broadcast_announcement {post_id} or {title, body, category_slug?}; upsert_plan_offer {tier premium|vip, duration_days 30|365|null, price_idr, active?, reason?}. user_id is the target member, never the actor.",
+  confirm_sensitive_action:
+    "Owner only, step 2 of 2: execute the sensitive action bound to confirm_token from preview_sensitive_action. Single-use, expires in 10 minutes, bound to the same owner and payload; a failed execution consumes the token, preview again.",
+};
+
+const writeHandlers: Record<string, Handler> = {
+  ...memberWriteHandlers,
+  ...staffWriteHandlers,
+  ...sensitiveHandlers,
+} as Record<string, Handler>;
+
+export function writeRoutes() {
+  return makeRoutes(writeHandlers, writeSchemas, writePermissions);
+}
+
+export function writeTools() {
+  return makeTools(writeHandlers, writeSchemas, WRITE_DESCRIPTIONS, writeDestructive);
 }

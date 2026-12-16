@@ -34,7 +34,7 @@ import {
   criticalChanges,
 } from "./rules";
 
-import { memberReadRoutes, memberReadTools } from "./mcp/tools";
+import { memberReadRoutes, memberReadTools, writeRoutes, writeTools } from "./mcp/tools";
 import { registerCommunityPaymentHandler } from "./payment-adapter";
 
 const store = () => import("./store");
@@ -625,11 +625,14 @@ export function createPlugin() {
           return f.listCategories();
         },
       },
-      // MCP member read tools (Contract 1): one thin private route per
-      // tool under mcp/<tool>; see src/mcp/tools.ts.
+      // MCP tools: member read (Contract 1) + Stages 1-3 writes
+      // (member/staff/owner-sensitive). One thin private route per
+      // tool under mcp/<tool>; see src/mcp/tools.ts. Adding tools
+      // requires fresh admin consent + enable in EmDash.
       ...memberReadRoutes(),
+      ...writeRoutes(),
     },
-    mcp: { tools: memberReadTools() },
+    mcp: { tools: { ...memberReadTools(), ...writeTools() } },
   } as never);
 }
 export default createPlugin;
