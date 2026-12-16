@@ -73,7 +73,9 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
   {order.status === "pending" && (
     <div class="pay-card">
       <p class="pay-amount">{formatIdr(order.method === "unselected" ? order.amount_idr : order.total)}</p>
-      {order.method === "unselected"
+      {order.proof_url
+        ? <p class="pay-note"><strong>Status: Proof submitted</strong> — waiting for admin confirmation. Do not transfer again.</p>
+        : order.method === "unselected"
         ? <p class="pay-note"><strong>Status: Pending</strong> — choose how to pay. Bank transfer adds a
             small unique code to the total so your payment is matched automatically. This order expires {expiresLabel}.</p>
         : <p class="pay-note"><strong>Status: Pending</strong> — waiting for your payment.
