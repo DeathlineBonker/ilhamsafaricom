@@ -1,23 +1,39 @@
 // Classroom data door (Slice 5).
-import { COMMUNITY_ID } from "./constants";
+import { COMMUNITY_ID, isStaffRole } from "./constants";
 import {
   gateForResource, gateLabel, isSafeUrl, normalizeGateInput, postGate,
-  requiredTierForGate, resolveGate, tiptapUrlsSafe,
+  resolveGate,
   type CourseRow, type GateSetInput, type GateTarget, type LessonRow, type ModuleRow,
-  type NormalizedGate, type TierSlot,
+  type NormalizedGate,
 } from "./rules";
 import { assertActiveMember, chunkBinds, getDb } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
 import { onLessonToggled } from "./gamification";
-import { tiptapJsonToPortable, portableToPlain, validatePortableText, normalizeRichBody } from "./portable";
-function lessonPt(bodyJson?: string): { body_pt: string; body: string } { if (!bodyJson) return { body_pt: "", body: "" }; try { const pt = tiptapJsonToPortable(JSON.parse(bodyJson)); const v = validatePortableText(pt, "lesson"); return v.ok ? { body_pt: JSON.stringify(v.value), body: portableToPlain(v.value) } : { body_pt: "", body: "" }; } catch { return { body_pt: "", body: "" }; } }
+import { portableToPlain, validatePortableText, normalizeRichBody } from "./portable";
+// body_pt is the one stored rich format (D6); plain body is its
+// projection. Invalid PT stores empty, exactly as the old TipTap-JSON
+// path did — the admin editor always sends validated PT.
+function lessonPt(bodyPt?: string): { body_pt: string; body: string } {
+  if (!bodyPt) return { body_pt: "", body: "" };
+  try {
+    const v = validatePortableText(JSON.parse(bodyPt), "lesson");
+    return v.ok ? { body_pt: JSON.stringify(v.value), body: portableToPlain(v.value) } : { body_pt: "", body: "" };
+  } catch { return { body_pt: "", body: "" }; }
+}
 
-function assertLessonUrls(bodyJson?: string, videoUrl?: string) {
+function assertLessonUrls(bodyPt?: string, videoUrl?: string) {
   if (videoUrl && !isSafeUrl(videoUrl)) throw new Error("Video URL must be http(s)");
-  if (bodyJson) {
+  if (bodyPt) {
     let parsed: unknown;
-    try { parsed = JSON.parse(bodyJson); } catch { throw new Error("Lesson content is invalid"); }
-    if (!tiptapUrlsSafe(parsed)) throw new Error("Lesson links/images must be http(s) URLs");
+    try { parsed = JSON.parse(bodyPt); } catch { throw new Error("Lesson content is invalid"); }
+    const unsafe = (node: unknown): boolean => {
+      if (!node || typeof node !== "object") return false;
+      const n = node as Record<string, unknown>;
+      for (const key of ["href", "src"])
+        if (typeof n[key] === "string" && n[key] && !isSafeUrl(n[key] as string)) return true;
+      return Object.values(n).some((v) => Array.isArray(v) ? v.some(unsafe) : unsafe(v));
+    };
+    if (unsafe(parsed)) throw new Error("Lesson links/images must be http(s) URLs");
   }
 }
 
@@ -25,7 +41,7 @@ export async function listCourses(userId: string | null): Promise<CourseRow[]> {
   const db = await getDb();
   const rows = await db
     .prepare(
-      `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.required_tier, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order,
+      `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order,
               (SELECT COUNT(*) FROM community_progress p3 JOIN community_lessons l3 ON l3.id = p3.lesson_id WHERE l3.course_id = c.id) AS completions,
               (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
               (SELECT COUNT(*) FROM community_progress p
@@ -69,7 +85,7 @@ export async function searchCourses(
     ? "bm25(community_courses_fts, 0, 4.0, 1.0) ASC, c.sort_order, c.created_at"
     : "c.sort_order, c.created_at";
   const rows = await db.prepare(
-    `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.required_tier, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order,
+    `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order,
             (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
             (SELECT COUNT(*) FROM community_progress p
                JOIN community_lessons l2 ON l2.id = p.lesson_id
@@ -87,7 +103,7 @@ export async function hydrateSearchCourses(ids: string[], userId: string | null)
   if (!ids.length) return [];
   const db = await getDb();
   const rows = await db.prepare(
-    `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.required_tier, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order,
+    `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order,
             (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
             (SELECT COUNT(*) FROM community_progress p
                JOIN community_lessons l2 ON l2.id = p.lesson_id
@@ -104,7 +120,7 @@ export async function getCourse(id: string, userId: string | null): Promise<Cour
   const db = await getDb();
   return db
     .prepare(
-      `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.required_tier, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order,
+      `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order,
               (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
               (SELECT COUNT(*) FROM community_progress p
                  JOIN community_lessons l2 ON l2.id = p.lesson_id
@@ -114,6 +130,22 @@ export async function getCourse(id: string, userId: string | null): Promise<Cour
     )
     .bind(userId ?? "", COMMUNITY_ID, id)
     .first<CourseRow>();
+}
+
+/** Admin lesson list: includes body_pt so the editor can prefill.
+ *  Member listLessons stays slim (no body leak to locked readers). */
+export async function listLessonsAdmin(courseId: string): Promise<LessonRow[]> {
+  const db = await getDb();
+  const rows = await db
+    .prepare(
+      `SELECT l.id, l.course_id, l.module_id, l.title, l.body_pt, l.video_url, l.gate_tier, l.gate_level, l.gate_mode,
+              0 AS done
+       FROM community_lessons l WHERE l.course_id = ?
+       ORDER BY l.sort_order, l.created_at`,
+    )
+    .bind(courseId)
+    .all<LessonRow>();
+  return rows.results ?? [];
 }
 
 export async function listLessons(courseId: string, userId: string | null): Promise<LessonRow[]> {
@@ -160,14 +192,14 @@ export function lessonNeighbors<T extends { id: string }>(
 // fields only, not every lesson's rich text).
 export async function getLessonBody(
   id: string,
-): Promise<{ body: string; body_json: string; body_pt: string } | null> {
+): Promise<{ body: string; body_pt: string } | null> {
   const db = await getDb();
-  return db.prepare("SELECT body, body_json, body_pt FROM community_lessons WHERE id = ?")
-    .bind(id).first<{ body: string; body_json: string; body_pt: string }>();
+  return db.prepare("SELECT body, body_pt FROM community_lessons WHERE id = ?")
+    .bind(id).first<{ body: string; body_pt: string }>();
 }
 
 export async function createCourse(input: {
-  title: string; description?: string; description_pt?: string; required_tier: TierSlot; cover_url?: string; status?: string;
+  title: string; description?: string; description_pt?: string; gate_tier?: string; cover_url?: string; status?: string;
 }): Promise<{ id: string }> {
   if (input.cover_url && !isSafeUrl(input.cover_url)) throw new Error("Cover must be an http(s) or site-relative URL");
   const db = await getDb();
@@ -176,11 +208,11 @@ export async function createCourse(input: {
   const rich = normalizeRichBody(input.description ?? "", input.description_pt, "admin");
   await db
     .prepare(
-      `INSERT INTO community_courses (id, community_id, title, description, description_pt, cover_url, required_tier, gate_tier, gate_level, gate_mode, sort_order, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'custom', (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_courses WHERE community_id = ?), ?, ?)`,
+      `INSERT INTO community_courses (id, community_id, title, description, description_pt, cover_url, gate_tier, gate_level, gate_mode, sort_order, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'custom', (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_courses WHERE community_id = ?), ?, ?)`,
     )
-    .bind(id, COMMUNITY_ID, input.title, rich.body, rich.body_pt, input.cover_url ?? "", input.required_tier,
-      input.required_tier === "standard" ? "member" : input.required_tier,
+    .bind(id, COMMUNITY_ID, input.title, rich.body, rich.body_pt, input.cover_url ?? "",
+      !input.gate_tier || input.gate_tier === "standard" ? "member" : input.gate_tier,
       COMMUNITY_ID, input.status ?? "published", new Date().toISOString())
     .run();
   return { id };
@@ -222,7 +254,10 @@ export function courseAdminWhere(q: CourseAdminQuery): { where: string; binds: u
     binds.push(like, like);
   }
   if (q.status) { clauses.push("c.status = ?"); binds.push(q.status); }
-  if (q.tier) { clauses.push("c.required_tier = ?"); binds.push(q.tier); }
+  if (q.tier) {
+    if (q.tier === "standard") clauses.push("(c.gate_tier IS NULL OR c.gate_tier IN ('free', 'member', 'standard'))");
+    else { clauses.push("c.gate_tier = ?"); binds.push(q.tier); }
+  }
   return { where: clauses.join(" AND "), binds };
 }
 
@@ -232,7 +267,7 @@ export function clampPage(total: number, page: number, pageSize: number): { page
   return { page: Math.min(Math.max(1, Math.floor(page) || 1), pages), pages };
 }
 
-const ADMIN_SELECT = `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.required_tier, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order,
+const ADMIN_SELECT = `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order,
               (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
               0 AS done_count,
               (SELECT COUNT(*) FROM community_progress p
@@ -290,17 +325,16 @@ export async function bulkCourses(
 
 export async function updateCourse(
   id: string,
-  input: { title: string; description?: string; description_pt?: string; required_tier: TierSlot; cover_url?: string; status?: string },
+  input: { title: string; description?: string; description_pt?: string; cover_url?: string; status?: string },
 ): Promise<{ id: string }> {
   if (input.cover_url && !isSafeUrl(input.cover_url)) throw new Error("Cover must be an http(s) or site-relative URL");
   const db = await getDb();
   const rich = normalizeRichBody(input.description ?? "", input.description_pt, "admin");
   // Gate Stage 2: gate.set owns gate_*; a course-form save must never
-  // clobber a one-click gate change, so required_tier mirrors the gate.
+  // clobber a one-click gate change.
   await db
     .prepare(`UPDATE community_courses SET title = ?, description = ?, description_pt = ?, cover_url = ?,
-              status = COALESCE(?, status),
-              required_tier = CASE gate_tier WHEN 'premium' THEN 'premium' WHEN 'vip' THEN 'vip' ELSE 'standard' END
+              status = COALESCE(?, status)
               WHERE id = ?`)
     .bind(input.title, rich.body, rich.body_pt, input.cover_url ?? "", input.status ?? null, id)
     .run();
@@ -334,8 +368,8 @@ export async function setGate(
   const gate = normalizeGateInput(target, input);
   if (target === "course") {
     await db.prepare(
-      "UPDATE community_courses SET gate_tier = ?, gate_level = ?, gate_mode = 'custom', required_tier = ? WHERE id = ?",
-    ).bind(gate.gate_tier, gate.gate_level, requiredTierForGate(gate.gate_tier), id).run();
+      "UPDATE community_courses SET gate_tier = ?, gate_level = ?, gate_mode = 'custom' WHERE id = ?",
+    ).bind(gate.gate_tier, gate.gate_level, id).run();
   } else {
     await db.prepare(`UPDATE ${table} SET gate_tier = ?, gate_level = ?, gate_mode = ? WHERE id = ?`)
       .bind(gate.gate_tier, gate.gate_level, gate.gate_mode, id).run();
@@ -498,17 +532,17 @@ export async function deleteModule(id: string): Promise<void> {
 }
 
 export async function createLesson(input: {
-  course_id: string; module_id?: string; title: string; body?: string; body_json?: string; video_url?: string;
+  course_id: string; module_id?: string; title: string; body?: string; body_pt?: string; video_url?: string;
 }): Promise<{ id: string }> {
-  assertLessonUrls(input.body_json, input.video_url);
+  assertLessonUrls(input.body_pt, input.video_url);
   const db = await getDb();
   const id = crypto.randomUUID();
   await db
     .prepare(
-      `INSERT INTO community_lessons (id, community_id, course_id, module_id, title, body, body_pt, body_json, video_url, sort_order, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_lessons WHERE course_id = ?), ?)`,
+      `INSERT INTO community_lessons (id, community_id, course_id, module_id, title, body, body_pt, video_url, sort_order, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_lessons WHERE course_id = ?), ?)`,
     )
-    .bind(id, COMMUNITY_ID, input.course_id, input.module_id ?? null, input.title, lessonPt(input.body_json).body || (input.body ?? ""), lessonPt(input.body_json).body_pt, input.body_json ?? "", input.video_url ?? "", input.course_id, new Date().toISOString())
+    .bind(id, COMMUNITY_ID, input.course_id, input.module_id ?? null, input.title, lessonPt(input.body_pt).body || (input.body ?? ""), lessonPt(input.body_pt).body_pt, input.video_url ?? "", input.course_id, new Date().toISOString())
     .run();
   return { id };
 }
@@ -531,7 +565,7 @@ export async function toggleProgress(
   const db = await getDb();
   const lesson = await db.prepare(
     `SELECT l.course_id, l.module_id, l.gate_tier, l.gate_level, l.gate_mode,
-            c.required_tier, c.gate_tier AS c_gate_tier, c.gate_level AS c_gate_level, c.gate_mode AS c_gate_mode,
+            c.gate_tier AS c_gate_tier, c.gate_level AS c_gate_level, c.gate_mode AS c_gate_mode,
             m.gate_tier AS m_gate_tier, m.gate_level AS m_gate_level, m.gate_mode AS m_gate_mode
      FROM community_lessons l
      JOIN community_courses c ON c.id = l.course_id
@@ -549,10 +583,10 @@ export async function toggleProgress(
       .bind(userId, lessonId).run();
   } else {
     await assertPlanCanWrite(userId, user.role ?? 0);
-    if ((user.role ?? 0) < 20) {
+    if (!isStaffRole(user.role)) {
       const ctx = await gateContext(userId);
       const gate = resolveGate([
-        { required_tier: lesson.required_tier, gate_tier: lesson.c_gate_tier, gate_level: lesson.c_gate_level, gate_mode: lesson.c_gate_mode },
+        { gate_tier: lesson.c_gate_tier, gate_level: lesson.c_gate_level, gate_mode: lesson.c_gate_mode },
         { gate_tier: lesson.m_gate_tier, gate_level: lesson.m_gate_level, gate_mode: lesson.m_gate_mode },
         { gate_tier: lesson.gate_tier, gate_level: lesson.gate_level, gate_mode: lesson.gate_mode },
       ], { loggedIn: true, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
@@ -609,12 +643,12 @@ export async function createModule(courseId: string, title: string): Promise<{ i
 
 export async function updateLesson(
   id: string,
-  input: { title: string; body_json?: string; video_url?: string; module_id?: string },
+  input: { title: string; body_pt?: string; video_url?: string; module_id?: string },
 ): Promise<void> {
-  assertLessonUrls(input.body_json, input.video_url);
+  assertLessonUrls(input.body_pt, input.video_url);
   const db = await getDb();
-  await db.prepare("UPDATE community_lessons SET title = ?, body = ?, body_pt = ?, body_json = ?, video_url = ?, module_id = ? WHERE id = ?")
-    .bind(input.title, lessonPt(input.body_json).body, lessonPt(input.body_json).body_pt, input.body_json ?? "", input.video_url ?? "", input.module_id || null, id).run();
+  await db.prepare("UPDATE community_lessons SET title = ?, body = ?, body_pt = ?, video_url = ?, module_id = ? WHERE id = ?")
+    .bind(input.title, lessonPt(input.body_pt).body, lessonPt(input.body_pt).body_pt, input.video_url ?? "", input.module_id || null, id).run();
 }
 
 // Duplicate a course (draft copy, modules+lessons copied, no progress).
@@ -624,9 +658,9 @@ export async function duplicateCourse(id: string): Promise<{ id: string } | null
   if (!src) return null;
   const newId = crypto.randomUUID(); const now = new Date().toISOString();
   await db.prepare(
-    `INSERT INTO community_courses (id, community_id, title, description, description_pt, cover_url, required_tier, gate_tier, gate_level, gate_mode, sort_order, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_courses WHERE community_id = ?), 'draft', ?)`,
-  ).bind(newId, COMMUNITY_ID, `${src.title} (copy)`, src.description, src.description_pt ?? "", src.cover_url, src.required_tier,
+    `INSERT INTO community_courses (id, community_id, title, description, description_pt, cover_url, gate_tier, gate_level, gate_mode, sort_order, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_courses WHERE community_id = ?), 'draft', ?)`,
+  ).bind(newId, COMMUNITY_ID, `${src.title} (copy)`, src.description, src.description_pt ?? "", src.cover_url,
     src.gate_tier ?? null, src.gate_level ?? 0, src.gate_mode ?? "custom", COMMUNITY_ID, now).run();
   const mods = (await db.prepare("SELECT * FROM community_modules WHERE course_id = ? ORDER BY sort_order, created_at").bind(id).all<any>()).results ?? [];
   const modMap = new Map<string, string>();
@@ -638,10 +672,10 @@ export async function duplicateCourse(id: string): Promise<{ id: string } | null
   const less = (await db.prepare("SELECT * FROM community_lessons WHERE course_id = ? ORDER BY sort_order, created_at").bind(id).all<any>()).results ?? [];
   for (const l of less) {
     await db.prepare(
-      `INSERT INTO community_lessons (id, community_id, course_id, module_id, title, body, body_pt, body_json, video_url, gate_tier, gate_level, gate_mode, sort_order, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO community_lessons (id, community_id, course_id, module_id, title, body, body_pt, video_url, gate_tier, gate_level, gate_mode, sort_order, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(crypto.randomUUID(), COMMUNITY_ID, newId, l.module_id ? modMap.get(l.module_id) ?? null : null,
-      l.title, l.body, l.body_pt ?? "", l.body_json, l.video_url, l.gate_tier ?? null, l.gate_level ?? 0, l.gate_mode ?? "inherit", l.sort_order, now).run();
+      l.title, l.body, l.body_pt ?? "", l.video_url, l.gate_tier ?? null, l.gate_level ?? 0, l.gate_mode ?? "inherit", l.sort_order, now).run();
   }
   return { id: newId };
 }
@@ -652,10 +686,10 @@ export async function duplicateLesson(id: string): Promise<{ id: string; course_
   if (!src) return null;
   const newId = crypto.randomUUID();
   await db.prepare(
-    `INSERT INTO community_lessons (id, community_id, course_id, module_id, title, body, body_pt, body_json, video_url, gate_tier, gate_level, gate_mode, sort_order, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_lessons WHERE course_id = ?), ?)`,
+    `INSERT INTO community_lessons (id, community_id, course_id, module_id, title, body, body_pt, video_url, gate_tier, gate_level, gate_mode, sort_order, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_lessons WHERE course_id = ?), ?)`,
   ).bind(newId, COMMUNITY_ID, src.course_id, src.module_id, `${src.title} (copy)`,
-    src.body, src.body_pt ?? "", src.body_json, src.video_url, src.gate_tier ?? null, src.gate_level ?? 0, src.gate_mode ?? "inherit", src.course_id, new Date().toISOString()).run();
+    src.body, src.body_pt ?? "", src.video_url, src.gate_tier ?? null, src.gate_level ?? 0, src.gate_mode ?? "inherit", src.course_id, new Date().toISOString()).run();
   return { id: newId, course_id: src.course_id };
 }
 
@@ -683,10 +717,10 @@ export async function searchResources(query: string): Promise<ResourceHit[]> {
       FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id
       WHERE p.community_id = ? AND p.status = 'published' AND (p.title LIKE ? OR p.id = ?)
       ORDER BY p.created_at DESC LIMIT 5`).bind(COMMUNITY_ID, like, query.trim()).all<any>(),
-    db.prepare(`SELECT id, title, required_tier, gate_tier, gate_level FROM community_events
+    db.prepare(`SELECT id, title, gate_tier, gate_level FROM community_events
       WHERE community_id = ? AND (title LIKE ? OR id = ?) ORDER BY starts_at DESC LIMIT 5`)
       .bind(COMMUNITY_ID, like, query.trim()).all<any>(),
-    db.prepare(`SELECT id, title, required_tier, gate_tier, gate_level FROM community_quests
+    db.prepare(`SELECT id, title, gate_tier, gate_level FROM community_quests
       WHERE community_id = ? AND (title LIKE ? OR id = ?) ORDER BY created_at DESC LIMIT 5`)
       .bind(COMMUNITY_ID, like, query.trim()).all<any>(),
   ]);
@@ -737,7 +771,7 @@ export async function mentionLocks(
     } else if (m.kind === "event" || m.kind === "quest") {
       const table = m.kind === "event" ? "community_events" : "community_quests";
       const row = await db.prepare(
-        `SELECT required_tier, gate_tier, gate_level FROM ${table} WHERE id = ?`,
+        `SELECT gate_tier, gate_level FROM ${table} WHERE id = ?`,
       ).bind(m.id).first<any>();
       if (!row) { locked.add(key); continue; }
       const gate = gateForResource(row);
@@ -774,7 +808,7 @@ export async function getLessonWithCourse(lessonId: string): Promise<{
   ).bind(lessonId).first<LessonRow>();
   if (!lesson) return null;
   const course = await db.prepare(
-    `SELECT id, title, description, description_pt, cover_url, required_tier, gate_tier, gate_level, gate_mode, status,
+    `SELECT id, title, description, description_pt, cover_url, gate_tier, gate_level, gate_mode, status,
             sort_order, 0 AS lesson_count, 0 AS done_count, 0 AS completions
      FROM community_courses WHERE id = ? AND community_id = ?`,
   ).bind(lesson.course_id, COMMUNITY_ID).first<CourseRow>();

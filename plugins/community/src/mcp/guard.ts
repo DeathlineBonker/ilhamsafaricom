@@ -2,7 +2,7 @@
 // sensitive-field filtering for MCP tools live. Identity comes only from
 // ctx.user (resolved by the EmDash host); never from tool input.
 // No auto-join: calling a read tool never creates a membership.
-import { COMMUNITY_SLUG } from "../constants";
+import { COMMUNITY_SLUG, isStaffRole, isAdminRole } from "../constants";
 import {
   canReadInside, canReadPublic, gateForResource, postGate, resolveGate, safeErrorMessage,
   type Community, type CourseRow, type EventRow, type GateActor,
@@ -65,10 +65,10 @@ export async function resolveCaller(ctx: any): Promise<Caller> {
   return {
     userId,
     role,
-    staff: role >= 20,
+    staff: isStaffRole(role),
     community: community!,
     status,
-    activeMember: status === "active" || role >= 20,
+    activeMember: status === "active" || isStaffRole(role),
     gate,
   };
 }
@@ -95,7 +95,7 @@ export function assertActiveMemberCaller(c: Caller): void {
 /** Staff gate for Stage 2 write tools (handler-level defense in depth;
  *  the route permission plugins:manage is also checked by the host). */
 export function assertStaffCaller(c: Caller): void {
-  if (c.role < 20)
+  if (!isStaffRole(c.role))
     fail("FORBIDDEN", "Staff only.");
 }
 
@@ -103,7 +103,7 @@ export function assertStaffCaller(c: Caller): void {
  *  explicit community owner (currentOwnerId). Role alone is not enough
  *  — same rule as tier/billing authority in the plugin routes. */
 export async function assertOwnerCaller(c: Caller): Promise<string> {
-  if (c.role < 50)
+  if (!isAdminRole(c.role))
     fail("FORBIDDEN", "Only the community owner can do this.");
   const ownerId = await currentOwnerId();
   if (!ownerId || c.userId !== ownerId)
@@ -225,7 +225,7 @@ export function publicCourse(course: CourseRow, c: Caller) {
     description: course.description,
     description_pt: portableOrNull(course.description_pt),
     cover_url: course.cover_url,
-    required_tier: course.required_tier,
+    gate_tier: course.gate_tier ?? "member",
     gate: gate.gate,
     allowed: gate.allowed,
     deny_reason: gate.denyReason,

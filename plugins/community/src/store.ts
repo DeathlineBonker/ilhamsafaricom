@@ -1,6 +1,6 @@
 // The one door to community data (data layer B: plugin-owned D1 tables).
 // Astro pages and plugin routes both go through here; no SQL anywhere else.
-import { COMMUNITY_ID } from "./constants";
+import { COMMUNITY_ID, isStaffRole, isAdminRole, staffRoleSql } from "./constants";
 import { avatarUrlFromIdentity, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
 import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
 
@@ -113,7 +113,7 @@ export async function assertActiveMember(user: { id: string; role?: number }): P
   ]);
   if (ban || status === "banned")
     throw new Error("Your membership is not active.");
-  if ((user.role ?? 0) >= 20) return;
+  if (isStaffRole(user.role)) return;
   if (!writeAllowed(user.role ?? 0, status))
     throw new Error("Your membership is not active.");
 }
@@ -175,7 +175,7 @@ export async function ensureMember(
     const writes: Promise<unknown>[] = [];
     // Claim explicit ownership if unset (fresh DB): first active
     // member to arrive becomes owner; atomic, never overwrites.
-    if (row.status === "active" && (user.role ?? 0) >= 50 && !row.owner_user_id) {
+    if (row.status === "active" && isAdminRole(user.role) && !row.owner_user_id) {
       writes.push(db.prepare(
         "UPDATE community SET owner_user_id = ? WHERE id = ? AND owner_user_id IS NULL",
       ).bind(user.id, communityId).run());
@@ -191,11 +191,11 @@ export async function ensureMember(
     if (writes.length) await Promise.all(writes);
     return row.status;
   }
-  const mayCreate = opts.explicitJoin || (user.role ?? 0) >= 20; // no silent auto-join: explicit JOIN click (staff ensure for Manage)
+  const mayCreate = opts.explicitJoin || isStaffRole(user.role); // no silent auto-join: explicit JOIN click (staff ensure for Manage)
   if (!mayCreate) return null;
   // Raid mode pauses NEW joins (existing members/staff unaffected),
   // unless the join door verified a Turnstile token (Contract 4).
-  if ((user.role ?? 0) < 20 && !opts.raidVerified) {
+  if (!isStaffRole(user.role) && !opts.raidVerified) {
     const raid = await db.prepare("SELECT raid_mode FROM community WHERE id = ?")
       .bind(communityId).first<{ raid_mode: number }>().catch(() => null);
     if (raid?.raid_mode === 1) return "raid-paused";
@@ -210,7 +210,7 @@ export async function ensureMember(
     ).bind(`${communityId}:${user.id}`, communityId, user.id, user.email ?? "", now, user.role ?? 0, flagged ? 1 : 0).run(),
     profileUpsert.run(),
   ]);
-  if ((user.role ?? 0) >= 50) await db.prepare(
+  if (isAdminRole(user.role)) await db.prepare(
     "UPDATE community SET owner_user_id = ? WHERE id = ? AND owner_user_id IS NULL",
   ).bind(user.id, communityId).run();
   // Phase 2 welcome email (queued, deduped per member, best-effort).
@@ -360,7 +360,7 @@ export async function railData(knownMemberCount?: number) {
     db.prepare(
       `SELECT COUNT(*) AS n FROM community_memberships m
        WHERE m.community_id = ? AND m.status = 'active'
-         AND (m.staff_role >= 20 OR m.user_id = ${ownerUserIdSql("m.community_id")})`,
+         AND (${staffRoleSql("m.staff_role")} OR m.user_id = ${ownerUserIdSql("m.community_id")})`,
     ).bind(COMMUNITY_ID).first<{ n: number }>(),
     knownMemberCount === undefined
       ? db.prepare("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active'")
@@ -483,7 +483,7 @@ export async function transferOwnership(
   ).bind(COMMUNITY_ID, newOwnerId).first<{ status: string; staff_role: number }>();
   if (!target || target.status !== "active")
     return { ok: false, error: "New owner must be an active member" };
-  if ((target.staff_role ?? 0) < 50)
+  if (!isAdminRole(target.staff_role))
     return { ok: false, error: "New owner must be an EmDash Admin (role 50)" };
   // Guard on the owner we checked, so a concurrent transfer cannot be
   // silently overwritten by a stale actor.

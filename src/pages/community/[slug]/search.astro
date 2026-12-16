@@ -5,7 +5,7 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import PostCard from "../../../components/community/PostCard.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { hydrateSearchPosts, listPosts } from "../../../../plugins/community/src/feed";
 import { hydrateSearchCourses, searchCourses } from "../../../../plugins/community/src/classroom";
 import { hydrateSearchMembers, listMembers } from "../../../../plugins/community/src/members";
@@ -29,7 +29,7 @@ const user = Astro.locals.user;
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const memberStatus = user ? await ensureMember(community.id, user, {}) : null;
 if (!canReadPublic(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
 const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
 const tabParam = Astro.url.searchParams.get("t");
 const tab = tabParam === "classroom" || tabParam === "members" ? tabParam : "community";
@@ -45,7 +45,7 @@ const ctx = await gateContext(user?.id ?? null, { overrides: false });
 // Orchestrate step 1: hot-query IDs cached in KV 45s per audience;
 // hits re-hydrate through D1 gate clauses (see search-cache.ts).
 const viewer = { userId: user?.id, tier: ctx.tier, level: ctx.level,
-  activeMember: ctx.activeMember, staff: (user?.role ?? 0) >= 20 };
+  activeMember: ctx.activeMember, staff: isStaffRole(user?.role) };
 const cacheKey = q ? searchCacheKey(q, tab, pageParam,
   { activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff: viewer.staff }) : null;
 const searchKv = cacheKey ? searchKvFromEnv(await getEnv().catch(() => null)) : null;
@@ -118,7 +118,7 @@ const href = (t: string, p = 1) =>
   {!q && <p class="sr__empty">Search posts, courses{isActiveMember ? " and members" : ""}.</p>}
   {q && tab === "community" && (feed.posts.length === 0
     ? <p class="sr__empty">0 results for "{q}"</p>
-    : <div class="sr__list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={(user?.role ?? 0) >= 20} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />)}</div>)}
+    : <div class="sr__list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={isStaffRole(user?.role)} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />)}</div>)}
   {q && tab === "classroom" && (courses.length === 0
     ? <p class="sr__empty">0 results for "{q}"</p>
     : <div class="sr__list">{courses.map((c) => (

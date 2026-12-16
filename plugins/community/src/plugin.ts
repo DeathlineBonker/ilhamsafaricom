@@ -331,24 +331,25 @@ export function createPlugin() {
             return c.listCoursesAdminPage({ search: i.search, status: i.status, tier: i.tier, page: i.page, page_size: i.page_size });
           if (i.action === "get-course" && i.course_id) return c.getCourseAdmin(i.course_id);
           if (i.action === "create-course" && i.title) {
-            // Gate = value authority: staff create Standard, owner gates.
-            if ((i.required_tier ?? "standard") !== "standard") {
+            // Gate = value authority: staff create member-gated, owner gates.
+            if (i.gate_tier && i.gate_tier !== "member" && i.gate_tier !== "standard") {
               const at = await adminTeam();
               if (!at.canSetGate(await at.actorContext(String(ctx.user?.id ?? ""), ctx.user?.role ?? 0)))
                 throw new Error("Only the community owner can set access gates.");
             }
-            const out = await c.createCourse({ title: i.title, description: i.description, description_pt: i.description_pt, required_tier: i.required_tier ?? "standard", cover_url: i.cover_url, status: i.status });
+            const out = await c.createCourse({ title: i.title, description: i.description, description_pt: i.description_pt, gate_tier: i.gate_tier, cover_url: i.cover_url, status: i.status });
             await (await members()).logAdmin(String(ctx.user?.id ?? "admin"), "course.create", String((out as any)?.id ?? i.title), i.title, String((i as any).reason ?? ""));
             return out;
           }
           if (i.action === "update-course" && i.course_id && i.title) {
-            const existing = await c.getCourseAdmin(i.course_id) as { required_tier?: string } | null;
-            if (existing && (i.required_tier ?? "standard") !== (existing.required_tier ?? "standard")) {
+            const existing = await c.getCourseAdmin(i.course_id) as { gate_tier?: string | null } | null;
+            const wantedGate = !i.gate_tier || i.gate_tier === "standard" ? "member" : i.gate_tier;
+            if (existing && wantedGate !== (existing.gate_tier ?? "member")) {
               const at = await adminTeam();
               if (!at.canSetGate(await at.actorContext(String(ctx.user?.id ?? ""), ctx.user?.role ?? 0)))
                 throw new Error("Only the community owner can set access gates.");
             }
-            const out = await c.updateCourse(i.course_id, { title: i.title, description: i.description, description_pt: i.description_pt, required_tier: i.required_tier ?? "standard", cover_url: i.cover_url, status: i.status });
+            const out = await c.updateCourse(i.course_id, { title: i.title, description: i.description, description_pt: i.description_pt, cover_url: i.cover_url, status: i.status });
             await (await members()).logAdmin(String(ctx.user?.id ?? "admin"), "course.update", i.course_id, i.title, String((i as any).reason ?? ""));
             return out;
           }
@@ -411,7 +412,7 @@ export function createPlugin() {
             return out;
           }
           if (i.action === "create-lesson" && i.course_id && i.title) {
-            const out = await c.createLesson({ course_id: i.course_id, module_id: i.module_id, title: i.title, body: i.body, body_json: i.body_json, video_url: i.video_url });
+            const out = await c.createLesson({ course_id: i.course_id, module_id: i.module_id, title: i.title, body: i.body, body_pt: i.body_pt, video_url: i.video_url });
             await (await members()).logAdmin(String(ctx.user?.id ?? "admin"), "lesson.create", String((out as any)?.id ?? i.title), i.title, String((i as any).reason ?? ""));
             return out;
           }
@@ -424,9 +425,9 @@ export function createPlugin() {
             return out;
           }
           if (i.action === "list-modules" && i.course_id) return c.listModules(i.course_id);
-          if (i.action === "list-lessons" && i.course_id) return c.listLessons(i.course_id, null);
+          if (i.action === "list-lessons" && i.course_id) return c.listLessonsAdmin(i.course_id);
           if (i.action === "update-lesson" && i.lesson_id && i.title) {
-            await c.updateLesson(i.lesson_id, { title: i.title, body_json: i.body_json, video_url: i.video_url, module_id: i.module_id });
+            await c.updateLesson(i.lesson_id, { title: i.title, body_pt: i.body_pt, video_url: i.video_url, module_id: i.module_id });
             await (await members()).logAdmin(String(ctx.user?.id ?? "admin"), "lesson.update", i.lesson_id, i.title, String((i as any).reason ?? ""));
             return { id: i.lesson_id };
           }
@@ -443,7 +444,7 @@ export function createPlugin() {
           const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
           if (i.action === "create" || i.action === "update") {
             // Staff edit content; changing who can access is owner-only.
-            const gateTier = i.gate_tier ?? (i.required_tier && i.required_tier !== "standard" ? i.required_tier : "member");
+            const gateTier = i.gate_tier ?? "member";
             let gateChanged = gateTier !== "member" || (i.gate_level ?? 0) !== 0;
             if (i.action === "update" && i.id) {
               const cur = (await e.listEventsAdmin()).find((x: any) => x.id === i.id) as any;
@@ -482,7 +483,7 @@ export function createPlugin() {
           const g = await gamification();
           const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
           if (i.action === "create" || i.action === "update") {
-            const gateTier = i.gate_tier ?? (i.required_tier && i.required_tier !== "standard" ? i.required_tier : "member");
+            const gateTier = i.gate_tier ?? "member";
             let gateChanged = gateTier !== "member" || (i.gate_level ?? 0) !== 0;
             if (i.action === "update" && i.id) {
               const cur = (await g.listQuestsAdmin()).find((x: any) => x.id === i.id) as any;

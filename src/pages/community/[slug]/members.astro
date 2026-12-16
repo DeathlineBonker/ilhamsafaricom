@@ -6,7 +6,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { directoryCounts, listDirectory, type DirectoryFilter } from "../../../../plugins/community/src/gamification";
 import {
   TIER_LABELS, directoryRoleLabel, levelForPoints, levelTitle, pointsToNextLevel,
@@ -23,7 +23,7 @@ const user = Astro.locals.user;
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const memberStatus = user ? await ensureMember(community.id, user) : null;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
 const q = (Astro.url.searchParams.get("q") ?? "").slice(0, 80);
 if (q) {
   const rl = await checkRateLimits(await getEnv(), "search", { userId: user?.id, ip: clientIp(Astro.request) });
@@ -43,7 +43,7 @@ const pillHref = (t: string, page = 1) => {
   return `${COMMUNITY_PATH}/members${s ? `?${s}` : ""}`;
 };
 const filterKey = filter === "admins" ? "admin" : "members";
-const isStaff = (user?.role ?? 0) >= 20;
+const isStaff = isStaffRole(user?.role);
 ---
 
 <CommunityLayout viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Members" community={community} memberCount={counts.members}
@@ -61,14 +61,14 @@ const isStaff = (user?.role ?? 0) >= 20;
   </div>
   <form class="search" method="get">
     {filter === "admins" && <input type="hidden" name="t" value="admin" />}
-    <input type="search" name="q" value={q} placeholder="Search members" aria-label="Search members" />
+    <input class="cm-input" type="search" name="q" value={q} placeholder="Search members" aria-label="Search members" />
     
     {q && <a class="clear" href={pillHref(filter === "admins" ? "admin" : "members")}>Clear</a>}
   </form>
   {members.length === 0 ? (
-    <p class="empty">{q ? `No members match "${q}".` : "No members yet."}</p>
+    <p class="cm-empty">{q ? `No members match "${q}".` : "No members yet."}</p>
   ) : (
-    <div class="card">
+    <div class="cm-card">
       {members.map((m) => {
         const label = directoryRoleLabel(m.is_owner, m.staff_role);
         return (
@@ -149,6 +149,7 @@ const isStaff = (user?.role ?? 0) >= 20;
 </CommunityLayout>
 
 <script>
+  import { api } from "../../../../plugins/community/src/member-api";
   document.querySelectorAll("[data-member]").forEach((el) => {
     el.addEventListener("click", () => {
       const dlg = document.getElementById(`member-${(el as HTMLElement).dataset.member}`) as HTMLDialogElement | null;
@@ -178,10 +179,9 @@ const isStaff = (user?.role ?? 0) >= 20;
       }
       sel.disabled = true;
       try {
-        const res = await fetch("/_emdash/api/plugins/community/tiers", {
+        const res = await api("/_emdash/api/plugins/community/tiers", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-          body: JSON.stringify({ action: "assign", user_id: sel.dataset.tierAssign, slot: sel.value, duration_days: durationDays }),
+                    body: JSON.stringify({ action: "assign", user_id: sel.dataset.tierAssign, slot: sel.value, duration_days: durationDays }),
         });
         const doc = (await res.json().catch(() => null)) as { success?: boolean; error?: { message?: string } } | null;
         if (!res.ok || !doc?.success) throw new Error(doc?.error?.message || `Request failed (${res.status})`);
@@ -206,10 +206,10 @@ const isStaff = (user?.role ?? 0) >= 20;
   .pill--active span { opacity: 0.8; }
   .invite { font: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0.04em; padding: 9px 20px; border-radius: 8px; border: 0; cursor: pointer; background: var(--color-highlight); color: #1c1a18; flex: none; }
   .search { display: flex; gap: 8px; align-items: center; margin-bottom: 16px; }
-  .search input[type="search"] { flex: 1; min-width: 0; min-height: 44px; box-sizing: border-box; font: inherit; padding: 10px 14px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; }
+  .search .cm-input { flex: 1; min-width: 0; } /* input skin: .cm-input primitive (D4) */
   .search button { font: inherit; font-weight: 650; padding: 10px 18px; border-radius: 10px; border: 0; cursor: pointer; background: #3f5244; color: #fbf9f5; }
   .clear { color: inherit; opacity: 0.7; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 6px 10px; box-sizing: border-box; flex: none; }
-  .card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; overflow: hidden; }
+  /* card border/radius: .cm-card primitive (D4) */
   .row { display: flex; gap: 14px; align-items: flex-start; width: 100%; box-sizing: border-box; text-align: left; font: inherit; color: inherit; cursor: pointer; background: none; border: 0; padding: 16px; }
   .row + .row { border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
   .row:hover { background: color-mix(in srgb, currentColor 4%, transparent); }

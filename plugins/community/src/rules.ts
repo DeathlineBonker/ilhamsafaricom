@@ -1,5 +1,5 @@
 import { longDate } from "./dates";
-import { TIER_SLOTS, tierRank, type TierSlot } from "./constants";
+import { TIER_SLOTS, tierRank, type TierSlot, isStaffRole } from "./constants";
 export { TIER_SLOTS, tierRank, formatIdr } from "./constants";
 export type { TierSlot } from "./constants";
 // Pure types and validation for the Community plugin. No I/O, no bindings.
@@ -717,7 +717,6 @@ export function inviteGrantNeeded(
 export interface TierRow {
   slot: TierSlot;
   price_label: string;
-  price_idr: number;
   benefits: string;
   /** JSON array of hidden system-benefit categories (owner-selected). */
   benefit_hidden: string;
@@ -763,25 +762,22 @@ export interface GateResult { allowed: boolean; gate: EffectiveGate; denyReason:
 const normGateTier = (v: string | null | undefined): GateTier =>
   (GATE_TIERS as readonly string[]).includes(v ?? "") ? (v as GateTier) : "member";
 /** Nearest custom ancestor wins; chain is [course, module?, lesson?].
- *  A course with no gate columns yet falls back to required_tier
- *  (standard -> member, preserving pre-gate behavior). sourceIndex is the
+ *  A course with no gate set defaults to member. sourceIndex is the
  *  chain position the gate came from (admin "from course/module" label). */
 export function effectiveGateWithSource(
-  chain: (GateFields & { required_tier?: string })[],
+  chain: GateFields[],
 ): EffectiveGate & { sourceIndex: number } {
   for (let i = chain.length - 1; i >= 0; i--) {
     const node = chain[i];
     if (!node) continue;
     if (node.gate_mode === "custom" || i === 0) {
-      const tier = node.gate_tier ? normGateTier(node.gate_tier)
-        : node.required_tier && node.required_tier !== "standard"
-          ? normGateTier(node.required_tier) : "member";
+      const tier = node.gate_tier ? normGateTier(node.gate_tier) : "member";
       return { tier, level: Math.min(9, Math.max(0, node.gate_level ?? 0)), sourceIndex: i };
     }
   }
   return { tier: "member", level: 0, sourceIndex: 0 };
 }
-export function effectiveGate(chain: (GateFields & { required_tier?: string })[]): EffectiveGate {
+export function effectiveGate(chain: GateFields[]): EffectiveGate {
   const { tier, level } = effectiveGateWithSource(chain);
   return { tier, level };
 }
@@ -810,8 +806,9 @@ export function normalizeGateInput(target: GateTarget, input: GateSetInput): Nor
 // only, canViewGates = staff). The old role-only canSetGate here said
 // staff could set gates while every server route required the owner
 // (C2) — do not re-add a role-only gate predicate.
-/** Legacy required_tier mirror of a course gate (filters/badges pre-gate). */
-export function requiredTierForGate(tier: GateTier | null): TierSlot {
+/** Plan slot a gate belongs to (badges/filters): premium/vip gates
+ *  are that plan's; free/member/standard gates are Standard's. */
+export function tierSlotForGate(tier: string | null | undefined): TierSlot {
   return tier === "premium" || tier === "vip" ? tier : "standard";
 }
 export function gateLabel(gate: EffectiveGate): string {
@@ -822,7 +819,7 @@ export function gateLabel(gate: EffectiveGate): string {
 /** Server-side entitlement: staff/override bypass; free passes visitors;
  *  everything else needs an active member meeting tier AND level. */
 export function resolveGate(
-  chain: (GateFields & { required_tier?: string })[], actor: GateActor,
+  chain: GateFields[], actor: GateActor,
 ): GateResult {
   const gate = effectiveGate(chain);
   if (actor.staff || actor.override) return { allowed: true, gate, denyReason: null };
@@ -839,18 +836,17 @@ export function resolveGate(
 // ---------- Unified resource gate + derived plan benefits (v17) ----------
 // One gate {audience, level} for course/module/lesson/quest/event/
 // category/post. Audience: free (visitor) | member (Standard+) |
-// premium | vip. Legacy required_tier mirrors premium/vip, else member
-// (category/post default free/inherit is stored explicitly in gate_tier).
+// premium | vip (category/post default free/inherit is stored
+// explicitly in gate_tier).
 export type ResourceKind = "course" | "module" | "lesson" | "quest" | "event" | "category" | "post";
 export const RESOURCE_KINDS: ResourceKind[] = ["course", "module", "lesson", "quest", "event", "category", "post"];
 export const audienceRank = (tier: string | null | undefined): number =>
   tier === "vip" ? 3 : tier === "premium" ? 2 : tier === "member" || tier === "standard" ? 1 : 0;
 export function gateForResource(row: {
-  gate_tier?: string | null; gate_level?: number | null; required_tier?: string | null;
+  gate_tier?: string | null; gate_level?: number | null;
 }): EffectiveGate {
   const tier = row.gate_tier ? normGateTier(row.gate_tier === "standard" ? "member" : row.gate_tier)
-    : row.required_tier && row.required_tier !== "standard"
-      ? normGateTier(row.required_tier) : "member";
+    : "member";
   return { tier, level: Math.min(9, Math.max(0, row.gate_level ?? 0)) };
 }
 /** Post gate: the stricter of per-post audience and category gate.
@@ -1092,7 +1088,6 @@ export interface CourseRow extends GateFields {
   description: string;
   description_pt?: string;
   cover_url: string;
-  required_tier: TierSlot;
   status: string;
   sort_order: number;
   lesson_count: number;
@@ -1112,7 +1107,7 @@ export interface LessonRow extends GateFields {
   module_id: string | null;
   title: string;
   body?: string;
-  body_json?: string;
+  body_pt?: string;
   video_url: string;
   done: number;
 }
@@ -1123,14 +1118,13 @@ export const classroomInputSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(2000).optional(),
   description_pt: z.string().max(120000).optional(),
-  required_tier: z.enum(TIER_SLOTS).optional(),
   course_id: z.string().max(80).optional(),
   lesson_id: z.string().max(80).optional(),
   body: z.string().trim().max(20000).optional(),
   video_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Video URL must be http(s)").optional(),
   cover_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Cover must be an http(s) or site-relative URL").optional(),
   module_id: z.string().max(80).optional(),
-  body_json: z.string().max(200000).optional(),
+  body_pt: z.string().max(200000).optional(),
   status: z.enum(["draft", "published"]).optional(),
   target: z.enum(["course", "module", "lesson"]).optional(),
   target_id: z.string().max(80).optional(),
@@ -1165,7 +1159,7 @@ export function videoEmbedUrl(url: string): string | null {
 // join_mode=invite); merely opening a tab must never create membership.
 export interface GateCommunity { visibility: string; join_mode: string }
 export type GateUser = { role?: number } | null | undefined;
-const isStaffGate = (user: GateUser) => (user?.role ?? 0) >= 20;
+const isStaffGate = (user: GateUser) => isStaffRole(user?.role);
 export function autoJoinAllowed(c: GateCommunity): boolean {
   return c.visibility !== "private" && c.join_mode !== "invite";
 }
@@ -1188,7 +1182,7 @@ export function canReadInside(c: GateCommunity, user: GateUser, status: string |
 }
 /** Every member write requires an active membership (staff bypass). */
 export function writeAllowed(role: number, status: string | null): boolean {
-  return role >= 20 || status === "active";
+  return isStaffRole(role) || status === "active";
 }
 /** Invite redeem is never a ban/leave bypass: active members only (P1-8). */
 export function inviteRedeemAllowed(status: string | null | undefined): boolean {
@@ -1206,7 +1200,7 @@ export function mediaAccessAllowed(
   visibility: string, status: string | null, role: number,
 ): boolean {
   if (visibility !== "private") return true;
-  return role >= 20 || status === "active";
+  return isStaffRole(role) || status === "active";
 }
 /** Media response headers: CSP sandbox neutralises script inside a
  *  directly-navigated SVG (stored XSS); private files are never shared-
@@ -1278,7 +1272,6 @@ export interface EventRow {
   location: string;
   join_url: string;
   cover_url: string;
-  required_tier: TierSlot;
   gate_tier?: string | null;
   gate_level?: number | null;
   status: string;
@@ -1301,7 +1294,6 @@ export const eventInputSchema = z.object({
   location: z.string().trim().max(300).optional(),
   join_url: z.string().trim().max(500).refine((v) => isSafeUrl(v, { httpsOnly: true }), "Join link must start with https://").optional(),
   cover_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Cover must be an http(s) or site-relative URL").optional(),
-  required_tier: z.enum(TIER_SLOTS).optional(),
   gate_tier: z.enum(["free", "member", "premium", "vip"]).optional(),
   gate_level: z.number().int().min(0).max(9).optional(),
   // Participant quota (null/0 = unlimited seats).
@@ -1398,13 +1390,13 @@ export function levelProgress(points: number) {
 }
 // ---------- Gate Stage 3: level gates on actions + leaderboard ----------
 // Admin settings on the community row, default 0 = off (every member).
-// Staff (role >= 20) always bypass, same bar as every other gate.
+// Staff always bypass, same bar as every other gate.
 export function normalizeMinLevel(value: unknown): number {
   const n = Math.floor(Number(value));
   return Number.isFinite(n) ? Math.min(9, Math.max(0, n)) : 0;
 }
 export function actionLevelAllowed(role: number, level: number, minLevel: number): boolean {
-  return role >= 20 || normalizeMinLevel(minLevel) === 0 || level >= normalizeMinLevel(minLevel);
+  return isStaffRole(role) || normalizeMinLevel(minLevel) === 0 || level >= normalizeMinLevel(minLevel);
 }
 /** Points still needed to reach a gate level (0 when already there). */
 export function pointsToLevel(points: number, targetLevel: number): number {
@@ -1436,14 +1428,14 @@ export interface DirectoryMember {
   joined_at: string; points: number; post_count: number;
   comment_count: number; lessons_done: number; is_owner: number; staff_role: number;
 }
-// Skool Members: owner first, then staff (EmDash role >= 20) as Admin.
+// Skool Members: owner first, then staff as Admin.
 export function directoryRoleLabel(isOwner: number, staffRole: number): string | null {
   if (isOwner === 1) return "(Owner)";
-  if (staffRole >= 20) return "(Admin)";
+  if (isStaffRole(staffRole)) return "(Admin)";
   return null;
 }
 export function isDirectoryAdmin(isOwner: number, staffRole: number): boolean {
-  return isOwner === 1 || staffRole >= 20;
+  return isOwner === 1 || isStaffRole(staffRole);
 }
 
 export interface LeaderboardRow {
@@ -1452,7 +1444,7 @@ export interface LeaderboardRow {
 }
 export interface QuestRow {
   id: string; title: string; description: string; description_pt?: string; points: number;
-  required_tier: TierSlot; gate_tier?: string | null; gate_level?: number | null;
+  gate_tier?: string | null; gate_level?: number | null;
   status: string; created_at: string;
   submission_count: number; approved_count: number;
   my_status: string | null; my_note: string | null; my_submission_id?: string | null;
@@ -1471,7 +1463,6 @@ export const questInputSchema = z.object({
   description: z.string().trim().max(4000).optional(),
   description_pt: z.string().max(120000).optional(),
   points: z.number().int().min(1).max(1000).optional(),
-  required_tier: z.enum(TIER_SLOTS).optional(),
   gate_tier: z.enum(["free", "member", "premium", "vip"]).optional(),
   gate_level: z.number().int().min(0).max(9).optional(),
   status: z.enum(["draft", "published"]).optional(),
@@ -1602,7 +1593,7 @@ export function sandboxVerdict(input: {
   /** Validated Portable Text mention count (ED-21); replaces text regex. */
   mentions?: number;
 }): { hold: boolean; reason: string } {
-  if (input.role >= 20 || input.trusted || input.level >= 2) return { hold: false, reason: "" };
+  if (isStaffRole(input.role) || input.trusted || input.level >= 2) return { hold: false, reason: "" };
   if (input.links > SANDBOX_LINK_LIMIT)
     return { hold: true, reason: `sandbox: new member link limit (${SANDBOX_LINK_LIMIT})` };
   if ((input.mentions ?? countMentions(input.text)) > SANDBOX_MENTION_LIMIT)

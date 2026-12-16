@@ -8,7 +8,9 @@ describe("modals2 reaudit",()=>{
    expect(read(p)).not.toContain("inset: 0; margin: auto");
  });
  test("escape stacking guards",()=>{
-  expect(read("../../../src/layouts/CommunityLayout.astro")).toContain('!document.querySelector("dialog[open]")');
+  const layout=read("../../../src/layouts/CommunityLayout.astro");
+  expect(layout).toContain("pushEscape");
+  expect(layout).toContain('document.querySelector("dialog[open]")');
   expect(read("../../../src/pages/community/[slug]/index.astro")).toContain("getClientRects().length");
  });
  test("event timezone friendly deduped",()=>{

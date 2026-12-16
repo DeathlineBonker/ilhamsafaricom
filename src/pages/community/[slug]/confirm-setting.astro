@@ -3,7 +3,7 @@
 // applies only on POST by a signed-in Admin (role 50), so mail scanners
 // prefetching the link cannot trigger it. Token is single-use, 30 min.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_SLUG, isAdminRole } from "../../../../plugins/community/src/constants";
 import { getCommunityBySlug, peekSettingConfirmation, applySettingConfirmation } from "../../../../plugins/community/src/store";
 export const prerender = false;
 const community = await getCommunityBySlug(Astro.params.slug ?? COMMUNITY_SLUG);
@@ -14,7 +14,7 @@ const token = Astro.url.searchParams.get("token") ?? "";
 let message = "";
 let pending = token ? await peekSettingConfirmation(token) : null;
 if (Astro.request.method === "POST") {
-  if ((user.role ?? 0) < 50) message = "Only the community owner (Admin) can confirm this change.";
+  if (!isAdminRole(user.role)) message = "Only the community owner (Admin) can confirm this change.";
   else {
     const applied = await applySettingConfirmation(token, user.id);
     message = applied

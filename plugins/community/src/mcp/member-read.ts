@@ -8,7 +8,7 @@ import {
 } from "../rules";
 import {
   legacyTextToPortable, parsePortableText, portableCharCount, portableToPlain,
-  tiptapJsonToPortable, truncatePortable, validatePortableText,
+  truncatePortable,
 } from "../portable";
 import { listCategories, listComments, listPosts, getPost } from "../feed";
 import {
@@ -212,16 +212,8 @@ export const memberReadHandlers = {
       gate_label: gateLabel(gate.gate),
       allowed: gate.allowed,
     };
-    // ED-32/43: PT is canonical (body_json only a transition fallback
-    // for rows written before PT existed).
+    // PT is canonical (D6); plain body is only the pre-backfill fallback.
     let pt = parsePortableText(body?.body_pt);
-    if (!pt && body?.body_json) {
-      try {
-        const v = validatePortableText(
-          tiptapJsonToPortable(JSON.parse(body.body_json)), "lesson");
-        if (v.ok) pt = v.value;
-      } catch { /* plain fallback below */ }
-    }
     if (!pt && body?.body) pt = legacyTextToPortable(body.body);
     if (gate.allowed) {
       return {
@@ -301,7 +293,7 @@ export const memberReadHandlers = {
         description: q.description,
         description_pt: portableOrNull(q.description_pt),
         points: q.points,
-        required_tier: q.required_tier,
+        gate_tier: q.gate_tier ?? "member",
         gate: gateForResource(q),
         gate_label: gateLabel(gateForResource(q)),
         allowed: resolveGate(

@@ -7,7 +7,7 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { longDate } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG, formatIdr, tierRank } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, formatIdr, tierRank, isStaffRole } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, durationLabel, planBenefitLines, soldPlanSlots, type TierSlot } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement } from "../../../../plugins/community/src/tiers";
@@ -23,7 +23,7 @@ if (!community) return communityUnavailable();
 const user = Astro.locals.user;
 if (!user) return Astro.redirect(`${COMMUNITY_PATH}/join?plan=${Astro.url.searchParams.get("tier") ?? "premium"}`);
 const memberStatus = await ensureMember(community.id, user);
-const isActiveMember = memberStatus === "active" || (user.role ?? 0) >= 20;
+const isActiveMember = memberStatus === "active" || isStaffRole(user.role);
 const tierParam = Astro.url.searchParams.get("tier");
 const [memberCount, tiers, offers] = await Promise.all([countMembers(community.id), listTiers(), listOffers(true).catch(()=>[])]);
 const planRetired = (tierParam === "premium" || tierParam === "vip")
@@ -96,16 +96,16 @@ const benefitList = confirmTier && confirmTierRow
   )}
 </CommunityLayout>
 <script>
+  import { api } from "../../../../plugins/community/src/member-api";
   const createBtn = document.getElementById("co-create") as HTMLButtonElement | null;
   createBtn?.addEventListener("click", async () => {
     const status = document.getElementById("co-create-status");
     createBtn.disabled = true;
     if (status) status.textContent = "Creating order…";
     try {
-      const res = await fetch("/api/community/plan", {
+      const res = await api("/api/community/plan", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "create-order", tier: createBtn.dataset.tier, offer_id: createBtn.dataset.offer,
+                body: JSON.stringify({ action: "create-order", tier: createBtn.dataset.tier, offer_id: createBtn.dataset.offer,
           downgrade_mode: (document.querySelector('input[name="co-downgrade"]:checked') as HTMLInputElement | null)?.value ?? "scheduled" }),
       });
       const data = (await res.json()) as { pay_url?: string; error?: string };

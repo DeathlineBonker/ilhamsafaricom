@@ -22,7 +22,7 @@ import { Typography } from "@tiptap/extension-typography";
 import { Extension } from "@tiptap/core";
 import Suggestion from "@tiptap/suggestion";
 import { EDITOR_PROFILES, charCountState } from "./editor-profiles";
-import { DRAFT_TTL_MS, draftKey as makeDraftKey, pruneDrafts } from "./editor-drafts";
+import { draftKey as makeDraftKey, loadJsonDraft, pruneDrafts, saveJsonDraft } from "./editor-drafts";
 import { UPLOAD_ACCEPT, UPLOAD_MAX_STAFF_BYTES, uploadImages } from "./editor-upload";
 import { cleanPastedHtml } from "./editor-paste";
 import { ResourceMention, parseInternalUrl } from "./mention";
@@ -186,10 +186,15 @@ function safeParse(json: string): object | string {
 export function LessonEditor({
   initialJson,
   draftKey,
+  accountId,
   onChange,
 }: {
   initialJson: string;
   draftKey: string;
+  /** Signed-in staff account; falls back to the shell's
+   *  [data-editor-account] (CommunityLayout) so the draft is bound
+   *  to the account, never the old shared "admin" bucket (D5). */
+  accountId?: string;
   onChange: (json: string) => void;
 }) {
   const [linkUrl, setLinkUrl] = useState<string | null>(null);
@@ -199,9 +204,15 @@ export function LessonEditor({
   const [savedAt, setSavedAt] = useState("");
   const [uploadStatus, setUploadStatus] = useState("");
   const [failedUploads, setFailedUploads] = useState<File[]>([]);
-  // ED-37: expiring, namespaced draft (surface + lesson id).
+  // D5/ED-37: expiring draft bound to account + surface + lesson id,
+  // same envelope as every other editor surface.
+  const [resolvedAccountId] = useState(() => accountId
+    ?? (typeof document !== "undefined"
+      ? document.querySelector<HTMLElement>("[data-editor-account]")?.dataset.editorAccount
+      : undefined)
+    ?? "anon");
   const lessonDraftKey = makeDraftKey({
-    accountId: "admin", surface: "lesson", contentId: draftKey, field: "body",
+    accountId: resolvedAccountId, surface: "lesson", contentId: draftKey, field: "body",
   });
   const uploadAndInsert = async (files: File[], pos?: number) => {
     const ed = editorRef.current;
@@ -293,11 +304,8 @@ export function LessonEditor({
     onUpdate: ({ editor }) => {
       const json = JSON.stringify(editor.getJSON());
       onChange(json);
-      try {
-        localStorage.setItem(lessonDraftKey,
-          JSON.stringify({ v: 2, savedAt: Date.now(), json }));
-        setSavedAt(new Date().toLocaleTimeString());
-      } catch { /* storage blocked: editing still works */ }
+      saveJsonDraft(localStorage, lessonDraftKey, json);
+      setSavedAt(new Date().toLocaleTimeString());
     },
   });
 
@@ -305,12 +313,8 @@ export function LessonEditor({
     if (!editor || initialJson) return;
     try {
       pruneDrafts(localStorage);
-      const raw = localStorage.getItem(lessonDraftKey);
-      const draft = raw ? JSON.parse(raw) as { savedAt?: number; json?: string } : null;
-      if (draft?.json && draft.json.length > 30
-        && Date.now() - (draft.savedAt ?? 0) <= DRAFT_TTL_MS)
-        editor.commands.setContent(safeParse(draft.json));
-      else if (raw) localStorage.removeItem(lessonDraftKey);
+      const json = loadJsonDraft(localStorage, lessonDraftKey);
+      if (json) editor.commands.setContent(safeParse(json));
     } catch { /* ignore */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);

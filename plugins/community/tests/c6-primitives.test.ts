@@ -17,13 +17,15 @@ describe("C6 safe core primitives", () => {
     }
   });
 
-  test(".empty opacity is global; only calendar keeps its margin", () => {
-    expect(layout).toContain(":global(.cm .empty){opacity:.65}");
+  test(".cm-empty adopted everywhere; only calendar keeps its margin (D4)", () => {
+    expect(layout).toContain(":global(.cm .cm-empty:not(.cm-root *)){opacity:.65}");
+    expect(layout).not.toContain(":global(.cm .empty)");
     for (const p of ["index.astro", "members.astro", "leaderboard.astro", "quests.astro",
-      "classroom/index.astro", "classroom/[course].astro"]) {
-      expect(page(p)).not.toContain(".empty { opacity");
+      "calendar.astro", "classroom/index.astro", "classroom/[course].astro"]) {
+      expect(page(p)).not.toContain('class="empty"');
+      expect(page(p)).toContain("cm-empty");
     }
-    expect(page("calendar.astro")).toContain(".empty { margin: 18px 2px 4px; }");
+    expect(page("calendar.astro")).toContain(".cm-empty { margin: 18px 2px 4px; }");
   });
 
   test("profile dialog base is not duplicated in index/members", () => {

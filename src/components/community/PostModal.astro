@@ -3,7 +3,7 @@ import { displayDate, fullDateTime } from "../../../plugins/community/src/dates"
 import ShareButton from "./ShareButton.astro";
 import CommentThread from "./CommentThread.astro";
 import Avatar from "./Avatar.astro";
-import { COMMUNITY_PATH } from "../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, isStaffRole } from "../../../plugins/community/src/constants";
 import { COMMENTS_PAGE, getPost, listComments } from "../../../plugins/community/src/feed";
 import RichBody from "./RichBody.astro";
 import { actionLevelAllowed, gateLabel, pointsToLevel, postDisplay, postGate, resolveGate } from "../../../plugins/community/src/rules";
@@ -13,8 +13,8 @@ import { memberLevel } from "../../../plugins/community/src/gamification";
 interface Props { postId: string; community: any; user: any; memberStatus: string | null; origin: string; edit?: boolean; commentLimit?: number }
 const { postId, community, user, memberStatus, origin, edit, commentLimit: commentLimitProp } = Astro.props;
 const post = await getPost(postId);
-if (!post || (post.status !== "published" && (user?.role ?? 0) < 20)) return;
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+if (!post || (post.status !== "published" && !isStaffRole(user?.role))) return;
+const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
 // Parallel: gate + comments + level together, not three round-trips.
 const commentLimitEarly = Math.min(500, Math.max(COMMENTS_PAGE, commentLimitProp ?? COMMENTS_PAGE));
 const [ctx, commentPage, viewerLevel] = await Promise.all([
@@ -26,7 +26,7 @@ const gate = postGate(post);
 const gateResult = resolveGate(
   [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
   { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
-    staff: (user?.role ?? 0) >= 20, override: ctx.overrides.has(`post:${post.id}`) });
+    staff: isStaffRole(user?.role), override: ctx.overrides.has(`post:${post.id}`) });
 const postLocked = !gateResult.allowed && user?.id !== post.author_id;
 const commentLimit = commentLimitEarly;
 const comments = commentPage.comments;
@@ -42,7 +42,7 @@ const date = displayDate(post.created_at);
 ---
 
 <div class="cm-postmodal-content">
-  {post.status !== "published" && (user?.role ?? 0) >= 20 && (
+  {post.status !== "published" && isStaffRole(user?.role) && (
     <div class="pending-bar">
       <strong>Waiting for moderation</strong>
       <button type="button" class="pending-bar__approve" data-mod="approve" data-id={post.id}>Approve</button>
@@ -81,12 +81,12 @@ const date = displayDate(post.created_at);
     <button id="like" data-post={post.id} type="button" aria-label="Like post — sign in first"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
     <span class="meta">· <a href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`}>Sign in to join the discussion</a></span>
   )}
-  {user && (user.id !== post.author_id || (user.role ?? 0) >= 20) ? (
+  {user && (user.id !== post.author_id || isStaffRole(user.role)) ? (
   <details class="post-menu"><summary aria-label="Post actions">⋯</summary><div class="post-menu__pop">
   {user?.id !== post.author_id && (
     <button id="report-post" data-post={post.id} type="button">Report</button>
   )}
-  {user && (user.role ?? 0) >= 20 && (
+  {user && isStaffRole(user.role) && (
     <button id="pin-post" data-post={post.id} data-pinned={post.pinned === 1 ? "1" : "0"} type="button">
       {post.pinned === 1 ? "Unpin post" : "Pin post"}
     </button>
@@ -94,7 +94,7 @@ const date = displayDate(post.created_at);
   {user && user.id === post.author_id && (
     <button id="edit-post-btn" type="button">Edit post</button>
   )}
-  {user && (user.id === post.author_id || (user.role ?? 0) >= 20) && (
+  {user && (user.id === post.author_id || isStaffRole(user.role)) && (
     <button id="delete-post" data-post={post.id} type="button">Delete post</button>
   )}
   </div></details>) : null}
@@ -118,7 +118,9 @@ const date = displayDate(post.created_at);
 
 <script>
   import { clearMenuPosition, placeMenu } from "../../../plugins/community/src/menu-position";
-  import { actionFeedback, reportWithReason } from "../../../plugins/community/src/postcard-actions";
+  import { actionFeedback, reportWithReason, runOptimistic, syncPostLike, syncPostPin } from "../../../plugins/community/src/postcard-actions";
+  import { pushEscape } from "../../../plugins/community/src/escape-stack";
+  import { feedApi } from "../../../plugins/community/src/member-api";
   // Perf Stage A: delegated once. Fragment scripts load a single time;
   // document listeners serve every post opened afterwards, so opening
   // 10 posts adds zero listeners and never re-executes this module.
@@ -126,18 +128,25 @@ const date = displayDate(post.created_at);
   if (!w.__cmPostModalBound) {
     w.__cmPostModalBound = true;
     const invalidate = () => document.dispatchEvent(new CustomEvent("cm:post-invalidate"));
-    const api = (body: Record<string, unknown>) => fetch("/api/community/feed", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-      body: JSON.stringify(body),
-    }).catch(() => null);
+    const api = feedApi;
+    let popMenuEscape: (() => void) | null = null;
     document.addEventListener("toggle", (e) => {
       const menu = e.target as HTMLDetailsElement;
       if (!menu.classList?.contains("post-menu")) return;
       const pop = menu.querySelector(".post-menu__pop") as HTMLElement | null;
       const summary = menu.querySelector("summary") as HTMLElement | null;
       if (!pop || !summary) return;
-      if (menu.open) placeMenu(summary, pop, "start"); else clearMenuPosition(pop);
+      if (menu.open) {
+        placeMenu(summary, pop, "start");
+        // D3: layered Escape via the one stack — menu first, the
+        // native dialog cancel (modal close) only on the next press.
+        popMenuEscape?.();
+        popMenuEscape = pushEscape(() => {
+          if (!menu.open) return false;
+          menu.open = false;
+          summary.focus();
+        });
+      } else { clearMenuPosition(pop); popMenuEscape?.(); popMenuEscape = null; }
     }, true);
     document.addEventListener("click", async (e) => {
       const target = e.target as HTMLElement;
@@ -169,35 +178,35 @@ const date = displayDate(post.created_at);
       }
       const pinBtn = target.closest<HTMLButtonElement>("#pin-post");
       if (pinBtn && !pinBtn.disabled) {
+        const postId = pinBtn.dataset.post ?? "";
         const wasPinned = pinBtn.dataset.pinned === "1";
-        pinBtn.dataset.pinned = wasPinned ? "0" : "1";
-        pinBtn.textContent = wasPinned ? "Pin post" : "Unpin post";
-        const res = await api({ action: "pin-post", post_id: pinBtn.dataset.post, pinned: !wasPinned });
-        if (res?.ok) invalidate();
-        else { pinBtn.dataset.pinned = wasPinned ? "1" : "0"; pinBtn.textContent = wasPinned ? "Unpin post" : "Pin post"; actionFeedback(res, "Pin failed."); }
+        await runOptimistic({
+          apply: () => syncPostPin(postId, !wasPinned),
+          rollback: () => syncPostPin(postId, wasPinned),
+          request: () => api({ action: "pin-post", post_id: postId, pinned: !wasPinned }),
+          onOk: () => { invalidate(); },
+          failMessage: "Pin failed.",
+        });
         return;
       }
       const likeBtn = target.closest<HTMLButtonElement>("#like");
       if (likeBtn && !likeBtn.disabled) {
-        const span = likeBtn.querySelector("span");
-        const prev = Number(span?.textContent ?? 0);
+        const postId = likeBtn.dataset.post ?? "";
+        const prev = Number(likeBtn.querySelector("span")?.textContent ?? 0);
         const wasPressed = likeBtn.getAttribute("aria-pressed") === "true";
-        if (span) span.textContent = String(prev + (wasPressed ? -1 : 1));
-        likeBtn.setAttribute("aria-pressed", wasPressed ? "false" : "true");
         likeBtn.disabled = true;
-        const res = await api({ action: "toggle-like", target_type: "post", target_id: likeBtn.dataset.post });
-        const out = (await res?.clone().json().catch(() => null)) as { like_count?: number; liked?: boolean; error?: string } | null;
-        if (res?.ok && out) {
-          if (span && out.like_count !== undefined) span.textContent = String(out.like_count);
-          // Keep the feed card behind the modal in sync.
-          document.querySelectorAll(`[data-like-post="${likeBtn.dataset.post}"] [data-like-count]`)
-            .forEach((el) => { el.textContent = String(out.like_count ?? prev); });
-          invalidate();
-        } else {
-          if (span) span.textContent = String(prev);
-          likeBtn.setAttribute("aria-pressed", wasPressed ? "true" : "false");
-          actionFeedback(res, out?.error || "Like failed. Try again.");
-        }
+        await runOptimistic({
+          apply: () => syncPostLike(postId, { count: prev + (wasPressed ? -1 : 1), pressed: !wasPressed }),
+          rollback: () => syncPostLike(postId, { count: prev, pressed: wasPressed }),
+          request: () => api({ action: "toggle-like", target_type: "post", target_id: postId }),
+          onOk: async (res) => {
+            const out = (await res.clone().json().catch(() => null)) as { like_count?: number; liked?: boolean } | null;
+            if (out?.like_count !== undefined)
+              syncPostLike(postId, { count: out.like_count, pressed: !!out.liked });
+            invalidate();
+          },
+          failMessage: "Like failed. Try again.",
+        });
         likeBtn.disabled = false;
         return;
       }
@@ -256,13 +265,6 @@ const date = displayDate(post.created_at);
         note.hidden = false; note.textContent = "Could not save. Try again.";
       }
       submit.disabled = false;
-    });
-    document.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape") return;
-      const menu = document.querySelector<HTMLDetailsElement>(".cm-postmodal-content .post-menu");
-      // Layered Escape: menu first — preventDefault stops the native
-      // dialog cancel, so the post modal itself stays open.
-      if (menu?.open) { e.preventDefault(); e.stopPropagation(); menu.open = false; menu.querySelector("summary")?.focus(); }
     });
     document.addEventListener("scroll", (e) => {
       const menu = document.querySelector<HTMLDetailsElement>(".cm-postmodal-content .post-menu");

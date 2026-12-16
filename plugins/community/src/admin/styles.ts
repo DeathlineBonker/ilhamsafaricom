@@ -186,15 +186,19 @@ export const css = `
 tr.cm-clickable{cursor:pointer}
 tr.cm-clickable:hover td{background:var(--cm-linen)}
 tr.cm-row--selected td{background:var(--cm-linen)}
-.cm-window-backdrop{position:fixed;inset:0;background:rgba(20,18,16,.45);z-index:60;display:flex;align-items:center;justify-content:center;padding:20px}
+/* D3: native <dialog> — ::backdrop replaces the backdrop div;
+   margin:auto centers outside .cm, the global .cm dialog rule
+   (translate) centers inside it. Same size/colors as before. */
+.cm-root dialog.cm-window{padding:0;margin:auto}
+.cm-root dialog.cm-window::backdrop{background:rgba(20,18,16,.45)}
 .cm-window{background:var(--cm-paper);color:var(--cm-ink);width:min(920px,calc(100vw - 40px));height:min(92dvh,960px);min-height:min(480px,92dvh);max-height:calc(100dvh - 40px);display:flex;flex-direction:column;border-radius:14px;border:1px solid var(--cm-hairline);box-shadow:0 24px 64px rgba(0,0,0,.28);box-sizing:border-box;overflow:hidden}
 .cm-window--full{width:100%;height:100dvh;max-height:none;border-radius:0}
-.cm-window-backdrop:has(.cm-window--full){padding:0}
+.cm-root dialog.cm-window--full{left:0;top:0;translate:none;width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0}
 .cm-window-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 24px;border-bottom:1px solid var(--cm-hairline);flex-shrink:0}
 .cm-window-title{margin:0;font-size:17px;letter-spacing:-.01em;font-weight:650;overflow-wrap:anywhere}
 .cm-window-tools{display:flex;align-items:center;gap:6px;flex-shrink:0}
 .cm-window-body{flex:1 1 auto;overflow-y:auto;overflow-x:hidden;padding:24px 28px 32px;min-height:0;min-width:0;overscroll-behavior:contain}
-@media (max-width:640px){.cm-window-backdrop{padding:0}.cm-window{width:100%;height:100dvh;max-height:none;border-radius:0}}
+@media (max-width:640px){.cm-root dialog.cm-window{left:0;top:0;translate:none;width:100vw;max-width:100vw;height:100dvh;max-height:none;border-radius:0;margin:0}}
 .cm-window-heading{display:flex;align-items:center;gap:12px;min-width:0}
 .cm-window-back{flex-shrink:0;margin-left:-12px}
 .cm-window-foot{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:16px 24px;border-top:1px solid var(--cm-hairline);background:var(--cm-paper);flex-shrink:0}
@@ -245,9 +249,13 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-pickrow-sub{display:block;color:var(--cm-graphite);font-size:13px;font-weight:400;margin-top:3px;line-height:1.5}
 .cm-dialog .cm-pickrow{margin-top:12px;align-items:flex-start}
 .cm-dialog .cm-pickrow input{margin-top:3px}
-.cm-dialog{width:min(460px,100%);max-height:calc(100dvh - 40px);overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box}
-.cm-dialog .cm-actions{position:sticky;bottom:0;background:var(--cm-paper);padding:12px 0}
+.cm-dialog{width:min(460px,calc(100vw - 40px));max-height:calc(100dvh - 40px);overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box}
+.cm-root dialog.cm-dialog{margin:auto}
+.cm-root dialog.cm-dialog::backdrop{background:rgba(20,18,16,.45)}
+/* Legacy: MembersTab remove-member dialog still div-based (tab file
+   outside D3-core scope); convert to native <dialog> with the tab. */
 .cm-dialog-backdrop{position:fixed;inset:0;background:rgba(20,18,16,.45);z-index:70;display:flex;align-items:center;justify-content:center;padding:20px}
+.cm-dialog .cm-actions{position:sticky;bottom:0;background:var(--cm-paper);padding:12px 0}
 .cm-dialog{background:var(--cm-paper);color:var(--cm-ink);border-radius:14px;border:1px solid var(--cm-hairline);box-shadow:0 24px 64px rgba(0,0,0,.28);padding:26px 28px}
 .cm-dialog h3{margin:0 0 8px;font-size:17px;font-weight:650}
 .cm-dialog p{margin:0;color:var(--cm-graphite);font-size:14px;line-height:1.6}
@@ -329,8 +337,9 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-menu button{min-height:44px}
 .cm-root input:not([type=checkbox]):not([type=radio]),.cm-root select,.cm-root textarea{font-size:16px;min-height:44px}
 .cm-root td select{font-size:16px;min-height:44px}
+.cm-root dialog.cm-dialog{left:0;top:auto;bottom:0;translate:none;margin:0 12px;width:calc(100vw - 24px);max-height:calc(100dvh - 12px);overflow-y:auto;padding:22px 18px;padding-bottom:max(22px,env(safe-area-inset-bottom));border-radius:16px 16px 0 0}
 .cm-dialog-backdrop{padding:12px 12px 0;align-items:flex-end}
-.cm-dialog{width:100%;max-height:calc(100dvh - 12px);overflow-y:auto;padding:22px 18px;padding-bottom:max(22px,env(safe-area-inset-bottom));border-radius:16px 16px 0 0}
+.cm-dialog-backdrop .cm-dialog{width:100%;max-height:calc(100dvh - 12px);overflow-y:auto;padding:22px 18px;padding-bottom:max(22px,env(safe-area-inset-bottom));border-radius:16px 16px 0 0}
 .cm-table-wrap{margin:0 -16px;padding:0 16px}
 .cm-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
 .cm-section-head{flex-wrap:wrap}
@@ -397,8 +406,7 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-plan-grid{grid-template-columns:minmax(0,1fr)}
 .cm-form-grid{grid-template-columns:minmax(0,1fr)}
 .cm-form-grid>*{min-width:0}
-.cm-window-backdrop{padding:0}
-.cm-window{width:100%;height:100dvh;max-height:none;border-radius:0;border:0}
+.cm-root dialog.cm-window{left:0;top:0;translate:none;width:100vw;max-width:100vw;height:100dvh;max-height:none;border-radius:0;border:0;margin:0}
 .cm-window-body{padding:20px 16px 28px}
 .cm-window-head{padding:14px 16px;padding-top:max(14px,env(safe-area-inset-top))}
 .cm-window-foot{padding:14px 16px;padding-bottom:max(14px,env(safe-area-inset-bottom));flex-wrap:wrap}
@@ -434,10 +442,10 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-dialog{padding:20px 16px;padding-bottom:max(20px,env(safe-area-inset-bottom))}
 }
 @media(orientation:landscape) and (max-height:500px){
+.cm-root dialog.cm-dialog{left:0;top:0;translate:none;margin:0;width:100vw;max-width:100vw;height:100dvh;max-height:none;border-radius:0;border:0;overflow-y:auto;padding:16px;padding-top:max(16px,env(safe-area-inset-top));padding-bottom:max(16px,env(safe-area-inset-bottom))}
 .cm-dialog-backdrop{padding:0;align-items:stretch}
-.cm-dialog{width:100%;height:100dvh;max-height:none;border-radius:0;border:0;overflow-y:auto;padding:16px;padding-top:max(16px,env(safe-area-inset-top));padding-bottom:max(16px,env(safe-area-inset-bottom))}
-.cm-window-backdrop{padding:0}
-.cm-window{width:100%;height:100dvh;max-height:none;border-radius:0;border:0}
+.cm-dialog-backdrop .cm-dialog{width:100%;height:100dvh;max-height:none;border-radius:0;border:0;overflow-y:auto;padding:16px;padding-top:max(16px,env(safe-area-inset-top));padding-bottom:max(16px,env(safe-area-inset-bottom))}
+.cm-root dialog.cm-window{left:0;top:0;translate:none;width:100vw;max-width:100vw;height:100dvh;max-height:none;border-radius:0;border:0;margin:0}
 }
 
 

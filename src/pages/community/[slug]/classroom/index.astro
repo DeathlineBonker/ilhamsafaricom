@@ -2,7 +2,7 @@
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import GateModal from "../../../../components/community/GateModal.astro";
 import { communityNotFound, communityUnavailable } from "../../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../../plugins/community/src/constants";
 import { listCourses } from "../../../../../plugins/community/src/classroom";
 import { canReadInside, gateLabel, resolveGate } from "../../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../../plugins/community/src/portable";
@@ -18,13 +18,13 @@ const user = Astro.locals.user;
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const memberStatus = user ? await ensureMember(community.id, user) : null;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
 const [memberCount, courses, ctx] = await Promise.all([
   countMembers(community.id),
   listCourses(user?.id ?? null),
   gateContext(user?.id ?? null),
 ]);
-const staff = (user?.role ?? 0) >= 20;
+const staff = isStaffRole(user?.role);
 const gates = courses.map((c) => resolveGate([c],
   { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff,
     override: ctx.overrides.has(`course:${c.id}`) }));
@@ -78,7 +78,7 @@ const pct = (c: (typeof courses)[number]) =>
         <div class="bar"><span style={`width:${pct(course)}%`}></span><em>{pct(course)}%</em></div>
       </article>
     ))}
-    {courses.length === 0 && <p class="empty">No courses yet.</p>}
+    {courses.length === 0 && <p class="cm-empty">No courses yet.</p>}
   </div>
   {courses.length > 0 && <p class="count">1-{courses.length} of {courses.length}</p>}
 </CommunityLayout>

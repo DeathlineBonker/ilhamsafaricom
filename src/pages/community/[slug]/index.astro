@@ -7,7 +7,7 @@ import PostCard from "../../../components/community/PostCard.astro";
 import Avatar from "../../../components/community/Avatar.astro";
 import GateModal from "../../../components/community/GateModal.astro";
 import PostModal from "../../../components/community/PostModal.astro";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
 import { TIER_LABELS, actionLevelAllowed, audienceRank, paidBypassesLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, postDisplay } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../plugins/community/src/portable";
@@ -40,7 +40,7 @@ if (user) {
   if (pendingInvite) Astro.cookies.delete("sdq_invite", { path: "/" });
 }
 const privateGate = !canReadPublic(community, user, memberStatus);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
 const openPostSlugEarly = Astro.url.searchParams.get("post");
 const postPartialEarly = Astro.url.searchParams.get("partial") === "1" && !!openPostSlugEarly;
 const category = Astro.url.searchParams.get("category");
@@ -69,8 +69,8 @@ const [feed, pending] = await Promise.all([
   privateGate || postPartialEarly ? Promise.resolve({ posts: [], total: 0, hasMore: false })
     : listPosts(category, page, 30, q || null, sort,
       { userId: user?.id, tier: ctx.tier, level: ctx.level,
-        activeMember: ctx.activeMember, staff: (user?.role ?? 0) >= 20 }),
-  (user?.role ?? 0) >= 20 && !privateGate && !postPartialEarly ? moderationQueue(1).catch(() => null) : Promise.resolve(null),
+        activeMember: ctx.activeMember, staff: isStaffRole(user?.role) }),
+  isStaffRole(user?.role) && !privateGate && !postPartialEarly ? moderationQueue(1).catch(() => null) : Promise.resolve(null),
 ]);
 const pages = page + (feed.hasMore ? 1 : 0); // hasMore pager, no exact COUNT
 const feedHref = (over: { page?: number; category?: string | null; sort?: FeedSort; q?: string | null }) => {
@@ -199,7 +199,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
                 <option value="" disabled selected={!category}>Select a category</option>
                 {categories.map((c) => {
                   const gateTier = c.gate_tier ?? "free";
-                  const locked = (user.role ?? 0) < 20 && (c.gate_read_only === 1
+                  const locked = !isStaffRole(user.role) && (c.gate_read_only === 1
                     || audienceRank(gateTier) > audienceRank(ctx.tier === "standard" ? "member" : ctx.tier)
                     || (c.gate_level ?? 0) > ctx.level);
                   const gateNote = c.gate_read_only ? " · Read-only"
@@ -210,7 +210,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
                 })}
               </select>
             </label>
-            {(user.role ?? 0) >= 20 && (
+            {isStaffRole(user.role) && (
               <label class="composer__broadcast">
                 <input type="checkbox" name="email_members" /> Email members (announcement)
               </label>
@@ -234,9 +234,9 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   )}
   <div class="pills-row">
     <nav class="pills" aria-label="Categories">
-      <a href={feedHref({ category: null })} class:list={["pill", { "pill--active": !category }]}>All</a>
+      <a href={feedHref({ category: null })} class:list={["cm-pill", { "cm-pill--active": !category }]}>All</a>
       {categories.map((c) => (
-        <a href={feedHref({ category: c.slug })} class:list={["pill", { "pill--active": category === c.slug }]}>
+        <a href={feedHref({ category: c.slug })} class:list={["cm-pill", { "cm-pill--active": category === c.slug }]}>
           {c.label}{c.gate_tier && c.gate_tier !== "free" ? ` · ${c.gate_tier === "member" ? "Members" : c.gate_tier === "premium" ? "Premium" : "VIP"}` : ""}{c.gate_read_only ? " · Read-only" : ""}
         </a>
       ))}
@@ -250,10 +250,10 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
       </nav>
     </details>
   </div>
-  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={(user?.role ?? 0) >= 20} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />)}</div>
+  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={isStaffRole(user?.role)} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />)}</div>
   {privateGate ? (
-    <p class="empty">This community is private. <a href={`${COMMUNITY_PATH}/join`}>Join</a> or <a href={`${COMMUNITY_PATH}/sign-in`}>sign in</a> to see inside.</p>
-  ) : feed.posts.length === 0 && <p class="empty">{q ? `No posts match “${q}”.` : "No posts yet — write the first one above."}</p>}
+    <p class="cm-empty">This community is private. <a href={`${COMMUNITY_PATH}/join`}>Join</a> or <a href={`${COMMUNITY_PATH}/sign-in`}>sign in</a> to see inside.</p>
+  ) : feed.posts.length === 0 && <p class="cm-empty">{q ? `No posts match “${q}”.` : "No posts yet — write the first one above."}</p>}
   {feed.total > 0 && (
     <nav class="pager" aria-label="Feed pages">
       {page > 1 ? <a href={pageHref(page - 1)}>Previous</a> : <span class="pager__off">Previous</span>}
@@ -290,6 +290,8 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   import type { Wysiwyg } from "../../../../plugins/community/src/wysiwyg";
   import { renderExcerptHtml } from "../../../../plugins/community/src/portable";
   import { actionFeedback, initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
+  import { postPath } from "../../../../plugins/community/src/constants";
+  import { api } from "../../../../plugins/community/src/member-api";
   initPostCardActions();
   // Skool event strip: live countdown ("is happening in 14 minutes").
   document.querySelectorAll("[data-event-countdown]").forEach((el) => {
@@ -336,10 +338,9 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
         if (left === 0) section.hidden = true;
       }
       el.disabled = true;
-      const res = await fetch("/api/community/feed", {
+      const res = await api("/api/community/feed", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "moderate", mod_action: el.dataset.mod, target_type: el.dataset.kind, target_id: el.dataset.id }),
+                body: JSON.stringify({ action: "moderate", mod_action: el.dataset.mod, target_type: el.dataset.kind, target_id: el.dataset.id }),
       }).catch(() => null);
       if (res?.ok) {
         affected.forEach((n) => n.remove());
@@ -454,10 +455,9 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
     sending = true;
     const submitBtn = form.querySelector("button[type=submit]") as HTMLButtonElement;
     submitBtn.disabled = true;
-    const res = await fetch("/api/community/feed", {
+    const res = await api("/api/community/feed", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-      body: JSON.stringify({
+            body: JSON.stringify({
         action: "create-post",
         title: postTitle,
         body: postBody,
@@ -486,13 +486,13 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
       collapseComposer();
       actionFeedback(res, label ? `Posted in ${label} — switch category to see it.` : "Posted — switch category to see it.");
     } else if (res.ok && out.status === "published" && out.id) {
-      document.querySelector(".empty")?.remove();
+      document.querySelector(".cm-empty")?.remove();
       const card = document.createElement("article");
       card.className = "post";
-      card.dataset.postHref = `/community/sdq/feed/${out.slug ?? out.id}`;
+      card.dataset.postHref = postPath(String(out.slug ?? out.id));
       card.style.cssText = "border:1px solid color-mix(in srgb, currentColor 14%, transparent);border-radius:14px;padding:16px 18px;margin-bottom:14px;cursor:pointer";
       const link = document.createElement("a");
-      link.href = `/community/sdq/feed/${out.slug ?? out.id}`;
+      link.href = postPath(String(out.slug ?? out.id));
       link.textContent = postTitle;
       link.style.cssText = "display:block;font-size:19px;font-weight:700;color:inherit;text-decoration:none";
       card.appendChild(link);
@@ -560,7 +560,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   .composer__cat button { min-height: 44px; background: none; border: 0; color: #2563eb; font: inherit; font-weight: 650; cursor: pointer; }
   .form-note { font-size: 13px; opacity: 0.75; }
   .pills-row { display: flex; flex-wrap: nowrap; gap: 10px; align-items: center; margin-bottom: 18px; }
-  .sort-menu{position:relative;margin-left:auto} .sort-menu summary{list-style:none;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:50%} .sort-menu summary::-webkit-details-marker{display:none} .sort-menu summary:hover{background:color-mix(in srgb,currentColor 8%,transparent)} .sort-menu .sort{position:absolute;right:0;top:44px;z-index:30;flex-direction:column;min-width:150px;padding:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:12px;background:var(--color-surface,#fff);box-shadow:0 12px 32px rgb(0 0 0/.14)} .pills { display: flex; flex-wrap: nowrap; gap: 8px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; } .pills::-webkit-scrollbar{display:none} .pill{white-space:nowrap;flex:none} .sort{flex:none;margin-left:auto}
+  .sort-menu{position:relative;margin-left:auto} .sort-menu summary{list-style:none;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:50%} .sort-menu summary::-webkit-details-marker{display:none} .sort-menu summary:hover{background:color-mix(in srgb,currentColor 8%,transparent)} .sort-menu .sort{position:absolute;right:0;top:44px;z-index:30;flex-direction:column;min-width:150px;padding:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:12px;background:var(--color-surface,#fff);box-shadow:0 12px 32px rgb(0 0 0/.14)} .pills { display: flex; flex-wrap: nowrap; gap: 8px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; } .pills::-webkit-scrollbar{display:none} .pills .cm-pill{flex:none} .sort{flex:none;margin-left:auto}
   .sort { display: flex; gap: 4px; }
   .sort a { padding: 6px 12px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: inherit; text-decoration: none; opacity: 0.65; }
   .sort a.is-active { background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface)); color: var(--color-text); opacity: 1; }
@@ -569,9 +569,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   /* .profile dialog base: CommunityLayout (C6 dedupe) */
   .profile__avatar { position: relative; width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; margin: 0 auto; font-size: 22px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); }
   .profile__avatar i { position: absolute; right: -4px; bottom: -4px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 12px; font-style: normal; display: grid; place-items: center; border: 2px solid var(--color-bg, #fff); }
-  .pill { padding: 6px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 550; color: inherit; text-decoration: none; background: color-mix(in srgb, currentColor 7%, transparent); }
-  .pill--active { background: #1c1a18; }
-  a.pill--active { color: #fbf9f5; }
+  /* category pills: .cm-pill/.cm-pill--active primitives (D4) */
   .composer__head { display: flex; gap: 10px; align-items: flex-start; } .composer__editor{flex:1;min-width:0}
   .composer__head input { flex: 1; }
   .composer__avatar { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); flex: none; }
@@ -581,7 +579,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   .feed-search a { color: inherit; font-size: 13.5px; font-weight: 600; }
   .pager{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;align-items:center;margin-top:24px;font-size:14px} .pager a,.pager__cur,.pager__off{padding:6px 11px;border-radius:8px;text-decoration:none;color:inherit} .pager__cur{background:#1c1a18;color:#fbf9f5;font-weight:700} .pager__off{opacity:.4} .pager__range{width:100%;text-align:center;opacity:.6;font-size:13px;margin-top:4px} .pager__gap{padding:6px 2px;opacity:.5}
   .pager a { color: inherit; font-weight: 600; }
-@media(max-width:640px){.pills-row{max-width:100%;min-width:0;gap:6px}.pills{flex:1 1 auto;min-width:0;padding-right:8px;scroll-padding-right:8px;mask-image:linear-gradient(to right,black calc(100% - 28px),transparent)}.sort-menu{flex:none;margin-left:0}.sort-menu summary{width:44px;height:44px}.pill,.sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.composer__row{flex-wrap:wrap}.pager a{display:inline-flex;align-items:center;min-height:44px}}
+@media(max-width:640px){.pills-row{max-width:100%;min-width:0;gap:6px}.pills{flex:1 1 auto;min-width:0;padding-right:8px;scroll-padding-right:8px;mask-image:linear-gradient(to right,black calc(100% - 28px),transparent)}.sort-menu{flex:none;margin-left:0}.sort-menu summary{width:44px;height:44px}.sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.composer__row{flex-wrap:wrap}.pager a{display:inline-flex;align-items:center;min-height:44px}}
 
 /* Responsive pass: every feed control is a 44px target; menus/dialogs
    clamp to the viewport; pills keep slide + edge fade. */
@@ -600,7 +598,6 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
 .sort-menu summary{width:44px;height:44px}
 .sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}
 .pills{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
-.pill{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}
 .profile{max-width:calc(100vw - 24px)}
 .profile__close{width:44px;height:44px;min-width:44px;min-height:44px}
 @media(max-width:640px){
@@ -622,7 +619,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   .composer__actions{flex:1 1 auto;justify-content:flex-end;gap:8px}
   .composer__row button{padding:8px 14px}
   .pills-row{gap:4px;margin-bottom:14px}
-  .pill{padding-inline:12px}
+  .pills .cm-pill{padding-inline:12px}
   .event-line{gap:4px 6px}
   .pager{gap:4px}
 }

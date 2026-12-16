@@ -6,7 +6,7 @@ import { fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { avatarUrlFromIdentity } from "../../../../plugins/community/src/rules";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { leaderboard, levelDistribution, levelUnlocks, memberLevel } from "../../../../plugins/community/src/gamification";
 import { LEVEL_THRESHOLDS, LEVEL_TITLES, actionLevelAllowed, canReadInside, pointsToLevel } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
@@ -20,7 +20,7 @@ const user = Astro.locals.user;
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const memberStatus = user ? await ensureMember(community.id, user) : null;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
 // One wave: boards load with the rest; the level gate still decides
 // whether they render (below-gate viewers never see rankings).
 const [memberCount, dist, unlocks, me, week, month, all] = await Promise.all([
@@ -56,7 +56,7 @@ const updated = fullDateTime(new Date().toISOString());
 
 <CommunityLayout title="Leaderboards" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="leaderboard" rail={false}>
-  <section class="top card">
+  <section class="top card cm-card">
     {user ? (
       <div class="self">
         <span class="ring" style={`background: conic-gradient(#2563eb ${ringPct}%, color-mix(in srgb, currentColor 14%, transparent) 0)`}>
@@ -94,7 +94,7 @@ const updated = fullDateTime(new Date().toISOString());
   </section>
   <p class="updated">Live standings · {updated}</p>
   {!boardAllowed ? (
-    <section class="card gate-cta">
+    <section class="card cm-card gate-cta">
       <h2>Reach Level {boardMin} to see the leaderboards</h2>
       <p>You are Level {myLevel} with {me.points} points — {pointsToLevel(me.points, boardMin)} points to go.
         Earn points from likes on your posts, finished lessons, and approved quests.</p>
@@ -110,9 +110,9 @@ const updated = fullDateTime(new Date().toISOString());
   ) : (
   <div class="boards">
     {boards.map((b) => (
-      <section class="card board">
+      <section class="card cm-card board">
         <h2>{b.title}</h2>
-        {b.rows.length === 0 && <p class="empty">No points yet.</p>}
+        {b.rows.length === 0 && <p class="cm-empty">No points yet.</p>}
         <ol>
           {b.rows.map((r, i) => (
             <li class:list={[{ "row--me": user?.id === r.user_id }]}>
@@ -149,7 +149,7 @@ const updated = fullDateTime(new Date().toISOString());
 </script>
 
 <style>
-  .card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 20px; }
+  .card { padding: 20px; } /* border/radius: .cm-card primitive (D4) */
   .top { display: grid; grid-template-columns: minmax(220px, 1fr) 2fr; gap: 28px; align-items: center; }
   @media (max-width: 760px) { .top { grid-template-columns: 1fr; } }
   .self { display: flex; gap: 16px; align-items: center; min-width: 0; }

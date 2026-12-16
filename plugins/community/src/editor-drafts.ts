@@ -36,7 +36,27 @@ export function draftKey(id: DraftIdentity): string {
 export interface DraftEnvelope {
   v: 2;
   savedAt: number;
-  pt: PortableText;
+  /** Portable Text payload (member editor surfaces). */
+  pt?: PortableText;
+  /** TipTap JSON payload (lesson editor; converted to Portable Text
+   *  at save). Same envelope, TTL and account binding either way —
+   *  one draft system. */
+  json?: string;
+}
+
+/** Parse + validate an envelope; null when malformed/expired. */
+function parseEnvelope(raw: string | null, now: number): DraftEnvelope | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<DraftEnvelope>;
+    if (parsed?.v !== 2 || typeof parsed.savedAt !== "number"
+      || now - parsed.savedAt > DRAFT_TTL_MS || parsed.savedAt > now + 3600_000
+      || !(Array.isArray(parsed.pt) && parsed.pt.length)
+        && !(typeof parsed.json === "string" && parsed.json.length > 30)) {
+      return null;
+    }
+    return parsed as DraftEnvelope;
+  } catch { return null; }
 }
 
 export interface DraftStorage {
@@ -64,14 +84,34 @@ export function loadDraft(
   try {
     const raw = storage.getItem(key);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<DraftEnvelope>;
-    if (parsed?.v !== 2 || typeof parsed.savedAt !== "number"
-      || !Array.isArray(parsed.pt) || !parsed.pt.length
-      || now - parsed.savedAt > DRAFT_TTL_MS || parsed.savedAt > now + 3600_000) {
-      storage.removeItem(key);
-      return null;
-    }
-    return parsed.pt;
+    const envelope = parseEnvelope(raw, now);
+    if (!envelope?.pt?.length) { storage.removeItem(key); return null; }
+    return envelope.pt;
+  } catch {
+    try { storage.removeItem(key); } catch { /* ignore */ }
+    return null;
+  }
+}
+
+/** Lesson-editor payload in the same envelope (see DraftEnvelope). */
+export function saveJsonDraft(
+  storage: DraftStorage, key: string, json: string, now = Date.now(),
+): void {
+  try {
+    const envelope: DraftEnvelope = { v: 2, savedAt: now, json };
+    storage.setItem(key, JSON.stringify(envelope));
+  } catch { /* storage blocked/full: editing still works */ }
+}
+
+export function loadJsonDraft(
+  storage: DraftStorage, key: string, now = Date.now(),
+): string | null {
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return null;
+    const envelope = parseEnvelope(raw, now);
+    if (!envelope?.json) { storage.removeItem(key); return null; }
+    return envelope.json;
   } catch {
     try { storage.removeItem(key); } catch { /* ignore */ }
     return null;
@@ -96,12 +136,19 @@ export function pruneDrafts(storage: DraftStorage, now = Date.now()): number {
       if (k) keys.push(k);
     }
     for (const k of keys) {
-      if (k.startsWith(LEGACY_PREFIX)) {
+      if (k.startsWith(LEGACY_PREFIX)
+        // Pre-D5 lesson drafts were keyed to the shared accountId
+        // "admin" — unbound, could be another staff account's draft.
+        // Deleted, never restored (same rule as legacy drafts).
+        || k.startsWith(`${PREFIX}admin:lesson:`)) {
         storage.removeItem(k); removed++;
       } else if (k.startsWith(PREFIX)) {
-        // loadDraft deletes expired/malformed entries as a side effect.
+        // Validate the envelope directly: loadDraft would delete a
+        // valid json-payload (lesson) draft for lacking pt.
         const before = storage.getItem(k);
-        if (before !== null && loadDraft(storage, k, now) === null) removed++;
+        if (before !== null && parseEnvelope(before, now) === null) {
+          storage.removeItem(k); removed++;
+        }
       }
     }
   } catch { /* ignore */ }

@@ -10,6 +10,7 @@ import { WysiwygField } from "./WysiwygField";
 import { LessonEditor } from "../LessonEditor";
 import { TIER_LABELS, TIER_SLOTS, effectiveGateWithSource, gateLabel } from "../rules";
 import { COMMUNITY_PATH, coursePath, lessonPath, modulePath } from "../constants";
+import { parsePortableText, portableToTiptapJson, tiptapJsonToPortable } from "../portable";
 import type { CourseRow, GateFields, LessonRow, ModuleRow } from "../rules";
 import {
   Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, WindowTabs,
@@ -17,10 +18,21 @@ import {
 
 interface CourseForm {
   id: string; title: string; description: string; description_pt?: string;
-  required_tier: string; cover_url: string; status: string;
+  gate_tier: string; cover_url: string; status: string;
 }
 const emptyCourse: CourseForm = {
-  id: "", title: "", description: "", description_pt: "", required_tier: "premium", cover_url: "", status: "draft",
+  id: "", title: "", description: "", description_pt: "", gate_tier: "premium", cover_url: "", status: "draft",
+};
+// Lesson rich text is stored as Portable Text only (D6); the editor
+// speaks TipTap JSON, so convert at this boundary both ways.
+const lessonInitialJson = (bodyPt?: string): string => {
+  const pt = parsePortableText(bodyPt);
+  return pt ? JSON.stringify(portableToTiptapJson(pt)) : "";
+};
+const lessonBodyPt = (lessonJson: string): string => {
+  if (!lessonJson) return "";
+  try { return JSON.stringify(tiptapJsonToPortable(JSON.parse(lessonJson))); }
+  catch { return ""; }
 };
 
 // Gate Stage 2: one-click gate control. Segmented Free·Members·Premium·VIP
@@ -241,7 +253,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   useEffect(() => {
     if (selected === "new" && !newOpened.current) {
       newOpened.current = true;
-      setForm({ ...emptyCourse, required_tier: isOwner ? emptyCourse.required_tier : "standard" });
+      setForm({ ...emptyCourse, gate_tier: isOwner ? emptyCourse.gate_tier : "member" });
       setFormSaved(JSON.stringify({ ...emptyCourse }));
     }
     if (selected !== "new") newOpened.current = false;
@@ -284,8 +296,8 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const openCourseForm = async (c: CourseRow | null) => {
     if (!(await guardDirty())) return;
     const next = c
-      ? { id: c.id, title: c.title, description: c.description, description_pt: c.description_pt ?? "", required_tier: c.required_tier, cover_url: c.cover_url, status: c.status }
-      : { ...emptyCourse, required_tier: isOwner ? emptyCourse.required_tier : "standard" };
+      ? { id: c.id, title: c.title, description: c.description, description_pt: c.description_pt ?? "", gate_tier: c.gate_tier ?? "member", cover_url: c.cover_url, status: c.status }
+      : { ...emptyCourse, gate_tier: isOwner ? emptyCourse.gate_tier : "member" };
     setForm(next);
     setFormSaved(JSON.stringify(next));
     if (c && c.id !== selected) onSelect(c.id);
@@ -325,7 +337,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     setEditingLesson(lesson);
     const vals = lesson === "new"
       ? ["", "", modules[0]?.id ?? "", ""]
-      : [lesson.title, lesson.video_url, lesson.module_id ?? "", lesson.body_json ?? ""];
+      : [lesson.title, lesson.video_url, lesson.module_id ?? "", lessonInitialJson(lesson.body_pt)];
     [setLessonTitle, setLessonVideo, setLessonModule, setLessonJson].forEach((fn, i) => fn(vals[i]));
     setLessonSaved(JSON.stringify(vals));
   };
@@ -373,8 +385,8 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     if (!editingLesson || !selected) return;
     const existingId = editingLesson === "new" ? lessonCreatedId.current : editingLesson.id;
     const body = existingId
-      ? { action: "update-lesson", lesson_id: existingId, module_id: lessonModule || undefined, title: lessonTitle, body_json: lessonJson, video_url: lessonVideo }
-      : { action: "create-lesson", course_id: selected, module_id: lessonModule || undefined, title: lessonTitle, body_json: lessonJson, video_url: lessonVideo };
+      ? { action: "update-lesson", lesson_id: existingId, module_id: lessonModule || undefined, title: lessonTitle, body_pt: lessonBodyPt(lessonJson), video_url: lessonVideo }
+      : { action: "create-lesson", course_id: selected, module_id: lessonModule || undefined, title: lessonTitle, body_pt: lessonBodyPt(lessonJson), video_url: lessonVideo };
     const ok = await act(body, keepOpen ? undefined : "Lesson saved.");
     if (!ok) return;
     try { localStorage.removeItem(`sdq-lesson-draft:${editingLesson === "new" ? `new:${selected}` : editingLesson.id}`); } catch { /* ignore */ }
@@ -540,7 +552,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
               <button type="button" className="cm-ghost" disabled={!!busy} onClick={() => void act({
                 action: "update-course", course_id: c.id, title: c.title, description: c.description,
                 description_pt: c.description_pt ?? "",
-                required_tier: c.required_tier, cover_url: c.cover_url,
+                gate_tier: c.gate_tier ?? "member", cover_url: c.cover_url,
                 status: c.status === "published" ? "draft" : "published",
               }, c.status === "published" ? "Course unpublished." : "Course published.")}>
                 {c.status === "published" ? "Unpublish" : "Publish"}
@@ -822,7 +834,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       <label>Lesson content</label>
       <LessonEditor
         key={editingLesson === "new" ? `new:${selected}` : editingLesson.id}
-        initialJson={editingLesson === "new" ? "" : editingLesson.body_json ?? ""}
+        initialJson={editingLesson === "new" ? "" : lessonInitialJson(editingLesson.body_pt)}
         draftKey={editingLesson === "new" ? `new:${selected}` : editingLesson.id}
         onChange={setLessonJson}
       />

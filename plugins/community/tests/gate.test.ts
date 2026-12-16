@@ -10,7 +10,7 @@ const standard: GateActor = { loggedIn: true, activeMember: true, tier: "standar
 const premium: GateActor = { ...standard, tier: "premium" };
 const vip: GateActor = { ...standard, tier: "vip", level: 9 };
 const course = (gate_tier: string, gate_level = 0) =>
-  ({ gate_tier, gate_level, gate_mode: "custom", required_tier: "standard" });
+  ({ gate_tier, gate_level, gate_mode: "custom" });
 
 describe("conversion gate", () => {
   test("free course passes visitor, member course asks signup", () => {
@@ -35,9 +35,9 @@ describe("conversion gate", () => {
     expect(effectiveGate([course("premium"), inherit, inherit]).tier).toBe("premium");
     expect(effectiveGate([course("premium"), course("vip"), inherit]).tier).toBe("vip");
     expect(effectiveGate([course("premium"), inherit, course("free")]).tier).toBe("free");
-    // legacy course without gate columns: required_tier fallback
-    expect(effectiveGate([{ required_tier: "premium" }]).tier).toBe("premium");
-    expect(effectiveGate([{ required_tier: "standard" }]).tier).toBe("member");
+    // D6: gate_tier is the only audience; unset defaults to member
+    expect(effectiveGate([{ gate_tier: "premium" }]).tier).toBe("premium");
+    expect(effectiveGate([{ gate_tier: null }]).tier).toBe("member");
   });
   test("staff and override bypass any gate", () => {
     expect(resolveGate([course("vip", 9)], { ...standard, staff: true }).allowed).toBe(true);

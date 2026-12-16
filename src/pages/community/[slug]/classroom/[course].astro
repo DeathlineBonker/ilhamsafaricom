@@ -2,13 +2,12 @@
 import BackButton from "../../../../components/community/BackButton.astro";
 import { communityNotFound, communityUnavailable } from "../../../../../plugins/community/src/notfound";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
-import { COMMUNITY_PATH, COMMUNITY_SLUG, coursePath, lessonPath } from "../../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, coursePath, lessonPath, isStaffRole } from "../../../../../plugins/community/src/constants";
 import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, mentionLocks, orderedLessons } from "../../../../../plugins/community/src/classroom";
 import { LEVEL_THRESHOLDS, canReadInside, gateLabel, resolveGate, linkify, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
 import {
   bodyExcerpt, legacyTextToPortable, parsePortableText, portableCharCount,
-  renderPortableHtml, tiptapJsonToPortable, truncatePortable,
-  validatePortableText,
+  renderPortableHtml, truncatePortable,
 } from "../../../../../plugins/community/src/portable";
 import RichBody from "../../../../components/community/RichBody.astro";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
@@ -20,13 +19,13 @@ const community = await getCommunityBySlug(slug);
 const user = Astro.locals.user;
 const memberStatus = user && community ? await ensureMember(community.id, user) : null;
 if (community && !canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
 // Draft courses are invisible to members; staff preview them (Admin Depth B).
 const course = (await getCourse(courseId, user?.id ?? null))
-  ?? ((user?.role ?? 0) >= 20 ? await getCourseAdmin(courseId) : null);
+  ?? (isStaffRole(user?.role) ? await getCourseAdmin(courseId) : null);
 if (!community) return communityUnavailable();
 if (!course) return communityNotFound();
-const staff = (user?.role ?? 0) >= 20;
+const staff = isStaffRole(user?.role);
 const [memberCount, lessons, modules, ctx] = await Promise.all([
   countMembers(community.id),
   listLessons(course.id, user?.id ?? null),
@@ -53,20 +52,12 @@ const nav = lessonNeighbors(ordered, current?.id ?? null);
 const pct = course.lesson_count ? Math.round((course.done_count / course.lesson_count) * 100) : 0;
 const currentGate = current ? gateFor(current) : courseGate;
 const lessonBody = current ? await getLessonBody(current.id) : null;
-// ED-32: lesson renders from Portable Text — one source of truth.
-// body_pt is canonical; body_json is only a transition fallback for
-// rows written before PT existed, legacy plain last.
+// Lesson renders from Portable Text — one source of truth (D6);
+// legacy plain body is only the pre-backfill fallback.
 let lessonHtml = "";
 let previewText = "";
 {
   let pt = parsePortableText(lessonBody?.body_pt);
-  if (!pt && lessonBody?.body_json) {
-    try {
-      const v = validatePortableText(
-        tiptapJsonToPortable(JSON.parse(lessonBody.body_json)), "lesson");
-      if (v.ok) pt = v.value;
-    } catch { /* fall through to plain */ }
-  }
   if (!pt && lessonBody?.body) pt = legacyTextToPortable(lessonBody.body);
   if (pt?.length) {
     // Denied readers get a server-truncated preview only (30% of
@@ -123,7 +114,7 @@ const groups = [
         <div class="side__course">
           <h2>{course.title}</h2>
         </div>
-        {(user?.role ?? 0) >= 20 && (
+        {isStaffRole(user?.role) && (
           <details class="staff-menu">
             <summary aria-label="Course actions" title="Course actions">⋯</summary>
             <div class="staff-menu__list">
@@ -219,13 +210,14 @@ const groups = [
               )}
             </nav>
           </>
-        ) : <p class="empty">No lessons yet.</p>}
+        ) : <p class="cm-empty">No lessons yet.</p>}
       </section>
     </div>
   )}
 </CommunityLayout>
 
 <script>
+  import { api } from "../../../../../plugins/community/src/member-api";
   // Mobile: outline starts collapsed so the lesson is the first thing
   // read; the summary stays reachable above it. Desktop stays open.
   const outline = document.querySelector<HTMLDetailsElement>("[data-outline]");
@@ -264,10 +256,9 @@ const groups = [
       paint(!wasDone);
       el.disabled = true;
       try {
-        const res = await fetch("/api/community/feed", {
+        const res = await api("/api/community/feed", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-          body: JSON.stringify({ action: "toggle-progress", lesson_id: el.dataset.lesson }),
+                    body: JSON.stringify({ action: "toggle-progress", lesson_id: el.dataset.lesson }),
         });
         if (!res.ok) { paint(wasDone); return; }
         const data = await res.json() as { done: boolean; pct: number };

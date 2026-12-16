@@ -4,7 +4,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, avatarUrlFromIdentity, type TierSlot } from "../../../../plugins/community/src/rules";
 import { memberActivityCounts, memberLevel } from "../../../../plugins/community/src/gamification";
 import { memberTier } from "../../../../plugins/community/src/tiers";
@@ -18,7 +18,7 @@ if (!community) return communityUnavailable();
 const user = Astro.locals.user;
 if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/profile`)}`);
 const memberStatus = await ensureMember(community.id, user);
-const isActiveMember = memberStatus === "active" || (user.role ?? 0) >= 20;
+const isActiveMember = memberStatus === "active" || isStaffRole(user.role);
 const referral = isActiveMember ? await referralStats(user.id).catch(() => null) : null;
 const referralLink = referral?.code ? `${Astro.url.origin}${COMMUNITY_PATH}/join?ref=${referral.code}` : "";
 const [memberCount, level, tier, viewer, activity] = await Promise.all([

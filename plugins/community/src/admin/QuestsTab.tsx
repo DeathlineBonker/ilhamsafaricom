@@ -3,19 +3,19 @@ import { useEffect, useState } from "react";
 import { call } from "./api";
 import { WysiwygField } from "./WysiwygField";
 import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
-import { TIER_LABELS, type QuestRow, type SubmissionRow, type TierSlot } from "../rules";
+import { TIER_LABELS, tierSlotForGate, type QuestRow, type SubmissionRow } from "../rules";
 import { renderBodyHtml } from "../portable";
 
 interface Draft {
   id?: string; title: string; description: string; description_pt?: string; points: number;
-  required_tier: TierSlot; gate_tier: string; gate_level: number; status: "draft" | "published";
+  gate_tier: string; gate_level: number; status: "draft" | "published";
 }
 // Smart defaults (audit v2): reuse last points/tier.
 const blank = (): Draft => {
   let last: Partial<Draft> = {};
   try { last = JSON.parse(localStorage.getItem("sdq-last-quest") ?? "{}"); } catch { /* ignore */ }
   return { title: "", description: "", description_pt: "", points: last.points ?? 10,
-    required_tier: last.required_tier ?? "standard", gate_tier: "member", gate_level: 0, status: "draft" };
+    gate_tier: "member", gate_level: 0, status: "draft" };
 };
 
 export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner = false }: {
@@ -46,7 +46,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
     const found = quests.find((q) => q.id === selection);
     if (found) setDraft((d) => d?.id === found.id ? d : {
       id: found.id, title: found.title, description: found.description, description_pt: found.description_pt ?? "",
-      points: found.points, required_tier: found.required_tier,
+      points: found.points,
       gate_tier: found.gate_tier ?? "member", gate_level: found.gate_level ?? 0,
       status: found.status === "published" ? "published" : "draft",
     });
@@ -68,12 +68,12 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
       await call("quests", {
         action: draft.id ? "update" : "create", id: draft.id,
         title: draft.title.trim(), description: draft.description, description_pt: draft.description_pt ?? "",
-        points: draft.points, required_tier: draft.required_tier,
+        points: draft.points,
         gate_tier: draft.gate_tier, gate_level: draft.gate_level,
         status: publish ? "published" : draft.status,
       });
       try { localStorage.setItem("sdq-last-quest", JSON.stringify(
-        { points: draft.points, required_tier: draft.required_tier })); } catch { /* ignore */ }
+        { points: draft.points })); } catch { /* ignore */ }
       setDirty(false); setDraft(null); onSelect("");
       notify(draft.id ? "Quest saved" : "Quest created");
       await load();
@@ -123,7 +123,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
         <Row key={quest.id} onClick={() => onSelect(quest.id)}
           title={quest.title}
           badges={<>
-            <Badge variant={tierVariant(quest.required_tier)}>{TIER_LABELS[quest.required_tier]}</Badge>
+            <Badge variant={tierVariant(tierSlotForGate(quest.gate_tier))}>{TIER_LABELS[tierSlotForGate(quest.gate_tier)]}</Badge>
             <Badge variant={statusVariant(quest.status)}>{quest.status}</Badge>
             <Badge>+{quest.points} pts</Badge>
           </>}

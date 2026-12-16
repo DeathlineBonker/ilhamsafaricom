@@ -37,6 +37,16 @@ export const lessonPath = (courseId: string, lessonId: string) =>
 export const SUBSCRIBER_ROLE = 10;
 export const STAFF_ROLE = 20;
 export const ADMIN_ROLE = 50;
+// Role predicates: ONE owner (D2). Raw `role >= 20/50` comparisons
+// anywhere else are a grep-contract failure — use these (plain role
+// number) or admin-team's ActorContext predicates (owner-aware).
+export const isStaffRole = (role: number | null | undefined): boolean =>
+  (role ?? 0) >= STAFF_ROLE;
+export const isAdminRole = (role: number | null | undefined): boolean =>
+  (role ?? 0) >= ADMIN_ROLE;
+/** SQL fragments for the mirrored staff_role column, same thresholds. */
+export const staffRoleSql = (expr: string): string => `${expr} >= ${STAFF_ROLE}`;
+export const adminRoleSql = (expr: string): string => `${expr} >= ${ADMIN_ROLE}`;
 // Tier slots + rank: ONE source (C2/C3). rules.ts re-exports these so
 // existing imports keep working; new code imports from here. Order IS
 // the rank: standard 0 < premium 1 < vip 2; unknown/free = 0.

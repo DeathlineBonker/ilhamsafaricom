@@ -27,7 +27,7 @@ const caller = (over: Partial<Caller> = {}): Caller => ({
 
 const course = {
   id: "c1", title: "Course", description: "", cover_url: "",
-  required_tier: "premium" as const, gate_tier: "premium", gate_level: 0,
+  gate_tier: "premium", gate_level: 0,
   gate_mode: "custom", status: "published", sort_order: 0,
   lesson_count: 1, done_count: 0, completions: 0,
 };
@@ -40,7 +40,7 @@ const event = {
   id: "e1", title: "Live", description: "", starts_at: "2026-12-20T00:00:00Z",
   ends_at: "2026-12-20T01:00:00Z", timezone: "Asia/Makassar", location: "Online",
   join_url: "https://meet.example/secret", cover_url: "",
-  required_tier: "premium" as const, status: "published",
+  status: "published",
   going_count: 3, my_rsvp: null,
 };
 

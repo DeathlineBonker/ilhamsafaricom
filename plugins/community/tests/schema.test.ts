@@ -10,7 +10,7 @@ import { ensureSchema, __resetSchemaReadyForTests, SCHEMA_VERSION, type D1Databa
 // throws if its table does not exist yet — the old code fails this.
 function fakeDb(): D1DatabaseLike {
   const tables = new Set<string>();
-  const cols = ["tier", "trusted", "cover_url", "join_mode", "moderation_default", "module_id", "body_json"]
+  const cols = ["tier", "trusted", "cover_url", "join_mode", "moderation_default", "module_id", "body_pt"]
     .map((name) => ({ name }));
   return {
     prepare(query: string) {

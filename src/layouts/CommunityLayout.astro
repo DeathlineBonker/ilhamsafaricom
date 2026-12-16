@@ -1,4 +1,5 @@
 ---
+import { isStaffRole } from "../../plugins/community/src/constants";
 // Community shell: one identity (top-left), one search, notifications,
 // account menu; member tabs only (staff tools live in the account menu);
 // quiet info rail with a single CTA. Progressive disclosure: the shell
@@ -53,7 +54,7 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, ra
     ? Promise.resolve({ status: viewerStatusProp, is_owner: viewerIsOwner ? 1 : 0 })
     : Astro.locals.user ? viewerMembership(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),
   // Slice 4: staff see queue badges on the tabs where they act.
-  !focus && (Astro.locals.user?.role ?? 0) >= 20
+  !focus && isStaffRole(Astro.locals.user?.role)
     ? pendingCounts().catch(() => ({ moderation: 0, quests: 0 }))
     : Promise.resolve({ moderation: 0, quests: 0 }),
   !focus && Astro.locals.user ? unreadCount(Astro.locals.user.id) : Promise.resolve(0),
@@ -264,6 +265,9 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // dynamic-imports the editor chunk on first editor intent
   // (hover/focus/click on an editor or its open trigger).
   import { installLazyEditors } from "../../plugins/community/src/editor-loader";
+  import { pushEscape } from "../../plugins/community/src/escape-stack";
+  import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
+  import { api } from "../../plugins/community/src/member-api";
   installLazyEditors();
   document.getElementById("cm-signout")?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -281,8 +285,15 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   document.addEventListener("click", (e) => {
     if (me?.open && !me.contains(e.target as Node)) me.open = false;
   });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && me?.open && !document.querySelector("dialog[open]")) me.open = false;
+  // D3: Escape via the one stack; decline while a native dialog is
+  // open above so the dialog keeps its native cancel.
+  me?.addEventListener("toggle", () => {
+    if (!me.open) return;
+    const pop = pushEscape(() => {
+      if (!me.open || document.querySelector("dialog[open]")) return false;
+      me.open = false;
+    });
+    me.addEventListener("toggle", () => { if (!me.open) pop(); }, { once: true });
   });
   // Tabs: keep the active tab visible and fade the edge that can scroll.
   const tabs = document.querySelector<HTMLElement>(".cm__tabs");
@@ -302,12 +313,12 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // search/plans; /pay stays a page (payment plugin boundary).
   const bell = document.querySelector<HTMLDetailsElement>(".cm__bell-wrap");
   // Perf Stage C: bell/settings data loads on first open only.
-  const communityBase = document.querySelector<HTMLElement>(".cm")?.dataset.communityBase ?? "/community/sdq";
+  const communityBase = document.querySelector<HTMLElement>(".cm")?.dataset.communityBase ?? COMMUNITY_PATH;
   let bellLoaded = false;
   const loadBell = async () => {
     if (bellLoaded) return; bellLoaded = true;
     const list = document.querySelector("[data-bell-list]");
-    const data = await fetch("/api/community/shell?part=bell", { headers: { "X-EmDash-Request": "1" } })
+    const data = await api("/api/community/shell?part=bell", {})
       .then((r) => r.ok ? r.json() : null).catch(() => null) as { items?: { href: string; actor_name: string; text: string; read_at: string | null }[] } | null;
     if (!list) return;
     if (!data?.items?.length) { list.innerHTML = '<li class="cm__bell-empty">No notifications yet.</li>'; return; }
@@ -325,7 +336,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   let settingsLoaded = false;
   const loadSettings = async () => {
     if (settingsLoaded) return; settingsLoaded = true;
-    const data = await fetch("/api/community/shell?part=settings", { headers: { "X-EmDash-Request": "1" } })
+    const data = await api("/api/community/shell?part=settings", {})
       .then((r) => r.ok ? r.json() : null).catch(() => null) as {
         referral?: { enabled: boolean; rewardDays: number; code: string; joined: number; paying: number; daysEarned: number } | null;
         prefs?: Record<string, boolean> | null } | null;
@@ -346,15 +357,19 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   document.addEventListener("click", (e) => {
     if (bell?.open && !bell.contains(e.target as Node)) bell.open = false;
   });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && bell?.open && !document.querySelector("dialog[open]")) bell.open = false;
+  bell?.addEventListener("toggle", () => {
+    if (!bell.open) return;
+    const pop = pushEscape(() => {
+      if (!bell.open || document.querySelector("dialog[open]")) return false;
+      bell.open = false;
+    });
+    bell.addEventListener("toggle", () => { if (!bell.open) pop(); }, { once: true });
   });
   document.querySelector("[data-bell-read]")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget as HTMLButtonElement;
     btn.disabled = true;
-    const res = await fetch("/api/community/feed", { method: "POST",
-      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-      body: JSON.stringify({ action: "mark-notifications-read" }) }).catch(() => null);
+    const res = await api("/api/community/feed", { method: "POST",
+            body: JSON.stringify({ action: "mark-notifications-read" }) }).catch(() => null);
     if (res?.ok) {
       document.querySelector("[data-bell-badge]")?.remove();
       document.querySelectorAll(".cm__bell-item--unread").forEach((el) => el.classList.remove("cm__bell-item--unread"));
@@ -391,18 +406,16 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       const input = el as HTMLInputElement;
       const next = input.checked;
       input.disabled = true;
-      const res = await fetch("/api/community/feed", { method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "update-email-prefs", [input.dataset.cmPref as string]: next }) }).catch(() => null);
+      const res = await api("/api/community/feed", { method: "POST",
+                body: JSON.stringify({ action: "update-email-prefs", [input.dataset.cmPref as string]: next }) }).catch(() => null);
       if (!res?.ok) input.checked = !next; // rollback: UI must not lie
       input.disabled = false;
     }));
   settings?.querySelector("[data-leave-group]")?.addEventListener("click", async () => {
     const { confirmDialog } = await import("../../plugins/community/src/confirm-dialog");
     if (!(await confirmDialog({ title: "Leave this group?", body: "Your posts and progress are kept.", confirmLabel: "Leave group", danger: true }))) return;
-    const res = await fetch("/api/community/feed", { method: "POST",
-      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-      body: JSON.stringify({ action: "leave-community" }) }).catch(() => null);
+    const res = await api("/api/community/feed", { method: "POST",
+            body: JSON.stringify({ action: "leave-community" }) }).catch(() => null);
     if (res?.ok) location.href = `${communityBase}/about`;
   });
   // Post modal (Skool): no post page. Click fetches the native
@@ -846,7 +859,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   :global(.cm .cm-input:not(.cm-root *)){min-height:44px;padding:10px 14px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:10px;background:transparent;color:inherit;font:inherit;box-sizing:border-box;max-width:100%}
   :global(.cm .cm-pill:not(.cm-root *)){display:inline-flex;align-items:center;min-height:44px;padding:6px 14px;border-radius:999px;background:color-mix(in srgb,currentColor 7%,transparent);color:inherit;font-size:13.5px;font-weight:550;text-decoration:none;white-space:nowrap;box-sizing:border-box}
   :global(.cm .cm-pill--active:not(.cm-root *)){background:var(--color-text);color:var(--color-bg)}
-  :global(.cm .cm-empty:not(.cm-root *)),:global(.cm .empty){opacity:.65}
+  :global(.cm .cm-empty:not(.cm-root *)){opacity:.65}
   /* Modal system: this global rule is the ONLY dialog centering
      owner. Per-surface/inline rules must never set position, inset,
      margin, left/top, or translate on a dialog — inset:0+margin:auto

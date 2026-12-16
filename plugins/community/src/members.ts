@@ -1,6 +1,6 @@
 // Member management (Admin Depth A): server-side search/filter/sort/pagination
 // so the dashboard stays usable at 10,000 members. One data door, like store.ts.
-import { COMMUNITY_ID } from "./constants";
+import { COMMUNITY_ID, isStaffRole, staffRoleSql } from "./constants";
 import { currentOwnerId, getDb, logAdmin } from "./store";
 import { effectiveTierExpirySql, effectiveTierSql, ownerUserIdSql } from "./schema";
 import { requireExplicitDuration, type MemberDetail, type MemberListResult, type MemberRow, type TierSlot } from "./rules";
@@ -212,7 +212,7 @@ export async function setStatus(actor: string, userId: string, status: string, o
     if (status === "removed") throw new Error("Moderators cannot remove members; ask an admin.");
     const target = await db.prepare("SELECT staff_role FROM community_memberships WHERE community_id = ? AND user_id = ?")
       .bind(COMMUNITY_ID, userId).first<{ staff_role: number }>();
-    if ((target?.staff_role ?? 0) >= 20) throw new Error("Moderators cannot ban staff; ask an admin.");
+    if (isStaffRole(target?.staff_role)) throw new Error("Moderators cannot ban staff; ask an admin.");
     if (!opts.reason?.trim()) throw new Error("A reason is required for a moderator ban.");
   }
   if (status === "removed") {
@@ -330,7 +330,7 @@ export async function bulkMembers(
     let staffFound = false;
     for (const part of chunks(ids)) {
       const staffRows = await db.prepare(
-        `SELECT user_id FROM community_memberships WHERE community_id = ? AND staff_role >= 20 AND user_id IN (${part.map(() => "?").join(",")})`,
+        `SELECT user_id FROM community_memberships WHERE community_id = ? AND ${staffRoleSql("staff_role")} AND user_id IN (${part.map(() => "?").join(",")})`,
       ).bind(COMMUNITY_ID, ...part).all<{ user_id: string }>();
       if ((staffRows.results ?? []).length) { staffFound = true; break; }
     }

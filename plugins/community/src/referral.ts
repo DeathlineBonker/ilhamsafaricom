@@ -5,7 +5,7 @@
 // reward never downgrades anyone), stacking from expiry. No payout,
 // no milestones. One referred person counts once, ever; self-referral
 // and owner/staff referrers are rejected by the system, not settings.
-import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH, isStaffRole } from "./constants";
 import { TIER_LABELS, tierRank, type TierSlot } from "./rules";
 import { getDb } from "./store";
 
@@ -81,7 +81,7 @@ export async function recordReferral(codeRaw: string, referredId: string): Promi
      WHERE community_id = ? AND referral_code = ? AND status = 'active'`,
   ).bind(COMMUNITY_ID, code).first<{ user_id: string; staff_role: number }>().catch(() => null);
   if (!referrer || referrer.user_id === referredId) return false; // anti self-referral
-  if (referrer.user_id === s.ownerId || (referrer.staff_role ?? 0) >= 20) return false;
+  if (referrer.user_id === s.ownerId || isStaffRole(referrer.staff_role)) return false;
   const inserted = await db.prepare(
     `INSERT OR IGNORE INTO community_referrals
        (id, community_id, referrer_id, referred_id, status, created_at)

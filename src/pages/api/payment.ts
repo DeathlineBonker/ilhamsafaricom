@@ -4,6 +4,7 @@
 // (create order for a product, trial, downgrade) live at the seller's
 // own door, e.g. /api/community/plan.
 // Webhook: no session, verified by HMAC-SHA256 Signature header (Moota docs).
+import { isAdminRole } from "../../../plugins/community/src/constants";
 import type { APIRoute } from "astro";
 import {
   applyMayarWebhook, applyMutations, applySingaPayWebhook, applyStripeEvent, applyXenditCallback, checkPayments, getOrder, paymentSettings, selectOrderMethod, submitPaymentProof,
@@ -146,7 +147,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const rl = await checkRateLimits(await getEnv(), "checkOrder", { userId: user.id, ip: clientIp(request) });
       if (!rl.success) return tooManyRequests(rl.retryAfter);
       const order = await getOrder(body.order_id);
-      if (!order || (order.user_id !== user.id && (user.role ?? 0) < 50))
+      if (!order || (order.user_id !== user.id && !isAdminRole(user.role)))
         return json({ error: "Order not found" }, 404);
       let checkError = "";
       if ((order.status === "pending" || order.status === "expired") && order.method === "moota") {

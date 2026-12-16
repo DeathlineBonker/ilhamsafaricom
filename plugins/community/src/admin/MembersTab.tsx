@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { longDate, dateTime } from "../dates";
 import { call, callCached } from "./api";
-import { TIER_LABELS, TIER_SLOTS } from "../rules";
-import { tierRank } from "../constants";
+import { TIER_LABELS, TIER_SLOTS, tierSlotForGate } from "../rules";
+import { tierRank, isStaffRole } from "../constants";
 import type { CourseRow, MemberDetail, MemberListResult } from "../rules";
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 
@@ -369,7 +369,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                       });
                     }} />
                 </td>
-                <td>{m.display_name || "—"}{m.is_owner ? " 👑 Owner" : (m.staff_role??0)>=20 ? " (Admin)" : ""}</td>
+                <td>{m.display_name || "—"}{m.is_owner ? " 👑 Owner" : isStaffRole(m.staff_role) ? " (Admin)" : ""}</td>
                 <td>{m.email || "—"}</td>
                 <td><Badge variant={statusVariant(m.status)}>{m.status}</Badge></td>
                 <td>
@@ -413,7 +413,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
               <Badge variant={statusVariant(detail.status)}>{detail.status}</Badge>
               <Badge variant={tierVariant(detail.tier)}>{TIER_LABELS[detail.tier as keyof typeof TIER_LABELS] ?? detail.tier}</Badge>
               {detail.trusted ? <Badge variant="sage">Trusted</Badge> : null}
-              {detail.is_owner ? <Badge variant="sage">Owner</Badge> : (detail.staff_role??0)>=20 ? <Badge variant="muted">Admin</Badge> : null}
+              {detail.is_owner ? <Badge variant="sage">Owner</Badge> : isStaffRole(detail.staff_role) ? <Badge variant="muted">Admin</Badge> : null}
             </h3>
             <p className="cm-muted" style={{ marginTop: 4 }}>
               {detail.email} · joined {longDate(detail.joined_at)}{detail.tier!=='standard' ? detail.tier_expires_at ? ` · ${detail.tier} until ${longDate(detail.tier_expires_at)}` : ` · Lifetime ${detail.tier}` : ' · Standard'}{detail.pending_tier ? ` · then ${detail.pending_tier} from ${longDate(detail.pending_starts_at!)}` : ''}
@@ -545,7 +545,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                       c.title.toLowerCase().includes(courseSearch.trim().toLowerCase()))
                     .map((c) => {
                       const already = detail.overrides.some((o) => o.resource_id === c.id) ||
-                        tierRank(detail.tier) >= tierRank(c.required_tier);
+                        tierRank(detail.tier) >= tierRank(tierSlotForGate(c.gate_tier));
                       return (
                         <label key={c.id}
                           className={`cm-pickrow${grantPick === c.id ? " cm-pickrow--on" : ""}${already ? " cm-pickrow--off" : ""}`}>
@@ -553,7 +553,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                             checked={grantPick === c.id} disabled={already || !!busy}
                             onChange={() => setGrantPick(c.id)} />
                           <span className="cm-pickrow-title">{c.title}</span>
-                          <Badge variant={tierVariant(c.required_tier)}>{TIER_LABELS[c.required_tier]}</Badge>
+                          <Badge variant={tierVariant(tierSlotForGate(c.gate_tier))}>{TIER_LABELS[tierSlotForGate(c.gate_tier)]}</Badge>
                           {c.status !== "published" && <Badge variant="muted">{c.status}</Badge>}
                           <span className="cm-muted">{already ? "Already has access" : `${c.lesson_count} lessons`}</span>
                         </label>

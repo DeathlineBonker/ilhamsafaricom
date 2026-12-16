@@ -3,7 +3,7 @@
 // (global or one category). Money/PII stays owner/admin; moderation
 // is scoped; a category moderator can only act inside their category
 // and can only issue a short, reasoned, reversible ban.
-import { ADMIN_ROLE, COMMUNITY_ID, COMMUNITY_PATH, STAFF_ROLE } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH, isAdminRole, isStaffRole } from "./constants";
 import { currentOwnerId, getDb, logAdmin } from "./store";
 import { notify } from "./notifications";
 
@@ -15,8 +15,8 @@ export interface ActorContext {
   moderatorCategories: string[];
 }
 
-export const isAdminActor = (a: ActorContext) => a.isOwner || a.role >= ADMIN_ROLE;
-export const isStaffActor = (a: ActorContext) => isAdminActor(a) || a.role >= STAFF_ROLE;
+export const isAdminActor = (a: ActorContext) => a.isOwner || isAdminRole(a.role);
+export const isStaffActor = (a: ActorContext) => isAdminActor(a) || isStaffRole(a.role);
 
 /** Capability truth (C2): ONE table read by server handlers and sent
  *  to Manage UI via summary.capabilities, so a button can never promise
@@ -198,7 +198,7 @@ export async function issueSanction(
     "SELECT status, staff_role FROM community_memberships WHERE community_id = ? AND user_id = ?",
   ).bind(COMMUNITY_ID, userId).first<{ status: string; staff_role: number }>();
   if (!target) throw new Error("Member not found.");
-  if ((target.staff_role ?? 0) >= 20 && !isAdminActor(actor))
+  if (isStaffRole(target.staff_role) && !isAdminActor(actor))
     throw new Error("Moderators cannot sanction staff; ask an admin.");
   const id = crypto.randomUUID();
   const expires = durationHours ? new Date(Date.now() + durationHours * 3600000).toISOString() : null;

@@ -110,17 +110,22 @@ describe("C1 toast above dialog + Escape layered (§2.4/§2.10)", () => {
     expect(actions).toContain('document.querySelectorAll("dialog[open]")');
     expect(actions).not.toContain("document.body.appendChild(toast);\n  window.setTimeout");
   });
-  test("Manage toast paints above EditorWindow/confirm backdrops", () => {
+  test("Manage window/confirm are native dialogs, no backdrop divs (D3)", () => {
     const css = src("plugins/community/src/admin/styles.ts");
-    const z = (re: RegExp) => Number(css.match(re)?.[1]);
-    expect(z(/\.cm-toast\{[^}]*z-index:(\d+)/)).toBeGreaterThan(
-      z(/\.cm-dialog-backdrop\{[^}]*z-index:(\d+)/));
+    const ui = src("plugins/community/src/admin/ui.tsx");
+    expect(css).toContain("dialog.cm-window::backdrop");
+    expect(css).toContain("dialog.cm-dialog::backdrop");
+    expect(css).not.toContain(".cm-window-backdrop");
+    expect(css).toContain("Legacy: MembersTab remove-member");
+    expect(ui).toContain("showModal()");
+    expect(ui).not.toContain('role="dialog"');
+    // Toast z kept for non-dialog surfaces; above an open native
+    // dialog it needs popover (admin.tsx, deferred — see D3 report).
+    expect(css).toContain(".cm-toast{");
   });
   test("Escape closes PostModal/share menu only, not the dialog", () => {
-    expect(src("src/components/community/PostModal.astro"))
-      .toContain("if (menu?.open) { e.preventDefault(); e.stopPropagation();");
-    expect(src("src/components/community/ShareButton.astro"))
-      .toContain('if (e.key === "Escape" && !menu.hidden) { e.preventDefault();');
+    expect(src("src/components/community/PostModal.astro")).toContain("pushEscape");
+    expect(src("src/components/community/ShareButton.astro")).toContain("pushEscape");
   });
 });
 

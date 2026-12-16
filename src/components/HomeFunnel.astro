@@ -1,4 +1,5 @@
 ---
+import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
 import { communityProof } from "../../plugins/community/src/store";
 import { localizePath } from "../utils/locale";
 import Marquee from "./home21/Marquee";
@@ -65,7 +66,7 @@ const eventDate = proof.nextEvent
     {proof.nextEvent && <p class="funnel__event">{t.nextEvent}: <strong>{proof.nextEvent.title}</strong> · {eventDate}</p>}
 
     <div class="actions funnel__actions">
-      <a href="/community/sdq" class="btn btn-light btn-lg">{t.open}</a>
+      <a href={COMMUNITY_PATH} class="btn btn-light btn-lg">{t.open}</a>
       <a href={localizePath("/contact", Astro.currentLocale)} class="btn btn-glass btn-lg">{t.discuss}</a>
     </div>
   </div></div>

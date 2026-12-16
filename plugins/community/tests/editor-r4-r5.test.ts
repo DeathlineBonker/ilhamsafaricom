@@ -337,7 +337,7 @@ describe("ED-34/36/43 wiring (source-level)", () => {
     const course = publicCourse({
       id: "co1", title: "C", description: "d",
       description_pt: JSON.stringify(pt("d")), cover_url: "",
-      required_tier: "standard", status: "published", sort_order: 0,
+      status: "published", sort_order: 0,
       lesson_count: 0, done_count: 0, completions: 0,
     } as never, { gate: { overrides: new Set(), tier: "standard", level: 1, activeMember: true }, staff: false } as never);
     expect(Array.isArray(course.description_pt)).toBe(true);

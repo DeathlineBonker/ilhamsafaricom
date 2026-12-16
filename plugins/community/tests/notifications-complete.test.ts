@@ -16,6 +16,6 @@ describe("notifications complete", () => {
     expect(src("plugins/community/src/feed.ts")).toContain("queue_pending");
     expect(src("plugins/community/src/gamification.ts")).toContain("notifyLevelUp");
     expect(src("plugins/community/src/email.ts")).toContain("moderatorRecipients");
-    expect(src("plugins/community/src/schema.ts")).toContain("SCHEMA_VERSION = 32");
+    expect(src("plugins/community/src/schema.ts")).toContain("SCHEMA_VERSION = 33");
   });
 });

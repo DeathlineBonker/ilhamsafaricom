@@ -3,7 +3,7 @@
 // opening each resource, and plan benefits derived from real gates.
 import { COMMUNITY_ID } from "./constants";
 import {
-  derivedBenefits, gateForResource, normalizeGateInput, requiredTierForGate,
+  derivedBenefits, gateForResource, normalizeGateInput,
   type DerivedBenefits, type GateTier, type ResourceGateRow, type ResourceKind,
   type TierSlot,
 } from "./rules";
@@ -29,9 +29,9 @@ export async function listResources(): Promise<ResourceList> {
     db.prepare(`SELECT l.id, l.title, l.gate_tier, l.gate_level, l.gate_mode, c.status, c.gate_tier AS parent_gate_tier
       FROM community_lessons l JOIN community_courses c ON c.id = l.course_id
       WHERE l.community_id = ? ORDER BY l.sort_order, l.created_at`).bind(COMMUNITY_ID).all<any>(),
-    db.prepare(`SELECT id, title, gate_tier, gate_level, required_tier, status FROM community_quests
+    db.prepare(`SELECT id, title, gate_tier, gate_level, status FROM community_quests
       WHERE community_id = ? ORDER BY created_at DESC`).bind(COMMUNITY_ID).all<any>(),
-    db.prepare(`SELECT id, title, gate_tier, gate_level, required_tier, status, ends_at FROM community_events
+    db.prepare(`SELECT id, title, gate_tier, gate_level, status, ends_at FROM community_events
       WHERE community_id = ? ORDER BY starts_at DESC`).bind(COMMUNITY_ID).all<any>(),
     db.prepare(`SELECT id, label AS title, gate_tier, gate_level, gate_read_only
       FROM community_categories WHERE community_id = ? ORDER BY sort_order, label`)
@@ -84,7 +84,7 @@ export interface ResourceGateInput {
 }
 
 /** Set one resource's gate. Module/lesson/post accept gate_tier null
- *  (inherit). required_tier mirrors stay truthful for legacy filters. */
+ *  (inherit). gate_tier is the one stored audience (D6). */
 export async function setResourceGate(
   kind: ResourceKind, id: string, input: ResourceGateInput, actor = "admin", reason = "",
 ): Promise<ResourceGateRow> {
@@ -101,8 +101,8 @@ export async function setResourceGate(
     });
     if (kind === "course") {
       await db.prepare(
-        "UPDATE community_courses SET gate_tier = ?, gate_level = ?, gate_mode = 'custom', required_tier = ? WHERE id = ?",
-      ).bind(gate.gate_tier, gate.gate_level, requiredTierForGate(gate.gate_tier), id).run();
+        "UPDATE community_courses SET gate_tier = ?, gate_level = ?, gate_mode = 'custom' WHERE id = ?",
+      ).bind(gate.gate_tier, gate.gate_level, id).run();
     } else {
       await db.prepare(`UPDATE ${table} SET gate_tier = ?, gate_level = ?, gate_mode = ? WHERE id = ?`)
         .bind(gate.gate_tier, gate.gate_level, gate.gate_mode, id).run();
@@ -114,8 +114,8 @@ export async function setResourceGate(
   if (kind === "quest" || kind === "event") {
     const tier = input.gate_tier ?? "member";
     await db.prepare(
-      `UPDATE ${table} SET gate_tier = ?, gate_level = ?, required_tier = ? WHERE id = ?`,
-    ).bind(tier, level, requiredTierForGate(tier), id).run();
+      `UPDATE ${table} SET gate_tier = ?, gate_level = ? WHERE id = ?`,
+    ).bind(tier, level, id).run();
     await logAdmin(actor, "gate.set", `${kind}:${id}`, `${tier} level ${level}`, reason);
     return { kind, id, title: "", gate_tier: tier, gate_level: level, gate_mode: "custom" };
   }
