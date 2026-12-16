@@ -523,7 +523,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__bell-all{display:block;padding:10px 8px 4px;font-size:13.5px;font-weight:650;color:inherit}
   .cm__settings-btn{display:block;width:100%;margin-top:8px;padding:10px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:8px;background:none;color:inherit;font:inherit;font-size:13px;font-weight:750;letter-spacing:.04em;cursor:pointer}
   button.cm__upgrade{width:100%;border:0;font:inherit;cursor:pointer}
-  .cm__settings{width:min(680px,calc(100vw - 24px));padding:0;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:16px;background:var(--color-surface,#fff);color:inherit}
+  .cm__settings{position:fixed;inset:0;margin:auto;height:fit-content;max-height:calc(100dvh - 32px);width:min(680px,calc(100vw - 24px));padding:0;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:16px;background:var(--color-surface,#fff);color:inherit}
   .cm__settings::backdrop,.cm__post-modal::backdrop,.cm__lightbox::backdrop{background:rgb(0 0 0/.45)}
   .cm__dialog-x{position:absolute;top:10px;right:12px;z-index:2;width:40px;height:40px;border:0;border-radius:50%;background:color-mix(in srgb,currentColor 8%,transparent);color:inherit;font-size:22px;line-height:1;cursor:pointer}
   .cm__settings-nav{display:flex;gap:6px;padding:18px 56px 0 18px;flex-wrap:wrap}
