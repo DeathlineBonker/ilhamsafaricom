@@ -19,7 +19,9 @@ const commenters = commenterNames
   .map((name, i) => ({ name, avatar_url: commenterAvatars[i] ?? "" }))
   .filter((c) => c.name);
 const ago = displayDate;
-const preview = firstMediaPreview(post.body_pt, post.image_url);
+// display.body, not post.body: a legacy title that is itself a media
+// path/YouTube line is folded back into the body by postDisplay.
+const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
 ---
 
 <article class:list={["post", { "post--pinned": post.pinned === 1 }]} data-post-href={href}>

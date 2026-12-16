@@ -1841,9 +1841,14 @@ export function renderExcerptHtml(
 
 /** Skool card preview: first media in the body (image or YouTube),
  *  else the post image_url. Video previews use the YouTube thumbnail
- *  and get a play pill in the card; plain images get no overlay. */
+ *  and get a play pill in the card; plain images get no overlay.
+ *  Legacy posts (pre-Portable-Text, or a body_pt backfill that kept
+ *  only text) carry media as plain-body markers — an uploaded media
+ *  path, an image URL, or a YouTube URL, on their own line or inline —
+ *  so when body_pt yields no media the legacy body is scanned in
+ *  document order before falling back to image_url. */
 export function firstMediaPreview(
-  ptJson?: string | null, imageUrl?: string | null,
+  ptJson?: string | null, imageUrl?: string | null, legacyBody?: string | null,
 ): { src: string; video: boolean } | null {
   const pt = parsePortableText(ptJson);
   if (pt) {
@@ -1854,6 +1859,20 @@ export function firstMediaPreview(
       if (b._type === "image" && isValidPortableImageSrc(b.src)) {
         return { src: b.src, video: false };
       }
+    }
+  }
+  if (legacyBody) {
+    // Code fences are quoted text, never embeds.
+    const text = legacyBody.replace(/```[\s\S]*?(?:```|$)/g, " ");
+    for (const m of text.matchAll(
+      /\/api\/community\/media\/community\/[A-Za-z0-9-]+\.(?:png|jpg|webp|gif)|https?:\/\/[^\s<>"']+/g,
+    )) {
+      const tok = m[0].replace(/[.,;:!?)]+$/, "");
+      if (MEDIA_PATH_RE.test(tok)) return { src: tok, video: false };
+      const yt = youtubeIdFromUrl(tok);
+      if (yt) return { src: `https://i.ytimg.com/vi/${yt}/hqdefault.jpg`, video: true };
+      if (IMAGE_URL_RE.test(tok) && isValidPortableImageSrc(tok))
+        return { src: tok, video: false };
     }
   }
   if (imageUrl && isValidPortableImageSrc(imageUrl)) return { src: imageUrl, video: false };
