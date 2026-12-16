@@ -23,7 +23,7 @@ describe("perf contract A-D", () => {
     expect(layout).toContain('document.addEventListener("cm:open-post"');
   });
   test("A: partial always canonical feed endpoint, edit forwarded", () => {
-    expect(layout).toContain("`${communityBase}?post=${encodeURIComponent(slug)}&partial=1`");
+    expect(layout).toContain("`${communityBase}?post=${encodeURIComponent(slug)}&partial=1${extra}`");
     expect(layout).not.toContain("`${location.pathname}?post=");
     expect(layout).toContain('url.searchParams.get("edit") === "1"');
   });

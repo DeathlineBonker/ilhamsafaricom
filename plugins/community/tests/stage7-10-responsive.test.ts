@@ -39,8 +39,10 @@ describe("stage 7 canonical scale + tablet + safe-area", () => {
 
   test("44px targets + 16px inputs reach the 1024 tablet ceiling", () => {
     // Member shell, homepage/blog Base, and Manage all carry the layer.
-    expect(layout).toContain("@media (max-width:1024px){\n    :global(.cm a),:global(.cm button),:global(.cm summary){min-height:44px");
-    expect(layout).toContain(":global(.cm textarea){font-size:16px;min-height:44px");
+    // U0 density: 44px is for controls only, never every link/button.
+    expect(layout).toContain("@media (max-width:1024px){\n    :global(.cm button:not(.post__author)");
+    expect(layout).not.toContain(":global(.cm a),:global(.cm button),:global(.cm summary){min-height:44px");
+    expect(layout).toContain(":global(.cm textarea){font-size:16px;min-height:var(--control-h-sm,44px)");
     expect(base).toContain("@media (max-width: 1024px)");
     expect(base).toContain("font-size: var(--input-font-touch)");
     expect(styles).toContain("@media(max-width:1024px){");
@@ -129,11 +131,14 @@ describe("Henry decisions: 3 breakpoints, sheet dialogs, shared plugin skin", ()
     expect(offenders).toEqual([]);
   });
 
-  test("phone: every dialog is a bottom sheet, one owner per host", () => {
-    expect(layout).toContain("EVERY dialog is a bottom sheet");
+  test("phone: modal two classes, one owner per host", () => {
+    // Contract refine §3 supersedes all-sheet: work fullscreen,
+    // short decisions hug sheets. Detail guards: mobile-refined-part-a.
+    expect(layout).toContain("Mobile modal two classes");
     expect(layout).toContain("border-radius:16px 16px 0 0 !important");
-    expect(layout).not.toContain("dialog.composer-dialog),.cm__post-modal{left:0;top:0");
-    expect(styles).toContain(".cm-root dialog.cm-window,.cm-root dialog.cm-dialog{left:0;right:0;bottom:0");
+    expect(layout).toContain("height:var(--vvh,100dvh) !important");
+    expect(styles).toContain(".cm-root dialog.cm-window{left:0;right:0;bottom:var(--kb-inset,0px)");
+    expect(styles).toContain(".cm-root dialog.cm-dialog{left:0;right:0;bottom:var(--kb-inset,0px)");
   });
 
   test("plugin admin pages share one skin file", () => {

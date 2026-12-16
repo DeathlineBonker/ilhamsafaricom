@@ -233,6 +233,9 @@ export interface CommentRow {
   created_at: string;
   deleted_at?: string | null;
   pinned?: number;
+  // C7: viewer's own like state (listComments with a viewer id), so the
+  // pressed state survives reload instead of resetting to unliked.
+  liked_by_me?: number;
 }
 
 // Only our own uploaded media may attach to a post (no hotlinking).
@@ -263,10 +266,15 @@ export const editPostSchema = z.object({
 // re-exported here so existing imports keep working.
 export { extractYouTubeIds, isEmbedLine, linkify, postDisplay, richExcerpt, splitFirstLineTitle, youtubeIdFromUrl } from "./richtext";
 
+// One comment length limit for create AND edit (C7: edit was 2,000).
+export const COMMENT_MAX_CHARS = 5000;
 export const createCommentSchema = z.object({
   post_id: z.string().min(1).max(80),
   parent_id: z.string().max(80).optional(),
-  body: z.string().trim().max(5000).default(""),
+  // C3: the exact comment being replied to (may be a reply). Verified
+  // server-side to belong to the same thread; parent_id stays the root.
+  reply_to_id: z.string().max(80).optional(),
+  body: z.string().trim().max(COMMENT_MAX_CHARS).default(""),
   body_pt: z.string().max(120000).optional(),
 });
 

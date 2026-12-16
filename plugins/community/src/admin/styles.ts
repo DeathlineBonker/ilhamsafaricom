@@ -199,8 +199,8 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-root dialog.cm-window{padding:0;position:fixed;left:50%;top:50%;right:auto;bottom:auto;translate:-50% -50%;margin:0}
 .cm-root dialog.cm-window::backdrop{background:var(--scrim, rgb(20 18 16 / 0.5))}
 .cm-window{background:var(--cm-paper);color:var(--cm-ink);width:min(920px,calc(100vw - 40px));height:min(92dvh,960px);min-height:min(480px,92dvh);max-height:calc(100dvh - 40px);display:flex;flex-direction:column;border-radius:14px;border:1px solid var(--cm-hairline);box-shadow:0 24px 64px rgba(0,0,0,.28);box-sizing:border-box;overflow:hidden}
-.cm-window--full{width:100%;height:100dvh;max-height:none;border-radius:0}
-.cm-root dialog.cm-window--full{left:0;top:0;translate:none;width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0}
+.cm-window--full{width:100%;height:var(--vvh,100dvh);max-height:none;border-radius:0}
+.cm-root dialog.cm-window--full{left:0;top:auto;bottom:var(--kb-inset,0px);translate:none;width:100dvw;max-width:100dvw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);margin:0;border-radius:0}
 .cm-window-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 24px;border-bottom:1px solid var(--cm-hairline);flex-shrink:0}
 .cm-window-title{margin:0;font-size:17px;letter-spacing:-.01em;font-weight:650;overflow-wrap:anywhere}
 .cm-window-tools{display:flex;align-items:center;gap:6px;flex-shrink:0}
@@ -433,8 +433,10 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-dialog{padding:20px 16px;padding-bottom:max(20px,env(safe-area-inset-bottom))}
 }
 @media(orientation:landscape) and (max-height:500px){
-.cm-root dialog.cm-dialog{left:0;top:0;translate:none;margin:0;width:100vw;max-width:100vw;height:100dvh;max-height:none;border-radius:0;border:0;overflow-y:auto;padding:16px;padding-top:max(16px,env(safe-area-inset-top));padding-bottom:max(16px,env(safe-area-inset-bottom))}
-.cm-root dialog.cm-window{left:0;top:0;translate:none;width:100vw;max-width:100vw;height:100dvh;max-height:none;border-radius:0;border:0;margin:0}
+.cm-root dialog.cm-dialog{left:0;right:0;top:auto;bottom:var(--kb-inset,0px);translate:none;margin:0;width:100dvw;max-width:100dvw;height:fit-content;max-height:calc(var(--vvh,100dvh) - max(12px,env(safe-area-inset-top,0px)));border-radius:16px 16px 0 0;overflow-y:auto;padding:16px;padding-bottom:max(16px,calc(12px + env(safe-area-inset-bottom,0px)))}
+.cm-root dialog.cm-window{left:0;right:0;top:auto;bottom:var(--kb-inset,0px);translate:none;margin:0;width:100dvw;max-width:100dvw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);border-radius:0;border:0}
+.cm-dialog .cm-actions{flex-direction:column;align-items:stretch}
+.cm-dialog .cm-actions button{width:100%;min-height:52px;margin:0}
 }
 
 
@@ -457,13 +459,18 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-root input[type=checkbox],.cm-root input[type=radio]{width:22px;height:22px}
 .cm-check,.cm-check-inline,.cm-pickrow{min-height:44px}
 }
-/* Henry decision: phone dialogs are bottom sheets in every host.
-   Inside the community the CommunityLayout sheet owner wins; this
-   covers Manage in the EmDash admin host (no .cm ancestor). The
-   window keeps its tall height, capped below the safe top. */
+/* Mobile modal two classes (contract refine §3): Manage window is
+   work -- fullscreen 100dvw x var(--vvh), radius 0, no gap. Short
+   dialogs (confirm, remove member) are sheets hugging content,
+   100dvw with no side margin, stacked full-width buttons with the
+   action above Cancel. Inside the community the CommunityLayout
+   two-class owner also applies; this covers Manage in the EmDash
+   admin host (no .cm ancestor, --vvh/--kb-inset fall back to dvh/0). */
 @media(max-width:640px){
-.cm-root dialog.cm-window,.cm-root dialog.cm-dialog{left:0;right:0;bottom:0;top:auto;translate:none;margin:0;width:100vw;max-width:100vw;max-height:calc(100dvh - max(12px,env(safe-area-inset-top,0px)));border-radius:16px 16px 0 0}
-.cm-root dialog.cm-dialog{padding-bottom:max(22px,calc(12px + env(safe-area-inset-bottom,0px)))}
+.cm-root dialog.cm-window{left:0;right:0;bottom:var(--kb-inset,0px);top:auto;translate:none;margin:0;width:100dvw;max-width:100dvw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);border:0;border-radius:0}
+.cm-root dialog.cm-dialog{left:0;right:0;bottom:var(--kb-inset,0px);top:auto;translate:none;margin:0;width:100dvw;max-width:100dvw;height:fit-content;max-height:calc(var(--vvh,100dvh) - max(12px,env(safe-area-inset-top,0px)));border-radius:16px 16px 0 0;padding-bottom:max(22px,calc(12px + env(safe-area-inset-bottom,0px)))}
+.cm-dialog .cm-actions{flex-direction:column;align-items:stretch;flex-wrap:nowrap}
+.cm-dialog .cm-actions button{width:100%;min-height:52px;margin:0;flex:none}
 }
 
 /* M4 Manage mobile: secondary filters collapse behind a details

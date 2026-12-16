@@ -15,11 +15,15 @@ const profile = read("../../../src/pages/community/[slug]/profile.astro");
 const wysiwyg = read("../src/wysiwyg.ts");
 
 describe("N4 landscape layer", () => {
-  test("landscape phone gets sheet dialogs + sticky tabs + 44px tabs", () => {
+  test("landscape phone gets two-class dialogs + sticky tabs + 44px tabs", () => {
     const block = layout.slice(layout.indexOf("N4 geometry polish"));
     expect(block).toContain("@media (orientation:landscape) and (max-height:500px)");
-    expect(block).toContain(":global(.cm dialog){");
-    expect(block).toContain("border-radius:16px 16px 0 0 !important");
+    // Dialog geometry lives in the two-class owner (contract refine §3),
+    // which covers short landscape with the same treatment as <=640.
+    const owner = layout.slice(layout.indexOf("Mobile modal two classes"));
+    expect(owner).toContain("(orientation:landscape) and (max-height:500px)");
+    expect(owner).toContain(":global(.cm dialog){");
+    expect(owner).toContain("border-radius:16px 16px 0 0 !important");
     expect(block).toContain(".cm__tabs{position:sticky");
     expect(block).toContain(".cm__tab{min-height:44px}");
   });

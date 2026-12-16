@@ -71,6 +71,10 @@ export interface Wysiwyg {
   clear(): void;
   focus(): void;
   isEmpty(): boolean;
+  /** C3 reply-to-reply prefill: insert a member @mention chip at the
+   *  start, only into an empty editor (never clobbers a draft).
+   *  Returns whether it inserted. */
+  insertMention(member: { id: string; name: string }): boolean;
   el: HTMLElement;
 }
 
@@ -1413,6 +1417,16 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     },
     focus: () => { editor.chain().focus("end").run(); },
     isEmpty: () => editor.isEmpty,
+    insertMention: (member) => {
+      if (!member.id || !editor.isEmpty) return false;
+      return editor.chain().focus("start").insertContent([
+        { type: "mention", attrs: {
+          id: member.id, label: member.name, kind: "member",
+          href: `${COMMUNITY_PATH}/members#member-${member.id}`,
+        } },
+        { type: "text", text: " " },
+      ]).run();
+    },
     el: root,
   };
   (root as unknown as { _wys: Wysiwyg })._wys = api;

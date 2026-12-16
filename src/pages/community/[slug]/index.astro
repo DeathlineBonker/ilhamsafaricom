@@ -105,11 +105,17 @@ const composerGate = privateGate ? null
   : null;
 const openPostSlug = Astro.url.searchParams.get("post");
 const postPartial = Astro.url.searchParams.get("partial") === "1" && !!openPostSlug;
+// C6/C8 plumbing: ?comments=<n> (show-more page size) and
+// ?comment=<id> (notification deep link) must reach PostModal —
+// before this they were dropped here and thread 51+ was unreachable.
+const commentLimitParam = Math.min(500, Math.max(0,
+  Number(Astro.url.searchParams.get("comments") ?? 0) || 0)) || undefined;
+const highlightCommentId = Astro.url.searchParams.get("comment");
 const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`;
 ---
 
 {postPartial ? (
-  <PostModal postId={openPostSlug!} community={community} user={user} memberStatus={memberStatus} origin={Astro.url.origin} />
+  <PostModal postId={openPostSlug!} community={community} user={user} memberStatus={memberStatus} origin={Astro.url.origin} commentLimit={commentLimitParam} commentId={highlightCommentId} />
 ) : (
 <CommunityLayout gateCtx={ctx} viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id}
   title={community.name}
@@ -121,7 +127,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   indexable={true}
   jsonLd={privateGate ? null : feedJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}`, posts: feed.posts.map((p) => ({ title: postDisplay(p.title, p.body).title, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${p.slug ?? p.id}` })) })}
 >
-  {openPostSlug && !privateGate && <PostModal slot="postmodal" postId={openPostSlug} community={community} user={user} memberStatus={memberStatus} origin={Astro.url.origin} />}
+  {openPostSlug && !privateGate && <PostModal slot="postmodal" postId={openPostSlug} community={community} user={user} memberStatus={memberStatus} origin={Astro.url.origin} commentLimit={commentLimitParam} commentId={highlightCommentId} />}
   <RichBody body="" />
   {pending && pending.total > 0 && (
     <section class="pending" aria-label="Waiting for moderation">
@@ -256,14 +262,14 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   ) : feed.posts.length === 0 && <p class="cm-empty">{q ? `No posts match “${q}”.` : "No posts yet — write the first one above."}</p>}
   {feed.total > 0 && (
     <nav class="pager" aria-label="Feed pages">
-      {page > 1 ? <a href={pageHref(page - 1)}>Previous</a> : <span class="pager__off">Previous</span>}
+      {page > 1 ? <a class="pager__prev" href={pageHref(page - 1)}>Previous</a> : <span class="pager__off pager__prev">Previous</span>}
       {pageWindow.map((n, i) => (
         <>
           {i > 0 && n - pageWindow[i - 1] > 1 && <span class="pager__gap">…</span>}
-          {n === page ? <span class="pager__cur" aria-current="page">{n}</span> : <a href={pageHref(n)}>{n}</a>}
+          {n === page ? <span class="pager__cur" aria-current="page">{n}</span> : <a class="pager__num" href={pageHref(n)}>{n}</a>}
         </>
       ))}
-      {page < pages ? <a href={pageHref(page + 1)}>Next</a> : <span class="pager__off">Next</span>}
+      {page < pages ? <a class="pager__next" href={pageHref(page + 1)}>Next</a> : <span class="pager__off pager__next">Next</span>}
       <span class="pager__range">Showing {rangeFrom}–{rangeTo}{feed.hasMore ? " of more" : ""}</span>
     </nav>
   )}
@@ -314,7 +320,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
     el.addEventListener("click", () => {
       const dlg = document.getElementById(`author-${(el as HTMLElement).dataset.author}`) as HTMLDialogElement | null;
       dlg?.showModal();
-      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); }, { once: true });
+      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
     });
   });
   // Optimistic moderation: the card leaves the queue the moment
@@ -634,5 +640,19 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   .pills .cm-pill{padding-inline:12px}
   .event-line{gap:4px 6px}
   .pager{gap:4px}
+}
+/* U1 density: slimmer chrome before the first post; phone pager is
+   one full-width Next (numbers are a desktop shape), Previous and
+   the honest range stay as quiet text below it. */
+@media(max-width:640px){
+  .composer-gate{min-height:52px;margin-bottom:12px}
+  .pills-row{margin-bottom:12px}
+  .pills{padding-block:2px}
+  .pager{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:20px}
+  .pager__num,.pager__gap,.pager__cur{display:none}
+  .pager__next{order:1;width:100%;min-height:var(--control-h,48px);border-radius:10px;background:#1c1a18;color:#fbf9f5;font-weight:700;box-sizing:border-box}
+  .pager__off.pager__next{background:color-mix(in srgb,currentColor 10%,transparent);color:inherit}
+  .pager__prev{order:2;justify-self:center;min-height:var(--control-h-sm,44px)}
+  .pager__range{order:3;margin-top:0}
 }
 </style>

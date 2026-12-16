@@ -38,6 +38,13 @@ export default defineConfig({
 		routing: { prefixDefaultLocale: false },
 	},
 	adapter: cloudflare(),
+	// 14 hari sejak login (absolut): cookie browser dan entry sesi di KV
+	// kedaluwarsa bersamaan. Tanpa maxAge cookie mati saat browser ditutup;
+	// tanpa ttl entry KV hidup selamanya. Kedua angka harus sama persis.
+	session: {
+		ttl: 1209600, // 14 * 24 * 60 * 60
+		cookie: { maxAge: 1209600 },
+	},
 	// Edge cache (Workers Cache via Astro route caching): anonymous
 	// visitor renders of the listed routes are served without running
 	// the Worker/D1. Signed-in renders are never stored (EmDash), and

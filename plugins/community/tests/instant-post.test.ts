@@ -10,8 +10,8 @@ const api = read("../../../src/pages/api/community/feed.ts");
 
 describe("instant post contract", () => {
   test("comment input stretches to the right edge", () => {
-    expect(comment).toContain("grid-template-columns:32px minmax(0,1fr)");
-    expect(comment).toContain('#comment-form [data-wys]{grid-column:2;width:100%');
+    expect(comment).toContain("grid-template-columns: 28px minmax(0, 1fr) 44px");
+    expect(comment).toContain("#comment-form [data-wys] { grid-area: editor;");
   });
   test("no More category button, pills slide", () => {
     expect(index).not.toContain("pills-more");
