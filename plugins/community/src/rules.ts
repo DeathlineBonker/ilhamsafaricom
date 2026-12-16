@@ -235,12 +235,11 @@ export const postImageUrlSchema = z.string().trim().max(300)
 export const createPostSchema = z.object({
   title: z.string().trim().min(1).max(200),
   body: z.string().trim().max(10000).default(""),
-  category_slug: z.string().trim().max(60).optional(),
+  // Category is required (Skool): the admin-set category gate is the
+  // only audience a post has. No per-post audience (ENG-09).
+  category_slug: z.string().trim().min(1).max(60),
   image_url: postImageUrlSchema,
   email_members: z.boolean().optional(),
-  // Optional per-post audience; omitted = inherit the category gate.
-  gate_tier: z.enum(["free", "member", "premium", "vip"]).optional(),
-  gate_level: z.number().int().min(0).max(9).optional(),
 });
 
 export const editPostSchema = z.object({
@@ -875,15 +874,6 @@ export function postGate(post: {
     post.gate_tier ? (post.gate_level ?? 0) : 0,
     post.category_gate_tier ? (post.category_gate_level ?? 0) : 0));
   return { tier, level };
-}
-/** Clamp a chosen post audience so it is never looser than its category. */
-export function clampPostAudience(
-  chosen: string | null | undefined, categoryTier: string | null | undefined,
-): string | null {
-  if (!chosen) return null;
-  const c = chosen === "standard" ? "member" : chosen;
-  const cat = categoryTier === "standard" ? "member" : categoryTier;
-  return audienceRank(c) >= audienceRank(cat) ? c : (cat ?? c);
 }
 export interface ResourceGateRow {
   kind: ResourceKind; id: string; title: string;

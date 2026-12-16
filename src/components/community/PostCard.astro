@@ -20,6 +20,7 @@ const ago = displayDate;
 ---
 
 <article class:list={["post", { "post--pinned": post.pinned === 1 }]} data-post-href={href}>
+  {viewerId && (
   <span class="post__menu">
       <button type="button" class="post__menu-btn" aria-label="Post actions" aria-haspopup="menu">···</button>
       <span class="post__menu-pop" role="menu" hidden>
@@ -31,11 +32,16 @@ const ago = displayDate;
         {!isAuthor && <button type="button" role="menuitem" data-report-post={post.id}>Report</button>}
       </span>
     </span>
+  )}
   {post.pinned === 1 && <span class="post__pin"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 17v5M9 3h6l1 7 3 3H5l3-3 1-7Z"/></svg> Pinned</span>}
   <header class="post__head">
-    <button type="button" class="post__avatar" data-author={post.author_id} aria-label={`View ${post.author_name || "Member"} profile`}><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={38} level={levelForPoints(post.author_points ?? 0)} /></button>
+    {viewerId
+      ? <button type="button" class="post__avatar" data-author={post.author_id} aria-label={`View ${post.author_name || "Member"} profile`}><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={38} level={levelForPoints(post.author_points ?? 0)} /></button>
+      : <span class="post__avatar"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={38} level={levelForPoints(post.author_points ?? 0)} /></span>}
     <span>
-      <button type="button" class="post__author" data-author={post.author_id}>{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</button>
+      {viewerId
+        ? <button type="button" class="post__author" data-author={post.author_id}>{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</button>
+        : <span class="post__author">{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</span>}
       <span class="post__meta"><a href={href}><time datetime={post.created_at} title={fullDateTime(post.created_at)}>{rel}</time></a>{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${base}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span>
     </span>
   </header>

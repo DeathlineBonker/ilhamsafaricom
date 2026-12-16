@@ -80,8 +80,8 @@ describe("linkify (Feed Depth)", () => {
       .toBe("Hello world");
   });
   test("image_url only own media", () => {
-    expect(createPostSchema.safeParse({ title: "t", image_url: "/api/community/media/community/abc-123.png" }).success).toBe(true);
-    expect(createPostSchema.safeParse({ title: "t", image_url: "https://evil.example/x.png" }).success).toBe(false);
+    expect(createPostSchema.safeParse({ title: "t", category_slug: "general", image_url: "/api/community/media/community/abc-123.png" }).success).toBe(true);
+    expect(createPostSchema.safeParse({ title: "t", category_slug: "general", image_url: "https://evil.example/x.png" }).success).toBe(false);
   });
 });
 

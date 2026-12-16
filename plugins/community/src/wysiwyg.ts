@@ -11,6 +11,7 @@
 // FormData submit handlers keep working unchanged.
 
 export interface Wysiwyg {
+  command(id: "image" | "youtube" | "link" | "mention"): void;
   getText(): string;
   setText(text: string): void;
   clear(): void;
@@ -131,7 +132,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
   if (root.dataset.hint !== undefined) {
     const hint = document.createElement("p");
     hint.className = "wys__hint";
-    hint.textContent = "Type / for image, YouTube, link, mention. Paste renders in place.";
+    hint.textContent = "Paste an image or YouTube link and it renders in place.";
     root.appendChild(hint);
   }
 
@@ -460,6 +461,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
 
   setText(initial.trim());
   const api: Wysiwyg = {
+    command: (id) => runCommand(id),
     getText, setText,
     clear: () => setText(""),
     focus: placeCaretEnd,
