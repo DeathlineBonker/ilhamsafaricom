@@ -1838,3 +1838,24 @@ export function renderExcerptHtml(
     .filter(Boolean)
     .join(" ");
 }
+
+/** Skool card preview: first media in the body (image or YouTube),
+ *  else the post image_url. Video previews use the YouTube thumbnail
+ *  and get a play pill in the card; plain images get no overlay. */
+export function firstMediaPreview(
+  ptJson?: string | null, imageUrl?: string | null,
+): { src: string; video: boolean } | null {
+  const pt = parsePortableText(ptJson);
+  if (pt) {
+    for (const b of pt) {
+      if (b._type === "youtube" && /^[A-Za-z0-9_-]{6,20}$/.test(b.videoId)) {
+        return { src: `https://i.ytimg.com/vi/${b.videoId}/hqdefault.jpg`, video: true };
+      }
+      if (b._type === "image" && isValidPortableImageSrc(b.src)) {
+        return { src: b.src, video: false };
+      }
+    }
+  }
+  if (imageUrl && isValidPortableImageSrc(imageUrl)) return { src: imageUrl, video: false };
+  return null;
+}
