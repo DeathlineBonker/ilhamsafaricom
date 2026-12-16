@@ -18,8 +18,11 @@ describe("E2E fixes", () => {
   test("owner receives staff alerts; checkout proof status copy", () => {
     const email = readFileSync(new URL("../src/email.ts", import.meta.url), "utf8");
     expect(email).toContain("m.user_id = c.owner_user_id");
-    const checkout = readFileSync(new URL("../../../src/pages/community/[slug]/checkout.astro", import.meta.url), "utf8");
-    expect(checkout).toContain("Status: Proof submitted");
-    expect(checkout).toContain("pending_starts_at");
+    // Proof status copy lives on payment's /pay page (boundary #162),
+    // not community checkout; scheduled downgrade shows on Plans.
+    const pay = readFileSync(new URL("../../payment/src/PayPage.astro", import.meta.url), "utf8");
+    expect(pay).toContain("Status: Proof submitted");
+    const plans = readFileSync(new URL("../../../src/pages/community/[slug]/plans.astro", import.meta.url), "utf8");
+    expect(plans).toContain("pending_starts_at");
   });
 });
