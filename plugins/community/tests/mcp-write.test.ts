@@ -172,7 +172,7 @@ describe("mcp write gates and audit", () => {
 describe("mcp sensitive two-step confirmation", () => {
   test("schema v30 table: hashed token, expiry, single-use claim", () => {
     const schema = src("plugins/community/src/schema.ts");
-    expect(schema).toContain("SCHEMA_VERSION = 30");
+    expect(schema).toContain("SCHEMA_VERSION = 31");
     expect(schema).toContain("CREATE TABLE IF NOT EXISTS community_mcp_confirmations");
     expect(schema).toContain("token_hash TEXT NOT NULL");
     expect(schema).toContain("payload_hash TEXT NOT NULL");

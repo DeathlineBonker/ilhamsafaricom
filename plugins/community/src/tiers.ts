@@ -17,7 +17,7 @@ export async function listTiers(): Promise<TierRow[]> {
   const db = await getDb();
   const rows = await db
     .prepare(
-      `SELECT t.slot, t.price_label, t.price_idr, t.benefits, t.active,
+      `SELECT t.slot, t.price_label, t.price_idr, t.benefits, t.benefit_hidden, t.active,
             (SELECT COUNT(*) FROM community_memberships m
               WHERE m.community_id = t.community_id AND m.status='active'
                 AND ${effectiveTierSql("m.community_id", "m.user_id")} = t.slot) AS member_count
@@ -27,13 +27,13 @@ export async function listTiers(): Promise<TierRow[]> {
     .all<TierRow>();
   const bySlot = new Map((rows.results ?? []).map((r) => [r.slot, r]));
   return TIER_SLOTS.map(
-    (slot) => bySlot.get(slot) ?? { slot, price_label: "", price_idr: 0, benefits: "", active: 1, member_count: 0 },
+    (slot) => bySlot.get(slot) ?? { slot, price_label: "", price_idr: 0, benefits: "", benefit_hidden: "[]", active: 1, member_count: 0 },
   );
 }
 
 export async function updateTier(
   slot: TierSlot,
-  fields: { price_label?: string; price_idr?: number; benefits?: string; active?: boolean },
+  fields: { price_label?: string; price_idr?: number; benefits?: string; active?: boolean; benefit_hidden?: string[] },
   actor = "admin", reason = "",
 ): Promise<TierRow[]> {
   if (slot === "standard" && fields.active === false)
@@ -46,6 +46,7 @@ export async function updateTier(
          price_label = COALESCE(?, price_label),
          price_idr = COALESCE(?, price_idr),
          benefits = COALESCE(?, benefits),
+         benefit_hidden = COALESCE(?, benefit_hidden),
          active = COALESCE(?, active)
        WHERE community_id = ? AND slot = ?`,
     )
@@ -53,6 +54,7 @@ export async function updateTier(
       fields.price_label ?? null,
       fields.price_idr ?? null,
       fields.benefits ?? null,
+      fields.benefit_hidden === undefined ? null : JSON.stringify(fields.benefit_hidden),
       fields.active === undefined ? null : fields.active ? 1 : 0,
       COMMUNITY_ID,
       slot,

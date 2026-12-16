@@ -18,7 +18,7 @@
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import {
   TIER_LABELS, dailyPrice, durationLabel, offerDailyPrice, planTransition,
-  requireExplicitDuration, supplementaryBenefits, tierRank,
+  planBenefitLines, requireExplicitDuration, soldPlanSlots, tierRank,
   type OfferRow, type PlanTransition, type ResolvedPlan, type TierSlot,
 } from "./rules";
 import { assertActiveMember, ensureMember } from "./store";
@@ -111,7 +111,8 @@ export async function createCommunityOrder(
     throw new Error("You already have lifetime access to this plan.");
   if (current.pending_tier === slot)
     throw new Error("That downgrade is already scheduled. Cancel it on Plans first if you want to change it.");
-  const tier = (await listTiers()).find((t) => t.slot === slot);
+  const allTiers = await listTiers();
+  const tier = allTiers.find((t) => t.slot === slot);
   if (!tier || tier.active !== 1) throw new Error("That plan is not available.");
   const offers = (await listOffers(true)).filter((o) => o.tier === slot && o.price_idr > 0);
   const offer = offerId ? offers.find((o) => o.id === offerId) : offers[0];
@@ -123,12 +124,13 @@ export async function createCommunityOrder(
   const { transition } = await previewCommunityOrder(user.id, slot, offer, mode);
   // Benefits promised = derived from real gates + admin supplementary.
   const { planBenefits } = await import("./resources");
-  const derived = (await planBenefits().catch(() => null))?.[slot].lines ?? [];
+  const benefitList = planBenefitLines(slot, await planBenefits().catch(() => null),
+    { hidden: tier.benefit_hidden, manual: tier.benefits, soldSlots: soldPlanSlots(allTiers) });
   const snapshot: ProductSnapshot = {
     sourcePlugin: COMMUNITY_SOURCE_PLUGIN,
     productRef: slot,
     title: `${TIER_LABELS[slot]} membership`,
-    benefits: [...derived, ...supplementaryBenefits(tier.benefits, derived)],
+    benefits: benefitList,
     periodLabel: durationLabel(offer.duration_days),
     durationDays: offer.duration_days,
     offerId: offer.id,

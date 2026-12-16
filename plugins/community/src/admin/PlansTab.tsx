@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { longDate, dateTime } from "../dates";
 import { call } from "./api";
-import { TIER_LABELS, TIER_SLOTS } from "../rules";
+import { BENEFIT_CATEGORIES, BENEFIT_CATEGORY_LABELS, TIER_LABELS, TIER_SLOTS, parseBenefitHidden, planBenefitLines, soldPlanSlots } from "../rules";
 import type { DerivedBenefits, InviteRow, OfferRow, TierRow, TierSlot } from "../rules";
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 
@@ -109,6 +109,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
       const { tiers: rows } = await call<{ tiers: TierRow[] }>("tiers", {
         action: "update", slot: tier.slot,
         price_label: tier.price_label, price_idr: tier.price_idr ?? 0, benefits: tier.benefits, active: tier.active === 1,
+        benefit_hidden: parseBenefitHidden(tier.benefit_hidden),
       });
       // Merge only the saved tier; keep other cards' unsaved edits (audit M6).
       const fresh = rows.find((t) => t.slot === tier.slot);
@@ -219,7 +220,19 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
             <fieldset disabled={!isOwner} style={{border:0,margin:0,padding:0}}><div className="cm-plan-grid">
               <div>
                 <p className="cm-muted">One price per period: 30 days, 365 days, or lifetime. Prepaid, no auto-renew.</p>
-                <label>Supplementary benefits (added to the automatic list)</label>
+                <label>System benefits shown (owner selects categories)</label>
+                {BENEFIT_CATEGORIES.map((cat) => {
+                  const hidden = parseBenefitHidden(tier.benefit_hidden);
+                  return (
+                    <label key={cat} className="cm-check">
+                      <input type="checkbox" checked={!hidden.includes(cat)}
+                        onChange={(e) => patch(tier.slot, { benefit_hidden: JSON.stringify(
+                          e.target.checked ? hidden.filter((h) => h !== cat) : [...hidden, cat]) })} />
+                      {" "}{BENEFIT_CATEGORY_LABELS[cat]}
+                    </label>
+                  );
+                })}
+                <label>Additional benefits (manual, added below the system benefits)</label>
                 {benefits.map((line, i) => (
                   <div key={i} className="cm-benefit-row">
                     <input value={line} placeholder="Benefit" aria-label={`Benefit ${i + 1}`}
@@ -269,10 +282,10 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
                 <strong>{TIER_LABELS[tier.slot]}</strong>
                 <p className="cm-plan-price">{offerSummary(tier.slot)}</p>
                 <ul>
-                  {(derived?.[tier.slot]?.lines ?? []).map((line) => <li key={line}>✓ {line}</li>)}
-                  {benefits.filter(Boolean).map((line, i) => <li key={`extra-${i}`}>✓ {line}</li>)}
+                  {planBenefitLines(tier.slot, derived, { hidden: tier.benefit_hidden, manual: tier.benefits, soldSlots: soldPlanSlots(tiers) })
+                    .map((line, i) => <li key={`${line}-${i}`}>✓ {line}</li>)}
                 </ul>
-                <p className="cm-muted">Automatic benefits come from Access gates; supplementary lines are yours.</p>
+                <p className="cm-muted">Preview is exactly the member Plans card list. System benefits come from Access gates; manual lines are additional.</p>
                 {!tier.active && <p className="cm-muted">Hidden from plans page</p>}
               </div>
             </div></fieldset>

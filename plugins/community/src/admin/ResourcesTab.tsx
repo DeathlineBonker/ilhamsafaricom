@@ -3,8 +3,8 @@
 // plan benefits that members will actually see on Plans.
 import { useEffect, useMemo, useState } from "react";
 import { call } from "./api";
-import { TIER_LABELS, TIER_SLOTS } from "../rules";
-import type { DerivedBenefits, ResourceGateRow, ResourceKind, TierSlot } from "../rules";
+import { TIER_LABELS, TIER_SLOTS, planBenefitLines, soldPlanSlots } from "../rules";
+import type { DerivedBenefits, ResourceGateRow, ResourceKind, TierRow, TierSlot } from "../rules";
 import { Badge, EmptyState, SectionHeader, Skeleton } from "./ui";
 
 interface ResourceList {
@@ -28,6 +28,7 @@ export function ResourcesTab({ notify, isOwner = false }: {
   isOwner?: boolean;
 }) {
   const [data, setData] = useState<ResourceList | null>(null);
+  const [tiers, setTiers] = useState<TierRow[]>([]);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [checked, setChecked] = useState<Set<string>>(new Set());
@@ -39,6 +40,8 @@ export function ResourcesTab({ notify, isOwner = false }: {
     void call<ResourceList>("resources", { action: "list" })
       .then(setData)
       .catch(() => setError("Could not load resources."));
+    void call<{ tiers: TierRow[] }>("tiers", { action: "list" })
+      .then((r) => setTiers(r.tiers)).catch(() => {});
   }, []);
 
   const visible = useMemo(() => {
@@ -198,14 +201,19 @@ export function ResourcesTab({ notify, isOwner = false }: {
             Derived automatically from the gates above, plus your supplementary
             benefit text in Plans &amp; Invites.
           </p>
-          {TIER_SLOTS.map((slot) => (
+          {TIER_SLOTS.map((slot) => {
+            const tier = tiers.find((t) => t.slot === slot);
+            const list = planBenefitLines(slot, data.benefits,
+              { hidden: tier?.benefit_hidden, manual: tier?.benefits, soldSlots: soldPlanSlots(tiers) });
+            return (
             <div key={slot}>
               <h4>{TIER_LABELS[slot]}</h4>
-              {data.benefits[slot].lines.length
-                ? <ul>{data.benefits[slot].lines.map((line) => <li key={line}>✓ {line}</li>)}</ul>
+              {list.length
+                ? <ul>{list.map((line, i) => <li key={`${line}-${i}`}>✓ {line}</li>)}</ul>
                 : <p className="cm-muted">No gated resources unlock at this tier yet.</p>}
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </>
