@@ -43,6 +43,11 @@ export function createPlugin() {
         await o.expireOrdersSweep().catch(() => null);
         if (ctx.email)
           await o.drainCashierEmailQueue((msg) => ctx.email.send(msg)).catch(() => null);
+        if (new Date().getUTCMinutes() === 0) {
+          const pruned = await o.sweepPaymentRetention().catch(() => null);
+          if (pruned !== null)
+            console.log(JSON.stringify({ event: "retention", scope: "payment", pruned: { email_outbox: pruned } }));
+        }
       },
     },
     routes: {

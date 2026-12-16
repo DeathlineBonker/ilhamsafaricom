@@ -5,7 +5,7 @@
 import { getPluginSetting } from "emdash";
 import { EXPIRY_WARNING_HOURS, FULFILLMENT_CLAIM_STALE_MINUTES, FULFILLMENT_MAX_ATTEMPTS, LATE_PAYMENT_GRACE_HOURS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS } from "./constants";
 import {
-  drainCashierEmails, enqueueCashierEmail, ensureCashierEmailTable, listCashierEmails,
+  drainCashierEmails, enqueueCashierEmail, ensureCashierEmailTable, listCashierEmails, sweepCashierEmailRetention,
   MANUAL_REFUND_COPY, type CashierEmailKind, type EmailTransport,
 } from "./email";
 import {
@@ -439,6 +439,12 @@ async function expireStale(db: any): Promise<number> {
 
 /** Cron sweep: expire stale orders + expiry-warning email for orders
  *  expiring within EXPIRY_WARNING_HOURS (deduped in the outbox). */
+/** A0 retention entry for the cashier cron (hourly gate lives there). */
+export async function sweepPaymentRetention(): Promise<number> {
+  const db = await getDb();
+  return sweepCashierEmailRetention(db);
+}
+
 export async function expireOrdersSweep(): Promise<{ expired: number; warned: number }> {
   const db = await getDb();
   const expired = await expireStale(db);

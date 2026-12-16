@@ -225,3 +225,16 @@ export async function listCashierEmails(db: any, orderId?: string, limit = 100) 
       ).bind(Math.min(500, Math.max(1, limit))).all();
   return rows.results ?? [];
 }
+
+/** A0 retention: sent cashier email pruned after 90 days, bounded
+ *  batch. Orders and payment_audit_log are money ledgers: never pruned. */
+export async function sweepCashierEmailRetention(db: any, now = new Date()): Promise<number> {
+  await ensureCashierEmailTable(db);
+  const cutoff = new Date(now.getTime() - 90 * 86_400_000).toISOString();
+  const res = await db.prepare(
+    `DELETE FROM payment_email_outbox WHERE id IN
+       (SELECT id FROM payment_email_outbox
+         WHERE status = 'sent' AND sent_at IS NOT NULL AND sent_at < ? LIMIT 500)`,
+  ).bind(cutoff).run();
+  return Number(res?.meta?.changes ?? 0);
+}

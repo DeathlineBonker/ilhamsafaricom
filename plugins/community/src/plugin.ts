@@ -75,6 +75,12 @@ export function createPlugin() {
         const { sweepEventReminders } = await import("./email");
         await sweepEventReminders().catch(()=>0);
         await drainOutbox((msg) => ctx.email.send(msg));
+        // A0 retention: hourly (minute 0), bounded batches, counts
+        // logged so queue/size trends are measured, not guessed.
+        if (new Date().getUTCMinutes() === 0) {
+          const pruned = await (await import("./retention")).sweepRetention().catch(() => null);
+          if (pruned) console.log(JSON.stringify({ event: "retention", scope: "community", pruned }));
+        }
       },
     },
     routes: {
