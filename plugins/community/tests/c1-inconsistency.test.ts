@@ -119,9 +119,18 @@ describe("C1 toast above dialog + Escape layered (§2.4/§2.10)", () => {
     expect(css).toContain("Legacy: MembersTab remove-member");
     expect(ui).toContain("showModal()");
     expect(ui).not.toContain('role="dialog"');
-    // Toast z kept for non-dialog surfaces; above an open native
-    // dialog it needs popover (admin.tsx, deferred — see D3 report).
+    // Manage toast joins the top layer via popover (same system as
+    // the member toast), else it hides under an open native dialog.
     expect(css).toContain(".cm-toast{");
+    const admin = src("plugins/community/src/admin.tsx");
+    expect(admin).toContain('el.setAttribute("popover", "manual")');
+    expect(admin).toContain("pop.showPopover()");
+    // One centering system: margin:auto on a Manage dialog splits
+    // the negative leftover of a 92dvh window (UA right/bottom:0)
+    // and clips it above the viewport on top of the translate.
+    expect(css).not.toContain("dialog.cm-window{padding:0;margin:auto}");
+    expect(css).not.toContain("dialog.cm-dialog{margin:auto}");
+    expect(css).toContain("dialog.cm-window{padding:0;position:fixed;left:50%;top:50%;right:auto;bottom:auto;translate:-50% -50%;margin:0}");
   });
   test("Escape closes PostModal/share menu only, not the dialog", () => {
     expect(src("src/components/community/PostModal.astro")).toContain("pushEscape");

@@ -62,10 +62,25 @@ export function CommunityAdmin(props: {
   const routeRef = useRef(route);
   routeRef.current = route;
   const [dialog, ask] = useConfirm();
+  const toastTimer = useRef<number | undefined>(undefined);
+  const toastRef = useRef<HTMLParagraphElement>(null);
   const notify = (msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast(""), 3200);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(""), 3200);
   };
+  // Toast in the top layer (same system as the member toast): a plain
+  // fixed element sits under an open native <dialog>, so copy/save
+  // confirmations fired while a modal was up were invisible.
+  useEffect(() => {
+    const el = toastRef.current;
+    if (!toast || !el) return;
+    const pop = el as HTMLElement & { showPopover?: () => void; hidePopover?: () => void };
+    if (typeof pop.showPopover !== "function") return;
+    el.setAttribute("popover", "manual");
+    try { pop.showPopover(); } catch { /* already showing */ }
+    return () => { try { pop.hidePopover?.(); } catch { /* already hidden */ } };
+  }, [toast]);
   const onDirtyChange = (dirty: boolean) => { dirtyRef.current = dirty; };
 
   const navigate = (tab: string, selection = "") => {
@@ -130,7 +145,7 @@ export function CommunityAdmin(props: {
     <div className="cm-root">
       <style>{css}</style>
       {dialog}
-      {toast && <p className="cm-toast" role="status">{toast}</p>}
+      {toast && <p ref={toastRef} className="cm-toast" role="status">{toast}</p>}
       <header className="cm-manage-head">
         <a className="cm-manage-back" href={COMMUNITY_PATH}>← Back to community</a>
         <div className="cm-manage-title">
