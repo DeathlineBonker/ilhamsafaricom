@@ -15,18 +15,22 @@ const { postId, community, user, memberStatus, origin, edit, commentLimit: comme
 const post = await getPost(postId);
 if (!post || (post.status !== "published" && (user?.role ?? 0) < 20)) return;
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
-const ctx = await gateContext(user?.id ?? null);
+// Parallel: gate + comments + level together, not three round-trips.
+const commentLimitEarly = Math.min(500, Math.max(COMMENTS_PAGE, commentLimitProp ?? COMMENTS_PAGE));
+const [ctx, commentPage, viewerLevel] = await Promise.all([
+  gateContext(user?.id ?? null),
+  listComments(post.id, commentLimitEarly),
+  user ? memberLevel(user.id).catch(() => null) : Promise.resolve(null),
+]);
 const gate = postGate(post);
 const gateResult = resolveGate(
   [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
   { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
     staff: (user?.role ?? 0) >= 20, override: ctx.overrides.has(`post:${post.id}`) });
 const postLocked = !gateResult.allowed && user?.id !== post.author_id;
-const commentLimit = Math.min(500, Math.max(COMMENTS_PAGE, commentLimitProp ?? COMMENTS_PAGE));
-const commentPage = await listComments(post.id, commentLimit);
+const commentLimit = commentLimitEarly;
 const comments = commentPage.comments;
 const commentMin = community.comment_min_level ?? 0;
-const viewerLevel = user ? await memberLevel(user.id).catch(() => null) : null;
 const canComment = !!user && !postLocked && !ctx.read_only && post.category_read_only !== 1
   && actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, commentMin);
 const commentLock = user && !canComment && viewerLevel
@@ -138,16 +142,29 @@ const date = displayDate(post.created_at);
     if (postMenu?.open && !postMenuPop?.contains(e.target as Node)) postMenu.open = false;
   }, true);
   window.addEventListener("resize", () => { if (postMenu?.open) postMenu.open = false; });
+  // Optimistic moderation inside the modal: bar leaves instantly,
+  // server confirms behind; failure restores it. No reload.
   document.querySelectorAll("[data-mod]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
+      if (el.disabled) return;
+      const bar = el.closest<HTMLElement>(".pending-bar");
+      if (bar) bar.hidden = true;
       el.disabled = true;
       const res = await fetch("/api/community/feed", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
         body: JSON.stringify({ action: "moderate", mod_action: el.dataset.mod, target_type: el.dataset.kind ?? "post", target_id: el.dataset.id }),
-      });
-      if (res.ok) location.reload(); else el.disabled = false;
+      }).catch(() => null);
+      if (res?.ok) {
+        bar?.remove();
+        actionFeedback(res, el.dataset.mod === "approve" ? "Approved — post is live."
+          : el.dataset.mod === "hide" ? "Hidden." : "Author trusted.");
+      } else {
+        if (bar) bar.hidden = false;
+        el.disabled = false;
+        actionFeedback(res, "Moderation failed. Try again.");
+      }
     });
   });
   const editForm = document.getElementById("edit-post") as HTMLFormElement | null;

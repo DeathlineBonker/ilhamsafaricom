@@ -299,4 +299,12 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
     .comments{gap:16px}
     .comment__like,.comment__reply{padding-inline:10px}
   }
+  /* Comment bar mentok kanan: avatar kiri, input mengisi penuh sampai
+     tepi kanan, tombol Comment di kanan bawah input (pola Skool). */
+  #comment-form{display:grid;grid-template-columns:32px minmax(0,1fr);align-items:start;width:100%;box-sizing:border-box}
+  #comment-form [data-wys]{grid-column:2;width:100%;min-width:0;box-sizing:border-box}
+  #comment-form [data-wys] :global(.wys),#comment-form [data-wys] :global(.wys__box){width:100%;box-sizing:border-box}
+  #comment-form .replying,#comment-form .form-note{grid-column:2}
+  #comment-form button[type="submit"]{grid-column:2;justify-self:end;align-self:end}
+  @media (max-width:640px){#comment-form button[type="submit"]{justify-self:stretch}}
 </style>

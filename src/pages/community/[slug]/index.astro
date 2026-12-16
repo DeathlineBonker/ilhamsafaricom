@@ -41,6 +41,8 @@ if (user) {
 }
 const privateGate = !canReadPublic(community, user, memberStatus);
 const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const openPostSlugEarly = Astro.url.searchParams.get("post");
+const postPartialEarly = Astro.url.searchParams.get("partial") === "1" && !!openPostSlugEarly;
 const category = Astro.url.searchParams.get("category");
 const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
 if (q) {
@@ -52,18 +54,23 @@ const sortParam = Astro.url.searchParams.get("sort");
 const sort: FeedSort = sortParam === "new" || sortParam === "top" ? sortParam : "default";
 // Two parallel waves: independent lookups together, then the feed query
 // (needs gate ctx) alongside staff pending queue.
+// Instant post modal: a partial fragment must not pay for the whole
+// feed (list + categories + queue + rail counts) before rendering one
+// post — that was the slow open. PostModal loads its own gate/comments.
 const [upcomingEvent, ctx, memberCount, categories] = await Promise.all([
-  privateGate ? Promise.resolve(null) : nextEvent(user?.id ?? null).catch(() => null),
-  gateContext(user?.id ?? null, { overrides: false }),
-  countMembers(community.id),
-  privateGate ? Promise.resolve([]) : sharedCached("categories", () => listCategories()),
+  privateGate || postPartialEarly ? Promise.resolve(null) : nextEvent(user?.id ?? null).catch(() => null),
+  postPartialEarly
+    ? Promise.resolve({ tier: "standard", level: 1, points: 0, activeMember: isActiveMember, read_only: false, tier_expires_at: null, overrides: new Set<string>() } as Awaited<ReturnType<typeof gateContext>>)
+    : gateContext(user?.id ?? null, { overrides: false }),
+  postPartialEarly ? Promise.resolve(0) : countMembers(community.id),
+  privateGate || postPartialEarly ? Promise.resolve([]) : sharedCached("categories", () => listCategories()),
 ]);
 const [feed, pending] = await Promise.all([
-  privateGate ? Promise.resolve({ posts: [], total: 0, hasMore: false })
+  privateGate || postPartialEarly ? Promise.resolve({ posts: [], total: 0, hasMore: false })
     : listPosts(category, page, 30, q || null, sort,
       { userId: user?.id, tier: ctx.tier, level: ctx.level,
         activeMember: ctx.activeMember, staff: (user?.role ?? 0) >= 20 }),
-  (user?.role ?? 0) >= 20 && !privateGate ? moderationQueue(1).catch(() => null) : Promise.resolve(null),
+  (user?.role ?? 0) >= 20 && !privateGate && !postPartialEarly ? moderationQueue(1).catch(() => null) : Promise.resolve(null),
 ]);
 const pages = page + (feed.hasMore ? 1 : 0); // hasMore pager, no exact COUNT
 const feedHref = (over: { page?: number; category?: string | null; sort?: FeedSort; q?: string | null }) => {
@@ -120,7 +127,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
     <section class="pending" aria-label="Waiting for moderation">
       <h2>Waiting for moderation ({pending.total})</h2>
       {pending.items.map((item) => (
-        <article class="pending__item" data-pending-item={item.id}>
+        <article class="pending__item" data-pending-item={item.id} data-pending-author={item.author_id}>
           <p class="pending__meta">{item.kind === "post" ? "Post" : "Comment"} · {item.author_name || "Member"}{item.category_label ? ` · ${item.category_label}` : ""}</p>
           <p class="pending__title">{item.kind === "post" ? postDisplay(item.title, item.excerpt).title : bodyExcerpt(item.title, undefined, 120) || postDisplay(item.title, "").title}</p>
           {item.excerpt && item.excerpt !== item.title && <RichBody class="pending__excerpt" body={item.kind === "post" ? postDisplay(item.title, item.excerpt).body : item.excerpt} pt={item.excerpt_pt} excerpt={240} />}
@@ -228,12 +235,11 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   <div class="pills-row">
     <nav class="pills" aria-label="Categories">
       <a href={feedHref({ category: null })} class:list={["pill", { "pill--active": !category }]}>All</a>
-      {categories.map((c, i) => (
-        <a href={feedHref({ category: c.slug })} class:list={["pill", { "pill--active": category === c.slug, "pill--extra": i >= 4 && category !== c.slug }]}>
+      {categories.map((c) => (
+        <a href={feedHref({ category: c.slug })} class:list={["pill", { "pill--active": category === c.slug }]}>
           {c.label}{c.gate_tier && c.gate_tier !== "free" ? ` · ${c.gate_tier === "member" ? "Members" : c.gate_tier === "premium" ? "Premium" : "VIP"}` : ""}{c.gate_read_only ? " · Read-only" : ""}
         </a>
       ))}
-      {categories.length > 4 && <button type="button" class="pill pill--more" id="pills-more">More…</button>}
     </nav>
     <details class="sort-menu">
       <summary aria-label="Sort posts" title="Sort"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></summary>
@@ -285,11 +291,6 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   import { renderExcerptHtml } from "../../../../plugins/community/src/portable";
   import { actionFeedback, initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
   initPostCardActions();
-  document.getElementById("pills-more")?.addEventListener("click", (e) => {
-    document.querySelector(".pills")?.classList.toggle("pills--expanded");
-    (e.currentTarget as HTMLElement).textContent =
-      document.querySelector(".pills")?.classList.contains("pills--expanded") ? "Less…" : "More…";
-  });
   // Skool event strip: live countdown ("is happening in 14 minutes").
   document.querySelectorAll("[data-event-countdown]").forEach((el) => {
     const starts = new Date(el.getAttribute("data-starts") || "").getTime();
@@ -313,16 +314,45 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
       dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); }, { once: true });
     });
   });
+  // Optimistic moderation: the card leaves the queue the moment
+  // Approve/Hide/Trust is clicked; the server confirms behind it.
+  // Failure puts the card back with a toast — never a page reload.
   document.querySelectorAll("[data-mod]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
+      if (el.disabled) return;
+      const item = el.closest<HTMLElement>("[data-pending-item]");
+      // Trust approves everything queued from that author.
+      const affected = el.dataset.mod === "trust" && item
+        ? [...document.querySelectorAll<HTMLElement>(`[data-pending-author="${item.dataset.pendingAuthor}"]`)]
+        : item ? [item] : [];
+      const section = item?.closest<HTMLElement>(".pending");
+      const heading = section?.querySelector("h2");
+      const prevHeading = heading?.textContent ?? "";
+      affected.forEach((n) => { n.hidden = true; });
+      if (heading && section) {
+        const left = section.querySelectorAll("[data-pending-item]:not([hidden])").length;
+        heading.textContent = `Waiting for moderation (${left})`;
+        if (left === 0) section.hidden = true;
+      }
       el.disabled = true;
       const res = await fetch("/api/community/feed", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
         body: JSON.stringify({ action: "moderate", mod_action: el.dataset.mod, target_type: el.dataset.kind, target_id: el.dataset.id }),
-      });
-      if (res.ok) location.reload(); else el.disabled = false;
+      }).catch(() => null);
+      if (res?.ok) {
+        affected.forEach((n) => n.remove());
+        if (section && !section.querySelector("[data-pending-item]")) section.remove();
+        actionFeedback(res, el.dataset.mod === "approve" ? "Approved — post is live."
+          : el.dataset.mod === "hide" ? "Hidden." : "Author trusted — their queued posts are live.");
+      } else {
+        affected.forEach((n) => { n.hidden = false; });
+        if (section) section.hidden = false;
+        if (heading) heading.textContent = prevHeading;
+        el.disabled = false;
+        actionFeedback(res, "Moderation failed. Try again.");
+      }
     });
   });
   const form = document.getElementById("composer") as HTMLFormElement | null;
@@ -522,7 +552,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   .composer__cat button { min-height: 44px; background: none; border: 0; color: #2563eb; font: inherit; font-weight: 650; cursor: pointer; }
   .form-note { font-size: 13px; opacity: 0.75; }
   .pills-row { display: flex; flex-wrap: nowrap; gap: 10px; align-items: center; margin-bottom: 18px; }
-  .pill--extra{display:none} .pills--expanded .pill--extra{display:inline-flex} .pills--expanded{flex-wrap:nowrap;overflow-x:auto} button.pill{border:0;cursor:pointer;font:inherit} .sort-menu{position:relative;margin-left:auto} .sort-menu summary{list-style:none;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:50%} .sort-menu summary::-webkit-details-marker{display:none} .sort-menu summary:hover{background:color-mix(in srgb,currentColor 8%,transparent)} .sort-menu .sort{position:absolute;right:0;top:44px;z-index:30;flex-direction:column;min-width:150px;padding:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:12px;background:var(--color-surface,#fff);box-shadow:0 12px 32px rgb(0 0 0/.14)} .pills { display: flex; flex-wrap: nowrap; gap: 8px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; } .pills::-webkit-scrollbar{display:none} .pill{white-space:nowrap;flex:none} .sort{flex:none;margin-left:auto}
+  .sort-menu{position:relative;margin-left:auto} .sort-menu summary{list-style:none;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:50%} .sort-menu summary::-webkit-details-marker{display:none} .sort-menu summary:hover{background:color-mix(in srgb,currentColor 8%,transparent)} .sort-menu .sort{position:absolute;right:0;top:44px;z-index:30;flex-direction:column;min-width:150px;padding:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:12px;background:var(--color-surface,#fff);box-shadow:0 12px 32px rgb(0 0 0/.14)} .pills { display: flex; flex-wrap: nowrap; gap: 8px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; } .pills::-webkit-scrollbar{display:none} .pill{white-space:nowrap;flex:none} .sort{flex:none;margin-left:auto}
   .sort { display: flex; gap: 4px; }
   .sort a { padding: 6px 12px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: inherit; text-decoration: none; opacity: 0.65; }
   .sort a.is-active { background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface)); color: var(--color-text); opacity: 1; }
