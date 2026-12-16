@@ -13,7 +13,8 @@ import {
 import { listCategories, listComments, listPosts, getPost } from "../feed";
 import {
   getCourse, getCourseAdmin, getLessonBody, getLessonWithCourse,
-  listCourses, listLessons, listModules, orderedLessons, searchCourses,
+  listCourses, listCoursesAdminPage, listLessons, listLessonsAdmin,
+  listModules, orderedLessons, searchCourses,
 } from "../classroom";
 import { listEvents } from "../events";
 import {
@@ -29,6 +30,7 @@ import { checkRateLimit, getEnv } from "../ratelimit";
 import { viewerMembership } from "../store";
 import {
   assertActiveMemberCaller, assertCanReadInside, assertCanReadPublic,
+  assertStaffCaller,
   fail, gateActor, portableOrNull, postAllowed, publicComment, publicCourse, publicEvent, publicEvents,
   publicLesson, publicMember, publicPost, type Caller,
 } from "./guard";
@@ -437,3 +439,94 @@ export const memberReadHandlers = {
 };
 
 export type MemberReadTool = keyof typeof memberReadHandlers;
+
+// ---------- P0-C: staff classroom admin reads ----------
+// Registered with the write tools (content:create route permission)
+// because drafts + lesson bodies/video are staff-only; the handler
+// re-checks staff >=20. Identity is only ctx.user (resolveCaller).
+
+/** Admin course shape: gate + status explicit, PT parsed. */
+export function adminCourse(course: Awaited<ReturnType<typeof getCourseAdmin>>) {
+  const c = course!;
+  return {
+    id: c.id,
+    title: c.title,
+    description: c.description,
+    description_pt: portableOrNull(c.description_pt),
+    cover_url: c.cover_url,
+    banner_url: c.cover_url,
+    gate_tier: c.gate_tier ?? "member",
+    gate_level: c.gate_level ?? 0,
+    gate_mode: c.gate_mode ?? "custom",
+    status: c.status,
+    sort_order: c.sort_order,
+    lesson_count: c.lesson_count,
+    completions: c.completions ?? 0,
+  };
+}
+
+export const staffReadHandlers = {
+  async list_courses_admin(c: Caller, input: any) {
+    assertStaffCaller(c);
+    const result = await listCoursesAdminPage({
+      search: input.search ?? input.q,
+      status: input.status,
+      tier: input.tier ?? input.gate_tier,
+      page: input.page,
+      page_size: input.page_size,
+    });
+    return {
+      ok: true,
+      courses: result.courses.map((course) => adminCourse(course)),
+      total: result.total,
+      page: result.page,
+      pages: result.pages,
+      page_size: result.page_size,
+      has_next: result.page < result.pages,
+    };
+  },
+
+  async get_course_admin(c: Caller, input: any) {
+    assertStaffCaller(c);
+    const course = await getCourseAdmin(input.course_id);
+    if (!course) fail("NOT_FOUND", "Course not found.");
+    const [modules, lessons] = await Promise.all([
+      listModules(course!.id),
+      listLessonsAdmin(course!.id),
+    ]);
+    const ordered = orderedLessons(modules, lessons);
+    return {
+      ok: true,
+      course: adminCourse(course),
+      modules: modules.map((m) => ({
+        id: m.id,
+        course_id: m.course_id,
+        title: m.title,
+        gate_tier: m.gate_tier ?? null,
+        gate_level: m.gate_level ?? 0,
+        gate_mode: m.gate_mode ?? "inherit",
+        lesson_count: lessons.filter((l) => l.module_id === m.id).length,
+      })),
+      // Reading order (module groups, then ungrouped). Staff shape:
+      // full body_pt + video_url, gate explicit per lesson.
+      lessons: ordered.map((l, i) => {
+        const pt = portableOrNull(l.body_pt);
+        return {
+          id: l.id,
+          course_id: l.course_id,
+          module_id: l.module_id,
+          title: l.title,
+          body: pt ? portableToPlain(pt) : "",
+          body_pt: pt,
+          video_url: l.video_url ?? "",
+          gate_tier: l.gate_tier ?? null,
+          gate_level: l.gate_level ?? 0,
+          gate_mode: l.gate_mode ?? "inherit",
+          position: i + 1,
+        };
+      }),
+    };
+  },
+};
+
+export type StaffReadTool = keyof typeof staffReadHandlers;

@@ -9,11 +9,14 @@
 import { z } from "astro/zod";
 import { isSafeUrl, postImageUrlSchema } from "../rules";
 import { errorResult, resolveCaller } from "./guard";
-import { memberReadHandlers, type MemberReadTool } from "./member-read";
+import {
+  memberReadHandlers, staffReadHandlers,
+  type MemberReadTool, type StaffReadTool,
+} from "./member-read";
 import { sensitiveHandlers, SENSITIVE_ACTIONS, type SensitiveTool } from "./sensitive";
 import {
-  memberWriteHandlers, staffWriteHandlers,
-  type MemberWriteTool, type StaffWriteTool,
+  classroomWriteHandlers, memberWriteHandlers, staffWriteHandlers,
+  type ClassroomWriteTool, type MemberWriteTool, type StaffWriteTool,
 } from "./write";
 
 const empty = z.object({}).strict();
@@ -197,7 +200,8 @@ export function memberReadTools() {
 
 // ---------- Stages 1-3: write tools ----------
 
-export type WriteTool = MemberWriteTool | StaffWriteTool | SensitiveTool;
+export type WriteTool = MemberWriteTool | StaffWriteTool | SensitiveTool
+  | StaffReadTool | ClassroomWriteTool;
 
 const reason = z.string().trim().max(500).optional();
 const bodyText = z.string().trim().max(10000).optional();
@@ -206,6 +210,29 @@ const gateTier = z.enum(["free", "member", "premium", "vip"]);
 const gateLevel = z.number().int().min(0).max(9).optional();
 const publishStatus = z.enum(["draft", "published"]).optional();
 const prefBool = z.boolean().optional();
+// P0-C classroom: confirm-capable tools take confirm_token on the
+// second (identical-fields) call; see write.ts confirmStep.
+const confirmToken = z.string().trim().min(32).max(128).optional();
+const gateMode = z.enum(["inherit", "custom"]).optional();
+const coverUrl = z.string().trim().max(500)
+  .refine((v) => isSafeUrl(v), "Cover/banner must be an http(s) or site-relative URL")
+  .optional();
+const videoUrl = z.string().trim().max(500)
+  .refine((v) => isSafeUrl(v), "Video must be an http(s) or site-relative URL")
+  .optional();
+/** A gate change is complete or absent: inherit alone, or audience
+ *  + level together (never a silent level reset to 0). */
+const completeGate = (v: any) => {
+  const present = v.gate_tier !== undefined || v.gate_level !== undefined
+    || v.gate_mode !== undefined;
+  if (!present) return true;
+  if (v.gate_mode === "inherit")
+    return v.gate_tier === undefined && v.gate_level === undefined;
+  return v.gate_tier !== undefined && v.gate_level !== undefined;
+};
+const gateRefine = {
+  message: "Gate change needs gate_mode inherit alone, or gate_tier + gate_level together",
+};
 
 export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
   // Stage 1: member writes, acting as self only.
@@ -332,6 +359,129 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     image_url: postImageUrlSchema,
     reason,
   }).strict(),
+
+  // P0-C: staff classroom admin reads (content:create; drafts and
+  // lesson bodies are staff-only, handler re-checks staff >=20).
+  list_courses_admin: z.object({
+    search: z.string().trim().max(120).optional(),
+    q: z.string().trim().max(120).optional(),
+    status: z.enum(["draft", "published"]).optional(),
+    tier: z.enum(["free", "member", "standard", "premium", "vip"]).optional(),
+    gate_tier: z.enum(["free", "member", "standard", "premium", "vip"]).optional(),
+    page,
+    page_size: z.number().int().min(1).max(100).optional(),
+  }).strict(),
+  get_course_admin: z.object({ course_id: id }).strict(),
+  // P0-C: staff classroom writes. Paid/level gate, paid-course
+  // status change, and paid-content deletes are owner-confirm;
+  // plain deletes are staff confirm (two-step, same tool).
+  update_course: z.object({
+    course_id: id,
+    title: z.string().trim().min(1).max(200).optional(),
+    description: z.string().trim().max(2000).optional(),
+    description_pt: bodyPt,
+    cover_url: coverUrl,
+    banner_url: coverUrl,
+    status: publishStatus,
+    confirm_token: confirmToken,
+    reason,
+  }).strict().refine(
+    (v) => ["title", "description", "description_pt", "cover_url",
+      "banner_url", "status"].some((k) => (v as any)[k] !== undefined),
+    "at least one course field is required"),
+  set_course_gate: z.object({
+    course_id: id,
+    gate_tier: gateTier,
+    gate_level: z.number().int().min(0).max(9),
+    confirm_token: confirmToken,
+    reason,
+  }).strict(),
+  set_lesson_gate: z.object({
+    lesson_id: id,
+    gate_tier: gateTier.optional(),
+    gate_level: gateLevel,
+    gate_mode: gateMode,
+    confirm_token: confirmToken,
+    reason,
+  }).strict().refine(
+    (v) => v.gate_mode === "inherit"
+      ? v.gate_tier === undefined && v.gate_level === undefined
+      : v.gate_tier !== undefined && v.gate_level !== undefined,
+    gateRefine.message),
+  create_module: z.object({
+    course_id: id,
+    title: z.string().trim().min(1).max(200),
+    reason,
+  }).strict(),
+  rename_module: z.object({
+    course_id: id,
+    module_id: id,
+    title: z.string().trim().min(1).max(200),
+    reason,
+  }).strict(),
+  delete_module: z.object({
+    course_id: id,
+    module_id: id,
+    confirm_token: confirmToken,
+    reason,
+  }).strict(),
+  create_lesson: z.object({
+    course_id: id,
+    module_id: id.nullable().optional(),
+    title: z.string().trim().min(1).max(200),
+    body: bodyText,
+    body_pt: bodyPt,
+    video_url: videoUrl,
+    gate_tier: gateTier.optional(),
+    gate_level: gateLevel,
+    gate_mode: gateMode,
+    confirm_token: confirmToken,
+    reason,
+  }).strict().refine(completeGate, gateRefine.message),
+  update_lesson: z.object({
+    lesson_id: id,
+    title: z.string().trim().min(1).max(200).optional(),
+    body: bodyText,
+    body_pt: bodyPt,
+    video_url: videoUrl,
+    module_id: id.nullable().optional(),
+    gate_tier: gateTier.optional(),
+    gate_level: gateLevel,
+    gate_mode: gateMode,
+    confirm_token: confirmToken,
+    reason,
+  }).strict().refine(completeGate, gateRefine.message).refine(
+    (v) => ["title", "body", "body_pt", "video_url", "module_id",
+      "gate_tier", "gate_level", "gate_mode"]
+      .some((k) => (v as any)[k] !== undefined),
+    "at least one lesson field is required"),
+  delete_lesson: z.object({
+    lesson_id: id,
+    confirm_token: confirmToken,
+    reason,
+  }).strict(),
+  delete_course: z.object({
+    course_id: id,
+    confirm_token: confirmToken,
+    reason,
+  }).strict(),
+  reorder_lessons: z.object({
+    course_id: id,
+    lesson_ids: z.array(id).min(1).max(500)
+      .refine((ids) => new Set(ids).size === ids.length,
+        "lesson_ids must not contain duplicates"),
+    reason,
+  }).strict(),
+  move_lesson: z.object({
+    lesson_id: id,
+    module_id: id.nullable().optional(),
+    before_lesson_id: id.nullable().optional(),
+    reason,
+  }).strict().refine(
+    (v) => v.module_id !== undefined || v.before_lesson_id !== undefined,
+    "module_id and/or before_lesson_id is required"),
+  duplicate_course: z.object({ course_id: id, reason }).strict(),
+  duplicate_lesson: z.object({ lesson_id: id, reason }).strict(),
   // Stage 3: owner-sensitive, two-step. Payload is validated against
   // the per-action schema in sensitive.ts at preview and confirm.
   preview_sensitive_action: z.object({
@@ -368,6 +518,23 @@ export const writePermissions: Record<WriteTool, string> = {
   create_quest: "content:create",
   create_category: "content:create",
   create_announcement_draft: "content:create",
+
+  list_courses_admin: "content:create",
+  get_course_admin: "content:create",
+  update_course: "content:create",
+  set_course_gate: "content:create",
+  set_lesson_gate: "content:create",
+  create_module: "content:create",
+  rename_module: "content:create",
+  delete_module: "content:create",
+  create_lesson: "content:create",
+  update_lesson: "content:create",
+  delete_lesson: "content:create",
+  delete_course: "content:create",
+  reorder_lessons: "content:create",
+  move_lesson: "content:create",
+  duplicate_course: "content:create",
+  duplicate_lesson: "content:create",
   preview_sensitive_action: "plugins:manage",
   confirm_sensitive_action: "plugins:manage",
 };
@@ -391,6 +558,23 @@ export const writeDestructive: Record<WriteTool, boolean> = {
   create_quest: true,
   create_category: false,
   create_announcement_draft: true,
+
+  list_courses_admin: false,
+  get_course_admin: false,
+  update_course: true,
+  set_course_gate: true,
+  set_lesson_gate: true,
+  create_module: false,
+  rename_module: false,
+  delete_module: true,
+  create_lesson: false,
+  update_lesson: false,
+  delete_lesson: true,
+  delete_course: true,
+  reorder_lessons: false,
+  move_lesson: false,
+  duplicate_course: false,
+  duplicate_lesson: false,
   preview_sensitive_action: false,
   confirm_sensitive_action: true,
 };
@@ -424,6 +608,39 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
     "Staff: create a feed category. A paid-tier, level, or read-only gate is owner-only. Returns the category list.",
   create_announcement_draft:
     "Staff: publish a post in the Announcements category WITHOUT emailing anyone. To email members, the owner then runs broadcast_announcement via preview_sensitive_action with this post_id.",
+
+  list_courses_admin:
+    "Staff: list all courses including drafts, with gate, status, and lesson count. Optional search (or q), status draft/published, tier/gate_tier filter, page and page_size (max 100).",
+  get_course_admin:
+    "Staff: read one course (draft or published) with full module + lesson structure in reading order, each gate explicit, lesson body_pt and video_url included.",
+  update_course:
+    "Staff: update a course title, description (plain or description_pt Portable Text), cover_url/banner_url (existing media URL), and/or status draft/published; omitted fields keep current values. Publishing or unpublishing a premium/vip or level-gated course is owner-only two-step: first call returns summary + confirm_token and changes nothing, repeat identical fields plus confirm_token to execute. Staff publish free/member courses directly.",
+  set_course_gate:
+    "Staff: set a course gate (gate_tier free/member/premium/vip + gate_level 0-9, both required). If the current or new gate is premium/vip or level > 0, this is owner-only two-step confirm (first call returns confirm_token, repeat identical fields plus confirm_token); staff are rejected for paid/level gates. Lessons inheriting the course gate follow it.",
+  set_lesson_gate:
+    "Staff: set a lesson gate: gate_mode inherit alone, or gate_tier + gate_level together. If the lesson's current effective gate or the new gate is premium/vip or level > 0, owner-only two-step confirm; staff are rejected for paid/level gates.",
+  create_module:
+    "Staff: create a module at the end of a course.",
+  rename_module:
+    "Staff: rename a module (course_id + module_id).",
+  delete_module:
+    "Staff two-step confirm: first call returns summary + confirm_token and deletes nothing; repeat identical fields plus confirm_token to delete the module. Its lessons are NOT deleted; they become ungrouped in the same course. Deleting a module of a paid/level-gated course is owner-only.",
+  create_lesson:
+    "Staff: create a lesson at the end of a course (optional module_id, body plain or body_pt Portable Text validated server-side - invalid Portable Text is an error, never an empty body - video_url, optional complete gate). An explicit gate inside a paid/level-gated course, or a premium/vip/level gate, is owner-only two-step confirm; staff are rejected for those gates.",
+  update_lesson:
+    "Staff: update a lesson title, body/body_pt (Portable Text validated; invalid is an error and the stored body is untouched), video_url, module_id (null = ungrouped), and/or complete gate; omitted fields keep current values. A gate change touching paid/level access is owner-only two-step confirm, with all field changes applying together on confirm.",
+  delete_lesson:
+    "Two-step confirm: first call returns summary + confirm_token and deletes nothing; repeat identical fields plus confirm_token to delete the lesson and its member progress. Deleting a lesson whose effective gate is premium/vip or level > 0 is owner-only; staff delete free/member lessons.",
+  delete_course:
+    "Two-step confirm: first call returns summary + confirm_token and deletes nothing; repeat identical fields plus confirm_token to delete the course with its modules, lessons, and member progress. Deleting a premium/vip or level-gated course is owner-only; staff delete free/member courses.",
+  reorder_lessons:
+    "Staff: set the exact lesson order of a course in one idempotent call. lesson_ids must list every lesson of the course exactly once (see get_course_admin). Reading order groups lessons by module, so keep module groups together in the list; the response returns reading_order_ids. Repeating the same call changes nothing.",
+  move_lesson:
+    "Staff: move one lesson to another module (module_id, null = ungrouped) and/or before another lesson (before_lesson_id, null = end of its module) in one idempotent call. before_lesson_id must be in the destination module.",
+  duplicate_course:
+    "Staff: duplicate a course with its modules and lessons (no member progress). The copy is always a draft with the same gate; publishing a paid-gated copy is owner-confirm via update_course.",
+  duplicate_lesson:
+    "Staff: duplicate a lesson at the end of the same course/module with the same gate and body. Lessons have no draft status, so the copy is visible exactly when the course is published and the reader passes the gate.",
   preview_sensitive_action:
     "Owner only, step 1 of 2: validate a sensitive action and get a summary plus a single-use confirm_token (10 minutes). Nothing executes yet. action + payload: grant_tier {user_id, tier, duration_days (days or null=lifetime, required for paid), mode?, reason?}; revoke_tier {user_id, reason?}; ban_member {user_id, ban_days?, hide_content?, reason}; mute_member {user_id, duration_hours 1|24|168, reason}; broadcast_announcement {post_id} or {title, body, category_slug?}; upsert_plan_offer {tier premium|vip, duration_days 30|365|null, price_idr, active?, reason?}. user_id is the target member, never the actor.",
   confirm_sensitive_action:
@@ -433,6 +650,8 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
 const writeHandlers: Record<string, Handler> = {
   ...memberWriteHandlers,
   ...staffWriteHandlers,
+  ...staffReadHandlers,
+  ...classroomWriteHandlers,
   ...sensitiveHandlers,
 } as Record<string, Handler>;
 

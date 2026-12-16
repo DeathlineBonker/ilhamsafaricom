@@ -9,6 +9,7 @@ import {
   __resetSchemaReadyForTests, effectiveTierExpirySql, effectiveTierSql,
   ensureSchema, type D1DatabaseLike,
 } from "../src/schema";
+import { assertPendingPaidPlanKept, planTransition } from "../src/rules";
 
 function d1(db: any): D1DatabaseLike {
   return {
@@ -109,6 +110,69 @@ describe("v17 migration (real SQLite)", () => {
     expect(tierOf("due")).toBe("premium");
     expect(tierOf("grace")).toBe("premium"); // read-only grace still reads as plan
     expect(tierOf("gone")).toBe("standard");
+    __resetSchemaReadyForTests();
+  });
+  test("P0-A: scheduled paid plan row survives rejected grants, shifts on extend", async () => {
+    const raw = new Database(":memory:");
+    const db = d1(raw);
+    __resetSchemaReadyForTests();
+    await ensureSchema(db);
+    const now = new Date();
+    const vipExpiry = iso(30);
+    raw.query(`INSERT INTO community_memberships
+      (id, community_id, user_id, email, status, joined_at, tier, tier_expires_at,
+       pending_tier, pending_duration_days, pending_starts_at, pending_price_idr,
+       plan_price_idr, plan_duration_days)
+      VALUES ('sdq:pending', 'sdq', 'pending', '', 'active', ?, 'vip', ?,
+              'premium', 365, ?, 1000000, 250000, 30)`)
+      .run(now.toISOString(), vipExpiry, vipExpiry);
+    const row = () => raw.query(
+      `SELECT tier, tier_expires_at, pending_tier, pending_duration_days,
+              pending_starts_at, pending_price_idr
+         FROM community_memberships WHERE user_id = 'pending'`).get() as any;
+    const before = row();
+    const plan = { tier: before.tier, expires_at: before.tier_expires_at,
+      pending_tier: before.pending_tier,
+      pending_duration_days: before.pending_duration_days,
+      pending_starts_at: before.pending_starts_at,
+      pending_price_idr: before.pending_price_idr,
+      price_idr: 250000, duration_days: 30 };
+    // Referral-shaped Premium grant, assign-Standard-scheduled and an
+    // immediate paid downgrade all reject before any write: the row
+    // (and the paid scheduled year) is untouched.
+    for (const incoming of [
+      { tier: "premium" as const, duration_days: 30, price_idr: 0 },
+      { tier: "standard" as const, duration_days: null },
+      { tier: "premium" as const, duration_days: 30, price_idr: 100000, mode: "immediate" as const },
+    ])
+      expect(() => planTransition(plan, incoming, now)).toThrow("scheduled Premium plan");
+    expect(row()).toEqual(before);
+    // Same-plan extend keeps the scheduled Premium year, shifted to
+    // the new VIP expiry; writing that transition (the writePlan
+    // columns) leaves pending_* intact in the row.
+    const t = planTransition(plan, { tier: "vip", duration_days: 365, price_idr: 2500000 }, now);
+    raw.query(`UPDATE community_memberships SET tier = ?, tier_expires_at = ?,
+        pending_tier = ?, pending_duration_days = ?, pending_starts_at = ?,
+        pending_price_idr = ?, plan_price_idr = ?, plan_duration_days = ?
+      WHERE community_id = 'sdq' AND user_id = 'pending'`)
+      .run(t.tier, t.expires_at, t.pending_tier, t.pending_duration_days,
+        t.pending_starts_at, t.pending_price_idr, t.price_idr, t.duration_days);
+    const after = row();
+    expect(after.pending_tier).toBe("premium");
+    expect(after.pending_duration_days).toBe(365);
+    expect(after.pending_price_idr).toBe(1000000);
+    expect(after.pending_starts_at).toBe(after.tier_expires_at);
+    expect(new Date(after.tier_expires_at).getTime())
+      .toBeGreaterThan(new Date(vipExpiry).getTime());
+    // A checkout snapshot that would drop it is rejected at the
+    // fulfillment guard, row still intact.
+    const dropping = { ...t, action: "downgrade-immediate" as const, tier: "premium" as const,
+      pending_tier: null, pending_duration_days: null, pending_starts_at: null,
+      pending_price_idr: null };
+    expect(() => assertPendingPaidPlanKept(
+      { ...plan, expires_at: after.tier_expires_at, pending_starts_at: after.pending_starts_at },
+      dropping, { now })).toThrow("scheduled Premium plan");
+    expect(row()).toEqual(after);
     __resetSchemaReadyForTests();
   });
 });

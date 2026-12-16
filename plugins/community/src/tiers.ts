@@ -4,7 +4,8 @@
 // grants table is the ledger/history of purchases and grants.
 import { COMMUNITY_ID, formatIdr, isStaffRole } from "./constants";
 import {
-  TIER_SLOTS, dailyPrice, levelForPoints, offerDailyPrice,
+  TIER_SLOTS, assertPendingPaidPlanKept, dailyPrice, levelForPoints, offerDailyPrice,
+  pendingPaidPlanWarning,
   planTransition, replayPlanGrants, requireExplicitDuration, requireOfferDuration, resolvePlan,
   trialConfigFrom,
   tierRank,
@@ -206,6 +207,9 @@ export async function grantEntitlement(
   opts: {
     sourceRef?: string | null; log?: boolean; now?: Date;
     price_idr?: number | null; mode?: "scheduled" | "immediate"; reason?: string;
+    /** Explicit confirmation to discard a scheduled paid plan
+     *  (P0-A). Default: such a grant is rejected, never silent. */
+    replace_pending?: boolean;
     /** Checkout-promised transition, applied verbatim when the plan
      *  it was quoted against is still current (adapter checks). */
     snapshot?: PlanTransition;
@@ -227,14 +231,21 @@ export async function grantEntitlement(
         action: "noop", credit_days: 0, explanation: "Already applied." };
   }
   const offers = await listOffers(true).catch(() => [] as OfferRow[]);
-  const transition = opts.snapshot ?? planTransition(current, {
-    tier: slot, duration_days: duration, price_idr: opts.price_idr ?? null,
-    mode: opts.mode,
-    old_daily_price: dailyPrice(current.price_idr, current.duration_days)
-      ?? offerDailyPrice(offers, current.tier),
-    new_daily_price: dailyPrice(opts.price_idr, duration)
-      ?? offerDailyPrice(offers, slot),
-  }, now);
+  // A checkout snapshot bypasses planTransition, so guard it against
+  // the live plan explicitly: a scheduled paid plan added since
+  // checkout is preserved (shifted on extend) or fulfillment is
+  // rejected for admin handling — never silently overwritten.
+  const transition = opts.snapshot
+    ? assertPendingPaidPlanKept(current, opts.snapshot,
+        { replace_pending: opts.replace_pending, now })
+    : planTransition(current, {
+        tier: slot, duration_days: duration, price_idr: opts.price_idr ?? null,
+        mode: opts.mode, replace_pending: opts.replace_pending,
+        old_daily_price: dailyPrice(current.price_idr, current.duration_days)
+          ?? offerDailyPrice(offers, current.tier),
+        new_daily_price: dailyPrice(opts.price_idr, duration)
+          ?? offerDailyPrice(offers, slot),
+      }, now);
   const grantExpiry = transition.action === "downgrade-scheduled"
     ? (transition.pending_duration_days === null || !transition.pending_starts_at ? null
       : new Date(new Date(transition.pending_starts_at).getTime()
@@ -266,19 +277,26 @@ export async function grantEntitlement(
     explanation: transition.explanation };
 }
 
-/** Admin assign. Paid slot needs an explicit duration; a lower slot is
- *  a scheduled downgrade by default (mode immediate = forfeit now).
- *  Standard resets immediately unless mode is scheduled. */
+/** Admin assign — one honest semantics (P0-B). Paid slot needs an
+ *  explicit duration; a lower slot is a scheduled downgrade by
+ *  default (mode immediate = forfeit now, still rejected if it
+ *  would drop a scheduled paid plan). Standard is scheduled at the
+ *  current plan's expiry by default, keeping paid access until
+ *  then; only an explicit mode "immediate" ends paid access now
+ *  (including any scheduled paid plan). UI labels must say exactly
+ *  this. */
 export async function assignTier(
   userId: string, slot: TierSlot, durationDays: number | null, actor = "admin",
   mode: "scheduled" | "immediate" = "scheduled", reason = "",
+  opts: { replace_pending?: boolean } = {},
 ): Promise<TierRow[]> {
   if (slot === "standard") {
     if (mode === "scheduled") await scheduleDowngrade(userId, "standard", actor, "scheduled", reason);
-    else await revokeTier(userId, actor, { reason });
+    else await revokeTier(userId, actor, { reason, replace_pending: true });
     return listTiers();
   }
-  await grantEntitlement(userId, slot, requireExplicitDuration(durationDays), actor, "assign", { mode, reason });
+  await grantEntitlement(userId, slot, requireExplicitDuration(durationDays), actor, "assign",
+    { mode, reason, replace_pending: opts.replace_pending });
   return listTiers();
 }
 
@@ -313,8 +331,19 @@ export async function cancelPendingPlan(userId: string, actor = "member"): Promi
 }
 
 /** Explicit reset to Standard: revoke ledger grants + clear the plan
- *  (refund/admin path). History rows stay, marked revoked. */
-export async function revokeTier(userId: string, actor = "admin", opts: { log?: boolean; reason?: string } = {}) {
+ *  (refund/admin path). History rows stay, marked revoked. A
+ *  scheduled paid plan blocks the reset unless the caller explicitly
+ *  confirms discarding it (replace_pending; assign-Standard-
+ *  immediate passes it, bulk/revoke buttons do not) — P0-A. */
+export async function revokeTier(userId: string, actor = "admin",
+  opts: { log?: boolean; reason?: string; replace_pending?: boolean } = {}) {
+  if (!opts.replace_pending) {
+    const { plan } = await materializePlan(userId);
+    const warning = pendingPaidPlanWarning(plan);
+    if (warning)
+      throw new Error(`${warning} Revoking would remove it, so nothing was changed. `
+        + "Cancel the scheduled plan first, or assign Standard immediately to end all paid access now.");
+  }
   const db = await getDb();
   await db.prepare(
     "UPDATE community_entitlement_grants SET revoked_at = ? WHERE community_id = ? AND user_id = ? AND revoked_at IS NULL",

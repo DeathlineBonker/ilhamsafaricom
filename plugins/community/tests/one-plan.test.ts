@@ -5,7 +5,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
-  derivedBenefits, gateForResource, migrateStackedGrants, planTransition,
+  assertPendingPaidPlanKept, derivedBenefits, gateForResource, migrateStackedGrants,
+  pendingPaidPlanWarning, planTransition,
   postGate, requireOfferDuration, resolveGate, resolvePlan,
   type OfferRow, type ResourceGateRow,
 } from "../src/rules";
@@ -56,12 +57,23 @@ describe("upgrade credit math", () => {
 });
 
 describe("renew stacking + downgrade", () => {
-  test("renew extends from expiry and cancels a pending downgrade", () => {
+  test("renew extends from expiry and keeps a scheduled paid plan, shifted (P0-A)", () => {
     const t = planTransition(
       { tier: "vip", expires_at: "2027-01-13T00:00:00Z", pending_tier: "premium",
-        pending_duration_days: 30, pending_starts_at: "2027-01-13T00:00:00Z" },
+        pending_duration_days: 30, pending_starts_at: "2027-01-13T00:00:00Z",
+        pending_price_idr: 100000 },
       { tier: "vip", duration_days: 365, price_idr: 2500000 }, now);
-    expect(t).toMatchObject({ action: "extend", expires_at: "2028-01-13T00:00:00.000Z", pending_tier: null });
+    expect(t).toMatchObject({ action: "extend", expires_at: "2028-01-13T00:00:00.000Z",
+      pending_tier: "premium", pending_duration_days: 30,
+      pending_starts_at: "2028-01-13T00:00:00.000Z", pending_price_idr: 100000 });
+    expect(t.explanation).toContain("scheduled Premium plan then starts");
+  });
+  test("renew clears a pending Standard (free, nothing paid to lose)", () => {
+    const t = planTransition(
+      { tier: "vip", expires_at: "2027-01-13T00:00:00Z", pending_tier: "standard",
+        pending_duration_days: null, pending_starts_at: "2027-01-13T00:00:00Z" },
+      { tier: "vip", duration_days: 30, price_idr: 250000 }, now);
+    expect(t).toMatchObject({ action: "extend", pending_tier: null });
   });
   test("downgrade scheduled: current plan kept, pending starts at expiry", () => {
     const t = planTransition(
@@ -217,6 +229,124 @@ describe("derived benefits (promised = unlocked)", () => {
     expect(src("plugins/community/src/admin/ResourcesTab.tsx")).toContain("bulk-set");
     expect(src("src/pages/community/[slug]/plans.astro")).toContain("planBenefits");
     expect(src("src/pages/community/[slug]/checkout.astro")).toContain("credit days");
+  });
+});
+
+describe("P0-A scheduled paid plan is never silently overwritten", () => {
+  // VIP until 2027-01-13, then a paid Premium year already scheduled.
+  const vipPendingPremium = {
+    tier: "vip", expires_at: "2027-01-13T00:00:00Z", price_idr: 250000, duration_days: 30,
+    pending_tier: "premium", pending_duration_days: 365,
+    pending_starts_at: "2027-01-13T00:00:00Z", pending_price_idr: 1000000,
+  };
+  test("warning names the plan, length, start and amount paid", () => {
+    const w = pendingPaidPlanWarning(vipPendingPremium, now);
+    expect(w).toContain("scheduled Premium plan (365 days starting");
+    expect(w).toContain("paid");
+    expect(pendingPaidPlanWarning({ tier: "vip", expires_at: "2027-01-13T00:00:00Z",
+      pending_tier: "standard", pending_starts_at: "2027-01-13T00:00:00Z" }, now)).toBeNull();
+  });
+  test("referral/invite/assign grant of the pending tier, shorter or equal, is rejected", () => {
+    for (const days of [30, 365])
+      expect(() => planTransition(vipPendingPremium,
+        { tier: "premium", duration_days: days, price_idr: 0 }, now))
+        .toThrow("scheduled Premium plan");
+    expect(() => planTransition(vipPendingPremium,
+      { tier: "premium", duration_days: 30, price_idr: 0 }, now))
+      .toThrow("Cancel the scheduled plan on Plans first");
+  });
+  test("a longer plan of the pending tier replaces it openly, never shorter", () => {
+    const t = planTransition(
+      { ...vipPendingPremium, pending_duration_days: 30, pending_price_idr: 100000 },
+      { tier: "premium", duration_days: 365, price_idr: 1000000 }, now);
+    expect(t).toMatchObject({ action: "downgrade-scheduled", pending_tier: "premium",
+      pending_duration_days: 365, pending_starts_at: "2027-01-13T00:00:00Z" });
+    expect(t.explanation).toContain("replaces the scheduled Premium plan (30 days) with a longer one");
+    const life = planTransition(vipPendingPremium,
+      { tier: "premium", duration_days: null, price_idr: 3000000 }, now);
+    expect(life.pending_duration_days).toBeNull();
+  });
+  test("assign Standard scheduled over a scheduled paid plan is rejected; immediate is explicit", () => {
+    expect(() => planTransition(vipPendingPremium,
+      { tier: "standard", duration_days: null }, now)).toThrow("scheduled Premium plan");
+    const t = planTransition(vipPendingPremium,
+      { tier: "standard", duration_days: null, mode: "immediate" }, now);
+    expect(t).toMatchObject({ action: "downgrade-immediate", tier: "standard", pending_tier: null });
+    expect(t.explanation).toContain("scheduled Premium plan is removed");
+  });
+  test("immediate paid downgrade, lifetime extend and upgrade over it are rejected", () => {
+    expect(() => planTransition(vipPendingPremium,
+      { tier: "premium", duration_days: 30, price_idr: 100000, mode: "immediate" }, now))
+      .toThrow("scheduled Premium plan");
+    expect(() => planTransition(vipPendingPremium,
+      { tier: "vip", duration_days: null, price_idr: 5000000 }, now))
+      .toThrow("scheduled Premium plan");
+    expect(() => planTransition(
+      { tier: "standard", expires_at: null, pending_tier: "premium",
+        pending_duration_days: 365, pending_starts_at: "2027-01-13T00:00:00Z" },
+      { tier: "vip", duration_days: 30, price_idr: 250000 }, now))
+      .toThrow("scheduled Premium plan");
+  });
+  test("explicit replace_pending confirmation discards it, explained", () => {
+    const t = planTransition(vipPendingPremium,
+      { tier: "premium", duration_days: 30, price_idr: 100000, mode: "immediate",
+        replace_pending: true }, now);
+    expect(t).toMatchObject({ action: "downgrade-immediate", tier: "premium", pending_tier: null });
+    expect(t.explanation).toContain("scheduled Premium plan is removed");
+  });
+  test("checkout snapshot guard: extend preserves shifted, dropping snapshot rejected", () => {
+    const snapshot = planTransition(
+      { tier: "vip", expires_at: "2027-01-13T00:00:00Z" },
+      { tier: "vip", duration_days: 30, price_idr: 250000 }, now);
+    const kept = assertPendingPaidPlanKept(vipPendingPremium, snapshot, { now });
+    expect(kept).toMatchObject({ pending_tier: "premium", pending_duration_days: 365,
+      pending_starts_at: kept.expires_at });
+    const dropping = planTransition(
+      { tier: "vip", expires_at: "2027-01-13T00:00:00Z" },
+      { tier: "premium", duration_days: 30, price_idr: 100000, mode: "immediate" }, now);
+    expect(() => assertPendingPaidPlanKept(vipPendingPremium, dropping, { now }))
+      .toThrow("scheduled Premium plan");
+  });
+  test("every grant door is wired through the guard (source)", () => {
+    const tiers = src("plugins/community/src/tiers.ts");
+    expect(tiers).toContain("assertPendingPaidPlanKept(current, opts.snapshot");
+    expect(tiers).toContain("replace_pending: opts.replace_pending");
+    // Revoke/bulk reset blocked by a scheduled paid plan by default;
+    // assign-Standard-immediate is the explicit escape hatch.
+    expect(tiers).toContain("pendingPaidPlanWarning(plan)");
+    expect(tiers).toContain("revokeTier(userId, actor, { reason, replace_pending: true })");
+    // Trial already refuses any pending plan; referral/invite go
+    // through grantEntitlement, so the one guard covers them.
+    expect(tiers).toContain("plan.tier !== \"standard\" || plan.pending_tier");
+  });
+});
+
+describe("P0-B Assign Standard: one honest semantics, label = server", () => {
+  test("server default is scheduled at expiry, immediate only explicit", () => {
+    const vip = { tier: "vip", expires_at: "2027-01-13T00:00:00Z" };
+    expect(planTransition(vip, { tier: "standard", duration_days: null }, now))
+      .toMatchObject({ action: "downgrade-scheduled", tier: "vip",
+        pending_tier: "standard", pending_starts_at: "2027-01-13T00:00:00Z" });
+    expect(planTransition(vip, { tier: "standard", duration_days: null, mode: "immediate" }, now))
+      .toMatchObject({ action: "downgrade-immediate", tier: "standard" });
+    const tiers = src("plugins/community/src/tiers.ts");
+    expect(tiers).toContain('mode: "scheduled" | "immediate" = "scheduled"');
+    expect(tiers).toContain("Standard is scheduled at the");
+  });
+  test("members UI labels match: schedule at expiry default, end now explicit", () => {
+    const members = src("src/pages/community/[slug]/members.astro");
+    expect(members).toContain('confirmLabel: "Schedule at expiry"');
+    expect(members).toContain('altLabel: "End paid access now"');
+    expect(members).toContain("paid access is kept until then");
+    expect(members).toContain("mode = choice === \"alt\" ? \"immediate\" : \"scheduled\"");
+    expect(members).not.toContain("All paid access is revoked.");
+  });
+  test("checkout warns about the scheduled plan and blocks Continue when rejected", () => {
+    const checkout = src("src/pages/community/[slug]/checkout.astro");
+    expect(checkout).toContain("pendingPaidPlanWarning(currentPlan)");
+    expect(checkout).toContain("checkout is blocked");
+    expect(checkout).toContain("confirmOffer && !previewRejected");
+    expect(checkout).toContain("Unavailable while a paid plan is scheduled");
   });
 });
 

@@ -2,8 +2,11 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
-  assertWriteScope, tokenScopesFromCtx,
+  assertWriteScope, gateNeedsOwnerConfirm, isPaidGateTier,
+  tokenScopesFromCtx,
 } from "../src/mcp/guard";
+import { normalizeLessonBody } from "../src/classroom";
+import { staffReadHandlers } from "../src/mcp/member-read";
 import {
   canonicalJson, payloadHash, sensitivePayloadSchemas,
   CONFIRM_TTL_MS, SENSITIVE_ACTIONS,
@@ -12,7 +15,9 @@ import {
   memberReadTools, writeDestructive, writePermissions, writeRoutes,
   writeSchemas, writeTools,
 } from "../src/mcp/tools";
-import { memberWriteHandlers, staffWriteHandlers } from "../src/mcp/write";
+import {
+  classroomWriteHandlers, memberWriteHandlers, staffWriteHandlers,
+} from "../src/mcp/write";
 import { sensitiveHandlers } from "../src/mcp/sensitive";
 
 const src = (p: string) => readFileSync(p, "utf8");
@@ -29,14 +34,26 @@ const STAGE2 = [
   "create_quest", "create_category", "create_announcement_draft",
 ];
 const STAGE3 = ["preview_sensitive_action", "confirm_sensitive_action"];
+// P0-C classroom staff tools (contract production deploy §P0-C).
+const CLASSROOM_READ = ["list_courses_admin", "get_course_admin"];
+const CLASSROOM_WRITE = [
+  "update_course", "set_course_gate", "set_lesson_gate",
+  "create_module", "rename_module", "delete_module",
+  "create_lesson", "update_lesson", "delete_lesson", "delete_course",
+  "reorder_lessons", "move_lesson", "duplicate_course",
+  "duplicate_lesson",
+];
+const CLASSROOM = [...CLASSROOM_READ, ...CLASSROOM_WRITE];
 
 describe("mcp write tool declarations (Stages 1-3)", () => {
-  test("exactly 7 member + 7 staff + 2 sensitive tools, merged with reads", () => {
+  test("exactly 7 member + 7 staff + 16 classroom + 2 sensitive tools, merged with reads", () => {
     expect(Object.keys(memberWriteHandlers).sort()).toEqual([...STAGE1].sort());
     expect(Object.keys(staffWriteHandlers).sort()).toEqual([...STAGE2].sort());
+    expect(Object.keys(staffReadHandlers).sort()).toEqual([...CLASSROOM_READ].sort());
+    expect(Object.keys(classroomWriteHandlers).sort()).toEqual([...CLASSROOM_WRITE].sort());
     expect(Object.keys(sensitiveHandlers).sort()).toEqual([...STAGE3].sort());
     const tools = writeTools() as Record<string, any>;
-    expect(Object.keys(tools)).toHaveLength(16);
+    expect(Object.keys(tools)).toHaveLength(32);
     expect(Object.keys(memberReadTools())).toHaveLength(22);
     for (const [name, tool] of Object.entries(tools)) {
       expect(tool.route).toBe(`mcp/${name}`);
@@ -56,14 +73,14 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     for (const t of STAGE1)
       expect(writePermissions[t as keyof typeof writePermissions])
         .toBe("content:read");
-    for (const t of STAGE2)
+    for (const t of [...STAGE2, ...CLASSROOM])
       expect(writePermissions[t as keyof typeof writePermissions])
         .toBe("content:create");
     for (const t of STAGE3)
       expect(writePermissions[t as keyof typeof writePermissions])
         .toBe("plugins:manage");
     const routes = writeRoutes() as Record<string, any>;
-    expect(Object.keys(routes)).toHaveLength(16);
+    expect(Object.keys(routes)).toHaveLength(32);
     for (const [route, def] of Object.entries(routes)) {
       const tool = route.replace("mcp/", "");
       expect(def.permission).toBe(
@@ -82,6 +99,17 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     expect(writeDestructive.create_quest).toBe(true);
     expect(writeDestructive.create_announcement_draft).toBe(true);
     expect(writeDestructive.pin_post).toBe(false);
+    // P0-C: admin reads + reversible classroom writes false;
+    // gate/status/delete class true.
+    for (const t of ["list_courses_admin", "get_course_admin",
+      "create_module", "rename_module", "create_lesson",
+      "update_lesson", "reorder_lessons", "move_lesson",
+      "duplicate_course", "duplicate_lesson"])
+      expect(writeDestructive[t as keyof typeof writeDestructive]).toBe(false);
+    for (const t of ["update_course", "set_course_gate",
+      "set_lesson_gate", "delete_module", "delete_lesson",
+      "delete_course"])
+      expect(writeDestructive[t as keyof typeof writeDestructive]).toBe(true);
     expect(writeDestructive.create_category).toBe(false);
     // Preview executes nothing; confirm runs the sensitive action.
     expect(writeDestructive.preview_sensitive_action).toBe(false);
@@ -104,6 +132,22 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       create_quest: { title: "Quest" },
       create_category: { label: "Wins" },
       create_announcement_draft: { title: "News", body: "x" },
+      list_courses_admin: { status: "draft", page: 1 },
+      get_course_admin: { course_id: "c1" },
+      update_course: { course_id: "c1", title: "New" },
+      set_course_gate: { course_id: "c1", gate_tier: "member", gate_level: 0 },
+      set_lesson_gate: { lesson_id: "l1", gate_mode: "inherit" },
+      create_module: { course_id: "c1", title: "M" },
+      rename_module: { course_id: "c1", module_id: "m1", title: "M2" },
+      delete_module: { course_id: "c1", module_id: "m1" },
+      create_lesson: { course_id: "c1", title: "L", body: "x" },
+      update_lesson: { lesson_id: "l1", title: "L2" },
+      delete_lesson: { lesson_id: "l1" },
+      delete_course: { course_id: "c1" },
+      reorder_lessons: { course_id: "c1", lesson_ids: ["l1", "l2"] },
+      move_lesson: { lesson_id: "l1", module_id: null },
+      duplicate_course: { course_id: "c1" },
+      duplicate_lesson: { lesson_id: "l1" },
       preview_sensitive_action: { action: "revoke_tier", payload: { user_id: "u2" } },
       confirm_sensitive_action: { confirm_token: "a".repeat(64) },
     };
@@ -150,9 +194,13 @@ describe("mcp write gates and audit", () => {
 
   test("every write audit-logs mcp.<tool> with via=mcp", () => {
     const w = writeSrc();
-    expect(w).toContain("logAdmin(c.userId, `mcp.${tool}`, target, \"via=mcp\", reason)");
-    // 14 stage 1+2 handlers each audit; 2 sensitive handlers audit.
-    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(14);
+    expect(w).toContain('detail = "via=mcp"');
+    expect(w).toContain("logAdmin(c.userId, `mcp.${tool}`, target, detail, reason)");
+    // 14 stage 1+2 + 14 classroom handlers each audit executed
+    // writes; confirm previews audit via confirmStep; 2 sensitive
+    // handlers audit.
+    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(28);
+    expect(w).toContain('"via=mcp preview"');
     expect(sensitiveSrc().match(/auditMcp\(c, "/g)).toHaveLength(2);
     expect(sensitiveSrc()).toContain('"preview_sensitive_action"');
     expect(sensitiveSrc()).toContain('"confirm_sensitive_action"');
@@ -165,7 +213,13 @@ describe("mcp write gates and audit", () => {
       "submitQuest(", "toggleProgress(", "updatePrefs(", "moderate(",
       "setPinned(", "createEvent(", "createCourse(", "createQuest(",
       "createCategory(",
-    ]) expect(w).toContain(fn);
+      // P0-C classroom domain doors (no parallel implementation).
+      "updateCourse(", "setGate(", "createModule(", "renameModule(",
+      "deleteModule(", "createLesson(", "updateLesson(",
+      "deleteLesson(", "deleteCourse(", "moveBefore(",
+      "moveLessonModule(", "duplicateCourse(", "duplicateLesson(",
+      "listCoursesAdminPage(", "listLessonsAdmin(",
+    ]) expect(w + src("plugins/community/src/mcp/member-read.ts")).toContain(fn);
     const s = sensitiveSrc();
     for (const fn of [
       "assignTier(", "revokeTier(", "setStatus(", "issueSanction(",
@@ -183,8 +237,13 @@ describe("mcp sensitive two-step confirmation", () => {
     expect(schema).toContain("payload_hash TEXT NOT NULL");
     const s = sensitiveSrc();
     expect(CONFIRM_TTL_MS).toBe(10 * 60 * 1000);
-    expect(s).toContain("await sha256(token)");
-    expect(s).toContain("used_at IS NULL AND expires_at > ?");
+    // One confirmation store in guard.ts, shared with classroom
+    // confirm tools; sensitive.ts re-exports the helpers.
+    const g = guardSrc();
+    expect(g).toContain("await sha256(token)");
+    expect(g).toContain("used_at IS NULL AND expires_at > ?");
+    expect(s).toContain("issueConfirmation(");
+    expect(s).toContain("claimConfirmation(");
     expect(s).toContain("row!.actor_id !== c.userId");
     expect(s).toContain("payloadHash(action, payload)) !== row!.payload_hash");
     expect([...SENSITIVE_ACTIONS]).toEqual([
@@ -265,5 +324,124 @@ describe("mcp token-scope defense", () => {
     expect(() => assertWriteScope({ tokenScopes: ["admin"] }, "staff")).not.toThrow();
     expect(() => assertWriteScope(
       { scopes: "settings:manage mcp:tools:community" }, "owner")).not.toThrow();
+  });
+});
+
+describe("mcp classroom staff tools (P0-C)", () => {
+  test("paid/level gate is the owner-confirm class; free/member/inherit is staff", () => {
+    expect(isPaidGateTier("premium")).toBe(true);
+    expect(isPaidGateTier("vip")).toBe(true);
+    expect(isPaidGateTier("member")).toBe(false);
+    expect(isPaidGateTier("free")).toBe(false);
+    expect(gateNeedsOwnerConfirm({ gate_tier: "premium", gate_level: 0 })).toBe(true);
+    expect(gateNeedsOwnerConfirm({ gate_tier: "vip", gate_level: 0 })).toBe(true);
+    expect(gateNeedsOwnerConfirm({ gate_tier: "member", gate_level: 3 })).toBe(true);
+    expect(gateNeedsOwnerConfirm({ gate_tier: "free", gate_level: 0 })).toBe(false);
+    expect(gateNeedsOwnerConfirm({ gate_tier: "member", gate_level: 0 })).toBe(false);
+    // Inherit carries no gate of its own.
+    expect(gateNeedsOwnerConfirm(
+      { gate_tier: null, gate_level: 0, gate_mode: "inherit" })).toBe(false);
+  });
+
+  test("staff are rejected for owner-class confirm before any token exists", () => {
+    const w = writeSrc();
+    const step = w.slice(w.indexOf("async function confirmStep"));
+    // Authority check precedes token issue and token claim.
+    expect(step.indexOf("isOwnerCaller(c)"))
+      .toBeLessThan(step.indexOf("issueConfirmation("));
+    expect(step.indexOf("isOwnerCaller(c)"))
+      .toBeLessThan(step.indexOf("claimClassroomConfirmation("));
+    expect(step).toContain("Only the community owner can do this");
+    // Current OR new paid/level gate triggers owner class on both
+    // gate tools (removing a paid gate is also a business decision).
+    expect(w).toContain("gateNeedsOwnerConfirm(existing)");
+    expect(w).toContain("gateNeedsOwnerConfirm(lessonEffectiveGate(found))");
+    // Publish/unpublish transition on a paid-gated course.
+    expect(w).toContain("statusChange && gateNeedsOwnerConfirm(existing)");
+    // Every classroom write goes through the staff gate + write
+    // rate limit (staffGate), admin reads re-check staff.
+    expect(w.match(/await staffGate\(c, ctx\)/g)).toHaveLength(7 + 14);
+    const mr = src("plugins/community/src/mcp/member-read.ts");
+    expect(mr.match(/assertStaffCaller\(c\)/g)).toHaveLength(2);
+    expect(mr).toContain("listCoursesAdminPage(");
+    expect(mr).toContain("listLessonsAdmin(");
+  });
+
+  test("delete tools always confirm; module delete ungroups lessons", () => {
+    const w = writeSrc();
+    for (const tool of ["delete_module", "delete_lesson", "delete_course"])
+      expect(w).toContain(`confirmStep(c, "${tool}"`);
+    expect(w).toContain("they become ungrouped in the same course");
+    expect(w).toContain("lessons_ungrouped");
+    const tools = writeTools() as Record<string, any>;
+    expect(tools.delete_module.description).toContain("NOT deleted");
+    expect(tools.delete_course.description).toContain("confirm_token");
+    // Duplicate course is draft; lesson has no draft status and the
+    // tool says so instead of claiming one.
+    expect(w).toContain('status: "draft"');
+    expect(tools.duplicate_lesson.description)
+      .toContain("no draft status");
+  });
+
+  test("gate schemas require a complete gate (no silent level reset)", () => {
+    const course = writeSchemas.set_course_gate;
+    expect(course.safeParse(
+      { course_id: "c1", gate_tier: "premium", gate_level: 0 }).success)
+      .toBe(true);
+    expect(course.safeParse(
+      { course_id: "c1", gate_tier: "premium" }).success).toBe(false);
+    const lesson = writeSchemas.set_lesson_gate;
+    expect(lesson.safeParse(
+      { lesson_id: "l1", gate_mode: "inherit" }).success).toBe(true);
+    expect(lesson.safeParse(
+      { lesson_id: "l1", gate_mode: "inherit", gate_tier: "free" }).success)
+      .toBe(false);
+    expect(lesson.safeParse(
+      { lesson_id: "l1", gate_tier: "free" }).success).toBe(false);
+    expect(writeSchemas.create_lesson.safeParse(
+      { course_id: "c1", title: "L", gate_tier: "vip" }).success)
+      .toBe(false);
+    expect(writeSchemas.create_lesson.safeParse(
+      { course_id: "c1", title: "L", gate_tier: "vip", gate_level: 0 })
+      .success).toBe(true);
+    expect(writeSchemas.update_lesson.safeParse(
+      { lesson_id: "l1" }).success).toBe(false);
+    expect(writeSchemas.update_course.safeParse(
+      { course_id: "c1" }).success).toBe(false);
+    expect(writeSchemas.move_lesson.safeParse(
+      { lesson_id: "l1" }).success).toBe(false);
+    expect(writeSchemas.reorder_lessons.safeParse(
+      { course_id: "c1", lesson_ids: ["l1", "l1"] }).success).toBe(false);
+    expect(writeSchemas.list_courses_admin.safeParse(
+      { status: "archived" }).success).toBe(false);
+    expect(writeSchemas.list_courses_admin.safeParse(
+      { status: "draft", tier: "premium", page_size: 100 }).success)
+      .toBe(true);
+  });
+
+  test("invalid Portable Text is an error, never an empty lesson body", () => {
+    // Domain door the handlers validate through before any write.
+    expect(() => normalizeLessonBody("not json", undefined)).toThrow();
+    expect(() => normalizeLessonBody(
+      JSON.stringify([{ _type: "nope", _key: "k1" }]), undefined)).toThrow();
+    const valid = normalizeLessonBody(JSON.stringify([{
+      _type: "block", _key: "k1", style: "normal", markDefs: [],
+      children: [{ _type: "span", _key: "s1", text: "Halo", marks: [] }],
+    }]), undefined);
+    expect(valid.body).toContain("Halo");
+    const w = writeSrc();
+    expect(w).toContain("assertLessonPtValid(input)");
+    expect(w).toContain('fail("INVALID_INPUT"');
+    // Omitted body_pt on update merges the stored body (no wipe).
+    expect(w).toContain("getLessonBody(found.lesson.id)");
+  });
+
+  test("reorder is exact-set + idempotent shape; move validates module", () => {
+    const w = writeSrc();
+    expect(w).toContain("lesson_ids must list every lesson of the course exactly once");
+    // Reverse placement before successor = exact final order.
+    expect(w).toContain("for (let i = wanted.length - 1; i >= 0; i--)");
+    expect(w).toContain("before_lesson_id is in a different module");
+    expect(w).toContain("requireModule(");
   });
 });

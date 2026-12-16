@@ -7,7 +7,16 @@
 // (normalizeRichBody); body_pt may be supplied instead/as well.
 // Every write is audit-logged as mcp.<tool> with detail via=mcp.
 import { actorContext } from "../admin-team";
-import { getLessonWithCourse, listLessons, toggleProgress, createCourse } from "../classroom";
+import {
+  createCourse, createLesson, createModule, deleteCourse, deleteLesson,
+  deleteModule, duplicateCourse, duplicateLesson, gateSetDetail,
+  getCourseAdmin, getLessonBody, getLessonWithCourse, listLessons,
+  listLessonsAdmin, listModules, moveBefore, moveLessonModule,
+  normalizeLessonBody, orderedLessons, renameModule, setGate,
+  toggleProgress, updateCourse, updateLesson,
+} from "../classroom";
+import { normalizeRichBody } from "../portable";
+import { effectiveGate, normalizeGateInput } from "../rules";
 import { updatePrefs } from "../email";
 import { createEvent, setRsvp } from "../events";
 import {
@@ -17,16 +26,18 @@ import {
 import { createQuest, submitQuest } from "../gamification";
 import { currentOwnerId, logAdmin } from "../store";
 import {
-  assertActiveMemberCaller, assertStaffCaller, assertWriteScope, fail,
-  type Caller,
+  assertActiveMemberCaller, assertStaffCaller, assertWriteScope,
+  claimClassroomConfirmation, fail, gateNeedsOwnerConfirm,
+  isOwnerCaller, issueConfirmation, type Caller,
 } from "./guard";
+import { adminCourse } from "./member-read";
 import { checkRateLimit, getEnv, type RateLimitKind } from "../ratelimit";
 
 /** One audit entry per MCP write, member tools included. */
 export async function auditMcp(
-  c: Caller, tool: string, target: string, reason = "",
+  c: Caller, tool: string, target: string, reason = "", detail = "via=mcp",
 ): Promise<void> {
-  await logAdmin(c.userId, `mcp.${tool}`, target, "via=mcp", reason);
+  await logAdmin(c.userId, `mcp.${tool}`, target, detail, reason);
 }
 
 const reasonOf = (input: any) => String(input?.reason ?? "");
@@ -252,3 +263,418 @@ export const staffWriteHandlers = {
 };
 
 export type StaffWriteTool = keyof typeof staffWriteHandlers;
+
+// ---------- P0-C: staff classroom writes (permission content:create) ----------
+// Staff >=20 manage course/module/lesson content. Paid/level gate
+// decisions, status transitions on a paid-gated course, and deletes
+// of paid-gated content are owner-only behind the two-step confirm
+// (guard.ts): first call validates + returns summary + confirm_token
+// and executes NOTHING; second call repeats identical fields plus
+// confirm_token. Plain deletes (free/member content) are staff
+// two-step confirm. Every executed write audits via=mcp; previews
+// audit via=mcp preview. Same write rate limit as every MCP write.
+
+async function requireCourse(courseId: string) {
+  const course = await getCourseAdmin(courseId);
+  if (!course) fail("NOT_FOUND", "Course not found.");
+  return course!;
+}
+
+async function requireModule(courseId: string, moduleId: string) {
+  const mod = (await listModules(courseId)).find((m) => m.id === moduleId);
+  if (!mod) fail("NOT_FOUND", "Module not found in this course.");
+  return mod!;
+}
+
+async function requireLesson(lessonId: string) {
+  const found = await getLessonWithCourse(lessonId);
+  if (!found) fail("NOT_FOUND", "Lesson not found.");
+  return found!;
+}
+
+/** Effective gate of a lesson (course -> module -> lesson chain). */
+const lessonEffectiveGate = (found: Awaited<ReturnType<typeof requireLesson>>) => {
+  const g = effectiveGate([found.course, found.module ?? {}, found.lesson]);
+  return { gate_tier: g.tier, gate_level: g.level };
+};
+
+const gateFieldsPresent = (input: any) =>
+  input.gate_tier !== undefined || input.gate_level !== undefined
+  || input.gate_mode !== undefined;
+
+/** Normalized gate from tool input, or null when no gate change. */
+function gateChange(input: any, target: "course" | "lesson") {
+  if (!gateFieldsPresent(input)) return null;
+  return normalizeGateInput(target, {
+    gate_tier: input.gate_tier, gate_level: input.gate_level,
+    gate_mode: input.gate_mode,
+  });
+}
+
+/** Invalid Portable Text is an input error, never an empty body.
+ *  Validates through the same domain door that will store it. */
+function assertLessonPtValid(input: any): void {
+  if (input.body_pt === undefined && input.body === undefined) return;
+  try {
+    normalizeLessonBody(input.body_pt, input.body);
+  } catch (e) {
+    fail("INVALID_INPUT",
+      e instanceof Error ? e.message : "Lesson content is invalid.");
+  }
+}
+
+function assertCoursePtValid(input: any): void {
+  if (input.description_pt === undefined && input.description === undefined)
+    return;
+  try {
+    normalizeRichBody(input.description ?? "", input.description_pt, "admin");
+  } catch (e) {
+    fail("INVALID_INPUT",
+      e instanceof Error ? e.message : "Course description is invalid.");
+  }
+}
+
+/** Two-step confirm step. Returns a preview result when nothing has
+ *  executed yet, or null when the token was claimed and the caller
+ *  should execute now. Owner-class actions reject staff before any
+ *  token is issued or claimed. */
+async function confirmStep(
+  c: Caller, tool: string, input: any, target: string,
+  summary: string, ownerOnly: boolean,
+): Promise<Record<string, unknown> | null> {
+  if (ownerOnly && !(await isOwnerCaller(c)))
+    fail("FORBIDDEN",
+      "Only the community owner can do this (paid/level gate or paid-gated content). Staff can prepare the content; the owner confirms this step.");
+  const { confirm_token: token, ...payload } = input;
+  if (!token) {
+    const issued = await issueConfirmation(c.userId, tool, payload, summary);
+    await auditMcp(c, tool, target, reasonOf(input), "via=mcp preview");
+    return {
+      ok: true, executed: false, requires_confirmation: true,
+      summary, target, ...issued,
+      next: `Nothing has run yet. Call ${tool} again with the identical fields plus confirm_token within 10 minutes to execute.`,
+    };
+  }
+  await claimClassroomConfirmation(c, String(token), tool, payload);
+  return null;
+}
+
+export const classroomWriteHandlers = {
+  async update_course(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const existing = await requireCourse(input.course_id);
+    assertCoursePtValid(input);
+    const statusChange = input.status !== undefined
+      && input.status !== existing.status;
+    // Publish/unpublish of a paid/level-gated course is an owner
+    // decision; staff publish free/member courses directly.
+    if (statusChange && gateNeedsOwnerConfirm(existing)) {
+      const preview = await confirmStep(c, "update_course", input,
+        `course:${existing.id}`,
+        `${input.status === "published" ? "Publish" : "Unpublish"} paid-gated course "${existing.title}" (${existing.gate_tier ?? "member"}${(existing.gate_level ?? 0) > 0 ? `, level ${existing.gate_level}` : ""})${Object.keys(input).length > 3 ? " with the other field changes in this call" : ""}.`,
+        true);
+      if (preview) return preview;
+    }
+    await updateCourse(existing.id, {
+      title: input.title ?? existing.title,
+      description: input.description_pt !== undefined
+        ? (input.description ?? "")
+        : (input.description ?? existing.description),
+      description_pt: input.description_pt !== undefined
+        ? input.description_pt
+        : (input.description !== undefined
+          ? undefined : (existing.description_pt ?? undefined)),
+      cover_url: input.banner_url ?? input.cover_url ?? existing.cover_url,
+      status: input.status,
+    });
+    await auditMcp(c, "update_course", `course:${existing.id}`, reasonOf(input));
+    return { ok: true, executed: true,
+      course: adminCourse(await getCourseAdmin(existing.id)) };
+  },
+
+  async set_course_gate(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const existing = await requireCourse(input.course_id);
+    const gate = gateChange(input, "course")!;
+    const ownerOnly = gateNeedsOwnerConfirm(existing)
+      || gateNeedsOwnerConfirm(gate);
+    if (ownerOnly) {
+      const preview = await confirmStep(c, "set_course_gate", input,
+        `course:${existing.id}`,
+        `Set gate of course "${existing.title}" from ${existing.gate_tier ?? "member"} level ${existing.gate_level ?? 0} to ${gate.gate_tier} level ${gate.gate_level}. Lessons inheriting the course gate follow it; lessons with a custom gate keep theirs.`,
+        true);
+      if (preview) return preview;
+    }
+    const out = await setGate("course", existing.id, {
+      gate_tier: input.gate_tier, gate_level: input.gate_level,
+    });
+    await auditMcp(c, "set_course_gate", `course:${existing.id}`,
+      reasonOf(input), `via=mcp ${gateSetDetail("course", out)}`);
+    return { ok: true, executed: true, ...out };
+  },
+
+  async set_lesson_gate(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const found = await requireLesson(input.lesson_id);
+    const gate = gateChange(input, "lesson")!;
+    const current = lessonEffectiveGate(found);
+    const ownerOnly = gateNeedsOwnerConfirm(current)
+      || gateNeedsOwnerConfirm(gate);
+    if (ownerOnly) {
+      const preview = await confirmStep(c, "set_lesson_gate", input,
+        `lesson:${found.lesson.id}`,
+        `Set gate of lesson "${found.lesson.title}" in course "${found.course.title}" from effective ${current.gate_tier} level ${current.gate_level} to ${gate.gate_mode === "inherit" ? "inherit (course/module gate)" : `${gate.gate_tier} level ${gate.gate_level}`}.`,
+        true);
+      if (preview) return preview;
+    }
+    const out = await setGate("lesson", found.lesson.id, {
+      gate_tier: input.gate_tier, gate_level: input.gate_level,
+      gate_mode: input.gate_mode,
+    });
+    await auditMcp(c, "set_lesson_gate", `lesson:${found.lesson.id}`,
+      reasonOf(input), `via=mcp ${gateSetDetail("lesson", out)}`);
+    return { ok: true, executed: true, ...out };
+  },
+
+  async create_module(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const course = await requireCourse(input.course_id);
+    const out = await createModule(course.id, input.title);
+    await auditMcp(c, "create_module", `module:${out.id}`, reasonOf(input));
+    return { ok: true, executed: true, module_id: out.id,
+      course_id: course.id, title: input.title };
+  },
+
+  async rename_module(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const mod = await requireModule(input.course_id, input.module_id);
+    await renameModule(mod.id, input.title);
+    await auditMcp(c, "rename_module", `module:${mod.id}`, reasonOf(input));
+    return { ok: true, executed: true, module_id: mod.id,
+      course_id: input.course_id, title: input.title };
+  },
+
+  async delete_module(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const course = await requireCourse(input.course_id);
+    const mod = await requireModule(course.id, input.module_id);
+    const lessons = (await listLessonsAdmin(course.id))
+      .filter((l) => l.module_id === mod.id);
+    // Lessons are never silently deleted: they become ungrouped.
+    const ownerOnly = gateNeedsOwnerConfirm(course)
+      || gateNeedsOwnerConfirm(mod);
+    const preview = await confirmStep(c, "delete_module", input,
+      `module:${mod.id}`,
+      `Delete module "${mod.title}" from course "${course.title}". Its ${lessons.length} lesson(s) are NOT deleted; they become ungrouped in the same course.`,
+      ownerOnly);
+    if (preview) return preview;
+    await deleteModule(mod.id);
+    await auditMcp(c, "delete_module", `module:${mod.id}`, reasonOf(input));
+    return { ok: true, executed: true, module_id: mod.id,
+      course_id: course.id, deleted: true,
+      lessons_ungrouped: lessons.length };
+  },
+
+  async create_lesson(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const course = await requireCourse(input.course_id);
+    if (input.module_id) await requireModule(course.id, input.module_id);
+    assertLessonPtValid(input);
+    const gate = gateChange(input, "lesson");
+    // An explicit gate inside a paid-gated course can widen access
+    // past the course gate (custom gate wins), so it is owner-class
+    // whenever either side is paid/level.
+    if (gate && (gateNeedsOwnerConfirm(course) || gateNeedsOwnerConfirm(gate))) {
+      const preview = await confirmStep(c, "create_lesson", input,
+        `course:${course.id}`,
+        `Create lesson "${input.title}" in course "${course.title}" with gate ${gate.gate_mode === "inherit" ? "inherit" : `${gate.gate_tier} level ${gate.gate_level}`}.`,
+        true);
+      if (preview) return preview;
+    }
+    const out = await createLesson({
+      course_id: course.id,
+      module_id: input.module_id ?? undefined,
+      title: input.title,
+      body: input.body,
+      body_pt: input.body_pt,
+      video_url: input.video_url,
+    });
+    if (gate)
+      await setGate("lesson", out.id, {
+        gate_tier: input.gate_tier, gate_level: input.gate_level,
+        gate_mode: input.gate_mode,
+      });
+    await auditMcp(c, "create_lesson", `lesson:${out.id}`, reasonOf(input));
+    return { ok: true, executed: true, lesson_id: out.id,
+      course_id: course.id, module_id: input.module_id ?? null,
+      ...(gate ? { gate } : {}) };
+  },
+
+  async update_lesson(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const found = await requireLesson(input.lesson_id);
+    if (input.module_id)
+      await requireModule(found.course.id, input.module_id);
+    assertLessonPtValid(input);
+    const gate = gateChange(input, "lesson");
+    if (gate && (gateNeedsOwnerConfirm(lessonEffectiveGate(found))
+      || gateNeedsOwnerConfirm(gate))) {
+      const preview = await confirmStep(c, "update_lesson", input,
+        `lesson:${found.lesson.id}`,
+        `Update lesson "${found.lesson.title}" in course "${found.course.title}" and set its gate to ${gate.gate_mode === "inherit" ? "inherit (course/module gate)" : `${gate.gate_tier} level ${gate.gate_level}`}. All field changes in this call apply together on confirm.`,
+        true);
+      if (preview) return preview;
+    }
+    // Merge with stored values: the domain update overwrites every
+    // field, so an omitted field must keep its current value (an
+    // omitted body_pt must never wipe the lesson body).
+    let bodyPt: string | undefined;
+    if (input.body_pt !== undefined || input.body !== undefined) {
+      bodyPt = normalizeLessonBody(input.body_pt, input.body).body_pt;
+    } else {
+      const stored = await getLessonBody(found.lesson.id);
+      bodyPt = stored?.body_pt
+        || (stored?.body
+          ? normalizeRichBody(stored.body, undefined, "lesson").body_pt
+          : "");
+    }
+    await updateLesson(found.lesson.id, {
+      title: input.title ?? found.lesson.title,
+      body_pt: bodyPt,
+      video_url: input.video_url ?? found.lesson.video_url ?? "",
+      module_id: input.module_id !== undefined
+        ? (input.module_id ?? undefined)
+        : (found.lesson.module_id ?? undefined),
+    });
+    if (gate)
+      await setGate("lesson", found.lesson.id, {
+        gate_tier: input.gate_tier, gate_level: input.gate_level,
+        gate_mode: input.gate_mode,
+      });
+    await auditMcp(c, "update_lesson", `lesson:${found.lesson.id}`,
+      reasonOf(input));
+    return { ok: true, executed: true, lesson_id: found.lesson.id,
+      course_id: found.course.id,
+      module_id: input.module_id !== undefined
+        ? input.module_id : found.lesson.module_id,
+      ...(gate ? { gate } : {}) };
+  },
+
+  async delete_lesson(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const found = await requireLesson(input.lesson_id);
+    const ownerOnly = gateNeedsOwnerConfirm(lessonEffectiveGate(found));
+    const preview = await confirmStep(c, "delete_lesson", input,
+      `lesson:${found.lesson.id}`,
+      `Delete lesson "${found.lesson.title}" from course "${found.course.title}", including member progress on it. This cannot be undone.`,
+      ownerOnly);
+    if (preview) return preview;
+    await deleteLesson(found.lesson.id);
+    await auditMcp(c, "delete_lesson", `lesson:${found.lesson.id}`,
+      reasonOf(input));
+    return { ok: true, executed: true, lesson_id: found.lesson.id,
+      course_id: found.course.id, deleted: true };
+  },
+
+  async delete_course(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const course = await requireCourse(input.course_id);
+    const [modules, lessons] = await Promise.all([
+      listModules(course.id), listLessonsAdmin(course.id),
+    ]);
+    const preview = await confirmStep(c, "delete_course", input,
+      `course:${course.id}`,
+      `Delete course "${course.title}" (${course.status}, gate ${course.gate_tier ?? "member"} level ${course.gate_level ?? 0}) with its ${modules.length} module(s), ${lessons.length} lesson(s), and member progress. This cannot be undone.`,
+      gateNeedsOwnerConfirm(course));
+    if (preview) return preview;
+    await deleteCourse(course.id);
+    await auditMcp(c, "delete_course", `course:${course.id}`, reasonOf(input));
+    return { ok: true, executed: true, course_id: course.id, deleted: true,
+      modules_deleted: modules.length, lessons_deleted: lessons.length };
+  },
+
+  async reorder_lessons(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const course = await requireCourse(input.course_id);
+    const lessons = await listLessonsAdmin(course.id);
+    const current = new Set(lessons.map((l) => l.id));
+    const wanted: string[] = input.lesson_ids;
+    if (wanted.length !== current.size
+      || wanted.some((id: string) => !current.has(id)))
+      fail("INVALID_INPUT",
+        `lesson_ids must list every lesson of the course exactly once (course has ${current.size}, got ${wanted.length}). Use get_course_admin for the current structure; use move_lesson for a single move.`);
+    // Reverse placement: each lesson lands immediately before its
+    // successor, so the final order is exactly lesson_ids and
+    // repeating the same call is idempotent.
+    for (let i = wanted.length - 1; i >= 0; i--)
+      await moveBefore("lesson", wanted[i], wanted[i + 1] ?? null, course.id);
+    await auditMcp(c, "reorder_lessons", `course:${course.id}`,
+      reasonOf(input));
+    const [modules, after] = await Promise.all([
+      listModules(course.id), listLessonsAdmin(course.id),
+    ]);
+    return { ok: true, executed: true, course_id: course.id,
+      lesson_ids: wanted,
+      reading_order_ids: orderedLessons(modules, after).map((l) => l.id) };
+  },
+
+  async move_lesson(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const found = await requireLesson(input.lesson_id);
+    const destination = input.module_id !== undefined
+      ? input.module_id : found.lesson.module_id;
+    if (destination) await requireModule(found.course.id, destination);
+    if (input.before_lesson_id) {
+      if (input.before_lesson_id === found.lesson.id)
+        fail("INVALID_INPUT", "before_lesson_id cannot be the lesson itself.");
+      const before = await requireLesson(input.before_lesson_id);
+      if (before.course.id !== found.course.id)
+        fail("INVALID_INPUT", "before_lesson_id is in a different course.");
+      if ((before.lesson.module_id ?? null) !== (destination ?? null))
+        fail("INVALID_INPUT",
+          "before_lesson_id is in a different module than the destination; pass module_id matching the target lesson's module (or null for ungrouped) so the visual order is unambiguous.");
+    }
+    if (input.module_id !== undefined
+      && input.module_id !== found.lesson.module_id)
+      await moveLessonModule(found.lesson.id, input.module_id);
+    if (input.before_lesson_id !== undefined)
+      await moveBefore("lesson", found.lesson.id,
+        input.before_lesson_id ?? null, found.course.id);
+    await auditMcp(c, "move_lesson", `lesson:${found.lesson.id}`,
+      reasonOf(input));
+    return { ok: true, executed: true, lesson_id: found.lesson.id,
+      course_id: found.course.id, module_id: destination ?? null,
+      before_lesson_id: input.before_lesson_id ?? null };
+  },
+
+  async duplicate_course(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const course = await requireCourse(input.course_id);
+    const out = await duplicateCourse(course.id);
+    if (!out) fail("NOT_FOUND", "Course not found.");
+    await auditMcp(c, "duplicate_course", `course:${out!.id}`,
+      reasonOf(input));
+    // Domain duplicate is always a draft (gate copied; publishing a
+    // paid-gated copy stays owner-confirm via update_course).
+    return { ok: true, executed: true, course_id: out!.id,
+      source_course_id: course.id, status: "draft" };
+  },
+
+  async duplicate_lesson(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const found = await requireLesson(input.lesson_id);
+    const out = await duplicateLesson(found.lesson.id);
+    if (!out) fail("NOT_FOUND", "Lesson not found.");
+    await auditMcp(c, "duplicate_lesson", `lesson:${out!.id}`,
+      reasonOf(input));
+    // Lessons have no draft status in the domain: the copy lands at
+    // the end of the same course/module with the same gate, visible
+    // exactly when the course is. Reported, never hidden as "draft".
+    return { ok: true, executed: true, lesson_id: out!.id,
+      source_lesson_id: found.lesson.id, course_id: out!.course_id,
+      module_id: found.lesson.module_id,
+      course_status: found.course.status };
+  },
+};
+
+export type ClassroomWriteTool = keyof typeof classroomWriteHandlers;

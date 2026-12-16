@@ -8,7 +8,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { longDate } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, formatIdr, tierRank, isStaffRole } from "../../../../plugins/community/src/constants";
-import { TIER_LABELS, durationLabel, planBenefitLines, soldPlanSlots, type TierSlot } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, durationLabel, pendingPaidPlanWarning, planBenefitLines, soldPlanSlots, type TierSlot } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement } from "../../../../plugins/community/src/tiers";
 import { previewCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
@@ -42,6 +42,11 @@ const preview = confirmTier && confirmOffer
 const immediatePreview = isDowngrade && confirmTier && confirmOffer
   ? await previewCommunityOrder(user.id, confirmTier, confirmOffer, "immediate").catch(() => null)
   : null;
+// P0-A: a scheduled paid plan behind the current one is shown before
+// payment, and a preview the server rejects (it would drop that
+// plan) never offers Continue — no order is created over it.
+const scheduledWarning = currentPlan ? pendingPaidPlanWarning(currentPlan) : null;
+const previewRejected = !!(preview && "error" in preview);
 const actionLabel = !currentPlan || currentPlan.tier === "standard" ? "Join" : confirmTier === currentPlan.tier ? "Extend" : isDowngrade ? "Downgrade to" : "Upgrade to";
 const benefitList = confirmTier && confirmTierRow
   ? planBenefitLines(confirmTier, await planBenefits().catch(() => null),
@@ -65,6 +70,13 @@ const benefitList = confirmTier && confirmTierRow
           {preview.transition.credit_days > 0 && <> ({preview.transition.remaining_days} remaining days converted to {preview.transition.credit_days} credit days)</>}
         </p>
       )}
+      {scheduledWarning && (
+        <p class="co-warn" role="alert"><strong>Scheduled plan:</strong> {scheduledWarning}
+          {previewRejected
+            ? <> Buying this now would remove it, so checkout is blocked. Cancel the scheduled plan on <a href={`${COMMUNITY_PATH}/plans`}>Plans</a> first if you really want to replace it.</>
+            : <> It is not silently removed — see “What happens” above for exactly how it is kept or replaced.</>}
+        </p>
+      )}
       {preview && "error" in preview && <p class="co-error">{preview.error}</p>}
       {isDowngrade && preview && "transition" in preview && (
         <>
@@ -75,19 +87,23 @@ const benefitList = confirmTier && confirmTierRow
               <span><strong>After current plan ends</strong><small>Keep your paid time; {TIER_LABELS[confirmTier]} starts {longDate(currentPlan?.expires_at!)}.</small></span>
             </label>
             <label class="co-method">
-              <input type="radio" name="co-downgrade" value="immediate" />
-              <span><strong>Immediately — forfeit remaining time</strong><small>{TIER_LABELS[confirmTier]} starts now{immediatePreview && "transition" in immediatePreview && immediatePreview.transition.expires_at ? ` until ${longDate(immediatePreview.transition.expires_at)}` : ""}; your remaining {currentPlan ? TIER_LABELS[currentPlan.tier] : ""} time is lost.</small></span>
+              <input type="radio" name="co-downgrade" value="immediate" disabled={!!scheduledWarning} />
+              <span><strong>Immediately — forfeit remaining time</strong><small>{scheduledWarning
+                ? "Unavailable while a paid plan is scheduled — it would be lost. Cancel it on Plans first."
+                : <>{TIER_LABELS[confirmTier]} starts now{immediatePreview && "transition" in immediatePreview && immediatePreview.transition.expires_at ? ` until ${longDate(immediatePreview.transition.expires_at)}` : ""}; your remaining {currentPlan ? TIER_LABELS[currentPlan.tier] : ""} time is lost.</>}</small></span>
             </label>
           </div>
         </>
       )}
-      {confirmOffer
+      {confirmOffer && !previewRejected
         ? <>
             <p class="co-note">Next, on the payment page, you choose how to pay. Orders are valid for 24 hours.</p>
             <p class="co-status" id="co-create-status" role="status"></p>
             <button class="co-btn" id="co-create" type="button" data-tier={confirmTier} data-offer={confirmOffer.id}>Continue to payment</button>
           </>
-        : <><p class="co-error">Online payment price is not set for this plan yet. Contact the admin — no order was created.</p>
+        : previewRejected
+          ? <><p class="co-status" id="co-create-status" role="status"></p></>
+          : <><p class="co-error">Online payment price is not set for this plan yet. Contact the admin — no order was created.</p>
             <p class="co-status" id="co-create-status" role="status"></p></>}
       {benefitList.length > 0 && (
         <details class="co-benefits-wrap">
@@ -143,7 +159,7 @@ const benefitList = confirmTier && confirmTierRow
   .co-btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;box-sizing:border-box;text-align:center;padding:12px 22px;border-radius:8px;border:0;cursor:pointer;
     font-size:14px;font-weight:750;text-decoration:none;background:var(--color-highlight);color:#1c1a18;font:inherit}
   .co-btn:disabled{opacity:.5}.co-paid{font-size:22px;font-weight:800;color:#1e8449;margin:0 0 6px}
-  .co-error{color:#c0392b;font-weight:600}.co-status{font-size:13px;opacity:.75}
+  .co-error{color:#c0392b;font-weight:600}.co-warn{font-size:14px;line-height:1.6;border:1px solid #b7791f;border-radius:12px;padding:12px 14px;overflow-wrap:anywhere}.co-warn a{color:inherit;font-weight:700}.co-status{font-size:13px;opacity:.75}
   @media (max-width:640px){
     .co-title{font-size:22px}
     .co-card{padding:18px 16px;border-radius:12px}

@@ -10,16 +10,23 @@
 // (emailed visibility/join-mode changes only, string-valued changes).
 import { z } from "astro/zod";
 import { actorContext, issueSanction } from "../admin-team";
-import { COMMUNITY_ID, formatIdr } from "../constants";
+import { formatIdr } from "../constants";
 import { broadcastAnnouncement, broadcastBrakeWaitMs } from "../email";
 import { createPost, getPost } from "../feed";
 import { memberDetail, setStatus } from "../members";
 import { postGate, postImageUrlSchema } from "../rules";
-import { currentOwnerId, getDb } from "../store";
+import { currentOwnerId } from "../store";
 import { assignTier, revokeTier, upsertOffer } from "../tiers";
 import {
-  assertOwnerCaller, assertWriteScope, fail, publicMember, type Caller,
+  assertOwnerCaller, assertWriteScope, claimConfirmation, fail,
+  findConfirmation, issueConfirmation, payloadHash, publicMember,
+  type Caller,
 } from "./guard";
+
+// One confirmation store for sensitive + classroom confirm tools
+// (guard.ts); re-exported so existing imports/tests keep working.
+export { canonicalJson, CONFIRM_TTL_MS } from "./guard";
+export { payloadHash };
 import { auditMcp, rateGate } from "./write";
 
 export const SENSITIVE_ACTIONS = [
@@ -27,8 +34,6 @@ export const SENSITIVE_ACTIONS = [
   "broadcast_announcement", "upsert_plan_offer",
 ] as const;
 export type SensitiveAction = (typeof SENSITIVE_ACTIONS)[number];
-
-export const CONFIRM_TTL_MS = 10 * 60 * 1000;
 
 const id = z.string().trim().min(1).max(80);
 const reason = z.string().trim().max(500).optional();
@@ -81,29 +86,6 @@ export const sensitivePayloadSchemas: Record<SensitiveAction, z.ZodTypeAny> = {
     reason,
   }).strict(),
 };
-
-/** Stable JSON (sorted keys) so the payload hash is order-proof. */
-export function canonicalJson(value: unknown): string {
-  if (Array.isArray(value))
-    return `[${value.map(canonicalJson).join(",")}]`;
-  if (value && typeof value === "object")
-    return `{${Object.keys(value as Record<string, unknown>).sort()
-      .map((k) => `${JSON.stringify(k)}:${canonicalJson((value as Record<string, unknown>)[k])}`)
-      .join(",")}}`;
-  return JSON.stringify(value) ?? "null";
-}
-
-const sha256 = async (text: string) => {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-};
-
-export const payloadHash = (action: string, payload: unknown) =>
-  sha256(canonicalJson({ action, payload }));
-
-const randomToken = () =>
-  [...crypto.getRandomValues(new Uint8Array(32))]
-    .map((b) => b.toString(16).padStart(2, "0")).join("");
 
 const durationLabel = (days: number | null | undefined) =>
   days === null ? "lifetime" : days === undefined ? "no duration" : `${days} days`;
@@ -264,18 +246,8 @@ export const sensitiveHandlers = {
     const action = input.action as SensitiveAction;
     const payload = sensitivePayloadSchemas[action].parse(input.payload ?? {}) as any;
     const { summary, target } = await validateAndSummarize(c, action, payload);
-    const token = randomToken();
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + CONFIRM_TTL_MS).toISOString();
-    const db = await getDb();
-    await db.prepare(
-      `INSERT INTO community_mcp_confirmations
-         (id, community_id, actor_id, action, payload_json, payload_hash,
-          summary, token_hash, expires_at, used_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
-    ).bind(crypto.randomUUID(), COMMUNITY_ID, c.userId, action,
-      JSON.stringify(payload), await payloadHash(action, payload), summary,
-      await sha256(token), expiresAt, now.toISOString()).run();
+    const { confirm_token: token, expires_at: expiresAt } =
+      await issueConfirmation(c.userId, action, payload, summary);
     await auditMcp(c, "preview_sensitive_action",
       `${action}:${target}`, String(payload.reason ?? ""));
     return {
@@ -289,18 +261,7 @@ export const sensitiveHandlers = {
     assertWriteScope(ctx, "owner");
     await assertOwnerCaller(c);
     await rateGate(c);
-    const db = await getDb();
-    const tokenHash = await sha256(String(input.confirm_token));
-    const row = await db.prepare(
-      `SELECT id, actor_id, action, payload_json, payload_hash, summary,
-              expires_at, used_at
-         FROM community_mcp_confirmations
-        WHERE community_id = ? AND token_hash = ?`,
-    ).bind(COMMUNITY_ID, tokenHash).first<{
-      id: string; actor_id: string; action: string; payload_json: string;
-      payload_hash: string; summary: string; expires_at: string;
-      used_at: string | null;
-    }>();
+    const row = await findConfirmation(String(input.confirm_token));
     if (!row) fail("NOT_FOUND", "Confirmation token not found.");
     if (row!.actor_id !== c.userId)
       fail("FORBIDDEN", "This confirmation belongs to another actor.");
@@ -317,15 +278,9 @@ export const sensitiveHandlers = {
     // bound at preview time (tamper / corruption check).
     if ((await payloadHash(action, payload)) !== row!.payload_hash)
       fail("CONFLICT", "Confirmation payload mismatch. Preview again.");
-    // Atomic single-use claim: only the request that flips used_at
-    // executes, even under concurrent confirms.
-    const claim = await db.prepare(
-      `UPDATE community_mcp_confirmations SET used_at = ?
-        WHERE id = ? AND community_id = ? AND actor_id = ?
-          AND used_at IS NULL AND expires_at > ?`,
-    ).bind(new Date().toISOString(), row!.id, COMMUNITY_ID, c.userId,
-      new Date().toISOString()).run() as { meta?: { changes?: number } };
-    if (!claim.meta?.changes)
+    // Atomic single-use claim (guard.ts): only the request that
+    // flips used_at executes, even under concurrent confirms.
+    if (!(await claimConfirmation(row!.id, c.userId)))
       fail("CONFLICT", "This confirmation was already used or expired. Preview again.");
     const result = await executeSensitive(c, action, payload, ctx);
     await auditMcp(c, "confirm_sensitive_action",

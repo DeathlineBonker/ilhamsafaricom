@@ -2,13 +2,13 @@
 // sensitive-field filtering for MCP tools live. Identity comes only from
 // ctx.user (resolved by the EmDash host); never from tool input.
 // No auto-join: calling a read tool never creates a membership.
-import { COMMUNITY_SLUG, isStaffRole, isAdminRole } from "../constants";
+import { COMMUNITY_ID, COMMUNITY_SLUG, isStaffRole, isAdminRole } from "../constants";
 import {
   canReadInside, canReadPublic, gateForResource, postGate, resolveGate, safeErrorMessage,
   type Community, type CourseRow, type EventRow, type GateActor,
   type LessonRow, type ModuleRow, type PostRow, type CommentRow,
 } from "../rules";
-import { currentOwnerId, getCommunityBySlug, membershipStatus } from "../store";
+import { currentOwnerId, getCommunityBySlug, getDb, membershipStatus } from "../store";
 import { parsePortableText, type PortableText } from "../portable";
 import { gateContext, type GateContext } from "../tiers";
 
@@ -99,16 +99,148 @@ export function assertStaffCaller(c: Caller): void {
     fail("FORBIDDEN", "Staff only.");
 }
 
-/** Owner gate for Stage 3 sensitive tools: EmDash Admin role AND the
- *  explicit community owner (currentOwnerId). Role alone is not enough
- *  — same rule as tier/billing authority in the plugin routes. */
-export async function assertOwnerCaller(c: Caller): Promise<string> {
-  if (!isAdminRole(c.role))
-    fail("FORBIDDEN", "Only the community owner can do this.");
+/** Owner truth: EmDash Admin role AND the explicit community owner
+ *  (currentOwnerId). Role alone is not enough — same rule as
+ *  tier/billing authority in the plugin routes. */
+export async function isOwnerCaller(c: Caller): Promise<boolean> {
+  if (!isAdminRole(c.role)) return false;
   const ownerId = await currentOwnerId();
-  if (!ownerId || c.userId !== ownerId)
+  return !!ownerId && c.userId === ownerId;
+}
+
+/** Owner gate for Stage 3 sensitive tools. */
+export async function assertOwnerCaller(c: Caller): Promise<string> {
+  if (!(await isOwnerCaller(c)))
     fail("FORBIDDEN", "Only the community owner can do this.");
-  return ownerId!;
+  return c.userId;
+}
+
+// ---------- Classroom authority classes (P0-C) ----------
+// Staff (>=20) manage classroom content. Deciding paid access is a
+// business decision: a premium/vip audience OR a level gate, whether
+// it is the current gate being removed or the new gate being set,
+// is owner-only behind the two-step confirm below. Staff are
+// rejected outright; they never receive a confirm token for it.
+export interface GateLike {
+  gate_tier?: string | null;
+  gate_level?: number | null;
+  gate_mode?: string | null;
+}
+
+export const isPaidGateTier = (tier: string | null | undefined): boolean =>
+  tier === "premium" || tier === "vip";
+
+/** Paid/level gate = owner-confirm class. Inherit carries no gate of
+ *  its own (tier null, level 0), so it never triggers this alone;
+ *  callers pass the EFFECTIVE current gate when a change would
+ *  remove or bypass an existing paid gate. */
+export function gateNeedsOwnerConfirm(gate: GateLike): boolean {
+  return isPaidGateTier(gate.gate_tier) || (gate.gate_level ?? 0) > 0;
+}
+
+// ---------- Two-step confirmation store (one system) ----------
+// Shared by Stage 3 sensitive actions and P0-C classroom confirm
+// tools: single-use token, stored hashed in
+// community_mcp_confirmations (schema v30), 10-minute expiry, bound
+// to actor + action + payload hash. Nothing executes at preview.
+export const CONFIRM_TTL_MS = 10 * 60 * 1000;
+
+/** Stable JSON (sorted keys) so the payload hash is order-proof. */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value))
+    return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object")
+    return `{${Object.keys(value as Record<string, unknown>).sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson((value as Record<string, unknown>)[k])}`)
+      .join(",")}}`;
+  return JSON.stringify(value) ?? "null";
+}
+
+const sha256 = async (text: string) => {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+};
+
+export const payloadHash = (action: string, payload: unknown) =>
+  sha256(canonicalJson({ action, payload }));
+
+export interface ConfirmationRow {
+  id: string; actor_id: string; action: string; payload_json: string;
+  payload_hash: string; summary: string; expires_at: string;
+  used_at: string | null;
+}
+
+/** Issue a confirm token for an already-validated payload. */
+export async function issueConfirmation(
+  actorId: string, action: string, payload: unknown, summary: string,
+): Promise<{ confirm_token: string; expires_at: string }> {
+  const token = [...crypto.getRandomValues(new Uint8Array(32))]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + CONFIRM_TTL_MS).toISOString();
+  const db = await getDb();
+  await db.prepare(
+    `INSERT INTO community_mcp_confirmations
+       (id, community_id, actor_id, action, payload_json, payload_hash,
+        summary, token_hash, expires_at, used_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+  ).bind(crypto.randomUUID(), COMMUNITY_ID, actorId, action,
+    JSON.stringify(payload), await payloadHash(action, payload), summary,
+    await sha256(token), expiresAt, now.toISOString()).run();
+  return { confirm_token: token, expires_at: expiresAt };
+}
+
+export async function findConfirmation(
+  token: string,
+): Promise<ConfirmationRow | null> {
+  const db = await getDb();
+  const row = await db.prepare(
+    `SELECT id, actor_id, action, payload_json, payload_hash, summary,
+            expires_at, used_at
+       FROM community_mcp_confirmations
+      WHERE community_id = ? AND token_hash = ?`,
+  ).bind(COMMUNITY_ID, await sha256(token)).first<ConfirmationRow>();
+  return row ?? null;
+}
+
+/** Atomic single-use claim: only the request that flips used_at
+ *  executes, even under concurrent confirms. */
+export async function claimConfirmation(
+  id: string, actorId: string,
+): Promise<boolean> {
+  const db = await getDb();
+  const now = new Date().toISOString();
+  const claim = await db.prepare(
+    `UPDATE community_mcp_confirmations SET used_at = ?
+      WHERE id = ? AND community_id = ? AND actor_id = ?
+        AND used_at IS NULL AND expires_at > ?`,
+  ).bind(now, id, COMMUNITY_ID, actorId, now).run() as
+    { meta?: { changes?: number } };
+  return !!claim.meta?.changes;
+}
+
+/** Claim a classroom confirm token: the second call must repeat the
+ *  identical payload (minus confirm_token) from the preview call.
+ *  A failed execution after this still consumes the token. */
+export async function claimClassroomConfirmation(
+  c: Caller, token: string, action: string, payload: unknown,
+): Promise<{ summary: string }> {
+  const row = await findConfirmation(token);
+  if (!row) fail("NOT_FOUND", "Confirmation token not found.");
+  if (row!.actor_id !== c.userId)
+    fail("FORBIDDEN", "This confirmation belongs to another actor.");
+  if (row!.action !== action)
+    fail("INVALID_INPUT", "This confirmation is for a different action. Preview again.");
+  if (row!.used_at)
+    fail("CONFLICT", "This confirmation was already used. Preview again.");
+  if (row!.expires_at <= new Date().toISOString())
+    fail("CONFLICT", "This confirmation expired. Preview again.");
+  if ((await payloadHash(action, payload)) !== row!.payload_hash)
+    fail("CONFLICT",
+      "Confirmation payload mismatch: repeat the identical fields from the preview call, plus confirm_token.");
+  if (!(await claimConfirmation(row!.id, c.userId)))
+    fail("CONFLICT", "This confirmation was already used or expired. Preview again.");
+  return { summary: row!.summary };
 }
 
 // ---------- Token-scope defense (known host gap) ----------
