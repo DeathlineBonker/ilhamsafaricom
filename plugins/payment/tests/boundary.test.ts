@@ -37,4 +37,26 @@ describe("payment boundary stage 1+2", () => {
     const v: any = publicOrderView({ id: "o1", metadata: "{}", mutation_id: "m", dedupe_key: "d", total: 5 });
     expect(v).toEqual({ id: "o1", total: 5 });
   });
+  test("GW0 public view: legacy method normalized, provider hidden from buyer", () => {
+    const v: any = publicOrderView({ id: "o1", method: "moota", provider: "moota", total: 5 });
+    expect(v).toEqual({ id: "o1", method: "bank-transfer", total: 5 });
+  });
+  test("GW0 admin: no dormant credential cards or method toggles", () => {
+    const admin = src("plugins/payment/src/admin.tsx");
+    for (const gw of ["Xendit", "Mayar", "Stripe", "SingaPay"])
+      expect(admin).not.toContain(`<h2>${gw}`);
+    for (const key of ["xenditSecretKey", "mayarApiKey", "stripeSecretKey", "singapayClientId"])
+      expect(admin).not.toContain(key);
+    expect(admin).toContain("Bank transfer");
+    expect(admin).toContain("auto-verification (Moota)"); // admin-only provider label
+  });
+  test("GW0 pay page: one bank-transfer door, no gateway names, proof fallback", () => {
+    const pay = src("plugins/payment/src/PayPage.astro");
+    for (const name of ["Xendit", "Mayar", "Stripe", "SingaPay", "Moota"])
+      expect(pay).not.toContain(name);
+    expect(pay).toContain('provider === "moota"'); // check-now gate
+    expect(pay).toContain("I have paid — submit proof");
+    expect(pay).toContain("Copy total");
+    expect(pay).toContain("unique code");
+  });
 });

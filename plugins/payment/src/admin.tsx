@@ -53,7 +53,7 @@ interface AuditEntry {
 }
 interface Order {
   id: string; email: string; buyer_name?: string;
-  total: number; currency?: string; status: string; method?: string;
+  total: number; currency?: string; status: string; method?: string; provider?: string;
   source_plugin?: string; product_ref?: string; product_title?: string;
   fulfillment_status?: string; fulfillment_error?: string | null;
   created_at: string; paid_at: string | null; proof_url?: string | null; claimed_at?: string | null;
@@ -187,28 +187,40 @@ function PaymentPage() {
       <h1>Payment{badge([["Moota token", !!secretsSet.apiToken],
         ["Moota webhook secret", !!secretsSet.webhookSecret],
         ["bank account", bankConfigured]])}</h1>
-      <p className="pay-muted">Buyers pick a method at checkout: manual bank transfer (you confirm with
-        Mark paid) or, when connected, automatic confirmation via Moota or a hosted
-        provider. Products and prices live in the selling plugin; payment only
-        collects and confirms.</p>
-            <div className="pay-card"><h2>Checkout methods</h2>
-        <p className="pay-muted">Toggle and order methods shown at checkout. A method still needs its credentials above; disabling here hides it without deleting keys.</p>
-        {(()=>{const all0=["manual-bank","moota","xendit","mayar","stripe","singapay"];const o0=(values.methodOrder??"").split(",").map(x=>x.trim()).filter(Boolean);return [...o0.filter(x=>all0.includes(x)),...all0.filter(x=>!o0.includes(x))];})().map((id)=>{
-          const disabled=(values.disabledMethods??"").split(",").map(x=>x.trim()).filter(Boolean);
-          const order=(values.methodOrder??"").split(",").map(x=>x.trim()).filter(Boolean);
-          const all=["manual-bank","moota","xendit","mayar","stripe","singapay"];
-          const seq=[...order.filter(x=>all.includes(x)),...all.filter(x=>!order.includes(x))];
-          const idx=seq.indexOf(id);
-          const move=(d:number)=>{const next=[...seq];const j=idx+d;if(j<0||j>=next.length)return;[next[idx],next[j]]=[next[j],next[idx]];setValues({...values,methodOrder:next.join(",")});};
-          return (<div key={id} className="pay-row">
-            <label style={{flex:1}}><input type="checkbox" style={{width:"auto",minHeight:0}} checked={!disabled.includes(id)}
-              onChange={(e)=>setValues({...values,disabledMethods:(e.target.checked?disabled.filter(x=>x!==id):[...disabled,id]).join(",")})} /> {id}</label>
-            <button className="pay-btn pay-ghost" disabled={busy||idx===0} onClick={()=>move(-1)}>↑</button>
-            <button className="pay-btn pay-ghost" disabled={busy||idx===seq.length-1} onClick={()=>move(1)}>↓</button>
-          </div>);})}
-        <div className="pay-row"><button className="pay-btn" disabled={busy} onClick={() => void save()}>Save methods</button></div>
+      <p className="pay-muted">Buyers pay by bank transfer — one method, exact total with a
+        unique code. Confirmation is automatic via Moota when connected, with proof
+        upload + Mark paid as the always-available fallback. Products and prices live
+        in the selling plugin; payment only collects and confirms.</p>
+      <div className="pay-card"><h2>Checkout method</h2>
+        <p className="pay-muted">The one method buyers see. It needs the bank account below;
+          Moota (optional) only changes confirmation to automatic. Disabling hides it
+          at checkout without deleting any settings.</p>
+        {(() => {
+          // Legacy disabled prefs (manual-bank/moota) map onto the one
+          // bank-transfer door, same as the server.
+          const disabled = (values.disabledMethods ?? "").split(",").map((x) => x.trim())
+            .some((x) => ["bank-transfer", "manual-bank", "moota"].includes(x));
+          return (<div className="pay-row">
+            <label style={{ flex: 1 }}><input type="checkbox" style={{ width: "auto", minHeight: 0 }}
+              checked={!disabled}
+              onChange={(e) => setValues({ ...values,
+                disabledMethods: e.target.checked ? "" : "bank-transfer" })} /> Bank transfer</label>
+          </div>);
+        })()}
+        <div className="pay-row"><button className="pay-btn" disabled={busy} onClick={() => void save()}>Save method</button></div>
       </div>
-      <div className="pay-card"><h2>Moota</h2>
+      <div className="pay-card"><h2>Bank account shown at checkout{badge([["bank name", !!values.bankName?.trim()],
+        ["account number", !!values.bankAccountNumber?.trim()],
+        ["account holder", !!values.bankAccountName?.trim()]])}</h2>
+        {field("bankName", "Bank name", "BCA")}
+        {field("bankAccountNumber", "Account number")}
+        {field("bankAccountName", "Account holder name")}
+        <div className="pay-row"><button className="pay-btn" disabled={busy} onClick={() => void save()}>Save bank account</button></div>
+      </div>
+      <div className="pay-card"><h2>Moota (auto-verification)</h2>
+        <p className="pay-muted">Optional. When connected, bank transfers are matched
+          automatically by their exact total (unique code). Buyers can always upload
+          proof instead, and the team can Mark paid.</p>
         {secret("apiToken", "Moota access token")}
         {secret("webhookSecret", "Moota webhook secret")}
         {field("apiBase", "Moota API base URL", "https://app.moota.co/api/v2")}
@@ -219,80 +231,6 @@ function PaymentPage() {
           <button className="pay-btn pay-ghost" disabled={busy} onClick={() => void call("test")}>Test connection</button>
           <button className="pay-btn pay-ghost" disabled={busy} onClick={() => void call("check")}>Check payments</button>
         </div>
-      </div>
-      <div className="pay-card"><h2>Xendit{badge([["secret key", !!secretsSet.xenditSecretKey],
-        ["webhook token", !!secretsSet.xenditWebhookToken]])}</h2>
-        <p className="pay-muted">Register and complete KYC at xendit.co, then paste the keys.
-          Test keys (xnd_development_…) work for staging trials. Checkout shows Xendit
-          only when both keys are saved.</p>
-        {secret("xenditSecretKey", "Xendit secret key")}
-        {secret("xenditWebhookToken", "Xendit webhook verification token")}
-        <p className="pay-muted">Webhook URL for Xendit (Invoices): <code>/api/payment</code> on this site.</p>
-        <div className="pay-row">
-          <button className="pay-btn" disabled={busy} onClick={() => void save()}>Save settings</button>
-          <button className="pay-btn pay-ghost" disabled={busy} onClick={() => void call("test-xendit")}>Test connection</button>
-        </div>
-      </div>
-      <div className="pay-card"><h2>Mayar{badge([["API key", !!secretsSet.mayarApiKey],
-        ["webhook token", !!secretsSet.mayarWebhookToken]])}</h2>
-        <p className="pay-muted">Register and complete KYC at mayar.id, create a Read &amp; Write
-          API key at web.mayar.id/api-keys, and invent a long random webhook token.
-          Sandbox: key from web.mayar.io + API base https://api.mayar.io/hl/v2.
-          Checkout shows Mayar only when key + token are saved.</p>
-        {secret("mayarApiKey", "Mayar API key (Read & Write)")}
-        {secret("mayarWebhookToken", "Mayar webhook token (invent a long random one)")}
-        {field("mayarApiBase", "Mayar API base URL", "https://api.mayar.id/hl/v2")}
-        <p className="pay-muted">Webhook URL for Mayar (Integration → Webhook):
-          <code>/api/payment?provider=mayar&amp;token=YOUR_TOKEN</code> on this site.</p>
-        <div className="pay-row">
-          <button className="pay-btn" disabled={busy} onClick={() => void save()}>Save settings</button>
-          <button className="pay-btn pay-ghost" disabled={busy} onClick={() => void call("test-mayar")}>Test connection</button>
-        </div>
-      </div>
-      <div className="pay-card"><h2>Stripe{badge([["secret key", !!secretsSet.stripeSecretKey],
-        ["webhook signing secret", !!secretsSet.stripeWebhookSecret]])}</h2>
-        <p className="pay-muted">Register and complete KYC at stripe.com, then paste the secret key
-          (Developers → API keys; sk_test_… works for staging) and add a webhook endpoint
-          (Developers → Webhooks) for <code>checkout.session.completed</code>, then paste its
-          signing secret (whsec_…). Checkout shows Stripe only when both are saved.
-          Charges are in IDR.</p>
-        {secret("stripeSecretKey", "Stripe secret key")}
-        {secret("stripeWebhookSecret", "Stripe webhook signing secret")}
-        <p className="pay-muted">Webhook URL for Stripe: <code>/api/payment</code> on this site.</p>
-        <div className="pay-row">
-          <button className="pay-btn" disabled={busy} onClick={() => void save()}>Save settings</button>
-          <button className="pay-btn pay-ghost" disabled={busy} onClick={() => void call("test-stripe")}>Test connection</button>
-        </div>
-      </div>
-      <div className="pay-card"><h2>SingaPay{badge([["Client ID", !!values.singapayClientId?.trim()],
-        ["API key", !!secretsSet.singapayApiKey],
-        ["Client Secret", !!secretsSet.singapayClientSecret],
-        ["account ID", !!values.singapayAccountId?.trim()]])}</h2>
-        <p className="pay-muted">Register and complete KYB at singapay.id (sandbox works before
-          verification). From Developer Tools → Credentials paste Client ID, API key and
-          Client Secret — not the HMAC Validation Key — plus the receiving account ID (ULID).
-          Sandbox: API base https://sandbox-payment-b2b.singapay.id with sandbox credentials.
-          Checkout shows SingaPay only when all four are saved.</p>
-        {field("singapayClientId", "SingaPay Client ID")}
-        {secret("singapayApiKey", "SingaPay API key")}
-        {secret("singapayClientSecret", "SingaPay Client Secret")}
-        {field("singapayAccountId", "SingaPay account ID (ULID)")}
-        {field("singapayApiBase", "SingaPay API base URL", "https://payment-b2b.singapay.id")}
-        <p className="pay-muted">Webhook URL for SingaPay (transaction notification):
-          <code>/api/payment?provider=singapay</code> on this site — register it exactly,
-          the path is part of the signature.</p>
-        <div className="pay-row">
-          <button className="pay-btn" disabled={busy} onClick={() => void save()}>Save settings</button>
-          <button className="pay-btn pay-ghost" disabled={busy} onClick={() => void call("test-singapay")}>Test connection</button>
-        </div>
-      </div>
-      <div className="pay-card"><h2>Bank account shown at checkout{badge([["bank name", !!values.bankName?.trim()],
-        ["account number", !!values.bankAccountNumber?.trim()],
-        ["account holder", !!values.bankAccountName?.trim()]])}</h2>
-        {field("bankName", "Bank name", "BCA")}
-        {field("bankAccountNumber", "Account number")}
-        {field("bankAccountName", "Account holder name")}
-        <div className="pay-row"><button className="pay-btn" disabled={busy} onClick={() => void save()}>Save bank account</button></div>
       </div>
       {msg && <p className="pay-msg">{msg}</p>}{err && <p className="pay-err">{err}</p>}
       <div className="pay-card"><h2>Orders ({orders.length})</h2>
@@ -324,7 +262,10 @@ function PaymentPage() {
               {o.buyer_name && o.email && <span className="pay-sub">{o.email}</span>}</td>
             <td>{o.product_title || o.product_ref || "Purchase"}
               <span className="pay-sub">{o.source_plugin || "unknown seller"}{o.product_ref ? ` · ${o.product_ref}` : ""}</span></td>
-            <td>{o.method === "manual-bank" ? "Manual bank" : o.method === "xendit" ? "Xendit" : o.method === "mayar" ? "Mayar" : o.method === "stripe" ? "Stripe" : o.method === "singapay" ? "SingaPay" : o.method === "moota" ? "Moota" : "Not chosen"}</td>
+            <td>{["bank-transfer", "manual-bank", "moota"].includes(o.method ?? "")
+              ? <>Bank transfer<span className="pay-sub">{(o.provider === "moota" || o.method === "moota")
+                  ? "auto-verification (Moota)" : "manual confirmation"}</span></>
+              : o.method === "xendit" ? "Xendit" : o.method === "mayar" ? "Mayar" : o.method === "stripe" ? "Stripe" : o.method === "singapay" ? "SingaPay" : "Not chosen"}</td>
             <td>{money(o)}</td>
             <td className={`pay-badge pay-${o.status}`}>{o.status}
               {o.claimed_at && <span className="pay-sub">Buyer claimed paid</span>}

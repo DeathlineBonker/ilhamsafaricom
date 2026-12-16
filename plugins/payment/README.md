@@ -76,7 +76,7 @@ const { orderId, payUrl, status, expiresAt, guestToken } = await createOrder({
                                     // per seller automatically. A still-
                                     // pending order with this key is
                                     // reused instead of duplicated.
-  preselectMethod: "manual-bank",   // optional; omit to let the buyer
+  preselectMethod: "bank-transfer",   // optional; omit to let the buyer
                                     // choose on the pay page
 });
 // Send the buyer to payUrl (or build it with payPath(orderId)).
@@ -90,11 +90,14 @@ that cannot be paid. Validation (positive integer amount, IDR only,
 valid buyer email, safe `returnUrl`, metadata size) is payment's job;
 invalid input is an explicit error, never silently dropped.
 
-Methods payment can offer, depending on admin configuration:
-`manual-bank` (transfer + proof upload, admin confirms), `moota`
-(transfer, auto-matched by unique code), and hosted `xendit`, `mayar`,
-`stripe`, `singapay`. The seller never names a provider to the buyer;
-the buyer picks on payment's page.
+The buyer-facing method is `bank-transfer` — one door, exact total
+with a unique code. Behind it, confirmation is automatic via Moota
+when the admin connected it, with proof upload + team mark-paid as the
+always-available fallback; the buyer never chooses or sees the
+confirmation provider. Legacy `manual-bank`/`moota` preselect ids are
+accepted aliases for `bank-transfer`. Hosted gateways (Xendit, Mayar,
+Stripe, SingaPay) are dormant until each is developed in its own
+stage: not offered to buyers, not enable-able in admin.
 
 ## Read your orders
 

@@ -1,7 +1,9 @@
 // Payment plugin: provider connection + verification only. Product, price and
-// benefits live in the selling plugin (community tiers). First provider:
-// Moota (bank mutation checker) — member transfers amount + unique code,
-// mutation match confirms payment, community grants the tier.
+// benefits live in the selling plugin (community tiers). GW0: one buyer
+// method, bank transfer (exact total + unique code), confirmed manually
+// via proof or automatically via Moota mutation matching. Dormant
+// gateway settings below stay stored for their future develop stages;
+// they are not shown in admin and never offered to buyers yet.
 export const PLUGIN_ID = "payment";
 export const PLUGIN_VERSION = "0.1.0";
 export const ADMIN_PAGES = [{ path: "/payment", label: "Payment", icon: "currency-dollar" }] as const;
@@ -80,8 +82,8 @@ export const SETTINGS_SCHEMA = {
     placeholder: "https://payment-b2b.singapay.id",
     default: "https://payment-b2b.singapay.id",
   },
-  disabledMethods: { type: "string" as const, label: "Disabled payment methods (comma ids)", placeholder: "stripe,mayar" },
-  methodOrder: { type: "string" as const, label: "Payment method order (comma ids)", placeholder: "manual-bank,moota,xendit" },
+  disabledMethods: { type: "string" as const, label: "Disabled payment methods (comma ids)", placeholder: "bank-transfer" },
+  methodOrder: { type: "string" as const, label: "Payment method order (comma ids)", placeholder: "bank-transfer" },
   alertEmails: {
     type: "string" as const,
     label: "Cashier alert emails (comma separated)",

@@ -74,10 +74,11 @@ export function matchMutations<
   const account = opts.accountNumber ? digits(opts.accountNumber) : "";
   const out: { order: T; mutation: Mutation }[] = [];
   for (const order of orders) {
-    // Bank mutations only ever pay bank-transfer orders: a transfer
-    // equal to a hosted (Xendit/Stripe/...) order total must not mark
-    // that hosted order paid via Moota.
-    if (order.method && order.method !== "manual-bank" && order.method !== "moota") continue;
+    // Bank mutations only ever pay bank-transfer orders (current id +
+    // legacy manual-bank/moota rows): a transfer equal to a hosted
+    // order total must not mark that hosted order paid via Moota.
+    if (order.method && order.method !== "bank-transfer"
+        && order.method !== "manual-bank" && order.method !== "moota") continue;
     const mutation = credits.find(
       (m) => m.amount === order.total
         && !(m.mutation_id && used.has(m.mutation_id))

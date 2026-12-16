@@ -86,11 +86,23 @@ describe("P1-7 late-payment recovery window", () => {
 });
 
 describe("Stage 1 method selection + snapshot", () => {
-  test("no bank = no methods; bank only = manual; +moota = both, automatic first", () => {
+  test("GW0 one door: bank configured = bank-transfer only, moota changes confirmation not choice", () => {
     expect(availableMethods({ bankConfigured: false, mootaConfigured: true })).toEqual([]);
-    expect(availableMethods({ bankConfigured: true, mootaConfigured: false }).map(m => m.id)).toEqual(["manual-bank"]);
-    expect(availableMethods({ bankConfigured: true, mootaConfigured: true }).map(m => m.id)).toEqual(["moota", "manual-bank"]);
-    expect(availableMethods({ bankConfigured: true, mootaConfigured: true }, parseMethodPrefs("moota","manual-bank,moota")).map(m=>m.id)).toEqual(["manual-bank"]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false }).map(m => m.id)).toEqual(["bank-transfer"]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: true }).map(m => m.id)).toEqual(["bank-transfer"]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: true })[0].automatic).toBe(true);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false })[0].automatic).toBe(false);
+    // Legacy prefs map onto the one door: disabling either old id disables it.
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: true }, parseMethodPrefs("moota", null))).toEqual([]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false }, parseMethodPrefs("manual-bank", null))).toEqual([]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false }, parseMethodPrefs("bank-transfer", null))).toEqual([]);
+    expect(parseMethodPrefs("manual-bank,xendit", "moota,stripe")).toEqual({ disabled: ["bank-transfer"], order: ["bank-transfer"] });
+  });
+  test("GW0 buyer labels carry no gateway/manual names", () => {
+    for (const m of Object.values(PAYMENT_METHODS)) {
+      expect(`${m.label} ${m.detail}`).not.toMatch(/xendit|mayar|stripe|singapay|moota|manual/i);
+    }
+    expect(PAYMENT_METHODS["bank-transfer"].label).toBe("Bank transfer");
   });
   test("snapshot validates price and cleans benefits", () => {
     const s = validateSnapshot({ sourcePlugin: "community", productRef: "premium", title: "Premium membership", benefits: [" A ", "", "B"], periodLabel: "1 year", amountIdr: 100000 });
@@ -101,9 +113,10 @@ describe("Stage 1 method selection + snapshot", () => {
 
 import { createXenditInvoice, validateXenditCallback, verifyCallbackToken } from "../src/providers/xendit";
 describe("xendit provider", () => {
-  test("method only when configured", () => {
-    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, xenditConfigured: true }).map(m => m.id)).toEqual(["xendit"]);
-    expect(isPaymentMethodId("xendit")).toBe(true);
+  test("GW0 dormant: configured credentials never offer the gateway", () => {
+    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, xenditConfigured: true })).toEqual([]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false, xenditConfigured: true }).map(m => m.id)).toEqual(["bank-transfer"]);
+    expect(isPaymentMethodId("xendit")).toBe(false);
   });
   test("callback token constant-time check", () => {
     expect(verifyCallbackToken("tok123", "tok123")).toBe(true);
@@ -138,9 +151,10 @@ describe("xendit provider", () => {
 
 import { createMayarPayment, isMayarPaidEvent, mayarWebhookOrderId, validateMayarPayment } from "../src/providers/mayar";
 describe("mayar provider", () => {
-  test("method only when configured", () => {
-    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, mayarConfigured: true }).map(m => m.id)).toEqual(["mayar"]);
-    expect(isPaymentMethodId("mayar")).toBe(true);
+  test("GW0 dormant: configured credentials never offer the gateway", () => {
+    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, mayarConfigured: true })).toEqual([]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false, mayarConfigured: true }).map(m => m.id)).toEqual(["bank-transfer"]);
+    expect(isPaymentMethodId("mayar")).toBe(false);
   });
   test("webhook event + order extraction", () => {
     const wh = { event: "payment.received", data: { id: "tx1", amount: 99000, extraData: { orderId: "ord1" } } };
@@ -174,9 +188,10 @@ describe("mayar provider", () => {
 
 import { createStripeCheckoutSession, stripeEventOrderId, validateStripeEvent, verifyStripeSignature } from "../src/providers/stripe";
 describe("stripe provider", () => {
-  test("method only when configured", () => {
-    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, stripeConfigured: true }).map(m => m.id)).toEqual(["stripe"]);
-    expect(isPaymentMethodId("stripe")).toBe(true);
+  test("GW0 dormant: configured credentials never offer the gateway", () => {
+    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, stripeConfigured: true })).toEqual([]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false, stripeConfigured: true }).map(m => m.id)).toEqual(["bank-transfer"]);
+    expect(isPaymentMethodId("stripe")).toBe(false);
   });
   const ev = (over: any = {}) => ({ type: "checkout.session.completed",
     data: { object: { id: "cs_1", payment_status: "paid", amount_total: 9900000,
@@ -227,9 +242,10 @@ import { createSingaPayPaymentLink, normalizeJson, singapayWebhookRefs, validate
 describe("singapay provider", () => {
   const cfg = { clientId: "cid", apiKey: "akey", clientSecret: "csecret", accountId: "01ULID", apiBase: "https://sandbox-payment-b2b.singapay.id" };
   const orderId = "123e4567-e89b-12d3-a456-426614174000";
-  test("method only when configured", () => {
-    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, singapayConfigured: true }).map(m => m.id)).toEqual(["singapay"]);
-    expect(isPaymentMethodId("singapay")).toBe(true);
+  test("GW0 dormant: configured credentials never offer the gateway", () => {
+    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, singapayConfigured: true })).toEqual([]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false, singapayConfigured: true }).map(m => m.id)).toEqual(["bank-transfer"]);
+    expect(isPaymentMethodId("singapay")).toBe(false);
   });
   const wh = (over: any = {}) => ({ success: true, data: {
     transaction: { reference_number: "18917720251110094037705", type: "pl", status: "paid",
@@ -301,6 +317,12 @@ describe("A1 generic order input", () => {
     const n = normalizeCreateOrderInput({ buyer: { email: " a@b.c " }, snapshot });
     expect(n.buyer).toEqual({ userId: null, email: "a@b.c", name: "" });
     expect(n.method).toBe("unselected"); // buyer chooses on /pay
+    expect(normalizeCreateOrderInput({ buyer: { userId: "u1" }, snapshot, method: "bank-transfer" }).method).toBe("bank-transfer");
+    expect(normalizeCreateOrderInput({ buyer: { userId: "u1" }, snapshot, method: "manual-bank" }).method).toBe("bank-transfer");
+    expect(normalizeCreateOrderInput({ buyer: { userId: "u1" }, snapshot, method: "moota" }).method).toBe("bank-transfer");
+    for (const gw of ["xendit", "mayar", "stripe", "singapay"] as const)
+      expect(() => normalizeCreateOrderInput({ buyer: { userId: "u1" }, snapshot, method: gw }))
+        .toThrow(/not available/);
     expect(n.returnUrl).toBeNull(); expect(n.dedupeKey).toBeNull(); expect(n.metadata).toEqual({});
     expect(n.snapshot.currency).toBe("IDR");
   });
@@ -339,19 +361,20 @@ describe("A1 generic order input", () => {
 
 describe("A1 dedupe + unique code", () => {
   const existing = { method: "manual-bank", amount_idr: 50000, source_plugin: "shop", product_ref: "ebook-1" };
-  const want = { method: "manual-bank" as const, amountIdr: 50000, sourcePlugin: "shop", productRef: "ebook-1" };
+  const want = { method: "bank-transfer" as const, amountIdr: 50000, sourcePlugin: "shop", productRef: "ebook-1" };
   test("reuse only when the charge is identical", () => {
     expect(dedupeDecision(null, want)).toBe("create");
-    expect(dedupeDecision(existing, want)).toBe("reuse");
+    expect(dedupeDecision(existing, want)).toBe("reuse"); // legacy row = same door
     expect(dedupeDecision(existing, { ...want, method: "xendit" })).toBe("retire"); // method switch
     expect(dedupeDecision(existing, { ...want, amountIdr: 60000 })).toBe("retire"); // price change
     expect(dedupeDecision(existing, { ...want, productRef: "ebook-2" })).toBe("retire");
   });
-  test("hosted methods charge exact amount, bank methods get 1..999", () => {
-    expect(uniqueCodeFor("xendit", () => 0.5)).toBe(0);
-    expect(uniqueCodeFor("stripe", () => 0.999)).toBe(0);
-    expect(uniqueCodeFor("manual-bank", () => 0)).toBe(1);
-    expect(uniqueCodeFor("moota", () => 0.9999)).toBe(999);
+  test("unique code 1..999 for bank-transfer only", () => {
+    expect(uniqueCodeFor("bank-transfer", () => 0)).toBe(1);
+    expect(uniqueCodeFor("bank-transfer", () => 0.9999)).toBe(999);
+    expect(uniqueCodeFor("manual-bank", () => 0)).toBe(1); // legacy alias, same door
+    for (const m of ["xendit", "mayar", "stripe", "singapay", "unselected"])
+      expect(uniqueCodeFor(m, () => 0.5)).toBe(0);
   });
 });
 
@@ -411,6 +434,7 @@ describe("A1 stored-row helpers", () => {
       metadata: '{"gift":true}', currency: "IDR",
       amount_idr: 50000, total: 50123, method: "manual-bank",
     });
+    expect(c.method).toBe("bank-transfer"); expect(c.provider).toBe("manual");
     expect(c.userId).toBeNull();
     expect(c.buyerEmail).toBe("a@b.c"); expect(c.buyerName).toBe("A");
     expect(c.snapshot?.title).toBe("Ebook");
@@ -423,6 +447,7 @@ describe("A1 stored-row helpers", () => {
       product_snapshot: "{}", amount_idr: 99000, total: 99000, method: "xendit",
       offer_id: "off1", duration_days: 365,
     });
+    expect(c.method).toBe("xendit"); expect(c.provider).toBe("xendit"); // pre-GW0 hosted row untouched
     expect(c.productRef).toBe("premium"); expect(c.userId).toBe("u1");
     expect(c.snapshot?.offerId).toBe("off1"); expect(c.snapshot?.durationDays).toBe(365);
     expect(c.metadata).toEqual({}); expect(c.currency).toBe("IDR"); expect(c.buyerName).toBe("");
@@ -435,7 +460,7 @@ describe("A1 fulfillment dispatch", () => {
     buyerEmail: "a@b.c", email: "a@b.c", buyerName: "A",
     buyer: { userId: null, email: "a@b.c", name: "A" },
     snapshot: null, product: null, metadata: {},
-    currency: "IDR", amountIdr: 50000, amount: 50000, total: 50000, method: "xendit",
+    currency: "IDR", amountIdr: 50000, amount: 50000, total: 50000, method: "bank-transfer", provider: "manual",
     status: "paid", proof: null, paidAt: null, expiresAt: "2026-12-17T00:00:00Z",
     createdAt: "2026-12-16T00:00:00Z",
   });

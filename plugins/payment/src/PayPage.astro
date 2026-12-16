@@ -7,7 +7,7 @@
 // here, not in the seller. Proof uploads go to payment's own endpoint
 // (/api/payment), never to a selling plugin.
 import {
-  PAYMENT_METHODS, availableMethods, isPaymentTeam, parseMethodPrefs,
+  PAYMENT_METHODS, availableMethods, isBankTransferMethod, isPaymentTeam, parseMethodPrefs,
   parseSnapshot, resolveReturnUrl, type PaymentMethod,
 } from "./api";
 import { getOrder, paymentSettings, type Order } from "./orders";
@@ -41,8 +41,14 @@ const title = snapshot?.title ?? view?.product_title ?? "Purchase";
 const benefits: string[] =
   (snapshot as any)?.displayLines ?? snapshot?.benefits ?? [];
 const description: string | undefined = snapshot?.description;
+// GW0: one buyer method — bank transfer. How confirmation happens is
+// a system detail (order.provider), never a buyer choice or label.
+// Hosted ids can only appear on pre-GW0 orders; label them generically.
 const hosted = !!view && ["xendit", "mayar", "stripe", "singapay"].includes(view.method);
-const bankMethod = !!view && (view.method === "manual-bank" || view.method === "moota");
+const bankMethod = !!view && isBankTransferMethod(view.method);
+const autoConfirm = bankMethod && view!.provider === "moota";
+const methodLabel = bankMethod ? PAYMENT_METHODS["bank-transfer"].label
+  : hosted ? "Online payment" : view?.method;
 const expiresLabel = view ? new Date(view.expires_at).toLocaleString("en-GB", {
   timeZone: "Asia/Makassar", day: "numeric", month: "short", year: "numeric",
   hour: "2-digit", minute: "2-digit",
@@ -100,9 +106,10 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
       <p><strong>This order expired.</strong></p>
       {bankMethod ? (<>
         <p class="pay-note">Already transferred {formatIdr(view.total)}? Do <strong>not</strong> transfer
-          again. Late transfers are matched automatically for 72 hours after expiry — tap check below.
-          After that, upload your proof here and the admin can activate this same order.</p>
-        <button class="pay-btn" id="pay-check" type="button">I already paid — check now</button>
+          again.{autoConfirm
+            ? " Late transfers are matched automatically for 72 hours after expiry — tap check below."
+            : ""} You can also upload your proof here and the admin can activate this same order.</p>
+        {autoConfirm && <button class="pay-btn" id="pay-check" type="button">I already paid — check now</button>}
         {view.proof_url && <p class="pay-note">Proof submitted ✓ — waiting for admin confirmation. You can replace it below.</p>}
         <label class="pay-note">Transfer proof image
           <input type="file" id="pay-proof" accept="image/png,image/jpeg,image/webp" /></label>
@@ -127,7 +134,7 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
         ? <p class="pay-note"><strong>Status: Pending</strong> — choose how to pay. Bank transfer adds a
             small unique code to the total so your payment is matched automatically. This order expires {expiresLabel}.</p>
         : <p class="pay-note"><strong>Status: Pending</strong> — waiting for your payment.
-            Method: <strong>{PAYMENT_METHODS[view.method as keyof typeof PAYMENT_METHODS]?.label ?? view.method}</strong>.
+            Method: <strong>{methodLabel}</strong>.
             This order expires {expiresLabel}.</p>}
 
       {!view.proof_url && view.method === "unselected" && methods.length > 0 && (
@@ -136,7 +143,7 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
           <div class="pay-methods" role="radiogroup" aria-label="Payment method">
             {methods.map((m) => (
               <label class="pay-method">
-                <input type="radio" name="pay-method" value={m.id} checked={view.method === m.id} />
+                <input type="radio" name="pay-method" value={m.id} checked={methods.length === 1 || view.method === m.id} />
                 <span><strong>{m.label}</strong><small>{m.detail}</small></span>
               </label>
             ))}
@@ -146,11 +153,11 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
           </button>
         </>
       )}
-      {methods.length === 0 && <p class="pay-error">No payment method is configured yet. Contact the admin before paying.</p>}
+      {view.method === "unselected" && methods.length === 0 && <p class="pay-error">No payment method is configured yet. Contact the admin before paying.</p>}
 
       {hosted && (
         <>
-          <p class="pay-note">Pay securely with {PAYMENT_METHODS[view.method as keyof typeof PAYMENT_METHODS]?.label ?? view.method}.
+          <p class="pay-note">Pay securely online.
             Your purchase activates automatically after payment.</p>
           {view.provider_invoice_url
             ? <a class="pay-btn" href={view.provider_invoice_url}>Pay now</a>
@@ -171,24 +178,24 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
               <div><dt>Account name</dt><dd>{bank.accountName}</dd></div>
             </dl>
           ) : <p class="pay-error">Bank account is not configured yet. Contact the admin before paying.</p>}
-          {view.method === "moota" ? (
+          {autoConfirm && (
             <>
-              <p class="pay-note">After transferring, tap below — confirmation is automatic once the mutation arrives.</p>
+              <p class="pay-note">After transferring, tap below — confirmation is automatic once the transfer arrives.</p>
               <button class="pay-btn" id="pay-check" type="button">I have paid — check now</button>
             </>
-          ) : (
-            <>
-              <p class="pay-note">After transferring, upload your transfer proof and tap I have paid.
-                The admin is notified, checks it against the bank, and activates your purchase.</p>
-              {view.proof_url && <p class="pay-note">Proof submitted ✓ — waiting for admin confirmation. You can replace it below.</p>}
-              <label class="pay-note">Transfer proof image
-                <input type="file" id="pay-proof" accept="image/png,image/jpeg,image/webp" /></label>
-              <button class="pay-btn" id="pay-paid" type="button">I have paid — submit proof</button>
-            </>
           )}
+          <>
+            <p class="pay-note">{autoConfirm
+              ? "Not confirmed automatically? Upload your transfer proof and the admin will check it against the bank and activate your purchase."
+              : "After transferring, upload your transfer proof and tap I have paid. The admin is notified, checks it against the bank, and activates your purchase."}</p>
+            {view.proof_url && <p class="pay-note">Proof submitted ✓ — waiting for admin confirmation. You can replace it below.</p>}
+            <label class="pay-note">Transfer proof image
+              <input type="file" id="pay-proof" accept="image/png,image/jpeg,image/webp" /></label>
+            <button class="pay-btn" id="pay-paid" type="button">I have paid — submit proof</button>
+          </>
         </>
       )}
-      {!view.proof_url && view.method !== "unselected" && methods.length > 0 && (
+      {!view.proof_url && view.method !== "unselected" && methods.length > 1 && (
         <details class="pay-change">
           <summary>Change payment method</summary>
           <div class="pay-methods" role="radiogroup" aria-label="Payment method">
