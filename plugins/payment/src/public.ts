@@ -11,10 +11,11 @@
 // Sellers never deep-import orders.ts/api.ts and never read payment
 // tables. Provider secrets are never exported from this door.
 import {
-  isPaymentMethodId, isPaymentTeam, parseMetadata, parseSnapshot, publicOrderView,
+  isPaymentTeam, normalizeMethodInput, normalizeStoredMethodProvider,
+  parseMetadata, parseSnapshot, publicOrderView,
   registerSeller, safePaymentError,
   type ConfirmedOrder, type OrderMethod, type OrderStatus, type PaymentActor,
-  type PaymentMethodId, type ProductSnapshot, type SellerHandlers,
+  type PaymentMethodInput, type ProductSnapshot, type SellerHandlers,
 } from "./api";
 import {
   applyMayarWebhook, applyMutations, applySingaPayWebhook,
@@ -36,15 +37,17 @@ import type { EmailTransport } from "./email";
 
 export { registerSeller };
 export type {
-  ConfirmedOrder, OrderMethod, OrderStatus, PaymentActor, PaymentMethodId,
+  BankProviderId, ConfirmedOrder, DormantGatewayId, LegacyBankMethodId,
+  OrderMethod, OrderStatus, PaymentActor, PaymentMethodId, PaymentMethodInput,
   ProductSnapshot, SellerHandlers,
-};
+} from "./api";
 export type { BuyerAuth, Order, PaymentCoreDeps, ProofMedia, EmailTransport };
 export {
   canMarkPaid, canRefundPaymentOrder, canRejectProof, hasSellerHandler,
-  isPaymentAdmin, isPaymentTeam, namespacedDedupeKey, registeredSellers,
+  isBankTransferMethod, isPaymentAdmin, isPaymentMethodId, isPaymentTeam,
+  namespacedDedupeKey, normalizeMethodInput, registeredSellers,
   registerConfirmationHandler, registerProofRejectHandler, registerRefundHandler,
-  publicOrderView, safePaymentError, isPaymentMethodId,
+  publicOrderView, safePaymentError,
 } from "./api";
 export {
   configurePaymentCore, drainCashierEmailQueue, expireOrdersSweep,
@@ -104,7 +107,7 @@ export function sellerOrderView(order: Order): SellerOrderView {
     amount: order.amount_idr,
     total: order.total,
     currency: order.currency,
-    method: order.method,
+    method: normalizeStoredMethodProvider(order.method, order.provider).method,
     status: order.status,
     fulfillmentStatus: order.fulfillment_status,
     fulfillmentError: order.fulfillment_error,
@@ -144,7 +147,10 @@ export interface CreateOrderPublicInput {
   metadata?: Record<string, unknown>;
   /** Namespaced per seller automatically inside the cashier. */
   dedupeKey?: string | null;
-  preselectMethod?: PaymentMethodId;
+  /** "bank-transfer" (legacy manual-bank/moota alias to it; dormant
+   *  gateway ids are rejected as not available). Omit to let the
+   *  buyer choose on /pay. */
+  preselectMethod?: PaymentMethodInput;
 }
 export interface CreateOrderResult {
   orderId: string;
@@ -244,9 +250,8 @@ const MAX_BODY_BYTES = 256 * 1024;
 const MAX_PROOF_BODY_BYTES = 8 * 1024 * 1024;
 
 /**
- * Complete payment request handler: provider webhooks (Moota, Xendit,
- * Mayar, Stripe, SingaPay — signature/token verification inside the
- * plugin) + buyer actions (select-method, submit-proof, upload-proof,
+ * Complete payment request handler: provider webhooks (Moota live;
+ * dormant gateways verified for pre-GW0 orders only) + buyer actions (select-method, submit-proof, upload-proof,
  * check-order) + proof serving (GET). The host route is a thin adapter:
  *   export const POST = ({locals, request}) =>
  *     handlePaymentRequest(request, { user: locals.user, rateLimit });
@@ -412,10 +417,12 @@ export async function handlePaymentRequest(
   try {
     const rl = await limited("buyer"); if (rl) return rl;
     if (body.action === "select-method" && body.order_id) {
-      if (!isPaymentMethodId(body.method ?? ""))
-        return json({ error: "Unknown payment method" }, 400);
+      // bank-transfer + legacy aliases select the one door; dormant
+      // gateway ids are not available in GW0.
+      if (!normalizeMethodInput(body.method ?? ""))
+        return json({ error: "That payment method is not available yet. Pick another method." }, 400);
       const { order, redirect } = await selectOrderMethod(
-        body.order_id, auth.userId ?? null, body.method as PaymentMethodId,
+        body.order_id, auth.userId ?? null, body.method as PaymentMethodInput,
         origin, deps.user?.name ?? "", auth);
       return json({ ok: true, order: publicOrderView(order), redirect });
     }
@@ -441,7 +448,8 @@ export async function handlePaymentRequest(
       });
       if (!order) return json({ error: "Order not found" }, 404);
       let checkError = "";
-      if ((order.status === "pending" || order.status === "expired") && order.method === "moota") {
+      if ((order.status === "pending" || order.status === "expired")
+          && order.method === "bank-transfer" && order.provider === "moota") {
         try {
           const result = await checkPayments();
           if (!result.checked) checkError = result.message;

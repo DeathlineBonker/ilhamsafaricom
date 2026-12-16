@@ -65,7 +65,10 @@ beforeAll(() => {
     alertEmails: ["ops@example.com"],
     settings: {
       bankName: "BCA", bankAccountNumber: "1234567890", bankAccountName: "Shop",
-      apiToken: "moota-token", webhookSecret: "moota-secret", xenditSecretKey: "xnd_test",
+      // Moota connected (provider=moota) + dormant Xendit credentials
+      // configured: buyer still gets only bank-transfer (GW0).
+      apiToken: "moota-token", webhookSecret: "moota-secret", apiBase: "http://127.0.0.1:9",
+      xenditSecretKey: "xnd_test",
       xenditWebhookToken: "xendit-token", alertEmails: "ops@example.com",
       siteOrigin: "https://shop.example",
     },
@@ -128,7 +131,9 @@ describe("P1 public contract primitives", () => {
       date: "2026-12-16T10:00:00.000Z" }];
     const win = { created_at: "2026-12-16T09:00:00.000Z", expires_at: "2026-12-17T09:00:00.000Z" };
     expect(matchMutations([{ id: "h", total: 50000, method: "xendit", ...win }], muts)).toEqual([]);
-    expect(matchMutations([{ id: "b", total: 50000, method: "manual-bank", ...win }], muts).length).toBe(1);
+    expect(matchMutations([{ id: "b", total: 50000, method: "bank-transfer", ...win }], muts).length).toBe(1);
+    expect(matchMutations([{ id: "l", total: 50000, method: "manual-bank", ...win }], muts).length).toBe(1);
+    expect(matchMutations([{ id: "l2", total: 50000, method: "moota", ...win }], muts).length).toBe(1);
     expect(matchMutations([{ id: "u", total: 50000, method: "unselected", ...win }], muts)).toEqual([]);
   });
 });
@@ -145,6 +150,9 @@ describe("P6 second seller end-to-end (no community anywhere)", () => {
       dedupeKey: "guest@example.com:event-1",
       preselectMethod: "manual-bank",
     });
+    expect(created.method).toBe("bank-transfer"); // legacy manual-bank alias normalized
+    expect(created.total).toBeGreaterThan(200000);
+    expect(created.total - 200000).toBeLessThanOrEqual(999);
     expect(created.orderId).toBeTruthy();
     expect(created.guestToken.length).toBeGreaterThan(20);
     expect(created.payUrl).toContain(`https://shop.example/pay/${created.orderId}?t=`);
@@ -163,6 +171,8 @@ describe("P6 second seller end-to-end (no community anywhere)", () => {
     expect(emails.map((e: any) => e.kind)).toContain("order-created");
     expect(emails[0].html).toContain("?t=");
     const row = await getOrder(created.orderId);
+    expect(row?.method).toBe("bank-transfer");
+    expect(row?.provider).toBe("moota"); // Moota configured -> auto-confirm behind the door
     expect(row?.dedupe_key).toBe("ticket-shop:guest@example.com:event-1");
     expect(row?.guest_token_hash).toBeTruthy();
     expect(row?.guest_token_hash).not.toContain(created.guestToken);
@@ -179,6 +189,7 @@ describe("P6 second seller end-to-end (no community anywhere)", () => {
         proof_base64: Buffer.from(PNG).toString("base64"), content_type: "image/png",
       }),
     }));
+    // Proof fallback always works, including on a Moota-provider order.
     expect(upload.status).toBe(200);
     const afterProof = await getOrder(created.orderId);
     expect(afterProof?.proof_url).toContain("/api/payment/proof/payment/private/proof/");
@@ -325,11 +336,19 @@ describe("P2/P5 lifecycle guards", () => {
     expect(attempts).toBe(2);
   });
 
-  test("moota mutation does not pay hosted order; pays bank order", async () => {
-    const hosted = await createOrder({
+  test("dormant preselect rejected; moota mutation does not pay hosted order", async () => {
+    await expect(createOrder({
       seller: "ticket-shop", product: { ref: "h", title: "H", amount: 777000 },
       buyer: { email: "g5@example.com" }, preselectMethod: "xendit",
+    })).rejects.toThrow(/not available/);
+    // Pre-GW0 hosted order already in the DB: a bank mutation equal to
+    // its total must not pay it.
+    const hosted = await createOrder({
+      seller: "ticket-shop", product: { ref: "h", title: "H", amount: 777000 },
+      buyer: { email: "g5@example.com" }, preselectMethod: "bank-transfer",
     });
+    db.raw.prepare("UPDATE payment_orders SET method = 'xendit', provider = 'xendit' WHERE id = ?")
+      .run(hosted.orderId);
     const now = new Date().toISOString();
     const paidCount = await applyMutations([{
       amount: hosted.total, type: "CR", mutation_id: "mut-hosted", date: now,
@@ -339,11 +358,42 @@ describe("P2/P5 lifecycle guards", () => {
     expect((await getOrder(hosted.orderId))?.status).toBe("pending");
   });
 
+  test("select-method: legacy alias selects bank-transfer, dormant rejected", async () => {
+    const created = await createOrder({
+      seller: "ticket-shop", product: { ref: "sel", title: "Sel", amount: 61000 },
+      buyer: { email: "sel@example.com" },
+    });
+    expect(created.method).toBe("unselected");
+    const dormant = await handlePaymentRequest(new Request("https://shop.example/api/payment", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "select-method", order_id: created.orderId,
+        guest_token: created.guestToken, method: "stripe" }),
+    }));
+    expect(dormant.status).toBe(400);
+    const ok = await handlePaymentRequest(new Request("https://shop.example/api/payment", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "select-method", order_id: created.orderId,
+        guest_token: created.guestToken, method: "manual-bank" }),
+    }));
+    expect(ok.status).toBe(200);
+    const body = await ok.json() as any;
+    expect(body.order.method).toBe("bank-transfer");
+    expect(body.order.provider).toBeUndefined(); // buyer never sees the provider
+    expect(body.redirect).toBeNull();
+    const row = await getOrder(created.orderId);
+    expect(row?.provider).toBe("moota");
+    expect(row!.unique_code).toBeGreaterThanOrEqual(1);
+    expect(row!.unique_code).toBeLessThanOrEqual(999);
+    expect(row!.total).toBe(61000 + row!.unique_code);
+  });
+
   test("webhook signature verified inside plugin (moota)", async () => {
     const created = await createOrder({
       seller: "ticket-shop", product: { ref: "w", title: "W", amount: 123000 },
       buyer: { email: "g6@example.com" }, preselectMethod: "moota",
     });
+    expect(created.method).toBe("bank-transfer"); // legacy moota alias
+    expect((await getOrder(created.orderId))?.provider).toBe("moota");
     const body = JSON.stringify([{
       amount: created.total, type: "CR", mutation_id: "mut-webhook",
       date: new Date().toISOString(), account_number: "1234567890",
@@ -363,8 +413,11 @@ describe("P2/P5 lifecycle guards", () => {
   test("hosted invoice reuse checks status/method/expiry", async () => {
     const created = await createOrder({
       seller: "ticket-shop", product: { ref: "inv", title: "Inv", amount: 90000 },
-      buyer: { email: "g7@example.com" }, preselectMethod: "xendit",
+      buyer: { email: "g7@example.com" }, preselectMethod: "bank-transfer",
     });
+    // Pre-GW0 hosted order: dormant invoice reuse still guards it.
+    db.raw.prepare("UPDATE payment_orders SET method = 'xendit', provider = 'xendit' WHERE id = ?")
+      .run(created.orderId);
     db.raw.prepare(
       "UPDATE payment_orders SET provider_invoice_id = 'inv1', provider_invoice_url = 'https://x.example/inv1' WHERE id = ?",
     ).run(created.orderId);
@@ -384,7 +437,7 @@ describe("P2/P5 lifecycle guards", () => {
     const claim = src.indexOf("INSERT OR IGNORE INTO payment_mutations");
     expect(terminalCheck).toBeGreaterThan(0);
     expect(claim).toBeGreaterThan(terminalCheck);
-    expect(src).toContain("method IN ('manual-bank', 'moota')");
+    expect(src).toContain("method IN ('bank-transfer', 'manual-bank', 'moota')");
     expect(src).not.toContain("DEFAULT 'community'");
   });
 });
@@ -397,6 +450,7 @@ describe("P6 legacy schema migration", () => {
       offer_id TEXT, duration_days INTEGER,
       amount_idr INTEGER NOT NULL, unique_code INTEGER NOT NULL, total INTEGER NOT NULL,
       status TEXT NOT NULL DEFAULT 'pending', provider TEXT NOT NULL DEFAULT 'moota',
+      method TEXT NOT NULL DEFAULT 'unselected',
       source_plugin TEXT NOT NULL DEFAULT 'community',
       created_at TEXT NOT NULL, expires_at TEXT NOT NULL, paid_at TEXT,
       mutation_id TEXT, email TEXT NOT NULL DEFAULT '')`);
@@ -405,6 +459,16 @@ describe("P6 legacy schema migration", () => {
          unique_code, total, source_plugin, created_at, expires_at)
        VALUES ('legacy-1', 'sdq', 'u1', 'premium', 1000, 1, 1001, 'community', ?, ?)`,
     ).run(new Date().toISOString(), new Date(Date.now() + 3600_000).toISOString());
+    // GW0 legacy bank rows present before first boot: migration must
+    // rewrite them to bank-transfer/manual|moota, totals untouched.
+    const now0 = new Date().toISOString();
+    const exp0 = new Date(Date.now() + 3600_000).toISOString();
+    legacy.raw.prepare(
+      `INSERT INTO payment_orders (id, user_id, amount_idr, unique_code, total,
+         source_plugin, method, provider, created_at, expires_at)
+       VALUES ('legacy-manual', 'u1', 5000, 7, 5007, 'community', 'manual-bank', 'manual-bank', ?, ?),
+              ('legacy-moota', 'u1', 6000, 8, 6008, 'community', 'moota', 'moota', ?, ?)`,
+    ).run(now0, exp0, now0, exp0);
     configurePaymentCore({ db: legacy });
     const row = await getOrder("legacy-1");
     expect(row?.id).toBe("legacy-1");
@@ -413,6 +477,15 @@ describe("P6 legacy schema migration", () => {
     for (const legacyCol of ["community_id", "tier", "offer_id", "duration_days"])
       expect(cols).not.toContain(legacyCol);
     expect(cols).toContain("guest_token_hash");
+    const lm = await getOrder("legacy-manual");
+    expect(lm?.method).toBe("bank-transfer"); expect(lm?.provider).toBe("manual");
+    expect(lm?.total).toBe(5007);
+    const lmo = await getOrder("legacy-moota");
+    expect(lmo?.method).toBe("bank-transfer"); expect(lmo?.provider).toBe("moota");
+    const rawRows = legacy.raw.prepare(
+      "SELECT id, method, provider FROM payment_orders WHERE id LIKE 'legacy-%' ORDER BY id").all();
+    expect(rawRows).toContainEqual({ id: "legacy-manual", method: "bank-transfer", provider: "manual" });
+    expect(rawRows).toContainEqual({ id: "legacy-moota", method: "bank-transfer", provider: "moota" });
     // Restore main test db for any later tests.
     configurePaymentCore({ db, media });
   });

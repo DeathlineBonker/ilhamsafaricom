@@ -16,10 +16,10 @@ import { fetchMutations, matchMutations, type Mutation } from "./moota";
 import {
   availableMethods, parseMethodPrefs, canCancelOrder, canRefundOrder, canRetryFulfillment,
   canMarkPaid, canRefundPaymentOrder, canRejectProof, hasSellerHandler,
-  confirmedOrderFromRow, dedupeDecision, dispatchConfirmation, dispatchProofReject, dispatchRefund, isHostedMethod,
-  namespacedDedupeKey, normalizeCreateOrderInput, nullableId, orderDescription,
-  uniqueCodeFor, payPath, type CreateOrderInput, type FulfillmentStatus,
-  type OrderMethod, type OrderStatus, type PaymentActor, type PaymentMethodId,
+  bankProviderFor, confirmedOrderFromRow, dedupeDecision, dispatchConfirmation, dispatchProofReject, dispatchRefund, isBankTransferMethod, isHostedMethod,
+  namespacedDedupeKey, normalizeCreateOrderInput, normalizeMethodInput, normalizeStoredMethodProvider, nullableId, orderDescription,
+  uniqueCodeFor, payPath, type CreateOrderInput, type DormantGatewayId, type FulfillmentStatus,
+  type OrderMethod, type OrderStatus, type PaymentActor, type PaymentMethodInput,
 } from "./api";
 import { createXenditInvoice, testXendit, validateXenditCallback, type XenditCallback } from "./providers/xendit";
 import { createMayarPayment, getMayarPayment, isMayarPaidEvent, mayarWebhookOrderId, testMayar, validateMayarPayment, MAYAR_DEFAULT_BASE, type MayarWebhook } from "./providers/mayar";
@@ -69,6 +69,10 @@ function rowToOrder(row: any): Order {
   if (!row) return row;
   return {
     ...row,
+    // GW0: legacy manual-bank/moota rows read as bank-transfer with
+    // provider manual/moota (DB migration in getDb rewrites them too;
+    // this keeps any row that slipped past it correct on read).
+    ...normalizeStoredMethodProvider(row.method, row.provider),
     community_id: nullableId(row.community_id),
     user_id: nullableId(row.user_id),
     tier: nullableId(row.tier),
@@ -220,14 +224,37 @@ const getDb = async () => {
     "CREATE INDEX IF NOT EXISTS idx_payment_audit_order ON payment_audit_log (order_id, created_at)",
   ).run();
   await ensureCashierEmailTable(db);
+  // GW0 migration: manual + Moota were two buyer methods for the same
+  // transfer; they are now one method (bank-transfer) with the
+  // confirmation provider on the provider column. Rewrite legacy rows
+  // in place (totals/codes untouched, so in-flight transfers still
+  // match); rowToOrder also normalizes on read as a belt.
+  await db.prepare(
+    "UPDATE payment_orders SET provider = 'manual', method = 'bank-transfer' WHERE method = 'manual-bank'",
+  ).run().catch(() => {});
+  await db.prepare(
+    "UPDATE payment_orders SET provider = 'moota', method = 'bank-transfer' WHERE method = 'moota'",
+  ).run().catch(() => {});
+  await db.prepare(
+    `UPDATE payment_orders SET provider = 'manual'
+      WHERE method = 'bank-transfer' AND provider NOT IN ('manual', 'moota')`,
+  ).run().catch(() => {});
   // Bank-transfer totals are the matching key: enforce uniqueness for
   // pending bank orders in the DB, not only by the clash-check loop.
+  // The predicate covers bank-transfer + legacy ids (a legacy row
+  // inserted by an old isolate mid-deploy still cannot clash).
   // Guarded: a legacy DB with duplicate pending totals must not brick
-  // payment boot — the loop still protects new creates there.
+  // payment boot — the loop still protects new creates there. An old
+  // index with the pre-GW0 predicate is replaced, not kept.
+  const idx = await db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_payment_orders_pending_bank_total'",
+  ).first().catch(() => null);
+  if (idx && !String(idx.sql ?? "").includes("bank-transfer"))
+    await db.prepare("DROP INDEX IF EXISTS idx_payment_orders_pending_bank_total").run().catch(() => {});
   await db.prepare(
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_orders_pending_bank_total
        ON payment_orders (total)
-       WHERE status = 'pending' AND method IN ('manual-bank', 'moota')`,
+       WHERE status = 'pending' AND method IN ('bank-transfer', 'manual-bank', 'moota')`,
   ).run().catch(() => {});
   })().catch((e) => { paymentReady = null; throw e; });
   await paymentReady;
@@ -467,6 +494,11 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
          WHERE id = ? AND status = 'pending'`,
       ).bind(buyer.email, buyer.name, returnUrl, JSON.stringify(metadata),
         snapshot.title, JSON.stringify(snapshot), existingRow.id).run();
+      // Confirmation provider follows current config (Moota connected
+      // since creation -> auto-verify + check-now; removed -> proof).
+      if (isBankTransferMethod(existingRow.method))
+        await db.prepare("UPDATE payment_orders SET provider = ? WHERE id = ? AND status = 'pending'")
+          .bind(bankProviderFor(settings.configured), existingRow.id).run().catch(() => {});
       const reused = rowToOrder(await db.prepare("SELECT * FROM payment_orders WHERE id = ?")
         .bind(existingRow.id).first());
       // Plain token cannot be recovered from its hash: rotate so the
@@ -503,7 +535,10 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
       email: buyer.email, buyer_name: buyer.name,
       amount_idr: snapshot.amountIdr,
       unique_code: code, total, currency: snapshot.currency ?? "IDR",
-      status: "pending", provider: method,
+      status: "pending",
+      // Provider is who confirms, not what the buyer picked: Moota
+      // when configured, manual otherwise; unselected until chosen.
+      provider: method === "unselected" ? "unselected" : bankProviderFor(settings.configured),
       source_plugin: snapshot.sourcePlugin, product_ref: snapshot.productRef,
       product_title: snapshot.title, product_snapshot: JSON.stringify(snapshot), method,
       metadata: JSON.stringify(metadata), return_url: returnUrl, dedupe_key: dedupeKey,
@@ -558,14 +593,18 @@ export async function getOrderForBuyer(
   return (await buyerOwnsOrder(order, auth)) ? order : null;
 }
 
-/** Buyer picks (or changes) the payment method on /pay/<id>. Bank methods
- *  allocate the unique code now; hosted methods create their invoice now
- *  and return its URL. Switching after a proof was submitted is refused —
- *  the admin is already checking that transfer. */
+/** Buyer picks the payment method on /pay/<id> (GW0: the one
+ *  bank-transfer door; legacy ids alias to it). Allocates the unique
+ *  code now. Switching after a proof was submitted is refused — the
+ *  admin is already checking that transfer. */
 export async function selectOrderMethod(
-  id: string, userId: string | null, method: PaymentMethodId, origin: string, buyerName = "",
+  id: string, userId: string | null, methodInput: PaymentMethodInput, origin: string, buyerName = "",
   auth: BuyerAuth = {},
 ): Promise<{ order: Order; redirect: string | null }> {
+  // Legacy manual-bank/moota select the same bank-transfer door;
+  // dormant gateway ids are not available in GW0, configured or not.
+  const method = normalizeMethodInput(methodInput);
+  if (!method) throw new Error("That payment method is not available yet. Pick another method.");
   const db = await getDb();
   await expireStale(db);
   const order = await getOrder(id);
@@ -579,12 +618,14 @@ export async function selectOrderMethod(
   const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured }, parseMethodPrefs(settings.disabledMethods, settings.methodOrder));
   if (!methods.some((m) => m.id === method))
     throw new Error("That payment method is not available yet. Pick another method.");
+  const provider = bankProviderFor(settings.configured);
   if (order.method !== method) {
-    // Allocate a clash-free total for bank methods; hosted charge exact.
+    // Allocate a clash-free total (unique code 1..999) for the
+    // bank-transfer door; totals of pending + grace-window orders
+    // stay reserved so a mutation matches exactly one order.
     let code = 0, total = order.amount_idr, done = false;
     for (let attempt = 0; attempt < 50 && !done; attempt++) {
       code = uniqueCodeFor(method); total = order.amount_idr + code;
-      if (isHostedMethod(method)) { done = true; break; }
       const graceCutoff = new Date(Date.now() - LATE_PAYMENT_GRACE_HOURS * 3600_000).toISOString();
       const clash = await db.prepare(
         `SELECT 1 AS x FROM payment_orders WHERE total = ? AND id != ?
@@ -594,21 +635,26 @@ export async function selectOrderMethod(
       done = !clash;
     }
     if (!done) throw new Error("Could not allocate a unique payment amount. Try again shortly.");
-    await db.prepare(
+    const updated = await db.prepare(
       `UPDATE payment_orders SET method = ?, provider = ?, unique_code = ?, total = ?,
          provider_invoice_id = NULL, provider_invoice_url = NULL
        WHERE id = ? AND status = 'pending' AND proof_url IS NULL`,
-    ).bind(method, method, code, total, id).run();
+    ).bind(method, provider, code, total, id).run();
+    if ((updated.meta?.changes ?? 0) === 0)
+      throw new Error("Proof already submitted — the admin is checking it. Do not pay again.");
     await logPaymentAudit(db, { ...order, method, total }, userId ?? "guest",
-      "order.method-selected", `${order.method} -> ${method}`);
+      "order.method-selected", `${order.method} -> ${method} (${provider})`);
+  } else if (order.provider !== provider) {
+    // Same door, confirmation provider follows current config; the
+    // total/code the buyer may already have copied never changes.
+    await db.prepare(
+      "UPDATE payment_orders SET provider = ? WHERE id = ? AND status = 'pending' AND proof_url IS NULL",
+    ).bind(provider, id).run();
+    await logPaymentAudit(db, order, userId ?? "guest",
+      "order.method-selected", `${method} provider ${order.provider} -> ${provider}`);
   }
-  const fresh = (await getOrder(id))!;
-  let redirect: string | null = null;
-  if (method === "xendit") redirect = await xenditInvoiceForOrder(fresh, origin);
-  else if (method === "stripe") redirect = await stripeCheckoutForOrder(fresh, origin);
-  else if (method === "singapay") redirect = await singapayLinkForOrder(fresh, origin, buyerName);
-  else if (method === "mayar") redirect = await mayarPaymentForOrder(fresh, origin, buyerName);
-  return { order: (await getOrder(id))!, redirect };
+  void origin; void buyerName; // hosted redirect params: dormant in GW0
+  return { order: (await getOrder(id))!, redirect: null };
 }
 
 export async function getOrder(id: string): Promise<Order | null> {
@@ -801,7 +847,7 @@ export async function submitPaymentProof(
   if (!order || !(await buyerOwnsOrder(order, { userId, guestToken: auth.guestToken })))
     throw new Error("Order not found");
   if (!["pending", "expired"].includes(order.status)) throw new Error("This order is not awaiting payment.");
-  if (!["manual-bank", "moota"].includes(order.method)) throw new Error("Proof upload is for bank transfer orders.");
+  if (!isBankTransferMethod(order.method)) throw new Error("Proof upload is for bank transfer orders.");
   const media = await getProofMedia();
   if (media && !(await proofExists(media, key)))
     throw new Error("Proof image not found. Upload it again.");
@@ -828,7 +874,7 @@ export async function uploadProofForOrder(
   const order = await getOrder(id);
   if (!order || !(await buyerOwnsOrder(order, auth))) throw new Error("Order not found");
   if (!["pending", "expired"].includes(order.status)) throw new Error("This order is not awaiting payment.");
-  if (!["manual-bank", "moota"].includes(order.method)) throw new Error("Proof upload is for bank transfer orders.");
+  if (!isBankTransferMethod(order.method)) throw new Error("Proof upload is for bank transfer orders.");
   const media = await getProofMedia();
   if (!media) throw new Error("Proof storage is unavailable. Contact the admin.");
   const stored = await storeProof(media, bytes, declaredType);
@@ -981,7 +1027,7 @@ export async function applyMutations(mutations: Mutation[], actor = "moota"): Pr
   const graceCutoff = new Date(Date.now() - LATE_PAYMENT_GRACE_HOURS * 3600_000).toISOString();
   const rows = await db.prepare(
     `SELECT * FROM payment_orders
-      WHERE method IN ('manual-bank', 'moota')
+      WHERE method IN ('bank-transfer', 'manual-bank', 'moota')
         AND (status = 'pending' OR (status = 'expired' AND expires_at > ?))
       ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at ASC LIMIT 500`,
   ).bind(graceCutoff).all();
@@ -1016,7 +1062,7 @@ export async function applyMutations(mutations: Mutation[], actor = "moota"): Pr
 export async function checkPayments(): Promise<{ checked: boolean; paid: number; message: string }> {
   const settings = await paymentSettings();
   if (!settings.configured)
-    return { checked: false, paid: 0, message: "Moota is not connected yet. Add the access token in Payment settings." };
+    return { checked: false, paid: 0, message: "Automatic confirmation is not connected yet. Upload your transfer proof, or contact the admin." };
   const mutations = await fetchMutations(settings);
   const paid = await applyMutations(mutations);
   return { checked: true, paid, message: paid ? `${paid} order(s) marked paid.` : "No matching payment found yet." };
@@ -1034,10 +1080,15 @@ export async function testConnection(): Promise<{ ok: boolean; message: string }
 }
 
 
+// --- Dormant gateways (GW1+) -------------------------------------------
+// Provider code below stays for pre-GW0 hosted orders/webhooks and as
+// the draft for each gateway's own develop stage. Nothing here is
+// reachable from availableMethods/selectOrderMethod/createOrder in
+// GW0: dormant gateways are never offered or enable-able yet.
 /** Hosted invoice reuse guard: reuse only a same-method invoice on a
  *  still-pending, unexpired order. Anything else is refused/renewed
  *  explicitly — never silently hand back a stale hosted link. */
-function reusableInvoiceUrl(order: Order, method: PaymentMethodId): string | null {
+function reusableInvoiceUrl(order: Order, method: DormantGatewayId): string | null {
   if (!order.provider_invoice_url) return null;
   if (order.method !== method) return null; // method switch: create fresh
   if (order.status !== "pending")
@@ -1046,7 +1097,7 @@ function reusableInvoiceUrl(order: Order, method: PaymentMethodId): string | nul
     throw new Error("This order has expired. Place a new order to pay.");
   return order.provider_invoice_url;
 }
-function assertInvoiceCreatable(order: Order, method: PaymentMethodId): void {
+function assertInvoiceCreatable(order: Order, method: DormantGatewayId): void {
   if (order.status !== "pending")
     throw new Error("This order is not awaiting payment.");
   if (order.method !== method && order.method !== "unselected")

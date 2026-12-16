@@ -78,7 +78,7 @@ const confirmed = (over: Partial<ConfirmedOrder>): ConfirmedOrder => ({
   productRef: "premium", userId: "u1", buyerEmail: "a@b.c", email: "a@b.c", buyerName: "A",
   product: null, snapshot: null,
   buyer: { userId: "u1", email: "a@b.c", name: "A" },
-  metadata: {}, currency: "IDR", amountIdr: 100000, amount: 100000, total: 100000, method: "manual-bank",
+  metadata: {}, currency: "IDR", amountIdr: 100000, amount: 100000, total: 100000, method: "bank-transfer", provider: "manual",
   status: "paid", createdAt: "2026-12-16T00:00:00Z",
   paidAt: "2026-12-16T00:00:00Z", proof: null,
   expiresAt: "2026-12-17T00:00:00Z", ...over,

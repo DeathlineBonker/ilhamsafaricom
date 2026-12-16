@@ -28,11 +28,32 @@ export interface ProductSnapshot {
   discountLabel?: string;
 }
 
-export type PaymentMethodId = "manual-bank" | "moota" | "xendit" | "mayar" | "stripe" | "singapay";
+/** GW0: the buyer chooses a payment METHOD, never a gateway. The only
+ *  developed method is bank transfer; manual confirmation and Moota
+ *  auto-verification are the same buyer action (transfer the exact
+ *  total incl. unique code), so they are one door — the confirmation
+ *  provider ("manual" | "moota") is a system detail stored on the
+ *  order's provider column, never a buyer choice or label. */
+export type PaymentMethodId = "bank-transfer";
+/** Pre-GW0 method ids for the same bank-transfer door. Accepted as
+ *  input aliases (seller compat) and normalized on read/migration;
+ *  never stored on new orders, never shown to buyers. */
+export type LegacyBankMethodId = "manual-bank" | "moota";
+/** Gateways whose provider code exists but is NOT developed yet
+ *  (GW1+): dormant — never offered to buyers, never enable-able in
+ *  admin, even when credentials happen to be configured. The ids stay
+ *  in OrderMethod only so pre-GW0 hosted orders/webhooks keep working. */
+export type DormantGatewayId = "xendit" | "mayar" | "stripe" | "singapay";
+/** What a seller/buyer may pass as a method: the real method, a legacy
+ *  alias (mapped to bank-transfer), or a dormant gateway id (rejected
+ *  as not available — a runtime error, not a silent fallback). */
+export type PaymentMethodInput = PaymentMethodId | LegacyBankMethodId | DormantGatewayId;
+/** Confirmation provider behind bank-transfer (admin/system only). */
+export type BankProviderId = "manual" | "moota";
 /** An order is created before the buyer picks a method on payment's own
  *  page (/pay/<id>); until then its method is "unselected" and no unique
- *  code / hosted invoice exists yet. */
-export type OrderMethod = PaymentMethodId | "unselected";
+ *  code exists yet. Dormant ids appear only on pre-GW0 stored orders. */
+export type OrderMethod = PaymentMethodId | DormantGatewayId | "unselected";
 export const payPath = (orderId: string) => `/pay/${encodeURIComponent(orderId)}`;
 
 export type OrderStatus = "pending" | "paid" | "expired" | "cancelled" | "refunded";
@@ -46,8 +67,14 @@ export interface PaymentMethod {
 }
 
 export interface MethodPrefs { disabled?: PaymentMethodId[]; order?: PaymentMethodId[] }
+/** Admin method prefs operate on bank-transfer. Legacy ids in stored
+ *  prefs map onto it — so disabling "manual-bank" (or "moota") in an
+ *  old pref disables the one bank-transfer door; there is no separate
+ *  manual/moota door left to keep open. Dormant gateway ids are
+ *  dropped: they cannot enable or order anything in GW0. */
 export function parseMethodPrefs(disabledCsv?: string|null, orderCsv?: string|null): MethodPrefs {
-  const parse=(v?:string|null):PaymentMethodId[]=>((v??"").split(",").map(x=>x.trim()).filter(isPaymentMethodId) as PaymentMethodId[]);
+  const parse=(v?:string|null):PaymentMethodId[]=>[...new Set(
+    (v??"").split(",").map(x=>normalizeMethodInput(x.trim())).filter(Boolean) as PaymentMethodId[])];
   return { disabled: parse(disabledCsv), order: parse(orderCsv) };
 }
 export interface ProviderSettings {
@@ -59,72 +86,78 @@ export interface ProviderSettings {
   singapayConfigured?: boolean;
 }
 
+/** Buyer-facing catalog: method labels in buyer language, no gateway
+ *  names (no Xendit/Mayar/Stripe/SingaPay/Moota/manual). GW0 has one. */
 export const PAYMENT_METHODS: Record<PaymentMethodId, PaymentMethod> = {
-  "manual-bank": {
-    id: "manual-bank",
-    label: "Bank transfer (manual confirmation)",
-    detail: "Transfer the exact total. The admin confirms your payment and activates your purchase.",
+  "bank-transfer": {
+    id: "bank-transfer",
+    label: "Bank transfer",
+    detail: "Transfer the exact total, including the unique code. Confirmation activates your purchase.",
     automatic: false,
-  },
-  xendit: {
-    id: "xendit",
-    label: "Xendit (VA, QRIS, e-wallet, card)",
-    detail: "Pay on Xendit's secure page. Payment activates your purchase automatically.",
-    automatic: true,
-  },
-  mayar: {
-    id: "mayar",
-    label: "Mayar (QRIS, VA, e-wallet)",
-    detail: "Pay on Mayar's secure page. Payment activates your purchase automatically.",
-    automatic: true,
-  },
-  stripe: {
-    id: "stripe",
-    label: "Stripe (international card)",
-    detail: "Pay by card on Stripe's secure page. Payment activates your purchase automatically.",
-    automatic: true,
-  },
-  singapay: {
-    id: "singapay",
-    label: "SingaPay (QRIS, VA, e-wallet, card)",
-    detail: "Pay on SingaPay's secure page. Payment activates your purchase automatically.",
-    automatic: true,
-  },
-  moota: {
-    id: "moota",
-    label: "Bank transfer (automatic confirmation)",
-    detail: "Transfer the exact total. Your payment is detected automatically within minutes and activates your purchase.",
-    automatic: true,
   },
 };
 
-/** Only methods the admin has actually set up are offered at checkout. */
+/** Only developed + configured methods are offered. GW0: bank-transfer
+ *  appears iff a bank account is configured (Moota only changes how
+ *  confirmation happens behind the scenes); dormant gateway
+ *  credentials never surface a method. */
 export function availableMethods(s: ProviderSettings, prefs: MethodPrefs = {}): PaymentMethod[] {
-  const configured: PaymentMethodId[] = [];
-  if (s.xenditConfigured) configured.push("xendit");
-  if (s.mayarConfigured) configured.push("mayar");
-  if (s.stripeConfigured) configured.push("stripe");
-  if (s.singapayConfigured) configured.push("singapay");
-  if (s.bankConfigured && s.mootaConfigured) configured.push("moota");
-  if (s.bankConfigured) configured.push("manual-bank");
-  const disabled = new Set(prefs.disabled ?? []);
-  const ordered = [...(prefs.order ?? []).filter(id=>configured.includes(id)),
-    ...configured.filter(id=>!(prefs.order ?? []).includes(id))];
-  return ordered.filter(id=>!disabled.has(id)).map(id=>PAYMENT_METHODS[id]);
+  if (!s.bankConfigured) return [];
+  const disabled = new Set((prefs.disabled ?? [])
+    .map((id) => normalizeMethodInput(id)).filter(Boolean));
+  if (disabled.has("bank-transfer")) return [];
+  return [{ ...PAYMENT_METHODS["bank-transfer"], automatic: !!s.mootaConfigured }];
 }
 
 export function isPaymentMethodId(v: unknown): v is PaymentMethodId {
-  return v === "manual-bank" || v === "moota" || v === "xendit" || v === "mayar" || v === "stripe" || v === "singapay";
+  return v === "bank-transfer";
+}
+export function isLegacyBankMethodId(v: unknown): v is LegacyBankMethodId {
+  return v === "manual-bank" || v === "moota";
+}
+export function isDormantGatewayId(v: unknown): v is DormantGatewayId {
+  return v === "xendit" || v === "mayar" || v === "stripe" || v === "singapay";
+}
+/** The bank-transfer door under any of its ids (current + legacy). */
+export function isBankTransferMethod(v: unknown): boolean {
+  return isPaymentMethodId(v) || isLegacyBankMethodId(v);
+}
+/** Map a method input to the real method: bank-transfer and its legacy
+ *  aliases -> "bank-transfer"; dormant/unknown -> null (not available). */
+export function normalizeMethodInput(v: unknown): PaymentMethodId | null {
+  return isBankTransferMethod(v) ? "bank-transfer" : null;
+}
+/** Which confirmation provider serves bank-transfer right now: Moota
+ *  auto-verification when configured, manual proof + team mark-paid
+ *  otherwise. Proof upload stays available either way (fallback). */
+export function bankProviderFor(mootaConfigured: boolean): BankProviderId {
+  return mootaConfigured ? "moota" : "manual";
+}
+/** Normalize a stored row's method/provider pair: legacy manual-bank ->
+ *  bank-transfer/manual, legacy moota -> bank-transfer/moota. Dormant
+ *  hosted and unselected rows pass through untouched. */
+export function normalizeStoredMethodProvider(
+  method: string | null | undefined, provider?: string | null,
+): { method: OrderMethod; provider: string } {
+  if (method === "manual-bank") return { method: "bank-transfer", provider: "manual" };
+  if (method === "moota") return { method: "bank-transfer", provider: "moota" };
+  if (method === "bank-transfer")
+    return { method, provider: provider === "moota" ? "moota" : "manual" };
+  const m = (method || "unselected") as OrderMethod;
+  return { method: m, provider: provider?.trim() || m };
 }
 
-/** Hosted-page providers charge the exact amount; bank transfer methods
- *  need a unique code appended so a mutation can be matched to one order. */
-export function isHostedMethod(method: PaymentMethodId): boolean {
-  return method === "xendit" || method === "mayar" || method === "stripe" || method === "singapay";
+/** Dormant hosted gateways charge the exact amount; bank-transfer (the
+ *  only developed method) needs a unique code appended so a bank
+ *  mutation can be matched to one order. */
+export function isHostedMethod(method: string): boolean {
+  return isDormantGatewayId(method);
 }
 
-export function uniqueCodeFor(method: PaymentMethodId, rand: () => number = Math.random): number {
-  return isHostedMethod(method) ? 0 : 1 + Math.floor(rand() * 999);
+/** Unique code 1..999 for bank-transfer only (legacy aliases are the
+ *  same door); every other method charges the exact amount. */
+export function uniqueCodeFor(method: string, rand: () => number = Math.random): number {
+  return isBankTransferMethod(method) ? 1 + Math.floor(rand() * 999) : 0;
 }
 
 export function validateSnapshot(s: ProductSnapshot): ProductSnapshot {
@@ -165,8 +198,10 @@ export interface OrderBuyer {
 export interface CreateOrderInput {
   buyer: OrderBuyer;
   snapshot: ProductSnapshot;
-  /** Optional: omit to let the buyer choose on /pay/<id>. */
-  method?: PaymentMethodId;
+  /** Optional: omit to let the buyer choose on /pay/<id>. Legacy
+   *  manual-bank/moota are accepted aliases for bank-transfer;
+   *  dormant gateway ids are rejected as not available. */
+  method?: PaymentMethodInput;
   /** Where hosted providers send the buyer back. Absolute http(s) URL or
    *  site-relative path ("/checkout?order={order_id}"). The literal
    *  "{order_id}" placeholder is substituted at redirect time, since the
@@ -210,8 +245,10 @@ export function validateReturnUrl(v: string | null | undefined): string | null {
 
 export function normalizeCreateOrderInput(input: CreateOrderInput): NormalizedCreateOrderInput {
   const snapshot = validateSnapshot(input.snapshot);
-  const method: OrderMethod = input.method ?? "unselected";
-  if (method !== "unselected" && !isPaymentMethodId(method)) throw new Error("That payment method is not available yet. Pick another method.");
+  const method: OrderMethod = input.method == null
+    ? "unselected" : (normalizeMethodInput(input.method) ?? "unselected");
+  if (input.method != null && method === "unselected")
+    throw new Error("That payment method is not available yet. Pick another method.");
   const userId = input.buyer?.userId?.trim() || null;
   const email = (input.buyer?.email ?? "").trim();
   const name = (input.buyer?.name ?? "").trim().slice(0, 200);
@@ -246,7 +283,8 @@ export function dedupeDecision(
   want: { method: OrderMethod; amountIdr: number; sourcePlugin: string; productRef: string },
 ): "create" | "reuse" | "retire" {
   if (!existing) return "create";
-  const same = (existing.method === want.method || want.method === "unselected")
+  const same = (normalizeStoredMethodProvider(existing.method).method === want.method
+      || want.method === "unselected")
     && existing.amount_idr === want.amountIdr
     && existing.source_plugin === want.sourcePlugin
     && existing.product_ref === want.productRef;
@@ -375,6 +413,9 @@ export interface ConfirmedOrder {
   amount: number;
   total: number;
   method: OrderMethod;
+  /** Confirmation provider (manual/moota for bank-transfer; dormant
+   *  gateway id on pre-GW0 hosted orders). System detail. */
+  provider: string;
   status: OrderStatus;
   proof: { url: string; submittedAt: string | null } | null;
   paidAt: string | null;
@@ -391,7 +432,8 @@ export function confirmedOrderFromRow(row: {
   buyer_name?: string | null; product_title?: string | null;
   product_snapshot?: string | null; metadata?: string | null;
   currency?: string | null; amount_idr: number; total: number;
-  method: OrderMethod; offer_id?: string | null; duration_days?: number | null;
+  method: string; provider?: string | null;
+  offer_id?: string | null; duration_days?: number | null;
   status?: OrderStatus | null; proof_url?: string | null;
   claimed_at?: string | null; paid_at?: string | null;
   expires_at?: string | null; created_at?: string | null;
@@ -416,7 +458,7 @@ export function confirmedOrderFromRow(row: {
     metadata: parseMetadata(row.metadata),
     currency: row.currency?.trim() || "IDR",
     amountIdr: row.amount_idr, amount: row.amount_idr,
-    total: row.total, method: row.method,
+    total: row.total, ...normalizeStoredMethodProvider(row.method, row.provider),
     status: row.status ?? "pending",
     proof: row.proof_url ? { url: row.proof_url, submittedAt: row.claimed_at ?? null } : null,
     paidAt: row.paid_at ?? null,
@@ -510,9 +552,14 @@ export function safePaymentError(e: unknown, fallback = "Payment failed. Try aga
   return m;
 }
 
-/** Buyer-safe order view: no seller metadata, no mutation internals. */
+/** Buyer-safe order view: no seller metadata, no mutation internals,
+ *  no confirmation-provider/gateway identity — the buyer sees the
+ *  method (bank-transfer), never who confirms it behind the scenes.
+ *  Legacy method ids read back normalized. */
 export function publicOrderView<T extends object>(order: T) {
   const { metadata: _m, mutation_id: _mut, dedupe_key: _d,
-    guest_token_hash: _g, guest_token: _gt, ...rest } = order as any;
+    guest_token_hash: _g, guest_token: _gt, provider: _p, ...rest } = order as any;
+  if (typeof rest.method === "string")
+    rest.method = normalizeStoredMethodProvider(rest.method).method;
   return rest;
 }

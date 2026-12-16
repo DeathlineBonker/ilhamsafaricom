@@ -24,7 +24,7 @@ import { assertActiveMember, ensureMember } from "./store";
 import { grantEntitlement, listOffers, listTiers, memberEntitlement } from "./tiers";
 import {
   payPath, registerSeller,
-  type ConfirmedOrder, type PaymentMethodId,
+  type ConfirmedOrder, type PaymentMethodInput,
 } from "../../payment/src/public";
 
 export const COMMUNITY_SOURCE_PLUGIN = "community";
@@ -109,7 +109,7 @@ export interface CommunityCreatedOrder {
 export async function createCommunityOrder(
   user: { id: string; email?: string | null; role?: number; name?: string | null },
   slot: TierSlot,
-  method?: PaymentMethodId,
+  method?: PaymentMethodInput,
   offerId?: string,
   opts: { downgrade_mode?: "scheduled" | "immediate" } = {},
 ): Promise<CommunityCreatedOrder> {

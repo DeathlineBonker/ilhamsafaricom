@@ -178,7 +178,7 @@ describe("stage 11 payment boundary", () => {
   const orders = src("plugins/payment/src/orders.ts");
   test("method required to move money", () => {
     expect(orders).toContain("if (order.method === \"unselected\") return false;");
-    expect(orders).toContain("method IN ('manual-bank', 'moota')");
+    expect(orders).toContain("method IN ('bank-transfer', 'manual-bank', 'moota')");
     expect(orders).toContain("Buyer has not picked a payment method yet");
   });
   test("money audit log covers the transitions", () => {
