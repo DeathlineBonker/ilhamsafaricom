@@ -83,11 +83,15 @@ const [feed, coursePage, members] = await (async () => !q
         : Promise.resolve({ members: [], total: 0, page: 1, page_size: PER_PAGE }),
     ]).then(async (result) => {
       const [f, c, m] = result;
-      await writeSearchCache(searchKv, cacheKey, {
+      // Cache write never blocks the response (waitUntil when present).
+      const write = writeSearchCache(searchKv, cacheKey, {
         postIds: f.posts.map((p) => p.id), feedTotal: f.total, feedHasMore: f.hasMore,
         courseIds: c.courses.map((x) => x.id), courseTotal: c.total,
         memberIds: m.members.map((x) => x.user_id), memberTotal: m.total,
-      });
+      }).catch(() => null);
+      const ctxWait = (Astro.locals as { cfContext?: { waitUntil?: (p: Promise<unknown>) => void }; runtime?: { ctx?: { waitUntil?: (p: Promise<unknown>) => void } } }).cfContext
+        ?? (Astro.locals as { runtime?: { ctx?: { waitUntil?: (p: Promise<unknown>) => void } } }).runtime?.ctx;
+      if (ctxWait?.waitUntil) ctxWait.waitUntil(write); else void write;
       return result;
     })
 )();

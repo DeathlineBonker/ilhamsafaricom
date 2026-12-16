@@ -250,6 +250,18 @@ const groups = [
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
       if (el.disabled) return;
+      // Optimistic: done state flips in the click frame, rollback on fail.
+      const wasDone = el.classList.contains("on");
+      const paint = (done: boolean) => {
+        el.classList.toggle("on", done);
+        el.title = done ? "Completed" : "Mark as done";
+        const lbl = el.querySelector("[data-done-label]");
+        if (lbl) lbl.textContent = el.title;
+        el.setAttribute("aria-pressed", String(done));
+        const check = document.querySelector(`[data-side-lesson="${el.dataset.lesson}"] [data-side-check]`);
+        if (check) check.textContent = done ? "✓ " : "";
+      };
+      paint(!wasDone);
       el.disabled = true;
       try {
         const res = await fetch("/api/community/feed", {
@@ -257,7 +269,7 @@ const groups = [
           headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
           body: JSON.stringify({ action: "toggle-progress", lesson_id: el.dataset.lesson }),
         });
-        if (!res.ok) return;
+        if (!res.ok) { paint(wasDone); return; }
         const data = await res.json() as { done: boolean; pct: number };
         el.classList.toggle("on", data.done);
         el.title = data.done ? "Completed" : "Mark as done";

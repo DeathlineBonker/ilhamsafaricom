@@ -22,7 +22,7 @@ import {
   editPostSchema,
   toggleLikeSchema,
 } from "../../../../plugins/community/src/rules";
-import { ensureMember, leaveCommunity } from "../../../../plugins/community/src/store";
+import { ensureMember, leaveCommunity, makeDefer } from "../../../../plugins/community/src/store";
 import { logAdmin } from "../../../../plugins/community/src/members";
 import { toggleProgress } from "../../../../plugins/community/src/classroom";
 import { setRsvp } from "../../../../plugins/community/src/events";
@@ -72,10 +72,25 @@ export const POST: APIRoute = async ({ locals, request }) => {
     return json(out, out.ok ? 200 : 403);
   }
   const author = { id: user.id, role: user.role ?? 10 };
+  // Stage D: notifications/email/broadcast/mention side effects run
+  // behind waitUntil (locals.cfContext) instead of blocking the
+  // mutation response; falls back to fire-and-forget off-Workers.
+  const defer = makeDefer(locals);
   try {
     // Moderation is staff work on existing members; ensureMember is a
     // write per request and not needed there.
-    if (body.action !== "moderate") await ensureMember(COMMUNITY_ID, user);
+    // Stage D: for non-staff, ensureMember never creates a membership
+    // on this path (creation needs explicitJoin or staff role — the
+    // join door owns first-time members), so actions whose handler
+    // already assertActiveMember gain nothing from it but a serial
+    // round-trip + profile/staff_role sync (next page load re-syncs).
+    // Staff keep it: it creates their membership/profile on first use.
+    const assertCovered = author.role < 20 && [
+      "create-post", "create-comment", "toggle-like", "edit-post",
+      "edit-comment", "report-content", "member-search",
+    ].includes(body.action);
+    if (body.action !== "moderate" && !assertCovered)
+      await ensureMember(COMMUNITY_ID, user);
     if (body.action === "member-search") {
       // @mention suggestion (ED-18): active members only, public fields
       // only, gated inside searchMembers. Query is capped server-side.
@@ -84,7 +99,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
     }
     if (body.action === "create-post") {
       return json(await createPost(author,
-        { ...createPostSchema.parse(body), origin: new URL(request.url).origin }));
+        { ...createPostSchema.parse(body), origin: new URL(request.url).origin },
+        { defer }));
     }
     if (body.action === "get-email-prefs") {
       return json({ prefs: await getPrefs(user.id) });
@@ -99,15 +115,15 @@ export const POST: APIRoute = async ({ locals, request }) => {
       return json({ prefs: await updatePrefs(user.id, patch2) });
     }
     if (body.action === "edit-post") {
-      const out = await editPost(user.id, editPostSchema.parse(body), user.role ?? 10);
+      const out = await editPost(user.id, editPostSchema.parse(body), user.role ?? 10, { defer });
       return json(out, out.ok ? 200 : 403);
     }
     if (body.action === "create-comment") {
-      return json(await createComment(author, createCommentSchema.parse(body)));
+      return json(await createComment(author, createCommentSchema.parse(body), { defer }));
     }
     if (body.action === "toggle-like") {
       const i = toggleLikeSchema.parse(body);
-      return json(await toggleLike(author, i.target_type, i.target_id));
+      return json(await toggleLike(author, i.target_type, i.target_id, { defer }));
     }
     if (body.action === "submit-review") {
       const b = body as { rating?: number; body?: string; body_pt?: string };
@@ -140,7 +156,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
     if (body.action === "edit-comment") {
       const b = body as { comment_id?: string; body?: string; body_pt?: string };
       if (!b.comment_id || !b.body) return json({ error: "Missing comment" }, 400);
-      const out = await editComment(user.id, b.comment_id, b.body, user.role ?? 10, b.body_pt);
+      const out = await editComment(user.id, b.comment_id, b.body, user.role ?? 10, b.body_pt, { defer });
       return json(out, out.ok ? 200 : 403);
     }
     if (body.action === "delete-comment") {
@@ -178,7 +194,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       // skipQueue: the client updates optimistically and discards the
       // queue — recomputing it was most of the approve latency.
       await moderate(b.mod_action as never, b.target_type as never, b.target_id, user.id,
-        { reason: b.reason ?? "", actorContext: actorCtx, skipQueue: true });
+        { reason: b.reason ?? "", actorContext: actorCtx, skipQueue: true, defer });
       return json({ ok: true });
     }
     if (body.action === "review-quest") {
@@ -187,14 +203,16 @@ export const POST: APIRoute = async ({ locals, request }) => {
       if (!b.submission_id || (b.decision !== "approved" && b.decision !== "rejected"))
         return json({ error: "Missing submission or decision" }, 400);
       const out = await reviewSubmission(user.id, b.submission_id, b.decision, String(b.note ?? "").slice(0, 1000));
-      await logAdmin(user.id, `quest.${b.decision}`, b.submission_id, String(b.note ?? ""), String(b.note ?? ""));
+      // Audit log entry behind waitUntil: still written, no longer
+      // serial after the review write (audit §6).
+      defer(logAdmin(user.id, `quest.${b.decision}`, b.submission_id, String(b.note ?? ""), String(b.note ?? "")));
       return json(out);
     }
     if (body.action === "report-content") {
       const b = body as { target_type?: string; target_id?: string; reason?: string };
       if ((b.target_type !== "post" && b.target_type !== "comment") || !b.target_id)
         return json({ error: "Missing report target" }, 400);
-      return json(await reportContent(author, b.target_type, b.target_id, String(b.reason ?? "")));
+      return json(await reportContent(author, b.target_type, b.target_id, String(b.reason ?? ""), { defer }));
     }
     if (body.action === "mark-notifications-read") {
       return json(await markAllRead(user.id));

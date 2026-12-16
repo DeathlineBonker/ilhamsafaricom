@@ -105,6 +105,8 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
     </section>
   )}
   <script>
+    import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
+    import { renderExcerptHtml } from "../../../../plugins/community/src/portable";
     document.getElementById("write-review-open")?.addEventListener("click", (e) => {
       (e.currentTarget as HTMLElement).hidden = true;
       const form = document.getElementById("review-form") as HTMLFormElement;
@@ -119,12 +121,64 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
       e.preventDefault();
       const f = e.target as HTMLFormElement;
       const msg = document.getElementById("review-msg")!;
+      const submitBtn = f.querySelector<HTMLButtonElement>("button[type=submit]");
+      if (submitBtn?.disabled) return;
+      const data = new FormData(f);
+      const rating = Math.min(5, Math.max(1, Number(data.get("rating")) || 5));
+      const bodyText = String(data.get("body") ?? "").trim();
+      const bodyPt = String(data.get("body_pt") ?? "");
+      if (submitBtn) submitBtn.disabled = true;
+      msg.textContent = "Posting…";
       const res = await fetch("/api/community/feed", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "submit-review", rating: Number(new FormData(f).get("rating")), body: String(new FormData(f).get("body") ?? ""), body_pt: String(new FormData(f).get("body_pt") ?? "") }),
-      });
-      if (res.ok) location.reload(); else msg.textContent = "Could not post review.";
+        body: JSON.stringify({ action: "submit-review", rating, body: bodyText, body_pt: bodyPt }),
+      }).catch(() => null);
+      if (!res?.ok) {
+        msg.textContent = "Could not post review.";
+        if (submitBtn) submitBtn.disabled = false;
+        return;
+      }
+      // Insert (or refresh, on resubmit) the review in place and close
+      // the form — no page reload. Author name/avatar are not known
+      // client-side, so the fresh card is labelled "You".
+      const list = document.getElementById("review-list");
+      const existing = list?.querySelector<HTMLElement>("[data-own-review]") ?? null;
+      const article = existing ?? document.createElement("article");
+      article.className = "review";
+      article.dataset.ownReview = "";
+      article.hidden = false;
+      article.replaceChildren();
+      const wrap = document.createElement("div");
+      const head = document.createElement("p");
+      head.className = "review-head";
+      const name = document.createElement("strong");
+      name.textContent = "You";
+      const starSpan = document.createElement("span");
+      starSpan.setAttribute("aria-label", `${rating} of 5`);
+      starSpan.textContent = "★".repeat(rating) + "☆".repeat(5 - rating);
+      head.appendChild(name); head.appendChild(document.createTextNode(" ")); head.appendChild(starSpan);
+      const body = document.createElement("div");
+      body.className = "review-body rich-body";
+      body.innerHTML = renderExcerptHtml(bodyText, bodyPt, 1000);
+      const date = document.createElement("p");
+      date.className = "review-date";
+      date.textContent = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+      wrap.appendChild(head); wrap.appendChild(body); wrap.appendChild(date);
+      article.appendChild(wrap);
+      if (!existing && list) {
+        list.insertBefore(article, list.firstChild);
+        document.querySelector(".review-empty")?.remove();
+        const heading = document.querySelector(".reviews-head h3");
+        const n = parseInt(heading?.textContent ?? "", 10);
+        if (heading && Number.isFinite(n)) heading.textContent = `${n + 1} review${n + 1 === 1 ? "" : "s"}`;
+      }
+      f.hidden = true;
+      const prompt = document.getElementById("write-review-open") as HTMLElement | null;
+      if (prompt) prompt.hidden = false;
+      msg.textContent = "";
+      if (submitBtn) submitBtn.disabled = false;
+      actionFeedback(res, "Review posted.");
     });
   </script>
 </CommunityLayout>

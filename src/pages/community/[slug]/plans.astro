@@ -110,7 +110,7 @@ const benefitLines = (slot: "standard"|"premium"|"vip"): string[] => {
   </div>}
   <div class="plans">
     {visible.map((tier) => (
-      <div class:list={["plan", tier.slot === "premium" && soldSlots.length > 1 && "plan--popular"]}>
+      <div class:list={["plan", tier.slot === "premium" && soldSlots.length > 1 && "plan--popular"]} data-plan-slot={tier.slot}>
         {tier.slot === "premium" && soldSlots.length > 1 && <span class="plan__badge">Most popular</span>}
         <p class="plan__name">{TIER_LABELS[tier.slot]}</p>
         {PERIODS.map((period, i) => { const price = priceLabel(tier.slot, period.key); return (
@@ -136,9 +136,9 @@ const benefitLines = (slot: "standard"|"premium"|"vip"): string[] => {
           </form>
         )}
         {user && isActiveMember && current === tier.slot ? (
-          <span class="plan__current">Current plan{plan?.expires_at ? ` · until ${longDate(plan.expires_at)}` : tier.slot!=="standard" ? " · Lifetime" : ""}{plan?.read_only ? " · read-only grace" : ""}</span>
+          <span class="plan__current" data-plan-status>Current plan{plan?.expires_at ? ` · until ${longDate(plan.expires_at)}` : tier.slot!=="standard" ? " · Lifetime" : ""}{plan?.read_only ? " · read-only grace" : ""}</span>
         ) : user && isActiveMember && plan?.pending_tier === tier.slot ? (
-          <span class="plan__current">Scheduled · from {longDate(plan.pending_starts_at!)}</span>
+          <span class="plan__current" data-plan-status>Scheduled · from {longDate(plan.pending_starts_at!)}</span>
         ) : user && isActiveMember && tier.slot === "standard" && current !== "standard" ? (
           <button type="button" class="plan__join" id="downgrade-standard">Downgrade</button>
         ) : user && isActiveMember && tier.slot !== "standard" && (!soldSlots.includes(tier.slot) || !offers.some(o=>o.tier===tier.slot&&o.price_idr>0)) ? (
@@ -163,7 +163,7 @@ const benefitLines = (slot: "standard"|"premium"|"vip"): string[] => {
   )}
     <p class="plans-foot">No auto-renew.</p>
   {user && isActiveMember && plan?.pending_tier && (
-    <p class="plans-foot">{TIER_LABELS[plan.pending_tier]} starts {longDate(plan.pending_starts_at!)}.
+    <p class="plans-foot" data-pending-foot>{TIER_LABELS[plan.pending_tier]} starts {longDate(plan.pending_starts_at!)}.
       <button type="button" id="cancel-pending" class="plan__join">Cancel</button>
       <span id="pending-msg" role="status"></span></p>
   )}
@@ -181,6 +181,7 @@ const benefitLines = (slot: "standard"|"premium"|"vip"): string[] => {
 </CommunityLayout>
 
 <script>
+  import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
   // Global billing toggle: one period decision, every card updates.
   const periodBtns = [...document.querySelectorAll<HTMLButtonElement>("[data-period-btn]")];
   const setPeriod = (period: string) => {
@@ -217,29 +218,124 @@ const benefitLines = (slot: "standard"|"premium"|"vip"): string[] => {
   periodBtns.forEach((b) => b.addEventListener("click", () => setPeriod(b.dataset.periodBtn ?? "monthly")));
   const postPayment = async (body: Record<string, unknown>) => {
     const res = await fetch("/api/community/plan", { method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" }, body: JSON.stringify(body) });
-    return { res, out: (await res.json().catch(() => ({}))) as { error?: string } };
+    return { res, out: (await res.json().catch(() => ({}))) as {
+      error?: string;
+      plan?: { tier?: string; expires_at?: string | null; pending_tier?: string | null; pending_starts_at?: string | null };
+      tier?: string; tier_expires_at?: string | null;
+    } };
   };
-  document.getElementById("downgrade-standard")?.addEventListener("click", async () => {
+  // In-place plan state: cards are identifiable by slot, so downgrade /
+  // trial / cancel repaint banners and buttons instead of reloading.
+  const fmtDay = (iso?: string | null) => iso
+    ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(new Date(iso)) : "";
+  const cardFor = (slot: string) => document.querySelector<HTMLElement>(`[data-plan-slot="${slot}"]`);
+  const setCardStatus = (slot: string, text: string | null) => {
+    const card = cardFor(slot);
+    if (!card) return;
+    card.querySelector("[data-plan-status]")?.remove();
+    card.querySelector("#downgrade-standard")?.remove();
+    if (!text) return;
+    const span = document.createElement("span");
+    span.className = "plan__current";
+    span.dataset.planStatus = "";
+    span.textContent = text;
+    card.appendChild(span);
+  };
+  const setCtaLabel = (slot: string, label: string) => {
+    const btn = cardFor(slot)?.querySelector<HTMLButtonElement>("[data-plan-cta]");
+    if (!btn) return;
+    btn.dataset.ctaLabel = label;
+    if (!btn.disabled) btn.textContent = label;
+  };
+  const bindDowngrade = (btn: HTMLButtonElement) => btn.addEventListener("click", async () => {
     const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
-    const immediate = await confirmDialog({ title: "Downgrade to Standard after your current plan ends?", body: "Scheduled keeps your paid time. Choose immediate instead to forfeit it.", confirmLabel: "Schedule downgrade", cancelLabel: "Immediate instead" });
-    if (immediate) {
+    const scheduled = await confirmDialog({ title: "Downgrade to Standard after your current plan ends?", body: "Scheduled keeps your paid time. Choose immediate instead to forfeit it.", confirmLabel: "Schedule downgrade", cancelLabel: "Immediate instead" });
+    if (scheduled) {
+      btn.disabled = true;
       const { res, out } = await postPayment({ action: "schedule-downgrade", downgrade_mode: "scheduled" });
-      if (res.ok) location.reload(); else alert(out.error ?? "Could not schedule downgrade.");
+      if (res.ok) {
+        const from = fmtDay(out.plan?.pending_starts_at);
+        setCardStatus("standard", from ? `Scheduled · from ${from}` : "Scheduled");
+        actionFeedback(res, from ? `Downgrade scheduled — Standard starts ${from}.` : "Downgrade scheduled.");
+      } else { btn.disabled = false; alert(out.error ?? "Could not schedule downgrade."); }
       return;
     }
     if (!(await confirmDialog({ title: "Downgrade to Standard NOW?", body: "Your remaining paid time is forfeited. This cannot be undone.", confirmLabel: "Downgrade now", danger: true }))) return;
+    btn.disabled = true;
     const { res, out } = await postPayment({ action: "schedule-downgrade", downgrade_mode: "immediate" });
-    if (res.ok) location.reload(); else alert(out.error ?? "Could not downgrade.");
+    if (res.ok) {
+      setCardStatus("standard", "Current plan");
+      ["premium", "vip"].forEach((slot) => {
+        const status = cardFor(slot)?.querySelector("[data-plan-status]");
+        if (status?.textContent?.startsWith("Current plan")) {
+          setCardStatus(slot, null);
+          setCtaLabel(slot, "Upgrade");
+        }
+      });
+      document.querySelector("[data-pending-foot]")?.remove();
+      actionFeedback(res, "You're now on Standard.");
+    } else { btn.disabled = false; alert(out.error ?? "Could not downgrade."); }
   });
-  document.getElementById("cancel-pending")?.addEventListener("click", async () => {
+  const downgradeBtn = document.getElementById("downgrade-standard") as HTMLButtonElement | null;
+  if (downgradeBtn) bindDowngrade(downgradeBtn);
+  const addDowngradeButton = () => {
+    const card = cardFor("standard");
+    if (!card || card.querySelector("#downgrade-standard")) return;
+    card.querySelector("[data-plan-status]")?.remove();
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "plan__join";
+    b.id = "downgrade-standard";
+    b.textContent = "Downgrade";
+    card.appendChild(b);
+    bindDowngrade(b);
+  };
+  document.getElementById("cancel-pending")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    if (btn.disabled) return;
+    btn.disabled = true;
     const { res, out } = await postPayment({ action: "cancel-pending" });
-    if (res.ok) location.reload();
-    else { const m = document.getElementById("pending-msg"); if (m) m.textContent = out.error ?? "Could not cancel."; }
+    if (res.ok) {
+      const foot = document.querySelector<HTMLElement>("[data-pending-foot]");
+      if (foot) foot.textContent = "Scheduled change cancelled. Your current plan continues.";
+      ["standard", "premium", "vip"].forEach((slot) => {
+        const status = cardFor(slot)?.querySelector("[data-plan-status]");
+        if (!status?.textContent?.startsWith("Scheduled")) return;
+        // A cancelled Standard downgrade can be offered again right
+        // away; a cancelled paid schedule loses its label (its
+        // checkout form returns on the next natural load).
+        if (slot === "standard") addDowngradeButton(); else status.remove();
+      });
+      actionFeedback(res, "Scheduled change cancelled.");
+    } else {
+      const m = document.getElementById("pending-msg");
+      if (m) m.textContent = out.error ?? "Could not cancel.";
+      btn.disabled = false;
+    }
   });
-  document.getElementById("trial-btn")?.addEventListener("click", async () => {
+  document.getElementById("trial-btn")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
     const msg = document.getElementById("trial-msg");
-    const res = await fetch("/api/community/plan", { method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" }, body: JSON.stringify({ action: "start-trial" }) });
-    if (res.ok) location.reload(); else if (msg) msg.textContent = "Trial unavailable.";
+    if (btn.disabled) return;
+    btn.disabled = true;
+    if (msg) msg.textContent = "Starting…";
+    const { res, out } = await postPayment({ action: "start-trial" });
+    if (res.ok) {
+      const tier = out.tier ?? "";
+      const label = tier === "vip" ? "VIP" : "Premium";
+      const until = fmtDay(out.tier_expires_at);
+      btn.textContent = `Trial active · ${label}${until ? ` until ${until}` : ""}`;
+      if (msg) msg.textContent = "Enjoy — no auto-renew.";
+      if (tier) {
+        setCardStatus(tier, `Current plan${until ? ` · until ${until}` : ""}`);
+        setCtaLabel(tier, "Extend");
+        addDowngradeButton();
+      }
+      actionFeedback(res, `${label} trial started.`);
+    } else {
+      btn.disabled = false;
+      if (msg) msg.textContent = out.error ?? "Trial unavailable.";
+    }
   });
   document.getElementById("leave-open")?.addEventListener("click", async () => {
     const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");

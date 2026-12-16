@@ -71,92 +71,178 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
   import { initEditor } from "../../../plugins/community/src/editor-loader";
   import type { Wysiwyg } from "../../../plugins/community/src/wysiwyg";
   import { actionFeedback, reportWithReason } from "../../../plugins/community/src/postcard-actions";
-  document.querySelectorAll("[data-report-comment]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const el = btn as HTMLButtonElement;
-      el.disabled = true;
-      const ok = await reportWithReason("comment", el.dataset.reportComment ?? "");
-      el.textContent = ok ? "Reported" : "Report";
-      el.disabled = ok;
-    });
-  });
   import { renderBodyHtml } from "../../../plugins/community/src/portable";
-  const form = document.getElementById("comment-form") as HTMLFormElement | null;
-  document.querySelectorAll("[data-reply]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (!form) return;
-      (form.elements.namedItem("parent_id") as HTMLInputElement).value =
-        (btn as HTMLElement).dataset.reply ?? "";
-      form.dataset.parent = (btn as HTMLElement).dataset.reply ?? "";
-      (form.querySelector(".replying") as HTMLElement).hidden = false;
-      (form.querySelector(".replying__name") as HTMLElement).textContent = (btn as HTMLElement).dataset.replyName ?? "";
-      void ensureEditor().then((e) => e?.focus());
-    });
-  });
-  const clearReply = () => {
-    if (!form) return;
-    (form.elements.namedItem("parent_id") as HTMLInputElement).value = "";
-    delete form.dataset.parent;
-    (form.querySelector(".replying") as HTMLElement).hidden = true;
-    (form.querySelector(".replying__name") as HTMLElement).textContent = "";
-  };
-  document.getElementById("reply-cancel")?.addEventListener("click", clearReply);
-  document.querySelectorAll("[data-like-comment]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const el = btn as HTMLButtonElement;
-      if (el.disabled) return;
-      el.disabled = true;
-      const res = await fetch("/api/community/feed", {
-        method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "toggle-like", target_type: "comment", target_id: el.dataset.likeComment }),
-      });
-      const out = (await res.clone().json().catch(() => null)) as { like_count?: number; error?: string } | null;
-      if (!res.ok) actionFeedback(res, out?.error || "Like failed. Try again.");
-      if (res.ok && out) (el.querySelector("span") as HTMLElement).textContent = String(out.like_count);
-      el.disabled = false;
-    });
-  });
-  // ED-34: editor chunk loads on first intent, not page load.
-  const editorEl = form?.querySelector("[data-wys]") as HTMLElement | null;
-  let editor: Wysiwyg | null = null;
-  const ensureEditor = async () => {
-    if (!editor && editorEl) editor = await initEditor(editorEl).catch(() => null);
-    return editor;
-  };
-  let sending = false;
-  form?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (sending) return;
-    sending = true;
-    const submitBtn = form.querySelector("button[type=submit]") as HTMLButtonElement;
-    submitBtn.disabled = true;
-    await ensureEditor();
-    const data = new FormData(form);
-    const note = form.querySelector(".form-note") as HTMLElement;
-    const res = await fetch("/api/community/feed", {
+  // Perf Stage A/B: delegated once, optimistic, zero reload. Fragment
+  // scripts load a single time; listeners serve every post opened.
+  const w = window as unknown as { __cmCommentsBound?: boolean };
+  if (!w.__cmCommentsBound) {
+    w.__cmCommentsBound = true;
+    const editors = new WeakMap<HTMLElement, Wysiwyg>();
+    const api = (body: Record<string, unknown>) => fetch("/api/community/feed", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-      body: JSON.stringify({
-        action: "create-comment",
-        post_id: form.dataset.post,
-        parent_id: data.get("parent_id") || undefined,
-        body: editor?.getText() ?? data.get("body"),
-        body_pt: String(data.get("body_pt") ?? ""),
-      }),
+      body: JSON.stringify(body),
+    }).catch(() => null);
+    const invalidate = () => document.dispatchEvent(new CustomEvent("cm:post-invalidate"));
+    const ensureEditor = async (form: HTMLFormElement) => {
+      const el = form.querySelector<HTMLElement>("[data-wys]");
+      if (!el) return null;
+      let editor = editors.get(el) ?? null;
+      if (!editor) { editor = await initEditor(el).catch(() => null); if (editor) editors.set(el, editor); }
+      return editor;
+    };
+    const clearReply = (form: HTMLFormElement) => {
+      (form.elements.namedItem("parent_id") as HTMLInputElement).value = "";
+      delete form.dataset.parent;
+      (form.querySelector(".replying") as HTMLElement).hidden = true;
+      (form.querySelector(".replying__name") as HTMLElement).textContent = "";
+    };
+    document.addEventListener("click", async (e) => {
+      const target = e.target as HTMLElement;
+      const form = document.getElementById("comment-form") as HTMLFormElement | null;
+      const replyBtn = target.closest<HTMLButtonElement>("[data-reply]");
+      if (replyBtn && form) {
+        (form.elements.namedItem("parent_id") as HTMLInputElement).value = replyBtn.dataset.reply ?? "";
+        form.dataset.parent = replyBtn.dataset.reply ?? "";
+        (form.querySelector(".replying") as HTMLElement).hidden = false;
+        (form.querySelector(".replying__name") as HTMLElement).textContent = replyBtn.dataset.replyName ?? "";
+        void ensureEditor(form).then((ed) => ed?.focus());
+        return;
+      }
+      if (target.closest("#reply-cancel") && form) { clearReply(form); return; }
+      const likeBtn = target.closest<HTMLButtonElement>("[data-like-comment]");
+      if (likeBtn && !likeBtn.disabled) {
+        const span = likeBtn.querySelector("span");
+        const prev = Number(span?.textContent ?? 0);
+        const wasPressed = likeBtn.getAttribute("aria-pressed") === "true";
+        if (span) span.textContent = String(prev + (wasPressed ? -1 : 1));
+        likeBtn.setAttribute("aria-pressed", wasPressed ? "false" : "true");
+        likeBtn.disabled = true;
+        const res = await api({ action: "toggle-like", target_type: "comment", target_id: likeBtn.dataset.likeComment });
+        const out = (await res?.clone().json().catch(() => null)) as { like_count?: number; error?: string } | null;
+        if (res?.ok && out?.like_count !== undefined && span) span.textContent = String(out.like_count);
+        else if (!res?.ok) {
+          if (span) span.textContent = String(prev);
+          likeBtn.setAttribute("aria-pressed", wasPressed ? "true" : "false");
+          actionFeedback(res, out?.error || "Like failed. Try again.");
+        }
+        likeBtn.disabled = false;
+        return;
+      }
+      const reportBtn = target.closest<HTMLButtonElement>("[data-report-comment]");
+      if (reportBtn && !reportBtn.disabled) {
+        reportBtn.disabled = true;
+        const ok = await reportWithReason("comment", reportBtn.dataset.reportComment ?? "");
+        reportBtn.textContent = ok ? "Reported" : "Report";
+        reportBtn.disabled = ok;
+        return;
+      }
+      const pinBtn = target.closest<HTMLButtonElement>("[data-pin-comment]");
+      if (pinBtn && !pinBtn.disabled) {
+        const wasPinned = pinBtn.dataset.pinned === "1";
+        const commentEl = pinBtn.closest(".comment");
+        pinBtn.dataset.pinned = wasPinned ? "0" : "1";
+        pinBtn.textContent = wasPinned ? "Pin" : "Unpin";
+        const badge = commentEl?.querySelector(".comment__pinned");
+        if (!wasPinned && !badge) {
+          const b = document.createElement("span");
+          b.className = "comment__pinned"; b.textContent = "📌 Pinned";
+          commentEl?.querySelector("time")?.insertAdjacentElement("afterend", b);
+        } else if (wasPinned) badge?.remove();
+        pinBtn.disabled = true;
+        const res = await api({ action: "pin-comment",
+          post_id: form?.dataset.post ?? document.querySelector("[data-post]")?.getAttribute("data-post"),
+          comment_id: wasPinned ? null : pinBtn.dataset.pinComment });
+        if (res?.ok) invalidate();
+        else {
+          pinBtn.dataset.pinned = wasPinned ? "1" : "0";
+          pinBtn.textContent = wasPinned ? "Unpin" : "Pin";
+          actionFeedback(res, "Pin failed.");
+        }
+        pinBtn.disabled = false;
+        return;
+      }
+      const editBtn = target.closest<HTMLButtonElement>("[data-edit-comment]");
+      if (editBtn && !editBtn.disabled) {
+        const para = editBtn.closest(".comment")?.querySelector<HTMLElement>(".comment__body");
+        if (!para) return;
+        const original = para;
+        const wrap = document.createElement("div");
+        wrap.dataset.wys = ""; wrap.dataset.label = "Edit comment"; wrap.dataset.name = "body";
+        if (para.dataset.rawPt) wrap.dataset.pt = para.dataset.rawPt;
+        wrap.textContent = para.dataset.raw ?? para.textContent ?? "";
+        para.replaceWith(wrap);
+        wrap.dataset.surface = "comment-edit";
+        wrap.dataset.contentId = editBtn.dataset.editComment ?? "";
+        const editEditor = await initEditor(wrap);
+        editEditor.focus();
+        const saveBtn = document.createElement("button");
+        saveBtn.textContent = "Save"; saveBtn.type = "button";
+        const cancelBtn = document.createElement("button");
+        cancelBtn.textContent = "Cancel"; cancelBtn.type = "button";
+        wrap.insertAdjacentElement("afterend", cancelBtn);
+        wrap.insertAdjacentElement("afterend", saveBtn);
+        const restore = (html?: string, raw?: string, rawPt?: string) => {
+          const div = document.createElement("div");
+          div.className = "rich-body comment__body";
+          div.dataset.raw = raw ?? original.dataset.raw ?? "";
+          div.dataset.rawPt = rawPt ?? original.dataset.rawPt ?? "";
+          div.innerHTML = html ?? original.innerHTML;
+          wrap.replaceWith(div);
+          saveBtn.remove(); cancelBtn.remove();
+        };
+        cancelBtn.addEventListener("click", () => restore(), { once: true });
+        saveBtn.addEventListener("click", async () => {
+          const next = editEditor.getText();
+          if (!next.trim()) { restore(); return; }
+          editBtn.disabled = true; saveBtn.disabled = true;
+          const bodyPt = wrap.querySelector<HTMLInputElement>("input[name=body_pt]")?.value ?? "";
+          const res = await api({ action: "edit-comment", comment_id: editBtn.dataset.editComment, body: next, body_pt: bodyPt });
+          if (res?.ok) {
+            const out = (await res.clone().json().catch(() => null)) as { status?: string } | null;
+            if (out?.status === "pending") { restore(); actionFeedback(res, "Your edit is waiting for moderator approval."); }
+            else restore(renderBodyHtml(next, bodyPt), next, bodyPt);
+            invalidate();
+          } else { restore(); actionFeedback(res, "Edit failed. Try again."); }
+          editBtn.disabled = false;
+        }, { once: true });
+        return;
+      }
+      const delBtn = target.closest<HTMLButtonElement>("[data-delete-comment]");
+      if (delBtn && !delBtn.disabled) {
+        const { confirmDialog } = await import("../../../plugins/community/src/confirm-dialog");
+        if (!(await confirmDialog({ title: "Delete this comment?", confirmLabel: "Delete comment", danger: true }))) return;
+        const el = delBtn.closest<HTMLElement>(".comment");
+        if (el) el.hidden = true;
+        delBtn.disabled = true;
+        const res = await api({ action: "delete-comment", comment_id: delBtn.dataset.deleteComment });
+        if (res?.ok) { el?.remove(); invalidate(); }
+        else { if (el) el.hidden = false; delBtn.disabled = false; actionFeedback(res, "Delete failed."); }
+      }
     });
-    const out = (await res.json().catch(() => ({}))) as { status?: string; error?: string };
-    if (res.ok && out.status === "published") {
+    document.addEventListener("submit", async (e) => {
+      const form = e.target as HTMLFormElement;
+      if (form.id !== "comment-form") return;
+      e.preventDefault();
+      if (form.dataset.sending) return;
+      form.dataset.sending = "1";
+      const submitBtn = form.querySelector("button[type=submit]") as HTMLButtonElement;
+      submitBtn.disabled = true;
+      const editor = await ensureEditor(form);
+      const data = new FormData(form);
+      const note = form.querySelector(".form-note") as HTMLElement;
+      const bodyText = editor?.getText() ?? String(data.get("body") ?? "");
+      const bodyPt = String(data.get("body_pt") ?? "");
+      // Optimistic comment paints before the server answers; a
+      // moderation hold or failure removes it again.
       const div = document.createElement("div");
       div.className = form.dataset.parent ? "comment comment--reply" : "comment";
       const who = document.createElement("strong");
       who.textContent = form.dataset.viewer || "You";
-      // Same PT render as the server (ED-30): no plain-linkify flash
-      // that changes shape after reload.
       const para = document.createElement("div");
       para.className = "rich-body comment__body";
-      para.dataset.raw = editor?.getText() ?? String(data.get("body") ?? "");
-      para.dataset.rawPt = String(data.get("body_pt") ?? "");
-      para.innerHTML = renderBodyHtml(para.dataset.raw, para.dataset.rawPt);
+      para.dataset.raw = bodyText; para.dataset.rawPt = bodyPt;
+      para.innerHTML = renderBodyHtml(bodyText, bodyPt);
       const inner = document.createElement("div");
       inner.appendChild(who); inner.appendChild(para);
       div.appendChild(inner);
@@ -165,77 +251,21 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
       const parentEl = parentBtn?.closest(".comment")?.querySelector(":scope > div");
       if (parentEl) parentEl.appendChild(div);
       else form.parentNode?.insertBefore(div, form);
-      form.reset(); editor?.clear();
-      clearReply();
-      note.hidden = true;
-    } else {
-      note.hidden = false;
-      note.textContent = res.ok ? "Waiting for approval." : (out.error ?? "Failed.");
-      if (res.ok) { form.reset(); editor?.clear(); clearReply(); }
-    }
-    sending = false;
-    submitBtn.disabled = false;
-  });
-
-  document.querySelectorAll("[data-pin-comment]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const el = btn as HTMLButtonElement;
-      if (el.disabled) return;
-      el.disabled = true;
-      const res = await fetch("/api/community/feed", { method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "pin-comment", post_id: form?.dataset.post ?? document.querySelector("[data-post]")?.getAttribute("data-post"),
-          comment_id: el.dataset.pinned === "1" ? null : el.dataset.pinComment }) });
-      if (res.ok) location.reload(); else el.disabled = false;
-    });
-  });
-  document.querySelectorAll("[data-edit-comment]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const el = btn as HTMLButtonElement;
-      const para = el.closest(".comment")?.querySelector<HTMLElement>(".comment__body");
-      if (!para || el.disabled) return;
-      const wrap = document.createElement("div");
-      wrap.dataset.wys = ""; wrap.dataset.label = "Edit comment";
-      // Prefill from PT (ED-28); plain text stays as the legacy
-      // fallback. data-name makes the editor emit named body/body_pt
-      // hidden inputs, so the edited PT is actually submitted.
-      wrap.dataset.name = "body";
-      if (para.dataset.rawPt) wrap.dataset.pt = para.dataset.rawPt;
-      wrap.textContent = para.dataset.raw ?? para.textContent ?? "";
-      para.replaceWith(wrap);
-      wrap.dataset.surface = "comment-edit";
-      wrap.dataset.contentId = el.dataset.editComment ?? "";
-      const editEditor = await initEditor(wrap);
-      editEditor.focus();
-      const saveBtn = document.createElement("button"); saveBtn.textContent = "Save"; saveBtn.type = "button";
-      wrap.insertAdjacentElement("afterend", saveBtn);
-      const next = await new Promise<string>((resolve) => saveBtn.addEventListener("click", () => resolve(editEditor.getText()), { once: true }));
-      if (!next.trim()) { location.reload(); return; }
-      el.disabled = true; saveBtn.disabled = true;
-      const res = await fetch("/api/community/feed", { method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "edit-comment", comment_id: el.dataset.editComment, body: next, body_pt: wrap.querySelector<HTMLInputElement>("input[name=body_pt]")?.value ?? "" }) });
-      if (res.ok) {
-        const out = (await res.clone().json().catch(() => null)) as { status?: string } | null;
-        if (out?.status === "pending") alert("Your edit is waiting for moderator approval.");
-        location.reload();
+      const res = await api({ action: "create-comment", post_id: form.dataset.post,
+        parent_id: data.get("parent_id") || undefined, body: bodyText, body_pt: bodyPt });
+      const out = (await res?.clone().json().catch(() => ({}))) as { status?: string; error?: string } | null;
+      if (res?.ok && out?.status === "published") {
+        form.reset(); editor?.clear(); clearReply(form); note.hidden = true; invalidate();
+      } else {
+        div.remove();
+        note.hidden = false;
+        note.textContent = res?.ok ? "Waiting for approval." : (out?.error ?? "Failed.");
+        if (res?.ok) { form.reset(); editor?.clear(); clearReply(form); }
       }
-      el.disabled = false;
+      delete form.dataset.sending;
+      submitBtn.disabled = false;
     });
-  });
-  document.querySelectorAll("[data-delete-comment]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const el = btn as HTMLButtonElement;
-      if (el.disabled) return;
-      const { confirmDialog } = await import("../../../plugins/community/src/confirm-dialog");
-      if (!(await confirmDialog({ title: "Delete this comment?", confirmLabel: "Delete comment", danger: true }))) return;
-      el.disabled = true;
-      const res = await fetch("/api/community/feed", { method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "delete-comment", comment_id: el.dataset.deleteComment }) });
-      if (res.ok) el.closest(".comment")?.remove(); else el.disabled = false;
-    });
-  });
+  }
 </script>
 
 <style>
