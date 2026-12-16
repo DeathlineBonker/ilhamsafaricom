@@ -128,9 +128,9 @@ describe("R3 mention validation (ED-19/ED-20/ED-21)", () => {
 });
 
 describe("R2/R3 wiring (source contract)", () => {
-  test("modal 840px, mobile sheet, sticky head/footer, draft + title count", () => {
+  test("modal 960px, mobile sheet, sticky head/footer, draft + title count", () => {
     const feed = src("src/pages/community/[slug]/index.astro");
-    expect(feed).toContain("width: min(840px, calc(100vw - 32px))");
+    expect(feed).toContain("width: min(960px, calc(100vw - 32px))");
     expect(feed).toContain(".composer-dialog{width:100vw");
     expect(feed).toContain("height:100dvh");
     expect(feed).toContain("position: sticky; top: 0");
@@ -140,7 +140,7 @@ describe("R2/R3 wiring (source contract)", () => {
     expect(feed).toContain('e.key === "Enter"'); // Cmd/Ctrl+Enter post
     expect(feed).not.toContain("data-media=");
   });
-  test("editor: suggestion menus, bubble, listbox ARIA, one + button, help", () => {
+  test("editor: suggestion menus, bubble, listbox ARIA, slash only, no +/? buttons", () => {
     const wys = src("plugins/community/src/wysiwyg.ts");
     expect(wys).toContain('char: "/"');
     expect(wys).toContain('char: "@"');
@@ -148,8 +148,8 @@ describe("R2/R3 wiring (source contract)", () => {
     expect(wys).toContain('role", "listbox"');
     expect(wys).toContain("aria-activedescendant");
     expect(wys).toContain("No results");
-    expect(wys).toContain('plusBtn.textContent = "+"');
-    expect(wys).toContain("Keyboard shortcuts");
+    expect(wys).not.toContain("plusBtn");
+    expect(wys).not.toContain("helpBtn");
     expect(wys).toContain('action: "member-search"');
     expect(wys).toContain("Remove link");
   });

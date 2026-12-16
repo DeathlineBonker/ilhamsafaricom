@@ -97,12 +97,10 @@ const benefitLines = (slot: "standard"|"premium"|"vip"): string[] => {
   activeTab="plans"
   rail={false}
 >
-  {(user?.role ?? 0) >= 20 && (
-    <div class="staff-bar">
-      <a class="staff-btn staff-btn--primary" href={`${COMMUNITY_PATH}/manage#plans`}>Edit plans</a>
-      </div>
-  )}
-  <h2 class="plans-title">Plans</h2>
+  <div class="plans-head">
+    <h2 class="plans-title">Plans</h2>
+    {(user?.role ?? 0) >= 20 && <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#plans`}>Edit plans</a>}
+  </div>
   {PERIODS.length > 1 && <div class="billing-toggle" role="group" aria-label="Billing period">
     {PERIODS.map((period, i) => (
       <button type="button" class="billing-toggle__btn" data-period-btn={period.key} aria-pressed={i === 0 ? "true" : "false"}>
@@ -123,7 +121,7 @@ const benefitLines = (slot: "standard"|"premium"|"vip"): string[] => {
         ); })}
         <ul class="plan__benefits">
           {benefitLines(tier.slot).map((b) => <li>✓ {b}</li>)}
-          {supplementaryBenefits(tier.benefits, benefits?.[tier.slot]?.lines ?? []).slice(0, 2).map((b) => <li>✓ {b}</li>)}
+          {supplementaryBenefits(tier.benefits, benefits?.[tier.slot]?.lines ?? []).filter((b) => !/\bcourses?\b|\bcategories\b|\bquests?\b|\bevents?\b/i.test(b) || !benefitLines(tier.slot).some((x) => /course|categor|quest|event/i.test(x))).slice(0, 2).map((b) => <li>✓ {b}</li>)}
         </ul>
         {user && isActiveMember && soldSlots.includes(tier.slot) && plan?.pending_tier !== tier.slot && tierOffers(tier.slot).length > 0 && (
           <form class="plan__offer-form" method="get" action={`${COMMUNITY_PATH}/checkout`} data-plan-form={tier.slot}>
@@ -269,9 +267,9 @@ const benefitLines = (slot: "standard"|"premium"|"vip"): string[] => {
 </script>
 
 <style>
-  .staff-bar { display: flex; gap: 10px; flex-wrap: wrap; max-width: 1080px; margin: 0 auto 18px; box-sizing: border-box; }
+  .plans-head { display: flex; gap: 14px; align-items: baseline; max-width: 1080px; margin: 0 auto 20px; box-sizing: border-box; } .plans-head .plans-title { margin: 0; }
   .staff-btn { padding: 6px 2px; color: inherit; opacity:.75; text-decoration: none; font-size: 14px; font-weight: 650; } .staff-btn:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
-  .staff-btn--primary { background: var(--color-highlight); border-color: var(--color-highlight); color: #1c1a18; }
+
   .plans-title { max-width: 1080px; margin: 0 auto 20px; box-sizing: border-box; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
   .plans { max-width: 1080px; width: 100%; margin: 6px auto 0; box-sizing: border-box; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 16px; }
   .plan { min-width: 0; box-sizing: border-box; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; }

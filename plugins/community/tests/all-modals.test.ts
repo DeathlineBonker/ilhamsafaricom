@@ -16,9 +16,9 @@ describe("all-modals audit fixes", () => {
     expect(layout.match(/translate:-50% -50%/g)).toHaveLength(1); // single global centering, no per-surface double translate
     expect(layout).toContain("overflow-x:hidden");
   });
-  test("escape inside post iframe closes modal via parent message", () => {
-    expect(post).toContain("cmPostEscape");
-    expect(layout).toContain("cmPostEscape");
+  test("post modal is native dialog, no iframe embed", () => {
+    expect(layout).toContain('id="cm-post-content"');
+    expect(layout).not.toContain("cm-post-frame");
   });
   test("composer escape closes, cancel confirms discard", () => {
     expect(index).toContain('dialog?.addEventListener("keydown"');
