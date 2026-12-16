@@ -51,7 +51,7 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
     // explicit fixed+inset+margin auto (UA dialog centering is not
     // relied on), fit-content height so margin auto centers vertically.
     expect(layout).toContain(
-      ".cm__settings{position:fixed;inset:0;margin:auto;height:fit-content;",
+      ".cm__settings{position:fixed;left:50%;top:50%;translate:-50% -50%;margin:0;height:fit-content;",
     );
   });
 

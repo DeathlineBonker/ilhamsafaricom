@@ -523,7 +523,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__bell-all{display:block;padding:10px 8px 4px;font-size:13.5px;font-weight:650;color:inherit}
   .cm__settings-btn{display:block;width:100%;margin-top:8px;padding:10px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:8px;background:none;color:inherit;font:inherit;font-size:13px;font-weight:750;letter-spacing:.04em;cursor:pointer}
   button.cm__upgrade{width:100%;border:0;font:inherit;cursor:pointer}
-  .cm__settings{position:fixed;inset:0;margin:auto;height:fit-content;max-height:calc(100dvh - 32px);width:min(680px,calc(100vw - 24px));padding:0;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:16px;background:var(--color-surface,#fff);color:inherit}
+  .cm__settings{position:fixed;left:50%;top:50%;translate:-50% -50%;margin:0;height:fit-content;max-height:calc(100dvh - 32px);width:min(680px,calc(100vw - 24px));padding:0;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:16px;background:var(--color-surface,#fff);color:inherit}
   .cm__settings::backdrop,.cm__post-modal::backdrop,.cm__lightbox::backdrop{background:rgb(0 0 0/.45)}
   .cm__dialog-x{position:absolute;top:10px;right:12px;z-index:2;width:40px;height:40px;border:0;border-radius:50%;background:color-mix(in srgb,currentColor 8%,transparent);color:inherit;font-size:22px;line-height:1;cursor:pointer}
   .cm__settings-nav{display:flex;gap:6px;padding:18px 56px 0 18px;flex-wrap:wrap}
@@ -542,7 +542,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__post-modal iframe{width:100%;height:100%;border:0;border-radius:16px;display:block}
   .cm__dialog-x--outside{top:0;left:-52px;right:auto;background:var(--color-surface,#fff)}
   @media (max-width:1024px){.cm__dialog-x--outside{left:auto;right:10px;top:10px}}
-  @media (max-width:640px){.cm__post-modal{width:100vw;height:100dvh;max-width:100vw;max-height:100dvh;border-radius:0}.cm__post-modal iframe{border-radius:0}.cm__settings{width:100vw;max-width:100vw;border-radius:16px 16px 0 0;margin-bottom:0}}
+  @media (max-width:640px){.cm__post-modal{width:100vw;height:100dvh;max-width:100vw;max-height:100dvh;border-radius:0}.cm__post-modal iframe{border-radius:0}.cm__settings{width:100vw;max-width:100vw;border-radius:16px 16px 0 0;margin-bottom:0;top:auto;bottom:0;left:0;translate:none}}
   .cm__lightbox{padding:0;border:0;background:transparent;max-width:calc(100vw - 24px)}
   .cm__lightbox img{max-width:100%;max-height:calc(100dvh - 48px);display:block;border-radius:10px}
 </style>
