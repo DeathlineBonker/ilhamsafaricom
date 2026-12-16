@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createPostSchema } from "../src/rules";
-import { popPlacement } from "../src/wysiwyg";
+import { popMaxHeight, popPlacement } from "../src/wysiwyg";
 const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
 
 describe("tahap2 feed composer modal 1:1 Skool", () => {
@@ -62,6 +62,32 @@ describe("tahap2 E2E feedback fixes", () => {
     const wys = src("plugins/community/src/wysiwyg.ts");
     expect(wys).toContain("placePop(true)");
     expect(wys).toContain('root.closest("dialog")');
+  });
+  test("media panel tracks dialog scroll, never flips over the Title", () => {
+    // Edge case: editor near the dialog bottom, plenty of room above.
+    // Soft preference falls back above (no Title surface); hard
+    // neverAbove (dialog / Title-above form) stays below at any
+    // scroll position, even with zero room below.
+    expect(popPlacement(400, 40, 66, true, 6, true)).toBe("below");
+    expect(popPlacement(400, 0, 66, true, 6, true)).toBe("below");
+    expect(popPlacement(400, -80, 66, false, 6, true)).toBe("below");
+    // Height cap has no 120px floor pushing past the dialog edge.
+    expect(popMaxHeight(500)).toBe(320);
+    expect(popMaxHeight(100)).toBe(100);
+    expect(popMaxHeight(10)).toBe(44);
+    expect(popMaxHeight(-50)).toBe(44);
+    const wys = src("plugins/community/src/wysiwyg.ts");
+    // Scroll/resize re-placement reuses the remembered intent
+    // (placePop() with no argument), it does not re-decide.
+    expect(wys).toContain("let popPreferBelow = false");
+    expect(wys).toContain('document.addEventListener("scroll", () => placePop()');
+    expect(wys).toContain('window.addEventListener("resize", () => placePop())');
+    // Title-above detection covers edit-post, not only the dialog.
+    expect(wys).toContain(`input[name="title"]`);
+    expect(wys).toContain("hasTitleAbove()");
+    // Opening reveals the panel by scrolling the dialog, not flipping.
+    expect(wys).toContain("revealPopInDialog()");
+    expect(wys).toContain("dialog.scrollTop += excess");
   });
   test("report dialog is centered in the viewport", () => {
     const actions = src("plugins/community/src/postcard-actions.ts");
