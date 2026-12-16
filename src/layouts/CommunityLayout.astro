@@ -296,7 +296,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     if (me?.open && !me.contains(e.target as Node)) me.open = false;
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && me?.open) me.open = false;
+    if (e.key === "Escape" && me?.open && !document.querySelector("dialog[open]")) me.open = false;
   });
   // Tabs: keep the active tab visible and fade the edge that can scroll.
   const tabs = document.querySelector<HTMLElement>(".cm__tabs");
@@ -319,7 +319,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     if (bell?.open && !bell.contains(e.target as Node)) bell.open = false;
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && bell?.open) bell.open = false;
+    if (e.key === "Escape" && bell?.open && !document.querySelector("dialog[open]")) bell.open = false;
   });
   document.querySelector("[data-bell-read]")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget as HTMLButtonElement;
@@ -660,7 +660,9 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
      overflows the viewport, and scrolls internally. */
   :global(.cm dialog){position:fixed;left:50%;top:50%;translate:-50% -50%;margin:0;max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);box-sizing:border-box;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
   :global(.cm dialog img),:global(.cm dialog iframe){max-width:100%}
-  :global(.cm dialog *){min-width:0}
+  :global(.cm dialog *){min-width:0;max-width:100%;overflow-wrap:anywhere}
+  :global(.cm dialog){width:min(560px,calc(100vw - 24px))}
+  :global(.cm dialog.composer-dialog){width:min(840px,calc(100vw - 24px))}
   @media (max-width:640px){
     :global(.cm dialog){width:calc(100vw - 16px)}
     .cm__post-modal{width:100vw;height:100dvh;max-width:100vw;max-height:100dvh}

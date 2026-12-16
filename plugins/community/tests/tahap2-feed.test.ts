@@ -67,6 +67,6 @@ describe("tahap2 E2E feedback fixes", () => {
   });
   test("report dialog is centered in the viewport", () => {
     const actions = src("plugins/community/src/postcard-actions.ts");
-    expect(actions).toContain("position:fixed;inset:0;margin:auto;height:fit-content");
+    expect(actions).toContain("position:fixed;left:50%;top:50%;translate:-50% -50%;margin:0;height:fit-content");
   });
 });

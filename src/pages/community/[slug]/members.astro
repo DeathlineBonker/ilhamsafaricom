@@ -225,7 +225,7 @@ const isStaff = (user?.role ?? 0) >= 20;
   .pager a { color: #2563eb; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; box-sizing: border-box; }
   .showing { text-align: center; opacity: 0.6; font-size: 13px; margin: 16px 0 0; }
   .profile__avatar { display: flex; justify-content: center; }
-  .profile { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 30px 28px; width: min(420px, calc(100vw - 32px)); position: fixed; inset: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 32px); overflow-y: auto; text-align: center; }
+  .profile { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 30px 28px; width: min(420px, calc(100vw - 32px)); position: fixed; left: 50%; top: 50%; translate: -50% -50%; margin: 0; height: fit-content; max-height: calc(100dvh - 32px); overflow-y: auto; text-align: center; }
   .profile::backdrop { background: rgba(20,18,16,0.55); }
   .profile h2 { margin: 14px 0 2px; font-size: 21px; overflow-wrap: anywhere; }
   .profile .role { margin: 0; }

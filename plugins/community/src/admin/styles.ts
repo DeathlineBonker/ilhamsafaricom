@@ -438,5 +438,7 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-window{width:100%;height:100dvh;max-height:none;border-radius:0;border:0}
 }
 
+
+.cm-skeleton{width:100%;box-sizing:border-box}.cm-skeleton__bar,.cm-skeleton__card{width:100%;box-sizing:border-box}.cm-root{max-width:100%;overflow-x:hidden}.cm-card{max-width:100%;box-sizing:border-box;overflow-x:auto}.cm-row-actions{flex-wrap:wrap;justify-content:flex-end}
 ` + richBodyCss.replaceAll(".rich-body", ".cm-root .rich-body");
 
