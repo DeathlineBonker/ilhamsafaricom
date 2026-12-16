@@ -71,9 +71,11 @@ export const POST: APIRoute = async ({ locals, request }) => {
     const out = await leaveCommunity(user.id);
     return json(out, out.ok ? 200 : 403);
   }
-  await ensureMember(COMMUNITY_ID, user);
   const author = { id: user.id, role: user.role ?? 10 };
   try {
+    // Moderation is staff work on existing members; ensureMember is a
+    // write per request and not needed there.
+    if (body.action !== "moderate") await ensureMember(COMMUNITY_ID, user);
     if (body.action === "member-search") {
       // @mention suggestion (ED-18): active members only, public fields
       // only, gated inside searchMembers. Query is capped server-side.
@@ -173,8 +175,10 @@ export const POST: APIRoute = async ({ locals, request }) => {
       if (!["approve", "hide", "trust", "restore", "dismiss"].includes(b.mod_action ?? "")
         || !["post", "comment", "member"].includes(b.target_type ?? "") || !b.target_id)
         return json({ error: "Missing moderation target" }, 400);
+      // skipQueue: the client updates optimistically and discards the
+      // queue — recomputing it was most of the approve latency.
       await moderate(b.mod_action as never, b.target_type as never, b.target_id, user.id,
-        { reason: b.reason ?? "", actorContext: actorCtx });
+        { reason: b.reason ?? "", actorContext: actorCtx, skipQueue: true });
       return json({ ok: true });
     }
     if (body.action === "review-quest") {

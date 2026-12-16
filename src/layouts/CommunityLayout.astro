@@ -399,30 +399,113 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       document.body.appendChild(el);
     });
   };
+  // Instant open: the feed card already carries author/title/body/
+  // image/counts, so the modal paints from that data in the same
+  // frame as the click; the full fragment (comments, actions) loads
+  // behind it and swaps in. Partials are also prefetched on hover/
+  // focus intent and cached, so repeat opens are instant too.
+  const postCache = new Map<string, Promise<string>>();
+  const fetchPostPartial = (slug: string) => {
+    let hit = postCache.get(slug);
+    if (!hit) {
+      hit = fetch(`${location.pathname}?post=${encodeURIComponent(slug)}&partial=1`,
+        { headers: { "X-Partial": "post" } }).then((r) => {
+          if (!r.ok) throw new Error("partial failed");
+          return r.text();
+        });
+      hit.catch(() => postCache.delete(slug));
+      postCache.set(slug, hit);
+    }
+    return hit;
+  };
+  const instantFromCard = (trigger: HTMLElement) => {
+    const card = trigger.closest("article.post, .pending__item");
+    if (!card || !postContent) return false;
+    const title = card.querySelector(".post__title, .pending__title")?.textContent?.trim();
+    if (!title) return false;
+    const wrap = document.createElement("div");
+    wrap.className = "cm-postmodal-content";
+    wrap.style.cssText = "padding:28px 36px 40px;box-sizing:border-box";
+    const author = card.querySelector(".post__author")?.textContent?.trim();
+    const meta = card.querySelector(".post__meta")?.textContent?.trim();
+    if (author) {
+      const head = document.createElement("p");
+      head.style.cssText = "margin:0;font-size:14px";
+      const strong = document.createElement("strong"); strong.textContent = author;
+      head.appendChild(strong);
+      if (meta) head.appendChild(document.createTextNode(` · ${meta}`));
+      wrap.appendChild(head);
+    }
+    const h = document.createElement("h2");
+    h.textContent = title;
+    h.style.cssText = "margin:14px 0 0;font-size:28px;font-weight:700;letter-spacing:-0.02em;line-height:1.2";
+    wrap.appendChild(h);
+    const thumb = card.querySelector<HTMLImageElement>(".post__thumb img");
+    if (thumb) {
+      const img = document.createElement("img");
+      img.src = thumb.currentSrc || thumb.src; img.alt = "";
+      img.style.cssText = "width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:14px;margin-top:18px;display:block";
+      wrap.appendChild(img);
+    }
+    const body = card.querySelector(".post__body, .pending__excerpt");
+    if (body) {
+      const div = document.createElement("div");
+      div.className = "rich-body";
+      div.style.cssText = "margin-top:18px;font-size:16px;line-height:1.7;max-width:68ch";
+      div.innerHTML = body.innerHTML;
+      wrap.appendChild(div);
+    }
+    const loading = document.createElement("p");
+    loading.textContent = "Loading comments…";
+    loading.style.cssText = "margin-top:28px;font-size:14px;opacity:.6";
+    wrap.appendChild(loading);
+    postContent.replaceChildren(wrap);
+    return true;
+  };
+  let openSeq = 0;
   const openPost = async (href: string, trigger: HTMLElement) => {
     if (!postModal || !postContent) return false;
     const slug = href.split("/").filter(Boolean).pop() ?? "";
+    const seq = ++openSeq;
     postTrigger = trigger;
-    postContent.innerHTML = '<p style="padding:28px 36px">Loading…</p>';
+    if (!instantFromCard(trigger))
+      postContent.innerHTML = '<p style="padding:28px 36px">Loading…</p>';
     if (!postModal.open) postModal.showModal();
+    postContent.scrollTop = 0;
     history.pushState({ cmPost: href }, "", href);
     postPushed = true;
     try {
-      const res = await fetch(`${location.pathname}?post=${encodeURIComponent(slug)}&partial=1`,
-        { headers: { "X-Partial": "post" } });
-      const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+      const doc = new DOMParser().parseFromString(await fetchPostPartial(slug), "text/html");
+      if (seq !== openSeq || !postModal.open) return true;
       const frag = doc.querySelector(".cm-postmodal-content");
       if (!frag) throw new Error("no fragment");
+      const top = postContent.scrollTop;
       postContent.replaceChildren(frag);
       runFragmentScripts(doc);
-      postContent.scrollTop = 0;
+      postContent.scrollTop = top;
     } catch {
-      postContent.innerHTML = '<p style="padding:28px 36px">Could not load this post. Close and try again.</p>';
+      if (seq === openSeq)
+        postContent.innerHTML = '<p style="padding:28px 36px">Could not load this post. Close and try again.</p>';
     }
     return true;
   };
+  // Prefetch on intent: hover/focus/touch-start on a post link warms
+  // the partial before the click lands.
+  const prefetchPost = (e: Event) => {
+    const a = (e.target as HTMLElement).closest?.("a[href]") as HTMLAnchorElement | null;
+    if (!a) return;
+    const url = new URL(a.href, location.href);
+    if (url.origin !== location.origin) return;
+    if (!/^\/community\/[^/]+\/feed\/[^/]+$/.test(url.pathname)) return;
+    void fetchPostPartial(url.pathname.split("/").filter(Boolean).pop() ?? "").catch(() => null);
+  };
+  document.addEventListener("pointerover", prefetchPost, { passive: true });
+  document.addEventListener("focusin", prefetchPost);
+  document.addEventListener("touchstart", prefetchPost, { passive: true });
   const closePost = () => { if (postModal?.open) postModal.close(); };
   postModal?.addEventListener("close", () => {
+    openSeq++;
+    postCache.clear(); // like/comment/edit inside must not replay stale
     if (postPushed) { postPushed = false; history.back(); }
     postTrigger?.focus();
   });

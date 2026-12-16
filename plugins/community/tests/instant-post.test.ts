@@ -1,0 +1,37 @@
+// @ts-ignore bun:test types are not in this project tsconfig
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+const index = read("../../../src/pages/community/[slug]/index.astro");
+const layout = read("../../../src/layouts/CommunityLayout.astro");
+const postModal = read("../../../src/components/community/PostModal.astro");
+const comment = read("../../../src/components/community/CommentThread.astro");
+const api = read("../../../src/pages/api/community/feed.ts");
+
+describe("instant post contract", () => {
+  test("comment input stretches to the right edge", () => {
+    expect(comment).toContain("grid-template-columns:32px minmax(0,1fr)");
+    expect(comment).toContain('#comment-form [data-wys]{grid-column:2;width:100%');
+  });
+  test("no More category button, pills slide", () => {
+    expect(index).not.toContain("pills-more");
+    expect(index).not.toContain("pill--extra");
+    expect(index).not.toContain("More…");
+  });
+  test("post opens instantly from card data, comments behind", () => {
+    expect(layout).toContain("instantFromCard");
+    expect(layout).toContain("Loading comments…");
+    expect(layout).toContain("fetchPostPartial");
+    expect(layout).toContain("pointerover");
+  });
+  test("partial fragment skips the whole feed render", () => {
+    expect(index).toContain("postPartialEarly");
+    expect(index).toContain("privateGate || postPartialEarly ? Promise.resolve({ posts: []");
+  });
+  test("approve/hide/trust optimistic, no reload, queue not recomputed", () => {
+    expect(index).toContain("Optimistic moderation");
+    expect(index).not.toContain('if (res.ok) location.reload(); else el.disabled = false;\n    });\n  });\n  const form');
+    expect(postModal).toContain("Optimistic moderation inside the modal");
+    expect(api).toContain("skipQueue: true");
+  });
+});
