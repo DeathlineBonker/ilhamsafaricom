@@ -7,7 +7,8 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listEvents } from "../../../../plugins/community/src/events";
-import { TIER_LABELS, addToCalendarLinks, gateForResource, gateLabel, monthCells, canReadInside, linkify, resolveGate } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, addToCalendarLinks, gateForResource, gateLabel, monthCells, canReadInside, resolveGate } from "../../../../plugins/community/src/rules";
+import RichBody from "../../../components/community/RichBody.astro";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { gateContext } from "../../../../plugins/community/src/tiers";
 import { eventFull, spotsLeft } from "../../../../plugins/community/src/tier-experience";
@@ -176,7 +177,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
         <small>{e.timezone}</small>
       </p>
       {e.location && <p class="event-modal__meta">{e.location}</p>}
-      {e.description && <p class="event-modal__desc" set:html={linkify(e.description, { youtube: true })} />}
+      <RichBody class="event-modal__desc" body={e.description} pt={e.description_pt} />
       <p class="event-modal__meta"><span data-going={e.id}>{e.going_count}</span> going{spotsLabel(e) && <> · <span data-spots={e.id}>{spotsLabel(e)}</span></>}</p>
       <div class="event-modal__foot">
       {unlocked[i] ? (
@@ -223,7 +224,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
       <form data-editor-form>
         <input type="hidden" name="id" />
         <label>Title<input name="title" maxlength="200" required placeholder="Weekly live session" /></label>
-        <div class="event-editor__desc">Description<div data-wys data-name="description" data-hint data-label="Event description" data-placeholder="What is this event about?"></div></div>
+        <div class="event-editor__desc">Description<div data-wys data-name="description" data-profile="admin" data-surface="event" data-no-draft data-hint data-label="Event description" data-placeholder="What is this event about?"></div></div>
         <div class="event-editor__grid">
           <label>Starts<input type="datetime-local" name="starts" required /></label>
           <label>Ends<input type="datetime-local" name="ends" required /></label>
@@ -257,7 +258,8 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
 </CommunityLayout>
 
 <script>
-  import { initWysiwyg } from "../../../../plugins/community/src/wysiwyg";
+  import { initEditor } from "../../../../plugins/community/src/editor-loader";
+  import type { Wysiwyg } from "../../../../plugins/community/src/wysiwyg";
   // Visitor timezone line (Skool: "5:11pm Makassar time" under the month).
   const tzEl = document.querySelector("[data-tz-line]");
   if (tzEl) {
@@ -328,7 +330,11 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   if (editor) {
     const form = editor.querySelector("[data-editor-form]") as HTMLFormElement;
     const descEl = form.querySelector("[data-wys]") as HTMLElement | null;
-    const descEditor = descEl ? initWysiwyg(descEl) : null;
+    let descEditor: Wysiwyg | null = null;
+    const ensureDescEditor = async () => {
+      if (!descEditor && descEl) descEditor = await initEditor(descEl).catch(() => null);
+      return descEditor;
+    };
     const titleEl = editor.querySelector("[data-editor-title]")!;
     const errorEl = editor.querySelector("[data-editor-error]") as HTMLElement;
     const saveBtn = editor.querySelector("[data-editor-save]") as HTMLButtonElement;
@@ -347,7 +353,10 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
       const el = form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
       if (el) el.value = value;
     };
-    const openEditor = (ev?: any) => {
+    const openEditor = async (ev?: any) => {
+      // ED-34/36: load editor on open; prefill PT, forward PT on save.
+      if (descEl) descEl.dataset.contentId = ev?.id ?? "new";
+      await ensureDescEditor();
       form.reset(); errorEl.hidden = true;
       const tz = ev?.timezone ?? "Asia/Makassar";
       const start = ev ? new Date(ev.starts_at) : new Date(Date.now() + 86400000);
@@ -355,7 +364,11 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
       const end = ev ? new Date(ev.ends_at) : new Date(start.getTime() + 3600000);
       titleEl.textContent = ev ? "Edit event" : "New event";
       set("id", ev?.id ?? ""); set("title", ev?.title ?? "");
-      descEditor?.setText(ev?.description ?? "");
+      // Prefill from PT (ED-28) when the editor supports it; plain
+      // text remains the legacy fallback.
+      if (ev?.description_pt && descEditor && "setPortable" in descEditor)
+        (descEditor as { setPortable: (pt: string) => void }).setPortable(ev.description_pt);
+      else descEditor?.setText(ev?.description ?? "");
       set("starts", toLocal(start.toISOString(), tz));
       set("ends", toLocal(end.toISOString(), tz));
       set("timezone", tz); set("gate_tier", ev?.gate_tier ?? "member"); set("gate_level", String(ev?.gate_level ?? 0));
@@ -389,7 +402,8 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
       try {
         await callEvents({
           action: fd.get("id") ? "update" : "create", id: fd.get("id") || undefined,
-          title: String(fd.get("title")).trim(), description: String(fd.get("description")),
+          title: String(fd.get("title")).trim(), description: String(fd.get("description") ?? ""),
+          description_pt: String(fd.get("description_pt") ?? ""),
           starts_at: fromLocal(String(fd.get("starts")), tz),
           ends_at: fromLocal(String(fd.get("ends")), tz),
           timezone: tz, location: String(fd.get("location")), capacity: Number(fd.get("capacity") ?? 0) > 0 ? Number(fd.get("capacity")) : null,

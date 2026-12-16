@@ -8,7 +8,9 @@ import Avatar from "../../../components/community/Avatar.astro";
 import GateModal from "../../../components/community/GateModal.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
-import { TIER_LABELS, actionLevelAllowed, audienceRank, paidBypassesLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, linkify, postDisplay, richExcerpt } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, actionLevelAllowed, audienceRank, paidBypassesLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, postDisplay } from "../../../../plugins/community/src/rules";
+import { bodyExcerpt } from "../../../../plugins/community/src/portable";
+import RichBody from "../../../components/community/RichBody.astro";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { peekInvite } from "../../../../plugins/community/src/invites";
 import { nextEvent } from "../../../../plugins/community/src/events";
@@ -106,14 +108,15 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   indexable={true}
   jsonLd={privateGate ? null : feedJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}`, posts: feed.posts.map((p) => ({ title: postDisplay(p.title, p.body).title, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${p.slug ?? p.id}` })) })}
 >
+  <RichBody body="" />
   {pending && pending.total > 0 && (
     <section class="pending" aria-label="Waiting for moderation">
       <h2>Waiting for moderation ({pending.total})</h2>
       {pending.items.map((item) => (
         <article class="pending__item" data-pending-item={item.id}>
           <p class="pending__meta">{item.kind === "post" ? "Post" : "Comment"} · {item.author_name || "Member"}{item.category_label ? ` · ${item.category_label}` : ""}</p>
-          <p class="pending__title">{item.kind === "post" ? postDisplay(item.title, item.excerpt).title : richExcerpt(item.title, 120) || postDisplay(item.title, "").title}</p>
-          {item.excerpt && item.excerpt !== item.title && <p class="pending__excerpt" set:html={linkify(item.kind === "post" ? postDisplay(item.title, item.excerpt).body : item.excerpt, { youtube: true })} />}
+          <p class="pending__title">{item.kind === "post" ? postDisplay(item.title, item.excerpt).title : bodyExcerpt(item.title, undefined, 120) || postDisplay(item.title, "").title}</p>
+          {item.excerpt && item.excerpt !== item.title && <RichBody class="pending__excerpt" body={item.kind === "post" ? postDisplay(item.title, item.excerpt).body : item.excerpt} pt={item.excerpt_pt} excerpt={240} />}
           <div class="pending__actions">
             <button type="button" class="pending__approve" data-mod="approve" data-kind={item.kind} data-id={item.id}>Approve</button>
             <button type="button" data-mod="hide" data-kind={item.kind} data-id={item.id}>Hide</button>
@@ -167,16 +170,15 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
           <div class="composer-dialog__head">
             <Avatar name={user.name || user.email} avatarUrl={(user as { avatarUrl?: string | null }).avatarUrl} size={38} />
             <strong>{user.name || user.email}</strong>
+            <span class="composer__draft" id="composer-draft" role="status" hidden>Draft saved</span>
             <button type="button" id="composer-close" class="composer-dialog__close" aria-label="Close">✕</button>
           </div>
-          <input name="title" required maxlength="200" placeholder="Title" aria-label="Post title" autocomplete="off" />
-          <div class="composer__editor" data-wys data-name="content" data-label="Write a post" data-placeholder="Write something…"></div>
-          <div class="composer__media" role="group" aria-label="Add media">
-            <button type="button" data-media="image">Image</button>
-            <button type="button" data-media="youtube">Video</button>
-            <button type="button" data-media="link">Link</button>
-            <button type="button" data-media="mention">Mention</button>
+          <div class="composer__title-wrap">
+            <input name="title" required maxlength="200" placeholder="Title" aria-label="Post title" autocomplete="off" />
+            <span class="composer__title-count" id="composer-title-count" aria-hidden="true" hidden></span>
           </div>
+          <div class="composer__editor" data-wys data-name="content" data-surface="composer" data-content-id="new" data-hint data-label="Write a post" data-placeholder="Write something… type / to add image, video, link"></div>
+          <span class="form-note" role="alert" hidden></span>
           <div class="composer__row">
             <label class="composer__cat">Category
               <select name="category_slug" required aria-label="Post category">
@@ -204,7 +206,6 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
               <button type="submit">Post</button>
             </span>
           </div>
-          <span class="form-note" hidden></span>
         </form>
       </dialog>
     </>
@@ -271,8 +272,9 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
 </CommunityLayout>
 
 <script>
-  import { initWysiwyg } from "../../../../plugins/community/src/wysiwyg";
-  import { linkify as renderRich } from "../../../../plugins/community/src/richtext";
+  import { initEditor } from "../../../../plugins/community/src/editor-loader";
+  import type { Wysiwyg } from "../../../../plugins/community/src/wysiwyg";
+  import { renderExcerptHtml } from "../../../../plugins/community/src/portable";
   import { actionFeedback, initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
   initPostCardActions();
   document.getElementById("pills-more")?.addEventListener("click", (e) => {
@@ -318,22 +320,66 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   const form = document.getElementById("composer") as HTMLFormElement | null;
   const dialog = document.getElementById("composer-dialog") as HTMLDialogElement | null;
   const openBtn = document.getElementById("composer-open");
+  // ED-34: editor chunk loads when the composer opens (preloaded on
+  // hover/focus of the Write-something trigger by the layout loader).
   const editorEl = form?.querySelector("[data-wys]") as HTMLElement | null;
-  const editor = editorEl ? initWysiwyg(editorEl) : null;
-  openBtn?.addEventListener("click", () => {
+  let editor: Wysiwyg | null = null;
+  const ensureEditor = async () => {
+    if (!editor && editorEl) editor = await initEditor(editorEl).catch(() => null);
+    return editor;
+  };
+  const titleInput = form?.querySelector("input[name=title]") as HTMLInputElement | null;
+  // Title rides with the body draft (editor autosaves body_pt locally):
+  // closing the modal keeps both, Post/Cancel clears both.
+  const titleDraftKey = `wys-draft-title:${location.pathname}`;
+  try {
+    const savedTitle = localStorage.getItem(titleDraftKey);
+    if (savedTitle && titleInput && !titleInput.value) titleInput.value = savedTitle;
+  } catch { /* storage blocked */ }
+  const draftNote = document.getElementById("composer-draft");
+  const syncDraftNote = () => {
+    if (draftNote) draftNote.hidden = !(editor?.getText() || titleInput?.value.trim());
+  };
+  editorEl?.addEventListener("wys:input", syncDraftNote);
+  titleInput?.addEventListener("input", () => {
+    try {
+      if (titleInput.value) localStorage.setItem(titleDraftKey, titleInput.value);
+      else localStorage.removeItem(titleDraftKey);
+    } catch { /* storage blocked */ }
+    syncDraftNote();
+    const count = document.getElementById("composer-title-count");
+    if (count) {
+      const len = titleInput.value.length;
+      count.hidden = len < 160;
+      count.textContent = `${len}/200`;
+    }
+    titleInput.removeAttribute("aria-invalid");
+  });
+  openBtn?.addEventListener("click", async () => {
     dialog?.showModal();
-    (form?.querySelector("input[name=title]") as HTMLInputElement | null)?.focus();
+    await ensureEditor();
+    syncDraftNote();
+    // Draft restored: continue in the body; fresh post: start at Title.
+    if (editor && !editor.isEmpty()) editor.focus();
+    else titleInput?.focus();
   });
   const closeComposer = () => { dialog?.close(); (openBtn as HTMLElement | null)?.focus(); };
   document.getElementById("composer-close")?.addEventListener("click", closeComposer);
   dialog?.addEventListener("click", (e) => { if (e.target === dialog) closeComposer(); });
-  form?.querySelectorAll("[data-media]").forEach((btn) => {
-    btn.addEventListener("click", () =>
-      editor?.command((btn as HTMLElement).dataset.media as "image" | "youtube" | "link" | "mention"));
+  // Escape closes the dialog only after menu/form layers handled it in
+  // the editor; focus returns to the Write button either way.
+  dialog?.addEventListener("close", () => (openBtn as HTMLElement | null)?.focus());
+  form?.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      form.requestSubmit();
+    }
   });
   const collapseComposer = () => {
     form?.reset();
     editor?.clear();
+    try { localStorage.removeItem(titleDraftKey); } catch { /* ignore */ }
+    syncDraftNote();
     closeComposer();
   };
   document.getElementById("composer-cancel")?.addEventListener("click", collapseComposer);
@@ -341,13 +387,18 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   form?.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (sending) return;
+    await ensureEditor();
     const data = new FormData(form);
     const note = form.querySelector(".form-note") as HTMLElement;
     const postTitle = String(data.get("title") ?? "").trim();
     const postBody = String(editor?.getText() ?? "").trim();
     if (!postTitle || !data.get("category_slug")) {
       note.hidden = false;
-      note.textContent = !postTitle ? "Add a title." : "Select a category.";
+      note.textContent = !postTitle ? "Add a title for your post." : "Select a category for your post.";
+      const target = !postTitle ? titleInput
+        : form.querySelector("select[name=category_slug]") as HTMLElement | null;
+      target?.setAttribute("aria-invalid", "true");
+      target?.focus();
       return;
     }
     sending = true;
@@ -387,7 +438,13 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
       link.textContent = postTitle;
       link.style.cssText = "display:block;font-size:19px;font-weight:700;color:inherit;text-decoration:none";
       card.appendChild(link);
-      if (postBody) { const p = document.createElement("p"); p.innerHTML = renderRich(postBody); card.appendChild(p); }
+      if (postBody) {
+        const p = document.createElement("div");
+        p.className = "rich-body";
+        p.style.cssText = "margin-top:6px;font-size:14.5px;line-height:1.55;opacity:.85";
+        p.innerHTML = renderExcerptHtml(postBody, String(data.get("content_pt") ?? ""), 280);
+        card.appendChild(p);
+      }
       const list = document.getElementById("feed-list"); if (list) list.insertBefore(card, list.firstChild);
       collapseComposer();
     } else if (res.ok) {
@@ -418,22 +475,24 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   .composer-gate { display: flex; gap: 10px; align-items: center; width: 100%; box-sizing: border-box; min-height: 60px; margin-bottom: 18px; padding: 10px 14px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 12px; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
   .composer-gate:hover { background: color-mix(in srgb, currentColor 4%, transparent); }
   .composer-gate__text { opacity: 0.55; font-size: 16px; }
-  .composer-dialog { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 20px; width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; position: fixed; inset: 0; margin: auto; height: fit-content; }
+  .composer-dialog { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 0; width: min(840px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: hidden; position: fixed; inset: 0; margin: auto; height: fit-content; }
+  .composer__draft { font-size: 12.5px; opacity: 0.55; white-space: nowrap; }
+  .composer__title-wrap { position: relative; }
+  .composer__title-wrap input { width: 100%; box-sizing: border-box; }
+  .composer__title-count { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 12px; opacity: 0.55; pointer-events: none; }
+  .composer__editor { --wys-min-height: 180px; --wys-max-height: min(46dvh, 480px); }
   .composer-dialog::backdrop { background: rgba(20,18,16,0.55); }
-  .composer-dialog__head { display: flex; gap: 10px; align-items: center; }
+  .composer-dialog__head { display: flex; gap: 10px; align-items: center; position: sticky; top: 0; z-index: 5; background: var(--color-bg, #fbf9f5); padding: 18px 0 10px; }
   .composer-dialog__head strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .composer-dialog__close { width: 44px; height: 44px; flex: none; border-radius: 50%; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; cursor: pointer; }
   #composer input[name="title"] { font-size: 19px; font-weight: 700; }
-  .composer__media { display: flex; gap: 8px; flex-wrap: wrap; }
-  .composer__media button { min-height: 44px; padding: 8px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
-  .composer__media button:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
-  #composer { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
+  #composer { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0 24px 18px; max-height: calc(100dvh - 32px); overflow-y: auto; box-sizing: border-box; overscroll-behavior: contain; }
   #composer input, #composer textarea, #composer select {
     padding: 11px 14px; border-radius: 10px; font: inherit; color: inherit;
     border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent;
   }
   .composer__row[hidden] { display: none; }
-  .composer__row--end{justify-content:flex-end} .composer__row { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .composer__row--end{justify-content:flex-end} .composer__row { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; position: sticky; bottom: 0; z-index: 5; background: var(--color-bg, #fbf9f5); padding: 12px 0 2px; }
   .composer__broadcast { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; font-weight: 600; min-height: 44px; cursor: pointer; }
   .composer__broadcast input { width: 20px; height: 20px; }
   .composer__actions{display:inline-flex;gap:10px;align-items:center} .composer__cancel{background:none!important;color:inherit!important;opacity:.65} .composer__cancel:hover{opacity:1} .composer__row button { padding: 8px 20px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; background: #3f5244; color: #fbf9f5; } .composer__row button:disabled { opacity: 0.55; }
@@ -496,6 +555,10 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
 @media(max-width:640px){
   .pills{mask-image:linear-gradient(to right,black calc(100% - 28px),transparent);-webkit-mask-image:linear-gradient(to right,black calc(100% - 28px),transparent)}
   .sort-menu .sort{right:0}
+  /* Mobile: full-screen sheet, safe against the virtual keyboard. */
+  .composer-dialog{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;margin:0}
+  #composer{max-height:100dvh;height:100dvh;padding:0 16px 14px}
+  .composer__editor{--wys-min-height:140px;--wys-max-height:none}
 }
 @media(max-width:360px){
   .pending{padding:14px}

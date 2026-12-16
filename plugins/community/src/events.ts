@@ -8,7 +8,7 @@ import { assertActiveMember, getDb } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
 import { eventFull } from "./tier-experience";
 
-const SELECT = `SELECT e.id, e.title, e.description, e.starts_at, e.ends_at,
+const SELECT = `SELECT e.id, e.title, e.description, e.description_pt, e.starts_at, e.ends_at,
   e.timezone, e.location, e.join_url, e.cover_url, e.required_tier, e.gate_tier, e.gate_level, e.status, e.capacity,
   (SELECT COUNT(*) FROM community_rsvps r WHERE r.event_id = e.id AND r.status = 'going') AS going_count,
   (SELECT r.status FROM community_rsvps r WHERE r.event_id = e.id AND r.user_id = ?) AS my_rsvp
@@ -47,7 +47,9 @@ function checked(input: EventInput) {
   if (input.cover_url && !/^(https:\/\/|\/)/.test(input.cover_url)) throw new Error("Cover must be a URL");
   return {
     title: input.title,
-    description: input.description ?? "",
+    // ED-36: client PT validated as admin; plain is its projection.
+    ...(() => { const rich = normalizeRichBody(input.description ?? "", input.description_pt, "admin");
+      return { description: rich.body, description_pt: rich.body_pt }; })(),
     starts_at: new Date(input.starts_at).toISOString(),
     ends_at: new Date(input.ends_at).toISOString(),
     timezone: input.timezone ?? "Asia/Makassar",
@@ -74,7 +76,7 @@ export async function createEvent(input: EventInput): Promise<{ id: string }> {
     `INSERT INTO community_events (id, community_id, title, description, description_pt, starts_at, ends_at,
        timezone, location, join_url, cover_url, required_tier, gate_tier, gate_level, capacity, status, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(id, COMMUNITY_ID, v.title, v.description, normalizeRichBody(v.description, undefined, "admin").body_pt, v.starts_at, v.ends_at, v.timezone,
+  ).bind(id, COMMUNITY_ID, v.title, v.description, v.description_pt, v.starts_at, v.ends_at, v.timezone,
     v.location, v.join_url, v.cover_url, v.required_tier, v.gate_tier, v.gate_level, v.capacity, v.status, now, now).run();
   return { id };
 }
@@ -87,7 +89,7 @@ export async function updateEvent(id: string, input: EventInput): Promise<{ id: 
        timezone = ?, location = ?, join_url = ?, cover_url = ?, required_tier = ?,
        gate_tier = ?, gate_level = ?, capacity = ?, status = ?, updated_at = ?
      WHERE id = ? AND community_id = ?`,
-  ).bind(v.title, v.description, normalizeRichBody(v.description, undefined, "admin").body_pt, v.starts_at, v.ends_at, v.timezone, v.location,
+  ).bind(v.title, v.description, v.description_pt, v.starts_at, v.ends_at, v.timezone, v.location,
     v.join_url, v.cover_url, v.required_tier, v.gate_tier, v.gate_level, v.capacity, v.status, new Date().toISOString(), id, COMMUNITY_ID).run();
   return { id };
 }

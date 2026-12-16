@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { longDate, dateTime } from "../dates";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
-import { linkify } from "../richtext";
+import { renderBodyHtml, renderExcerptHtml } from "../portable";
 import type { AdminLogEntry, OverviewStats } from "../rules";
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, tierVariant, useConfirm, Skeleton } from "./ui";
 
@@ -16,6 +16,7 @@ interface QueueItem {
   author_name: string;
   title: string;
   excerpt: string;
+  excerpt_pt?: string;
   category_label: string | null;
   post_id: string;
   post_title: string;
@@ -31,7 +32,7 @@ interface QueueItem {
     comments_hidden: number; reports_received: number; sanctions: number; warnings: number };
 }
 interface HiddenItem { kind: "post" | "comment"; id: string; author_name: string; title: string;
-  excerpt: string; category_label: string | null; hold_reason: string; created_at: string }
+  excerpt: string; excerpt_pt?: string; category_label: string | null; hold_reason: string; created_at: string }
 interface ReviewSignal { id: string; user_id: string; author_name: string;
   signal_type: string; detail: string; created_at: string }
 interface Queue {
@@ -59,7 +60,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   const [reviewing, setReviewing] = useState<QueueItem | null>(null);
   const [hidden, setHidden] = useState<{ items: HiddenItem[]; total: number } | null>(null);
   const [reason, setReason] = useState("");
-  const [reviews, setReviews] = useState<{ id: string; author_name: string; rating: number; body: string; status: string }[]>([]);
+  const [reviews, setReviews] = useState<{ id: string; author_name: string; rating: number; body: string; body_pt?: string; status: string }[]>([]);
   const loadReviews = useCallback(async () => {
     try { const r = await call<{ reviews: typeof reviews }>("overview", { action: "reviews" }); setReviews(r.reviews); } catch { /* admin only */ }
   }, []);
@@ -224,7 +225,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
                   meta={<>
                     {item.author_name || "Member"} · {dateTime(item.created_at)}
                     {item.kind === "comment" && <> on “{item.post_title}”</>}
-                    {item.excerpt && item.excerpt !== item.title && <> — <span dangerouslySetInnerHTML={{ __html: linkify(item.excerpt, { youtube: true }) }} /></>}
+                    {item.excerpt && item.excerpt !== item.title && <> — <span className="rich-body" dangerouslySetInnerHTML={{ __html: renderExcerptHtml(item.excerpt, item.excerpt_pt, 240) }} /></>}
                     {item.reports.length > 0 && <> · Reports: {item.reports.map((r) => `${r.reason} (${r.reporter_name || "member"})`).join(", ")}</>}
                     {item.author_history && <> · History: {item.author_history.posts_published} posts, {item.author_history.comments_published} comments, {item.author_history.posts_hidden + item.author_history.comments_hidden} hidden, {item.author_history.reports_received} reports, {item.author_history.warnings} warnings{item.author_history.trusted ? ", trusted" : `, ${item.author_history.approved_count}/3 approvals`}</>}
                     {" · "}
@@ -294,7 +295,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
             badges={<><Badge variant="muted">{item.kind}</Badge>
               {item.category_label && <Badge variant="neutral">{item.category_label}</Badge>}
               {item.hold_reason && <Badge variant="muted">{item.hold_reason}</Badge>}</>}
-            meta={<>{item.author_name || "Member"} · {dateTime(item.created_at)}{item.excerpt && item.excerpt !== item.title ? <> — {item.excerpt}</> : null}</>}
+            meta={<>{item.author_name || "Member"} · {dateTime(item.created_at)}{item.excerpt && item.excerpt !== item.title ? <> — <span className="rich-body" dangerouslySetInnerHTML={{ __html: renderExcerptHtml(item.excerpt, item.excerpt_pt, 240) }} /></> : null}</>}
             actions={<button type="button" className="cm-ghost" disabled={busy}
               onClick={() => void moderate("restore", item.kind, item.id)}>Restore</button>} />
         ))}
@@ -343,7 +344,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
               {reviewing.reports.map((r) => `${r.reason} by ${r.reporter_name || "member"}`).join(" · ")}</p>
           )}
           {reviewing.excerpt && reviewing.excerpt !== reviewing.title && (
-            <p style={{ lineHeight: 1.65, maxWidth: "68ch", whiteSpace: "pre-wrap" }} dangerouslySetInnerHTML={{ __html: linkify(reviewing.excerpt, { youtube: true }) }} />
+            <div className="rich-body" style={{ lineHeight: 1.65, maxWidth: "68ch" }} dangerouslySetInnerHTML={{ __html: renderBodyHtml(reviewing.excerpt, reviewing.excerpt_pt) }} />
           )}
           <p style={{ marginTop: 20 }}>
             <a href={`/community/sdq/feed/${reviewing.post_id}`} target="_blank" rel="noreferrer">
@@ -375,7 +376,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
             <Row key={r.id}
               title={<>{"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)} {r.author_name || "Member"}</>}
               badges={r.status === "hidden" ? <Badge variant="muted">hidden</Badge> : undefined}
-              meta={r.body ? <span style={{ whiteSpace: "pre-wrap" }} dangerouslySetInnerHTML={{ __html: linkify(r.body, { youtube: true }) }} /> : "—"}
+              meta={r.body ? <span className="rich-body" dangerouslySetInnerHTML={{ __html: renderBodyHtml(r.body, r.body_pt) }} /> : "—"}
               actions={<button type="button" className="cm-ghost" disabled={busy}
                 onClick={async () => { setBusy(true); try { await call("overview", { action: "review-status", id: r.id, status: r.status === "hidden" ? "visible" : "hidden" }); await loadReviews(); notify("Review updated."); } finally { setBusy(false); } }}>
                 {r.status === "hidden" ? "Show" : "Hide"}</button>}

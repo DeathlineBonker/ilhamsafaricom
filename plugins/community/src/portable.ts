@@ -1139,16 +1139,32 @@ export function legacyTextToPortable(text: string): PortableText {
 // Safe HTML rendering
 // ---------------------------------------------------------------------------
 
+export interface PortableRenderOptions {
+  /** Live member-mention labels (ED-20): id -> current display name, or
+   *  null when the member is no longer active (render plain @label text,
+   *  not a dead chip). Ids absent from the map keep their stored label. */
+  mentionNames?: ReadonlyMap<string, string | null>;
+  /** ED-25: "facade" renders a thumbnail link; no iframe until clicked. */
+  youtube?: "iframe" | "facade";
+  /** ED-32: "kind:id" keys of gated resource mentions (lock prefix). */
+  lockedMentions?: ReadonlySet<string>;
+}
+
 function inlineToHtml(
   children: PortableInline[] | undefined,
   markDefs: PortableLinkMarkDef[] | undefined,
+  opts?: PortableRenderOptions,
 ): string {
   const defs = new Map((markDefs ?? []).map((d) => [d._key, d]));
   let out = "";
   for (const child of children ?? []) {
     if (child._type === "mention") {
-      const label = child.kind && RESOURCE_KINDS.includes(child.kind)
-        ? child.label : `@${child.label}`;
+      const isResource = !!(child.kind && RESOURCE_KINDS.includes(child.kind));
+      const live = !isResource && opts?.mentionNames?.has(child.id)
+        ? opts.mentionNames.get(child.id) : undefined;
+      if (live === null) { out += esc(`@${child.label}`); continue; }
+      const locked = isResource && !!opts?.lockedMentions?.has(`${child.kind}:${child.id}`);
+      const label = (locked ? "🔒 " : "") + (isResource ? child.label : `@${live ?? child.label}`);
       const href = child.href ? sanitizePortableHref(child.href) : null;
       const attrs = `class="mention-chip"` +
         (child.kind ? ` data-mention-kind="${esc(child.kind)}"` : "") +
@@ -1188,7 +1204,7 @@ function inlineToHtml(
  * the youtube-nocookie embed host. Class hooks: mention-chip, pt-image,
  * pt-youtube, pt-task-list.
  */
-export function renderPortableHtml(pt: PortableText): string {
+export function renderPortableHtml(pt: PortableText, opts?: PortableRenderOptions): string {
   const blocks = Array.isArray(pt) ? pt : [];
   let out = "";
   let i = 0;
@@ -1202,7 +1218,7 @@ export function renderPortableHtml(pt: PortableText): string {
         run.push(n);
         i++;
       }
-      out += listRunToHtml(run);
+      out += listRunToHtml(run, opts);
       continue;
     }
     if (b._type === "block" && b.style === "blockquote") {
@@ -1210,7 +1226,7 @@ export function renderPortableHtml(pt: PortableText): string {
       while (i < blocks.length) {
         const n = blocks[i];
         if (n._type !== "block" || n.listItem || n.style !== "blockquote") break;
-        paras.push(`<p>${inlineToHtml(n.children, n.markDefs)}</p>`);
+        paras.push(`<p>${inlineToHtml(n.children, n.markDefs, opts)}</p>`);
         i++;
       }
       out += `<blockquote>${paras.join("")}</blockquote>`;
@@ -1220,20 +1236,32 @@ export function renderPortableHtml(pt: PortableText): string {
     switch (b._type) {
       case "block": {
         const tag = b.style === "h2" ? "h2" : b.style === "h3" ? "h3" : "p";
-        out += `<${tag}>${inlineToHtml(b.children, b.markDefs)}</${tag}>`;
+        out += `<${tag}>${inlineToHtml(b.children, b.markDefs, opts)}</${tag}>`;
         break;
       }
       case "image":
         if (isValidPortableImageSrc(b.src))
           out += `<img class="pt-image" src="${esc(b.src.trim())}" ` +
-            `alt="${esc(b.alt ?? "")}" loading="lazy">`;
+            `alt="${esc(b.alt ?? "")}" loading="lazy" decoding="async">`;
         break;
       case "youtube":
-        if (VIDEO_ID_RE.test(b.videoId ?? ""))
-          out += `<span class="pt-youtube"><iframe ` +
-            `src="https://www.youtube-nocookie.com/embed/${b.videoId}" ` +
-            `title="YouTube video" loading="lazy" allowfullscreen ` +
-            `referrerpolicy="strict-origin-when-cross-origin"></iframe></span>`;
+        if (VIDEO_ID_RE.test(b.videoId ?? "")) {
+          if (opts?.youtube === "facade") {
+            // ED-25 facade: thumbnail + play affordance as a plain link
+            // (works without JS, loads no iframe/YouTube JS until click).
+            out += `<a class="pt-youtube pt-youtube--facade" ` +
+              `href="https://www.youtube.com/watch?v=${b.videoId}" ` +
+              `target="_blank" rel="noopener noreferrer" aria-label="Play YouTube video">` +
+              `<img src="https://i.ytimg.com/vi/${b.videoId}/hqdefault.jpg" alt="" ` +
+              `loading="lazy" decoding="async" width="480" height="360">` +
+              `<span class="pt-youtube__play" aria-hidden="true">▶</span></a>`;
+          } else {
+            out += `<span class="pt-youtube"><iframe ` +
+              `src="https://www.youtube-nocookie.com/embed/${b.videoId}" ` +
+              `title="YouTube video" loading="lazy" allowfullscreen ` +
+              `referrerpolicy="strict-origin-when-cross-origin"></iframe></span>`;
+          }
+        }
         break;
       case "code": {
         const lang = b.language && /^[\w+#.-]{1,30}$/.test(b.language)
@@ -1248,7 +1276,7 @@ export function renderPortableHtml(pt: PortableText): string {
         const rows = (b.rows ?? []).map((row) =>
           "<tr>" + (row.cells ?? []).map((cell) => {
             const tag = cell.header ? "th" : "td";
-            return `<${tag}>${inlineToHtml(cell.children, cell.markDefs)}</${tag}>`;
+            return `<${tag}>${inlineToHtml(cell.children, cell.markDefs, opts)}</${tag}>`;
           }).join("") + "</tr>",
         ).join("");
         out += `<table><tbody>${rows}</tbody></table>`;
@@ -1261,7 +1289,7 @@ export function renderPortableHtml(pt: PortableText): string {
   return out;
 }
 
-function listRunToHtml(run: PortableTextBlock[]): string {
+function listRunToHtml(run: PortableTextBlock[], opts?: PortableRenderOptions): string {
   interface Open { level: number; listItem: PortableListItem; tag: string }
   let out = "";
   const stack: Open[] = [];
@@ -1287,7 +1315,7 @@ function listRunToHtml(run: PortableTextBlock[]): string {
       ? `<input type="checkbox" disabled${b.checked ? " checked" : ""}> ` : "";
     const checkedAttr = b.listItem === "task"
       ? ` data-checked="${b.checked ? "true" : "false"}"` : "";
-    out += `<li${checkedAttr}>${task}${inlineToHtml(b.children, b.markDefs)}`;
+    out += `<li${checkedAttr}>${task}${inlineToHtml(b.children, b.markDefs, opts)}`;
   }
   while (stack.length) out += `</li></${stack.pop()!.tag}>`;
   return out;
@@ -1410,25 +1438,403 @@ export function truncatePortable(pt: PortableText, maxChars: number): PortableTe
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// Profile downgrade, human errors, drift/backfill checks (ED-35/38/42)
+// ---------------------------------------------------------------------------
+
+const MEMBER_MARK_SET = new Set<string>(MEMBER_DECORATORS);
+
+/**
+ * Downgrade PT written for a richer profile to a poorer one without
+ * losing visible text: headings become paragraphs, task items become
+ * bullets, code blocks become paragraphs, tables become tab-joined
+ * paragraphs, dividers drop, disallowed marks are removed. Used by the
+ * legacy plain-text path (ED-42: legacy parse is now profile-validated)
+ * and reported to authors via editor-profiles downgrade warnings.
+ */
+export function downgradePortableToProfile(
+  pt: PortableText, profile: PortableProfile,
+): PortableText {
+  const rank = PROFILE_RANK[profile];
+  if (rank >= 2) return pt;
+  const cleanInline = (children: PortableInline[], markDefs: PortableLinkMarkDef[]) => {
+    const used = new Set<string>();
+    const kids = children.map((c) => {
+      if (c._type !== "span") return c;
+      const marks = c.marks.filter((m) =>
+        rank >= 1 || MEMBER_MARK_SET.has(m) || markDefs.some((d) => d._key === m));
+      marks.forEach((m) => used.add(m));
+      return { ...c, marks };
+    });
+    return { children: kids, markDefs: markDefs.filter((d) => used.has(d._key)) };
+  };
+  const out: PortableText = [];
+  for (const b of pt) {
+    switch (b._type) {
+      case "block": {
+        const { children, markDefs } = cleanInline(b.children, b.markDefs);
+        const style = rank < 1 && (b.style === "h2" || b.style === "h3") ? "normal" : b.style;
+        const listItem = b.listItem === "task" && rank < 2 ? "bullet" : b.listItem;
+        out.push({ ...b, style, children, markDefs,
+          ...(listItem ? { listItem } : {}),
+          ...(listItem === "task" ? { checked: !!b.checked } : { checked: undefined }) });
+        break;
+      }
+      case "code":
+        if (rank >= 1) out.push(b);
+        else out.push({ _type: "block", _key: b._key, style: "normal",
+          markDefs: [], children: [{ _type: "span", _key: `${b._key}s`, text: b.code, marks: ["code"] }] });
+        break;
+      case "divider":
+        if (rank >= 1) out.push(b);
+        break;
+      case "table":
+        if (rank >= 2) out.push(b);
+        else for (const row of b.rows) {
+          const text = row.cells.map((cell) =>
+            inlineToPlain(cell.children, cell.markDefs).replace(/\n/g, " ")).join(" · ");
+          if (text.trim()) out.push({ _type: "block", _key: row._key, style: "normal",
+            markDefs: [], children: [{ _type: "span", _key: `${row._key}s`, text, marks: [] }] });
+        }
+        break;
+      default:
+        out.push(b);
+    }
+  }
+  // Strip undefined checked keys the spread above may have left.
+  return out.map((b) => {
+    if (b._type === "block" && b.checked === undefined) {
+      const { checked: _c, ...rest } = b;
+      return rest as PortableTextBlock;
+    }
+    return b;
+  });
+}
+
+/** Visible character count the same way validatePortableText counts. */
+export function portableCharCount(pt: PortableText): number {
+  let n = 0;
+  for (const b of Array.isArray(pt) ? pt : []) {
+    if (b._type === "block") n += inlineChars(b.children);
+    else if (b._type === "code") n += b.code.length;
+    else if (b._type === "table")
+      for (const row of b.rows ?? []) for (const cell of row.cells ?? [])
+        n += inlineChars(cell.children);
+  }
+  return n;
+}
+
+/**
+ * ED-38: translate allowlist validation errors into one actionable,
+ * human message. Unknown shapes fall back to a plain "check the
+ * formatting" instead of leaking `$[3].children[1]: ...` paths.
+ */
+export function humanPortableError(errors: string[], profile: PortableProfile): string {
+  const limits = PORTABLE_LIMITS[profile];
+  const joined = errors.join("; ");
+  const num = (re: RegExp) => joined.match(re)?.[1];
+  if (/too many images/.test(joined))
+    return `Too many images — keep it to ${limits.maxImages} or fewer.`;
+  if (/too many youtube/.test(joined))
+    return `Too many videos — keep it to ${limits.maxYoutube} or fewer.`;
+  if (/too many mentions/.test(joined))
+    return `Too many mentions — keep it to ${limits.maxMentions} or fewer.`;
+  if (/too many links/.test(joined))
+    return `Too many links — keep it to ${limits.maxLinks} or fewer.`;
+  if (/too much text/.test(joined))
+    return `This is too long — the limit is ${limits.maxChars.toLocaleString("en-US")} characters.`;
+  if (/too many blocks/.test(joined)) return "This has too many paragraphs or blocks. Shorten it a little.";
+  if (/unsafe or invalid href|unsafe or invalid mention href/.test(joined))
+    return "One of the links is not a valid web address. Check it and try again.";
+  if (/image src must be/.test(joined))
+    return "One of the images could not be used. Upload it again or remove it.";
+  if (/invalid youtube/.test(joined)) return "That YouTube link could not be embedded. Check the link.";
+  if (/not allowed in .* profile/.test(joined)) {
+    const what = num(/(?:style|mark|listItem) "([^"]+)"/) ?? num(/^(?:\$[^:]*: )?(\w[\w ]*?) is not allowed/);
+    return what
+      ? `“${what}” formatting is not available here. Remove it and try again.`
+      : "Some of that formatting is not available here. Remove it and try again.";
+  }
+  if (/unknown (block|inline|mark|style|listItem|markDef)/.test(joined))
+    return "Some of that content cannot be saved here. Remove the unsupported part and try again.";
+  if (/invalid alt/.test(joined)) return "Image description is too long (max 300 characters).";
+  if (/invalid mention/.test(joined)) return "One of the mentions is not valid. Remove it and pick the member again.";
+  return "That content could not be saved. Check the formatting and try again.";
+}
+
+export interface PortableDrift {
+  ok: boolean;
+  issues: ("missing_pt" | "invalid_json" | "invalid_pt" | "plain_mismatch")[];
+  errors?: string[];
+}
+
+/**
+ * ED-42 drift check: stored plain must equal the PT projection, and the
+ * PT must validate for its profile. Empty body + empty PT is fine.
+ */
+export function portableDrift(
+  body: string, ptJson: string | null | undefined, profile: PortableProfile,
+): PortableDrift {
+  const plain = (body ?? "").trim();
+  if (!ptJson || !ptJson.trim())
+    return plain
+      ? { ok: false, issues: ["missing_pt"] }
+      : { ok: true, issues: [] };
+  let parsed: unknown;
+  try { parsed = JSON.parse(ptJson); }
+  catch { return { ok: false, issues: ["invalid_json"] }; }
+  const v = validatePortableText(parsed, profile);
+  if (!v.ok) return { ok: false, issues: ["invalid_pt"], errors: v.errors };
+  const projection = portableToPlain(v.value).trim();
+  return projection === plain
+    ? { ok: true, issues: [] }
+    : { ok: false, issues: ["plain_mismatch"] };
+}
+
+export interface BackfillReport {
+  total: number; ok: number; missing: number; invalid: number; drift: number;
+  /** Ids needing attention, capped so a report stays readable. */
+  problemIds: string[];
+}
+
+/** ED-42: verify a table's backfill counts before trusting the fallback removal. */
+export function verifyPortableBackfill(
+  rows: { id: string; body: string; body_pt?: string | null }[],
+  profile: PortableProfile,
+): BackfillReport {
+  const report: BackfillReport = { total: rows.length, ok: 0, missing: 0, invalid: 0, drift: 0, problemIds: [] };
+  for (const row of rows) {
+    const d = portableDrift(row.body, row.body_pt, profile);
+    if (d.ok) { report.ok++; continue; }
+    if (d.issues.includes("missing_pt")) report.missing++;
+    else if (d.issues.includes("plain_mismatch")) report.drift++;
+    else report.invalid++;
+    if (report.problemIds.length < 50) report.problemIds.push(row.id);
+  }
+  return report;
+}
+
+/** Parse + validate stored PT JSON; null when absent/invalid. */
+export function parsePortableJsonForProfile(
+  ptJson: string | null | undefined, profile: PortableProfile = "lesson",
+): PortableText | null {
+  if (!ptJson || !ptJson.trim()) return null;
+  try {
+    const v = validatePortableText(JSON.parse(ptJson), profile);
+    return v.ok ? v.value : null;
+  } catch { return null; }
+}
+
+// ---------------------------------------------------------------------------
+// Email rendering (ED-33): simple, inline-styled, absolute URLs
+// ---------------------------------------------------------------------------
+
+const absolutize = (href: string, origin: string): string =>
+  /^https?:\/\//i.test(href) || href.startsWith("mailto:")
+    ? href
+    : `${origin.replace(/\/$/, "")}${href.startsWith("/") ? href : `/${href}`}`;
+
+function emailInline(
+  children: PortableInline[], markDefs: PortableLinkMarkDef[], origin: string,
+): string {
+  const defs = new Map(markDefs.map((d) => [d._key, d]));
+  let out = "";
+  for (const child of children ?? []) {
+    if (child._type === "mention") {
+      const label = child.kind && RESOURCE_KINDS.includes(child.kind)
+        ? child.label : `@${child.label}`;
+      const href = child.href ? sanitizePortableHref(child.href) : null;
+      out += href
+        ? `<a href="${esc(absolutize(href, origin))}" style="color:#3f5244">${esc(label)}</a>`
+        : esc(label);
+      continue;
+    }
+    if (child._type !== "span") continue;
+    let html = esc(child.text).replace(/\n/g, "<br>");
+    const marks = child.marks ?? [];
+    if (marks.includes("code")) html = `<code>${html}</code>`;
+    if (marks.includes("em")) html = `<em>${html}</em>`;
+    if (marks.includes("strong")) html = `<strong>${html}</strong>`;
+    const linkKey = marks.find((m) => defs.has(m));
+    const href = linkKey ? sanitizePortableHref(defs.get(linkKey)!.href) : null;
+    if (href) html = `<a href="${esc(absolutize(href, origin))}" style="color:#3f5244">${html}</a>`;
+    out += html;
+  }
+  return out;
+}
+
+/**
+ * ED-33: announcement-email HTML from PT — paragraphs, bold/italic/code,
+ * real link anchors, lists, quote, headings, images (absolute), YouTube
+ * as a thumbnail link (no iframe in email). Text version stays the plain
+ * projection with full URLs (ED-16).
+ */
+export function renderPortableEmailHtml(pt: PortableText, origin: string): string {
+  const blocks = Array.isArray(pt) ? pt : [];
+  let out = "";
+  let i = 0;
+  while (i < blocks.length) {
+    const b = blocks[i];
+    if (b._type === "block" && b.listItem) {
+      const tag = b.listItem === "number" ? "ol" : "ul";
+      const items: string[] = [];
+      while (i < blocks.length) {
+        const n = blocks[i];
+        if (n._type !== "block" || !n.listItem) break;
+        items.push(`<li style="margin:0 0 6px">${emailInline(n.children, n.markDefs, origin)}</li>`);
+        i++;
+      }
+      out += `<${tag} style="margin:0 0 14px;padding-left:22px;font-size:16px;line-height:1.6">${items.join("")}</${tag}>`;
+      continue;
+    }
+    i++;
+    switch (b._type) {
+      case "block": {
+        const inner = emailInline(b.children, b.markDefs, origin);
+        if (!inner.trim()) break;
+        if (b.style === "h2" || b.style === "h3")
+          out += `<h2 style="font-size:20px;line-height:1.3;margin:20px 0 8px">${inner}</h2>`;
+        else if (b.style === "blockquote")
+          out += `<blockquote style="margin:0 0 14px;padding-left:14px;border-left:3px solid #d8d0c2;font-size:16px;line-height:1.6">${inner}</blockquote>`;
+        else
+          out += `<p style="font-size:16px;line-height:1.6;margin:0 0 14px">${inner}</p>`;
+        break;
+      }
+      case "image":
+        if (isValidPortableImageSrc(b.src))
+          out += `<p style="margin:0 0 14px"><img src="${esc(absolutize(b.src.trim(), origin))}" alt="${esc(b.alt ?? "")}" style="max-width:100%;height:auto;border-radius:8px"></p>`;
+        break;
+      case "youtube":
+        if (VIDEO_ID_RE.test(b.videoId ?? ""))
+          out += `<p style="margin:0 0 14px"><a href="https://www.youtube.com/watch?v=${b.videoId}"><img src="https://i.ytimg.com/vi/${b.videoId}/hqdefault.jpg" alt="Watch on YouTube" width="480" height="360" style="max-width:100%;height:auto;border-radius:8px"></a></p>`;
+        break;
+      case "code":
+        out += `<pre style="background:#efe9dd;padding:12px;border-radius:8px;overflow-x:auto;font-size:14px;line-height:1.5">${esc(b.code ?? "")}</pre>`;
+        break;
+      case "divider":
+        out += `<hr style="border:0;border-top:1px solid #e3ddd3;margin:20px 0">`;
+        break;
+      case "table": {
+        const rows = (b.rows ?? []).map((row) =>
+          "<tr>" + (row.cells ?? []).map((cell) =>
+            `<td style="border:1px solid #e3ddd3;padding:6px 10px;font-size:15px">${emailInline(cell.children, cell.markDefs, origin)}</td>`,
+          ).join("") + "</tr>").join("");
+        out += `<table style="border-collapse:collapse;margin:0 0 14px">${rows}</table>`;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return out;
+}
+
 /** Server entry: PT canonical + plain projection, legacy fallback. */
 export function normalizeRichBody(body: string, ptJson: string | undefined, profile: PortableProfile): { body: string; body_pt: string } {
   if (ptJson && ptJson.trim()) {
     let parsed: unknown;
-    try { parsed = JSON.parse(ptJson); } catch { throw new Error("Invalid rich text."); }
+    try { parsed = JSON.parse(ptJson); }
+    catch { throw new Error("That content could not be saved. Please try again."); }
     const v = validatePortableText(parsed, profile);
-    if (!v.ok) throw new Error("Invalid rich text: " + v.errors.slice(0, 3).join("; "));
+    // ED-38: human, actionable error — never raw validation paths.
+    if (!v.ok) throw new Error(humanPortableError(v.errors, profile));
     return { body: portableToPlain(v.value), body_pt: JSON.stringify(v.value) };
   }
-  const pt = legacyTextToPortable(body ?? "");
-  return { body: body ?? "", body_pt: JSON.stringify(pt) };
+  // ED-42: legacy plain parse is profile-validated too. Content richer
+  // than the profile (e.g. a heading in a member post via API) is
+  // downgraded keeping visible text, never stored unvalidated; plain
+  // stays the projection so drift checks hold.
+  const downgraded = downgradePortableToProfile(legacyTextToPortable(body ?? ""), profile);
+  const v = validatePortableText(downgraded, profile);
+  if (!v.ok) throw new Error(humanPortableError(v.errors, profile));
+  return { body: portableToPlain(v.value), body_pt: JSON.stringify(v.value) };
 }
 
-/** Render PT when present, else legacy plain via caller fallback marker. */
-export function renderBodyHtml(body: string, ptJson?: string | null): string | null {
-  if (!ptJson) return null;
+/**
+ * Parse stored PT JSON. Validates against the lesson profile (the
+ * superset allowlist) so admin/lesson blocks render on member surfaces
+ * too; returns null for missing/invalid JSON. This is the one parse
+ * door for render, excerpt and edit-prefill (ED-26/28/29).
+ */
+export function parsePortableText(ptJson?: string | null): PortableText | null {
+  if (!ptJson || !ptJson.trim()) return null;
   try {
-    const parsed = JSON.parse(ptJson);
-    const v = validatePortableText(parsed, "lesson");
-    return v.ok ? renderPortableHtml(v.value) : null;
+    const v = validatePortableText(JSON.parse(ptJson), "lesson");
+    return v.ok ? v.value : null;
   } catch { return null; }
+}
+
+/**
+ * The one render path for stored rich content (ED-13/26/27): PT when
+ * present — unconditionally, so a labeled link renders as an anchor on
+ * its label, never `label (url)` — else the legacy plain body parsed
+ * through the same PT renderer (pre-backfill rows only; the plain
+ * projection is never a render source when PT exists).
+ */
+export function renderBodyHtml(
+  body: string, ptJson?: string | null, opts?: PortableRenderOptions,
+): string {
+  const pt = parsePortableText(ptJson);
+  if (pt) return renderPortableHtml(pt, opts);
+  return body?.trim() ? renderPortableHtml(legacyTextToPortable(body), opts) : "";
+}
+
+/** Visible text of PT: labels only, no markers, no media/embed URLs. */
+function portableVisibleText(pt: PortableText): string {
+  const inline = (
+    children: PortableInline[] | undefined,
+  ): string => (children ?? []).map((c) => c._type === "mention"
+    ? (c.kind && RESOURCE_KINDS.includes(c.kind) ? c.label : `@${c.label}`)
+    : c._type === "span" ? c.text : "").join("");
+  const parts: string[] = [];
+  for (const b of pt) {
+    if (b._type === "block") parts.push(inline(b.children));
+    else if (b._type === "code") parts.push(b.code);
+    else if (b._type === "table")
+      parts.push((b.rows ?? []).map((row) =>
+        (row.cells ?? []).map((cell) => inline(cell.children)).join(" ")).join(" "));
+    // image/youtube/divider: no visible text, never leak their URLs.
+  }
+  return parts.join(" ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Clean excerpt for cards/search/meta/notifications (ED-29), derived
+ * from PT when present: link labels only (no `label (url)`), mentions
+ * as @Name, no ** markers, no media/YouTube URLs. Legacy rows without
+ * PT go through the legacy parser after dropping the plain
+ * projection's ` (url)` suffix, so they excerpt cleanly too.
+ */
+export function bodyExcerpt(
+  body: string, ptJson?: string | null, max = 240,
+): string {
+  const pt = parsePortableText(ptJson)
+    ?? legacyTextToPortable(
+      (body ?? "").replace(/\s+\(https?:\/\/[^\s)]+\)/g, ""));
+  const text = portableVisibleText(pt);
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const wordBreak = cut.lastIndexOf(" ");
+  return (wordBreak > max * 0.6 ? cut.slice(0, wordBreak) : cut)
+    .replace(/\s+$/, "") + "…";
+}
+
+/**
+ * Structured excerpt HTML for feed cards / moderation queues (ED-26):
+ * truncated PT rendered inline (links stay anchors on their label,
+ * mentions stay chips, bold/italic/code kept) with media, embeds,
+ * tables, code blocks and headings flattened out — a card excerpt is
+ * text, never an iframe or a raw URL.
+ */
+export function renderExcerptHtml(
+  body: string, ptJson?: string | null, max = 280, opts?: PortableRenderOptions,
+): string {
+  const pt = parsePortableText(ptJson)
+    ?? legacyTextToPortable(
+      (body ?? "").replace(/\s+\(https?:\/\/[^\s)]+\)/g, ""));
+  return truncatePortable(pt, max)
+    .filter((b): b is PortableTextBlock => b._type === "block")
+    .map((b) => inlineToHtml(b.children, b.markDefs, opts))
+    .filter(Boolean)
+    .join(" ");
 }

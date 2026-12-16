@@ -192,7 +192,7 @@ export async function leaderboard(period: LeaderboardPeriod, limit = 50): Promis
 
 // ---------- Quests ----------
 
-const QUEST_SELECT = `SELECT q.id, q.title, q.description, q.points, q.required_tier, q.gate_tier, q.gate_level,
+const QUEST_SELECT = `SELECT q.id, q.title, q.description, q.description_pt, q.points, q.required_tier, q.gate_tier, q.gate_level,
   q.status, q.created_at,
   (SELECT COUNT(*) FROM community_quest_submissions s WHERE s.quest_id = q.id) AS submission_count,
   (SELECT COUNT(*) FROM community_quest_submissions s WHERE s.quest_id = q.id AND s.status = 'approved') AS approved_count,
@@ -204,6 +204,8 @@ const QUEST_SELECT = `SELECT q.id, q.title, q.description, q.points, q.required_
     WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_submission_id,
   (SELECT s.body FROM community_quest_submissions s
     WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_body,
+  (SELECT s.body_pt FROM community_quest_submissions s
+    WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_body_pt,
   (SELECT s.link_url FROM community_quest_submissions s
     WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_link_url
   FROM community_quests q`;
@@ -213,7 +215,7 @@ export async function listQuests(userId: string | null): Promise<QuestRow[]> {
   const rows = await db.prepare(
     `${QUEST_SELECT} WHERE q.community_id = ? AND q.status = 'published'
      ORDER BY q.created_at DESC LIMIT 100`,
-  ).bind(userId ?? "", userId ?? "", userId ?? "", userId ?? "", userId ?? "", COMMUNITY_ID).all<QuestRow>();
+  ).bind(userId ?? "", userId ?? "", userId ?? "", userId ?? "", userId ?? "", userId ?? "", COMMUNITY_ID).all<QuestRow>();
   return rows.results ?? [];
 }
 
@@ -221,7 +223,7 @@ export async function listQuestsAdmin(): Promise<QuestRow[]> {
   const db = await getDb();
   const rows = await db.prepare(
     `${QUEST_SELECT} WHERE q.community_id = ? ORDER BY q.created_at DESC LIMIT 200`,
-  ).bind("", "", "", "", "", COMMUNITY_ID).all<QuestRow>();
+  ).bind("", "", "", "", "", "", COMMUNITY_ID).all<QuestRow>();
   return rows.results ?? [];
 }
 
@@ -231,7 +233,7 @@ export async function listSubmissions(status = "pending"): Promise<SubmissionRow
     `SELECT s.id, s.quest_id, q.title AS quest_title,
             COALESCE(s.points_snapshot, q.points) AS quest_points,
             s.user_id, COALESCE(pr.display_name, '') AS display_name,
-            s.body, s.link_url, s.status, s.review_note, s.created_at, s.reviewed_at
+            s.body, s.body_pt, s.link_url, s.status, s.review_note, s.created_at, s.reviewed_at
      FROM community_quest_submissions s
      JOIN community_quests q ON q.id = s.quest_id
      LEFT JOIN community_profiles pr ON pr.user_id = s.user_id
@@ -245,7 +247,8 @@ function checkedQuest(input: QuestInput) {
   if (!input.title) throw new Error("Title is required");
   return {
     title: input.title,
-    description: input.description ?? "",
+    ...(() => { const rich = normalizeRichBody(input.description ?? "", input.description_pt, "admin");
+      return { description: rich.body, description_pt: rich.body_pt }; })(),
     points: input.points ?? 10,
     required_tier: input.gate_tier ? requiredTierForGate(input.gate_tier)
       : input.required_tier ?? "standard",
@@ -263,7 +266,7 @@ export async function createQuest(input: QuestInput): Promise<{ id: string }> {
   await db.prepare(
     `INSERT INTO community_quests (id, community_id, title, description, description_pt, points, required_tier, gate_tier, gate_level, status, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(id, COMMUNITY_ID, v.title, v.description, normalizeRichBody(v.description, undefined, "admin").body_pt, v.points, v.required_tier, v.gate_tier, v.gate_level, v.status, now(), now()).run();
+  ).bind(id, COMMUNITY_ID, v.title, v.description, v.description_pt, v.points, v.required_tier, v.gate_tier, v.gate_level, v.status, now(), now()).run();
   return { id };
 }
 
@@ -274,7 +277,7 @@ export async function updateQuest(id: string, input: QuestInput): Promise<{ id: 
     `UPDATE community_quests SET title = ?, description = ?, description_pt = ?, points = ?,
        required_tier = ?, gate_tier = ?, gate_level = ?, status = ?, updated_at = ?
      WHERE id = ? AND community_id = ?`,
-  ).bind(v.title, v.description, normalizeRichBody(v.description, undefined, "admin").body_pt, v.points, v.required_tier, v.gate_tier, v.gate_level, v.status, now(), id, COMMUNITY_ID).run();
+  ).bind(v.title, v.description, v.description_pt, v.points, v.required_tier, v.gate_tier, v.gate_level, v.status, now(), id, COMMUNITY_ID).run();
   return { id };
 }
 

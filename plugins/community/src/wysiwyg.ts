@@ -1,38 +1,71 @@
-// Shared WYSIWYG editor for every send/publish surface (post, comment,
-// edit, quest, review, event). TipTap (vanilla @tiptap/core) is the
-// editing engine; Portable Text is the stored rich format and the
-// legacy plain-text body is a projection of it (see ./portable).
-// One pattern everywhere:
-// - Type / inside the box -> command popup INSIDE the input (no buttons
-//   outside, no prompt()).
-// - Paste/type a YouTube, image or link URL -> it renders in place,
-//   realtime: what you write is what you see.
+// Shared editor for every send/publish surface (post, comment, edit,
+// quest, review, event, admin descriptions). TipTap (vanilla
+// @tiptap/core) is the editing engine; Portable Text is the stored
+// rich format and the legacy plain-text body is a projection of it
+// (see ./portable). Editor refine R2 (ED-01..ED-12, ED-40):
+// - "/" slash command and "@" member mention are @tiptap/suggestion
+//   menus positioned by Floating UI at the cursor (the EmDash pattern),
+//   rendered as ARIA listboxes. No media buttons outside the editor:
+//   one "+" button inserts the slash trigger for discoverability.
+// - Bubble menu on selection (bold/italic/code/link), link edit /
+//   unlink / open panel, insert forms anchored at the cursor with
+//   inline validation errors, Cmd/Ctrl+K for link, shortcut help.
 // Markup: <div data-wys data-name="body" data-placeholder="...">initial
 // legacy plain text</div>. Two hidden inputs stay in sync so existing
 // FormData submit handlers keep working unchanged: name="body" holds
 // the plain projection, name="body_pt" holds the Portable Text JSON.
-// Optional attrs: data-profile="admin"|"lesson" enables headings
-// (member surfaces have no heading node at all), data-enter-send makes
-// plain Enter submit the form, data-hint shows the hint line,
-// data-label sets the aria-label.
-import { Editor, Node as EditorNode, mergeAttributes, type Content } from "@tiptap/core";
+// Optional attrs: data-profile="admin"|"lesson" enables headings,
+// code block and divider (member surfaces have no heading node at
+// all, D3), data-enter-send makes plain Enter submit the form,
+// data-hint shows the first-time hint line, data-label aria-label.
+import {
+  Editor, Extension, Node as EditorNode, getMarkRange, mergeAttributes,
+  type Content,
+} from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
 import Youtube from "@tiptap/extension-youtube";
 import Placeholder from "@tiptap/extension-placeholder";
+import Typography from "@tiptap/extension-typography";
+import Highlight from "@tiptap/extension-highlight";
+import CharacterCount from "@tiptap/extension-character-count";
+import { BubbleMenu } from "@tiptap/extension-bubble-menu";
+import { Suggestion, type SuggestionProps } from "@tiptap/suggestion";
+import { PluginKey, type EditorState } from "@tiptap/pm/state";
+import {
+  autoUpdate, computePosition, flip, offset, shift, size,
+  type VirtualElement,
+} from "@floating-ui/dom";
 import {
   legacyTextToPortable,
+  parsePortableText,
+  portableCharCount,
   portableToTiptapJson,
   tiptapJsonToPortable,
   portableToPlain,
   type PortableText,
   type TiptapNode,
 } from "./portable";
-import { ResourceMention } from "./mention";
+// R4/R5 (ED-23/24/35/37/38/39): profile/draft/paste/upload cores.
+import {
+  charCountState, downgradeWarnings, editorProfile, starterKitSwitches,
+} from "./editor-profiles";
+import {
+  clearDraft, draftIdentityFor, draftKey as makeDraftKey, loadDraft,
+  pruneDrafts, saveDraft as persistDraft,
+} from "./editor-drafts";
+import { cleanPastedHtml } from "./editor-paste";
+import {
+  UPLOAD_ACCEPT, UPLOAD_MAX_STAFF_BYTES, uploadImages, validateImageFile,
+} from "./editor-upload";
+import { ResourceMention, parseInternalUrl } from "./mention";
+import { COMMUNITY_PATH } from "./constants";
 
 export interface Wysiwyg {
   command(id: "image" | "youtube" | "link" | "mention"): void;
   getText(): string;
+  getPortable(): PortableText;
+  setPortable(pt: PortableText | string | null | undefined): void;
   setText(text: string): void;
   clear(): void;
   focus(): void;
@@ -40,21 +73,63 @@ export interface Wysiwyg {
   el: HTMLElement;
 }
 
-type CommandId =
+export type SlashCommandId =
   | "image" | "youtube" | "link" | "mention"
-  | "bold" | "italic" | "bullet" | "numbered" | "quote" | "heading";
+  | "bold" | "italic" | "code"
+  | "bullet" | "numbered" | "quote"
+  | "heading2" | "heading3" | "codeBlock" | "divider";
 
-const COMMANDS: { id: CommandId; label: string; hint: string; profile?: boolean }[] = [
-  { id: "image", label: "Image", hint: "attach an image" },
-  { id: "youtube", label: "YouTube", hint: "embed a video" },
-  { id: "link", label: "Link", hint: "add a link" },
-  { id: "mention", label: "Mention", hint: "mention a member" },
-  { id: "bold", label: "Bold", hint: "make text bold" },
-  { id: "italic", label: "Italic", hint: "make text italic" },
-  { id: "bullet", label: "Bullet list", hint: "start a bullet list" },
-  { id: "numbered", label: "Numbered list", hint: "start a numbered list" },
-  { id: "quote", label: "Quote", hint: "quote text" },
-  { id: "heading", label: "Heading", hint: "section heading", profile: true },
+export interface SlashCommand {
+  id: SlashCommandId;
+  label: string;
+  hint: string;
+  icon: string;
+  group: "Insert" | "Format" | "Blocks";
+  keywords: string[];
+  /** Admin/lesson profile only (headings, code block, divider). */
+  rich?: boolean;
+}
+
+export const SLASH_COMMANDS: SlashCommand[] = [
+  { id: "image", label: "Image", hint: "Upload or paste an image URL", icon: "▣", group: "Insert", keywords: ["gambar", "foto", "picture", "upload", "photo"] },
+  { id: "youtube", label: "YouTube", hint: "Embed a video", icon: "▶", group: "Insert", keywords: ["video", "yt", "embed"] },
+  { id: "link", label: "Link", hint: "Add a link", icon: "↗", group: "Insert", keywords: ["tautan", "url", "href"] },
+  { id: "mention", label: "Mention member", hint: "Mention a member with @", icon: "@", group: "Insert", keywords: ["member", "anggota", "sebut", "tag"] },
+  { id: "bold", label: "Bold", hint: "Make text bold", icon: "B", group: "Format", keywords: ["tebal", "strong"] },
+  { id: "italic", label: "Italic", hint: "Make text italic", icon: "I", group: "Format", keywords: ["miring", "em"] },
+  { id: "code", label: "Code", hint: "Inline code", icon: "</>", group: "Format", keywords: ["kode", "monospace", "inline"] },
+  { id: "bullet", label: "Bullet list", hint: "Start a bullet list", icon: "•", group: "Blocks", keywords: ["daftar", "list", "titik", "ul"] },
+  { id: "numbered", label: "Numbered list", hint: "Start a numbered list", icon: "1.", group: "Blocks", keywords: ["daftar", "angka", "ordered", "ol"] },
+  { id: "quote", label: "Quote", hint: "Quote text", icon: "❝", group: "Blocks", keywords: ["kutipan", "blockquote"] },
+  { id: "heading2", label: "Heading 2", hint: "Section heading", icon: "H2", group: "Blocks", keywords: ["judul", "h2", "heading"], rich: true },
+  { id: "heading3", label: "Heading 3", hint: "Sub-heading", icon: "H3", group: "Blocks", keywords: ["judul", "h3", "heading"], rich: true },
+  { id: "codeBlock", label: "Code block", hint: "Block of code", icon: "{ }", group: "Blocks", keywords: ["kode", "blok", "pre"], rich: true },
+  { id: "divider", label: "Divider", hint: "Horizontal line", icon: "—", group: "Blocks", keywords: ["garis", "pemisah", "hr", "line"], rich: true },
+];
+
+/** Pure: slash menu filtering. Prefix matches rank before substring
+ *  matches; Indonesian keywords (gambar/foto/tautan) find the command. */
+export function filterSlashCommands(query: string, richProfile: boolean): SlashCommand[] {
+  const q = query.trim().toLowerCase();
+  const available = SLASH_COMMANDS.filter((c) => !c.rich || richProfile);
+  if (!q) return available;
+  const scored = available.flatMap((c) => {
+    const hay = [c.id.toLowerCase(), c.label.toLowerCase(), ...c.keywords];
+    if (hay.some((h) => h.startsWith(q))) return [{ c, score: 0 }];
+    if (hay.some((h) => h.includes(q))) return [{ c, score: 1 }];
+    return [];
+  });
+  return scored.sort((a, b) => a.score - b.score).map((s) => s.c);
+}
+
+export const SHORTCUTS: [string, string][] = [
+  ["/", "Insert image, video, link, mention, list…"],
+  ["@", "Mention a member"],
+  ["Cmd/Ctrl + B", "Bold"],
+  ["Cmd/Ctrl + I", "Italic"],
+  ["Cmd/Ctrl + K", "Add or edit link"],
+  ["Cmd/Ctrl + Enter", "Post (in the composer)"],
+  ["Esc", "Close menu or form"],
 ];
 
 export function youtubeId(url: string): string | null {
@@ -71,80 +146,73 @@ export function youtubeId(url: string): string | null {
   return id && /^[\w-]{11}$/.test(id) ? id : null;
 }
 
-export type SlashPlacement = "above" | "below";
-
-/**
- * Slash popup placement: above the input by default, but flip below
- * when there is not enough room above (composer near the top of the
- * viewport) and below has more room.
- */
-export function slashPlacement(
-  spaceAbove: number,
-  spaceBelow: number,
-  popHeight: number,
-  gap = 6,
-): SlashPlacement {
-  if (popHeight + gap <= spaceAbove) return "above";
-  return spaceBelow > spaceAbove ? "below" : "above";
-}
-
-/**
- * Popup placement with an optional below preference. The media-insert
- * form (and any popup inside a modal composer) prefers below the
- * editor: above it sits the Title field, and the insert form must
- * never cover the title the member just typed. Below wins when it
- * fits or simply has more room; otherwise fall back to above.
- *
- * neverAbove is the hard version for surfaces where a Title field sits
- * directly above the editor in layout coordinates (composer dialog,
- * edit-post form). There "above" overlaps the Title at every scroll
- * position — scrolling the dialog moves Title and editor together —
- * so the panel stays below and is height-capped / scrolled into view
- * instead of flipping up over the Title when space below shrinks.
- */
-export function popPlacement(
-  spaceAbove: number,
-  spaceBelow: number,
-  popHeight: number,
-  preferBelow = false,
-  gap = 6,
-  neverAbove = false,
-): SlashPlacement {
-  if (neverAbove) return "below";
-  if (!preferBelow) return slashPlacement(spaceAbove, spaceBelow, popHeight, gap);
-  if (popHeight + gap <= spaceBelow) return "below";
-  return spaceBelow >= spaceAbove ? "below" : "above";
-}
-
-/**
- * Height cap for the popup on its chosen side. No tall floor: a
- * 120px minimum used to push the panel past the dialog/viewport edge
- * when less room was available, clipping the Insert row. 44px keeps
- * one tap target reachable; the panel scrolls internally beyond it.
- */
-export function popMaxHeight(available: number): number {
-  return Math.max(44, Math.min(320, available));
-}
-
 const isImageUrl = (url: string) =>
   /\.(png|jpe?g|webp|gif)(\?[^\s]*)?$/i.test(url) ||
   /^\/api\/community\/media\/community\/[A-Za-z0-9-]+\.(png|jpg|webp|gif)$/.test(url);
 
-/** Bare domains get https://; only http(s)/mailto survive. */
-function normalizeUrl(raw: string): string | null {
+/** Bare domains get https://; internal paths stay; only
+ *  http(s)/mailto/internal survive. Null = invalid (show inline error,
+ *  never silently degrade to plain text, ED-11). */
+export function normalizeUrl(raw: string): string | null {
   const v = raw.trim();
-  if (!v) return null;
+  if (!v || /[\s<>"'`\\]/.test(v)) return null;
+  if (v.startsWith("//")) return null;
+  if (v.startsWith("/")) return v;
+  if (v.startsWith("#")) return v;
   const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(v) ? v : `https://${v}`;
   try {
     const u = new URL(withScheme);
-    return ["http:", "https:", "mailto:"].includes(u.protocol) ? withScheme : null;
+    if (!["http:", "https:", "mailto:"].includes(u.protocol)) return null;
+    if (u.protocol !== "mailto:" && (!u.hostname.includes(".") && u.hostname !== "localhost"))
+      return null;
+    return withScheme;
   } catch { return null; }
+}
+
+export type InsertValidation =
+  | { ok: true; url: string }
+  | { ok: false; error: string };
+
+/** Pure: insert-form validation with a human error (ED-11). */
+export function validateInsertUrl(
+  kind: "link" | "youtube" | "image", raw: string,
+): InsertValidation {
+  const v = raw.trim();
+  if (!v) return { ok: false, error: "Paste a URL first." };
+  if (kind === "youtube") {
+    const id = youtubeId(v) ?? youtubeId(normalizeUrl(v) ?? "");
+    return id
+      ? { ok: true, url: `https://www.youtube.com/watch?v=${id}` }
+      : { ok: false, error: "That is not a YouTube link. Paste a youtube.com or youtu.be URL." };
+  }
+  const url = normalizeUrl(v);
+  if (!url)
+    return { ok: false, error: "That link is not valid. Use https://… or a /community/… path." };
+  if (kind === "image" && !isImageUrl(url))
+    return { ok: false, error: "That is not an image URL (png, jpg, webp or gif). Upload the image instead." };
+  return { ok: true, url };
+}
+
+/** Pure: split trailing sentence punctuation off a typed URL so
+ *  autolink does not swallow it (ED-15). Balanced ")" stays. */
+export function splitUrlPunctuation(url: string): { url: string; trail: string } {
+  let trail = "";
+  let rest = url;
+  while (rest) {
+    const last = rest[rest.length - 1];
+    if (".,;:!?".includes(last)) { trail = last + trail; rest = rest.slice(0, -1); }
+    else if (last === ")" && (rest.match(/\(/g) ?? []).length < (rest.match(/\)/g) ?? []).length) {
+      trail = last + trail; rest = rest.slice(0, -1);
+    } else break;
+  }
+  return { url: rest, trail };
 }
 
 // Member mention chip. Portable Text mention inlines come back from
 // portableToTiptapJson as `mention` nodes (resource mentions as
 // `resourceMention`, shared with the lesson editor), so both nodes
 // must exist in the schema or loading prefilled/draft content throws.
+// The chip stores the member id (ED-17); the label is display only.
 const Mention = EditorNode.create({
   name: "mention",
   group: "inline",
@@ -184,14 +252,12 @@ const Mention = EditorNode.create({
 
 /**
  * portableToTiptapJson can emit nodes/marks this editor's schema does
- * not carry (heading on member surfaces, codeBlock, divider, table,
- * task lists, code/underline/strike/highlight marks from richer
- * profiles). ProseMirror throws on unknown types, so downgrade them
- * to the closest supported shape instead of crashing the editor:
- * heading/codeBlock/table become paragraphs, task lists become bullet
- * lists, dividers and unsupported marks are dropped.
+ * not carry (heading/codeBlock/divider on member surfaces, table, task
+ * lists, underline/strike/highlight marks from richer profiles).
+ * ProseMirror throws on unknown types, so downgrade them to the
+ * closest supported shape instead of crashing the editor.
  */
-function sanitizeDoc(node: TiptapNode, richProfile: boolean): TiptapNode | null {
+function sanitizeDoc(node: TiptapNode, richProfile: boolean): TiptapNode {
   const textOf = (n: TiptapNode): string =>
     n.type === "text" ? n.text ?? "" : (n.content ?? []).map(textOf).join("");
   const para = (text: string): TiptapNode => ({
@@ -200,8 +266,8 @@ function sanitizeDoc(node: TiptapNode, richProfile: boolean): TiptapNode | null 
   });
   const walk = (n: TiptapNode): TiptapNode | null => {
     if (!n || typeof n.type !== "string") return null;
-    if (n.type === "horizontalRule") return null;
-    if (n.type === "codeBlock") return para(textOf(n));
+    if (n.type === "horizontalRule") return richProfile ? { type: "horizontalRule" } : null;
+    if (n.type === "codeBlock" && !richProfile) return para(textOf(n));
     if (n.type === "table") {
       const rows = (n.content ?? []).map((row) =>
         (row.content ?? []).map((cell) => textOf(cell)).filter(Boolean).join(" · "));
@@ -214,7 +280,7 @@ function sanitizeDoc(node: TiptapNode, richProfile: boolean): TiptapNode | null 
       : n.type;
     const known = ["doc", "paragraph", "heading", "blockquote", "bulletList",
       "orderedList", "listItem", "text", "hardBreak", "image", "youtube",
-      "mention", "resourceMention"];
+      "mention", "resourceMention", "codeBlock", "horizontalRule"];
     if (!known.includes(type)) {
       const text = textOf(n);
       return text ? para(text) : null;
@@ -224,7 +290,9 @@ function sanitizeDoc(node: TiptapNode, richProfile: boolean): TiptapNode | null 
     if (n.type === "text") {
       out.text = n.text ?? "";
       const marks = (n.marks ?? []).filter((m) =>
-        ["bold", "italic", "link"].includes(m.type));
+        ["bold", "italic", "link", "code",
+          ...(richProfile ? ["underline", "strike", "highlight"] : [])]
+          .includes(m.type));
       if (marks.length) out.marks = marks;
     }
     if (n.content) {
@@ -247,7 +315,7 @@ function injectStyles() {
   const style = document.createElement("style");
   style.textContent = `
 .wys{position:relative}
-.wys__box{padding:12px 14px;border-radius:12px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);font:inherit;font-size:16px;line-height:1.55;min-height:48px;outline:none;overflow-wrap:anywhere;max-height:var(--wys-max-height,min(50dvh,420px));overflow-y:auto;overscroll-behavior:contain}
+.wys__box{padding:12px 14px;border-radius:12px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);font:inherit;font-size:16px;line-height:1.55;min-height:var(--wys-min-height,48px);outline:none;overflow-wrap:anywhere;max-height:var(--wys-max-height,min(50dvh,420px));overflow-y:auto;overscroll-behavior:contain}
 .wys__box:focus{border-color:color-mix(in srgb,currentColor 45%,transparent)}
 .wys__box p{margin:0 0 .55em}.wys__box p:last-child{margin-bottom:0}
 .wys__box p.is-editor-empty:first-child::before{content:attr(data-placeholder);opacity:.5;pointer-events:none;float:left;height:0}
@@ -257,55 +325,90 @@ function injectStyles() {
 .wys__box ul,.wys__box ol{margin:0 0 .55em;padding-left:1.45em}
 .wys__box li p{margin:0}
 .wys__box blockquote{margin:0 0 .55em;padding-left:14px;border-left:3px solid color-mix(in srgb,currentColor 28%,transparent);opacity:.92}
-.wys__box a{text-decoration:underline;text-underline-offset:2px}
+.wys__box a{text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.wys__box code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em;padding:1px 5px;border-radius:5px;background:color-mix(in srgb,currentColor 9%,transparent)}
+.wys__box pre{margin:0 0 .55em;padding:12px 14px;border-radius:10px;background:color-mix(in srgb,currentColor 8%,transparent);overflow-x:auto}
+.wys__box pre code{padding:0;background:none}
+.wys__box hr{border:0;border-top:1px solid color-mix(in srgb,currentColor 25%,transparent);margin:14px 0}
 .wys__box .wys__chip,.wys__box a.mention-chip{display:inline-block;padding:1px 9px;border-radius:999px;background:color-mix(in srgb,currentColor 10%,transparent);font-weight:650;text-decoration:none;white-space:nowrap}
 .wys__box img{display:block;max-width:100%;height:auto;border-radius:10px;margin:8px 0}
 .wys__box img.ProseMirror-selectednode{outline:2px solid color-mix(in srgb,currentColor 55%,transparent);outline-offset:2px}
 .wys__box div[data-youtube-video]{margin:8px 0;border-radius:10px;overflow:hidden;background:#000;aspect-ratio:16/9}
 .wys__box div[data-youtube-video] iframe{display:block;width:100%;height:100%;border:0}
-.wys__pop{position:absolute;left:8px;right:8px;bottom:calc(100% + 6px);z-index:30;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:12px;background:var(--color-bg,#fbf9f5);box-shadow:0 12px 32px rgba(20,18,16,.18);padding:6px;max-height:min(320px,60dvh);overflow-y:auto}
-.wys__pop[hidden]{display:none}
-.wys__pop--below{bottom:auto;top:calc(100% + 6px)}
-.wys__pop button{display:flex;gap:10px;align-items:baseline;width:100%;text-align:left;padding:11px 12px;min-height:44px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;cursor:pointer}
-.wys__pop button.is-active,.wys__pop button:hover{background:color-mix(in srgb,currentColor 8%,transparent)}
-.wys__pop b{font-size:14.5px}.wys__pop small{opacity:.6;font-size:13px}
-.wys__pop form{display:flex;flex-wrap:wrap;gap:8px;padding:6px}
-.wys__pop input{flex:1 1 140px;min-width:0;padding:11px 12px;border-radius:8px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);background:transparent;color:inherit;font:inherit;font-size:16px}
-.wys__pop form button{width:auto;background:#3f5244;color:#fbf9f5;font-weight:650;justify-content:center}
-.wys__hint{font-size:12.5px;opacity:.55;margin-top:6px}
-@media(max-width:640px){.wys__pop{left:0;right:0}}`;
+.wys__bar{display:flex;align-items:center;gap:6px;margin-top:4px}
+.wys__bar button{min-width:44px;min-height:44px;border:0;border-radius:10px;background:none;color:inherit;font:inherit;font-size:18px;cursor:pointer;opacity:.65;display:grid;place-items:center}
+.wys__bar button:hover,.wys__bar button:focus-visible{opacity:1;background:color-mix(in srgb,currentColor 8%,transparent)}
+.wys__hint{font-size:12.5px;opacity:.55;margin:0;flex:1;min-width:0}
+.wys__menu{position:fixed;z-index:80;width:min(320px,calc(100vw - 16px));max-height:min(340px,60dvh);overflow-y:auto;overscroll-behavior:contain;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:14px;background:var(--color-bg,#fbf9f5);color:var(--color-text,inherit);box-shadow:0 16px 40px rgba(20,18,16,.22);padding:6px;box-sizing:border-box}
+.wys__group{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.5;padding:8px 10px 4px}
+.wys__opt{display:flex;gap:10px;align-items:center;width:100%;text-align:left;padding:8px 10px;min-height:44px;border:0;border-radius:9px;background:none;color:inherit;font:inherit;cursor:pointer;box-sizing:border-box}
+.wys__opt.is-active{background:color-mix(in srgb,currentColor 9%,transparent)}
+.wys__opt .wys__icon{flex:none;width:30px;height:30px;display:grid;place-items:center;border-radius:8px;background:color-mix(in srgb,currentColor 8%,transparent);font-size:13px;font-weight:700}
+.wys__opt .wys__avatar{flex:none;width:30px;height:30px;border-radius:50%;object-fit:cover;display:grid;place-items:center;background:color-mix(in srgb,currentColor 12%,transparent);font-size:12px;font-weight:700}
+.wys__opt .wys__meta{flex:1;min-width:0}
+.wys__opt b{display:block;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wys__opt small{display:block;opacity:.6;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wys__empty{padding:12px 10px;font-size:13.5px;opacity:.65}
+.wys__panel{position:fixed;z-index:90;width:min(360px,calc(100vw - 16px));border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:14px;background:var(--color-bg,#fbf9f5);color:var(--color-text,inherit);box-shadow:0 16px 40px rgba(20,18,16,.22);padding:14px;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain}
+.wys__panel h3{margin:0 0 10px;font-size:14.5px}
+.wys__panel form{display:flex;flex-direction:column;gap:8px}
+.wys__panel input{width:100%;box-sizing:border-box;padding:11px 12px;min-height:44px;border-radius:9px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);background:transparent;color:inherit;font:inherit;font-size:16px}
+.wys__panel input[aria-invalid="true"]{border-color:#c2410c}
+.wys__error{margin:0;font-size:13px;color:#c2410c}
+.wys__panel-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:2px}
+.wys__panel-actions button,.wys__panel-actions a{min-height:44px;padding:8px 16px;border-radius:9px;border:0;background:#3f5244;color:#fbf9f5;font:inherit;font-size:14px;font-weight:650;cursor:pointer;display:inline-flex;align-items:center;text-decoration:none}
+.wys__panel-actions .wys__ghost{background:none;color:inherit;opacity:.7}
+.wys__panel-actions .wys__ghost:hover{opacity:1}
+.wys__shortcuts{margin:0;display:grid;grid-template-columns:auto 1fr;gap:8px 14px;font-size:13.5px}
+.wys__shortcuts dt{font-weight:700;white-space:nowrap}
+.wys__shortcuts dd{margin:0;opacity:.75}
+.wys__bubble{position:fixed;z-index:85;display:flex;gap:2px;padding:4px;border-radius:11px;background:var(--color-bg,#fbf9f5);color:var(--color-text,inherit);border:1px solid color-mix(in srgb,currentColor 18%,transparent);box-shadow:0 10px 28px rgba(20,18,16,.2)}
+.wys__bubble button{min-width:44px;min-height:44px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-size:14.5px;cursor:pointer;display:grid;place-items:center;padding:0 10px}
+.wys__bubble button:hover{background:color-mix(in srgb,currentColor 8%,transparent)}
+.wys__bubble button.is-active{background:color-mix(in srgb,currentColor 14%,transparent);font-weight:750}
+.wys__sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.wys__box mark{background:color-mix(in srgb,#f5c542 45%,transparent);color:inherit;border-radius:3px;padding:0 2px}
+.wys__box img[data-uploading]{opacity:.55}
+.wys__meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:2px;font-size:12.5px}
+.wys__status{opacity:.75}.wys__status button{min-height:32px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-weight:650;cursor:pointer;text-decoration:underline}
+.wys__count{margin-left:auto;opacity:.6;font-variant-numeric:tabular-nums}.wys__count--over{color:#c2410c;opacity:1;font-weight:700}
+.wys__warning{margin:4px 0 0;font-size:12.5px;color:#b45309}
+.wys__alt{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:13px}
+.wys__alt input{flex:1;min-width:180px;box-sizing:border-box;padding:9px 11px;min-height:40px;border-radius:9px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);background:transparent;color:inherit;font:inherit;font-size:15px}
+.wys__alt button{min-height:40px;border:0;border-radius:9px;background:none;color:inherit;font:inherit;cursor:pointer;opacity:.75}`;
   document.head.appendChild(style);
 }
 
-async function uploadImage(file: File): Promise<string | null> {
-  const up = new FormData();
-  up.append("file", file);
-  const res = await fetch("/api/community/upload", {
-    method: "POST", headers: { "X-EmDash-Request": "1" }, body: up,
-  }).catch(() => null);
-  const out = (await res?.json().catch(() => ({}))) as { data?: { url?: string } };
-  return res?.ok ? out.data?.url ?? null : null;
-}
+interface MemberItem { id: string; name: string; avatar_url: string; level: number }
+
+let menuSeq = 0;
 
 export function initWysiwyg(root: HTMLElement): Wysiwyg {
   if ((root as unknown as { _wys?: Wysiwyg })._wys) return (root as unknown as { _wys: Wysiwyg })._wys;
   injectStyles();
   const initial = (root.textContent ?? "").trim();
   const name = root.dataset.name ?? "";
-  const profile = root.dataset.profile;
-  const richProfile = profile === "admin" || profile === "lesson";
-  const placeholder = root.dataset.placeholder ?? "Write something — type / for commands";
+  // ED-35: explicit profile config (member/admin/lesson).
+  const profile = editorProfile(root.dataset.profile);
+  const richProfile = profile.name !== "member";
+  // R1 data-pt prefill wins over plain text.
+  const initialPt = parsePortableText(root.dataset.pt);
+  // Lazy-loader placeholder attrs: inner textbox owns them now.
+  root.removeAttribute("tabindex"); root.removeAttribute("role");
+  root.removeAttribute("aria-multiline"); root.removeAttribute("aria-label");
+  const placeholder = root.dataset.placeholder ??
+    "Write something… type / to add image, video, link";
   root.textContent = "";
   root.classList.add("wys");
   if (root.dataset.titleFirst !== undefined) root.classList.add("wys--title-first");
+  // Floating UI elements must live inside the modal dialog when there
+  // is one: a top-layer <dialog> covers anything appended to <body>.
+  const container: HTMLElement = root.closest("dialog") ?? root;
   const mount = document.createElement("div");
-  const pop = document.createElement("div");
-  pop.className = "wys__pop";
-  pop.hidden = true;
-  pop.setAttribute("role", "menu");
   const file = document.createElement("input");
   file.type = "file";
-  file.accept = "image/png,image/jpeg,image/webp,image/gif";
+  file.accept = UPLOAD_ACCEPT;
+  file.multiple = true; // ED-23 multi-file
   file.hidden = true;
   const hidden = document.createElement("input");
   hidden.type = "hidden";
@@ -313,128 +416,124 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
   const hiddenPt = document.createElement("input");
   hiddenPt.type = "hidden";
   if (name) hiddenPt.name = `${name}_pt`;
-  root.appendChild(mount); root.appendChild(pop); root.appendChild(file);
-  root.appendChild(hidden); root.appendChild(hiddenPt);
-  if (root.dataset.hint !== undefined) {
-    const hint = document.createElement("p");
-    hint.className = "wys__hint";
-    hint.textContent = "Type / for commands. Paste an image or YouTube link and it renders in place.";
-    root.appendChild(hint);
+  // One "+" insert button (D2) + first-time hint + shortcut help (ED-12).
+  const bar = document.createElement("div");
+  bar.className = "wys__bar";
+  const plusBtn = document.createElement("button");
+  plusBtn.type = "button";
+  plusBtn.textContent = "+";
+  plusBtn.title = "Insert image, video, link, mention…";
+  plusBtn.setAttribute("aria-label", "Insert image, video, link, mention");
+  plusBtn.setAttribute("aria-haspopup", "listbox");
+  const hint = document.createElement("p");
+  hint.className = "wys__hint";
+  hint.textContent = "Type / to add image, video or link · @ to mention a member";
+  const helpBtn = document.createElement("button");
+  helpBtn.type = "button";
+  helpBtn.textContent = "?";
+  helpBtn.title = "Keyboard shortcuts";
+  helpBtn.setAttribute("aria-label", "Keyboard shortcuts");
+  helpBtn.setAttribute("aria-expanded", "false");
+  bar.appendChild(plusBtn);
+  if (root.dataset.hint !== undefined) bar.appendChild(hint);
+  else hint.remove();
+  bar.appendChild(helpBtn);
+  const live = document.createElement("span");
+  live.className = "wys__sr";
+  live.setAttribute("aria-live", "polite");
+  // ED-23/24/35/38: status, char count, downgrade warning, alt panel.
+  const meta = document.createElement("div");
+  meta.className = "wys__meta";
+  const status = document.createElement("span");
+  status.className = "wys__status";
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-live", "polite");
+  const count = document.createElement("span");
+  count.className = "wys__count";
+  count.hidden = true;
+  meta.appendChild(status); meta.appendChild(count);
+  const warning = document.createElement("p");
+  warning.className = "wys__warning";
+  warning.hidden = true;
+  const altPanel = document.createElement("div");
+  altPanel.className = "wys__alt";
+  altPanel.hidden = true;
+  const altLabel = document.createElement("label");
+  altLabel.textContent = "Image description (alt text)";
+  const altInput = document.createElement("input");
+  altInput.maxLength = 300;
+  altInput.placeholder = "Describe the image for screen readers";
+  altLabel.htmlFor = altInput.id = `wys-alt-${Math.random().toString(36).slice(2, 8)}`;
+  const altRemove = document.createElement("button");
+  altRemove.type = "button";
+  altRemove.textContent = "Remove image";
+  altPanel.appendChild(altLabel); altPanel.appendChild(altInput);
+  altPanel.appendChild(altRemove);
+  root.appendChild(mount); root.appendChild(bar); root.appendChild(meta);
+  root.appendChild(warning); root.appendChild(altPanel);
+  root.appendChild(file);
+  root.appendChild(hidden); root.appendChild(hiddenPt); root.appendChild(live);
+  let statusTimer: ReturnType<typeof setTimeout> | null = null;
+  const showStatus = (text: string, retry?: () => void) => {
+    if (statusTimer) clearTimeout(statusTimer);
+    status.textContent = text;
+    if (retry) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = "Retry";
+      btn.addEventListener("click", retry);
+      status.appendChild(btn);
+    }
+  };
+  const showWarnings = (pt: PortableText | null) => {
+    const warnings = pt ? downgradeWarnings(pt, profile) : [];
+    warning.textContent = warnings.join(" ");
+    warning.hidden = !warnings.length;
+  };
+
+  const SLASH_USED_KEY = "wys-slash-used";
+  const slashUsed = () => {
+    try { return localStorage.getItem(SLASH_USED_KEY) === "1"; } catch { return false; }
+  };
+  const markSlashUsed = () => {
+    try { localStorage.setItem(SLASH_USED_KEY, "1"); } catch { /* ignore */ }
+    updateHint();
+  };
+  function updateHint() {
+    if (!hint.isConnected) return;
+    hint.hidden = slashUsed() || !editor.isEmpty;
   }
 
-  // Draft autosave, keyed by field name + page. The occurrence index
-  // keeps same-name editors on one page (quest submissions) from
-  // restoring each other's drafts. No data-name (admin React field)
-  // means no draft: its owner manages the value.
+  // ED-37: draft per account/surface/content id + expiry. Legacy
+  // pre-account drafts are pruned, never restored (could be another
+  // account's). No data-name (admin React) or data-no-draft = no draft.
   let draftKey: string | null = null;
-  if (name) {
-    const sameName = [...document.querySelectorAll<HTMLElement>("[data-wys]")]
-      .filter((el) => el.dataset.name === name);
-    const idx = Math.max(0, sameName.indexOf(root));
-    draftKey = `wys-draft:${location.pathname}:${name}:${idx}`;
+  if (name && root.dataset.noDraft === undefined) {
+    try { pruneDrafts(localStorage); } catch { /* ignore */ }
+    const accountId = root.dataset.accountId
+      ?? root.closest<HTMLElement>("[data-editor-account]")?.dataset.editorAccount
+      ?? "anon";
+    const identity = draftIdentityFor(root, accountId, location.pathname);
+    if (!root.dataset.contentId) {
+      const sameName = [...document.querySelectorAll<HTMLElement>("[data-wys]")]
+        .filter((el) => el.dataset.name === name && !el.dataset.contentId);
+      const idx = Math.max(0, sameName.indexOf(root));
+      if (idx > 0) identity.contentId = `${identity.contentId}:${idx}`;
+    }
+    draftKey = makeDraftKey(identity);
   }
-  const readDraft = (): unknown => {
-    if (!draftKey || initial) return null; // never clobber prefilled content
-    try {
-      const raw = localStorage.getItem(draftKey);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as unknown;
-      return Array.isArray(parsed) && parsed.length ? parsed : null;
-    } catch { return null; }
+  const readDraft = (): PortableText | null => {
+    if (!draftKey || initial || initialPt) return null;
+    try { return loadDraft(localStorage, draftKey); } catch { return null; }
   };
 
-  // --- popup (slash menu + inline insert forms), inside the input ---
-  let popMode: "slash" | "form" | null = null;
-  let activeIdx = 0;
-  let filtered: typeof COMMANDS = COMMANDS;
-  let slashRange: { from: number; to: number } | null = null;
-  // The open panel's below-preference, remembered so scroll/resize
-  // re-placement tracks the dialog scroll with the same placement
-  // intent instead of re-deciding from scratch — re-deciding on
-  // scroll is what flipped the media panel up over the Title when
-  // focusing its input scrolled the dialog and shrank space below.
-  let popPreferBelow = false;
-  const closePop = () => {
-    pop.hidden = true; pop.replaceChildren();
-    pop.classList.remove("wys__pop--below"); pop.style.maxHeight = "";
-    popPreferBelow = false;
-    popMode = null;
-    lastSlashQuery = null;
-  };
-  // A Title input directly before the editor in the same form
-  // (composer dialog, edit-post) must never be covered.
-  const hasTitleAbove = () => {
-    const title = root.closest("form")?.querySelector('input[name="title"]');
-    return !!title && !!(title.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING);
-  };
-  // Flip below the input when the space above cannot hold the popup;
-  // cap its height to the chosen side so it never leaves the viewport.
-  // No argument = re-place on scroll/resize with the remembered intent.
-  const placePop = (preferBelow?: boolean) => {
-    if (pop.hidden) return;
-    if (preferBelow !== undefined) popPreferBelow = preferBelow;
-    pop.style.maxHeight = "";
-    const rect = root.getBoundingClientRect();
-    // Inside a modal composer the dialog, not the viewport, bounds the
-    // popup — and below is required so it never covers the Title.
-    const dialog = root.closest("dialog");
-    const bounds = dialog?.getBoundingClientRect();
-    const boundTop = Math.max(0, bounds?.top ?? 0);
-    const boundBottom = Math.min(window.innerHeight, bounds?.bottom ?? window.innerHeight);
-    const spaceAbove = rect.top - boundTop;
-    const spaceBelow = boundBottom - rect.bottom;
-    const side = popPlacement(
-      spaceAbove, spaceBelow, pop.offsetHeight,
-      popPreferBelow || !!dialog, 6, !!dialog || hasTitleAbove(),
-    );
-    pop.classList.toggle("wys__pop--below", side === "below");
-    const available = (side === "below" ? spaceBelow : spaceAbove) - 12;
-    pop.style.maxHeight = `${popMaxHeight(available)}px`;
-  };
-  // On open inside a dialog, scroll the dialog just enough that the
-  // whole below-editor panel (Insert row included) is inside it,
-  // instead of flipping the panel above the editor over the Title.
-  // Open-only: scroll tracking afterwards must not fight the member
-  // scrolling back up.
-  const revealPopInDialog = () => {
-    const dialog = root.closest("dialog");
-    if (!dialog) return;
-    pop.style.maxHeight = "";
-    const desiredBottom = root.getBoundingClientRect().bottom + 6 + pop.offsetHeight;
-    const excess = desiredBottom - dialog.getBoundingClientRect().bottom + 12;
-    if (excess > 0) dialog.scrollTop += excess;
-  };
-  const showForm = (form: HTMLFormElement) => {
-    pop.replaceChildren(form);
-    pop.hidden = false;
-    popMode = "form";
-    // Media insert opens below the editor, never over the Title above
-    // it; reveal it by scrolling the dialog, not by flipping above.
-    revealPopInDialog();
-    placePop(true);
-    form.querySelector("input")?.focus();
-  };
-  const askInline = (label: string, hint: string, done: (v: string) => void) => {
-    const form = document.createElement("form");
-    const input = document.createElement("input");
-    input.placeholder = hint; input.setAttribute("aria-label", label);
-    const go = document.createElement("button");
-    go.type = "submit"; go.textContent = "Insert";
-    form.appendChild(input); form.appendChild(go);
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      const v = input.value.trim();
-      closePop();
-      if (v) done(v);
-      editor.commands.focus();
-    });
-    showForm(form);
-  };
+  let menuOpen = 0;
+  let panelCleanup: (() => void) | null = null;
+  const panelOpen = () => panelCleanup !== null;
 
-  // --- editor ---
-  let suppressDraft = false;
   const portable = () => tiptapJsonToPortable(editor.getJSON());
   const getText = () => portableToPlain(portable()).trim();
+  let suppressDraft = false;
   const sync = (saveDraft: boolean) => {
     const pt = portable();
     const text = portableToPlain(pt).trim();
@@ -442,16 +541,182 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     hiddenPt.value = JSON.stringify(pt);
     if (saveDraft && draftKey && !suppressDraft) {
       try {
-        if (text) localStorage.setItem(draftKey, hiddenPt.value);
-        else localStorage.removeItem(draftKey);
+        if (text) persistDraft(localStorage, draftKey, pt);
+        else clearDraft(localStorage, draftKey);
       } catch { /* storage blocked: editing still works */ }
     }
+    // ED-38: character count near the profile limit.
+    const state = charCountState(portableCharCount(pt), profile);
+    count.hidden = !state.near;
+    count.textContent = state.near
+      ? `${state.count.toLocaleString("en-US")} / ${state.limit.toLocaleString("en-US")}${state.over ? " — too long" : ""}`
+      : "";
+    count.classList.toggle("wys__count--over", state.over);
     root.dispatchEvent(new CustomEvent("wys:input", { bubbles: true, detail: { text, pt } }));
   };
 
-  const insertText = (text: string) => {
-    editor.chain().focus().insertContent({ type: "text", text }).run();
+  // --- floating panel (insert forms / link edit / shortcut help) ---
+  const selectionRect = (): DOMRect => {
+    const { from, to } = editor.state.selection;
+    try {
+      const a = editor.view.coordsAtPos(from);
+      const b = editor.view.coordsAtPos(to);
+      const left = Math.min(a.left, b.left), right = Math.max(a.right, b.right);
+      const top = Math.min(a.top, b.top), bottom = Math.max(a.bottom, b.bottom);
+      return new DOMRect(left, top, Math.max(1, right - left), Math.max(1, bottom - top));
+    } catch {
+      return root.getBoundingClientRect();
+    }
   };
+  const closePanel = (restoreFocus = true, saved?: { from: number; to: number }) => {
+    if (!panelCleanup) return;
+    const cleanup = panelCleanup;
+    panelCleanup = null;
+    cleanup();
+    helpBtn.setAttribute("aria-expanded", "false");
+    if (restoreFocus) {
+      if (saved) editor.chain().focus().setTextSelection(saved).run();
+      else editor.commands.focus();
+    }
+  };
+  interface PanelSpec {
+    title: string;
+    build: (panel: HTMLElement, close: (restore?: boolean) => void) => void;
+    anchor?: () => DOMRect;
+    saved?: { from: number; to: number };
+  }
+  const openPanel = (spec: PanelSpec) => {
+    closePanel(false);
+    // Bubble menu must not sit under/over the insert panel.
+    const bubbleEl = container.querySelector<HTMLElement>(".wys__bubble");
+    if (bubbleEl) bubbleEl.style.visibility = "hidden";
+    const saved = spec.saved ?? {
+      from: editor.state.selection.from, to: editor.state.selection.to,
+    };
+    const panel = document.createElement("div");
+    panel.className = "wys__panel";
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-label", spec.title);
+    const heading = document.createElement("h3");
+    heading.textContent = spec.title;
+    panel.appendChild(heading);
+    spec.build(panel, (restore = true) => closePanel(restore, saved));
+    container.appendChild(panel);
+    const anchorRect = spec.anchor ?? selectionRect;
+    const virtual: VirtualElement = {
+      getBoundingClientRect: anchorRect,
+      contextElement: editor.view.dom,
+    };
+    const update = () => {
+      void computePosition(virtual, panel, {
+        strategy: "fixed",
+        placement: "bottom-start",
+        middleware: [
+          offset(8), flip({ padding: 8 }), shift({ padding: 8 }),
+          size({
+            padding: 8,
+            apply({ availableHeight, availableWidth, elements }) {
+              elements.floating.style.maxHeight = `${Math.max(160, availableHeight)}px`;
+              elements.floating.style.maxWidth = `${Math.max(240, availableWidth)}px`;
+            },
+          }),
+        ],
+      }).then(({ x, y }) => {
+        panel.style.left = `${x}px`;
+        panel.style.top = `${y}px`;
+      });
+    };
+    const stopAuto = autoUpdate(virtual, panel, update);
+    const onOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      // The bar buttons toggle their own panels; closing here on
+      // mousedown would make the following click reopen them.
+      if (target.closest(".wys__bar")) return;
+      if (!panel.contains(target)) closePanel(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        // Layered Escape (ED-05): form first, never the dialog.
+        e.preventDefault(); e.stopPropagation();
+        closePanel(true, saved);
+      }
+    };
+    document.addEventListener("mousedown", onOutside, true);
+    panel.addEventListener("keydown", onKey, true);
+    panelCleanup = () => {
+      stopAuto();
+      document.removeEventListener("mousedown", onOutside, true);
+      panel.remove();
+    };
+    const firstField = panel.querySelector("input");
+    if (firstField) { firstField.focus(); firstField.select(); }
+    else panel.querySelector("button")?.focus();
+  };
+
+  interface FormField { name: string; label: string; placeholder: string; value?: string }
+  const openFormPanel = (opts: {
+    title: string;
+    fields: FormField[];
+    submitLabel: string;
+    extra?: (actions: HTMLElement, close: (restore?: boolean) => void) => void;
+    onSubmit: (values: Record<string, string>) => string | null;
+  }) => {
+    openPanel({
+      title: opts.title,
+      build: (panel, close) => {
+        const form = document.createElement("form");
+        const inputs = new Map<string, HTMLInputElement>();
+        for (const f of opts.fields) {
+          const input = document.createElement("input");
+          input.name = f.name;
+          input.placeholder = f.placeholder;
+          input.value = f.value ?? "";
+          input.setAttribute("aria-label", f.label);
+          if (f.name === "url") input.inputMode = "url";
+          input.autocomplete = "off";
+          inputs.set(f.name, input);
+          form.appendChild(input);
+        }
+        const error = document.createElement("p");
+        error.className = "wys__error";
+        error.setAttribute("role", "alert");
+        error.hidden = true;
+        form.appendChild(error);
+        const actions = document.createElement("div");
+        actions.className = "wys__panel-actions";
+        const go = document.createElement("button");
+        go.type = "submit";
+        go.textContent = opts.submitLabel;
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "wys__ghost";
+        cancel.textContent = "Cancel";
+        cancel.addEventListener("click", () => close(true));
+        actions.appendChild(go);
+        actions.appendChild(cancel);
+        opts.extra?.(actions, close);
+        form.appendChild(actions);
+        form.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const values = Object.fromEntries(
+            [...inputs].map(([k, input]) => [k, input.value.trim()]));
+          const problem = opts.onSubmit(values);
+          if (problem) {
+            error.textContent = problem;
+            error.hidden = false;
+            const first = inputs.get("url") ?? inputs.values().next().value;
+            first?.setAttribute("aria-invalid", "true");
+            first?.focus();
+            return;
+          }
+          close(false);
+        });
+        panel.appendChild(form);
+      },
+    });
+  };
+
+  // --- insert actions ---
   const insertImage = (url: string) => {
     editor.chain().focus().setImage({ src: url }).run();
   };
@@ -459,21 +724,59 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     editor.chain().focus()
       .setYoutubeVideo({ src: `https://www.youtube.com/watch?v=${id}` }).run();
   };
-  const uploadAndInsert = async (f: File) => {
-    const url = await uploadImage(f);
-    if (url) insertImage(url);
+  const uploadAndInsert = async (files: File[]) => {
+    const images = files.filter((f) => f.type.startsWith("image/"));
+    if (!images.length) return;
+    const maxBytes = richProfile ? UPLOAD_MAX_STAFF_BYTES : undefined;
+    for (const f of images) {
+      const problem = validateImageFile(f, maxBytes);
+      if (problem) { showStatus(problem); return; }
+    }
+    const placeholders = images.map((f) => URL.createObjectURL(f));
+    editor.chain().focus().insertContent(placeholders.map((src) => ({
+      type: "image", attrs: { src, alt: "" },
+    }))).run();
+    showStatus(images.length > 1
+      ? `Uploading ${images.length} images…` : "Uploading image…");
+    const replacePlaceholder = (blob: string, url: string | null) => {
+      let pos = -1;
+      editor.state.doc.descendants((node, p) => {
+        if (pos < 0 && node.type.name === "image" && node.attrs.src === blob) pos = p;
+      });
+      if (pos < 0) return;
+      if (url) editor.chain().setNodeSelection(pos)
+        .updateAttributes("image", { src: url }).run();
+      else editor.chain().setNodeSelection(pos).deleteSelection().run();
+    };
+    const results = await uploadImages(images, {
+      maxBytes,
+      onFileProgress: (i, frac) => showStatus(
+        `Uploading image ${i + 1} of ${images.length} — ${Math.round(frac * 100)}%`),
+    });
+    const failed: File[] = [];
+    let firstError = "";
+    results.forEach((r, i) => {
+      replacePlaceholder(placeholders[i], r.url ?? null);
+      URL.revokeObjectURL(placeholders[i]);
+      if (!r.url) { failed.push(r.file); firstError ||= r.error ?? "Upload failed."; }
+    });
+    if (failed.length) showStatus(firstError, () => void uploadAndInsert(failed));
+    else {
+      showStatus(images.length > 1 ? "Images uploaded." : "Image uploaded.");
+      statusTimer = setTimeout(() => { status.textContent = ""; }, 3000);
+    }
+    live.textContent = status.textContent;
+    sync(true);
   };
-  /** URL insert shared by link/youtube commands and paste: embeds win. */
-  const insertUrl = (raw: string, label?: string) => {
-    const url = normalizeUrl(raw);
-    if (!url) { if (raw.trim()) insertText(raw.trim()); return; }
+  /** URL insert shared by link command and paste: embeds win when the
+   *  member pasted a bare YouTube/image URL; a label keeps it a link. */
+  const insertUrl = (url: string, label?: string) => {
     const yt = youtubeId(url);
-    if (yt) { insertYoutube(yt); return; }
-    if (isImageUrl(url)) { insertImage(url); return; }
+    if (yt && (!label || label === url)) { insertYoutube(yt); return; }
+    if (isImageUrl(url) && (!label || label === url)) { insertImage(url); return; }
     const { from, to } = editor.state.selection;
     const selected = editor.state.doc.textBetween(from, to, " ");
     if (selected && (!label || label === selected)) {
-      // Link the selection in place instead of replacing it.
       editor.chain().focus().extendMarkRange("link").setLink({ href: url }).run();
       return;
     }
@@ -482,110 +785,399 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
       { type: "text", text: " " },
     ]).run();
   };
-  const askLink = () => {
+
+  const openLinkPanel = (editRange?: { from: number; to: number }) => {
     const { from, to } = editor.state.selection;
-    const selected = editor.state.doc.textBetween(from, to, " ");
-    const form = document.createElement("form");
-    const urlInput = document.createElement("input");
-    urlInput.placeholder = "Paste link";
-    urlInput.setAttribute("aria-label", "Link URL");
-    urlInput.inputMode = "url";
-    const labelInput = document.createElement("input");
-    labelInput.placeholder = "Link text (optional)";
-    labelInput.setAttribute("aria-label", "Link text");
-    labelInput.value = selected;
-    const go = document.createElement("button");
-    go.type = "submit"; go.textContent = "Insert";
-    form.appendChild(urlInput); form.appendChild(labelInput); form.appendChild(go);
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      const url = urlInput.value.trim();
-      const label = labelInput.value.trim();
-      closePop();
-      if (url) insertUrl(url, label || undefined);
-      editor.commands.focus();
+    const linkRange = editRange ??
+      (editor.isActive("link")
+        ? getMarkRange(editor.state.doc.resolve(from), editor.schema.marks.link)
+        : undefined);
+    const href = linkRange
+      ? String(editor.state.doc.nodeAt(linkRange.from)?.marks
+          .find((m: { type: { name: string } }) => m.type.name === "link")?.attrs.href ?? "")
+      : "";
+    const label = linkRange
+      ? editor.state.doc.textBetween(linkRange.from, linkRange.to, " ")
+      : editor.state.doc.textBetween(from, to, " ");
+    openFormPanel({
+      title: linkRange ? "Edit link" : "Add link",
+      fields: [
+        { name: "url", label: "Link URL", placeholder: "Paste link", value: href },
+        { name: "label", label: "Link text", placeholder: "Link text (optional)", value: label },
+      ],
+      submitLabel: linkRange ? "Save" : "Insert",
+      extra: linkRange ? (actions, close) => {
+        const open = document.createElement("a");
+        open.href = href;
+        open.target = "_blank";
+        open.rel = "noopener noreferrer nofollow";
+        open.className = "wys__ghost";
+        open.textContent = "Open";
+        const unlink = document.createElement("button");
+        unlink.type = "button";
+        unlink.className = "wys__ghost";
+        unlink.textContent = "Remove link";
+        unlink.addEventListener("click", () => {
+          editor.chain().focus()
+            .setTextSelection(linkRange).unsetLink().run();
+          close(false);
+        });
+        actions.appendChild(open);
+        actions.appendChild(unlink);
+      } : undefined,
+      onSubmit: ({ url, label: text }) => {
+        const check = validateInsertUrl("link", url);
+        if (!check.ok) return check.error;
+        if (linkRange) {
+          editor.chain().focus().deleteRange(linkRange)
+            .insertContentAt(linkRange.from, {
+              type: "text", text: text || check.url,
+              marks: [{ type: "link", attrs: { href: check.url } }],
+            }).run();
+        } else insertUrl(check.url, text || undefined);
+        return null;
+      },
     });
-    showForm(form);
   };
 
-  const runCommand = (id: CommandId) => {
-    if (slashRange) {
-      editor.chain().focus().deleteRange(slashRange).run();
-      slashRange = null;
-    }
-    closePop();
-    if (id === "image") file.click();
-    else if (id === "youtube") askInline("YouTube link", "Paste YouTube link", (v) => {
-      const yt = youtubeId(v) ?? youtubeId(normalizeUrl(v) ?? "");
-      if (yt) insertYoutube(yt); else insertUrl(v);
-    });
-    else if (id === "link") askLink();
-    else if (id === "mention") askInline("Mention", "Member name", (v) => {
-      if (/^https?:\/\//.test(v)) insertUrl(v);
-      else insertText(`@${v.replace(/^@/, "").replace(/\s+/g, "")} `);
-    });
+  const openYoutubePanel = () => openFormPanel({
+    title: "Embed YouTube video",
+    fields: [{ name: "url", label: "YouTube link", placeholder: "Paste YouTube link" }],
+    submitLabel: "Embed",
+    onSubmit: ({ url }) => {
+      const check = validateInsertUrl("youtube", url);
+      if (!check.ok) return check.error;
+      insertYoutube(youtubeId(check.url)!);
+      return null;
+    },
+  });
+
+  const openImagePanel = () => openFormPanel({
+    title: "Add image",
+    fields: [{ name: "url", label: "Image URL", placeholder: "Paste image URL" }],
+    submitLabel: "Insert",
+    extra: (actions, close) => {
+      const upload = document.createElement("button");
+      upload.type = "button";
+      upload.className = "wys__ghost";
+      upload.textContent = "Upload…";
+      upload.addEventListener("click", () => { close(true); file.click(); });
+      actions.appendChild(upload);
+    },
+    onSubmit: ({ url }) => {
+      const check = validateInsertUrl("image", url);
+      if (!check.ok) return check.error;
+      insertImage(check.url);
+      return null;
+    },
+  });
+
+  const insertTrigger = (char: "/" | "@") => {
+    // Collapse to the selection end first: "+" must never delete
+    // selected text by replacing it with the trigger character.
+    editor.chain().focus()
+      .setTextSelection(editor.state.selection.to).run();
+    const { selection } = editor.state;
+    const $from = selection.$from;
+    const before = $from.parentOffset > 0
+      ? editor.state.doc.textBetween(selection.from - 1, selection.from) : "";
+    const prefix = $from.parentOffset > 0 && before !== " " && before !== "\n" ? " " : "";
+    editor.chain().focus().insertContent({ type: "text", text: `${prefix}${char}` }).run();
+  };
+
+  const runCommand = (id: SlashCommandId) => {
+    markSlashUsed();
+    if (id === "image") openImagePanel();
+    else if (id === "youtube") openYoutubePanel();
+    else if (id === "link") openLinkPanel();
+    else if (id === "mention") insertTrigger("@");
     else if (id === "bold") editor.chain().focus().toggleBold().run();
     else if (id === "italic") editor.chain().focus().toggleItalic().run();
+    else if (id === "code") editor.chain().focus().toggleCode().run();
     else if (id === "bullet") editor.chain().focus().toggleBulletList().run();
     else if (id === "numbered") editor.chain().focus().toggleOrderedList().run();
     else if (id === "quote") editor.chain().focus().toggleBlockquote().run();
-    else if (id === "heading") editor.chain().focus().toggleHeading({ level: 2 }).run();
+    else if (id === "heading2") editor.chain().focus().toggleHeading({ level: 2 }).run();
+    else if (id === "heading3") editor.chain().focus().toggleHeading({ level: 3 }).run();
+    else if (id === "codeBlock") editor.chain().focus().toggleCodeBlock().run();
+    else if (id === "divider") editor.chain().focus().setHorizontalRule().run();
   };
 
-  const slashQuery = (): string | null => {
-    const { selection } = editor.state;
-    if (!selection.empty) return null;
-    const $from = selection.$from;
-    const before = $from.parent.textBetween(0, $from.parentOffset, undefined, "￼");
-    const m = before.match(/(^|\s)\/([a-z]*)$/i);
-    if (!m) { slashRange = null; return null; }
-    slashRange = { from: selection.from - m[0].length + m[1].length, to: selection.from };
-    return m[2].toLowerCase();
+  // --- ARIA listbox renderer shared by slash + mention menus ---
+  interface MenuItem {
+    key: string; label: string; hint: string;
+    icon?: string; avatarUrl?: string; group?: string;
+  }
+  const listboxRenderer = <T,>(opts: {
+    label: string;
+    emptyText: string;
+    loadingText?: string;
+    toItem: (item: T) => MenuItem;
+  }) => () => {
+    let el: HTMLElement | null = null;
+    let items: T[] = [];
+    let active = 0;
+    let commandFn: ((item: T) => void) | null = null;
+    let unmount: (() => void) | null = null;
+    const menuId = `wys-menu-${++menuSeq}`;
+    const optionId = (i: number) => `${menuId}-opt-${i}`;
+    const setAria = () => {
+      const dom = editor.view.dom;
+      dom.setAttribute("aria-expanded", "true");
+      dom.setAttribute("aria-controls", menuId);
+      if (items.length) dom.setAttribute("aria-activedescendant", optionId(active));
+      else dom.removeAttribute("aria-activedescendant");
+    };
+    const paint = (loading: boolean) => {
+      if (!el) return;
+      el.replaceChildren();
+      if (!items.length) {
+        const empty = document.createElement("div");
+        empty.className = "wys__empty";
+        empty.textContent = loading && opts.loadingText
+          ? opts.loadingText : `${opts.emptyText} — Esc to close`;
+        el.appendChild(empty);
+        setAria();
+        return;
+      }
+      active = Math.min(active, items.length - 1);
+      let lastGroup: string | undefined;
+      items.forEach((item, i) => {
+        const view = opts.toItem(item);
+        if (view.group && view.group !== lastGroup) {
+          lastGroup = view.group;
+          const head = document.createElement("div");
+          head.className = "wys__group";
+          head.setAttribute("aria-hidden", "true");
+          head.textContent = view.group;
+          el!.appendChild(head);
+        }
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.id = optionId(i);
+        btn.className = `wys__opt${i === active ? " is-active" : ""}`;
+        btn.setAttribute("role", "option");
+        btn.setAttribute("aria-selected", i === active ? "true" : "false");
+        btn.tabIndex = -1;
+        if (view.avatarUrl) {
+          const img = document.createElement("img");
+          img.className = "wys__avatar";
+          img.src = view.avatarUrl;
+          img.alt = "";
+          img.loading = "lazy";
+          btn.appendChild(img);
+        } else if (view.icon !== undefined) {
+          const icon = document.createElement("span");
+          icon.className = "wys__icon";
+          icon.setAttribute("aria-hidden", "true");
+          icon.textContent = view.icon;
+          btn.appendChild(icon);
+        }
+        const meta = document.createElement("span");
+        meta.className = "wys__meta";
+        const b = document.createElement("b");
+        b.textContent = view.label;
+        const small = document.createElement("small");
+        small.textContent = view.hint;
+        meta.appendChild(b); meta.appendChild(small);
+        btn.appendChild(meta);
+        btn.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          commandFn?.(item);
+        });
+        btn.addEventListener("mouseenter", () => {
+          if (active !== i) { active = i; paint(false); }
+        });
+        el!.appendChild(btn);
+      });
+      el.querySelector(`#${CSS.escape(optionId(active))}`)
+        ?.scrollIntoView({ block: "nearest" });
+      setAria();
+    };
+    const move = (delta: number) => {
+      if (!items.length) return;
+      active = (active + delta + items.length) % items.length;
+      paint(false);
+    };
+    return {
+      onStart: (props: SuggestionProps<T, T>) => {
+        items = props.items;
+        active = 0;
+        commandFn = props.command;
+        el = document.createElement("div");
+        el.className = "wys__menu";
+        el.id = menuId;
+        el.setAttribute("role", "listbox");
+        el.setAttribute("aria-label", opts.label);
+        paint(props.loading);
+        unmount = props.mount(el);
+        menuOpen++;
+      },
+      onUpdate: (props: SuggestionProps<T, T>) => {
+        items = props.items;
+        commandFn = props.command;
+        if (active >= items.length) active = 0;
+        paint(props.loading);
+      },
+      onKeyDown: ({ event }: { event: KeyboardEvent }) => {
+        if (event.key === "ArrowDown") { event.preventDefault(); move(1); return true; }
+        if (event.key === "ArrowUp") { event.preventDefault(); move(-1); return true; }
+        if (event.key === "Enter" || event.key === "Tab") {
+          event.preventDefault();
+          if (items[active]) commandFn?.(items[active]);
+          return true;
+        }
+        if (event.key === "Escape") {
+          // Menu first, never the surrounding dialog (ED-05).
+          event.preventDefault(); event.stopPropagation();
+          return true;
+        }
+        return false;
+      },
+      onExit: () => {
+        unmount?.();
+        unmount = null;
+        el = null;
+        menuOpen = Math.max(0, menuOpen - 1);
+        const dom = editor.view.dom;
+        dom.setAttribute("aria-expanded", "false");
+        dom.removeAttribute("aria-controls");
+        dom.removeAttribute("aria-activedescendant");
+      },
+    };
   };
-  let lastSlashQuery: string | null = null;
-  const renderPop = (query: string) => {
-    filtered = COMMANDS.filter((c) =>
-      (!c.profile || richProfile) &&
-      (c.id.startsWith(query) || c.label.toLowerCase().startsWith(query)));
-    if (!filtered.length) { closePop(); return; }
-    if (query !== lastSlashQuery) { activeIdx = 0; lastSlashQuery = query; }
-    activeIdx = Math.min(activeIdx, filtered.length - 1);
-    pop.replaceChildren(...filtered.map((c, i) => {
-      const b = document.createElement("button");
-      b.type = "button"; b.setAttribute("role", "menuitem");
-      b.className = i === activeIdx ? "is-active" : "";
-      const cmdName = document.createElement("b"); cmdName.textContent = `/${c.id}`;
-      const hint = document.createElement("small"); hint.textContent = c.hint;
-      b.appendChild(cmdName); b.appendChild(hint);
-      b.addEventListener("mousedown", (e) => { e.preventDefault(); runCommand(c.id); });
-      return b;
-    }));
-    pop.hidden = false;
-    popMode = "slash";
-    // Slash menu: above by default; dialog/Title surfaces force below
-    // inside placePop. Explicit false clears any stale media intent.
-    placePop(false);
+
+  const floatingMiddleware = [
+    shift({ padding: 8 }),
+    size({
+      padding: 8,
+      apply({ availableHeight, elements }) {
+        elements.floating.style.maxHeight =
+          `${Math.max(160, Math.min(340, availableHeight))}px`;
+      },
+    }),
+  ];
+  const notInCode = ({ state }: { state: EditorState }): boolean =>
+    state.selection.$from.parent.type.name !== "codeBlock";
+
+  const suggestions = Extension.create({
+    name: "wysSuggestions",
+    addProseMirrorPlugins() {
+      return [
+        Suggestion<SlashCommand, SlashCommand>({
+          editor: this.editor,
+          pluginKey: new PluginKey("wysSlash"),
+          char: "/",
+          allowedPrefixes: [" "],
+          container,
+          placement: "bottom-start",
+          offset: { mainAxis: 6 },
+          floatingUi: { strategy: "fixed", middleware: floatingMiddleware },
+          allow: notInCode,
+          items: ({ query }) => filterSlashCommands(query, richProfile),
+          command: ({ editor: ed, range, props }) => {
+            ed.chain().focus().deleteRange(range).run();
+            runCommand(props.id);
+          },
+          render: listboxRenderer<SlashCommand>({
+            label: "Insert",
+            emptyText: "No results",
+            toItem: (c) => ({
+              key: c.id, label: c.label, hint: c.hint, icon: c.icon, group: c.group,
+            }),
+          }),
+        }),
+        Suggestion<MemberItem, MemberItem>({
+          editor: this.editor,
+          pluginKey: new PluginKey("wysMention"),
+          char: "@",
+          allowedPrefixes: [" "],
+          container,
+          placement: "bottom-start",
+          offset: { mainAxis: 6 },
+          floatingUi: { strategy: "fixed", middleware: floatingMiddleware },
+          debounce: 200,
+          allow: notInCode,
+          items: async ({ query, signal }) => {
+            const res = await fetch("/api/community/feed", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+              body: JSON.stringify({ action: "member-search", query }),
+              signal,
+            }).catch(() => null);
+            if (!res?.ok) return [];
+            const out = (await res.json().catch(() => ({}))) as
+              { members?: MemberItem[] };
+            return Array.isArray(out.members) ? out.members : [];
+          },
+          command: ({ editor: ed, range, props }) => {
+            markSlashUsed();
+            ed.chain().focus().deleteRange(range)
+              .insertContent([
+                { type: "mention", attrs: {
+                  id: props.id, label: props.name, kind: "member",
+                  href: `${COMMUNITY_PATH}/members#member-${props.id}`,
+                } },
+                { type: "text", text: " " },
+              ]).run();
+          },
+          render: listboxRenderer<MemberItem>({
+            label: "Mention a member",
+            emptyText: "No members found",
+            loadingText: "Searching members…",
+            toItem: (m) => ({
+              key: m.id, label: m.name, hint: `Level ${m.level}`,
+              avatarUrl: m.avatar_url || undefined,
+              icon: m.avatar_url ? undefined
+                : m.name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase(),
+            }),
+          }),
+        }),
+      ];
+    },
+  });
+
+  // --- bubble menu (ED-09): selection formatting + link edit ---
+  const bubble = document.createElement("div");
+  bubble.className = "wys__bubble";
+  bubble.setAttribute("role", "toolbar");
+  bubble.setAttribute("aria-label", "Format text");
+  const bubbleBtn = (label: string, title: string, action: () => void) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = label;
+    btn.title = title;
+    btn.setAttribute("aria-label", title);
+    btn.addEventListener("mousedown", (e) => { e.preventDefault(); action(); });
+    bubble.appendChild(btn);
+    return btn;
   };
-  const refreshSlash = () => {
-    if (popMode === "form") return;
-    const q = slashQuery();
-    if (q === null) { if (popMode === "slash") closePop(); }
-    else renderPop(q);
+  const boldBtn = bubbleBtn("B", "Bold", () => editor.chain().focus().toggleBold().run());
+  boldBtn.style.fontWeight = "750";
+  const italicBtn = bubbleBtn("I", "Italic", () => editor.chain().focus().toggleItalic().run());
+  italicBtn.style.fontStyle = "italic";
+  const codeBtn = bubbleBtn("</>", "Code", () => editor.chain().focus().toggleCode().run());
+  const linkBtn = bubbleBtn("Link", "Add or edit link", () => openLinkPanel());
+  const unlinkBtn = bubbleBtn("Unlink", "Remove link", () =>
+    editor.chain().focus().extendMarkRange("link").unsetLink().run());
+  const refreshBubble = () => {
+    boldBtn.classList.toggle("is-active", editor.isActive("bold"));
+    italicBtn.classList.toggle("is-active", editor.isActive("italic"));
+    codeBtn.classList.toggle("is-active", editor.isActive("code"));
+    const inLink = editor.isActive("link");
+    linkBtn.classList.toggle("is-active", inLink);
+    unlinkBtn.hidden = !inLink;
   };
 
   const draft = readDraft();
-  const editor = new Editor({
+  const editor: Editor = new Editor({
     element: mount,
     extensions: [
       StarterKit.configure({
-        // Member surfaces: no heading node, and no marks/blocks the
-        // Portable Text projection does not carry.
-        heading: richProfile ? { levels: [2, 3] } : false,
-        strike: false,
-        underline: false,
-        code: false,
-        codeBlock: false,
-        horizontalRule: false,
+        // ED-35: switches derived from the explicit profile (member:
+        // no heading node D3, inline code D4; admin/lesson add
+        // headings, code block, divider, underline/strike).
+        ...starterKitSwitches(profile),
         link: {
           openOnClick: false,
           autolink: true,
@@ -598,9 +1190,25 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
       Mention,
       ResourceMention,
       Placeholder.configure({ placeholder }),
+      // Typography (curly quotes etc.) admin/lesson only (ED-10):
+      // silently rewriting member text can confuse.
+      ...(richProfile ? [Typography, Highlight] : []),
+      CharacterCount,
+      BubbleMenu.configure({
+        element: bubble,
+        appendTo: container,
+        updateDelay: 0,
+        resizeDelay: 0,
+        shouldShow: ({ editor: ed, from, to }) =>
+          ed.isEditable && !menuOpen && !panelOpen() &&
+          !ed.isActive("codeBlock") &&
+          (from !== to || ed.isActive("link")),
+        options: { strategy: "fixed", placement: "top", offset: 8, flip: true, shift: true },
+      }),
+      suggestions,
     ],
     content: sanitizeDoc(portableToTiptapJson(
-      (draft as PortableText | null) ?? legacyTextToPortable(initial),
+      initialPt ?? draft ?? legacyTextToPortable(initial),
     ), richProfile) as Content,
     editorProps: {
       attributes: {
@@ -608,27 +1216,28 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
         role: "textbox",
         "aria-multiline": "true",
         "aria-label": root.dataset.label ?? placeholder,
+        "aria-haspopup": "listbox",
+        "aria-expanded": "false",
+      },
+      handleClick: (_view, pos, event) => {
+        // Clicking a link edits it (ED-14) instead of navigating.
+        const target = event.target as HTMLElement;
+        if (!target.closest("a[href]")) return false;
+        const range = getMarkRange(
+          editor.state.doc.resolve(pos), editor.schema.marks.link);
+        if (!range) return false;
+        event.preventDefault();
+        editor.chain().focus().setTextSelection(range).run();
+        openLinkPanel(range);
+        return true;
       },
       handleKeyDown: (_view, event) => {
-        if (popMode === "slash" && !pop.hidden) {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            activeIdx = (activeIdx + (event.key === "ArrowDown" ? 1 : -1) + filtered.length) % filtered.length;
-            renderPop(slashQuery() ?? "");
-            return true;
-          }
-          if (event.key === "Enter" || event.key === "Tab") {
-            event.preventDefault();
-            runCommand(filtered[activeIdx].id);
-            return true;
-          }
-          if (event.key === "Escape") {
-            // Close the popup only — never the dialog around it.
-            event.preventDefault(); event.stopPropagation();
-            closePop();
-            return true;
-          }
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+          event.preventDefault();
+          openLinkPanel();
+          return true;
         }
+        if (menuOpen) return false; // suggestion plugin owns these keys
         // Enter-to-send surfaces (comment): plain Enter submits,
         // Shift+Enter is a new line. Lists/quotes keep Enter local.
         if (event.key === "Enter" && !event.shiftKey && root.dataset.enterSend !== undefined
@@ -638,22 +1247,33 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
           root.closest("form")?.requestSubmit();
           return true;
         }
-        // Typed YouTube/image URL + space/Enter becomes a live embed
-        // in place (plain links autolink via the link extension).
-        if (event.key === " " || event.key === "Enter") {
+        // Typed URL + space/Enter: YouTube/image become embeds, plain
+        // URLs autolink without swallowing trailing punctuation.
+        if ((event.key === " " || event.key === "Enter") && !editor.isActive("code")) {
           const { selection } = editor.state;
-          if (selection.empty) {
+          if (selection.empty && !editor.isActive("link")) {
             const $from = selection.$from;
             const before = $from.parent.textBetween(0, $from.parentOffset, undefined, "￼");
-            const m = before.match(/(^|\s)(https?:\/\/\S+)$/);
+            const m = before.match(/(^|\s)((?:https?:\/\/|www\.)\S+)$/);
             if (m) {
-              const yt = youtubeId(m[2]);
-              if (yt || isImageUrl(m[2])) {
+              const { url, trail } = splitUrlPunctuation(m[2]);
+              const href = normalizeUrl(url);
+              if (href) {
                 event.preventDefault();
                 editor.chain().focus()
                   .deleteRange({ from: selection.from - m[2].length, to: selection.from })
                   .run();
-                if (yt) insertYoutube(yt); else insertImage(m[2]);
+                const yt = youtubeId(href);
+                if (yt) insertYoutube(yt);
+                else if (isImageUrl(href)) insertImage(href);
+                else editor.chain().focus().insertContent({
+                  type: "text", text: url,
+                  marks: [{ type: "link", attrs: { href } }],
+                }).run();
+                editor.chain().focus()
+                  .insertContent({ type: "text", text: `${trail}${event.key === " " ? " " : ""}` })
+                  .run();
+                if (event.key === "Enter") editor.commands.enter();
                 return true;
               }
             }
@@ -662,51 +1282,114 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
         return false;
       },
       handlePaste: (_view, event) => {
-        const imageFile = [...(event.clipboardData?.files ?? [])]
-          .find((f) => f.type.startsWith("image/"));
-        if (imageFile) {
+        const imageFiles = [...(event.clipboardData?.files ?? [])]
+          .filter((f) => f.type.startsWith("image/"));
+        if (imageFiles.length) {
           event.preventDefault();
-          void uploadAndInsert(imageFile);
+          void uploadAndInsert(imageFiles);
           return true;
         }
         const text = (event.clipboardData?.getData("text/plain") ?? "").trim();
-        const yt = youtubeId(text);
-        if (yt) { event.preventDefault(); insertYoutube(yt); return true; }
-        if (isImageUrl(text)) { event.preventDefault(); insertImage(text); return true; }
-        return false; // rich paste / link-on-paste handle the rest
+        if (text && !/\s/.test(text)) {
+        const internal = parseInternalUrl(text);
+        if (internal) {
+          // Internal community link: keep the canonical path as the
+          // href instead of a raw absolute URL. (Resource chip with
+          // the original title needs a title-resolution endpoint;
+          // lesson keeps its picker pattern.)
+          event.preventDefault();
+          const u = new URL(text, location.origin);
+          const path = `${u.pathname}${u.search}`;
+          const { from, to } = editor.state.selection;
+          const selected = editor.state.doc.textBetween(from, to, " ");
+          insertUrl(path, selected || path);
+          return true;
+        }
+        const url = normalizeUrl(text);
+        if (url && /^(https?:\/\/|www\.)/.test(text)) {
+          const { from, to } = editor.state.selection;
+          if (from !== to) return false; // link-on-paste over selection
+          event.preventDefault();
+          insertUrl(url);
+          return true;
+        }
+        }
+        // ED-39: Docs/Word/web paste cleanup; external images are
+        // never silently hotlinked.
+        const html = event.clipboardData?.getData("text/html") ?? "";
+        if (html && /<(p|div|ul|ol|li|h[1-6]|blockquote|strong|b|em|i|a|img)\b/i.test(html)) {
+          const cleaned = cleanPastedHtml(html, profile);
+          if (cleaned.html) {
+            event.preventDefault();
+            editor.chain().focus().insertContent(cleaned.html).run();
+            if (cleaned.removedImages)
+              showStatus("External images were not copied — upload the image instead.");
+            return true;
+          }
+        }
+        return false;
       },
       handleDrop: (_view, event) => {
-        const imageFile = [...(event.dataTransfer?.files ?? [])]
-          .find((f) => f.type.startsWith("image/"));
-        if (!imageFile) return false;
+        const imageFiles = [...(event.dataTransfer?.files ?? [])]
+          .filter((f) => f.type.startsWith("image/"));
+        if (!imageFiles.length) return false;
         event.preventDefault();
-        void uploadAndInsert(imageFile);
+        void uploadAndInsert(imageFiles);
         return true;
       },
     },
-    onUpdate: () => { sync(true); refreshSlash(); },
-    onSelectionUpdate: () => refreshSlash(),
-    onBlur: () => setTimeout(() => {
-      if (!root.contains(document.activeElement)) closePop();
-    }, 120),
+    onUpdate: () => { sync(true); updateHint(); refreshBubble(); },
+    onSelectionUpdate: () => {
+      refreshBubble();
+      // ED-24: alt text panel for the selected image.
+      const isImage = editor.isActive("image");
+      altPanel.hidden = !isImage;
+      if (isImage && document.activeElement !== altInput)
+        altInput.value = String(editor.getAttributes("image").alt ?? "");
+    },
   });
 
-  file.addEventListener("change", () => {
-    const f = file.files?.[0];
-    file.value = "";
-    if (f) void uploadAndInsert(f);
+  plusBtn.addEventListener("click", () => insertTrigger("/"));
+  helpBtn.addEventListener("click", () => {
+    if (panelOpen()) { closePanel(true); return; }
+    helpBtn.setAttribute("aria-expanded", "true");
+    openPanel({
+      title: "Keyboard shortcuts",
+      anchor: () => helpBtn.getBoundingClientRect(),
+      build: (panel, close) => {
+        const dl = document.createElement("dl");
+        dl.className = "wys__shortcuts";
+        for (const [keys, what] of SHORTCUTS) {
+          const dt = document.createElement("dt");
+          dt.textContent = keys;
+          const dd = document.createElement("dd");
+          dd.textContent = what;
+          dl.appendChild(dt); dl.appendChild(dd);
+        }
+        panel.appendChild(dl);
+        const actions = document.createElement("div");
+        actions.className = "wys__panel-actions";
+        const done = document.createElement("button");
+        done.type = "button";
+        done.textContent = "Done";
+        done.addEventListener("click", () => close(true));
+        actions.appendChild(done);
+        panel.appendChild(actions);
+      },
+    });
   });
-  // Escape with focus in an inline form input: close the popup only,
-  // hand focus back to the editor, and keep the surrounding dialog open.
-  root.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && popMode === "form" && !pop.hidden) {
-      e.preventDefault(); e.stopPropagation();
-      closePop();
-      editor.commands.focus();
-    }
-  }, { capture: true });
-  window.addEventListener("resize", () => placePop());
-  document.addEventListener("scroll", () => placePop(), { capture: true, passive: true });
+  file.addEventListener("change", () => {
+    const files = [...(file.files ?? [])];
+    file.value = "";
+    if (files.length) void uploadAndInsert(files);
+  });
+  altInput.addEventListener("input", () => {
+    editor.chain().updateAttributes("image", { alt: altInput.value }).run();
+  });
+  altRemove.addEventListener("click", () => {
+    editor.chain().focus().deleteSelection().run();
+    altPanel.hidden = true;
+  });
 
   const setText = (text: string) => {
     suppressDraft = true;
@@ -715,17 +1398,32 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
       { emitUpdate: false },
     );
     suppressDraft = false;
-    slashRange = null;
     sync(false);
+    updateHint();
   };
   sync(false);
+  updateHint();
+  refreshBubble();
+  const setPortable = (pt: PortableText | string | null | undefined) => {
+    const parsed = typeof pt === "string" ? parsePortableText(pt) : pt;
+    suppressDraft = true;
+    editor.commands.setContent(
+      sanitizeDoc(portableToTiptapJson(parsed ?? []), richProfile) as Content,
+      { emitUpdate: false },
+    );
+    suppressDraft = false;
+    sync(false);
+    updateHint();
+  };
   const api: Wysiwyg = {
     command: (id) => runCommand(id),
     getText,
+    getPortable: portable,
+    setPortable,
     setText,
     clear: () => {
       setText("");
-      if (draftKey) { try { localStorage.removeItem(draftKey); } catch { /* ignore */ } }
+      if (draftKey) { try { clearDraft(localStorage, draftKey); } catch { /* ignore */ } }
     },
     focus: () => { editor.chain().focus("end").run(); },
     isEmpty: () => editor.isEmpty,
@@ -739,19 +1437,6 @@ export function wysiwygOf(el: Element | null): Wysiwyg | null {
   return el ? initWysiwyg(el as HTMLElement) : null;
 }
 
-// Auto-init every [data-wys], including ones added later (edit comment).
-function initAll(scope: Document | HTMLElement = document) {
-  scope.querySelectorAll<HTMLElement>("[data-wys]").forEach((el) => initWysiwyg(el));
-}
-if (typeof document !== "undefined") {
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => initAll());
-  else initAll();
-  new MutationObserver((mutations) => {
-    for (const m of mutations) m.addedNodes.forEach((n) => {
-      if (n instanceof HTMLElement) {
-        if (n.matches("[data-wys]")) initWysiwyg(n);
-        initAll(n);
-      }
-    });
-  }).observe(document.documentElement, { childList: true, subtree: true });
-}
+// ED-34: no auto-init on import — editor-loader.ts dynamic-imports
+// this chunk on hover/focus/open intent, so community pages that
+// never open an editor never download TipTap.

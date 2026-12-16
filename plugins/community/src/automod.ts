@@ -93,7 +93,10 @@ export interface AutoModVerdict { hold: boolean; reasons: string[] }
 export function evaluateAutoMod(
   text: string,
   config: AutoModConfig,
-  opts: { trusted?: boolean; duplicate?: boolean } = {},
+  // mentionCount: validated member mentions from Portable Text (real
+  // ids, ED-21). When given it replaces the @name text regex, so a
+  // label with spaces counts once and forged/legacy @text counts zero.
+  opts: { trusted?: boolean; duplicate?: boolean; mentionCount?: number } = {},
 ): AutoModVerdict {
   if (!config.enabled) return { hold: false, reasons: [] };
   const reasons: string[] = [];
@@ -112,7 +115,7 @@ export function evaluateAutoMod(
           reasons.push(`automod: link shortener ${d}`);
       }
     }
-    if (config.mentionLimit > 0 && countMentions(text) > config.mentionLimit)
+    if (config.mentionLimit > 0 && (opts.mentionCount ?? countMentions(text)) > config.mentionLimit)
       reasons.push(`automod: mention limit (${config.mentionLimit})`);
     if (opts.duplicate)
       reasons.push(`automod: duplicate content (${config.duplicateWindowHours}h window)`);

@@ -1,25 +1,18 @@
 ---
 import BackButton from "../../../../components/community/BackButton.astro";
-import StarterKit from "@tiptap/starter-kit";
 import { communityNotFound, communityUnavailable } from "../../../../../plugins/community/src/notfound";
-import Image from "@tiptap/extension-image";
-import { Table } from "@tiptap/extension-table";
-import { TableRow } from "@tiptap/extension-table-row";
-import { TableHeader } from "@tiptap/extension-table-header";
-import { TableCell } from "@tiptap/extension-table-cell";
-import { TaskList } from "@tiptap/extension-task-list";
-import { TaskItem } from "@tiptap/extension-task-item";
-import { Highlight } from "@tiptap/extension-highlight";
-import { TextAlign } from "@tiptap/extension-text-align";
-import { Youtube } from "@tiptap/extension-youtube";
-import { renderToHTMLString } from "@tiptap/static-renderer";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, coursePath, lessonPath } from "../../../../../plugins/community/src/constants";
 import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, mentionLocks, orderedLessons } from "../../../../../plugins/community/src/classroom";
-import { LEVEL_THRESHOLDS, canReadInside, gateLabel, resolveGate, linkify, richExcerpt, truncateTextPreview, truncateTiptapPreview, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
+import { LEVEL_THRESHOLDS, canReadInside, gateLabel, resolveGate, linkify, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
+import {
+  bodyExcerpt, legacyTextToPortable, parsePortableText, portableCharCount,
+  renderPortableHtml, tiptapJsonToPortable, truncatePortable,
+  validatePortableText,
+} from "../../../../../plugins/community/src/portable";
+import RichBody from "../../../../components/community/RichBody.astro";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { gateContext } from "../../../../../plugins/community/src/tiers";
-import { ResourceMention, annotateMentionLocks, collectMentions } from "../../../../../plugins/community/src/mention";
 
 const { slug, course: courseId } = Astro.params;
 if (slug !== COMMUNITY_SLUG || !courseId) return communityNotFound();
@@ -60,23 +53,41 @@ const nav = lessonNeighbors(ordered, current?.id ?? null);
 const pct = course.lesson_count ? Math.round((course.done_count / course.lesson_count) * 100) : 0;
 const currentGate = current ? gateFor(current) : courseGate;
 const lessonBody = current ? await getLessonBody(current.id) : null;
+// ED-32: lesson renders from Portable Text — one source of truth.
+// body_pt is canonical; body_json is only a transition fallback for
+// rows written before PT existed, legacy plain last.
 let lessonHtml = "";
 let previewText = "";
-if (lessonBody?.body_json) {
-  try {
-    const doc = JSON.parse(lessonBody.body_json);
-    // Denied readers get a server-truncated preview only — full body and
-    // video URL never enter their HTML (Medium fade, leak-proof).
-    const visible = currentGate.allowed ? doc : truncateTiptapPreview(doc);
-    const locks = await mentionLocks(collectMentions(visible),
+{
+  let pt = parsePortableText(lessonBody?.body_pt);
+  if (!pt && lessonBody?.body_json) {
+    try {
+      const v = validatePortableText(
+        tiptapJsonToPortable(JSON.parse(lessonBody.body_json)), "lesson");
+      if (v.ok) pt = v.value;
+    } catch { /* fall through to plain */ }
+  }
+  if (!pt && lessonBody?.body) pt = legacyTextToPortable(lessonBody.body);
+  if (pt?.length) {
+    // Denied readers get a server-truncated preview only (30% of
+    // visible chars, embeds stripped) — full body and video URL
+    // never enter their HTML (Medium fade, leak-proof).
+    const visible = currentGate.allowed
+      ? pt
+      : truncatePortable(pt, Math.max(1, Math.floor(portableCharCount(pt) * 0.3)))
+          .filter((b) => b._type !== "image" && b._type !== "youtube");
+    const mentions = visible.flatMap((b) =>
+      b._type === "block"
+        ? b.children.flatMap((c) =>
+            c._type === "mention" && c.kind
+              ? [{ kind: c.kind as string, id: c.id }] : [])
+        : []);
+    const locks = await mentionLocks(mentions,
       { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff });
-    lessonHtml = renderToHTMLString({
-      extensions: [StarterKit, Image, Table, TableRow, TableHeader, TableCell, TaskList, TaskItem, Highlight, TextAlign.configure({ types: ["heading", "paragraph"] }), Youtube, ResourceMention],
-      content: annotateMentionLocks(visible, locks),
-    });
-  } catch { lessonHtml = ""; }
+    // ED-25: YouTube facade (thumbnail link), lazy images.
+    lessonHtml = renderPortableHtml(visible, { youtube: "facade", lockedMentions: locks });
+  }
 }
-if (!currentGate.allowed && lessonBody?.body) previewText = truncateTextPreview(lessonBody.body);
 const deny = currentGate.denyReason;
 const cta = deny === "login" ? { label: "Sign up free", href: `${COMMUNITY_PATH}/join` }
   : deny === "join" ? { label: "Join community", href: `${COMMUNITY_PATH}/join` }
@@ -95,13 +106,13 @@ const groups = [
 ---
 
 <CommunityLayout title={course.title} community={community} memberCount={memberCount}
-  isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false} focus description={richExcerpt(course.description, 160)} image={course.cover_url}>
+  isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false} focus description={bodyExcerpt(course.description, course.description_pt, 160)} image={course.cover_url}>
   {!currentGate.allowed && lessons.length === 0 && (
     <div class="locked">
       {course.cover_url && <img src={course.cover_url} alt="" decoding="async" />}
       <p class="locked__label"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(courseGate.gate)}</p>
       <h2>{course.title}</h2>
-      <p class="desc" set:html={linkify(course.description, { youtube: true })} />
+      <RichBody class="desc" body={course.description} pt={course.description_pt} />
       {cta && <a href={cta.href}>{cta.label.toUpperCase()}</a>}
     </div>
   )}
@@ -170,13 +181,13 @@ const groups = [
             )}
             {currentGate.allowed ? (
               lessonHtml
-                ? <div class="body" set:html={lessonHtml} />
-                : lessonBody?.body && <div class="body plain" set:html={linkify(lessonBody.body, { youtube: true })} />
+                ? <div class="body rich-body" set:html={lessonHtml} />
+                : lessonBody?.body && <div class="body plain rich-body" set:html={linkify(lessonBody.body, { youtube: true })} />
             ) : (
               <div class="gate">
                 {lessonHtml
-                  ? <div class="body gate__preview" set:html={lessonHtml} />
-                  : previewText && <div class="body plain gate__preview" set:html={linkify(previewText, { youtube: true })} />}
+                  ? <div class="body gate__preview rich-body" set:html={lessonHtml} />
+                  : previewText && <div class="body plain gate__preview rich-body" set:html={linkify(previewText, { youtube: true })} />}
                 <div class="gate__fade" aria-hidden="true"></div>
                 <div class="gate__card">
                   <p class="gate__label">🔒 {gateLabel(currentGate.gate)}</p>

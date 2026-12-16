@@ -7,7 +7,7 @@ import { getDb, assertActiveMember, logAdmin } from "./store";
 const uid = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
 
-export type NotificationKind = "comment" | "like" | "quest_review" | "report" | "moderation" | "plan" | "event" | "level_up";
+export type NotificationKind = "comment" | "like" | "mention" | "quest_review" | "report" | "moderation" | "plan" | "event" | "level_up";
 
 export async function notify(
   userId: string, actorId: string, kind: NotificationKind,

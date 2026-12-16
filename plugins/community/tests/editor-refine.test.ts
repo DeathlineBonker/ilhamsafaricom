@@ -1,0 +1,173 @@
+// @ts-ignore - bun:test types are supplied by Bun.
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import {
+  filterSlashCommands, normalizeUrl, splitUrlPunctuation, validateInsertUrl,
+} from "../src/wysiwyg";
+import {
+  collectMemberMentions, resolveMentionsInPortable,
+} from "../src/member-mentions";
+import { renderPortableHtml, type PortableText } from "../src/portable";
+import { evaluateAutoMod, DEFAULT_AUTOMOD } from "../src/automod";
+import { sandboxVerdict } from "../src/rules";
+
+const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
+
+describe("R2 slash menu (ED-07/ED-08)", () => {
+  test("member profile: insert/format/blocks, code yes, heading no (D3/D4)", () => {
+    const ids = filterSlashCommands("", false).map((c) => c.id);
+    expect(ids).toContain("image");
+    expect(ids).toContain("youtube");
+    expect(ids).toContain("mention");
+    expect(ids).toContain("code");
+    expect(ids).not.toContain("heading2");
+    expect(ids).not.toContain("codeBlock");
+    expect(ids).not.toContain("divider");
+  });
+  test("admin profile adds heading2/3, code block, divider", () => {
+    const ids = filterSlashCommands("", true).map((c) => c.id);
+    expect(ids).toContain("heading2");
+    expect(ids).toContain("heading3");
+    expect(ids).toContain("codeBlock");
+    expect(ids).toContain("divider");
+  });
+  test("Indonesian keywords find commands", () => {
+    expect(filterSlashCommands("gambar", false)[0]?.id).toBe("image");
+    expect(filterSlashCommands("foto", false)[0]?.id).toBe("image");
+    expect(filterSlashCommands("video", false)[0]?.id).toBe("youtube");
+    expect(filterSlashCommands("tautan", false)[0]?.id).toBe("link");
+    expect(filterSlashCommands("anggota", false)[0]?.id).toBe("mention");
+    expect(filterSlashCommands("kutipan", false)[0]?.id).toBe("quote");
+    expect(filterSlashCommands("zzz", false)).toEqual([]);
+  });
+  test("groups are Insert / Format / Blocks", () => {
+    const groups = [...new Set(filterSlashCommands("", true).map((c) => c.group))];
+    expect(groups).toEqual(["Insert", "Format", "Blocks"]);
+  });
+});
+
+describe("R2 insert validation + autolink (ED-11/ED-15)", () => {
+  test("invalid URLs produce an inline error, never silent text", () => {
+    expect(validateInsertUrl("link", "javascript:alert(1)").ok).toBe(false);
+    expect(validateInsertUrl("link", "").ok).toBe(false);
+    expect(validateInsertUrl("youtube", "https://example.com/x").ok).toBe(false);
+    expect(validateInsertUrl("image", "https://example.com/page").ok).toBe(false);
+  });
+  test("bare domains and internal paths normalize", () => {
+    expect(normalizeUrl("example.com/x")).toBe("https://example.com/x");
+    expect(normalizeUrl("/community/sdq/feed/abc")).toBe("/community/sdq/feed/abc");
+    expect(normalizeUrl("//evil.example")).toBeNull();
+    expect(validateInsertUrl("youtube", "youtu.be/dQw4w9WgXcQ")).toEqual({
+      ok: true, url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    });
+  });
+  test("trailing punctuation is not swallowed by autolink", () => {
+    expect(splitUrlPunctuation("https://example.com/a."))
+      .toEqual({ url: "https://example.com/a", trail: "." });
+    expect(splitUrlPunctuation("https://example.com/a),"))
+      .toEqual({ url: "https://example.com/a", trail: ")," });
+    expect(splitUrlPunctuation("https://example.com/a_(b)"))
+      .toEqual({ url: "https://example.com/a_(b)", trail: "" });
+  });
+});
+
+const mentionDoc: PortableText = [
+  { _type: "block", _key: "a", style: "normal", markDefs: [], children: [
+    { _type: "span", _key: "s1", text: "Halo ", marks: [] },
+    { _type: "mention", _key: "m1", id: "user-1", label: "Nama Lama", kind: "member" },
+    { _type: "span", _key: "s2", text: " dan ", marks: [] },
+    { _type: "mention", _key: "m2", id: "forged", label: "Palsu", kind: "member" },
+    { _type: "span", _key: "s3", text: " ", marks: [] },
+    { _type: "mention", _key: "m3", id: "user-1", label: "Nama Lama", kind: "member" },
+    { _type: "span", _key: "s4", text: " ", marks: [] },
+    { _type: "mention", _key: "m4", id: "lesson-1", label: "Lesson",
+      kind: "lesson", href: "/community/sdq/classroom/c1?lesson=lesson-1" },
+  ] },
+];
+
+describe("R3 mention validation (ED-19/ED-20/ED-21)", () => {
+  test("valid id relabels to current name + profile href; forged id downgrades to text", () => {
+    const out = resolveMentionsInPortable(
+      mentionDoc, new Map([["user-1", "Nama Baru"]]));
+    expect(out.memberIds).toEqual(["user-1"]);
+    expect(out.mentionCount).toBe(2);
+    expect(out.changed).toBe(true);
+    const children = (out.pt[0] as Extract<PortableText[number], { _type: "block" }>).children;
+    expect(children[1]).toMatchObject({
+      _type: "mention", id: "user-1", label: "Nama Baru",
+      href: "/community/sdq/members#member-user-1",
+    });
+    expect(children[3]).toMatchObject({ _type: "span", text: "@Palsu" });
+    // Resource mentions are untouched.
+    expect(children[7]).toMatchObject({ _type: "mention", kind: "lesson" });
+  });
+  test("collect counts member mentions only", () => {
+    expect(collectMemberMentions(mentionDoc).map((m) => m.id))
+      .toEqual(["user-1", "forged", "user-1"]);
+  });
+  test("render chip uses live name; departed member renders plain text", () => {
+    const live = renderPortableHtml(mentionDoc, {
+      mentionNames: new Map([["user-1", "Nama Baru"], ["forged", null]]),
+    });
+    expect(live).toContain("@Nama Baru");
+    expect(live).toContain("@Palsu");
+    expect(live).not.toContain('data-mention-id="forged"');
+    expect(live).toContain('class="mention-chip"');
+  });
+  test("automod + sandbox count validated PT mentions, not @text", () => {
+    const config = { ...DEFAULT_AUTOMOD, mentionLimit: 2 };
+    // @text in the body would trip the regex; validated count 0 does not.
+    expect(evaluateAutoMod("@a @b @c @d", config, { mentionCount: 0 }).hold).toBe(false);
+    expect(evaluateAutoMod("halo", config, { mentionCount: 3 }).hold).toBe(true);
+    expect(sandboxVerdict({ text: "@a @b @c", links: 0, trusted: false,
+      level: 1, role: 10, mentions: 1 }).hold).toBe(false);
+    expect(sandboxVerdict({ text: "halo", links: 0, trusted: false,
+      level: 1, role: 10, mentions: 3 }).hold).toBe(true);
+  });
+});
+
+describe("R2/R3 wiring (source contract)", () => {
+  test("modal 840px, mobile sheet, sticky head/footer, draft + title count", () => {
+    const feed = src("src/pages/community/[slug]/index.astro");
+    expect(feed).toContain("width: min(840px, calc(100vw - 32px))");
+    expect(feed).toContain(".composer-dialog{width:100vw");
+    expect(feed).toContain("height:100dvh");
+    expect(feed).toContain("position: sticky; top: 0");
+    expect(feed).toContain("position: sticky; bottom: 0");
+    expect(feed).toContain('id="composer-draft"');
+    expect(feed).toContain('id="composer-title-count"');
+    expect(feed).toContain('e.key === "Enter"'); // Cmd/Ctrl+Enter post
+    expect(feed).not.toContain("data-media=");
+  });
+  test("editor: suggestion menus, bubble, listbox ARIA, one + button, help", () => {
+    const wys = src("plugins/community/src/wysiwyg.ts");
+    expect(wys).toContain('char: "/"');
+    expect(wys).toContain('char: "@"');
+    expect(wys).toContain("BubbleMenu.configure");
+    expect(wys).toContain('role", "listbox"');
+    expect(wys).toContain("aria-activedescendant");
+    expect(wys).toContain("No results");
+    expect(wys).toContain('plusBtn.textContent = "+"');
+    expect(wys).toContain("Keyboard shortcuts");
+    expect(wys).toContain('action: "member-search"');
+    expect(wys).toContain("Remove link");
+  });
+  test("member search endpoint: gated, public fields, search rate bucket", () => {
+    const api = src("src/pages/api/community/feed.ts");
+    expect(api).toContain('body.action === "member-search"');
+    expect(api).toContain('"search"');
+    const mm = src("plugins/community/src/member-mentions.ts");
+    expect(mm).toContain("assertActiveMember(actor)");
+    expect(mm).toContain("m.status = 'active'");
+    expect(mm).toContain("MEMBER_SEARCH_LIMIT = 8");
+    expect(mm).not.toContain("m.email");
+  });
+  test("mention notification only on published content", () => {
+    const feed = src("plugins/community/src/feed.ts");
+    expect(feed).toContain("resolveMemberMentions");
+    expect(feed).toContain('status === "published" && rich.memberIds.length');
+    expect(feed).toContain("notifyStoredMentions");
+    const notif = src("plugins/community/src/notifications.ts");
+    expect(notif).toContain('"mention"');
+  });
+});

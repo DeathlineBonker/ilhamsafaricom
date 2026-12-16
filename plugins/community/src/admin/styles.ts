@@ -6,6 +6,8 @@
 // structure; one accent (dried sage) for primary actions and live status.
 // Brand colors, light+dark via light-dark(); text inherits the admin theme
 // so the panel stays readable inside EmDash admin either way.
+import richBodyCss from "../../../../src/styles/rich-body.css?raw";
+
 export const css = `
 .cm-root{
   --cm-paper:light-dark(#FBF9F5,#181816);
@@ -285,7 +287,7 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-bulkbar{gap:8px}
 }
 .cm-module{margin-top:18px}.cm-module-head{display:flex;align-items:center;gap:8px;padding:10px;background:var(--cm-linen);border-radius:10px}.cm-root .cm-module-toggle{background:transparent;flex:none;width:28px;height:28px;padding:0;background:transparent;color:var(--cm-graphite);font-size:13px}.cm-module-main{flex:1;min-width:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:15px}.cm-module-count{color:var(--cm-graphite);font-size:13px;font-weight:400}.cm-nested{margin-left:36px}.cm-module-empty{margin:8px 0 4px 36px;color:var(--cm-graphite);font-size:13.5px}@media(max-width:640px){.cm-nested{margin-left:16px}.cm-module-empty{margin-left:16px}}
-.cm-review{border:1px solid var(--cm-border);border-radius:12px;padding:16px;margin-top:12px}.cm-review-head{margin:0;font-size:14.5px}.cm-review-body{margin:8px 0;font-size:14px;line-height:1.55;white-space:pre-line}.cm-review input{flex:1;min-width:200px}
+.cm-review{border:1px solid var(--cm-border);border-radius:12px;padding:16px;margin-top:12px}.cm-review-head{margin:0;font-size:14.5px}.cm-review-body{margin:8px 0;font-size:14px;line-height:1.55}.cm-review input{flex:1;min-width:200px}
 
 /* Gate Stage 2: one-click gate control (segmented + stepper + inherit) */
 .cm-gate{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:10px 0 14px}
@@ -436,5 +438,5 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-window{width:100%;height:100dvh;max-height:none;border-radius:0;border:0}
 }
 
-`;
+` + richBodyCss.replaceAll(".rich-body", ".cm-root .rich-body");
 

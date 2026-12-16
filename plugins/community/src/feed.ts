@@ -1,7 +1,7 @@
 // Feed data door (Slice 2). All feed SQL lives here; pages, the member API
 // route, and plugin moderation routes call these functions only.
 import { COMMUNITY_ID } from "./constants";
-import { normalizeRichBody } from "./portable";
+import { bodyExcerpt, normalizeRichBody } from "./portable";
 import {
   actionLevelAllowed,
   initialStatus,
@@ -11,7 +11,6 @@ import {
   resolveGate,
   slugifyCategory,
   postDisplay,
-  richExcerpt,
   slugifyPostTitle,
   tierRank,
   TIER_LABELS,
@@ -34,6 +33,9 @@ import { effectiveTierSql, ownerUserIdSql } from "./schema";
 import { anyQuotaSet, makassarDayBounds, priorityRankSql, quotaForTier } from "./tier-experience";
 import { onLikeToggled } from "./gamification";
 import { notify } from "./notifications";
+import {
+  collectMemberMentions, notifyMentions, resolveMemberMentions,
+} from "./member-mentions";
 
 const now = () => new Date().toISOString();
 const uid = () => crypto.randomUUID();
@@ -335,6 +337,7 @@ const assertCanWrite = async (author: { id: string; role: number }) => {
 export interface ModerationVerdict { status: "published" | "pending"; hold_reason: string }
 async function moderationVerdict(
   author: { id: string; role: number }, text = "", kind: "post" | "comment" = "post",
+  mentionCount?: number,
 ): Promise<ModerationVerdict> {
   if (author.role >= 20) return { status: "published", hold_reason: "" };
   const db = await getDb();
@@ -377,10 +380,10 @@ async function moderationVerdict(
         .first<{ id: string }>().catch(() => null);
       duplicate = !!hit;
     }
-    const auto = evaluateAutoMod(text, config, { trusted, duplicate });
+    const auto = evaluateAutoMod(text, config, { trusted, duplicate, mentionCount });
     if (auto.hold) return { status: "pending", hold_reason: auto.reasons.join("; ") };
     // New-member sandbox (until trusted or Level 2): link/mention caps.
-    const sandbox = sandboxVerdict({ text, links: countLinks(text), trusted, level, role: author.role });
+    const sandbox = sandboxVerdict({ text, links: countLinks(text), trusted, level, role: author.role, mentions: mentionCount });
     if (sandbox.hold) return { status: "pending", hold_reason: sandbox.reason };
   }
   const gate = normalizePostingGate(row?.posting_gate);
@@ -464,6 +467,42 @@ async function memberTrust(userId: string): Promise<boolean> {
   return row?.trusted === 1;
 }
 
+/** Mention recipients who can actually open the content (ED-19): a
+ *  gated category/post must not leak its existence via a mention
+ *  notification. Free/member gates pass for every active member. */
+async function mentionRecipients(
+  memberIds: string[], gate: { tier: string; level: number },
+): Promise<string[]> {
+  if (!memberIds.length) return [];
+  if ((gate.tier === "free" || gate.tier === "member") && gate.level <= 0)
+    return memberIds;
+  const checks = await Promise.all(memberIds.map(async (id) => {
+    const ctx = await gateContext(id, { overrides: false }).catch(() => null);
+    if (!ctx?.activeMember) return null;
+    const result = resolveGate(
+      [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+      { loggedIn: true, activeMember: true, tier: ctx.tier, level: ctx.level });
+    return result.allowed ? id : null;
+  }));
+  return checks.filter((id): id is string => !!id);
+}
+
+/** Notify mentions stored in a body_pt that just became published
+ *  (moderation approve / trust / restore). Deduped in notifyMentions. */
+async function notifyStoredMentions(opts: {
+  actorId: string; body_pt: string | null; kind: "post" | "comment";
+  href: string; contentKey: string; gate: { tier: string; level: number };
+}): Promise<void> {
+  if (!opts.body_pt) return;
+  let ids: string[] = [];
+  try {
+    ids = collectMemberMentions(JSON.parse(opts.body_pt)).map((m) => m.id);
+  } catch { return; }
+  const recipients = await mentionRecipients([...new Set(ids)], opts.gate);
+  await notifyMentions({ actorId: opts.actorId, memberIds: recipients,
+    kind: opts.kind, href: opts.href, contentKey: opts.contentKey });
+}
+
 /** Stage 4 daily post quota (owner-set per tier, 0 = unlimited).
  *  Staff exempt. Counts today's non-deleted posts in Asia/Makassar —
  *  pending/hidden count too, so the cap cannot be dodged by spam that
@@ -503,7 +542,9 @@ export async function createPost(
   await assertPlanCanWrite(author.id, author.role);
   await assertActionLevel(author, "post");
   await assertDailyQuota(author);
-  const rich = normalizeRichBody(input.body, input.body_pt, "member"); input = { ...input, body: rich.body };
+  const rich = await resolveMemberMentions(
+    normalizeRichBody(input.body, input.body_pt, "member"));
+  input = { ...input, body: rich.body };
   const db = await getDb();
   const cat = await db
     .prepare("SELECT id, gate_tier, gate_level, gate_read_only FROM community_categories WHERE community_id = ? AND slug = ?")
@@ -529,7 +570,7 @@ export async function createPost(
   let slug = baseSlug;
   for (let n = 2; await db.prepare("SELECT id FROM community_posts WHERE community_id = ? AND slug = ?").bind(COMMUNITY_ID, slug).first(); n++)
     slug = `${baseSlug}-${n}`;
-  const verdict = await moderationVerdict(author, `${input.title} ${input.body}`);
+  const verdict = await moderationVerdict(author, `${input.title} ${input.body}`, "post", rich.mentionCount);
   const status = verdict.status;
   await db
     .prepare(
@@ -546,7 +587,7 @@ export async function createPost(
   if (input.email_members && author.role >= 20 && status === "published") {
     const { broadcastAnnouncement } = await import("./email");
     broadcast = await broadcastAnnouncement({
-      postId: id, slug, title: input.title, body: input.body,
+      postId: id, slug, title: input.title, body: input.body, bodyPt: rich.body_pt,
       authorId: author.id, origin: input.origin,
       gateTier: categoryGateTier,
       gateLevel: categoryGateLevel,
@@ -558,6 +599,12 @@ export async function createPost(
       categorySlug: input.category_slug, authorId: author.id,
       gateTier: categoryGateTier,
       gateLevel: categoryGateLevel, origin: input.origin }).catch(() => 0);
+  }
+  if (status === "published" && rich.memberIds.length) {
+    const recipients = await mentionRecipients(rich.memberIds, {
+      tier: categoryGateTier ?? "free", level: categoryGateLevel });
+    await notifyMentions({ actorId: author.id, memberIds: recipients,
+      kind: "post", href: `/community/sdq/feed/${slug}`, contentKey: `post:${id}` });
   }
   if (status === "pending")
     void import("./email").then((m) => m.notifyAdminAlert({ type: "queue", kind: "queue_pending",
@@ -599,14 +646,15 @@ export async function createComment(
     if (!parent) throw new Error("Parent comment not found");
     parentId = parent.parent_id ?? parent.id;
   }
-  const rich = normalizeRichBody(input.body, input.body_pt, "member");
+  const rich = await resolveMemberMentions(
+    normalizeRichBody(input.body, input.body_pt, "member"));
   if (!rich.body.trim()) throw new Error("Write a comment first.");
   input = { ...input, body: rich.body };
   const postCat = await db.prepare("SELECT category_id FROM community_posts WHERE id = ?")
     .bind(input.post_id).first<{ category_id: string | null }>();
   await assertSlowmode(author, postCat?.category_id ?? null);
   const id = uid();
-  const verdict = await moderationVerdict(author, input.body, "comment");
+  const verdict = await moderationVerdict(author, input.body, "comment", rich.mentionCount);
   const status = verdict.status;
   await db
     .prepare(
@@ -626,6 +674,13 @@ export async function createComment(
       if (parent && parent.author_id !== post.author_id)
         await notify(parent.author_id, author.id, "comment", "replied to your comment",
           `/community/sdq/feed/${input.post_id}`);
+    }
+    if (rich.memberIds.length) {
+      const gate = postGate(post);
+      const recipients = await mentionRecipients(rich.memberIds, gate);
+      await notifyMentions({ actorId: author.id, memberIds: recipients,
+        kind: "comment", href: `/community/sdq/feed/${input.post_id}`,
+        contentKey: `comment:${id}` });
     }
     void import("./email").then(async (m) => {
       const email = await m.emailForUser(post.author_id);
@@ -735,6 +790,9 @@ export interface QueueItem {
   author_name: string;
   title: string;
   excerpt: string;
+  // PT for the excerpt render (ED-26): moderation shows the same
+  // anchors/chips members see, never the plain projection.
+  excerpt_pt?: string;
   category_label: string | null;
   post_id: string;
   post_title: string;
@@ -867,7 +925,7 @@ export async function moderationQueue(page = 1, actor?: ActorContext): Promise<M
     ? (await db.prepare(
         `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
                 COALESCE(pr.avatar_url, '') AS author_avatar_url,
-                CASE WHEN cm.deleted_at IS NULL THEN cm.body ELSE '' END AS body, cm.status, cm.created_at, cm.deleted_at, 0 AS like_count, cm.post_id, p.title AS post_title, cm.hold_reason, p.category_id, c2.label AS category_label
+                CASE WHEN cm.deleted_at IS NULL THEN cm.body ELSE '' END AS body, CASE WHEN cm.deleted_at IS NULL THEN cm.body_pt ELSE '' END AS body_pt, cm.status, cm.created_at, cm.deleted_at, 0 AS like_count, cm.post_id, p.title AS post_title, cm.hold_reason, p.category_id, c2.label AS category_label
          FROM community_comments cm
          JOIN community_posts p ON p.id = cm.post_id
          LEFT JOIN community_categories c2 ON c2.id = p.category_id
@@ -939,15 +997,20 @@ export async function moderationQueue(page = 1, actor?: ActorContext): Promise<M
       const d = postDisplay(p.title, p.body);
       const meta = postMeta.get(p.id);
       return [{ kind: "post" as const, id: p.id, author_id: p.author_id, author_name: p.author_name,
-        title: d.title, excerpt: d.body.slice(0, 240), category_label: p.category_label,
+        title: d.title, excerpt: d.body.slice(0, 240),
+        // PT matches the stored body; legacy title-embed re-derivation
+        // (d.body !== p.body) falls back to the plain excerpt.
+        excerpt_pt: d.body === p.body ? p.body_pt : undefined,
+        category_label: p.category_label,
         post_id: p.id, post_title: d.title, created_at: p.created_at,
         status: meta?.status ?? p.status, hold_reason: meta?.hold_reason ?? "", category_id: meta?.category_id ?? null,
         author_history: historyByAuthor.get(p.author_id) ?? emptyHistory, ...base }];
     }
     const c = commentById.get(r.id);
     return c ? [{ kind: "comment" as const, id: c.id, author_id: c.author_id, author_name: c.author_name,
-      title: richExcerpt(c.body, 120) || postDisplay(c.body.split("\n")[0] ?? "", "").title,
-      excerpt: c.body.slice(0, 240), category_label: c.category_label ?? null,
+      title: bodyExcerpt(c.body, c.body_pt, 120) || postDisplay(c.body.split("\n")[0] ?? "", "").title,
+      excerpt: c.body.slice(0, 240), excerpt_pt: c.body_pt,
+      category_label: c.category_label ?? null,
       post_id: (c as { post_id?: string }).post_id ?? "",
       post_title: postDisplay(c.post_title, "").title, created_at: c.created_at,
       status: c.status, hold_reason: c.hold_reason ?? "", category_id: c.category_id ?? null,
@@ -999,17 +1062,51 @@ export async function moderate(
       .bind(TRUST_APPROVALS, COMMUNITY_ID, targetId)
       .run();
     // Trusting also approves everything of theirs still queued (audit M8),
-    // but never resurrects auto-hidden reported content.
+    // but never resurrects auto-hidden reported content. Held mentions
+    // notify only now that the content is published (ED-19).
+    const heldPosts = (await db.prepare(
+      `SELECT p.id, p.slug, p.body_pt, c.gate_tier, c.gate_level
+         FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id
+        WHERE p.community_id = ? AND p.author_id = ? AND p.status = 'pending'`,
+    ).bind(COMMUNITY_ID, targetId).all<any>().catch(() => ({ results: [] as any[] }))).results ?? [];
+    const heldComments = (await db.prepare(
+      `SELECT cm.id, cm.post_id, cm.body_pt, p.gate_tier, p.gate_level,
+              c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
+         FROM community_comments cm JOIN community_posts p ON p.id = cm.post_id
+         LEFT JOIN community_categories c ON c.id = p.category_id
+        WHERE cm.community_id = ? AND cm.author_id = ? AND cm.status = 'pending'`,
+    ).bind(COMMUNITY_ID, targetId).all<any>().catch(() => ({ results: [] as any[] }))).results ?? [];
     await db.prepare("UPDATE community_posts SET status = 'published', hold_reason = '', updated_at = ? WHERE community_id = ? AND author_id = ? AND status = 'pending'").bind(now(), COMMUNITY_ID, targetId).run();
     await db.prepare("UPDATE community_comments SET status = 'published', hold_reason = '' WHERE community_id = ? AND author_id = ? AND status = 'pending'").bind(COMMUNITY_ID, targetId).run();
+    for (const held of heldPosts)
+      await notifyStoredMentions({ actorId: targetId, body_pt: held.body_pt,
+        kind: "post", href: `/community/sdq/feed/${held.slug ?? held.id}`,
+        contentKey: `post:${held.id}`,
+        gate: { tier: held.gate_tier ?? "free", level: held.gate_level ?? 0 } });
+    for (const held of heldComments)
+      await notifyStoredMentions({ actorId: targetId, body_pt: held.body_pt,
+        kind: "comment", href: `/community/sdq/feed/${held.post_id}`,
+        contentKey: `comment:${held.id}`, gate: postGate(held) });
     await logAdmin(actor, "moderation.trust", targetId, "", opts.reason ?? "");
   } else if (targetType === "post" || targetType === "comment") {
     const table = targetType === "post" ? "community_posts" : "community_comments";
     const row = await db.prepare(
       targetType === "post"
-        ? "SELECT author_id, status, slug, id AS post_id, category_id FROM community_posts WHERE id = ?"
-        : "SELECT cm.author_id, cm.status, cm.post_id, p.category_id FROM community_comments cm JOIN community_posts p ON p.id = cm.post_id WHERE cm.id = ?",
-    ).bind(targetId).first<{ author_id: string; status: string; slug?: string | null; post_id: string; category_id?: string | null }>();
+        ? `SELECT p.author_id, p.status, p.slug, p.id AS post_id, p.category_id,
+                  p.body_pt, p.gate_tier, p.gate_level,
+                  c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
+             FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id
+            WHERE p.id = ?`
+        : `SELECT cm.author_id, cm.status, cm.post_id, p.category_id, cm.body_pt,
+                  p.gate_tier, p.gate_level,
+                  c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
+             FROM community_comments cm JOIN community_posts p ON p.id = cm.post_id
+             LEFT JOIN community_categories c ON c.id = p.category_id
+            WHERE cm.id = ?`,
+    ).bind(targetId).first<{ author_id: string; status: string; slug?: string | null;
+      post_id: string; category_id?: string | null; body_pt?: string | null;
+      gate_tier?: string | null; gate_level?: number | null;
+      category_gate_tier?: string | null; category_gate_level?: number | null }>();
     if (opts.actorContext && !canModerateCategory(opts.actorContext, row?.category_id ?? null))
       throw new Error("This content is outside your moderator category.");
     const href = `/community/sdq/feed/${row?.slug ?? row?.post_id ?? targetId}`;
@@ -1020,8 +1117,13 @@ export async function moderate(
       const binds = targetType === "post" ? [now(), targetId] : [targetId];
       await db.prepare(`UPDATE ${table} SET status = 'published', hold_reason = '', deleted_at = NULL${extra} WHERE id = ? AND status = 'hidden'`).bind(...binds).run();
       await resolveReports(actor, targetType, targetId, "dismissed", href);
-      if (row) await notify(row.author_id, actor, "moderation",
-        `Your ${targetType} was restored and is visible again.`, href);
+      if (row) {
+        await notify(row.author_id, actor, "moderation",
+          `Your ${targetType} was restored and is visible again.`, href);
+        await notifyStoredMentions({ actorId: row.author_id, body_pt: row.body_pt ?? null,
+          kind: targetType, href, contentKey: `${targetType}:${targetId}`,
+          gate: postGate(row) });
+      }
     } else if (action === "dismiss") {
       // Keep content as-is; reports are reviewed and closed.
       await resolveReports(actor, targetType, targetId, "dismissed", href);
@@ -1048,6 +1150,11 @@ export async function moderate(
             "You are now a trusted member — your posts publish immediately.", href);
         }
       }
+      // Held content approved: mentions notify now, not while pending.
+      if (action === "approve" && row && row.status === "pending")
+        await notifyStoredMentions({ actorId: row.author_id, body_pt: row.body_pt ?? null,
+          kind: targetType, href, contentKey: `${targetType}:${targetId}`,
+          gate: postGate(row) });
       if (row && row.status !== status) {
         const text = action === "approve"
           ? `Your ${targetType} was approved and is now visible.`
@@ -1107,10 +1214,10 @@ export async function hiddenContent(page = 1, actor?: ActorContext) {
   const total = countRow?.n ?? 0;
   const { pages, current, offset } = queuePage(total, page, limit);
   const rows = await db.prepare(
-    `SELECT kind, id, author_id, author_name, title, excerpt, category_id, category_label,
+    `SELECT kind, id, author_id, author_name, title, excerpt, excerpt_pt, category_id, category_label,
             hold_reason, created_at FROM (
        SELECT 'post' AS kind, p.id, p.author_id, COALESCE(pr.display_name, '') AS author_name,
-              p.title, substr(p.body, 1, 240) AS excerpt, p.category_id,
+              p.title, substr(p.body, 1, 240) AS excerpt, p.body_pt AS excerpt_pt, p.category_id,
               c.label AS category_label, p.hold_reason, p.created_at
        FROM community_posts p
        LEFT JOIN community_profiles pr ON pr.user_id = p.author_id
@@ -1118,7 +1225,7 @@ export async function hiddenContent(page = 1, actor?: ActorContext) {
        WHERE p.community_id = ? AND p.status = 'hidden'${postScope}
        UNION ALL
        SELECT 'comment', cm.id, cm.author_id, COALESCE(pr.display_name, ''),
-              substr(cm.body, 1, 120), substr(cm.body, 1, 240), p.category_id,
+              substr(cm.body, 1, 120), substr(cm.body, 1, 240), cm.body_pt, p.category_id,
               c.label, cm.hold_reason, cm.created_at
        FROM community_comments cm
        JOIN community_posts p ON p.id = cm.post_id
@@ -1198,6 +1305,7 @@ export function editNeedsHold(input: {
 
 async function editVerdict(
   author: { id: string; role: number }, oldText: string, newText: string,
+  mentionCount?: number,
 ): Promise<ModerationVerdict> {
   const { checkSpam, countLinks, parseWatchedWords } = await import("./spam");
   const db = await getDb();
@@ -1214,7 +1322,7 @@ async function editVerdict(
     watchedWords: parseWatchedWords(row?.watched_words) });
   if (author.role < 20) {
     const { evaluateAutoMod, automodConfigFromRow } = await import("./automod");
-    const auto = evaluateAutoMod(newText, automodConfigFromRow(row), { trusted: m?.trusted === 1 });
+    const auto = evaluateAutoMod(newText, automodConfigFromRow(row), { trusted: m?.trusted === 1, mentionCount });
     if (auto.hold) return { status: "pending", hold_reason: auto.reasons.join("; ") };
   }
   if (editNeedsHold({
@@ -1235,18 +1343,34 @@ export async function editComment(
   if (role < 20) await assertNotSanctioned(userId, "write");
   await assertPlanCanWrite(userId, role);
   const db = await getDb();
-  const row = await db.prepare("SELECT author_id, body, status FROM community_comments WHERE id = ? AND deleted_at IS NULL")
-    .bind(commentId).first<{ author_id: string; body: string; status: string }>();
+  const row = await db.prepare(
+    `SELECT cm.author_id, cm.body, cm.body_pt, cm.status, cm.post_id,
+            p.gate_tier, p.gate_level,
+            c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
+       FROM community_comments cm JOIN community_posts p ON p.id = cm.post_id
+       LEFT JOIN community_categories c ON c.id = p.category_id
+      WHERE cm.id = ? AND cm.deleted_at IS NULL`,
+  ).bind(commentId).first<any>();
   if (!row || row.author_id !== userId) return { ok: false };
   // Edit re-check (Contract 1): a clean published comment edited into
   // spam/link-flood goes back to the hold queue, never stays live.
-  const rich = normalizeRichBody(text, body_pt, "member");
+  const rich = await resolveMemberMentions(normalizeRichBody(text, body_pt, "member"));
   const verdict = row.status === "hidden"
     ? { status: "hidden", hold_reason: "" }
-    : await editVerdict({ id: userId, role }, row.body, rich.body);
+    : await editVerdict({ id: userId, role }, row.body, rich.body, rich.mentionCount);
   await db.prepare("UPDATE community_comments SET body = ?, body_pt = ?, status = ?, hold_reason = ?, content_fingerprint = ? WHERE id = ?")
     .bind(rich.body, rich.body_pt, verdict.status, verdict.hold_reason,
       (await import("./automod")).contentFingerprint(text), commentId).run();
+  if (verdict.status === "published" && rich.memberIds.length) {
+    let oldIds = new Set<string>();
+    try { oldIds = new Set(collectMemberMentions(JSON.parse(row.body_pt ?? "[]")).map((m) => m.id)); }
+    catch { /* legacy row */ }
+    const fresh = row.status === "published"
+      ? rich.memberIds.filter((id) => !oldIds.has(id)) : rich.memberIds;
+    const recipients = await mentionRecipients(fresh, postGate(row));
+    await notifyMentions({ actorId: userId, memberIds: recipients, kind: "comment",
+      href: `/community/sdq/feed/${row.post_id}`, contentKey: `comment:${commentId}` });
+  }
   return { ok: true, status: verdict.status };
 }
 export async function deleteComment(userId: string, role: number, commentId: string): Promise<boolean> {
@@ -1272,17 +1396,36 @@ export async function editPost(
   if (role < 20) await assertNotSanctioned(userId, "write");
   await assertPlanCanWrite(userId, role);
   const db = await getDb();
-  const row = await db.prepare("SELECT author_id, image_url, title, body, status FROM community_posts WHERE id = ? AND deleted_at IS NULL")
-    .bind(input.post_id).first<{ author_id: string; image_url: string; title: string; body: string; status: string }>();
+  const row = await db.prepare(
+    `SELECT p.author_id, p.image_url, p.title, p.body, p.body_pt, p.status, p.slug,
+            p.gate_tier, p.gate_level,
+            c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
+       FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id
+      WHERE p.id = ? AND p.deleted_at IS NULL`,
+  ).bind(input.post_id).first<any>();
   if (!row || row.author_id !== userId) return { ok: false };
-  const rich = normalizeRichBody(input.body, input.body_pt, "member"); input = { ...input, body: rich.body };
+  const rich = await resolveMemberMentions(
+    normalizeRichBody(input.body, input.body_pt, "member"));
+  input = { ...input, body: rich.body };
   const verdict = row.status === "hidden"
     ? { status: "hidden", hold_reason: "" }
-    : await editVerdict({ id: userId, role }, `${row.title} ${row.body}`, `${input.title} ${input.body}`);
+    : await editVerdict({ id: userId, role }, `${row.title} ${row.body}`,
+        `${input.title} ${input.body}`, rich.mentionCount);
   await db.prepare(
     "UPDATE community_posts SET title = ?, body = ?, body_pt = ?, image_url = ?, edited_at = ?, updated_at = ?, status = ?, hold_reason = ?, content_fingerprint = ? WHERE id = ?",
   ).bind(input.title, input.body, rich.body_pt, input.image_url ?? row.image_url ?? "", now(), now(),
     verdict.status, verdict.hold_reason,
     (await import("./automod")).contentFingerprint(`${input.title} ${input.body}`), input.post_id).run();
+  if (verdict.status === "published" && rich.memberIds.length) {
+    let oldIds = new Set<string>();
+    try { oldIds = new Set(collectMemberMentions(JSON.parse(row.body_pt ?? "[]")).map((m) => m.id)); }
+    catch { /* legacy row */ }
+    const fresh = row.status === "published"
+      ? rich.memberIds.filter((id) => !oldIds.has(id)) : rich.memberIds;
+    const recipients = await mentionRecipients(fresh, postGate(row));
+    await notifyMentions({ actorId: userId, memberIds: recipients, kind: "post",
+      href: `/community/sdq/feed/${row.slug ?? input.post_id}`,
+      contentKey: `post:${input.post_id}` });
+  }
   return { ok: true, status: verdict.status };
 }

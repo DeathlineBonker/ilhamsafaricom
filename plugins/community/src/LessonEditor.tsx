@@ -21,7 +21,10 @@ import { FileHandler } from "@tiptap/extension-file-handler";
 import { Typography } from "@tiptap/extension-typography";
 import { Extension } from "@tiptap/core";
 import Suggestion from "@tiptap/suggestion";
-import { uploadImage } from "./admin/upload";
+import { EDITOR_PROFILES, charCountState } from "./editor-profiles";
+import { DRAFT_TTL_MS, draftKey as makeDraftKey, pruneDrafts } from "./editor-drafts";
+import { UPLOAD_ACCEPT, UPLOAD_MAX_STAFF_BYTES, uploadImages } from "./editor-upload";
+import { cleanPastedHtml } from "./editor-paste";
 import { ResourceMention, parseInternalUrl } from "./mention";
 import { ResourcePicker } from "./admin/ResourcePicker";
 import { call } from "./admin/api";
@@ -184,6 +187,34 @@ export function LessonEditor({
   const [preview, setPreview] = useState(false);
   const [picker, setPicker] = useState(false);
   const [savedAt, setSavedAt] = useState("");
+  const [uploadStatus, setUploadStatus] = useState("");
+  const [failedUploads, setFailedUploads] = useState<File[]>([]);
+  // ED-37: expiring, namespaced draft (surface + lesson id).
+  const lessonDraftKey = makeDraftKey({
+    accountId: "admin", surface: "lesson", contentId: draftKey, field: "body",
+  });
+  const uploadAndInsert = async (files: File[], pos?: number) => {
+    const ed = editorRef.current;
+    if (!ed || !files.length) return;
+    setUploadStatus(files.length > 1 ? `Uploading ${files.length} images…` : "Uploading image…");
+    const results = await uploadImages(files, {
+      maxBytes: UPLOAD_MAX_STAFF_BYTES,
+      onFileProgress: (i, f) =>
+        setUploadStatus(`Uploading image ${i + 1} of ${files.length} — ${Math.round(f * 100)}%`),
+    });
+    const failed: File[] = [];
+    for (const r of results) {
+      if (r.url) {
+        if (pos !== undefined)
+          ed.chain().insertContentAt(pos, { type: "image", attrs: { src: r.url, alt: "" } }).run();
+        else ed.chain().focus().setImage({ src: r.url, alt: "" }).run();
+      } else failed.push(r.file);
+    }
+    setFailedUploads(failed);
+    setUploadStatus(failed.length
+      ? results.find((r) => r.error)?.error ?? "Upload failed."
+      : "Image uploaded.");
+  };
   const fileRef = useRef<HTMLInputElement>(null);
   const editorRef = useRef<any>(null);
 
@@ -207,25 +238,16 @@ export function LessonEditor({
       ResourceMention,
       FileHandler.configure({
         allowedMimeTypes: ["image/png", "image/jpeg", "image/webp", "image/gif"],
-        onDrop: (ed, files, pos) => {
-          files.forEach((file) => {
-            void uploadImage(file).then((url) =>
-              ed.chain().insertContentAt(pos, { type: "image", attrs: { src: url } }).run(),
-            );
-          });
-        },
-        onPaste: (ed, files) => {
-          files.forEach((file) => {
-            void uploadImage(file).then((url) => ed.chain().focus().setImage({ src: url }).run());
-          });
-        },
+        // ED-23: multi-file queue with progress + retry (shared core).
+        onDrop: (_ed, files, pos) => { void uploadAndInsert(files, pos); },
+        onPaste: (_ed, files) => { void uploadAndInsert(files); },
       }),
     ],
     editorProps: {
       handlePaste: (_view, event) => {
         const text = event.clipboardData?.getData("text/plain")?.trim() ?? "";
         const target = parseInternalUrl(text);
-        if (!target) return false;
+        if (target) {
         event.preventDefault();
         // Pasted internal URL auto-converts to a mention chip (title
         // resolved server-side; falls back to a plain link).
@@ -240,6 +262,20 @@ export function LessonEditor({
           })
           .catch(() => editorRef.current?.chain().focus().insertContent(text).run());
         return true;
+      }
+      // ED-39: Docs/Word/web paste cleanup (lesson profile).
+      const html = event.clipboardData?.getData("text/html") ?? "";
+      if (html && /<(p|div|ul|ol|li|h[1-6]|blockquote|table|strong|b|em|i|a|img)\b/i.test(html)) {
+        const cleaned = cleanPastedHtml(html, EDITOR_PROFILES.lesson);
+        if (cleaned.html) {
+          event.preventDefault();
+          editorRef.current?.chain().focus().insertContent(cleaned.html).run();
+          if (cleaned.removedImages)
+            setUploadStatus("External images were not copied — upload the image instead.");
+          return true;
+        }
+      }
+      return false;
       },
     },
     content: initialJson ? safeParse(initialJson) : "",
@@ -248,7 +284,8 @@ export function LessonEditor({
       const json = JSON.stringify(editor.getJSON());
       onChange(json);
       try {
-        localStorage.setItem(`sdq-lesson-draft:${draftKey}`, json);
+        localStorage.setItem(lessonDraftKey,
+          JSON.stringify({ v: 2, savedAt: Date.now(), json }));
         setSavedAt(new Date().toLocaleTimeString());
       } catch { /* storage blocked: editing still works */ }
     },
@@ -257,8 +294,13 @@ export function LessonEditor({
   useEffect(() => {
     if (!editor || initialJson) return;
     try {
-      const draft = localStorage.getItem(`sdq-lesson-draft:${draftKey}`);
-      if (draft && draft.length > 30) editor.commands.setContent(safeParse(draft));
+      pruneDrafts(localStorage);
+      const raw = localStorage.getItem(lessonDraftKey);
+      const draft = raw ? JSON.parse(raw) as { savedAt?: number; json?: string } : null;
+      if (draft?.json && draft.json.length > 30
+        && Date.now() - (draft.savedAt ?? 0) <= DRAFT_TTL_MS)
+        editor.commands.setContent(safeParse(draft.json));
+      else if (raw) localStorage.removeItem(lessonDraftKey);
     } catch { /* ignore */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
@@ -279,6 +321,8 @@ export function LessonEditor({
   );
   const sep = <span className="cm-tool-sep" aria-hidden="true" />;
   const words = editor.storage.characterCount?.words?.() ?? 0;
+  const chars = charCountState(
+    editor.storage.characterCount?.characters?.() ?? 0, EDITOR_PROFILES.lesson);
   const applyLink = () => {
     const url = (linkUrl ?? "").trim();
     const safe = url.startsWith("/") && !url.startsWith("//")
@@ -323,11 +367,12 @@ export function LessonEditor({
         <input
           ref={fileRef}
           type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+          accept={UPLOAD_ACCEPT}
+          multiple
           style={{ display: "none" }}
           onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) void uploadImage(file).then((url) => editor.chain().focus().setImage({ src: url }).run());
+            const files = [...(e.target.files ?? [])];
+            if (files.length) void uploadAndInsert(files);
             e.target.value = "";
           }}
         />
@@ -389,13 +434,40 @@ export function LessonEditor({
           {btn("link", "Link", editor.isActive("link"), () => setLinkUrl(editor.getAttributes("link").href ?? ""))}
         </div>
       </BubbleMenu>
+      {editor.isActive("image") && (
+        <div className="cm-toolbar" style={{ gap: 8 }}>
+          <label htmlFor="lesson-image-alt">Image description (alt text)</label>
+          <input
+            id="lesson-image-alt"
+            style={{ flex: 1 }}
+            maxLength={300}
+            placeholder="Describe the image for screen readers"
+            value={String(editor.getAttributes("image").alt ?? "")}
+            onChange={(e) =>
+              editor.chain().updateAttributes("image", { alt: e.target.value }).run()}
+          />
+          <button type="button" className="cm-tool"
+            onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().deleteSelection().run(); }}>
+            Remove image
+          </button>
+        </div>
+      )}
       {preview ? (
         <div className="tiptap" dangerouslySetInnerHTML={{ __html: editor.getHTML() }} />
       ) : (
         <EditorContent editor={editor} />
       )}
-      <p className="cm-muted" style={{ padding: "0 14px 10px", margin: 0 }}>
-        {words} words{savedAt ? ` · draft saved ${savedAt}` : ""}
+      <p className="cm-muted" style={{ padding: "0 14px 10px", margin: 0 }} role="status" aria-live="polite">
+        {words} words
+        {chars.near ? ` · ${chars.count.toLocaleString("en-US")} / ${chars.limit.toLocaleString("en-US")} characters${chars.over ? " — too long" : ""}` : ""}
+        {savedAt ? ` · draft saved ${savedAt}` : ""}
+        {uploadStatus ? ` · ${uploadStatus}` : ""}
+        {failedUploads.length > 0 && (
+          <button type="button" className="cm-tool" style={{ marginLeft: 8 }}
+            onClick={() => void uploadAndInsert(failedUploads)}>
+            Retry upload
+          </button>
+        )}
       </p>
     </div>
   );

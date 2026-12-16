@@ -9,7 +9,8 @@ import { communityOwner, countMembers, getCommunityBySlug, membershipStatus } fr
 import { listTiers } from "../../../../plugins/community/src/tiers";
 import { listReviews, type ReviewSort } from "../../../../plugins/community/src/reviews";
 import { cacheControlFor, communityJsonLd } from "../../../../plugins/community/src/seo";
-import { canReadPublic, linkify } from "../../../../plugins/community/src/rules";
+import { canReadPublic } from "../../../../plugins/community/src/rules";
+import RichBody from "../../../components/community/RichBody.astro";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
@@ -80,7 +81,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
           <Avatar name={r.author_name} avatarUrl={r.author_avatar_url} size={36} />
           <div>
             <p class="review-head"><strong>{r.author_name || "Member"}</strong> <span aria-label={`${r.rating} of 5`}>{stars(r.rating)}</span></p>
-            {r.body && <p class="review-body" set:html={linkify(r.body, { youtube: true })} />}
+            <RichBody class="review-body" body={r.body} pt={r.body_pt} />
             <p class="review-date"><time datetime={r.created_at} title={fullDateTime(r.created_at)}>{shortDate(r.created_at)}</time></p>
           </div>
         </article>
@@ -156,7 +157,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
   .avg { font-size: 14px; opacity: 0.75; font-weight: 600; }
   .review { padding: 10px 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
   .review-head { margin: 0; font-size: 14px; }
-  .review-body { margin: 4px 0 0; font-size: 15px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .review-body { margin: 4px 0 0; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
   .review-empty { opacity: 0.65; font-size: 14px; }
   #review-form { display: grid; gap: 10px; margin-top: 16px; }
   #review-form select, #review-form textarea { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: transparent; color: inherit; font: inherit; }

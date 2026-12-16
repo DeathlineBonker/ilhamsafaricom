@@ -5,6 +5,7 @@ import { longDate } from "./dates";
 // cron hook. Nothing here sends synchronously inside a member request.
 import { COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_PATH } from "./constants";
 import { getDb } from "./store";
+import { parsePortableText, renderPortableEmailHtml, truncatePortable } from "./portable";
 
 export type EmailCategory = "announcements" | "quests" | "events" | "comments" | "level_up" | "admin_alerts" | "welcome" | "transactional";
 export const EMAIL_CATEGORIES: EmailCategory[] = ["announcements", "quests", "events", "comments", "level_up", "admin_alerts", "welcome"];
@@ -150,18 +151,28 @@ export async function unsubscribeByToken(token: string, category: string): Promi
   return !!res.meta?.changes;
 }
 
-export interface EmailContent { subject: string; heading: string; body: string; ctaLabel: string; ctaPath: string }
+export interface EmailContent {
+  subject: string; heading: string; body: string; ctaLabel: string; ctaPath: string;
+  /** ED-33: announcement PT for rich HTML; text version stays plain. */
+  bodyPt?: string;
+}
 
 /** One warm-paper layout for every kind; footer carries unsubscribe for
- *  non-transactional mail. Body is plain text, always escaped. */
+ *  non-transactional mail. Plain body is always escaped; announcement
+ *  PT (ED-33) renders simple rich HTML with real link anchors, while
+ *  the text version keeps the plain projection with full URLs. */
 export function renderEmail(content: EmailContent, origin: string, unsubscribeUrl: string | null) {
   const cta = `${origin}${content.ctaPath}`;
   const paragraphs = content.body.split(/\n{2,}/).filter(Boolean);
+  const pt = content.bodyPt ? parsePortableText(content.bodyPt) : null;
+  const richHtml = pt?.length
+    ? renderPortableEmailHtml(truncatePortable(pt, 2000), origin)
+    : "";
   const html = `<!doctype html><html><body style="margin:0;background:#f4f0e8;font-family:Georgia,serif;color:#1c1a18">
 <div style="max-width:560px;margin:0 auto;padding:32px 24px">
 <p style="letter-spacing:.14em;font-size:12px;text-transform:uppercase;color:#5e5953">${escapeHtml(COMMUNITY_NAME)}</p>
 <h1 style="font-size:26px;line-height:1.25;margin:8px 0 16px">${escapeHtml(content.heading)}</h1>
-${paragraphs.map((p) => `<p style="font-size:16px;line-height:1.6">${escapeHtml(p)}</p>`).join("")}
+${richHtml || paragraphs.map((p) => `<p style="font-size:16px;line-height:1.6">${escapeHtml(p)}</p>`).join("")}
 <p style="margin:28px 0"><a href="${escapeHtml(cta)}" style="background:#3f5244;color:#fbf9f5;padding:12px 22px;border-radius:4px;text-decoration:none;font-family:Helvetica,Arial,sans-serif;font-size:15px">${escapeHtml(content.ctaLabel)}</a></p>
 <p style="font-size:13px;color:#5e5953">Or open: ${escapeHtml(cta)}</p>
 ${unsubscribeUrl ? `<p style="font-size:12px;color:#5e5953;border-top:1px solid #e3ddd3;padding-top:14px">You receive this because you are a member of ${escapeHtml(COMMUNITY_NAME)}. <a href="${escapeHtml(unsubscribeUrl)}" style="color:#5e5953">Unsubscribe</a></p>` : ""}
@@ -349,7 +360,7 @@ export async function notifyCategorySubscribers(opts: {
  *  admin-configurable via community.broadcast_min_interval_hours).
  *  Returns queued count, or -1 when the brake blocks it. */
 export async function broadcastAnnouncement(opts: {
-  postId: string; slug: string; title: string; body: string; authorId: string; origin?: string;
+  postId: string; slug: string; title: string; body: string; bodyPt?: string; authorId: string; origin?: string;
   gateTier?: string | null; gateLevel?: number;
 }): Promise<number> {
   const db = await getDb();
@@ -373,6 +384,7 @@ export async function broadcastAnnouncement(opts: {
       subject: `[${COMMUNITY_NAME}] ${opts.title}`,
       heading: opts.title,
       body: opts.body.slice(0, 2000) || "A new announcement was posted in the community.",
+      bodyPt: opts.bodyPt,
       ctaLabel: "Read the announcement",
       ctaPath: `${COMMUNITY_PATH}/feed/${opts.slug}`,
     },

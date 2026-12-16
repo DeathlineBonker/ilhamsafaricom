@@ -29,6 +29,7 @@ import { setRsvp } from "../../../../plugins/community/src/events";
 import { reviewSubmission, submitQuest, withdrawQuest } from "../../../../plugins/community/src/gamification";
 import { submitReview } from "../../../../plugins/community/src/reviews";
 import { markAllRead, reportContent } from "../../../../plugins/community/src/notifications";
+import { searchMembers } from "../../../../plugins/community/src/member-mentions";
 import { getPrefs, updatePrefs } from "../../../../plugins/community/src/email";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { actorContext, assertNotSanctioned, isModeratorActor } from "../../../../plugins/community/src/admin-team";
@@ -59,8 +60,12 @@ export const POST: APIRoute = async ({ locals, request }) => {
     | { action?: string }
     | null;
   if (!body?.action) return json({ error: "Missing action" }, 400);
-  // P0 rate limits: likes get their own bucket, everything else is a write.
-  const rl = await checkRateLimits(await getEnv(), body.action === "toggle-like" ? "like" : "write", { userId: user.id, ip: clientIp(request) });
+  // P0 rate limits: likes and member search get their own buckets,
+  // everything else is a write. Search must not starve (or be starved
+  // by) posting: typing @name fires several debounced searches.
+  const rlKind = body.action === "toggle-like" ? "like"
+    : body.action === "member-search" ? "search" : "write";
+  const rl = await checkRateLimits(await getEnv(), rlKind, { userId: user.id, ip: clientIp(request) });
   if (!rl.success) return tooManyRequests(rl.retryAfter);
   if (body.action === "leave-community") {
     const out = await leaveCommunity(user.id);
@@ -69,6 +74,12 @@ export const POST: APIRoute = async ({ locals, request }) => {
   await ensureMember(COMMUNITY_ID, user);
   const author = { id: user.id, role: user.role ?? 10 };
   try {
+    if (body.action === "member-search") {
+      // @mention suggestion (ED-18): active members only, public fields
+      // only, gated inside searchMembers. Query is capped server-side.
+      const query = String((body as { query?: unknown }).query ?? "").slice(0, 50);
+      return json({ members: await searchMembers(author, query) });
+    }
     if (body.action === "create-post") {
       return json(await createPost(author,
         { ...createPostSchema.parse(body), origin: new URL(request.url).origin }));

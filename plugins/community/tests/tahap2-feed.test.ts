@@ -2,16 +2,17 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createPostSchema } from "../src/rules";
-import { popMaxHeight, popPlacement } from "../src/wysiwyg";
 const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
 
 describe("tahap2 feed composer modal 1:1 Skool", () => {
-  test("modal composer: Title field, media row, category required, no Audience/banner", () => {
+  test("modal composer: Title field, no media buttons, category required, no Audience/banner", () => {
     const feed = src("src/pages/community/[slug]/index.astro");
     expect(feed).toContain('id="composer-dialog"');
     expect(feed).toContain('name="title" required');
-    expect(feed).toContain('data-media="image"');
-    expect(feed).toContain('data-media="youtube"');
+    // Editor refine R2 (ED-02): the 4 media buttons are gone; "/" is
+    // the insert door, with one "+" button inside the editor.
+    expect(feed).not.toContain("data-media=");
+    expect(feed).toContain("type / to add image, video, link");
     expect(feed).toContain("Select a category");
     expect(feed).not.toContain("Audience");
     expect(feed).not.toContain("Welcome in!");
@@ -52,42 +53,17 @@ describe("tahap2 E2E feedback fixes", () => {
     expect(thread).toContain('addEventListener("click", clearReply)');
     expect(thread).toContain('replying__name") as HTMLElement).textContent = ""');
   });
-  test("media insert popup prefers below, never over the Title", () => {
-    // Title above the editor (~130px) and room below: insert goes below
-    // even though it would also fit above.
-    expect(popPlacement(130, 300, 66, true)).toBe("below");
-    expect(popPlacement(130, 300, 66, false)).toBe("above");
-    // No room below at all: fall back above instead of leaving viewport.
-    expect(popPlacement(400, 40, 66, true)).toBe("above");
+  test("slash/insert menus use Suggestion + Floating UI at the cursor", () => {
     const wys = src("plugins/community/src/wysiwyg.ts");
-    expect(wys).toContain("placePop(true)");
+    expect(wys).toContain('from "@tiptap/suggestion"');
+    expect(wys).toContain('from "@floating-ui/dom"');
+    expect(wys).toContain("props.mount(el)");
+    expect(wys).toContain("computePosition(virtual, panel");
+    // Manual popup placement is deleted, not kept alongside.
+    expect(wys).not.toContain("popPlacement");
+    expect(wys).not.toContain("placePop");
+    // Menus live inside the dialog (top layer), not on <body>.
     expect(wys).toContain('root.closest("dialog")');
-  });
-  test("media panel tracks dialog scroll, never flips over the Title", () => {
-    // Edge case: editor near the dialog bottom, plenty of room above.
-    // Soft preference falls back above (no Title surface); hard
-    // neverAbove (dialog / Title-above form) stays below at any
-    // scroll position, even with zero room below.
-    expect(popPlacement(400, 40, 66, true, 6, true)).toBe("below");
-    expect(popPlacement(400, 0, 66, true, 6, true)).toBe("below");
-    expect(popPlacement(400, -80, 66, false, 6, true)).toBe("below");
-    // Height cap has no 120px floor pushing past the dialog edge.
-    expect(popMaxHeight(500)).toBe(320);
-    expect(popMaxHeight(100)).toBe(100);
-    expect(popMaxHeight(10)).toBe(44);
-    expect(popMaxHeight(-50)).toBe(44);
-    const wys = src("plugins/community/src/wysiwyg.ts");
-    // Scroll/resize re-placement reuses the remembered intent
-    // (placePop() with no argument), it does not re-decide.
-    expect(wys).toContain("let popPreferBelow = false");
-    expect(wys).toContain('document.addEventListener("scroll", () => placePop()');
-    expect(wys).toContain('window.addEventListener("resize", () => placePop())');
-    // Title-above detection covers edit-post, not only the dialog.
-    expect(wys).toContain(`input[name="title"]`);
-    expect(wys).toContain("hasTitleAbove()");
-    // Opening reveals the panel by scrolling the dialog, not flipping.
-    expect(wys).toContain("revealPopInDialog()");
-    expect(wys).toContain("dialog.scrollTop += excess");
   });
   test("report dialog is centered in the viewport", () => {
     const actions = src("plugins/community/src/postcard-actions.ts");

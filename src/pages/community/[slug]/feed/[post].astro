@@ -8,8 +8,9 @@ import CommentThread from "../../../../components/community/CommentThread.astro"
 import Avatar from "../../../../components/community/Avatar.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { COMMENTS_PAGE, getPost, listComments } from "../../../../../plugins/community/src/feed";
-import { renderBodyHtml } from "../../../../../plugins/community/src/portable";
-import { actionLevelAllowed, canReadInside, extractYouTubeIds, gateLabel, linkify, pointsToLevel, postDisplay, postGate, resolveGate, richExcerpt } from "../../../../../plugins/community/src/rules";
+import { bodyExcerpt } from "../../../../../plugins/community/src/portable";
+import RichBody from "../../../../components/community/RichBody.astro";
+import { actionLevelAllowed, canReadInside, gateLabel, pointsToLevel, postDisplay, postGate, resolveGate } from "../../../../../plugins/community/src/rules";
 import { gateContext } from "../../../../../plugins/community/src/tiers";
 import { memberLevel } from "../../../../../plugins/community/src/gamification";
 import { countMembers, getCommunityBySlug, membershipStatus } from "../../../../../plugins/community/src/store";
@@ -71,7 +72,7 @@ const date = displayDate(post.created_at);
   hideRailMobile={true}
   indexable={!postLocked && community.visibility !== "private" && post.status === "published" && gate.tier === "free"}
   image={community.visibility !== "private" && post.status === "published" && gate.tier === "free" ? post.image_url || community.cover_url || null : null}
-  description={community.visibility !== "private" && post.status === "published" && gate.tier === "free" ? richExcerpt(display.body, 160) || display.title : undefined}
+  description={community.visibility !== "private" && post.status === "published" && gate.tier === "free" ? bodyExcerpt(display.body, display.body === post.body ? post.body_pt : undefined, 160) || display.title : undefined}
   jsonLd={community.visibility !== "private" && post.status === "published" && gate.tier === "free" ? postJsonLd({ title: display.title, body: display.body, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`, author: post.author_name, datePublished: post.created_at, dateModified: post.edited_at, commentCount: post.comment_count, likeCount: post.like_count, communityName: community.name, communityUrl: `${Astro.url.origin}${COMMUNITY_PATH}`, image: post.image_url || community.cover_url || undefined }) : null}
 >
   <BackButton href={COMMUNITY_PATH} label="Back to Community" />
@@ -95,21 +96,11 @@ const date = displayDate(post.created_at);
     </section>
   )}
   {!postLocked && post.image_url && <img class="post-image" src={post.image_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
-  {!postLocked && display.body && <div class="body" set:html={(post.body_pt && /listItem|blockquote|"h[23]"/.test(post.body_pt) ? renderBodyHtml(display.body, post.body_pt) : null) ?? linkify(display.body)} />}
-  {!postLocked && !(post.body_pt && /listItem|blockquote|"h[23]"/.test(post.body_pt)) && extractYouTubeIds(display.body).map((vid) => (
-    <button type="button" class="yt" data-yt={vid} aria-label="Play YouTube video">
-      <img src={`https://i.ytimg.com/vi/${vid}/hqdefault.jpg`} alt="" width="1280" height="720" loading="lazy" decoding="async" />
-      <span class="yt__play" aria-hidden="true">▶</span>
-    </button>
-  ))}
-  <dialog id="yt-lightbox" class="yt-lightbox" aria-label="Video player">
-    <button type="button" class="yt-lightbox__close" aria-label="Close video">✕</button>
-    <div class="yt-lightbox__frame"></div>
-  </dialog>
+  {!postLocked && <RichBody class="body" body={display.body} pt={display.body === post.body ? post.body_pt : undefined} />}
   {user && user.id === post.author_id && (
     <form id="edit-post" hidden data-post-id={post.id}>
       <input name="title" value={display.title} maxlength="200" required aria-label="Post title" />
-      <div data-wys data-name="body" data-hint data-label="Post body" data-placeholder="Write…">{display.body}</div>
+      <div data-wys data-name="body" data-pt={display.body === post.body ? post.body_pt : undefined} data-hint data-label="Post body" data-placeholder="Write…">{display.body}</div>
       <div class="edit-post__row">
         <button type="button" id="edit-post-cancel">Cancel</button>
         <button type="submit">Save changes</button>
@@ -276,43 +267,6 @@ const date = displayDate(post.created_at);
     });
     if (res.ok) location.href = "/community/sdq"; else del.disabled = false;
   });
-  const ytDlg = document.getElementById("yt-lightbox") as HTMLDialogElement | null;
-  const ytFrame = ytDlg?.querySelector(".yt-lightbox__frame") as HTMLElement | null;
-  let ytTrigger: HTMLElement | null = null;
-  let prevOverflow = "";
-  document.querySelectorAll("[data-yt]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (!ytDlg || !ytFrame) return;
-      const id = (btn as HTMLElement).dataset.yt;
-      if (!id || !/^[\w-]{11}$/.test(id)) return;
-      ytFrame.innerHTML = "";
-      const iframe = document.createElement("iframe");
-      iframe.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0`;
-      iframe.title = "YouTube video";
-      iframe.allow = "accelerometer; autoplay; encrypted-media; picture-in-picture";
-      iframe.allowFullscreen = true;
-      // Inline size too: this iframe is created in JS, so it never gets
-      // Astro's scoped-style class and a scoped `iframe {}` rule cannot
-      // reach it (that left it at the 300x150 default, top-left).
-      iframe.style.cssText = "position:absolute;inset:0;width:100%;height:100%;border:0;display:block";
-      ytFrame.appendChild(iframe);
-      ytTrigger = btn as HTMLElement;
-      prevOverflow = document.body.style.overflow;
-      document.body.style.overflow = "hidden";
-      ytDlg.showModal();
-      (ytDlg.querySelector(".yt-lightbox__close") as HTMLElement | null)?.focus();
-    });
-  });
-  const closeYt = () => { if (ytFrame) ytFrame.innerHTML = ""; ytDlg?.close(); };
-  ytDlg?.querySelector(".yt-lightbox__close")?.addEventListener("click", closeYt);
-  ytDlg?.addEventListener("click", (e) => { if (e.target === ytDlg) closeYt(); });
-  // Every close path (button, backdrop, Escape) restores scroll + focus.
-  ytDlg?.addEventListener("close", () => {
-    if (ytFrame) ytFrame.innerHTML = "";
-    document.body.style.overflow = prevOverflow;
-    ytTrigger?.focus();
-    ytTrigger = null;
-  });
 </script>
 
 <style>
@@ -329,7 +283,7 @@ const date = displayDate(post.created_at);
   .meta--author { display: flex; align-items: center; gap: 10px; opacity: 1; }
   .meta--author span { opacity: 0.75; } .meta--author strong { opacity: 1; }
   .post-image { width: 100%; max-width: none; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 14px; margin-top: 18px; display: block; }
-  .body a { color: #2563eb; word-break: break-all; }
+  .body a { word-break: break-word; }
   #edit-post { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; max-width: 68ch; }
   #edit-post[hidden] { display: none; }
   #edit-post input, #edit-post textarea { padding: 11px 14px; border-radius: 10px; font: inherit; color: inherit; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; }
@@ -337,7 +291,7 @@ const date = displayDate(post.created_at);
   .edit-post__row button { padding: 8px 18px; border-radius: 8px; font: inherit; font-weight: 650; cursor: pointer; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; }
   .edit-post__row button[type="submit"] { background: #3f5244; color: #fbf9f5; border: 0; }
   .edit-post__note { font-size: 13px; color: #c0392b; }
-  .body { margin-top: 18px; font-size: 16px; line-height: 1.7; white-space: pre-wrap; max-width: 68ch; }
+  .body { margin-top: 18px; font-size: 16px; line-height: 1.7; max-width: 68ch; }
   .post-actions{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:14px}
   .post-actions button{display:inline-flex;gap:6px;align-items:center;min-height:44px;padding:4px 2px;border:0;background:none;color:inherit;opacity:.75;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
   .post-actions button:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
@@ -347,26 +301,10 @@ const date = displayDate(post.created_at);
   .delete-dialog__row { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; padding-top: 12px; background: var(--color-bg, #fbf9f5); }
   .delete-dialog__row button { padding: 8px 16px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
   .delete-dialog__danger { background: #c0392b !important; border-color: #c0392b !important; color: #fff !important; }
-  .yt { position: relative; display: block; width: 100%; max-width: 720px; margin-top: 18px; padding: 0; border: 0; border-radius: 14px; overflow: hidden; cursor: pointer; background: #000; aspect-ratio: 16 / 9; }
-  .yt img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: .92; }
-  .yt__play { position: absolute; inset: 0; display: grid; place-items: center; font-size: 30px; color: #fff; text-shadow: 0 2px 14px rgba(0,0,0,.6); }
-  /* Near-fullscreen, centered (Skool pattern): as wide as the viewport
-     allows while the 16/9 frame still fits the viewport height. */
-  .yt-lightbox { border: 0; padding: 0; background: #000; width: min(96vw, calc(96dvh * 16 / 9)); max-width: 96vw; max-height: 96dvh; margin: auto; border-radius: 14px; overflow: visible; position: fixed; inset: 0; height: fit-content; }
-  .yt-lightbox::backdrop { background: rgba(10,9,8,.92); }
-  .yt-lightbox__frame { position: relative; width: 100%; max-height: 96dvh; aspect-ratio: 16 / 9; border-radius: inherit; overflow: hidden; }
-  /* :global — the iframe is JS-created and carries no Astro scope class. */
-  .yt-lightbox__frame :global(iframe) { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
-  /* Close sits at the viewport corner, not the (possibly letterboxed) frame. */
-  .yt-lightbox__close { position: fixed; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); z-index: 2; width: 48px; height: 48px; border-radius: 50%; border: 0; background: rgba(0,0,0,.55); color: #fff; font-size: 18px; cursor: pointer; }
-  .yt-lightbox__close:hover, .yt-lightbox__close:focus-visible { background: rgba(0,0,0,.85); }
   @media (max-width: 640px) {
     .title { font-size: 23px; }
     .post-image { border-radius: 12px; }
     .post-actions{gap:14px}
-    .yt { max-width: none; border-radius: 12px; }
-    .yt-lightbox { width: min(100vw, calc(100dvh * 16 / 9)); max-width: 100vw; max-height: 100dvh; border-radius: 0; }
-    .yt-lightbox__frame { max-height: 100dvh; }
     .delete-dialog { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); }
     .delete-dialog__row button { min-height: 44px; }
   }

@@ -336,7 +336,7 @@ export function createPlugin() {
               const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await (await store()).currentOwnerId());
               if (!isOwner) throw new Error("Only the community owner can set access gates.");
             }
-            const out = await c.createCourse({ title: i.title, description: i.description, required_tier: i.required_tier ?? "standard", cover_url: i.cover_url, status: i.status });
+            const out = await c.createCourse({ title: i.title, description: i.description, description_pt: i.description_pt, required_tier: i.required_tier ?? "standard", cover_url: i.cover_url, status: i.status });
             await (await members()).logAdmin(String(ctx.user?.id ?? "admin"), "course.create", String((out as any)?.id ?? i.title), i.title, String((i as any).reason ?? ""));
             return out;
           }
@@ -346,7 +346,7 @@ export function createPlugin() {
               const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await (await store()).currentOwnerId());
               if (!isOwner) throw new Error("Only the community owner can set access gates.");
             }
-            const out = await c.updateCourse(i.course_id, { title: i.title, description: i.description, required_tier: i.required_tier ?? "standard", cover_url: i.cover_url, status: i.status });
+            const out = await c.updateCourse(i.course_id, { title: i.title, description: i.description, description_pt: i.description_pt, required_tier: i.required_tier ?? "standard", cover_url: i.cover_url, status: i.status });
             await (await members()).logAdmin(String(ctx.user?.id ?? "admin"), "course.update", i.course_id, i.title, String((i as any).reason ?? ""));
             return out;
           }
