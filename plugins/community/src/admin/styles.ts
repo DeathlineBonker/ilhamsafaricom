@@ -113,7 +113,7 @@ export const css = `
 .cm-root button.cm-manage-item{width:auto;white-space:nowrap;border:1px solid var(--cm-hairline);border-radius:999px;padding:9px 14px}
 .cm-root button.cm-manage-item--on{box-shadow:none;border-color:var(--cm-sage)}
 }
-.cm-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--cm-ink);color:var(--cm-paper);padding:10px 16px;border-radius:10px;font-size:13px;z-index:80;margin:0;max-width:calc(100vw - 32px);text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.cm-toast{position:fixed;left:50%;right:auto;top:auto;bottom:24px;transform:translateX(-50%);width:fit-content;background:var(--cm-ink);color:var(--cm-paper);padding:10px 16px;border:0;border-radius:10px;font-size:13px;z-index:80;margin:0;max-width:calc(100vw - 32px);text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.25)}
 .cm-quicklinks{display:flex;gap:16px;flex-wrap:wrap;margin:12px 0 0;font-size:13px}
 .cm-quicklinks a{font-weight:600}
 .cm-root table{width:100%;border-collapse:collapse;font-size:14px;margin-top:8px}
@@ -186,10 +186,13 @@ export const css = `
 tr.cm-clickable{cursor:pointer}
 tr.cm-clickable:hover td{background:var(--cm-linen)}
 tr.cm-row--selected td{background:var(--cm-linen)}
-/* D3: native <dialog> — ::backdrop replaces the backdrop div;
-   margin:auto centers outside .cm, the global .cm dialog rule
-   (translate) centers inside it. Same size/colors as before. */
-.cm-root dialog.cm-window{padding:0;margin:auto}
+/* D3: native <dialog> — ::backdrop replaces the backdrop div.
+   Centering is the one global system (left/top 50% + translate,
+   margin:0) in both hosts (.cm Manage and EmDash admin). Never
+   margin:auto here: UA dialog inset right/bottom:0 + margin:auto
+   splits the negative leftover of a 92dvh window and shifts it
+   above the viewport on top of the translate (invite modal clip). */
+.cm-root dialog.cm-window{padding:0;position:fixed;left:50%;top:50%;right:auto;bottom:auto;translate:-50% -50%;margin:0}
 .cm-root dialog.cm-window::backdrop{background:rgba(20,18,16,.45)}
 .cm-window{background:var(--cm-paper);color:var(--cm-ink);width:min(920px,calc(100vw - 40px));height:min(92dvh,960px);min-height:min(480px,92dvh);max-height:calc(100dvh - 40px);display:flex;flex-direction:column;border-radius:14px;border:1px solid var(--cm-hairline);box-shadow:0 24px 64px rgba(0,0,0,.28);box-sizing:border-box;overflow:hidden}
 .cm-window--full{width:100%;height:100dvh;max-height:none;border-radius:0}
@@ -250,7 +253,7 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-dialog .cm-pickrow{margin-top:12px;align-items:flex-start}
 .cm-dialog .cm-pickrow input{margin-top:3px}
 .cm-dialog{width:min(460px,calc(100vw - 40px));max-height:calc(100dvh - 40px);overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box}
-.cm-root dialog.cm-dialog{margin:auto}
+.cm-root dialog.cm-dialog{position:fixed;left:50%;top:50%;right:auto;bottom:auto;translate:-50% -50%;margin:0}
 .cm-root dialog.cm-dialog::backdrop{background:rgba(20,18,16,.45)}
 /* Legacy: MembersTab remove-member dialog still div-based (tab file
    outside D3-core scope); convert to native <dialog> with the tab. */
