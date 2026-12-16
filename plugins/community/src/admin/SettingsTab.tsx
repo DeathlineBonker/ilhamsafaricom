@@ -4,6 +4,7 @@ import { isAdminRole } from "../constants";
 import { useEffect, useState } from "react";
 import { call } from "./api";
 import { MediaPicker } from "./MediaPicker";
+import { WysiwygField } from "./WysiwygField";
 import { POSTING_GATES, type Category, type CommunitySummary, type PostingGate } from "../rules";
 import { dryRunPreview, parseDomainList } from "../automod";
 import { Badge, EmptyState, Row, SectionHeader, useConfirm } from "./ui";
@@ -16,6 +17,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [summary, setSummary] = useState<(CommunitySummary & { viewer_role?: number; is_owner?: boolean; viewer_id?: string; pending_confirmation?: Record<string,string> }) | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [descriptionPt, setDescriptionPt] = useState("");
   const [visibility, setVisibility] = useState("public");
   const [coverUrl, setCoverUrl] = useState("");
   const [joinMode, setJoinMode] = useState("open");
@@ -50,7 +52,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [renameLabel, setRenameLabel] = useState("");
   const [dialog, ask] = useConfirm();
   const dirty = !!summary && (
-    name !== summary.community.name || description !== summary.community.description ||
+    name !== summary.community.name || description !== summary.community.description || descriptionPt !== (summary.community.description_pt ?? "") ||
     visibility !== summary.community.visibility || coverUrl !== summary.community.cover_url ||
     joinMode !== summary.community.join_mode || trialEnabled !== (summary.community.trial_enabled !== 0) || trialTier !== (summary.community.trial_tier ?? "premium") || trialDays !== (summary.community.trial_days ?? 7) || quotas.standard !== (summary.community.quota_standard ?? 0) || quotas.premium !== (summary.community.quota_premium ?? 0) || quotas.vip !== (summary.community.quota_vip ?? 0) || referralEnabled !== (summary.community.referral_enabled !== 0) || referralDays !== (summary.community.referral_reward_days ?? 30) || watchedWords !== (summary.community.watched_words ?? "") || automodEnabled !== (summary.community.automod_enabled !== 0) || blockedDomains !== (summary.community.automod_blocked_domains ?? "") || holdShorteners !== (summary.community.automod_hold_shorteners !== 0) || mentionLimit !== (summary.community.automod_mention_limit ?? 5) || broadcastHours !== (summary.community.broadcast_min_interval_hours ?? 72) ||
     postingGate !== (summary.community.posting_gate ?? "first-post") || raidMode !== (summary.community.raid_mode === 1)
@@ -65,6 +67,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       setSummary(data);
       setName(data.community.name);
       setDescription(data.community.description);
+      setDescriptionPt(data.community.description_pt ?? "");
       setVisibility(data.community.visibility);
       setCoverUrl(data.community.cover_url);
       setJoinMode(data.community.join_mode);
@@ -104,7 +107,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     setGateBusy(key);
     try {
       const data = await call<CommunitySummary>("update", {
-        name: summary.community.name, description: summary.community.description,
+        name: summary.community.name, description: summary.community.description, description_pt: summary.community.description_pt ?? "",
         comment_min_level: key === "comment" ? next : prev.comment,
         leaderboard_min_level: key === "leaderboard" ? next : prev.leaderboard,
       });
@@ -127,7 +130,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     setError("");
     try {
       const data = await call<CommunitySummary>("update", {
-        name, description, visibility, cover_url: coverUrl,
+        name, description, description_pt: descriptionPt, visibility, cover_url: coverUrl,
         join_mode: joinMode, trial_enabled: trialEnabled, trial_tier: trialTier, trial_days: trialDays, quota_standard: quotas.standard, quota_premium: quotas.premium, quota_vip: quotas.vip, referral_enabled: referralEnabled, referral_reward_days: referralDays, watched_words: watchedWords, automod_enabled: automodEnabled, automod_blocked_domains: blockedDomains, automod_hold_shorteners: holdShorteners, automod_mention_limit: mentionLimit, broadcast_min_interval_hours: broadcastHours,
         posting_gate: postingGate, raid_mode: raidMode,
       });
@@ -156,9 +159,13 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         <label htmlFor="cm-name">Community name</label>
         <input id="cm-name" disabled={!summary} value={name} maxLength={80}
           onChange={(e) => setName(e.target.value)} />
-        <label htmlFor="cm-desc">Description</label>
-        <textarea id="cm-desc" disabled={!summary} value={description} maxLength={500} rows={3}
-          onChange={(e) => setDescription(e.target.value)} />
+        <label>Description</label>
+        {summary && (
+          <WysiwygField surface="community-description" label="Description"
+            placeholder="What is this community for? Type / for commands"
+            value={description} valuePt={descriptionPt}
+            onChange={(text, pt) => { setDescription(text); setDescriptionPt(pt); }} />
+        )}
         <MediaPicker label="Cover image" value={coverUrl} onChange={setCoverUrl} />
         <div className="cm-form-grid">
           <div className="cm-field">

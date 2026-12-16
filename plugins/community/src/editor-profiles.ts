@@ -148,6 +148,7 @@ export const SURFACE_MAX_CHARS: Record<string, number> = {
   "course-description": 2_000,
   "event-description": 4_000,
   "quest-description": 4_000,
+  "community-description": 2_000,
 };
 
 /** Effective editor limit: profile cap narrowed by the surface cap. */

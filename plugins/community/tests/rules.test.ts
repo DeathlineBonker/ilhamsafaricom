@@ -16,7 +16,7 @@ describe("validateCommunityUpdate", () => {
 
   test("rejects an over-long description", () => {
     expect(() =>
-      validateCommunityUpdate({ name: "SDQ", description: "x".repeat(501) }),
+      validateCommunityUpdate({ name: "SDQ", description: "x".repeat(2001) }),
     ).toThrow();
   });
 
