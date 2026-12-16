@@ -4,8 +4,12 @@
 import { COMMUNITY_PATH, coursePath, postPath } from "../constants";
 import {
   addToCalendarLinks, directoryRoleLabel, gateForResource, gateLabel, levelForPoints,
-  resolveGate, truncateTextPreview, truncateTiptapPreview,
+  resolveGate,
 } from "../rules";
+import {
+  legacyTextToPortable, parsePortableText, portableCharCount, portableToPlain,
+  tiptapJsonToPortable, truncatePortable, validatePortableText,
+} from "../portable";
 import { listCategories, listComments, listPosts, getPost } from "../feed";
 import {
   getCourse, getCourseAdmin, getLessonBody, getLessonWithCourse,
@@ -25,7 +29,7 @@ import { checkRateLimit, getEnv } from "../ratelimit";
 import { viewerMembership } from "../store";
 import {
   assertActiveMemberCaller, assertCanReadInside, assertCanReadPublic,
-  fail, gateActor, postAllowed, publicComment, publicCourse, publicEvent, publicEvents,
+  fail, gateActor, portableOrNull, postAllowed, publicComment, publicCourse, publicEvent, publicEvents,
   publicLesson, publicMember, publicPost, type Caller,
 } from "./guard";
 
@@ -148,7 +152,8 @@ export const memberReadHandlers = {
   async list_reviews(c: Caller, input: any) {
     assertCanReadPublic(c);
     const result = await listReviews(false, input.sort ?? "top", input.page ?? 1);
-    return { ok: true, ...result, per_page: 20 };
+    return { ok: true, ...result, per_page: 20,
+      reviews: result.reviews.map((r) => ({ ...r, body_pt: portableOrNull(r.body_pt) })) };
   },
 
   async list_courses(c: Caller) {
@@ -209,25 +214,35 @@ export const memberReadHandlers = {
       gate_label: gateLabel(gate.gate),
       allowed: gate.allowed,
     };
+    // ED-32/43: PT is canonical (body_json only a transition fallback
+    // for rows written before PT existed).
+    let pt = parsePortableText(body?.body_pt);
+    if (!pt && body?.body_json) {
+      try {
+        const v = validatePortableText(
+          tiptapJsonToPortable(JSON.parse(body.body_json)), "lesson");
+        if (v.ok) pt = v.value;
+      } catch { /* plain fallback below */ }
+    }
+    if (!pt && body?.body) pt = legacyTextToPortable(body.body);
     if (gate.allowed) {
       return {
         ok: true,
         lesson: {
           ...base,
           body: body?.body ?? "",
-          body_json: body?.body_json ?? "",
+          body_pt: pt,
           ...(lesson.video_url ? { video_url: lesson.video_url } : {}),
         },
       };
     }
-    // Denied: server-truncated preview only; full body and video_url
-    // never leave the server (same rule as the course page).
-    let previewJson = "";
-    if (body?.body_json) {
-      try {
-        previewJson = JSON.stringify(truncateTiptapPreview(JSON.parse(body.body_json)));
-      } catch { previewJson = ""; }
-    }
+    // Denied: server-truncated PT preview only (30% of visible chars,
+    // embeds stripped); full body and video_url never leave the
+    // server (same rule as the course page).
+    const previewPt = pt
+      ? truncatePortable(pt, Math.max(1, Math.floor(portableCharCount(pt) * 0.3)))
+          .filter((b) => b._type !== "image" && b._type !== "youtube")
+      : [];
     const deny = gate.denyReason;
     const cta = deny === "join"
       ? { label: "Join community", path: `${COMMUNITY_PATH}/join` }
@@ -244,8 +259,8 @@ export const memberReadHandlers = {
         ...base,
         deny_reason: deny,
         cta,
-        preview: truncateTextPreview(body?.body ?? ""),
-        preview_json: previewJson,
+        preview: portableToPlain(previewPt),
+        preview_pt: previewPt,
       },
     };
   },
@@ -286,6 +301,7 @@ export const memberReadHandlers = {
         id: q.id,
         title: q.title,
         description: q.description,
+        description_pt: portableOrNull(q.description_pt),
         points: q.points,
         required_tier: q.required_tier,
         gate: gateForResource(q),

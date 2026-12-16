@@ -4,17 +4,17 @@ import { call } from "./api";
 import { WysiwygField } from "./WysiwygField";
 import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 import { TIER_LABELS, type QuestRow, type SubmissionRow, type TierSlot } from "../rules";
-import { linkify } from "../richtext";
+import { renderBodyHtml } from "../portable";
 
 interface Draft {
-  id?: string; title: string; description: string; points: number;
+  id?: string; title: string; description: string; description_pt?: string; points: number;
   required_tier: TierSlot; gate_tier: string; gate_level: number; status: "draft" | "published";
 }
 // Smart defaults (audit v2): reuse last points/tier.
 const blank = (): Draft => {
   let last: Partial<Draft> = {};
   try { last = JSON.parse(localStorage.getItem("sdq-last-quest") ?? "{}"); } catch { /* ignore */ }
-  return { title: "", description: "", points: last.points ?? 10,
+  return { title: "", description: "", description_pt: "", points: last.points ?? 10,
     required_tier: last.required_tier ?? "standard", gate_tier: "member", gate_level: 0, status: "draft" };
 };
 
@@ -45,7 +45,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
     if (selection === "new") { setDraft((d) => d ?? blank()); return; }
     const found = quests.find((q) => q.id === selection);
     if (found) setDraft((d) => d?.id === found.id ? d : {
-      id: found.id, title: found.title, description: found.description,
+      id: found.id, title: found.title, description: found.description, description_pt: found.description_pt ?? "",
       points: found.points, required_tier: found.required_tier,
       gate_tier: found.gate_tier ?? "member", gate_level: found.gate_level ?? 0,
       status: found.status === "published" ? "published" : "draft",
@@ -67,7 +67,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
     try {
       await call("quests", {
         action: draft.id ? "update" : "create", id: draft.id,
-        title: draft.title.trim(), description: draft.description,
+        title: draft.title.trim(), description: draft.description, description_pt: draft.description_pt ?? "",
         points: draft.points, required_tier: draft.required_tier,
         gate_tier: draft.gate_tier, gate_level: draft.gate_level,
         status: publish ? "published" : draft.status,
@@ -143,7 +143,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
           <p className="cm-review-head">
             <strong>{sub.display_name || "Member"}</strong> · {sub.quest_title} · +{sub.quest_points} pts
           </p>
-          {sub.body && <p className="cm-review-body" dangerouslySetInnerHTML={{ __html: linkify(sub.body, { youtube: true }) }} />}
+          {sub.body && <div className="cm-review-body rich-body" dangerouslySetInnerHTML={{ __html: renderBodyHtml(sub.body, sub.body_pt) }} />}
           {sub.link_url && (
             <p><a href={sub.link_url} target="_blank" rel="noreferrer">{sub.link_url} ↗</a></p>
           )}
@@ -185,7 +185,8 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
             <div className="cm-field cm-field--wide">
               <label>What must they make? (description)</label>
               <WysiwygField label="Quest description" placeholder="What must they make? Type / for commands"
-                value={draft.description} onChange={(description) => edit({ description })} />
+                value={draft.description} valuePt={draft.description_pt}
+                onChange={(description, description_pt) => edit({ description, description_pt })} />
             </div>
             <div className="cm-field">
               <label>Points on approval</label>

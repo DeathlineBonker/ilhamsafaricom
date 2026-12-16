@@ -9,6 +9,7 @@ import {
   type LessonRow, type ModuleRow, type PostRow, type CommentRow,
 } from "../rules";
 import { getCommunityBySlug, membershipStatus, userStaffRole, viewerMembership } from "../store";
+import { parsePortableText, type PortableText } from "../portable";
 import { gateContext, type GateContext } from "../tiers";
 
 export class McpToolError extends Error {
@@ -106,6 +107,10 @@ export function gateActor(c: Caller, override = false): GateActor {
 
 /** Post shape for MCP: no author email exists on PostRow; keep it that
  *  way by picking fields explicitly instead of spreading the row. */
+/** ED-43: API/MCP return plain + parsed Portable Text consistently. */
+export const portableOrNull = (ptJson?: string | null): PortableText | null =>
+  parsePortableText(ptJson);
+
 export function publicPost(p: PostRow) {
   return {
     id: p.id,
@@ -118,6 +123,7 @@ export function publicPost(p: PostRow) {
     category_label: p.category_label,
     title: p.title,
     body: p.body,
+    body_pt: portableOrNull(p.body_pt),
     status: p.status,
     pinned: p.pinned === 1,
     image_url: p.image_url ?? "",
@@ -136,6 +142,7 @@ export function publicComment(cm: CommentRow) {
     author_id: cm.author_id,
     author_name: cm.author_name,
     body: cm.body,
+    body_pt: cm.deleted_at ? null : portableOrNull(cm.body_pt),
     status: cm.status,
     like_count: cm.like_count,
     pinned: cm.pinned === 1,
@@ -156,6 +163,7 @@ export function publicCourse(course: CourseRow, c: Caller) {
     id: course.id,
     title: course.title,
     description: course.description,
+    description_pt: portableOrNull(course.description_pt),
     cover_url: course.cover_url,
     required_tier: course.required_tier,
     gate: gate.gate,
@@ -202,8 +210,9 @@ export function publicLesson(
  *  tier passes the event gate. Everyone else gets the row without it. */
 /** Pure event filter: join_url survives only when allowed. */
 export function filterEvent(e: EventRow, allowed: boolean) {
-  const { join_url, ...rest } = e;
-  return { ...rest, allowed, ...(allowed && join_url ? { join_url } : {}) };
+  const { join_url, description_pt, ...rest } = e;
+  return { ...rest, description_pt: portableOrNull(description_pt), allowed,
+    ...(allowed && join_url ? { join_url } : {}) };
 }
 
 export async function publicEvent(e: EventRow, c: Caller) {

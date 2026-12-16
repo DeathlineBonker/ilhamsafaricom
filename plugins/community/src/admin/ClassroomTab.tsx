@@ -16,11 +16,11 @@ import {
   statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 
 interface CourseForm {
-  id: string; title: string; description: string;
+  id: string; title: string; description: string; description_pt?: string;
   required_tier: string; cover_url: string; status: string;
 }
 const emptyCourse: CourseForm = {
-  id: "", title: "", description: "", required_tier: "premium", cover_url: "", status: "draft",
+  id: "", title: "", description: "", description_pt: "", required_tier: "premium", cover_url: "", status: "draft",
 };
 
 // Gate Stage 2: one-click gate control. Segmented Free·Members·Premium·VIP
@@ -284,7 +284,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const openCourseForm = async (c: CourseRow | null) => {
     if (!(await guardDirty())) return;
     const next = c
-      ? { id: c.id, title: c.title, description: c.description, required_tier: c.required_tier, cover_url: c.cover_url, status: c.status }
+      ? { id: c.id, title: c.title, description: c.description, description_pt: c.description_pt ?? "", required_tier: c.required_tier, cover_url: c.cover_url, status: c.status }
       : { ...emptyCourse, required_tier: isOwner ? emptyCourse.required_tier : "standard" };
     setForm(next);
     setFormSaved(JSON.stringify(next));
@@ -539,6 +539,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
               <button type="button" className="cm-ghost" onClick={() => void copyLink(coursePath(c.id))}>Copy course link</button>
               <button type="button" className="cm-ghost" disabled={!!busy} onClick={() => void act({
                 action: "update-course", course_id: c.id, title: c.title, description: c.description,
+                description_pt: c.description_pt ?? "",
                 required_tier: c.required_tier, cover_url: c.cover_url,
                 status: c.status === "published" ? "draft" : "published",
               }, c.status === "published" ? "Course unpublished." : "Course published.")}>
@@ -580,7 +581,8 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
         onChange={(e) => setForm({ ...form, title: e.target.value })} />
       <label>Description</label>
       <WysiwygField label="Course description" placeholder="What will members learn? Type / for commands"
-        value={form.description} onChange={(description) => setForm({ ...form, description })} />
+        value={form.description} valuePt={form.description_pt}
+        onChange={(description, description_pt) => setForm({ ...form, description, description_pt })} />
       <MediaPicker label="Cover image" value={form.cover_url}
         onChange={(url) => setForm({ ...form, cover_url: url })} />
       <p className="cm-muted">Access gate lives on the Modules &amp; lessons tab — one place. Changes autosave; Publish makes it visible.</p>

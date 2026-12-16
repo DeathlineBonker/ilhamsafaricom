@@ -4,7 +4,8 @@ import GateModal from "../../../../components/community/GateModal.astro";
 import { communityNotFound, communityUnavailable } from "../../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
 import { listCourses } from "../../../../../plugins/community/src/classroom";
-import { canReadInside, gateLabel, linkify, resolveGate, richExcerpt } from "../../../../../plugins/community/src/rules";
+import { canReadInside, gateLabel, resolveGate } from "../../../../../plugins/community/src/rules";
+import { bodyExcerpt } from "../../../../../plugins/community/src/portable";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { gateContext } from "../../../../../plugins/community/src/tiers";
 
@@ -70,10 +71,10 @@ const pct = (c: (typeof courses)[number]) =>
         {!unlocked[i] && ctaFor(i) && (
           <GateModal id={`locked-${course.id}`} title={course.title}
             label={gateLabel(gates[i].gate)} image={course.cover_url}
-            body={richExcerpt(course.description, 240)}
+            body={bodyExcerpt(course.description, course.description_pt, 240)}
             ctaLabel={ctaFor(i)!.label} ctaHref={ctaFor(i)!.href} />
         )}
-        <p class="course__desc">{richExcerpt(course.description)}</p>
+        <p class="course__desc">{bodyExcerpt(course.description, course.description_pt)}</p>
         <div class="bar"><span style={`width:${pct(course)}%`}></span><em>{pct(course)}%</em></div>
       </article>
     ))}

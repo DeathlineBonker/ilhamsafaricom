@@ -31,7 +31,7 @@ const fmt = (iso: string, tz: string) =>
   }).format(new Date(iso));
 
 interface Draft {
-  id?: string; title: string; description: string; starts: string; ends: string;
+  id?: string; title: string; description: string; description_pt?: string; starts: string; ends: string;
   timezone: string; location: string; join_url: string; cover_url: string;
   required_tier: TierSlot; gate_tier: string; gate_level: number; capacity: number; status: "draft" | "published";
 }
@@ -46,7 +46,7 @@ const blank = (): Draft => {
   start.setMinutes(0, 0, 0);
   const end = new Date(start.getTime() + (last.durationMin ?? 60) * 60000);
   return {
-    title: "", description: "",
+    title: "", description: "", description_pt: "",
     starts: toLocalInput(start.toISOString(), tz),
     ends: toLocalInput(end.toISOString(), tz),
     timezone: tz, location: last.location ?? "", join_url: last.join_url ?? "", cover_url: "",
@@ -78,7 +78,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
     if (selection === "new") { setDraft((d) => d ?? blank()); return; }
     const found = events.find((e) => e.id === selection);
     if (found) setDraft((d) => d?.id === found.id ? d : {
-      id: found.id, title: found.title, description: found.description,
+      id: found.id, title: found.title, description: found.description, description_pt: found.description_pt ?? "",
       starts: toLocalInput(found.starts_at, found.timezone),
       ends: toLocalInput(found.ends_at, found.timezone),
       timezone: found.timezone, location: found.location, join_url: found.join_url, cover_url: found.cover_url ?? "",
@@ -101,7 +101,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
     try {
       const body = {
         action: draft.id ? "update" : "create", id: draft.id,
-        title: draft.title.trim(), description: draft.description,
+        title: draft.title.trim(), description: draft.description, description_pt: draft.description_pt ?? "",
         starts_at: fromLocalInput(draft.starts, draft.timezone),
         ends_at: fromLocalInput(draft.ends, draft.timezone),
         timezone: draft.timezone, location: draft.location, join_url: draft.join_url.trim(), cover_url: draft.cover_url.trim(),
@@ -180,7 +180,8 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
             <div className="cm-field cm-field--wide">
               <label>Description</label>
               <WysiwygField label="Event description" placeholder="What is this event about? Type / for commands"
-                value={draft.description} onChange={(description) => edit({ description })} />
+                value={draft.description} valuePt={draft.description_pt}
+                onChange={(description, description_pt) => edit({ description, description_pt })} />
             </div>
             <div className="cm-field">
               <label>Starts</label>

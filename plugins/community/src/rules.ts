@@ -1030,6 +1030,7 @@ export interface CourseRow extends GateFields {
   id: string;
   title: string;
   description: string;
+  description_pt?: string;
   cover_url: string;
   required_tier: TierSlot;
   status: string;
@@ -1061,6 +1062,7 @@ export const classroomInputSchema = z.object({
   action: z.enum(["list", "list-admin", "get-course", "create-course", "update-course", "delete-course", "bulk-courses", "create-lesson", "delete-lesson", "create-module", "rename-module", "delete-module", "list-modules", "list-lessons", "update-lesson", "reorder", "duplicate-course", "duplicate-lesson", "move-lesson-module", "gate.set", "resource-search"]),
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(2000).optional(),
+  description_pt: z.string().max(120000).optional(),
   required_tier: z.enum(TIER_SLOTS).optional(),
   course_id: z.string().max(80).optional(),
   lesson_id: z.string().max(80).optional(),
@@ -1223,6 +1225,7 @@ export interface EventRow {
   id: string;
   title: string;
   description: string;
+  description_pt?: string;
   starts_at: string;
   ends_at: string;
   timezone: string;
@@ -1245,6 +1248,7 @@ export const eventInputSchema = z.object({
   id: z.string().max(80).optional(),
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(4000).optional(),
+  description_pt: z.string().max(120000).optional(),
   starts_at: z.string().trim().max(40).optional(),
   ends_at: z.string().trim().max(40).optional(),
   timezone: z.string().trim().min(1).max(60).optional(),
@@ -1401,16 +1405,16 @@ export interface LeaderboardRow {
   points: number; total_points: number; is_owner: number;
 }
 export interface QuestRow {
-  id: string; title: string; description: string; points: number;
+  id: string; title: string; description: string; description_pt?: string; points: number;
   required_tier: TierSlot; gate_tier?: string | null; gate_level?: number | null;
   status: string; created_at: string;
   submission_count: number; approved_count: number;
   my_status: string | null; my_note: string | null; my_submission_id?: string | null;
-  my_body?: string | null; my_link_url?: string | null;
+  my_body?: string | null; my_body_pt?: string | null; my_link_url?: string | null;
 }
 export interface SubmissionRow {
   id: string; quest_id: string; quest_title: string; quest_points: number;
-  user_id: string; display_name: string; body: string; link_url: string;
+  user_id: string; display_name: string; body: string; body_pt?: string; link_url: string;
   status: string; review_note: string; created_at: string; reviewed_at: string | null;
 }
 export const questInputSchema = z.object({
@@ -1419,6 +1423,7 @@ export const questInputSchema = z.object({
   id: z.string().max(80).optional(),
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(4000).optional(),
+  description_pt: z.string().max(120000).optional(),
   points: z.number().int().min(1).max(1000).optional(),
   required_tier: z.enum(TIER_SLOTS).optional(),
   gate_tier: z.enum(["free", "member", "premium", "vip"]).optional(),
@@ -1544,11 +1549,13 @@ export function countMentions(text: string): number {
 }
 export function sandboxVerdict(input: {
   text: string; links: number; trusted: boolean; level: number; role: number;
+  /** Validated Portable Text mention count (ED-21); replaces text regex. */
+  mentions?: number;
 }): { hold: boolean; reason: string } {
   if (input.role >= 20 || input.trusted || input.level >= 2) return { hold: false, reason: "" };
   if (input.links > SANDBOX_LINK_LIMIT)
     return { hold: true, reason: `sandbox: new member link limit (${SANDBOX_LINK_LIMIT})` };
-  if (countMentions(input.text) > SANDBOX_MENTION_LIMIT)
+  if ((input.mentions ?? countMentions(input.text)) > SANDBOX_MENTION_LIMIT)
     return { hold: true, reason: `sandbox: new member mention limit (${SANDBOX_MENTION_LIMIT})` };
   return { hold: false, reason: "" };
 }

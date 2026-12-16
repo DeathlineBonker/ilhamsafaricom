@@ -2,7 +2,10 @@
 // Later slices add their own tables; nothing is created before it is needed.
 import { COMMUNITY_DESCRIPTION, COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_SLUG } from "./constants";
 import { migrateStackedGrants, type EntitlementGrant, type OfferRow } from "./rules";
-import { legacyTextToPortable } from "./portable";
+import {
+  downgradePortableToProfile, legacyTextToPortable, tiptapJsonToPortable,
+  validatePortableText, type PortableProfile,
+} from "./portable";
 
 export type D1Prepared = {
   bind(...values: unknown[]): D1Prepared;
@@ -1020,11 +1023,53 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // v29 editor contract: Portable Text canonical beside plain projection.
     for (const [t,c] of [["community_posts","body_pt"],["community_comments","body_pt"],["community_reviews","body_pt"],["community_quest_submissions","body_pt"],["community_lessons","body_pt"],["community_courses","description_pt"],["community_events","description_pt"],["community_quests","description_pt"]] as const)
       await addColumn(t, c, `${c} TEXT NOT NULL DEFAULT ''`);
-    // E5 backfill: legacy plain -> PT once (idempotent, empty only).
-    for (const [t, src, dst] of [["community_posts","body","body_pt"],["community_comments","body","body_pt"],["community_reviews","body","body_pt"],["community_quest_submissions","body","body_pt"],["community_courses","description","description_pt"],["community_events","description","description_pt"],["community_quests","description","description_pt"]] as const) {
+    // E5/ED-42 backfill: legacy plain -> PT once (idempotent, empty
+    // only), profile-downgraded + allowlist-validated before storage;
+    // a row that still fails validation is left empty (legacy render
+    // fallback) rather than storing invalid PT. Counts are verifiable
+    // after the fact with verifyPortableBackfill (portable.ts).
+    const backfill: [string, string, string, PortableProfile][] = [
+      ["community_posts", "body", "body_pt", "member"],
+      ["community_comments", "body", "body_pt", "member"],
+      ["community_reviews", "body", "body_pt", "member"],
+      ["community_quest_submissions", "body", "body_pt", "member"],
+      ["community_courses", "description", "description_pt", "admin"],
+      ["community_events", "description", "description_pt", "admin"],
+      ["community_quests", "description", "description_pt", "admin"],
+    ];
+    for (const [t, src, dst, profile] of backfill) {
       const rows = (await db.prepare(`SELECT id, ${src} AS v FROM ${t} WHERE ${dst} = '' AND ${src} != '' LIMIT 5000`).all<{ id: string; v: string }>()).results ?? [];
-      for (const r of rows)
-        await db.prepare(`UPDATE ${t} SET ${dst} = ? WHERE id = ?`).bind(JSON.stringify(legacyTextToPortable(r.v)), r.id).run();
+      for (const r of rows) {
+        const v = validatePortableText(
+          downgradePortableToProfile(legacyTextToPortable(r.v), profile), profile);
+        if (v.ok)
+          await db.prepare(`UPDATE ${t} SET ${dst} = ? WHERE id = ?`).bind(JSON.stringify(v.value), r.id).run();
+      }
+    }
+    // ED-32: lessons backfill PT from body_json (their rich source),
+    // falling back to legacy plain body.
+    {
+      const rows = (await db.prepare(
+        `SELECT id, body, body_json FROM community_lessons
+         WHERE body_pt = '' AND (body_json != '' OR body != '') LIMIT 5000`,
+      ).all<{ id: string; body: string; body_json: string }>()).results ?? [];
+      for (const r of rows) {
+        let pt = null;
+        if (r.body_json) {
+          try {
+            const v = validatePortableText(
+              tiptapJsonToPortable(JSON.parse(r.body_json)), "lesson");
+            if (v.ok) pt = v.value;
+          } catch { /* plain fallback below */ }
+        }
+        if (!pt && r.body) {
+          const v = validatePortableText(legacyTextToPortable(r.body), "lesson");
+          if (v.ok) pt = v.value;
+        }
+        if (pt)
+          await db.prepare("UPDATE community_lessons SET body_pt = ? WHERE id = ?")
+            .bind(JSON.stringify(pt), r.id).run();
+      }
     }
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",

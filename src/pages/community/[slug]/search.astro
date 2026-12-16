@@ -11,7 +11,8 @@ import { hydrateSearchCourses, searchCourses } from "../../../../plugins/communi
 import { hydrateSearchMembers, listMembers } from "../../../../plugins/community/src/members";
 import { readSearchCache, searchCacheKey, searchKvFromEnv, writeSearchCache } from "../../../../plugins/community/src/search-cache";
 import { cacheControlFor } from "../../../../plugins/community/src/seo";
-import { canReadPublic, richExcerpt } from "../../../../plugins/community/src/rules";
+import { canReadPublic } from "../../../../plugins/community/src/rules";
+import { bodyExcerpt } from "../../../../plugins/community/src/portable";
 import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { gateContext } from "../../../../plugins/community/src/tiers";
@@ -118,7 +119,7 @@ const href = (t: string, p = 1) =>
     ? <p class="sr__empty">0 results for "{q}"</p>
     : <div class="sr__list">{courses.map((c) => (
         <a class="sr__row" href={`${COMMUNITY_PATH}/classroom/${c.id}`}>
-          <strong>{c.title}</strong><span>{richExcerpt(c.description, 160)}</span>
+          <strong>{c.title}</strong><span>{bodyExcerpt(c.description, c.description_pt, 160)}</span>
         </a>))}</div>)}
   {q && tab === "members" && isActiveMember && (members.members.length === 0
     ? <p class="sr__empty">0 results for "{q}"</p>

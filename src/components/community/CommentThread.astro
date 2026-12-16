@@ -1,7 +1,7 @@
 ---
 import { displayDate, fullDateTime } from "../../../plugins/community/src/dates";
-import { linkify, type CommentRow } from "../../../plugins/community/src/rules";
-import { renderBodyHtml } from "../../../plugins/community/src/portable";
+import type { CommentRow } from "../../../plugins/community/src/rules";
+import RichBody from "./RichBody.astro";
 import Avatar from "./Avatar.astro";
 
 interface Props { comments: CommentRow[]; canComment: boolean; postId: string; viewerName?: string; viewerAvatarUrl?: string | null; viewerId?: string; viewerRole?: number; postAuthorId?: string;
@@ -14,13 +14,16 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
 ---
 
 <section class="comments" data-post={postId}>
+  <RichBody body="" />
   <h3 class="comments__head">{comments.length} {comments.length === 1 ? "comment" : "comments"}</h3>
   {top.map((c) => (
     <div class="comment">
       <Avatar name={c.author_name} avatarUrl={c.author_avatar_url} size={32} />
       <div>
         <strong>{c.author_name || "Member"}</strong> <time class="comment__time" datetime={c.created_at} title={fullDateTime(c.created_at)}>{displayDate(c.created_at)}</time>{c.pinned === 1 && <span class="comment__pinned">📌 Pinned</span>}
-        <p data-raw={c.deleted_at ? "" : c.body} set:html={c.deleted_at ? "This comment was deleted." : renderBodyHtml(c.body, c.body_pt) ?? linkify(c.body, { youtube: true })} />
+        {c.deleted_at
+          ? <p class="comment__deleted">This comment was deleted.</p>
+          : <RichBody class="comment__body" body={c.body} pt={c.body_pt} raw={c.body} rawPt={c.body_pt} />}
         <button type="button" class="comment__meta comment__like" data-like-comment={c.id} aria-label="Like comment"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{c.like_count}</span></button>
         {canComment && !c.deleted_at && (
           <button class="comment__reply" data-reply={c.id} data-reply-name={c.author_name || "Member"} type="button">Reply</button>
@@ -34,7 +37,9 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
             <Avatar name={r.author_name} avatarUrl={r.author_avatar_url} size={32} />
             <div>
               <strong>{r.author_name || "Member"}</strong> <time class="comment__time" datetime={r.created_at} title={fullDateTime(r.created_at)}>{displayDate(r.created_at)}</time>
-              <p data-raw={r.deleted_at ? "" : r.body} set:html={r.deleted_at ? "This comment was deleted." : renderBodyHtml(r.body, r.body_pt) ?? linkify(r.body, { youtube: true })} />
+              {r.deleted_at
+                ? <p class="comment__deleted">This comment was deleted.</p>
+                : <RichBody class="comment__body" body={r.body} pt={r.body_pt} raw={r.body} rawPt={r.body_pt} />}
               <button type="button" class="comment__meta comment__like" data-like-comment={r.id} aria-label="Like comment"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{r.like_count}</span></button>
               {viewerId === r.author_id && !r.deleted_at && <button class="comment__reply" data-edit-comment={r.id} type="button">Edit</button>}
               {(viewerId === r.author_id || viewerRole >= 20) && !r.deleted_at && <button class="comment__reply" data-delete-comment={r.id} type="button">Delete</button>}
@@ -55,7 +60,7 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
     <form id="comment-form" data-post={postId} data-viewer={viewerName}>
       <input type="hidden" name="parent_id" />
       <Avatar name={viewerName || "You"} avatarUrl={viewerAvatarUrl} size={32} />
-      <div data-wys data-name="body" data-enter-send data-hint data-label="Write a comment" data-placeholder="Write a comment…"></div>
+      <div data-wys data-name="body" data-surface="comment" data-content-id={postId} data-enter-send data-hint data-label="Write a comment" data-placeholder="Write a comment…"></div>
       <span class="replying" hidden>Replying to <span class="replying__name"></span> <button type="button" id="reply-cancel">Cancel</button></span><button type="submit">Comment</button>
       <span class="form-note" hidden></span>
     </form>
@@ -63,7 +68,8 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
 </section>
 
 <script>
-  import { initWysiwyg } from "../../../plugins/community/src/wysiwyg";
+  import { initEditor } from "../../../plugins/community/src/editor-loader";
+  import type { Wysiwyg } from "../../../plugins/community/src/wysiwyg";
   import { actionFeedback, reportWithReason } from "../../../plugins/community/src/postcard-actions";
   document.querySelectorAll("[data-report-comment]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -74,7 +80,7 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
       el.disabled = ok;
     });
   });
-  import { linkify as renderRich } from "../../../plugins/community/src/richtext";
+  import { renderBodyHtml } from "../../../plugins/community/src/portable";
   const form = document.getElementById("comment-form") as HTMLFormElement | null;
   document.querySelectorAll("[data-reply]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -84,7 +90,7 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
       form.dataset.parent = (btn as HTMLElement).dataset.reply ?? "";
       (form.querySelector(".replying") as HTMLElement).hidden = false;
       (form.querySelector(".replying__name") as HTMLElement).textContent = (btn as HTMLElement).dataset.replyName ?? "";
-      editor?.focus();
+      void ensureEditor().then((e) => e?.focus());
     });
   });
   const clearReply = () => {
@@ -110,8 +116,13 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
       el.disabled = false;
     });
   });
+  // ED-34: editor chunk loads on first intent, not page load.
   const editorEl = form?.querySelector("[data-wys]") as HTMLElement | null;
-  const editor = editorEl ? initWysiwyg(editorEl) : null;
+  let editor: Wysiwyg | null = null;
+  const ensureEditor = async () => {
+    if (!editor && editorEl) editor = await initEditor(editorEl).catch(() => null);
+    return editor;
+  };
   let sending = false;
   form?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -119,6 +130,7 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
     sending = true;
     const submitBtn = form.querySelector("button[type=submit]") as HTMLButtonElement;
     submitBtn.disabled = true;
+    await ensureEditor();
     const data = new FormData(form);
     const note = form.querySelector(".form-note") as HTMLElement;
     const res = await fetch("/api/community/feed", {
@@ -138,8 +150,13 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
       div.className = form.dataset.parent ? "comment comment--reply" : "comment";
       const who = document.createElement("strong");
       who.textContent = form.dataset.viewer || "You";
-      const para = document.createElement("p");
-      para.innerHTML = renderRich(editor?.getText() ?? String(data.get("body") ?? ""), { youtube: true });
+      // Same PT render as the server (ED-30): no plain-linkify flash
+      // that changes shape after reload.
+      const para = document.createElement("div");
+      para.className = "rich-body comment__body";
+      para.dataset.raw = editor?.getText() ?? String(data.get("body") ?? "");
+      para.dataset.rawPt = String(data.get("body_pt") ?? "");
+      para.innerHTML = renderBodyHtml(para.dataset.raw, para.dataset.rawPt);
       const inner = document.createElement("div");
       inner.appendChild(who); inner.appendChild(para);
       div.appendChild(inner);
@@ -175,13 +192,20 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
   document.querySelectorAll("[data-edit-comment]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
-      const para = el.closest(".comment")?.querySelector("p");
+      const para = el.closest(".comment")?.querySelector<HTMLElement>(".comment__body");
       if (!para || el.disabled) return;
       const wrap = document.createElement("div");
       wrap.dataset.wys = ""; wrap.dataset.label = "Edit comment";
+      // Prefill from PT (ED-28); plain text stays as the legacy
+      // fallback. data-name makes the editor emit named body/body_pt
+      // hidden inputs, so the edited PT is actually submitted.
+      wrap.dataset.name = "body";
+      if (para.dataset.rawPt) wrap.dataset.pt = para.dataset.rawPt;
       wrap.textContent = para.dataset.raw ?? para.textContent ?? "";
       para.replaceWith(wrap);
-      const editEditor = initWysiwyg(wrap);
+      wrap.dataset.surface = "comment-edit";
+      wrap.dataset.contentId = el.dataset.editComment ?? "";
+      const editEditor = await initEditor(wrap);
       editEditor.focus();
       const saveBtn = document.createElement("button"); saveBtn.textContent = "Save"; saveBtn.type = "button";
       wrap.insertAdjacentElement("afterend", saveBtn);
@@ -233,7 +257,7 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
     #comment-form button[type="submit"] { min-height: 48px; padding: 10px 22px; }
   }
   .comment strong { font-size: 14px; }
-  .comment p { margin: 3px 0; font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; }
+  .comment .comment__body, .comment .comment__deleted { margin: 3px 0; font-size: 14.5px; line-height: 1.55; }
   .comment__meta { font-size: 12.5px; opacity: 0.65; }
   .comment__like { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
   .comment__like:hover { opacity: 1; }
@@ -248,10 +272,10 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
   /* Responsive pass: pill actions, long-URL safety, no reply indent on mobile. */
   .comments,.comment{min-width:0}
   .comment>div{min-width:0;flex:1 1 auto}
-  .comment strong,.comment p{overflow-wrap:anywhere}
-  .comment p a{overflow-wrap:anywhere;word-break:break-word}
-  .comment p :global(img),.comment p :global(iframe),.comment p :global(video){max-width:100%}
-  .comment p :global(pre){overflow-x:auto;max-width:100%}
+  .comment strong,.comment .comment__body{overflow-wrap:anywhere}
+  .comment .comment__body a{overflow-wrap:anywhere;word-break:break-word}
+  .comment .comment__body :global(img),.comment .comment__body :global(iframe),.comment .comment__body :global(video){max-width:100%}
+  .comment .comment__body :global(pre){overflow-x:auto;max-width:100%}
   .comment__like,.comment__reply{display:inline-flex;align-items:center;gap:5px;min-height:40px;padding:6px 12px;margin:4px 6px 0 0;border-radius:999px;background:color-mix(in srgb,currentColor 6%,transparent);box-sizing:border-box;white-space:nowrap;vertical-align:middle}
   .comment__reply{margin-left:0;opacity:.85}
   .comment__like:hover,.comment__reply:hover{opacity:1;background:color-mix(in srgb,currentColor 11%,transparent)}

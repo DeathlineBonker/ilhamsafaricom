@@ -381,7 +381,7 @@ describe("renderPortableHtml XSS safety", () => {
       'data-mention-id="henry">@henry</span>');
     expect(html).toContain("<blockquote><p>quoted</p></blockquote>");
     expect(html).toContain("<ul><li>one<ul><li>nested</li></ul></li></ul>");
-    expect(html).toContain(`<img class="pt-image" src="${MEDIA}" alt="pic" loading="lazy">`);
+    expect(html).toContain(`<img class="pt-image" src="${MEDIA}" alt="pic" loading="lazy" decoding="async">`);
     expect(html).toContain(
       `https://www.youtube-nocookie.com/embed/${YT_ID}`);
     expect(html).toContain("<h2>Title</h2>");
