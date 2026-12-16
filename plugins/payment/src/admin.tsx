@@ -1,6 +1,7 @@
 /** Payment dashboard: Moota plug-and-play settings + orders. Secrets write-only. */
 import type { PluginAdminExports } from "emdash";
 import { longDate, dateTime } from "../../community/src/dates";
+import { formatIdr } from "../../community/src/constants";
 import { apiFetch, parseApiResponse } from "emdash/plugin-utils";
 import * as React from "react";
 
@@ -46,7 +47,7 @@ interface Order {
   created_at: string; paid_at: string | null; proof_url?: string | null; claimed_at?: string | null;
 }
 const money = (o: Order) => (!o.currency || o.currency === "IDR")
-  ? "Rp" + o.total.toLocaleString("id-ID")
+  ? formatIdr(o.total)
   : `${o.currency} ${o.total.toLocaleString("id-ID")}`;
 
 function PaymentPage() {

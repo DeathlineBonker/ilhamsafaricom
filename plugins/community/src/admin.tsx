@@ -1,4 +1,4 @@
-// Community Manage shell (embedded in /community/sdq/manage): a separate
+// Community Manage shell (embedded in COMMUNITY_PATH/manage): a separate
 // workspace mode — grouped sidebar (not a second tab row under the member
 // tabs) + URL state (#tab or #tab/<selection>, pushState so Back works) +
 // dirty guard on tab switch. English only.
@@ -38,7 +38,9 @@ export function CommunityAdmin(props: {
 } = {}) {
   const [route, setRoute] = useState(parseHash);
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
-  const isOwner = summary?.is_owner === true;
+  // Capability truth from server (admin-team.ts): gate-setting is
+  // owner-only; tabs disable gate controls from this, never role math.
+  const isOwner = summary?.capabilities?.canSetGate ?? (summary?.is_owner === true);
   const isAdmin = summary?.is_admin === true;
   const canExport = summary?.can_export === true;
   // Assigned moderator (not staff/admin): Overview queue + Members only.
@@ -217,7 +219,7 @@ export function CommunityAdmin(props: {
 
 // Slice 6: the CMS dashboard page is now only a signpost. Daily operations
 // live in the community Manage tab; CommunityAdmin stays exported because
-// /community/sdq/manage embeds it as an island.
+// COMMUNITY_PATH/manage embeds it as an island.
 export function CommunityDashboardNotice() {
   return (
     <div style={{ maxWidth: 560, margin: "48px auto", padding: "0 20px", fontFamily: "inherit" }}>

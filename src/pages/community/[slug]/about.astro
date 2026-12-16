@@ -97,7 +97,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
               <option value="3">★★★☆☆</option><option value="2">★★☆☆☆</option><option value="1">★☆☆☆☆</option>
             </select>
           </label>
-          <div data-wys data-name="body" data-hint data-label="Your review" data-placeholder="What has this community done for you?"></div>
+          <div data-wys data-name="body" data-surface="about" data-hint data-label="Your review" data-placeholder="What has this community done for you?"></div>
           <button type="submit">Post review</button>
           <p id="review-msg" role="status"></p>
         </form>
@@ -139,6 +139,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
         if (submitBtn) submitBtn.disabled = false;
         return;
       }
+      const out = (await res.clone().json().catch(() => ({}))) as { body?: string; body_pt?: string; mention_names?: Record<string, string | null> };
       // Insert (or refresh, on resubmit) the review in place and close
       // the form — no page reload. Author name/avatar are not known
       // client-side, so the fresh card is labelled "You".
@@ -160,7 +161,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
       head.appendChild(name); head.appendChild(document.createTextNode(" ")); head.appendChild(starSpan);
       const body = document.createElement("div");
       body.className = "review-body rich-body";
-      body.innerHTML = renderExcerptHtml(bodyText, bodyPt, 1000);
+      body.innerHTML = renderExcerptHtml(out.body ?? bodyText, out.body_pt ?? bodyPt, 1000, { mentionNames: out.mention_names });
       const date = document.createElement("p");
       date.className = "review-date";
       date.textContent = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });

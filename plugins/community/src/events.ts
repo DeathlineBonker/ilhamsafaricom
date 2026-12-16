@@ -3,7 +3,7 @@
 // hook that does not exist yet — RSVP data is stored so it can send later.
 import { COMMUNITY_ID } from "./constants";
 import { normalizeRichBody } from "./portable";
-import { gateForResource, requiredTierForGate, resolveGate, validEventTimes, type EventInput, type EventRow } from "./rules";
+import { gateForResource, isSafeUrl, requiredTierForGate, resolveGate, validEventTimes, type EventInput, type EventRow } from "./rules";
 import { assertActiveMember, getDb } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
 import { eventFull } from "./tier-experience";
@@ -49,8 +49,8 @@ export async function nextEvent(userId: string | null): Promise<EventRow | null>
 function checked(input: EventInput) {
   if (!input.title || !input.starts_at || !input.ends_at) throw new Error("Title, start and end are required");
   if (!validEventTimes(input.starts_at, input.ends_at)) throw new Error("End must be after start");
-  if (input.join_url && !/^https:\/\//.test(input.join_url)) throw new Error("Join link must start with https://");
-  if (input.cover_url && !/^(https:\/\/|\/)/.test(input.cover_url)) throw new Error("Cover must be a URL");
+  if (input.join_url && !isSafeUrl(input.join_url, { httpsOnly: true })) throw new Error("Join link must start with https://");
+  if (input.cover_url && !isSafeUrl(input.cover_url)) throw new Error("Cover must be an http(s) or site-relative URL");
   return {
     title: input.title,
     // ED-36: client PT validated as admin; plain is its projection.

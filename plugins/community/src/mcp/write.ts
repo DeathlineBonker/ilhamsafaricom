@@ -20,6 +20,7 @@ import {
   assertActiveMemberCaller, assertStaffCaller, assertWriteScope, fail,
   type Caller,
 } from "./guard";
+import { checkRateLimit, getEnv, type RateLimitKind } from "../ratelimit";
 
 /** One audit entry per MCP write, member tools included. */
 export async function auditMcp(
@@ -44,21 +45,33 @@ async function assertGateAuthority(
     fail("FORBIDDEN", "Only the community owner can set access gates.");
 }
 
-function memberGate(c: Caller, ctx: any): void {
-  assertWriteScope(ctx, "member");
-  assertActiveMemberCaller(c);
+// Same burst brake as the web API (feed.ts route): write 30/min,
+// like 60/min, per account. MCP has no client IP, so the account
+// bucket is the one that applies; daily quota/slowmode still run in
+// the domain layer. Without this an agent could burst unbounded.
+export async function rateGate(c: Caller, kind: RateLimitKind = "write"): Promise<void> {
+  const rl = await checkRateLimit(await getEnv(), kind, `user:${c.userId}`);
+  if (!rl.success)
+    fail("RATE_LIMITED", "Too many requests. Please wait a moment and try again.");
 }
 
-function staffGate(c: Caller, ctx: any): void {
+async function memberGate(c: Caller, ctx: any, kind: RateLimitKind = "write"): Promise<void> {
+  assertWriteScope(ctx, "member");
+  assertActiveMemberCaller(c);
+  await rateGate(c, kind);
+}
+
+async function staffGate(c: Caller, ctx: any): Promise<void> {
   assertWriteScope(ctx, "staff");
   assertStaffCaller(c);
+  await rateGate(c);
 }
 
 // ---------- Stage 1: member writes (permission content:create) ----------
 
 export const memberWriteHandlers = {
   async create_post(c: Caller, input: any, ctx: any) {
-    memberGate(c, ctx);
+    await memberGate(c, ctx);
     // No email_members here: broadcasting to members is the Stage 3
     // owner-confirmed action, never a side effect of a member post.
     const out = await createPost(
@@ -71,7 +84,7 @@ export const memberWriteHandlers = {
   },
 
   async create_comment(c: Caller, input: any, ctx: any) {
-    memberGate(c, ctx);
+    await memberGate(c, ctx);
     const out = await createComment(
       { id: c.userId, role: c.role },
       { post_id: input.post_id, parent_id: input.parent_id,
@@ -82,7 +95,7 @@ export const memberWriteHandlers = {
   },
 
   async toggle_like(c: Caller, input: any, ctx: any) {
-    memberGate(c, ctx);
+    await memberGate(c, ctx, "like");
     const out = await toggleLike(
       { id: c.userId, role: c.role }, input.target_type, input.target_id);
     await auditMcp(c, "toggle_like",
@@ -92,14 +105,14 @@ export const memberWriteHandlers = {
   },
 
   async rsvp_event(c: Caller, input: any, ctx: any) {
-    memberGate(c, ctx);
+    await memberGate(c, ctx);
     const out = await setRsvp(c.userId, c.role, input.event_id, input.status);
     await auditMcp(c, "rsvp_event", `event:${input.event_id}`, reasonOf(input));
     return { ok: true, event_id: input.event_id, ...out };
   },
 
   async submit_quest(c: Caller, input: any, ctx: any) {
-    memberGate(c, ctx);
+    await memberGate(c, ctx);
     const out = await submitQuest(
       { id: c.userId, role: c.role }, input.quest_id,
       input.body ?? "", input.link_url ?? "", input.body_pt);
@@ -108,7 +121,7 @@ export const memberWriteHandlers = {
   },
 
   async mark_lesson_done(c: Caller, input: any, ctx: any) {
-    memberGate(c, ctx);
+    await memberGate(c, ctx);
     const desired = input.done !== false;
     const found = await getLessonWithCourse(input.lesson_id);
     if (!found) fail("NOT_FOUND", "Lesson not found.");
@@ -130,7 +143,7 @@ export const memberWriteHandlers = {
   },
 
   async update_email_preferences(c: Caller, input: any, ctx: any) {
-    memberGate(c, ctx);
+    await memberGate(c, ctx);
     const { reason: _reason, ...patch } = input;
     // Admin alert keys are staff-only, mirroring get_email_preferences:
     // a member can never flip admin alert routing through MCP.
@@ -154,7 +167,7 @@ export type MemberWriteTool = keyof typeof memberWriteHandlers;
 
 export const staffWriteHandlers = {
   async moderate(c: Caller, input: any, ctx: any) {
-    staffGate(c, ctx);
+    await staffGate(c, ctx);
     const { action, target_type: targetType, target_id: targetId } = input;
     if (action === "trust" && targetType !== "member")
       fail("INVALID_INPUT", "trust applies to a member target.");
@@ -168,7 +181,7 @@ export const staffWriteHandlers = {
   },
 
   async pin_post(c: Caller, input: any, ctx: any) {
-    staffGate(c, ctx);
+    await staffGate(c, ctx);
     const pinned = input.pinned !== false;
     const ok = await setPinned(c.role, input.post_id, pinned, c.userId, reasonOf(input));
     if (!ok) fail("NOT_FOUND", "Published post not found.");
@@ -177,7 +190,7 @@ export const staffWriteHandlers = {
   },
 
   async create_event(c: Caller, input: any, ctx: any) {
-    staffGate(c, ctx);
+    await staffGate(c, ctx);
     await assertGateAuthority(c, input);
     const { reason: _reason, ...fields } = input;
     const out = await createEvent({ status: "draft", ...fields } as never);
@@ -186,7 +199,7 @@ export const staffWriteHandlers = {
   },
 
   async create_course(c: Caller, input: any, ctx: any) {
-    staffGate(c, ctx);
+    await staffGate(c, ctx);
     await assertGateAuthority(c, input);
     const out = await createCourse({
       title: input.title,
@@ -201,7 +214,7 @@ export const staffWriteHandlers = {
   },
 
   async create_quest(c: Caller, input: any, ctx: any) {
-    staffGate(c, ctx);
+    await staffGate(c, ctx);
     await assertGateAuthority(c, input);
     const { reason: _reason, ...fields } = input;
     const out = await createQuest({ status: "draft", ...fields } as never);
@@ -210,7 +223,7 @@ export const staffWriteHandlers = {
   },
 
   async create_category(c: Caller, input: any, ctx: any) {
-    staffGate(c, ctx);
+    await staffGate(c, ctx);
     await assertGateAuthority(c, input);
     const categories = await createCategory(
       input.label,
@@ -222,7 +235,7 @@ export const staffWriteHandlers = {
   },
 
   async create_announcement_draft(c: Caller, input: any, ctx: any) {
-    staffGate(c, ctx);
+    await staffGate(c, ctx);
     const categories = await listCategories();
     if (!categories.some((cat) => cat.slug === "announcements"))
       fail("NOT_FOUND", "Announcements category not found. Create it first.");

@@ -5,7 +5,9 @@
 // 0 / null everywhere means unlimited, so existing communities and
 // events behave exactly as before until the owner sets a limit.
 
-export type TierSlotLike = "standard" | "premium" | "vip";
+import { TIER_SLOTS, tierRank, type TierSlot } from "./constants";
+
+export type TierSlotLike = TierSlot;
 
 export interface TierQuotas {
   quota_standard?: number | null;
@@ -32,15 +34,16 @@ export function anyQuotaSet(quotas: TierQuotas): boolean {
 /** Moderation review priority: VIP first, then Premium, then Standard.
  *  Higher sorts earlier; ties fall back to waiting-since (oldest first). */
 export function priorityRank(tier: string): number {
-  if (tier === "vip") return 2;
-  if (tier === "premium") return 1;
-  return 0;
+  return tierRank(tier);
 }
 
 /** SQL twin of priorityRank over an effective-tier expression, so the
  *  queue ORDER BY and this module can never disagree. */
 export function priorityRankSql(tierExpr: string): string {
-  return `CASE ${tierExpr} WHEN 'vip' THEN 2 WHEN 'premium' THEN 1 ELSE 0 END`;
+  const whens = [...TIER_SLOTS].reverse()
+    .filter((slot) => tierRank(slot) > 0)
+    .map((slot) => `WHEN '${slot}' THEN ${tierRank(slot)}`).join(" ");
+  return `CASE ${tierExpr} ${whens} ELSE 0 END`;
 }
 
 /** Event capacity: null/0 = unlimited seats. Full when going >= capacity. */

@@ -1,5 +1,6 @@
 import { definePlugin } from "emdash";
 import {
+  COMMUNITY_PATH,
   ADMIN_PAGES,
   CATEGORIES_ROUTE,
   CLASSROOM_ROUTE,
@@ -30,7 +31,6 @@ import {
   tierInputSchema,
   updateInputSchema,
   validateCommunityUpdate,
-  canSetGate,
   criticalChanges,
 } from "./rules";
 
@@ -94,7 +94,7 @@ export function createPlugin() {
             is_owner: actor.isOwner, is_admin: at.isAdminActor(actor),
             is_moderator: at.isModeratorActor(actor),
             moderator_categories: actor.moderatorCategories,
-            can_export: at.canExportPii(actor) };
+            can_export: at.canExportPii(actor), capabilities: at.capabilitiesFor(actor) };
         },
       },
       [OVERVIEW_ROUTE]: {
@@ -157,7 +157,7 @@ export function createPlugin() {
           if (!email) throw new Error("Your account has no email for confirmation.");
           if (!ctx.email) throw new Error("Email is not configured yet. Set up Mailketing first.");
           const token = await st.createSettingConfirmation(critical, String(ctx.user?.id ?? email), email);
-          const link = ctx.url(`/community/sdq/confirm-setting?token=${token}`);
+          const link = ctx.url(`${COMMUNITY_PATH}/confirm-setting?token=${token}`);
           const desc = Object.entries(critical).map(([k, v]) => `${k} -> ${v}`).join(", ");
           await ctx.email.send({
             to: email,
@@ -271,7 +271,7 @@ export function createPlugin() {
             if (!existing?.email) throw new Error("Only email invites can be resent");
             if (existing.status !== "active") throw new Error("This invite is no longer active");
             if (!ctx.email) throw new Error("Email is not configured yet. Set up Mailketing first.");
-            const link = ctx.url(`/community/sdq/join?invite=${existing.code}`);
+            const link = ctx.url(`${COMMUNITY_PATH}/join?invite=${existing.code}`);
             await ctx.email.send({
               to: existing.email,
               subject: "You're invited to Self Dev Quest",
@@ -300,7 +300,7 @@ export function createPlugin() {
             if (i.action === "email" && i.email) {
               try {
                 if (!ctx.email) throw new Error("Email is not configured yet. Set up Mailketing first.");
-                const link = ctx.url(`/community/sdq/join?invite=${created.code}`);
+                const link = ctx.url(`${COMMUNITY_PATH}/join?invite=${created.code}`);
                 await ctx.email.send({
                   to: i.email,
                   subject: "You're invited to Self Dev Quest",
@@ -333,8 +333,9 @@ export function createPlugin() {
           if (i.action === "create-course" && i.title) {
             // Gate = value authority: staff create Standard, owner gates.
             if ((i.required_tier ?? "standard") !== "standard") {
-              const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await (await store()).currentOwnerId());
-              if (!isOwner) throw new Error("Only the community owner can set access gates.");
+              const at = await adminTeam();
+              if (!at.canSetGate(await at.actorContext(String(ctx.user?.id ?? ""), ctx.user?.role ?? 0)))
+                throw new Error("Only the community owner can set access gates.");
             }
             const out = await c.createCourse({ title: i.title, description: i.description, description_pt: i.description_pt, required_tier: i.required_tier ?? "standard", cover_url: i.cover_url, status: i.status });
             await (await members()).logAdmin(String(ctx.user?.id ?? "admin"), "course.create", String((out as any)?.id ?? i.title), i.title, String((i as any).reason ?? ""));
@@ -343,8 +344,9 @@ export function createPlugin() {
           if (i.action === "update-course" && i.course_id && i.title) {
             const existing = await c.getCourseAdmin(i.course_id) as { required_tier?: string } | null;
             if (existing && (i.required_tier ?? "standard") !== (existing.required_tier ?? "standard")) {
-              const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await (await store()).currentOwnerId());
-              if (!isOwner) throw new Error("Only the community owner can set access gates.");
+              const at = await adminTeam();
+              if (!at.canSetGate(await at.actorContext(String(ctx.user?.id ?? ""), ctx.user?.role ?? 0)))
+                throw new Error("Only the community owner can set access gates.");
             }
             const out = await c.updateCourse(i.course_id, { title: i.title, description: i.description, description_pt: i.description_pt, required_tier: i.required_tier ?? "standard", cover_url: i.cover_url, status: i.status });
             await (await members()).logAdmin(String(ctx.user?.id ?? "admin"), "course.update", i.course_id, i.title, String((i as any).reason ?? ""));
@@ -371,10 +373,10 @@ export function createPlugin() {
             return out;
           }
           if (i.action === "gate.set" && i.target && i.target_id) {
-            // Staff only (route already requires plugins:manage; this is
-            // defense in depth so a member can never set a gate).
-            const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await (await store()).currentOwnerId());
-            if (!isOwner) throw new Error("Only the community owner can set access gates.");
+            // Owner only (capability truth in admin-team.ts).
+            const at = await adminTeam();
+            const gateActor = await at.actorContext(String(ctx.user?.id ?? ""), ctx.user?.role ?? 0);
+            if (!at.canSetGate(gateActor)) throw new Error("Only the community owner can set access gates.");
             const out = await c.setGate(i.target, i.target_id,
               { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_mode: i.gate_mode },
               i.apply_to_children === true);
@@ -384,9 +386,9 @@ export function createPlugin() {
             return out;
           }
           if (i.action === "resource-search") {
-            const st = await store();
-            const role = Math.max(ctx.user?.role ?? 0, ctx.user?.id ? await st.userStaffRole(String(ctx.user.id)) : 0);
-            if (!canSetGate(role)) throw new Error("Only staff can search resources.");
+            const at = await adminTeam();
+            const actor = await at.actorContext(String(ctx.user?.id ?? ""), ctx.user?.role ?? 0);
+            if (!at.canViewGates(actor)) throw new Error("Only staff can search resources.");
             return c.searchResources(i.search ?? "");
           }
           if (i.action === "move-lesson-module" && i.lesson_id) {
@@ -448,8 +450,9 @@ export function createPlugin() {
               gateChanged = !!cur && (gateTier !== (cur.gate_tier ?? "member") || (i.gate_level ?? 0) !== (cur.gate_level ?? 0));
             }
             if (gateChanged) {
-              const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await (await store()).currentOwnerId());
-              if (!isOwner) throw new Error("Only the community owner can set access gates.");
+              const at = await adminTeam();
+              if (!at.canSetGate(await at.actorContext(String(ctx.user?.id ?? ""), ctx.user?.role ?? 0)))
+                throw new Error("Only the community owner can set access gates.");
             }
           }
           if (i.action === "create") {
@@ -486,8 +489,9 @@ export function createPlugin() {
               gateChanged = !!cur && (gateTier !== (cur.gate_tier ?? "member") || (i.gate_level ?? 0) !== (cur.gate_level ?? 0));
             }
             if (gateChanged) {
-              const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await (await store()).currentOwnerId());
-              if (!isOwner) throw new Error("Only the community owner can set access gates.");
+              const at = await adminTeam();
+              if (!at.canSetGate(await at.actorContext(String(ctx.user?.id ?? ""), ctx.user?.role ?? 0)))
+                throw new Error("Only the community owner can set access gates.");
             }
           }
           if (i.action === "create") {
@@ -582,13 +586,11 @@ export function createPlugin() {
           const i = resourceInputSchema.parse(ctx.input);
           const r = await resources();
           const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
-          const st = await store();
-          const role = Math.max(ctx.user?.role ?? 0, ctx.user?.id ? await st.userStaffRole(String(ctx.user.id)) : 0);
-          if (!canSetGate(role)) throw new Error("Only staff can view access gates.");
-          if (i.action === "set" || i.action === "bulk-set") {
-            const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await st.currentOwnerId());
-            if (!isOwner) throw new Error("Only the community owner can set access gates.");
-          }
+          const at = await adminTeam();
+          const gateActor = await at.actorContext(String(ctx.user?.id ?? ""), ctx.user?.role ?? 0);
+          if (!at.canViewGates(gateActor)) throw new Error("Only staff can view access gates.");
+          if ((i.action === "set" || i.action === "bulk-set") && !at.canSetGate(gateActor))
+            throw new Error("Only the community owner can set access gates.");
           if (i.action === "set" && i.kind && i.id) {
             await r.setResourceGate(i.kind, i.id,
               { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only }, actor, String((i as any).reason ?? ""));
@@ -613,8 +615,9 @@ export function createPlugin() {
           const reason = String((i as any).reason ?? "");
           if (i.action === "create" && i.label) {
             if ((i.gate_tier && i.gate_tier !== "free") || (i.gate_level ?? 0) !== 0 || i.gate_read_only) {
-              const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await (await store()).currentOwnerId());
-              if (!isOwner) throw new Error("Only the community owner can set access gates.");
+              const at = await adminTeam();
+              if (!at.canSetGate(await at.actorContext(String(ctx.user?.id ?? ""), ctx.user?.role ?? 0)))
+                throw new Error("Only the community owner can set access gates.");
             }
             return f.createCategory(i.label, { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only }, actor, reason);
           }

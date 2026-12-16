@@ -5,8 +5,7 @@
 // image URLs are unguessable UUIDs.
 import type { APIRoute } from "astro";
 import { checkRateLimits, clientIp, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
-
-const MAX_BYTES = 10 * 1024 * 1024;
+import { UPLOAD_MAX_BYTES, UPLOAD_MAX_STAFF_BYTES } from "../../../../plugins/community/src/editor-upload";
 const TYPES: Record<string, string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
@@ -48,8 +47,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
   if (!ext) {
     return Response.json({ success: false, error: { message: "Images only (png, jpg, webp, gif, svg)" } }, { status: 400 });
   }
-  if (file.size > (isStaff ? MAX_BYTES : 5 * 1024 * 1024)) {
-    return Response.json({ success: false, error: { message: "Max 10 MB" } }, { status: 400 });
+  const capBytes = isStaff ? UPLOAD_MAX_STAFF_BYTES : UPLOAD_MAX_BYTES;
+  if (file.size > capBytes) {
+    // Message must name the cap that actually applied (member 5 MB).
+    return Response.json({ success: false, error: { message: `Max ${Math.round(capBytes / 1024 / 1024)} MB` } }, { status: 400 });
   }
   const media = env.MEDIA as { put: (k: string, v: ArrayBuffer, o: unknown) => Promise<unknown> } | undefined;
   if (!media) {

@@ -289,7 +289,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 31;
+export const SCHEMA_VERSION = 32;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -336,7 +336,7 @@ export function effectiveTierExpirySql(communityExpr: string, userExpr: string):
 // that references it. Tier seeding below inserts community_tiers rows
 // with a foreign key to community(id); on a fresh database the old order
 // (community seeded last, after tiers) failed the FK check, so
-// ensureSchema threw on every request and /community/sdq 404'd forever.
+// ensureSchema threw on every request and the community page 404'd forever.
 // INSERT OR IGNORE does not bypass foreign-key failures. Idempotent, so
 // it also heals a database whose schema_version is current but whose
 // community row is missing.
@@ -866,16 +866,11 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       "CREATE INDEX IF NOT EXISTS idx_profiles_display_name ON community_profiles (LOWER(display_name))",
       "CREATE INDEX IF NOT EXISTS idx_memberships_email_lower ON community_memberships (community_id, LOWER(email))",
       "CREATE INDEX IF NOT EXISTS idx_courses_search ON community_courses (community_id, status, sort_order)",
-      // FTS5 for comments + courses (posts FTS exists since v3). Standalone
-      // tables kept in sync by triggers; gates/status filter on base tables.
-      "CREATE VIRTUAL TABLE IF NOT EXISTS community_comments_fts USING fts5(comment_id UNINDEXED, body)",
-      `CREATE TRIGGER IF NOT EXISTS trg_comments_fts_insert AFTER INSERT ON community_comments BEGIN
-         INSERT INTO community_comments_fts (comment_id, body) VALUES (new.id, new.body); END`,
-      `CREATE TRIGGER IF NOT EXISTS trg_comments_fts_update AFTER UPDATE OF body ON community_comments BEGIN
-         DELETE FROM community_comments_fts WHERE comment_id = old.id;
-         INSERT INTO community_comments_fts (comment_id, body) VALUES (new.id, new.body); END`,
-      `CREATE TRIGGER IF NOT EXISTS trg_comments_fts_delete AFTER DELETE ON community_comments BEGIN
-         DELETE FROM community_comments_fts WHERE comment_id = old.id; END`,
+      // FTS5 for courses (posts FTS exists since v3). Standalone table
+      // kept in sync by triggers; gates/status filter on base tables.
+      // Comments FTS was never queried (audit §3.13): no longer created
+      // here; v32 drops its sync triggers on existing databases. The
+      // orphaned table itself is left in place (no destructive drop).
       "CREATE VIRTUAL TABLE IF NOT EXISTS community_courses_fts USING fts5(course_id UNINDEXED, title, description)",
       `CREATE TRIGGER IF NOT EXISTS trg_courses_fts_insert AFTER INSERT ON community_courses BEGIN
          INSERT INTO community_courses_fts (course_id, title, description) VALUES (new.id, new.title, new.description); END`,
@@ -886,7 +881,6 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
          DELETE FROM community_courses_fts WHERE course_id = old.id; END`,
     ]) await db.prepare(statement).run();
     for (const [fts, backfill] of [
-      ["community_comments_fts", "INSERT INTO community_comments_fts (comment_id, body) SELECT id, body FROM community_comments"],
       ["community_courses_fts", "INSERT INTO community_courses_fts (course_id, title, description) SELECT id, title, description FROM community_courses"],
       // Heal posts FTS if it ever drifted empty while posts exist.
       ["community_posts_fts", "INSERT INTO community_posts_fts (post_id, title, body) SELECT id, title, body FROM community_posts"],
@@ -1095,6 +1089,19 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // v31 benefit system: owner-selected hidden benefit categories
     // per tier (JSON array). Manual benefit text stays in benefits.
     await addColumn("community_tiers", "benefit_hidden", "benefit_hidden TEXT NOT NULL DEFAULT '[]'");
+    // v32 inconsistency cleanup (C4/C5): in-app notification dedupe
+    // (stable key per retryable event, partial unique index so keyless
+    // notifications always insert) + retire the never-queried comments
+    // FTS sync triggers. The FTS table itself is NOT dropped.
+    await addColumn("community_notifications", "dedupe_key", "dedupe_key TEXT");
+    for (const statement of [
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_community_notifications_dedupe
+         ON community_notifications (community_id, user_id, dedupe_key)
+         WHERE dedupe_key IS NOT NULL`,
+      "DROP TRIGGER IF EXISTS trg_comments_fts_insert",
+      "DROP TRIGGER IF EXISTS trg_comments_fts_update",
+      "DROP TRIGGER IF EXISTS trg_comments_fts_delete",
+    ]) await db.prepare(statement).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

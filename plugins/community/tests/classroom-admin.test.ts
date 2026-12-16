@@ -67,9 +67,10 @@ describe("escapeLike", () => {
 
 import { gateSetDetail } from "../src/classroom";
 import {
-  canSetGate, classroomInputSchema, effectiveGateWithSource, normalizeGateInput,
+  classroomInputSchema, effectiveGateWithSource, normalizeGateInput,
   requiredTierForGate,
 } from "../src/rules";
+import { canSetGate, canViewGates, capabilitiesFor } from "../src/admin-team";
 
 describe("gate.set normalization (Stage 2)", () => {
   test("course is always custom; standard alias maps to member", () => {
@@ -99,11 +100,17 @@ describe("gate.set normalization (Stage 2)", () => {
 });
 
 describe("gate.set permission + schema", () => {
-  test("staff only: member cannot, Editor/mentor and Admin can", () => {
-    expect(canSetGate(0)).toBe(false);
-    expect(canSetGate(10)).toBe(false);
-    expect(canSetGate(20)).toBe(true);
-    expect(canSetGate(50)).toBe(true);
+  test("owner only sets gates; staff may view (capability truth C2)", () => {
+    const actor = (role: number, isOwner = false) =>
+      ({ userId: "u", role, isOwner, moderatorCategories: [] });
+    expect(canSetGate(actor(10))).toBe(false);
+    expect(canSetGate(actor(20))).toBe(false);
+    expect(canSetGate(actor(50))).toBe(false);
+    expect(canSetGate(actor(50, true))).toBe(true);
+    expect(canViewGates(actor(10))).toBe(false);
+    expect(canViewGates(actor(20))).toBe(true);
+    expect(capabilitiesFor(actor(20))).toEqual(
+      { canSetGate: false, canViewGates: true, canExportPii: false });
   });
   test("schema accepts gate.set, rejects bad tier/level", () => {
     const ok = classroomInputSchema.parse({

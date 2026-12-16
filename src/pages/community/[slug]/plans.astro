@@ -3,7 +3,7 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { longDate } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, formatIdr, tierRank } from "../../../../plugins/community/src/constants";
 import { PLAN_PERIODS, TIER_LABELS, annualFreeMonths, availablePlanPeriods, canReadInside, planBenefitLines, soldPlanSlots, visiblePlanSlots, type PlanPeriodKey } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement, trialClaimed } from "../../../../plugins/community/src/tiers";
@@ -46,14 +46,13 @@ const canLeave = isActiveMember && !!viewer && viewer.is_owner !== 1;
 const visibleSlots = visiblePlanSlots(tiers, plan?.tier, plan?.pending_tier);
 const visible = tiers.filter((t) => visibleSlots.includes(t.slot));
 const soldSlots = soldPlanSlots(tiers);
-const RANK = { standard: 0, premium: 1, vip: 2 } as const;
 const tierOffers = (slot: string) => offers.filter(o=>o.tier===slot&&o.price_idr>0);
 const PERIODS = availablePlanPeriods(offers, soldSlots);
 type PeriodKey = PlanPeriodKey;
 const defaultPeriod: PeriodKey = PERIODS[0]?.key ?? "monthly";
 const offerFor = (slot: string, period: PeriodKey) =>
   tierOffers(slot).find((o) => o.duration_days === PLAN_PERIODS.find((x) => x.key === period)!.days) ?? null;
-const rp = (n: number) => `Rp${n.toLocaleString("id-ID")}`;
+const rp = formatIdr;
 // Price only: the toggle already says the period.
 const priceLabel = (slot: string, period: PeriodKey): { main: string; sub?: string } => {
   if (slot === "standard") return { main: "Free" };
@@ -71,7 +70,7 @@ const trialTier = soldSlots.includes(trialWanted) ? trialWanted
 const trialCfg = { enabled: community.trial_enabled !== 0 && soldSlots.includes(trialTier),
   tier: trialTier,
   days: [3,7,14].includes(community.trial_days ?? 7) ? community.trial_days! : 7 };
-const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? "Extend" : RANK[slot]>RANK[current] ? "Upgrade" : "Downgrade";
+const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? "Extend" : tierRank(slot)>tierRank(current) ? "Upgrade" : "Downgrade";
 // One benefit list everywhere: tier-labelled count summary selected
 // by the owner, manual lines additional below. Most popular stays.
 const benefitLines = (tier: typeof visible[number]): string[] =>
@@ -237,16 +236,18 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
     if (!btn.disabled) btn.textContent = label;
   };
   const bindDowngrade = (btn: HTMLButtonElement) => btn.addEventListener("click", async () => {
-    const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
-    const scheduled = await confirmDialog({ title: "Downgrade to Standard after your current plan ends?", body: "Scheduled keeps your paid time. Choose immediate instead to forfeit it.", confirmLabel: "Schedule downgrade", cancelLabel: "Immediate instead" });
-    if (scheduled) {
+    const { choiceDialog, confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
+    // Three real choices: Escape/backdrop = cancel, never "immediate".
+    const choice = await choiceDialog({ title: "Downgrade to Standard?", body: "Scheduled keeps your paid time until your current plan ends. Immediate forfeits it.", confirmLabel: "Schedule downgrade", altLabel: "Immediate instead", altDanger: true });
+    if (choice === "cancel") return;
+    if (choice === "confirm") {
       btn.disabled = true;
       const { res, out } = await postPayment({ action: "schedule-downgrade", downgrade_mode: "scheduled" });
       if (res.ok) {
         const from = fmtDay(out.plan?.pending_starts_at);
         setCardStatus("standard", from ? `Scheduled · from ${from}` : "Scheduled");
         actionFeedback(res, from ? `Downgrade scheduled — Standard starts ${from}.` : "Downgrade scheduled.");
-      } else { btn.disabled = false; alert(out.error ?? "Could not schedule downgrade."); }
+      } else { btn.disabled = false; actionFeedback(null, out.error ?? "Could not schedule downgrade."); }
       return;
     }
     if (!(await confirmDialog({ title: "Downgrade to Standard NOW?", body: "Your remaining paid time is forfeited. This cannot be undone.", confirmLabel: "Downgrade now", danger: true }))) return;
@@ -263,7 +264,7 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
       });
       document.querySelector("[data-pending-foot]")?.remove();
       actionFeedback(res, "You're now on Standard.");
-    } else { btn.disabled = false; alert(out.error ?? "Could not downgrade."); }
+    } else { btn.disabled = false; actionFeedback(null, out.error ?? "Could not downgrade."); }
   });
   const downgradeBtn = document.getElementById("downgrade-standard") as HTMLButtonElement | null;
   if (downgradeBtn) bindDowngrade(downgradeBtn);

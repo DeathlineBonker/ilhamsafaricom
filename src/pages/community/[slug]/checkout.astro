@@ -7,13 +7,12 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { longDate } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, formatIdr, tierRank } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, durationLabel, planBenefitLines, soldPlanSlots, type TierSlot } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement } from "../../../../plugins/community/src/tiers";
 import { previewCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
 import { planBenefits } from "../../../../plugins/community/src/resources";
-import { formatIdr } from "../../../../plugins/payment/src/moota";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
@@ -35,9 +34,7 @@ const offerParam = Astro.url.searchParams.get("offer");
 const confirmOffer = confirmTier ? offers.find(o=>o.tier===confirmTier && o.price_idr>0 && (!offerParam || o.id===offerParam)) ?? null : null;
 const confirmTierRow = confirmTier ? tiers.find((t) => t.slot === confirmTier) : null;
 const currentPlan = await memberEntitlement(user.id).catch(() => null);
-const isDowngrade = !!(confirmTier && currentPlan
-  && ({ standard: 0, premium: 1, vip: 2 } as const)[confirmTier]
-    < ({ standard: 0, premium: 1, vip: 2 } as const)[currentPlan.tier]);
+const isDowngrade = !!(confirmTier && currentPlan && tierRank(confirmTier) < tierRank(currentPlan.tier));
 const preview = confirmTier && confirmOffer
   ? await previewCommunityOrder(user.id, confirmTier, confirmOffer, "scheduled").catch((e) => ({ error: e instanceof Error ? e.message : "Unavailable" }))
   : null;

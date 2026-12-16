@@ -16,7 +16,7 @@ export function parseInternalUrl(raw: string): { kind: MentionKind; id: string; 
   let url: URL;
   try { url = new URL(raw.trim(), "https://placeholder.invalid"); } catch { return null; }
   const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
-  // /community/sdq/...
+  // COMMUNITY_PATH/...
   if (parts[0] !== "community" || !parts[1]) return null;
   const rest = parts.slice(2);
   if (rest[0] === "classroom" && rest[1]) {

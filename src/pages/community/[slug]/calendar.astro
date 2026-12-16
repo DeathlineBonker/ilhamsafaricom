@@ -515,7 +515,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
           actionFeedback(null, "Event deleted.");
         } catch (err) {
           delBtn.disabled = false;
-          alert(err instanceof Error ? err.message : "Delete failed");
+          actionFeedback(null, err instanceof Error ? err.message : "Delete failed");
         }
       }));
   }
@@ -557,7 +557,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
     .cal-chip { font-size: 10px; padding: 1px 3px; }
     .cal-dow { padding: 6px 4px; font-size: 11px; }
   }
-  .empty { opacity: 0.65; margin: 18px 2px 4px; }
+  .empty { margin: 18px 2px 4px; } /* opacity: CommunityLayout .empty (C6) */
   .up-list { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
   .event { display: flex; gap: 16px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 14px; align-items: center; }
   .event__thumb { position: relative; flex: 0 0 132px; aspect-ratio: 16 / 10; border: 0; padding: 0; border-radius: 10px; overflow: hidden; cursor: pointer; background: color-mix(in srgb, #3f5244 18%, transparent); color: inherit; font: inherit; }

@@ -1,10 +1,9 @@
 // Feed data door (Slice 2). All feed SQL lives here; pages, the member API
 // route, and plugin moderation routes call these functions only.
-import { COMMUNITY_ID } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import { bodyExcerpt, normalizeRichBody } from "./portable";
 import {
   actionLevelAllowed,
-  initialStatus,
   levelForPoints,
   levelGateMessage,
   postGate,
@@ -34,7 +33,7 @@ import { anyQuotaSet, makassarDayBounds, priorityRankSql, quotaForTier } from ".
 import { onLikeToggled } from "./gamification";
 import { notify } from "./notifications";
 import {
-  collectMemberMentions, notifyMentions, resolveMemberMentions,
+  collectMemberMentions, mentionNamesRecord, notifyMentions, resolveMemberMentions,
 } from "./member-mentions";
 
 const now = () => new Date().toISOString();
@@ -188,6 +187,35 @@ export interface FeedViewer {
   userId?: string | null; tier?: string; level?: number;
   activeMember?: boolean; staff?: boolean;
 }
+
+/** The ONE post-gate SQL clause (list + search hydration), mirroring
+ *  postGate()+resolveGate() in rules.ts exactly:
+ *  - level counts only when its gate_tier is set (legacy rows with
+ *    gate_tier NULL + gate_level 5 are open, as in PostModal);
+ *  - a per-post override opens the post in feed/search too, not only
+ *    via direct link (active members only, as gateContext enforces);
+ *  - author and staff always see their posts.
+ *  Binds: [authorId, viewerRank, viewerLevel, (overrideUserId)]. */
+export function postGateSqlClause(viewer: FeedViewer): { clause: string; binds: unknown[] } {
+  const viewerRank = viewer.staff ? 99
+    : viewer.activeMember ? 1 + tierRank(viewer.tier ?? "standard") : 0;
+  const viewerLevel = viewer.staff ? 99 : viewer.activeMember ? (viewer.level ?? 1) : 0;
+  const rankSql = (col: string) =>
+    `(CASE ${col} WHEN 'vip' THEN 3 WHEN 'premium' THEN 2 WHEN 'member' THEN 1 WHEN 'standard' THEN 1 ELSE 0 END)`;
+  const levelSql = (tierCol: string, levelCol: string) =>
+    `(CASE WHEN ${tierCol} IS NOT NULL THEN COALESCE(${levelCol},0) ELSE 0 END)`;
+  const override = viewer.activeMember && viewer.userId
+    ? ` OR EXISTS (SELECT 1 FROM community_overrides o
+         WHERE o.user_id = ? AND o.resource_type = 'post' AND o.resource_id = p.id)`
+    : "";
+  return {
+    clause: `(p.author_id = ?
+    OR (MAX(${rankSql("p.gate_tier")}, ${rankSql("c.gate_tier")}) <= ?
+        AND MAX(${levelSql("p.gate_tier", "p.gate_level")}, ${levelSql("c.gate_tier", "c.gate_level")}) <= ?)${override})`,
+    binds: [viewer.userId ?? "", viewerRank, viewerLevel,
+      ...(override ? [viewer.userId] : [])],
+  };
+}
 export async function listPosts(
   categorySlug: string | null,
   page: number,
@@ -221,20 +249,14 @@ export async function listPosts(
     ? "bm25(community_posts_fts, 0, 4.0, 1.0) ASC, p.created_at DESC"
     : feedOrder(sort);
   // Unified gate filter: locked posts never reach list/search/sitemap
-  // (title+excerpt would leak). Staff and the author always see theirs.
-  const viewerRank = viewer.staff ? 99
-    : viewer.activeMember ? 1 + tierRank(viewer.tier ?? "standard") : 0;
-  const viewerLevel = viewer.staff ? 99 : viewer.activeMember ? (viewer.level ?? 1) : 0;
-  const rankSql = (col: string) => `(CASE ${col} WHEN 'vip' THEN 3 WHEN 'premium' THEN 2 WHEN 'member' THEN 1 WHEN 'standard' THEN 1 ELSE 0 END)`;
-  const gateClause = ` AND (p.author_id = ?
-    OR (MAX(${rankSql("p.gate_tier")}, ${rankSql("c.gate_tier")}) <= ?
-        AND MAX(COALESCE(p.gate_level,0), COALESCE(c.gate_level,0)) <= ?))`;
+  // (title+excerpt would leak). One clause, shared with hydration.
+  const gate = postGateSqlClause(viewer);
   const where = "p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL"
-    + (categorySlug ? " AND c.slug = ?" : "") + searchClause + gateClause;
+    + (categorySlug ? " AND c.slug = ?" : "") + searchClause + ` AND ${gate.clause}`;
   const binds: unknown[] = [COMMUNITY_ID,
     ...(categorySlug ? [categorySlug] : []),
     ...(q && !match ? [like, like] : []),
-    viewer.userId ?? "", viewerRank, viewerLevel];
+    ...gate.binds];
   if (opts.countOnly) {
     // Capped count for tab badges: never scan past 100 matches.
     const count = await db.prepare(
@@ -274,17 +296,12 @@ export async function listPosts(
 export async function hydrateSearchPosts(ids: string[], viewer: FeedViewer = {}): Promise<PostRow[]> {
   if (!ids.length) return [];
   const db = await getDb();
-  const viewerRank = viewer.staff ? 99
-    : viewer.activeMember ? 1 + tierRank(viewer.tier ?? "standard") : 0;
-  const viewerLevel = viewer.staff ? 99 : viewer.activeMember ? (viewer.level ?? 1) : 0;
-  const rankSql = (col: string) => `(CASE ${col} WHEN 'vip' THEN 3 WHEN 'premium' THEN 2 WHEN 'member' THEN 1 WHEN 'standard' THEN 1 ELSE 0 END)`;
+  const gate = postGateSqlClause(viewer);
   const rows = await db.prepare(
     `${POST_SELECT} WHERE p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL
        AND p.id IN (${ids.map(() => "?").join(",")})
-       AND (p.author_id = ?
-         OR (MAX(${rankSql("p.gate_tier")}, ${rankSql("c.gate_tier")}) <= ?
-             AND MAX(COALESCE(p.gate_level,0), COALESCE(c.gate_level,0)) <= ?))`,
-  ).bind(COMMUNITY_ID, ...ids, viewer.userId ?? "", viewerRank, viewerLevel).all<PostRow>();
+       AND ${gate.clause}`,
+  ).bind(COMMUNITY_ID, ...ids, ...gate.binds).all<PostRow>();
   const byId = new Map((rows.results ?? []).map((r) => [r.id, r]));
   return ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
 }
@@ -583,7 +600,8 @@ export async function createPost(
     email_members?: boolean; origin?: string },
   opts: MutationOpts = {},
 ): Promise<{ id: string; slug: string; status: string; broadcast?: number;
-  broadcast_queued?: boolean }> {
+  broadcast_queued?: boolean; body: string; body_pt: string;
+  mention_names: Record<string, string | null> }> {
   const db = await getDb();
   // Stage D wave 1: membership/sanction, the ONE shared GateContext
   // (plan + level + quota + category gate + verdict all read it —
@@ -689,7 +707,7 @@ export async function createPost(
       const recipients = await mentionRecipients(rich.memberIds, {
         tier: categoryGateTier ?? "free", level: categoryGateLevel });
       await notifyMentions({ actorId: author.id, memberIds: recipients,
-        kind: "post", href: `/community/sdq/feed/${slug}`, contentKey: `post:${id}` });
+        kind: "post", href: `${COMMUNITY_PATH}/feed/${slug}`, contentKey: `post:${id}` });
     })());
   }
   if (status === "pending")
@@ -697,14 +715,16 @@ export async function createPost(
       subject: "Post waiting for approval", categoryId, excludeUserId: author.id,
       body: `A post is waiting in the moderation queue (${verdict.hold_reason || "approval required"}).`,
       dedupeKey: `queue-post:${id}` })));
-  return { id, slug, status, broadcast, broadcast_queued: broadcastQueued };
+  return { id, slug, status, broadcast, broadcast_queued: broadcastQueued,
+    body: rich.body, body_pt: rich.body_pt, mention_names: rich.mentionNames };
 }
 
 export async function createComment(
   author: { id: string; role: number },
   input: { post_id: string; parent_id?: string; body: string; body_pt?: string },
   opts: MutationOpts = {},
-): Promise<{ id: string; status: string }> {
+): Promise<{ id: string; status: string; body: string; body_pt: string;
+  mention_names: Record<string, string | null> }> {
   const db = await getDb();
   // Stage D wave 1 (see createPost): asserts, shared GateContext,
   // post row, mention resolution, parent row, and category/slowmode
@@ -763,6 +783,7 @@ export async function createComment(
   }
   const rich = await richP;
   if (!rich.body.trim()) throw new Error("Write a comment first.");
+  if (rich.body.length > 5000) throw new Error("Comment is too long — max 5,000 characters.");
   input = { ...input, body: rich.body };
   const postCat = await postCatP;
   const id = uid();
@@ -789,15 +810,15 @@ export async function createComment(
     await sideEffect(opts, (async () => {
       await notify(post.author_id, author.id, "comment",
         parentId ? "replied in your post" : "commented on your post",
-        `/community/sdq/feed/${input.post_id}`);
+        `${COMMUNITY_PATH}/feed/${input.post_id}`);
       if (parentId && parentAuthorId && parentAuthorId !== post.author_id)
         await notify(parentAuthorId, author.id, "comment", "replied to your comment",
-          `/community/sdq/feed/${input.post_id}`);
+          `${COMMUNITY_PATH}/feed/${input.post_id}`);
       if (rich.memberIds.length) {
         const gate = postGate(post);
         const recipients = await mentionRecipients(rich.memberIds, gate);
         await notifyMentions({ actorId: author.id, memberIds: recipients,
-          kind: "comment", href: `/community/sdq/feed/${input.post_id}`,
+          kind: "comment", href: `${COMMUNITY_PATH}/feed/${input.post_id}`,
           contentKey: `comment:${id}` });
       }
     })());
@@ -808,7 +829,7 @@ export async function createComment(
           recipients: [{ user_id: post.author_id, email }],
           content: { subject: "New comment on your post", heading: "New comment",
             body: "Someone commented on your post.", ctaLabel: "Read it",
-            ctaPath: `/community/sdq/feed/${input.post_id}` },
+            ctaPath: `${COMMUNITY_PATH}/feed/${input.post_id}` },
           dedupePrefix: `comment:${id}` });
     }));
   }
@@ -818,7 +839,7 @@ export async function createComment(
       excludeUserId: author.id,
       body: `A comment is waiting in the moderation queue (${verdict.hold_reason || "approval required"}).`,
       dedupeKey: `queue-comment:${id}` })));
-  return { id, status };
+  return { id, status, body: rich.body, body_pt: rich.body_pt, mention_names: rich.mentionNames };
 }
 
 export async function toggleLike(
@@ -906,7 +927,7 @@ export async function toggleLike(
   if (!existing && target) {
     await sideEffect(opts, notify(target.x, userId, "like",
       targetType === "post" ? "liked your post" : "liked your comment",
-      targetType === "post" ? `/community/sdq/feed/${targetId}` : "/community/sdq"));
+      targetType === "post" ? `${COMMUNITY_PATH}/feed/${targetId}` : COMMUNITY_PATH));
   }
   return { liked: !existing, like_count: count?.n ?? 0 };
 }
@@ -927,6 +948,8 @@ export interface QueueItem {
   // PT for the excerpt render (ED-26): moderation shows the same
   // anchors/chips members see, never the plain projection.
   excerpt_pt?: string;
+  /** Live mention labels for the excerpt render (see RichBody). */
+  mention_names?: Record<string, string | null>;
   category_label: string | null;
   post_id: string;
   post_title: string;
@@ -961,23 +984,45 @@ export function queuePage(total: number, page: number, limit = 20) {
   return { pages, current, offset: (current - 1) * limit, hasNext: current < pages, hasPrev: current > 1 };
 }
 
+/** The ONE queue-target definition (audit §3.12): pending posts +
+ *  pending comments + open-reported targets that still exist (not
+ *  deleted). Badge count, queue total, and queue page all read this
+ *  fragment so the numbers can never disagree. Scope fragments are
+ *  category-moderator restrictions (empty = staff/global). Binds, in
+ *  order: community, post-scope…, community, comment-scope…,
+ *  community, report-scope… (report scope binds its cats twice). */
+export function queueTargetsSql(postScope = "", commentScope = "", reportScope = ""): string {
+  return `SELECT 'post' AS kind, p.id AS id, p.created_at AS since, p.author_id AS author_id
+         FROM community_posts p
+        WHERE p.community_id = ? AND p.deleted_at IS NULL AND p.status = 'pending'${postScope}
+       UNION ALL
+       SELECT 'comment', cm.id, cm.created_at, cm.author_id
+         FROM community_comments cm
+        WHERE cm.community_id = ? AND cm.deleted_at IS NULL AND cm.status = 'pending'${commentScope}
+       UNION ALL
+       SELECT r.target_type, r.target_id, r.created_at,
+              COALESCE(rp.author_id, rc.author_id, '')
+         FROM community_reports r
+         LEFT JOIN community_posts rp
+           ON r.target_type = 'post' AND rp.id = r.target_id AND rp.deleted_at IS NULL
+         LEFT JOIN community_comments rc
+           ON r.target_type = 'comment' AND rc.id = r.target_id AND rc.deleted_at IS NULL
+        WHERE r.community_id = ? AND r.status = 'open'${reportScope}
+          AND (rp.id IS NOT NULL OR rc.id IS NOT NULL)`;
+}
+
 /** Staff badge count: distinct targets waiting (pending, spam-held,
- *  reported, or auto-hidden) — one door, one number. */
+ *  reported, or auto-hidden) — same definition as the queue itself,
+ *  plus open review signals (which the queue lists separately). */
 export async function pendingCounts(): Promise<{ moderation: number; quests: number }> {
   const db = await getDb();
   const row = await db.prepare(
     `SELECT
        (SELECT COUNT(*) FROM (
-          SELECT id FROM community_posts WHERE community_id = ? AND deleted_at IS NULL
-            AND (status = 'pending' OR id IN (SELECT target_id FROM community_reports
-                   WHERE community_id = ? AND target_type = 'post' AND status = 'open'))
-          UNION
-          SELECT id FROM community_comments WHERE community_id = ? AND deleted_at IS NULL
-            AND (status = 'pending' OR id IN (SELECT target_id FROM community_reports
-                   WHERE community_id = ? AND target_type = 'comment' AND status = 'open'))
+          SELECT kind, id FROM (${queueTargetsSql()}) GROUP BY kind, id
         )) AS moderation,
         (SELECT COUNT(*) FROM community_quest_submissions WHERE community_id = ? AND status = 'pending') AS quests`,
-  ).bind(COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID)
+  ).bind(COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID)
     .first<{ moderation: number; quests: number }>();
   const signals = await (await import("./evasion")).openSignalCount().catch(() => 0);
   return { moderation: (row?.moderation ?? 0) + signals, quests: row?.quests ?? 0 };
@@ -1007,16 +1052,8 @@ export async function moderationQueue(page = 1, actor?: ActorContext): Promise<M
   // Distinct waiting targets with their earliest waiting-since time.
   const countRow = await db.prepare(
     `SELECT COUNT(*) AS n FROM (
-       SELECT kind, id FROM (
-         SELECT 'post' AS kind, p.id AS id FROM community_posts p
-          WHERE p.community_id = ? AND p.deleted_at IS NULL AND p.status = 'pending'${postScope}
-         UNION ALL
-         SELECT 'comment', cm.id FROM community_comments cm
-          WHERE cm.community_id = ? AND cm.deleted_at IS NULL AND cm.status = 'pending'${commentScope}
-         UNION ALL
-         SELECT r.target_type, r.target_id FROM community_reports r
-          WHERE r.community_id = ? AND r.status = 'open'${reportScope}
-       ) GROUP BY kind, id
+       SELECT kind, id FROM (${queueTargetsSql(postScope, commentScope, reportScope)})
+       GROUP BY kind, id
      )`,
   ).bind(COMMUNITY_ID, ...scopeBinds, COMMUNITY_ID, ...scopeBinds, COMMUNITY_ID, ...scopeBinds, ...scopeBinds).first<{ n: number }>();
   const total = countRow?.n ?? 0;
@@ -1027,23 +1064,7 @@ export async function moderationQueue(page = 1, actor?: ActorContext): Promise<M
   // their post/comment), tier from the one-plan membership state.
   const targets = await db.prepare(
     `SELECT kind, id, MIN(since) AS since, MAX(author_id) AS author_id FROM (
-       SELECT 'post' AS kind, p.id AS id, p.created_at AS since, p.author_id AS author_id
-         FROM community_posts p
-        WHERE p.community_id = ? AND p.deleted_at IS NULL AND p.status = 'pending'${postScope}
-       UNION ALL
-       SELECT 'comment', cm.id, cm.created_at, cm.author_id
-         FROM community_comments cm
-        WHERE cm.community_id = ? AND cm.deleted_at IS NULL AND cm.status = 'pending'${commentScope}
-       UNION ALL
-       SELECT r.target_type, r.target_id, r.created_at,
-              COALESCE(rp.author_id, rc.author_id, '')
-         FROM community_reports r
-         LEFT JOIN community_posts rp
-           ON r.target_type = 'post' AND rp.id = r.target_id AND rp.deleted_at IS NULL
-         LEFT JOIN community_comments rc
-           ON r.target_type = 'comment' AND rc.id = r.target_id AND rc.deleted_at IS NULL
-        WHERE r.community_id = ? AND r.status = 'open'${reportScope}
-          AND (rp.id IS NOT NULL OR rc.id IS NOT NULL)
+       ${queueTargetsSql(postScope, commentScope, reportScope)}
      ) GROUP BY kind, id
      ORDER BY ${priorityRankSql(effectiveTierSql(`'${COMMUNITY_ID}'`, "author_id"))} DESC,
               since ASC, id ASC LIMIT ? OFFSET ?`,
@@ -1151,6 +1172,8 @@ export async function moderationQueue(page = 1, actor?: ActorContext): Promise<M
       author_history: historyByAuthor.get(c.author_id) ?? emptyHistory, ...base }] : [];
   });
   const signals = scoped ? [] : await (await import("./evasion")).listReviewSignals().catch(() => []);
+  const mentionNames = await mentionNamesRecord(items.map((i) => i.excerpt_pt)).catch(() => ({}));
+  for (const item of items) item.mention_names = mentionNames;
   return { posts, comments, items, total, page: current, pages, signals };
 }
 
@@ -1218,12 +1241,12 @@ export async function moderate(
     await db.prepare("UPDATE community_comments SET status = 'published', hold_reason = '' WHERE community_id = ? AND author_id = ? AND status = 'pending'").bind(COMMUNITY_ID, targetId).run();
     for (const held of heldPosts)
       await notifyStoredMentions({ actorId: targetId, body_pt: held.body_pt,
-        kind: "post", href: `/community/sdq/feed/${held.slug ?? held.id}`,
+        kind: "post", href: `${COMMUNITY_PATH}/feed/${held.slug ?? held.id}`,
         contentKey: `post:${held.id}`, defer: opts.defer,
         gate: { tier: held.gate_tier ?? "free", level: held.gate_level ?? 0 } });
     for (const held of heldComments)
       await notifyStoredMentions({ actorId: targetId, body_pt: held.body_pt,
-        kind: "comment", href: `/community/sdq/feed/${held.post_id}`,
+        kind: "comment", href: `${COMMUNITY_PATH}/feed/${held.post_id}`,
         contentKey: `comment:${held.id}`, gate: postGate(held), defer: opts.defer });
     await logAdmin(actor, "moderation.trust", targetId, "", opts.reason ?? "");
   } else if (targetType === "post" || targetType === "comment") {
@@ -1247,7 +1270,7 @@ export async function moderate(
       category_gate_tier?: string | null; category_gate_level?: number | null }>();
     if (opts.actorContext && !canModerateCategory(opts.actorContext, row?.category_id ?? null))
       throw new Error("This content is outside your moderator category.");
-    const href = `/community/sdq/feed/${row?.slug ?? row?.post_id ?? targetId}`;
+    const href = `${COMMUNITY_PATH}/feed/${row?.slug ?? row?.post_id ?? targetId}`;
     if (action === "restore") {
       // Deliberate restore of hidden content: back to published, no
       // trust farming, reports resolved as dismissed (kept).
@@ -1374,8 +1397,12 @@ export async function hiddenContent(page = 1, actor?: ActorContext) {
        LEFT JOIN community_categories c ON c.id = p.category_id
        WHERE cm.community_id = ? AND cm.status = 'hidden'${commentScope}
      ) ORDER BY created_at DESC LIMIT ? OFFSET ?`,
-  ).bind(COMMUNITY_ID, ...binds, COMMUNITY_ID, ...binds, limit, offset).all();
-  return { items: rows.results ?? [], total, page: current, pages };
+  ).bind(COMMUNITY_ID, ...binds, COMMUNITY_ID, ...binds, limit, offset)
+    .all<{ excerpt_pt?: string; mention_names?: Record<string, string | null> }>();
+  const items = rows.results ?? [];
+  const names = await mentionNamesRecord(items.map((i) => i.excerpt_pt)).catch(() => ({}));
+  for (const item of items) item.mention_names = names;
+  return { items, total, page: current, pages };
 }
 
 // Staff pin/unpin from the member surface (Skool: owner pins from feed).
@@ -1478,7 +1505,8 @@ async function editVerdict(
 export async function editComment(
   userId: string, commentId: string, body: string, role = 0, body_pt?: string,
   opts: MutationOpts = {},
-): Promise<{ ok: boolean; status?: string }> {
+): Promise<{ ok: boolean; status?: string; body?: string; body_pt?: string;
+  mention_names?: Record<string, string | null> }> {
   const text = body.trim();
   if (!text || text.length > 2000) return { ok: false };
   await assertCanWrite({ id: userId, role });
@@ -1511,10 +1539,11 @@ export async function editComment(
     await sideEffect(opts, (async () => {
       const recipients = await mentionRecipients(fresh, postGate(row));
       await notifyMentions({ actorId: userId, memberIds: recipients, kind: "comment",
-        href: `/community/sdq/feed/${row.post_id}`, contentKey: `comment:${commentId}` });
+        href: `${COMMUNITY_PATH}/feed/${row.post_id}`, contentKey: `comment:${commentId}` });
     })());
   }
-  return { ok: true, status: verdict.status };
+  return { ok: true, status: verdict.status, body: rich.body,
+    body_pt: rich.body_pt, mention_names: rich.mentionNames };
 }
 export async function deleteComment(userId: string, role: number, commentId: string): Promise<boolean> {
   const db = await getDb();
@@ -1568,7 +1597,7 @@ export async function editPost(
     await sideEffect(opts, (async () => {
       const recipients = await mentionRecipients(fresh, postGate(row));
       await notifyMentions({ actorId: userId, memberIds: recipients, kind: "post",
-        href: `/community/sdq/feed/${row.slug ?? input.post_id}`,
+        href: `${COMMUNITY_PATH}/feed/${row.slug ?? input.post_id}`,
         contentKey: `post:${input.post_id}` });
     })());
   }

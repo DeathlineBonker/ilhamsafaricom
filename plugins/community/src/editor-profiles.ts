@@ -130,6 +130,34 @@ export function starterKitSwitches(profile: EditorProfile): {
   };
 }
 
+/** Per-surface submit caps (the server limit for that surface, which
+ *  is often below the profile PT cap): the editor counter must promise
+ *  only what submit accepts. Keys are data-surface values; "about"
+ *  (review) and "quests" (submission) keep their draft-identity names.
+ *  Sources: comment schema 5,000 / editComment 2,000 / review 1,000 /
+ *  quest submission 5,000 / event+quest description schema 4,000 /
+ *  course description schema 2,000 / post schema 10,000. */
+export const SURFACE_MAX_CHARS: Record<string, number> = {
+  composer: 10_000,
+  post: 10_000,
+  comment: 5_000,
+  "comment-edit": 2_000,
+  about: 1_000,
+  quests: 5_000,
+  event: 4_000,
+  "course-description": 2_000,
+  "event-description": 4_000,
+  "quest-description": 4_000,
+};
+
+/** Effective editor limit: profile cap narrowed by the surface cap. */
+export function surfaceMaxChars(
+  profile: EditorProfile, surface?: string | null,
+): number {
+  const cap = surface ? SURFACE_MAX_CHARS[surface] : undefined;
+  return cap ? Math.min(profile.maxChars, cap) : profile.maxChars;
+}
+
 export interface CharCountState {
   count: number;
   limit: number;
@@ -140,8 +168,10 @@ export interface CharCountState {
 }
 
 /** ED-38: counter state; visible only when approaching the limit. */
-export function charCountState(count: number, profile: EditorProfile): CharCountState {
-  const limit = profile.maxChars;
+export function charCountState(
+  count: number, profile: EditorProfile, surface?: string | null,
+): CharCountState {
+  const limit = surfaceMaxChars(profile, surface);
   return {
     count,
     limit,

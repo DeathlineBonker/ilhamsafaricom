@@ -7,7 +7,7 @@
 // still enforce membership/tier/level gates per user. Identity is only
 // ctx.user; no write schema accepts an actor user_id.
 import { z } from "astro/zod";
-import { postImageUrlSchema } from "../rules";
+import { isSafeUrl, postImageUrlSchema } from "../rules";
 import { errorResult, resolveCaller } from "./guard";
 import { memberReadHandlers, type MemberReadTool } from "./member-read";
 import { sensitiveHandlers, SENSITIVE_ACTIONS, type SensitiveTool } from "./sensitive";
@@ -241,7 +241,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     body: z.string().trim().max(5000).optional(),
     body_pt: bodyPt,
     link_url: z.string().trim().max(500)
-      .regex(/^https:\/\//, "Link must start with https://").optional(),
+      .refine((v) => isSafeUrl(v, { httpsOnly: true }), "Link must start with https://").optional(),
     reason,
   }).strict().refine(
     (v) => !!(v.body?.trim() || v.body_pt || v.link_url),
@@ -292,8 +292,8 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     ends_at: z.string().trim().min(1).max(40),
     timezone: z.string().trim().min(1).max(60).optional(),
     location: z.string().trim().max(300).optional(),
-    join_url: z.string().trim().max(500).optional(),
-    cover_url: z.string().trim().max(500).optional(),
+    join_url: z.string().trim().max(500).refine((v) => isSafeUrl(v, { httpsOnly: true }), "Join link must start with https://").optional(),
+    cover_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Cover must be an http(s) or site-relative URL").optional(),
     required_tier: tierSlot.optional(),
     gate_tier: gateTier.optional(),
     gate_level: gateLevel,
@@ -306,7 +306,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     description: z.string().trim().max(2000).optional(),
     description_pt: bodyPt,
     required_tier: tierSlot.optional(),
-    cover_url: z.string().trim().max(500).optional(),
+    cover_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Cover must be an http(s) or site-relative URL").optional(),
     status: publishStatus,
     reason,
   }).strict(),

@@ -1143,7 +1143,7 @@ export interface PortableRenderOptions {
   /** Live member-mention labels (ED-20): id -> current display name, or
    *  null when the member is no longer active (render plain @label text,
    *  not a dead chip). Ids absent from the map keep their stored label. */
-  mentionNames?: ReadonlyMap<string, string | null>;
+  mentionNames?: ReadonlyMap<string, string | null> | Record<string, string | null>;
   /** ED-25: "facade" renders a thumbnail link; no iframe until clicked. */
   youtube?: "iframe" | "facade";
   /** ED-32: "kind:id" keys of gated resource mentions (lock prefix). */
@@ -1160,8 +1160,11 @@ function inlineToHtml(
   for (const child of children ?? []) {
     if (child._type === "mention") {
       const isResource = !!(child.kind && RESOURCE_KINDS.includes(child.kind));
-      const live = !isResource && opts?.mentionNames?.has(child.id)
-        ? opts.mentionNames.get(child.id) : undefined;
+      const names = opts?.mentionNames;
+      const live = !isResource && names
+        && (names instanceof Map ? names.has(child.id) : child.id in names)
+        ? (names instanceof Map ? names.get(child.id)
+          : (names as Record<string, string | null>)[child.id]) : undefined;
       if (live === null) { out += esc(`@${child.label}`); continue; }
       const locked = isResource && !!opts?.lockedMentions?.has(`${child.kind}:${child.id}`);
       const label = (locked ? "🔒 " : "") + (isResource ? child.label : `@${live ?? child.label}`);

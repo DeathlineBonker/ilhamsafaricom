@@ -3,6 +3,10 @@
 // preview, so what the owner previews is exactly what members hit.
 // Holds only — never deletes, never bans. Staff are exempt (caller).
 import { checkSpam, countLinks, parseWatchedWords } from "./spam";
+import { countMentions } from "./rules";
+
+// One mention counter lives in rules.ts (sandbox + AutoMod agree).
+export { countMentions };
 
 export const SHORTENER_DOMAINS = [
   "bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "is.gd", "buff.ly",
@@ -58,11 +62,6 @@ export function extractDomains(text: string): string[] {
 
 export const domainMatches = (domain: string, blocked: string) =>
   domain === blocked || domain.endsWith(`.${blocked}`);
-
-export function countMentions(text: string): number {
-  // @name mentions; emails (name@host) do not count (preceded by word char).
-  return (text.match(/(?<![\w@])@[A-Za-z0-9_][A-Za-z0-9_.-]{0,30}/g) ?? []).length;
-}
 
 /** Normalized text for duplicate detection: case/punct/URL/space-insensitive. */
 export function normalizeForDuplicate(text: string): string {

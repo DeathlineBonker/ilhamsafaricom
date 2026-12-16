@@ -3,10 +3,12 @@
 import { COMMUNITY_ID } from "./constants";
 import { assertActiveMember, getDb, logAdmin } from "./store";
 import { normalizeRichBody } from "./portable";
+import { mentionNamesRecord, resolveMemberMentions } from "./member-mentions";
 
 export interface Review {
   id: string; user_id: string; author_name: string; author_avatar_url?: string;
   rating: number; body: string; body_pt?: string; status: string; created_at: string;
+  mention_names?: Record<string, string | null>;
 }
 export type ReviewSort = "top" | "recent";
 export const reviewOrder = (sort: ReviewSort) =>
@@ -26,7 +28,14 @@ export async function listReviews(includeHidden = false, sort: ReviewSort = "top
     ).bind(COMMUNITY_ID, REVIEWS_PER_PAGE, (Math.max(1, page) - 1) * REVIEWS_PER_PAGE).all<Review>(),
   ]);
   const count = agg?.n ?? 0;
-  return { reviews: rows.results ?? [], average: agg?.avg ?? 0, count,
+  const reviews = rows.results ?? [];
+  // Manage render needs live mention labels; public About renders via
+  // RichBody (its own lookup), so only the admin list pays for this.
+  if (includeHidden) {
+    const names = await mentionNamesRecord(reviews.map((r) => r.body_pt)).catch(() => ({}));
+    for (const r of reviews) r.mention_names = names;
+  }
+  return { reviews, average: agg?.avg ?? 0, count,
     page: Math.max(1, page), pages: Math.max(1, Math.ceil(count / REVIEWS_PER_PAGE)) };
 }
 export async function submitReview(user: { id: string; role?: number }, rating: number, body: string, body_pt?: string) {
@@ -34,7 +43,11 @@ export async function submitReview(user: { id: string; role?: number }, rating: 
   const userId = user.id;
   const r = Math.round(rating);
   if (!(r >= 1 && r <= 5)) throw new Error("Rating must be 1-5");
-  const rich = normalizeRichBody(body.trim().slice(0, 1000), body_pt, "member"); const text = rich.body.slice(0, 1000);
+  const rich = await resolveMemberMentions(
+    normalizeRichBody(body.trim(), body_pt, "member"));
+  if (rich.body.length > 1000)
+    throw new Error("Review is too long — max 1,000 characters.");
+  const text = rich.body;
   const db = await getDb();
   const now = new Date().toISOString();
   await db.prepare(
@@ -42,7 +55,7 @@ export async function submitReview(user: { id: string; role?: number }, rating: 
      VALUES (?, ?, ?, ?, ?, ?, 'visible', ?, ?)
      ON CONFLICT(community_id, user_id) DO UPDATE SET rating = excluded.rating, body = excluded.body, body_pt = excluded.body_pt, updated_at = excluded.updated_at`,
   ).bind(crypto.randomUUID(), COMMUNITY_ID, userId, r, text, rich.body_pt, now, now).run();
-  return { ok: true };
+  return { ok: true, body: text, body_pt: rich.body_pt, mention_names: rich.mentionNames };
 }
 export async function setReviewStatus(id: string, status: "visible" | "hidden", actor = "admin", reason = "") {
   const db = await getDb();

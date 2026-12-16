@@ -580,7 +580,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       <input value={form.title} maxLength={200} autoFocus={!form.id}
         onChange={(e) => setForm({ ...form, title: e.target.value })} />
       <label>Description</label>
-      <WysiwygField label="Course description" placeholder="What will members learn? Type / for commands"
+      <WysiwygField surface="course-description" label="Course description" placeholder="What will members learn? Type / for commands"
         value={form.description} valuePt={form.description_pt}
         onChange={(description, description_pt) => setForm({ ...form, description, description_pt })} />
       <MediaPicker label="Cover image" value={form.cover_url}

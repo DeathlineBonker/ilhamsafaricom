@@ -15,7 +15,7 @@
 // loaded dynamically inside createCommunityOrder, so the community
 // plugin entry bundle does not pull the payment provider stack in, and
 // nothing here is imported by tiers/store/payment.
-import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH, formatIdr } from "./constants";
 import {
   TIER_LABELS, dailyPrice, durationLabel, offerDailyPrice, planTransition,
   planBenefitLines, requireExplicitDuration, soldPlanSlots, tierRank,
@@ -163,7 +163,7 @@ export async function createCommunityOrder(
   void import("./email").then((m) => m.notifyMemberMandatory({ userId: user.id,
     email: user.email ?? undefined, kind: "order_created",
     subject: "Payment instructions for your order",
-    body: `Your ${TIER_LABELS[slot]} order is Rp${Number(offer.price_idr).toLocaleString("id-ID")}. Open the payment page to choose how to pay — bank transfer shows the exact total (including a unique code) and account there. The order expires at ${String((order as any).expires_at ?? "").slice(0, 16).replace("T", " ")} UTC.`,
+    body: `Your ${TIER_LABELS[slot]} order is ${formatIdr(Number(offer.price_idr))}. Open the payment page to choose how to pay — bank transfer shows the exact total (including a unique code) and account there. The order expires at ${String((order as any).expires_at ?? "").slice(0, 16).replace("T", " ")} UTC.`,
     ctaLabel: "Open payment page", ctaPath: `/pay/${order.id}`,
     dedupeKey: `order-created:${order.id}` })).catch(() => {});
   return order;
@@ -271,7 +271,8 @@ export async function fulfillCommunityOrder(order: ConfirmedOrder, actor: string
     const email = (order as any).email || m?.email;
     if (email) await notifyPlanActive({ userId: grant.userId, email, tierLabel: TIER_LABELS[grant.slot], orderId: order.id }).catch(()=>0);
     const { notify } = await import("./notifications");
-    await notify(grant.userId, "system", "plan", `Your ${TIER_LABELS[grant.slot]} plan is active`, `${COMMUNITY_PATH}/plans`); }
+    await notify(grant.userId, "system", "plan", `Your ${TIER_LABELS[grant.slot]} plan is active`, `${COMMUNITY_PATH}/plans`,
+      { dedupeKey: `plan-active:${order.id}` }); }
   // Simple referral: first paid order pays the sharer (best-effort,
   // never fails fulfillment; claim is atomic + retry-safe).
   await import("./referral").then((m) => m.rewardReferral(grant.userId, grant.slot, order.id)).catch(() => false);
@@ -302,7 +303,8 @@ export async function refundCommunityOrder(order: ConfirmedOrder, actor: string)
   if (email) { const { notifyRefund } = await import("./email");
     await notifyRefund({ userId: grant.userId, email, orderId: order.id }).catch(()=>0); }
   { const { notify } = await import("./notifications");
-    await notify(grant.userId, "system", "plan", "Your order was refunded and its access removed", `${COMMUNITY_PATH}/plans`); }
+    await notify(grant.userId, "system", "plan", "Your order was refunded and its access removed", `${COMMUNITY_PATH}/plans`,
+      { dedupeKey: `refund:${order.id}` }); }
   await import("./referral").then((m) => m.revokeReferralForOrder(order.id)).catch(() => {});
 }
 export async function rejectCommunityProof(order: ConfirmedOrder): Promise<void> {

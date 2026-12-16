@@ -1,6 +1,6 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
-import { avatarUrlFromIdentity, isPrivateGate, relativeTime, safeAvatarUrl, validateCommunityUpdate } from "../src/rules";
+import { avatarUrlFromIdentity, relativeTime, safeAvatarUrl, validateCommunityUpdate } from "../src/rules";
 
 describe("validateCommunityUpdate", () => {
   test("accepts a name and description, trims whitespace", () => {
@@ -26,11 +26,6 @@ describe("validateCommunityUpdate", () => {
   });
 });
 
-describe("isPrivateGate", () => {
-  test("private + visitor is gated", () => expect(isPrivateGate("private", null)).toBe(true));
-  test("private + signed-in is open", () => expect(isPrivateGate("private", { id: "u1" })).toBe(false));
-  test("public + visitor is open", () => expect(isPrivateGate("public", null)).toBe(false));
-});
 describe("relativeTime", () => {
   const now = new Date("2026-12-12T12:00:00Z").getTime();
   test("minutes/hours/days", () => {

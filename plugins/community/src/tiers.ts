@@ -2,9 +2,9 @@
 // One active plan per member (v17): the membership row holds the plan
 // (tier + expiry + optional pending downgrade + price basis); the
 // grants table is the ledger/history of purchases and grants.
-import { COMMUNITY_ID } from "./constants";
+import { COMMUNITY_ID, formatIdr } from "./constants";
 import {
-  TIER_SLOTS, canAccess, dailyPrice, levelForPoints, offerDailyPrice,
+  TIER_SLOTS, dailyPrice, levelForPoints, offerDailyPrice,
   planTransition, requireExplicitDuration, requireOfferDuration, resolvePlan,
   tierRank,
   type OfferRow, type PlanState, type PlanTransition, type ResolvedPlan,
@@ -33,7 +33,9 @@ export async function listTiers(): Promise<TierRow[]> {
 
 export async function updateTier(
   slot: TierSlot,
-  fields: { price_label?: string; price_idr?: number; benefits?: string; active?: boolean; benefit_hidden?: string[] },
+  // community_tiers.price_idr is legacy/dead (checkout reads offers);
+  // it is deliberately not writable here anymore.
+  fields: { price_label?: string; benefits?: string; active?: boolean; benefit_hidden?: string[] },
   actor = "admin", reason = "",
 ): Promise<TierRow[]> {
   if (slot === "standard" && fields.active === false)
@@ -44,7 +46,6 @@ export async function updateTier(
     .prepare(
       `UPDATE community_tiers SET
          price_label = COALESCE(?, price_label),
-         price_idr = COALESCE(?, price_idr),
          benefits = COALESCE(?, benefits),
          benefit_hidden = COALESCE(?, benefit_hidden),
          active = COALESCE(?, active)
@@ -52,7 +53,6 @@ export async function updateTier(
     )
     .bind(
       fields.price_label ?? null,
-      fields.price_idr ?? null,
       fields.benefits ?? null,
       fields.benefit_hidden === undefined ? null : JSON.stringify(fields.benefit_hidden),
       fields.active === undefined ? null : fields.active ? 1 : 0,
@@ -60,7 +60,10 @@ export async function updateTier(
       slot,
     )
     .run();
-  await logAdmin(actor, "tier.update", slot, JSON.stringify(fields).slice(0, 500), reason);
+  await logAdmin(actor, "tier.update", slot, JSON.stringify({
+    price_label: fields.price_label, benefits: fields.benefits,
+    active: fields.active, benefit_hidden: fields.benefit_hidden,
+  }).slice(0, 500), reason);
   return listTiers();
 }
 
@@ -100,7 +103,7 @@ export async function upsertOffer(
      ON CONFLICT(id) DO UPDATE SET tier=excluded.tier,duration_days=excluded.duration_days,
        price_idr=excluded.price_idr,active=excluded.active`,
   ).bind(id, COMMUNITY_ID, o.tier, duration, o.price_idr, o.active === false ? 0 : 1).run();
-  await logAdmin(actor, "offer.upsert", id, `${o.tier} ${o.duration_days ?? "lifetime"} Rp${o.price_idr}`, reason);
+  await logAdmin(actor, "offer.upsert", id, `${o.tier} ${o.duration_days ?? "lifetime"} ${formatIdr(o.price_idr)}`, reason);
   return listOffers();
 }
 export async function deleteOffer(id: string, actor = "admin", reason = "") {
@@ -433,19 +436,6 @@ export async function setOverride(
     subject: grant ? "Extra access granted" : "Extra access removed",
     body: grant ? "An admin granted you access to a specific resource." : "An admin removed your access to a specific resource." })).catch(() => {});
   return listTiers();
-}
-
-// The one access check every gated resource uses (courses, events, ...).
-export async function checkAccess(
-  userId: string,
-  requiredTier: TierSlot,
-  resourceType: string,
-  resourceId: string,
-): Promise<boolean> {
-  const ctx = await gateContext(userId);
-  // P0: no active membership = no access at all.
-  if (!ctx.activeMember) return false;
-  return canAccess(ctx.tier, requiredTier, ctx.overrides.has(`${resourceType}:${resourceId}`));
 }
 
 // Batch: all override resource ids of one type for a user.

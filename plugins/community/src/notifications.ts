@@ -1,7 +1,7 @@
 // In-app notifications + member reports (P2). One table each, created in
 // schema v6. Notifications are best-effort: a failed insert never breaks
 // the action that triggered it.
-import { COMMUNITY_ID } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import { getDb, assertActiveMember, logAdmin, type DeferFn } from "./store";
 
 const uid = () => crypto.randomUUID();
@@ -12,15 +12,21 @@ export type NotificationKind = "comment" | "like" | "mention" | "quest_review" |
 export async function notify(
   userId: string, actorId: string, kind: NotificationKind,
   text: string, href: string,
+  opts: { dedupeKey?: string } = {},
 ): Promise<void> {
   if (!userId || userId === actorId) return;
   try {
     const db = await getDb();
+    // Optional dedupeKey: retry-safe callers (payment fulfillment,
+    // refund, proof-reject) pass a stable key per event; the partial
+    // unique index (community_id, user_id, dedupe_key) makes a replay
+    // a no-op instead of a second bell entry. No key = always insert.
     await db.prepare(
-      `INSERT INTO community_notifications
-         (id, community_id, user_id, actor_id, kind, text, href, read_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
-    ).bind(uid(), COMMUNITY_ID, userId, actorId, kind, text.slice(0, 300), href, now()).run();
+      `INSERT OR IGNORE INTO community_notifications
+         (id, community_id, user_id, actor_id, kind, text, href, read_at, created_at, dedupe_key)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+    ).bind(uid(), COMMUNITY_ID, userId, actorId, kind, text.slice(0, 300), href, now(),
+      opts.dedupeKey?.slice(0, 200) || null).run();
   } catch { /* best effort */ }
 }
 
@@ -140,8 +146,8 @@ export async function reportContent(
     await logAdmin("system", "moderation.auto-hide", `${targetType}:${targetId}`,
       `weight ${total?.w ?? 0}`, cleanReason);
     const href = targetType === "post"
-      ? `/community/sdq/feed/${(target as { slug?: string | null }).slug ?? targetId}`
-      : `/community/sdq/feed/${(target as { post_id?: string }).post_id ?? ""}`;
+      ? `${COMMUNITY_PATH}/feed/${(target as { slug?: string | null }).slug ?? targetId}`
+      : `${COMMUNITY_PATH}/feed/${(target as { post_id?: string }).post_id ?? ""}`;
     const note = notify(target.author_id, reporter.id, "moderation",
       `Your ${targetType} was hidden after member reports and is waiting for moderator review.`, href);
     if (opts.defer) opts.defer(note); else await note;

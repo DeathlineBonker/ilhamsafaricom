@@ -206,10 +206,10 @@ describe("derived benefits (promised = unlocked)", () => {
     expect(b.standard.counts).toMatchObject({ course: 1, quest: 0, event: 1, category: 1, post: 0 });
     expect(b.premium.counts).toMatchObject({ course: 2, quest: 1, category: 1, post: 1, lesson: 0 });
     expect(b.vip.counts).toMatchObject({ course: 3, category: 2 });
-    expect(b.standard.lines.join(" ")).not.toContain("Deep Work");
-    expect(b.premium.lines.join(" ")).toContain("Deep Work");
-    expect(b.vip.lines.join(" ")).toContain("VIP Studio (Level 3)");
-    expect(b.premium.lines.join(" ")).toContain("Ship it (Level 2)");
+    expect(b.standard.names.course.join(" ")).not.toContain("Deep Work");
+    expect(b.premium.names.course).toContain("Deep Work");
+    expect(b.vip.names.course).toContain("VIP Studio (Level 3)");
+    expect(b.premium.names.quest).toContain("Ship it (Level 2)");
   });
   test("matrix + plans wiring exists", () => {
     expect(src("plugins/community/src/admin/ResourcesTab.tsx")).toContain("resource × tier");

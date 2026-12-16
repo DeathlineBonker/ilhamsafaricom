@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { longDate, dateTime } from "../dates";
 import { call, callCached } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
+import { tierRank } from "../constants";
 import type { CourseRow, MemberDetail, MemberListResult } from "../rules";
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 
@@ -543,9 +544,8 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                     .filter((c) => !courseSearch.trim() ||
                       c.title.toLowerCase().includes(courseSearch.trim().toLowerCase()))
                     .map((c) => {
-                      const rank = (t: string) => (t === "vip" ? 2 : t === "premium" ? 1 : 0);
                       const already = detail.overrides.some((o) => o.resource_id === c.id) ||
-                        rank(detail.tier) >= rank(c.required_tier);
+                        tierRank(detail.tier) >= tierRank(c.required_tier);
                       return (
                         <label key={c.id}
                           className={`cm-pickrow${grantPick === c.id ? " cm-pickrow--on" : ""}${already ? " cm-pickrow--off" : ""}`}>

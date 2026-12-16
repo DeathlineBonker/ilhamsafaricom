@@ -12,6 +12,8 @@ export function WysiwygField(props: {
   onChange: (text: string, ptJson: string) => void;
   placeholder?: string;
   label?: string;
+  /** data-surface for the per-surface editor limit (editor-profiles). */
+  surface?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const editor = useRef<Wysiwyg | null>(null);
@@ -24,6 +26,7 @@ export function WysiwygField(props: {
     ref.current.dataset.wys = "";
     ref.current.dataset.hint = "";
     ref.current.dataset.profile = "admin";
+    if (props.surface) ref.current.dataset.surface = props.surface;
     ref.current.dataset.label = props.label ?? "Description";
     ref.current.dataset.placeholder = props.placeholder ?? "Write… type / for commands";
     if (props.valuePt) ref.current.dataset.pt = props.valuePt;

@@ -169,6 +169,7 @@ export async function getLessonBody(
 export async function createCourse(input: {
   title: string; description?: string; description_pt?: string; required_tier: TierSlot; cover_url?: string; status?: string;
 }): Promise<{ id: string }> {
+  if (input.cover_url && !isSafeUrl(input.cover_url)) throw new Error("Cover must be an http(s) or site-relative URL");
   const db = await getDb();
   const id = crypto.randomUUID();
   // ED-36: client PT validated as admin; plain is its projection.
@@ -291,6 +292,7 @@ export async function updateCourse(
   id: string,
   input: { title: string; description?: string; description_pt?: string; required_tier: TierSlot; cover_url?: string; status?: string },
 ): Promise<{ id: string }> {
+  if (input.cover_url && !isSafeUrl(input.cover_url)) throw new Error("Cover must be an http(s) or site-relative URL");
   const db = await getDb();
   const rich = normalizeRichBody(input.description ?? "", input.description_pt, "admin");
   // Gate Stage 2: gate.set owns gate_*; a course-form save must never

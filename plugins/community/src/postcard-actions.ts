@@ -1,6 +1,7 @@
 // Shared PostCard actions (feed + search): overflow menu, pin/unpin,
 // edit link is plain navigation, delete, report, like. One implementation
 // so every card menu behaves the same, pinned or not.
+import { COMMUNITY_PATH } from "./constants";
 import { clearMenuPosition, placeMenu } from "./menu-position";
 async function postAction(body: Record<string, unknown>): Promise<Response | null> {
   return fetch("/api/community/feed", {
@@ -15,14 +16,26 @@ async function postAction(body: Record<string, unknown>): Promise<Response | nul
  *  sends the visitor to sign in (returning here); other errors toast. */
 export function actionFeedback(res: Response | null, fallback = "Something went wrong. Try again."): void {
   if (res?.status === 401) {
-    location.href = `/community/sdq/sign-in?returnTo=${encodeURIComponent(location.pathname + location.search)}`;
+    location.href = `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(location.pathname + location.search)}`;
     return;
   }
   const toast = document.createElement("div");
   toast.setAttribute("role", "status");
   toast.textContent = fallback;
-  toast.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;background:#1c1a18;color:#fff;padding:12px 18px;border-radius:999px;font-size:14px;font-weight:600;box-shadow:0 10px 30px rgb(0 0 0/.25);max-width:calc(100vw - 32px);text-align:center";
-  document.body.appendChild(toast);
+  toast.style.cssText = "position:fixed;inset:auto;left:50%;bottom:24px;margin:0;transform:translateX(-50%);z-index:60;background:#1c1a18;color:#fff;padding:12px 18px;border:0;border-radius:999px;font-size:14px;font-weight:600;box-shadow:0 10px 30px rgb(0 0 0/.25);max-width:calc(100vw - 32px);text-align:center";
+  // A body toast can never paint above a native <dialog> top layer.
+  // Popover puts the toast in the top layer too (above the dialog,
+  // survives the dialog closing); fallback mounts inside the open
+  // dialog so it is at least visible while the modal is up.
+  const pop = toast as HTMLElement & { showPopover?: () => void };
+  if (typeof pop.showPopover === "function") {
+    toast.setAttribute("popover", "manual");
+    document.body.appendChild(toast);
+    try { pop.showPopover(); } catch { /* already showing */ }
+  } else {
+    const open = document.querySelectorAll("dialog[open]");
+    (open[open.length - 1] ?? document.body).appendChild(toast);
+  }
   window.setTimeout(() => toast.remove(), 3600);
 }
 export async function errorText(res: Response | null, fallback: string): Promise<string> {

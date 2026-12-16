@@ -199,9 +199,9 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
           const bodyPt = wrap.querySelector<HTMLInputElement>("input[name=body_pt]")?.value ?? "";
           const res = await api({ action: "edit-comment", comment_id: editBtn.dataset.editComment, body: next, body_pt: bodyPt });
           if (res?.ok) {
-            const out = (await res.clone().json().catch(() => null)) as { status?: string } | null;
+            const out = (await res.clone().json().catch(() => null)) as { status?: string; body?: string; body_pt?: string; mention_names?: Record<string, string | null> } | null;
             if (out?.status === "pending") { restore(); actionFeedback(res, "Your edit is waiting for moderator approval."); }
-            else restore(renderBodyHtml(next, bodyPt), next, bodyPt);
+            else restore(renderBodyHtml(out?.body ?? next, out?.body_pt ?? bodyPt, { mentionNames: out?.mention_names }), out?.body ?? next, out?.body_pt ?? bodyPt);
             invalidate();
           } else { restore(); actionFeedback(res, "Edit failed. Try again."); }
           editBtn.disabled = false;
@@ -242,6 +242,8 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
       const para = document.createElement("div");
       para.className = "rich-body comment__body";
       para.dataset.raw = bodyText; para.dataset.rawPt = bodyPt;
+      // Pre-server optimistic paint only; on publish it is re-rendered
+      // above from the server-resolved PT + live mention_names.
       para.innerHTML = renderBodyHtml(bodyText, bodyPt);
       const inner = document.createElement("div");
       inner.appendChild(who); inner.appendChild(para);
@@ -253,8 +255,14 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
       else form.parentNode?.insertBefore(div, form);
       const res = await api({ action: "create-comment", post_id: form.dataset.post,
         parent_id: data.get("parent_id") || undefined, body: bodyText, body_pt: bodyPt });
-      const out = (await res?.clone().json().catch(() => ({}))) as { status?: string; error?: string } | null;
+      const out = (await res?.clone().json().catch(() => ({}))) as { status?: string; error?: string; body?: string; body_pt?: string; mention_names?: Record<string, string | null> } | null;
       if (res?.ok && out?.status === "published") {
+        // Server-resolved PT + live mention names replace the
+        // optimistic render (departed mentions already plain there).
+        if (out.body_pt) {
+          para.innerHTML = renderBodyHtml(out.body ?? bodyText, out.body_pt, { mentionNames: out.mention_names });
+          para.dataset.raw = out.body ?? bodyText; para.dataset.rawPt = out.body_pt;
+        }
         form.reset(); editor?.clear(); clearReply(form); note.hidden = true; invalidate();
       } else {
         div.remove();

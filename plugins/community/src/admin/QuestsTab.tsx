@@ -143,7 +143,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
           <p className="cm-review-head">
             <strong>{sub.display_name || "Member"}</strong> · {sub.quest_title} · +{sub.quest_points} pts
           </p>
-          {sub.body && <div className="cm-review-body rich-body" dangerouslySetInnerHTML={{ __html: renderBodyHtml(sub.body, sub.body_pt) }} />}
+          {sub.body && <div className="cm-review-body rich-body" dangerouslySetInnerHTML={{ __html: renderBodyHtml(sub.body, sub.body_pt, { mentionNames: (sub as { mention_names?: Record<string, string | null> }).mention_names }) }} />}
           {sub.link_url && (
             <p><a href={sub.link_url} target="_blank" rel="noreferrer">{sub.link_url} ↗</a></p>
           )}
@@ -184,7 +184,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
             </div>
             <div className="cm-field cm-field--wide">
               <label>What must they make? (description)</label>
-              <WysiwygField label="Quest description" placeholder="What must they make? Type / for commands"
+              <WysiwygField surface="quest-description" label="Quest description" placeholder="What must they make? Type / for commands"
                 value={draft.description} valuePt={draft.description_pt}
                 onChange={(description, description_pt) => edit({ description, description_pt })} />
             </div>
