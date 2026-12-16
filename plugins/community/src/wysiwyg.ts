@@ -426,28 +426,14 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
   const hiddenPt = document.createElement("input");
   hiddenPt.type = "hidden";
   if (name) hiddenPt.name = `${name}_pt`;
-  // One "+" insert button (D2) + first-time hint + shortcut help (ED-12).
+  // Slash "/" is the insert door; bar carries only the hint.
   const bar = document.createElement("div");
   bar.className = "wys__bar";
-  const plusBtn = document.createElement("button");
-  plusBtn.type = "button";
-  plusBtn.textContent = "+";
-  plusBtn.title = "Insert image, video, link, mention…";
-  plusBtn.setAttribute("aria-label", "Insert image, video, link, mention");
-  plusBtn.setAttribute("aria-haspopup", "listbox");
   const hint = document.createElement("p");
   hint.className = "wys__hint";
   hint.textContent = "Type / to add image, video or link · @ to mention a member";
-  const helpBtn = document.createElement("button");
-  helpBtn.type = "button";
-  helpBtn.textContent = "?";
-  helpBtn.title = "Keyboard shortcuts";
-  helpBtn.setAttribute("aria-label", "Keyboard shortcuts");
-  helpBtn.setAttribute("aria-expanded", "false");
-  bar.appendChild(plusBtn);
   if (root.dataset.hint !== undefined) bar.appendChild(hint);
   else hint.remove();
-  bar.appendChild(helpBtn);
   const live = document.createElement("span");
   live.className = "wys__sr";
   live.setAttribute("aria-live", "polite");
@@ -592,7 +578,6 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     const cleanup = panelCleanup;
     panelCleanup = null;
     cleanup();
-    helpBtn.setAttribute("aria-expanded", "false");
     if (restoreFocus) {
       if (saved) editor.chain().focus().setTextSelection(saved).run();
       else editor.commands.focus();
@@ -1375,35 +1360,6 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     onSelectionUpdate: () => { refreshBubble(); refreshAltPanel(); },
   });
 
-  plusBtn.addEventListener("click", () => insertTrigger("/"));
-  helpBtn.addEventListener("click", () => {
-    if (panelOpen()) { closePanel(true); return; }
-    helpBtn.setAttribute("aria-expanded", "true");
-    openPanel({
-      title: "Keyboard shortcuts",
-      anchor: () => helpBtn.getBoundingClientRect(),
-      build: (panel, close) => {
-        const dl = document.createElement("dl");
-        dl.className = "wys__shortcuts";
-        for (const [keys, what] of SHORTCUTS) {
-          const dt = document.createElement("dt");
-          dt.textContent = keys;
-          const dd = document.createElement("dd");
-          dd.textContent = what;
-          dl.appendChild(dt); dl.appendChild(dd);
-        }
-        panel.appendChild(dl);
-        const actions = document.createElement("div");
-        actions.className = "wys__panel-actions";
-        const done = document.createElement("button");
-        done.type = "button";
-        done.textContent = "Done";
-        done.addEventListener("click", () => close(true));
-        actions.appendChild(done);
-        panel.appendChild(actions);
-      },
-    });
-  });
   file.addEventListener("change", () => {
     const files = [...(file.files ?? [])];
     file.value = "";

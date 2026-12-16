@@ -1,0 +1,311 @@
+---
+import { displayDate, fullDateTime } from "../../../plugins/community/src/dates";
+import ShareButton from "./ShareButton.astro";
+import CommentThread from "./CommentThread.astro";
+import Avatar from "./Avatar.astro";
+import { COMMUNITY_PATH } from "../../../plugins/community/src/constants";
+import { COMMENTS_PAGE, getPost, listComments } from "../../../plugins/community/src/feed";
+import RichBody from "./RichBody.astro";
+import { actionLevelAllowed, gateLabel, pointsToLevel, postDisplay, postGate, resolveGate } from "../../../plugins/community/src/rules";
+import { gateContext } from "../../../plugins/community/src/tiers";
+import { memberLevel } from "../../../plugins/community/src/gamification";
+
+interface Props { postId: string; community: any; user: any; memberStatus: string | null; origin: string; edit?: boolean; commentLimit?: number }
+const { postId, community, user, memberStatus, origin, edit, commentLimit: commentLimitProp } = Astro.props;
+const post = await getPost(postId);
+if (!post || (post.status !== "published" && (user?.role ?? 0) < 20)) return;
+const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const ctx = await gateContext(user?.id ?? null);
+const gate = postGate(post);
+const gateResult = resolveGate(
+  [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+  { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
+    staff: (user?.role ?? 0) >= 20, override: ctx.overrides.has(`post:${post.id}`) });
+const postLocked = !gateResult.allowed && user?.id !== post.author_id;
+const commentLimit = Math.min(500, Math.max(COMMENTS_PAGE, commentLimitProp ?? COMMENTS_PAGE));
+const commentPage = await listComments(post.id, commentLimit);
+const comments = commentPage.comments;
+const commentMin = community.comment_min_level ?? 0;
+const viewerLevel = user ? await memberLevel(user.id).catch(() => null) : null;
+const canComment = !!user && !postLocked && !ctx.read_only && post.category_read_only !== 1
+  && actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, commentMin);
+const commentLock = user && !canComment && viewerLevel
+  ? { minLevel: commentMin, level: viewerLevel.level, points: viewerLevel.points,
+      pointsToGo: pointsToLevel(viewerLevel.points, commentMin) }
+  : null;
+const display = postDisplay(post.title, post.body);
+const date = displayDate(post.created_at);
+---
+
+<div class="cm-postmodal-content">
+  {post.status !== "published" && (user?.role ?? 0) >= 20 && (
+    <div class="pending-bar">
+      <strong>Waiting for moderation</strong>
+      <button type="button" class="pending-bar__approve" data-mod="approve" data-id={post.id}>Approve</button>
+      <button type="button" data-mod="hide" data-id={post.id}>Hide</button>
+      <button type="button" data-mod="trust" data-kind="member" data-id={post.author_id}>Trust author</button>
+    </div>
+  )}
+  <p class="meta meta--author"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={32} /><span><strong>{post.author_name || "Member"}</strong> · <time datetime={post.created_at} title={fullDateTime(post.created_at)}>{date}</time>{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${COMMUNITY_PATH}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span></p>
+  <div class="title-row">
+    <h2 class="title">{display.title}</h2>
+    {community.visibility !== "private" && post.status === "published" && gate.tier === "free" && <ShareButton url={`${origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`} title={display.title} medium="post" />}
+  </div>
+  {postLocked && (
+    <section class="pending-bar" aria-label="Locked post">
+      <p><strong>🔒 {gateLabel(gate)} only.</strong></p>
+      <a href={user ? `${COMMUNITY_PATH}/plans` : `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`}>{user ? "Upgrade" : "Join free"}</a>
+    </section>
+  )}
+  {!postLocked && post.image_url && <img class="post-image" src={post.image_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
+  {!postLocked && <RichBody class="body" body={display.body} pt={display.body === post.body ? post.body_pt : undefined} />}
+  {user && user.id === post.author_id && (
+    <form id="edit-post" hidden data-post-id={post.id}>
+      <input name="title" value={display.title} maxlength="200" required aria-label="Post title" />
+      <div data-wys data-name="body" data-pt={display.body === post.body ? post.body_pt : undefined} data-hint data-label="Post body" data-placeholder="Write…">{display.body}</div>
+      <div class="edit-post__row">
+        <button type="button" id="edit-post-cancel">Cancel</button>
+        <button type="submit">Save changes</button>
+      </div>
+      <span class="edit-post__note" hidden></span>
+    </form>
+  )}
+  <div class="post-actions">
+  {user ? (
+    <button id="like" data-post={post.id} type="button"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
+  ) : (
+    <button id="like" data-post={post.id} type="button" aria-label="Like post — sign in first"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
+    <span class="meta">· <a href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`}>Sign in to join the discussion</a></span>
+  )}
+  {user && (user.id !== post.author_id || (user.role ?? 0) >= 20) ? (
+  <details class="post-menu"><summary aria-label="Post actions">⋯</summary><div class="post-menu__pop">
+  {user?.id !== post.author_id && (
+    <button id="report-post" data-post={post.id} type="button">Report</button>
+  )}
+  {user && (user.role ?? 0) >= 20 && (
+    <button id="pin-post" data-post={post.id} data-pinned={post.pinned === 1 ? "1" : "0"} type="button">
+      {post.pinned === 1 ? "Unpin post" : "Pin post"}
+    </button>
+  )}
+  {user && user.id === post.author_id && (
+    <button id="edit-post-btn" type="button">Edit post</button>
+  )}
+  {user && (user.id === post.author_id || (user.role ?? 0) >= 20) && (
+    <button id="delete-post" data-post={post.id} type="button">Delete post</button>
+  )}
+  </div></details>) : null}
+  </div>
+  {!postLocked && <CommentThread comments={comments} canComment={canComment} commentLock={commentLock} postId={post.id} viewerName={user?.name ?? ""} viewerAvatarUrl={(user as { avatarUrl?: string | null } | null)?.avatarUrl ?? null} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} postAuthorId={post.author_id} />}
+  {!postLocked && commentPage.hasMore && (
+    <p class="more-comments">
+      Showing {comments.filter((c) => !c.parent_id).length} of {commentPage.total} comment threads ·
+      <a href={`${COMMUNITY_PATH}?post=${post.slug ?? post.id}&comments=${commentLimit + COMMENTS_PAGE}`}>Show more comments</a>
+    </p>
+  )}
+  <dialog id="delete-dialog" class="delete-dialog" aria-label="Delete this post?">
+    <p><strong>Delete this post?</strong></p>
+    <p class="meta">This cannot be undone.</p>
+    <form method="dialog" class="delete-dialog__row">
+      <button value="cancel">Cancel</button>
+      <button value="delete" class="delete-dialog__danger">Delete post</button>
+    </form>
+  </dialog>
+</div>
+
+<script>
+  import { clearMenuPosition, placeMenu } from "../../../plugins/community/src/menu-position";
+  import { actionFeedback, reportWithReason } from "../../../plugins/community/src/postcard-actions";
+  // Post ⋯ menu: fixed + viewport-clamped on open (escapes the shell's
+  // overflow-x clip; the old absolute menu rendered clipped at the
+  // left edge), and it closes like a menu should — item click,
+  // outside click, Escape, scroll, resize.
+  const postMenu = document.querySelector(".post-menu") as HTMLDetailsElement | null;
+  const postMenuPop = postMenu?.querySelector(".post-menu__pop") as HTMLElement | null;
+  const postMenuSummary = postMenu?.querySelector("summary") as HTMLElement | null;
+  postMenu?.addEventListener("toggle", () => {
+    if (!postMenuPop || !postMenuSummary) return;
+    if (postMenu.open) placeMenu(postMenuSummary, postMenuPop, "start");
+    else clearMenuPosition(postMenuPop);
+  });
+  postMenuPop?.addEventListener("click", () => { if (postMenu) postMenu.open = false; });
+  document.addEventListener("click", (e) => {
+    if (postMenu?.open && !postMenu.contains(e.target as Node)) postMenu.open = false;
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && postMenu?.open) { postMenu.open = false; postMenuSummary?.focus(); }
+  });
+  document.addEventListener("scroll", (e) => {
+    if (postMenu?.open && !postMenuPop?.contains(e.target as Node)) postMenu.open = false;
+  }, true);
+  window.addEventListener("resize", () => { if (postMenu?.open) postMenu.open = false; });
+  document.querySelectorAll("[data-mod]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const el = btn as HTMLButtonElement;
+      el.disabled = true;
+      const res = await fetch("/api/community/feed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ action: "moderate", mod_action: el.dataset.mod, target_type: el.dataset.kind ?? "post", target_id: el.dataset.id }),
+      });
+      if (res.ok) location.reload(); else el.disabled = false;
+    });
+  });
+  const editForm = document.getElementById("edit-post") as HTMLFormElement | null;
+  document.getElementById("edit-post-btn")?.addEventListener("click", () => {
+    if (editForm) { editForm.hidden = !editForm.hidden; if (!editForm.hidden) editForm.querySelector("input")?.focus(); }
+  });
+  if (editForm && new URLSearchParams(location.search).get("edit") === "1") {
+    editForm.hidden = false;
+    editForm.querySelector("input")?.focus();
+    editForm.scrollIntoView({ block: "center" });
+  }
+  document.getElementById("edit-post-cancel")?.addEventListener("click", () => { if (editForm) editForm.hidden = true; });
+  editForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const submit = editForm.querySelector("button[type=submit]") as HTMLButtonElement;
+    if (submit.disabled) return;
+    submit.disabled = true;
+    const data = new FormData(editForm);
+    const res = await fetch("/api/community/feed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "edit-post", post_id: editForm.dataset.postId, title: data.get("title"), body: data.get("body") ?? "", body_pt: data.get("body_pt") ?? "" }),
+    });
+    if (res.ok) {
+      const out = (await res.clone().json().catch(() => null)) as { status?: string } | null;
+      if (out?.status === "pending") alert("Your edit is waiting for moderator approval.");
+      location.reload();
+    } else {
+      const note = editForm.querySelector(".edit-post__note") as HTMLElement;
+      note.hidden = false; note.textContent = "Could not save. Try again.";
+      submit.disabled = false;
+    }
+  });
+  const pinBtn = document.getElementById("pin-post") as HTMLButtonElement | null;
+  pinBtn?.addEventListener("click", async () => {
+    pinBtn.disabled = true;
+    const res = await fetch("/api/community/feed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "pin-post", post_id: pinBtn.dataset.post, pinned: pinBtn.dataset.pinned !== "1" }),
+    });
+    if (res.ok) location.reload(); else pinBtn.disabled = false;
+  });
+  const btn = document.getElementById("like") as HTMLButtonElement | null;
+  btn?.addEventListener("click", async () => {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    const res = await fetch("/api/community/feed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "toggle-like", target_type: "post", target_id: btn.dataset.post }),
+    });
+    const out = (await res.clone().json().catch(() => null)) as { like_count?: number; error?: string } | null;
+    if (!res.ok) actionFeedback(res, out?.error || "Like failed. Try again.");
+    if (res.ok && out) (btn.querySelector("span") as HTMLElement).textContent = String(out.like_count);
+    btn.disabled = false;
+  });
+  const reportBtn = document.getElementById("report-post") as HTMLButtonElement | null;
+  reportBtn?.addEventListener("click", async () => {
+    reportBtn.disabled = true;
+    const ok = await reportWithReason("post", reportBtn.dataset.post ?? "");
+    reportBtn.textContent = ok ? "Reported" : "Report";
+    reportBtn.disabled = ok;
+  });
+  const del = document.getElementById("delete-post") as HTMLButtonElement | null;
+  del?.addEventListener("click", async () => {
+    const dlg = document.getElementById("delete-dialog") as HTMLDialogElement | null;
+    const confirmed = await new Promise<boolean>((resolve) => {
+      if (!dlg) return resolve(false);
+      dlg.showModal();
+      dlg.addEventListener("close", () => resolve(dlg.returnValue === "delete"), { once: true });
+    });
+    if (!confirmed) return;
+    del.disabled = true;
+    const res = await fetch("/api/community/feed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "delete-post", post_id: del.dataset.post }),
+    });
+    if (res.ok) location.href = "/community/sdq"; else del.disabled = false;
+  });
+</script>
+
+<style>
+  .cm-postmodal-content{padding:28px 36px 40px;box-sizing:border-box}
+  .pending-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; border: 1.5px solid var(--color-highlight); border-radius: 12px; padding: 12px 14px; margin-top: 14px; font-size: 14px; }
+  .pending-bar button { padding: 6px 4px; border: 0; background: none; color: inherit; opacity:.75; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; } .pending-bar button:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
+  .pending-bar__approve { opacity:1 !important; }
+  .more-comments { font-size: 13.5px; opacity: 0.75; margin: 14px 0 0; }
+  .more-comments a { color: #2563eb; font-weight: 650; }
+  .back { font-size: 13.5px; font-weight: 600; color: inherit; opacity: 0.65; text-decoration: none; }
+  .title-row { display: flex; gap: 16px; align-items: flex-start; margin-top: 14px; }
+  .title-row .share { flex: none; margin-top: 2px; }
+  .title { flex: 1; min-width: 0; margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
+  .meta { margin: 8px 0 0; font-size: 13px; opacity: 0.6; }
+  .meta--author { display: flex; align-items: center; gap: 10px; opacity: 1; }
+  .meta--author span { opacity: 0.75; } .meta--author strong { opacity: 1; }
+  .post-image { width: 100%; max-width: none; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 14px; margin-top: 18px; display: block; }
+  .body a { word-break: break-word; }
+  #edit-post { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; max-width: 68ch; }
+  #edit-post[hidden] { display: none; }
+  #edit-post input, #edit-post textarea { padding: 11px 14px; border-radius: 10px; font: inherit; color: inherit; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; }
+  .edit-post__row { display: flex; justify-content: flex-end; gap: 10px; }
+  .edit-post__row button { padding: 8px 18px; border-radius: 8px; font: inherit; font-weight: 650; cursor: pointer; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; }
+  .edit-post__row button[type="submit"] { background: #3f5244; color: #fbf9f5; border: 0; }
+  .edit-post__note { font-size: 13px; color: #c0392b; }
+  .body { margin-top: 18px; font-size: 16px; line-height: 1.7; max-width: 68ch; }
+  .post-actions{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:14px}
+  .post-actions button{display:inline-flex;gap:6px;align-items:center;min-height:44px;padding:4px 2px;border:0;background:none;color:inherit;opacity:.75;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
+  .post-actions button:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
+  #delete-post{color:#c0392b}
+  .delete-dialog { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 14px; padding: 22px; width: min(380px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; height: fit-content; }
+  .delete-dialog::backdrop { background: rgba(20,18,16,0.55); }
+  .delete-dialog__row { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; padding-top: 12px; background: var(--color-bg, #fbf9f5); }
+  .delete-dialog__row button { padding: 8px 16px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+  .delete-dialog__danger { background: #c0392b !important; border-color: #c0392b !important; color: #fff !important; }
+  @media (max-width: 640px) {
+    .title { font-size: 23px; }
+    .post-image { border-radius: 12px; }
+    .post-actions{gap:14px}
+    .delete-dialog { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); }
+    .delete-dialog__row button { min-height: 44px; }
+  }
+.post-menu{position:relative;display:inline-block}.post-menu summary{cursor:pointer;list-style:none;padding:4px 8px;min-height:44px;display:inline-flex;align-items:center}.post-menu summary::-webkit-details-marker{display:none}.post-menu__pop{position:absolute;left:0;box-shadow:0 10px 30px rgba(0,0,0,.14);top:100%;background:var(--cm-bg,#fff);border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:8px;padding:6px;display:flex;flex-direction:column;z-index:20;min-width:140px}.post-menu__pop button{text-align:left;background:none;border:0;padding:8px;cursor:pointer;color:inherit}
+
+/* Responsive pass: 44px back/more/pending/edit/delete/menu targets and
+   long-word/URL overflow safety (comment actions live in CommentThread). */
+:global(.back-btn){width:44px;height:44px;min-width:44px;min-height:44px}
+.more-comments a{display:inline-flex;align-items:center;min-height:44px;padding-inline:4px}
+.pending-bar button,.pending-bar a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;border-radius:8px;box-sizing:border-box}
+.pending-bar a{color:inherit;font-weight:650}
+.post-menu summary{width:44px;height:44px;min-width:44px;justify-content:center;padding:0;box-sizing:border-box}
+.post-menu__pop{max-width:calc(100vw - 24px);box-sizing:border-box}
+.post-menu__pop button{display:flex;align-items:center;min-height:44px;padding:8px 10px;box-sizing:border-box;white-space:nowrap}
+#edit-post input,#edit-post textarea{min-height:44px;box-sizing:border-box;max-width:100%}
+#edit-post :global([contenteditable]){min-height:44px;box-sizing:border-box;max-width:100%}
+.edit-post__row button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box}
+.delete-dialog{max-width:calc(100vw - 24px)}
+.delete-dialog__row button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box}
+.post-actions button{flex:none;white-space:nowrap}
+.title,.body,.meta,.pending-bar,.more-comments{overflow-wrap:anywhere}
+.body{max-width:min(68ch,100%);min-width:0}
+.body a{overflow-wrap:anywhere;word-break:break-word}
+.body :global(pre){overflow-x:auto;max-width:100%}
+.body :global(img),.body :global(iframe),.body :global(video),.body :global(table){max-width:100%}
+.title-row{min-width:0}
+.meta--author{flex-wrap:wrap}
+.meta--author span{min-width:0;overflow-wrap:anywhere}
+@media(max-width:640px){
+  .post-actions button{padding:6px 12px;border-radius:999px;background:color-mix(in srgb,currentColor 7%,transparent)}
+  .post-menu summary{background:color-mix(in srgb,currentColor 7%,transparent);border-radius:999px}
+  #edit-post input{font-size:16px}
+  .edit-post__row button{flex:1 1 auto}
+  .delete-dialog__row button{flex:1 1 auto}
+}
+@media(max-width:360px){
+  .pending-bar{padding:10px 12px}
+  .title-row{gap:10px}
+  .post-actions{gap:8px}
+}
+</style>

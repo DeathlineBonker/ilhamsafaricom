@@ -6,6 +6,7 @@ import { communityNotFound, communityUnavailable } from "../../../../plugins/com
 import PostCard from "../../../components/community/PostCard.astro";
 import Avatar from "../../../components/community/Avatar.astro";
 import GateModal from "../../../components/community/GateModal.astro";
+import PostModal from "../../../components/community/PostModal.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
 import { TIER_LABELS, actionLevelAllowed, audienceRank, paidBypassesLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, postDisplay } from "../../../../plugins/community/src/rules";
@@ -95,9 +96,14 @@ const composerGate = privateGate ? null
   : user && isActiveMember && ctx.read_only ? "grace"
   : !user || !isActiveMember ? "join"
   : null;
+const openPostSlug = Astro.url.searchParams.get("post");
+const postPartial = Astro.url.searchParams.get("partial") === "1" && !!openPostSlug;
 const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`;
 ---
 
+{postPartial ? (
+  <PostModal postId={openPostSlug!} community={community} user={user} memberStatus={memberStatus} origin={Astro.url.origin} />
+) : (
 <CommunityLayout gateCtx={ctx} viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id}
   title={community.name}
   community={community}
@@ -108,6 +114,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   indexable={true}
   jsonLd={privateGate ? null : feedJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}`, posts: feed.posts.map((p) => ({ title: postDisplay(p.title, p.body).title, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${p.slug ?? p.id}` })) })}
 >
+  {openPostSlug && !privateGate && <PostModal slot="postmodal" postId={openPostSlug} community={community} user={user} memberStatus={memberStatus} origin={Astro.url.origin} />}
   <RichBody body="" />
   {pending && pending.total > 0 && (
     <section class="pending" aria-label="Waiting for moderation">
@@ -270,6 +277,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
     );
   })}
 </CommunityLayout>
+)}
 
 <script>
   import { initEditor } from "../../../../plugins/community/src/editor-loader";
@@ -487,18 +495,18 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   .composer-gate { display: flex; gap: 10px; align-items: center; width: 100%; box-sizing: border-box; min-height: 60px; margin-bottom: 18px; padding: 10px 14px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 12px; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
   .composer-gate:hover { background: color-mix(in srgb, currentColor 4%, transparent); }
   .composer-gate__text { opacity: 0.55; font-size: 16px; }
-  .composer-dialog { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 0; width: min(840px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: hidden; height: fit-content; }
+  .composer-dialog { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 0; width: min(960px, calc(100vw - 32px)); height: min(92dvh, 980px); max-height: calc(100dvh - 32px); overflow: hidden; }
   .composer__draft { font-size: 12.5px; opacity: 0.55; white-space: nowrap; }
   .composer__title-wrap { position: relative; }
   .composer__title-wrap input { width: 100%; box-sizing: border-box; }
   .composer__title-count { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 12px; opacity: 0.55; pointer-events: none; }
-  .composer__editor { --wys-min-height: 180px; --wys-max-height: min(46dvh, 480px); }
+  .composer__editor { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; --wys-min-height: 320px; --wys-max-height: none; } .composer__editor :global(.wys) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; } .composer__editor :global(.wys__box) { flex: 1 1 auto; min-height: 0; }
   .composer-dialog::backdrop { background: rgba(20,18,16,0.55); }
   .composer-dialog__head { display: flex; gap: 10px; align-items: center; position: sticky; top: 0; z-index: 5; background: var(--color-bg, #fbf9f5); padding: 18px 0 10px; }
   .composer-dialog__head strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .composer-dialog__close { width: 44px; height: 44px; flex: none; border-radius: 50%; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; cursor: pointer; }
   #composer input[name="title"] { font-size: 19px; font-weight: 700; }
-  #composer { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0 24px 18px; max-height: calc(100dvh - 32px); overflow-y: auto; box-sizing: border-box; overscroll-behavior: contain; }
+  #composer { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0 24px 18px; height: 100%; max-height: calc(100dvh - 32px); overflow: hidden; box-sizing: border-box; overscroll-behavior: contain; }
   #composer input, #composer textarea, #composer select {
     padding: 11px 14px; border-radius: 10px; font: inherit; color: inherit;
     border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent;

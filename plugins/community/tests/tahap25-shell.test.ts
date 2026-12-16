@@ -15,17 +15,17 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
     expect(layout).not.toContain(".cm__rail{position:sticky");
   });
 
-  test("MR-03 post hybrid: routed modal from lists, direct link full page", () => {
+  test("post native modal: no post page, slug redirects to feed+modal", () => {
     expect(layout).toContain('id="cm-post-modal"');
     expect(layout).toContain("history.pushState({ cmPost: href }");
     expect(layout).toContain('addEventListener("popstate"');
-    expect(layout).toContain("embed=1");
+    expect(layout).toContain("partial=1");
+    expect(layout).not.toContain("<iframe");
     // modifier clicks / new tab keep native navigation
     expect(layout).toContain("e.metaKey || e.ctrlKey");
-    // same render source, embed only drops shell chrome
-    expect(post).toContain('Astro.url.searchParams.get("embed") === "1"');
-    expect(post).toContain("rail={!embed}");
-    expect(post).toContain("focus={embed}");
+    // slug route is a redirect stub to feed + ?post= modal
+    expect(post).toContain('params.set("post", post)');
+    expect(post).not.toContain("CommunityLayout");
   });
 
   test("MR-08 bell is a dropdown with mark-all-read + see-all page", () => {
