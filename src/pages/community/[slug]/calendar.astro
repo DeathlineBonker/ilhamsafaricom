@@ -140,11 +140,11 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
           <article class="event cm-card">
             <button type="button" class="event__thumb" data-event={e.id} aria-label={e.title}>
               {coverOf(e)
-                ? <img src={coverOf(e)} alt="" loading="lazy" decoding="async" />
-                : <span class="event__thumb-fallback">{fmtDay(e.starts_at, e.timezone)}</span>}
+                ? <img class:list={[{ "locked-cover": !unlocked[i] }]} src={coverOf(e)} alt="" loading="lazy" decoding="async" />
+                : <span class:list={["event__thumb-fallback", { "locked-cover": !unlocked[i] }]}>{fmtDay(e.starts_at, e.timezone)}</span>}
               {!unlocked[i] && (
-                <span class="event__lock">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+                <span class="locked-chip locked-chip--center locked-chip--sm">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
                   Unlock with {gateLabel(gateOf(e))}
                 </span>
               )}
@@ -170,7 +170,12 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
     return (
     <dialog class="event-modal" id={`event-${e.id}`} aria-label={e.title}>
       <form method="dialog"><button class="event-modal__close" aria-label="Close">✕</button></form>
-      {coverOf(e) && <img class="event-modal__cover" src={coverOf(e)} alt="" loading="lazy" decoding="async" />}
+      {coverOf(e) && (
+        <div class="event-modal__cover-wrap">
+          <img class:list={["event-modal__cover", { "locked-cover": !unlocked[i] }]} src={coverOf(e)} alt="" loading="lazy" decoding="async" />
+          {!unlocked[i] && <span class="locked-chip locked-chip--corner">🔒 {gateLabel(gateOf(e))}</span>}
+        </div>
+      )}
       <h2>{e.title}</h2>
       <p class="event-modal__when">
         {fmtDay(e.starts_at, e.timezone)} @ {fmtTime(e.starts_at, e.timezone)} - {fmtTime(e.ends_at, e.timezone)}
@@ -562,7 +567,6 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   .event__thumb { position: relative; flex: 0 0 132px; aspect-ratio: 16 / 10; border: 0; padding: 0; border-radius: 10px; overflow: hidden; cursor: pointer; background: color-mix(in srgb, #3f5244 18%, transparent); color: inherit; font: inherit; }
   .event__thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .event__thumb-fallback { display: grid; place-items: center; height: 100%; font-weight: 700; font-size: 13px; padding: 8px; text-align: center; }
-  .event__lock { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 5px; align-items: center; justify-content: center; background: rgba(20,18,16,0.62); color: #fff; font-size: 12.5px; font-weight: 750; padding: 8px; text-align: center; }
   .event__main { min-width: 0; flex: 1; }
   .event__when { margin: 0; font-size: 13px; opacity: 0.65; }
   .event__title { background: none; border: 0; padding: 0; margin-top: 2px; cursor: pointer; font: inherit; font-size: 16.5px; font-weight: 700; color: inherit; text-align: left; }
@@ -576,7 +580,8 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   .join-link { font-size: 13.5px; font-weight: 650; color: inherit; display: inline-flex; align-items: center; min-height: 44px; padding: 6px 10px; box-sizing: border-box; }
   .event-modal { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 0; width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); height: fit-content; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
   .add-cal__menu{position:relative;z-index:3}.event-admin{position:relative;z-index:3}.event-modal__foot { position: relative; z-index: 2; background: var(--color-bg, #fbf9f5); padding-bottom: 24px; }
-  .event-modal::backdrop { background: rgba(20,18,16,0.55); }
+  .event-modal::backdrop { background: var(--scrim); }
+  .event-modal__cover-wrap { position: relative; }
   .event-modal__cover { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; }
   .event-modal h2 { margin: 18px 24px 0; font-size: 21px; }
   .event-modal__when { margin: 10px 24px 0; font-size: 14.5px; font-weight: 650; display: flex; flex-direction: column; gap: 1px; }
@@ -598,7 +603,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   .event-admin__btn { font: inherit; font-size: 13.5px; font-weight: 650; padding: 6px 10px; min-height: 44px; display: inline-flex; align-items: center; box-sizing: border-box; cursor: pointer; background: none; color: inherit; opacity:.75; border: 0; }
   .event-admin__btn--danger { color: #d92d20; border-color: color-mix(in srgb, #d92d20 45%, transparent); }
   .event-editor { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 24px; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); overflow-y: auto; overscroll-behavior: contain; height: fit-content; }
-  .event-editor::backdrop { background: rgba(20,18,16,0.55); }
+  .event-editor::backdrop { background: var(--scrim); }
   .event-editor h2 { margin: 0 0 16px; font-size: 20px; }
   .event-editor form[data-editor-form] { display: flex; flex-direction: column; gap: 12px; }
   .event-editor label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 650; }
@@ -609,7 +614,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   .event-editor__foot { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 4px; padding: 12px 0; background: var(--color-bg, #fbf9f5); }
   .event-editor__save { font: inherit; font-size: 13.5px; font-weight: 700; min-height: 44px; display: inline-flex; align-items: center; box-sizing: border-box; padding: 8px 18px; border-radius: 999px; border: 0; cursor: pointer; background: #3f5244; color: #fbf9f5; }
   .event-editor__save:disabled { opacity: 0.55; cursor: wait; }
-@media(max-width:640px){.cal-toggle a{width:44px;height:44px}.cal-month a{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px}.cal-today,.cal-add{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.event{gap:12px;padding:12px;align-items:flex-start}.event__thumb{flex:0 0 92px}.event__lock{font-size:10.5px;padding:4px}.event__lock svg{width:14px;height:14px}.event__title{overflow-wrap:anywhere}.event-modal__close{width:44px;height:44px}.event-editor__foot button{min-height:44px}}
+@media(max-width:640px){.cal-toggle a{width:44px;height:44px}.cal-month a{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px}.cal-today,.cal-add{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.event{gap:12px;padding:12px;align-items:flex-start}.event__thumb{flex:0 0 92px}.event__title{overflow-wrap:anywhere}.event-modal__close{width:44px;height:44px}.event-editor__foot button{min-height:44px}}
 
   .cal-agenda { display: none; }
   @media (max-width: 640px) {
@@ -643,5 +648,13 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
     .cal-card { padding: 8px; }
     .cal-month { font-size: 13.5px; gap: 2px; }
     .cal-head { gap: 4px; }
+  }
+  /* N4: tablet chip was ~20px (excluded from the 44px rule) yet is
+     the only way to open an event at 641-1024. 34px + padding is
+     tappable without breaking the month grid (44px would).
+     .cal-grid prefix outranks the layout min-height:0 exclusion. */
+  @media (min-width: 641px) and (max-width: 1024px) {
+    .cal-grid .cal-chip { display: flex; align-items: center; min-height: 34px; padding: 6px 7px; box-sizing: border-box; }
+    .cal-cell { min-height: 118px; }
   }
 </style>

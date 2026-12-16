@@ -57,11 +57,11 @@ const pct = (c: (typeof courses)[number]) =>
           <button type="button" class="cover cover--locked" data-gate-open={`locked-${course.id}`}
             aria-haspopup="dialog" aria-label={`${course.title} — ${gateLabel(gates[i].gate)}`}>
             {course.cover_url
-              ? <img src={course.cover_url} alt="" loading="lazy" decoding="async" class="dim" />
-              : <span class="cover__blank dim" />}
-            <span class="cover__lock">
-              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-              <small>{gateLabel(gates[i].gate)}</small>
+              ? <img src={course.cover_url} alt="" loading="lazy" decoding="async" class="locked-cover" />
+              : <span class="cover__blank locked-cover" />}
+            <span class="locked-chip locked-chip--center">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+              {gateLabel(gates[i].gate)}
             </span>
           </button>
         )}
@@ -92,9 +92,6 @@ const pct = (c: (typeof courses)[number]) =>
   .course { position: relative; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 14px; }
   .cover { position: relative; display: block; aspect-ratio: 16/9; border-radius: 10px; overflow: hidden; margin-bottom: 12px; }
   .cover img, .cover__blank { width: 100%; height: 100%; max-width: none; object-fit: cover; object-position: center; display: block; background: color-mix(in srgb, currentColor 10%, transparent); }
-  .dim { filter: brightness(0.45); }
-  .cover__lock { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; font-size: 30px; background: rgba(0,0,0,0.45); }
-  .cover__lock small { font-size: 13px; font-weight: 700; margin-top: 4px; }
   .course__title::after { content: ""; position: absolute; inset: 0; } .course__title { font-size: 16.5px; font-weight: 700; color: inherit; text-decoration: none; }
   .course__desc { font-size: 13.5px; opacity: 0.75; line-height: 1.5; min-height: 40px; margin: 6px 0 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .bar { position: relative; height: 20px; border-radius: 999px; background: color-mix(in srgb, currentColor 10%, transparent); overflow: hidden; }
@@ -102,4 +99,5 @@ const pct = (c: (typeof courses)[number]) =>
   .bar em { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-size: 11.5px; font-style: normal; font-weight: 650; mix-blend-mode: difference; color: #fff; }
   .cover--locked { width: 100%; border: 0; padding: 0; cursor: pointer; font: inherit; }
   .course__title--btn { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; font: inherit; }
+  .cover--locked:focus-visible, .course__title--btn:focus-visible { outline: 2px solid var(--color-highlight); outline-offset: 2px; }
 </style>

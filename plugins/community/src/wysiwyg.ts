@@ -379,14 +379,14 @@ function injectStyles() {
 .wys__box mark{background:color-mix(in srgb,#f5c542 45%,transparent);color:inherit;border-radius:3px;padding:0 2px}
 .wys__box img[data-uploading]{opacity:.55}
 .wys__meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:2px;font-size:12.5px}
-.wys__status{opacity:.75}.wys__status button{min-height:32px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-weight:650;cursor:pointer;text-decoration:underline}
+.wys__status{opacity:.75}.wys__status button{min-height:44px;min-width:44px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-weight:650;cursor:pointer;text-decoration:underline}
 .wys__count{margin-left:auto;opacity:.6;font-variant-numeric:tabular-nums}.wys__count--over{color:#c2410c;opacity:1;font-weight:700}
 .wys__warning{margin:4px 0 0;font-size:12.5px;color:#b45309}
 .wys__alt{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:13px}
-.wys__alt input{flex:1;min-width:180px;box-sizing:border-box;padding:9px 11px;min-height:40px;border-radius:9px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);background:transparent;color:inherit;font:inherit;font-size:15px}
+.wys__alt input{flex:1;min-width:180px;box-sizing:border-box;padding:9px 11px;min-height:44px;border-radius:9px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);background:transparent;color:inherit;font:inherit;font-size:16px}
 .wys__alt[hidden]{display:none}
 .wys__bubble button[hidden]{display:none}
-.wys__alt button{min-height:40px;border:0;border-radius:9px;background:none;color:inherit;font:inherit;cursor:pointer;opacity:.75}`;
+.wys__alt button{min-height:44px;min-width:44px;border:0;border-radius:9px;background:none;color:inherit;font:inherit;cursor:pointer;opacity:.75}`;
   document.head.appendChild(style);
 }
 

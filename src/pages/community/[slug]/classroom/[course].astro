@@ -9,7 +9,7 @@ import {
   bodyExcerpt, legacyTextToPortable, parsePortableText, portableCharCount,
   renderPortableHtml, truncatePortable,
 } from "../../../../../plugins/community/src/portable";
-import RichBody from "../../../../components/community/RichBody.astro";
+import CourseBanner from "../../../../components/community/CourseBanner.astro";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { gateContext } from "../../../../../plugins/community/src/tiers";
 
@@ -54,11 +54,14 @@ const progressPrefix = current ? `Lesson ${nav.index + 1} of ${nav.total} · ` :
 const currentGate = current ? gateFor(current) : courseGate;
 const showLocked = !currentGate.allowed && lessons.length === 0;
 const showLayout = lessons.length > 0 || currentGate.allowed;
+// N4: lesson video is a click facade like body embeds (ED-25) --
+// no YouTube/Vimeo iframe (or its JS) until the member plays it.
+const videoEmbed = currentGate.allowed && current ? videoEmbedUrl(current.video_url) : null;
+const videoYtId = videoEmbed?.match(/youtube-nocookie\.com\/embed\/([\w-]+)/)?.[1] ?? null;
 const lessonBody = current ? await getLessonBody(current.id) : null;
 // Lesson renders from Portable Text — one source of truth (D6);
 // legacy plain body is only the pre-backfill fallback.
 let lessonHtml = "";
-let previewText = "";
 {
   let pt = parsePortableText(lessonBody?.body_pt);
   if (!pt && lessonBody?.body) pt = legacyTextToPortable(lessonBody.body);
@@ -136,12 +139,14 @@ const groups = [
         </button>
       )}
     </div>
+  <CourseBanner coverUrl={course.cover_url} locked={!courseGate.allowed}
+    gateLabel={gateLabel(courseGate.gate)}
+    description={course.description} descriptionPt={course.description_pt}
+    showDescription={!courseGate.allowed || lessons.length === 0} />
   {showLocked && (
     <div class="locked">
-      {course.cover_url && <img src={course.cover_url} alt="" decoding="async" />}
       <p class="locked__label"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(courseGate.gate)}</p>
       <h2>{course.title}</h2>
-      <RichBody class="desc" body={course.description} pt={course.description_pt} />
       {cta && <a href={cta.href}>{cta.label.toUpperCase()}</a>}
     </div>
   )}
@@ -164,7 +169,7 @@ const groups = [
             {group.items.map((lesson) => (
               <div class:list={["side__row", "side__row--nested", { active: current?.id === lesson.id }]}>
                 <a class="side__lesson" data-side-lesson={lesson.id} href={lessonPath(course.id, lesson.id)}>
-                  <span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}{!gateFor(lesson).allowed && <small class="side__lock">🔒 {gateLabel(gateFor(lesson).gate)}</small>}
+                  <span class="side__lesson-title"><span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}</span>{!gateFor(lesson).allowed && <small class="side__lock">🔒 {gateLabel(gateFor(lesson).gate)}</small>}
                 </a>
               </div>
             ))}
@@ -175,7 +180,7 @@ const groups = [
             {group.items.map((lesson) => (
               <div class:list={["side__row", { active: current?.id === lesson.id }]}>
                 <a class="side__lesson" data-side-lesson={lesson.id} href={lessonPath(course.id, lesson.id)}>
-                  <span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}{!gateFor(lesson).allowed && <small class="side__lock">🔒 {gateLabel(gateFor(lesson).gate)}</small>}
+                  <span class="side__lesson-title"><span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}</span>{!gateFor(lesson).allowed && <small class="side__lock">🔒 {gateLabel(gateFor(lesson).gate)}</small>}
                 </a>
               </div>
             ))}
@@ -191,8 +196,12 @@ const groups = [
               {currentGate.allowed && <button type="button" class:list={["done", { on: !!current.done }]} data-lesson={current.id}
                 title={current.done ? "Completed" : "Mark as done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true">✓</span><span data-done-label>{current.done ? "Completed" : "Mark as done"}</span></button>}
             </div>
-            {currentGate.allowed && videoEmbedUrl(current.video_url) && (
-              <iframe src={videoEmbedUrl(current.video_url)!} allowfullscreen loading="lazy" title={current.title}></iframe>
+            {videoEmbed && (
+              <button type="button" class="lesson-video" data-video-facade data-video-embed={videoEmbed}
+                data-video-title={current.title} aria-label={`Play video: ${current.title}`}>
+                {videoYtId && <img src={`https://i.ytimg.com/vi/${videoYtId}/hqdefault.jpg`} alt="" loading="lazy" decoding="async" width="480" height="360" />}
+                <span class="lesson-video__play" aria-hidden="true">▶</span>
+              </button>
             )}
             {currentGate.allowed ? (
               lessonHtml
@@ -200,10 +209,12 @@ const groups = [
                 : lessonBody?.body && <div class="body plain rich-body" set:html={linkify(lessonBody.body, { youtube: true })} />
             ) : (
               <div class="gate">
-                {lessonHtml
-                  ? <div class="body gate__preview rich-body" set:html={lessonHtml} />
-                  : previewText && <div class="body plain gate__preview rich-body" set:html={linkify(previewText, { youtube: true })} />}
-                <div class="gate__fade" aria-hidden="true"></div>
+                {lessonHtml && (
+                  <div class="gate__preview-wrap">
+                    <div class="body gate__preview rich-body" set:html={lessonHtml} />
+                    <div class="gate__fade" aria-hidden="true"></div>
+                  </div>
+                )}
                 <div class="gate__card">
                   <p class="gate__label">🔒 {gateLabel(currentGate.gate)}</p>
                   {deny?.startsWith("level:") && (
@@ -213,11 +224,18 @@ const groups = [
                 </div>
               </div>
             )}
+            {currentGate.allowed && (
+              <div class="done-row">
+                <button type="button" class:list={["done", { on: !!current.done }]} data-lesson={current.id}
+                  title={current.done ? "Completed" : "Mark as done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true">✓</span><span data-done-label>{current.done ? "Completed" : "Mark as done"}</span></button>
+              </div>
+            )}
             <nav class="prevnext" aria-label="Lesson navigation">
               {nav.prev ? (
                 <a class="prevnext__card" href={lessonPath(course.id, nav.prev.id)} data-prev-lesson rel="prev">
                   <small>Previous</small>
                   <strong>{nav.prev.title}</strong>
+                  {!gateFor(nav.prev).allowed && <span class="prevnext__lock">🔒 {gateLabel(gateFor(nav.prev).gate)}</span>}
                 </a>
               ) : <span class="prevnext__card prevnext__card--empty" aria-hidden="true"></span>}
               {nav.next ? (
@@ -350,23 +368,43 @@ const groups = [
         : null;
     if (link) location.href = link.href;
   });
+  // N4 video facade: swap in the real embed only on play.
+  document.querySelectorAll<HTMLElement>("[data-video-facade]").forEach((facade) => {
+    facade.addEventListener("click", () => {
+      const embed = facade.dataset.videoEmbed;
+      if (!embed) return;
+      const frame = document.createElement("iframe");
+      frame.src = `${embed}${embed.includes("?") ? "&" : "?"}autoplay=1`;
+      frame.title = facade.dataset.videoTitle ?? "Lesson video";
+      frame.allow = "autoplay; fullscreen; picture-in-picture";
+      frame.allowFullscreen = true;
+      frame.className = "lesson-video__frame";
+      facade.replaceWith(frame);
+      frame.focus();
+    });
+  });
   document.querySelectorAll("[data-lesson]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
       if (el.disabled) return;
       // Optimistic: done state flips in the click frame, rollback on fail.
       const wasDone = el.classList.contains("on");
+      // One state, two renders (top + bottom): paint/disable all.
+      const siblings = [...document.querySelectorAll<HTMLButtonElement>(
+        `[data-lesson="${el.dataset.lesson}"]`)];
       const paint = (done: boolean) => {
-        el.classList.toggle("on", done);
-        el.title = done ? "Completed" : "Mark as done";
-        const lbl = el.querySelector("[data-done-label]");
-        if (lbl) lbl.textContent = el.title;
-        el.setAttribute("aria-pressed", String(done));
+        for (const b of siblings) {
+          b.classList.toggle("on", done);
+          b.title = done ? "Completed" : "Mark as done";
+          const lbl = b.querySelector("[data-done-label]");
+          if (lbl) lbl.textContent = b.title;
+          b.setAttribute("aria-pressed", String(done));
+        }
         const check = document.querySelector(`[data-side-lesson="${el.dataset.lesson}"] [data-side-check]`);
         if (check) check.textContent = done ? "✓ " : "";
       };
       paint(!wasDone);
-      el.disabled = true;
+      siblings.forEach((b) => { b.disabled = true; });
       try {
         const res = await api("/api/community/feed", {
           method: "POST",
@@ -374,11 +412,7 @@ const groups = [
         });
         if (!res.ok) { paint(wasDone); return; }
         const data = await res.json() as { done: boolean; pct: number };
-        el.classList.toggle("on", data.done);
-        el.title = data.done ? "Completed" : "Mark as done";
-        const lbl = el.querySelector("[data-done-label]");
-        if (lbl) lbl.textContent = el.title;
-        el.setAttribute("aria-pressed", String(data.done));
+        paint(data.done);
         // Progress bar + % and sidebar check update in place, no reload.
         const bar = document.querySelector("[data-progress-bar]");
         const fill = document.querySelector<HTMLElement>("[data-progress-fill]");
@@ -390,12 +424,8 @@ const groups = [
         if (courseProgress) {
           courseProgress.textContent = `${courseProgress.dataset.progressPrefix ?? ""}${data.pct}% complete`;
         }
-        const check = document.querySelector(
-          `[data-side-lesson="${el.dataset.lesson}"] [data-side-check]`,
-        );
-        if (check) check.textContent = data.done ? "✓ " : "";
       } finally {
-        el.disabled = false;
+        siblings.forEach((b) => { b.disabled = false; });
       }
     });
   });
@@ -403,7 +433,6 @@ const groups = [
 
 <style>
   .locked { text-align: center; padding: 28px 16px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; }
-  .locked img { width: 100%; max-width: none; aspect-ratio: 16/9; object-fit: cover; object-position: center; border-radius: 10px; filter: brightness(0.5); }
   .locked a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; margin-top: 12px; padding: 10px 22px; border-radius: 8px; background: var(--color-highlight); color: #1c1a18; font-weight: 750; font-size: 13px; text-decoration: none; }
   /* Sticky course bar: back and outline toggle at opposite ends, so
      they can never overlap; title truncates between them. */
@@ -447,7 +476,7 @@ const groups = [
     .course[data-outline-collapsed] .side { display: block; }
     .side { position: fixed; top: 0; bottom: 0; left: 0; z-index: var(--z-drawer, 55); width: min(320px, 86vw); max-height: none; padding: 16px; padding-top: max(16px, env(safe-area-inset-top)); padding-left: max(16px, env(safe-area-inset-left)); background: var(--color-surface); box-shadow: 16px 0 40px rgb(0 0 0 / 0.18); transform: translateX(-105%); visibility: hidden; transition: transform 240ms ease, visibility 0s linear 240ms; }
     .course[data-outline-open] .side { transform: none; visibility: visible; transition: transform 240ms ease; }
-    .outline-backdrop { display: block; position: fixed; inset: 0; z-index: calc(var(--z-drawer, 55) - 1); border: 0; padding: 0; background: rgb(0 0 0 / 0.45); opacity: 0; visibility: hidden; transition: opacity 240ms ease, visibility 0s linear 240ms; cursor: pointer; }
+    .outline-backdrop { display: block; position: fixed; inset: 0; z-index: calc(var(--z-drawer, 55) - 1); border: 0; padding: 0; background: var(--scrim); opacity: 0; visibility: hidden; transition: opacity 240ms ease, visibility 0s linear 240ms; cursor: pointer; }
     .course[data-outline-open] .outline-backdrop { opacity: 1; visibility: visible; transition: opacity 240ms ease; }
     .side__close { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%; background: color-mix(in srgb, currentColor 8%, transparent); color: inherit; font-size: 22px; line-height: 1; cursor: pointer; }
     .bar { margin-bottom: 12px; }
@@ -494,29 +523,35 @@ const groups = [
   .done:hover .done__check { border-color: #3f5244; color: #3f5244; }
   .done.on { background: #3f5244; border-color: #3f5244; color: #fff; }
   .done.on .done__check { border-color: #fff; background: #fff; color: #3f5244; }
-  .lesson iframe { width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 12px; margin-bottom: 16px; }
+  /* N4 facade (block, 16/9) + the swapped-in frame share geometry. */
+  .lesson-video { display: block; position: relative; width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 12px; margin: 0 0 16px; padding: 0; overflow: hidden; background: #000; cursor: pointer; }
+  .lesson-video img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .lesson-video__play { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 44px; text-shadow: 0 2px 14px rgba(0,0,0,.65); }
+  .lesson-video:focus-visible { outline: 2px solid var(--color-highlight); outline-offset: 2px; }
+  .lesson-video__frame { display: block; width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 12px; margin-bottom: 16px; background: #000; }
+  .done-row { display: flex; justify-content: flex-end; margin-top: 24px; }
+  .done-row + .prevnext { margin-top: 14px; }
   .body { line-height: 1.7; max-width: 68ch; }
-  .body a.mention-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); background: color-mix(in srgb, currentColor 7%, transparent); font-weight: 600; text-decoration: none; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: baseline; }
-  .body a.mention-chip:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
-  .body img { max-width: 100%; border-radius: 10px; }
-  .body ul { list-style: disc; padding-left: 1.4em; }
-  .body ol { list-style: decimal; padding-left: 1.4em; }
-  .body blockquote { border-left: 3px solid color-mix(in srgb, currentColor 30%, transparent); margin-left: 0; padding-left: 1em; opacity: 0.85; }
+  /* Inner typography is rich-body.css only: scoped rules here
+     never matched set:html content (no Astro cid inside). */
   .plain { white-space: pre-wrap; }
-  .lesson .body ul[data-type="taskList"] { list-style: none; padding-left: 0; }
-  .lesson .body ul[data-type="taskList"] li { display: flex; gap: 8px; align-items: flex-start; }
-  .lesson .body ul[data-type="taskList"] li > label { margin-top: 4px; }
-  .lesson .body table { border-collapse: collapse; width: 100%; }
-  .lesson .body th, .lesson .body td { border: 1px solid rgba(127,127,127,.4); padding: 6px 10px; text-align: left; }
   .side__lock { display: block; font-size: 11.5px; opacity: 0.65; margin-top: 2px; }
   .gate { position: relative; }
   .gate__preview { max-height: 340px; overflow: hidden; }
-  .gate__fade { height: 140px; margin-top: -140px; position: relative; background: linear-gradient(to bottom, transparent, var(--color-bg, #fbf9f5)); pointer-events: none; }
+  .gate__preview-wrap { position: relative; }
+  /* Fade anchored to the preview box: a short preview can no
+     longer pull the gradient over the content above it. */
+  .gate__fade { position: absolute; left: 0; right: 0; bottom: 0; height: min(140px, 100%); background: linear-gradient(to bottom, transparent, var(--color-bg, #fbf9f5)); pointer-events: none; }
   .gate__card { text-align: center; padding: 8px 16px 20px; }
   .gate__label { font-weight: 700; margin: 0 0 12px; }
   .gate__cta { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; padding: 12px 26px; border-radius: 8px; background: var(--color-highlight); color: #1c1a18; font-weight: 750; font-size: 14px; text-decoration: none; }
   .gate__xp { position: relative; height: 20px; max-width: 320px; margin: 0 auto 14px; border-radius: 999px; background: color-mix(in srgb, currentColor 10%, transparent); overflow: hidden; }
   .gate__xp span { position: absolute; inset: 0 auto 0 0; background: #3f5244; }
   .gate__xp em { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11.5px; font-style: normal; font-weight: 650; mix-blend-mode: difference; color: #fff; }
-@media(max-width:1024px){.side__lesson,.group__title{min-height:44px;display:flex;align-items:center;box-sizing:border-box}.lesson h1{font-size:23px;overflow-wrap:anywhere}.body{overflow-wrap:anywhere}.body pre{overflow-x:auto}}
+@media(max-width:1024px){.group__title{min-height:44px;display:flex;align-items:center;box-sizing:border-box}
+/* Drawer lock row: title full width, lock label below it -- never
+   a flex item squeezing the title on the same line. */
+.side__lesson{min-height:44px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;box-sizing:border-box}
+.side__lesson-title{overflow-wrap:anywhere}
+.lesson__head h3{font-size:20px;overflow-wrap:anywhere}.body{overflow-wrap:anywhere}}
 </style>

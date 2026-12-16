@@ -1,0 +1,104 @@
+// Mobile N3 contract (sdq-mobile-extra-locked-banner-audit-contract):
+// keyboard --vvh owner, sticky compact comment bar, PostModal phone
+// padding, visitor sticky join bar <=640, pay copy buttons.
+// Grep contracts only; keyboard/sheet geometry still needs Henry's
+// device screenshots (iOS + Android) before the contract closes.
+// @ts-ignore bun:test types are not in this project tsconfig
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+
+const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+const base = read("../../../src/layouts/Base.astro");
+const layout = read("../../../src/layouts/CommunityLayout.astro");
+const feed = read("../../../src/pages/community/[slug]/index.astro");
+const postModal = read("../../../src/components/community/PostModal.astro");
+const comments = read("../../../src/components/community/CommentThread.astro");
+const pay = read("../../payment/src/PayPage.astro");
+
+describe("N3 keyboard: one visualViewport owner", () => {
+  test("viewport meta resizes content for Android keyboard", () => {
+    expect(base).toContain("interactive-widget=resizes-content");
+    expect(base).toContain("viewport-fit=cover");
+  });
+
+  test("CommunityLayout owns the only visualViewport listener", () => {
+    expect(layout).toContain("window.visualViewport");
+    expect(layout).toContain('setProperty("--vvh"');
+    expect(layout).toContain('setProperty("--kb-inset"');
+    expect(layout).toContain('vv.addEventListener("resize", syncViewport)');
+    // One owner: surfaces consume the vars, never listen themselves.
+    for (const src of [feed, postModal, comments]) {
+      expect(src).not.toContain("visualViewport");
+    }
+  });
+
+  test("sheets cap to --vvh and sit above the keyboard", () => {
+    expect(layout).toContain(
+      "max-height:calc(var(--vvh,100dvh) - max(12px,var(--safe-top,0px))) !important",
+    );
+    expect(layout).toContain("bottom:var(--kb-inset,0px) !important");
+    expect(layout).toContain("height:min(calc(var(--vvh,100dvh)*.94),1100px)"); // post modal
+    expect(feed).toContain(
+      "height:calc(var(--vvh,100dvh) - max(12px,env(safe-area-inset-top,0px)))",
+    ); // composer sheet
+  });
+
+  test("composer never autofocuses on a coarse pointer", () => {
+    expect(feed).toContain('window.matchMedia("(pointer: coarse)")');
+    const open = feed.slice(feed.indexOf("openBtn?.addEventListener"));
+    expect(open.indexOf("(pointer: coarse)")).toBeLessThan(open.indexOf("titleInput?.focus()"));
+  });
+});
+
+describe("N3 comment bar sticky compact + PostModal phone padding", () => {
+  test("comment form sticks to the sheet bottom, one compact row", () => {
+    expect(comments).toContain("#comment-form{position:sticky;bottom:0");
+    expect(comments).toContain("grid-template-columns:32px minmax(0,1fr) auto");
+    expect(comments).toContain('#comment-form button[type="submit"]{grid-column:3;grid-row:1');
+    // Compact until focused: hint bar hidden, editor height capped.
+    expect(comments).toContain("#comment-form:not(:focus-within) :global(.wys__bar){display:none}");
+    expect(comments).toContain("max-height:min(calc(var(--vvh,100dvh)*.3),260px)");
+    // Spans the modal padding at both widths.
+    expect(comments).toContain("margin:0 -36px");
+    expect(comments).toContain("margin:0 -16px");
+  });
+
+  test("PostModal phone padding replaces desktop 28/36/40", () => {
+    expect(postModal).toContain(
+      ".cm-postmodal-content{padding:20px 16px calc(24px + env(safe-area-inset-bottom,0px))}",
+    );
+    expect(postModal).toContain(".meta--author{padding-right:52px}");
+  });
+});
+
+describe("N3 visitor sticky join bar", () => {
+  test("visitor-only, hidden on plans/checkout/auth/focus", () => {
+    expect(layout).toContain("const showJoinBar = !isMember && !isBanned && !focus");
+    expect(layout).toContain('activeTab !== "plans"');
+    expect(layout).toContain("/\\/(plans|checkout|join|sign-in)\\/?$/");
+    expect(layout).toContain('class="cm__join-bar"');
+    expect(layout).toContain('hasLeft ? "REJOIN GROUP" : "JOIN GROUP"');
+  });
+
+  test("phone-only fixed bar with safe-area + content room", () => {
+    expect(layout).toContain(".cm__join-bar{display:none}");
+    const phone = layout.slice(layout.indexOf(".cm__join-bar{display:none}"));
+    expect(phone).toContain("@media (max-width:640px)");
+    expect(phone).toContain("position:fixed;left:0;right:0;bottom:0");
+    expect(phone).toContain("var(--safe-bottom,0px)");
+    expect(phone).toContain(".cm--join-bar{padding-bottom:calc(144px");
+    expect(phone).toContain("min-height:48px");
+  });
+});
+
+describe("N3 pay copy buttons", () => {
+  test("account number and exact total copy raw values, 44px", () => {
+    expect(pay).toContain("data-copy={bank.accountNumber}");
+    expect(pay).toContain("data-copy={String(order.total)}");
+    // Total copy only where the exact unique-code total is payable.
+    expect(pay).toContain("{bankMethod && <button");
+    expect(pay).toContain("navigator.clipboard.writeText(text)");
+    expect(pay).toContain('document.execCommand("copy")'); // fallback
+    expect(pay).toContain(".pay-copy{flex:none;display:inline-flex;align-items:center;justify-content:center;min-height:44px");
+  });
+});

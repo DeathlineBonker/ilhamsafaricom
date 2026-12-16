@@ -11,7 +11,7 @@ import { hydrateSearchCourses, searchCourses } from "../../../../plugins/communi
 import { hydrateSearchMembers, listMembers } from "../../../../plugins/community/src/members";
 import { readSearchCache, searchCacheKey, searchKvFromEnv, writeSearchCache } from "../../../../plugins/community/src/search-cache";
 import { cacheControlFor } from "../../../../plugins/community/src/seo";
-import { canReadPublic } from "../../../../plugins/community/src/rules";
+import { canReadPublic, gateLabel, resolveGate } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../plugins/community/src/portable";
 import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
@@ -96,6 +96,11 @@ const [feed, coursePage, members] = await (async () => !q
     })
 )();
 const courses = coursePage.courses;
+// N1: gated courses stay catalog-searchable, but the row must say so
+// (same resolveGate answer as the classroom grid).
+const courseGates = courses.map((c) => resolveGate([c],
+  { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
+    staff: isStaffRole(user?.role), override: false }));
 const counts = { community: feed.total, classroom: coursePage.total, members: members.total };
 const activeTotal = tab === "classroom" ? coursePage.total : tab === "members" ? members.total : feed.total;
 const pages = tab === "community" ? pageParam + (feed.hasMore ? 1 : 0) : Math.max(1, Math.ceil(activeTotal / PER_PAGE));
@@ -121,9 +126,9 @@ const href = (t: string, p = 1) =>
     : <div class="sr__list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={isStaffRole(user?.role)} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />)}</div>)}
   {q && tab === "classroom" && (courses.length === 0
     ? <p class="sr__empty">0 results for "{q}"</p>
-    : <div class="sr__list">{courses.map((c) => (
+    : <div class="sr__list">{courses.map((c, i) => (
         <a class="sr__row" href={`${COMMUNITY_PATH}/classroom/${c.id}`}>
-          <strong>{c.title}</strong><span>{bodyExcerpt(c.description, c.description_pt, 160)}</span>
+          <strong>{c.title}{!courseGates[i].allowed && <> 🔒 {gateLabel(courseGates[i].gate)}</>}</strong><span>{bodyExcerpt(c.description, c.description_pt, 160)}</span>
         </a>))}</div>)}
   {q && tab === "members" && isActiveMember && (members.members.length === 0
     ? <p class="sr__empty">0 results for "{q}"</p>

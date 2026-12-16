@@ -62,7 +62,7 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, ra
     community.owner_user_id ?? undefined).catch(() => null) : Promise.resolve(null),
   // Rail join price: the one promise from sold ladder + offers
   // (joinPricePromise, same as About/Plans), shared-cached.
-  rail && !isMember ? sharedCached("join-price", async () =>
+  !isMember && !focus && activeTab !== "plans" ? sharedCached("join-price", async () =>
     joinPricePromise(await listTiers(), await listOffers(true))).catch(() => "") : Promise.resolve(""),
   // Perf Stage C: bell items / referral / prefs are lazy — loaded
   // from /api/community/shell on first open, not on every render.
@@ -89,6 +89,13 @@ const upgradeLabel = viewerTier === "premium" ? "UPGRADE TO VIP" : "UPGRADE";
 const viewerStatus = viewer?.status ?? null;
 const hasLeft = !isMember && viewerStatus === "left";
 const isBanned = !isMember && viewerStatus === "banned";
+// N3: phone visitor join door stays reachable (rail sits below the
+// feed on one column). Hidden where joining is already the task:
+// Plans, checkout, auth (join/sign-in render AuthCard, not this
+// layout -- path guard is belt-and-braces), and focus surfaces.
+const joinBarPath = Astro.url.pathname;
+const showJoinBar = !isMember && !isBanned && !focus && activeTab !== "plans"
+  && !/\/(plans|checkout|join|sign-in)\/?$/.test(joinBarPath);
 const NOTICES: Record<string,string> = {
   "manage-staff": "Manage is for community staff only, so we brought you back here.",
   "already-member": "You are already a member — welcome back.",
@@ -99,7 +106,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 ---
 
 <Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.description} image={isPrivate ? community.cover_url || null : image || community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false}>
-  <section class:list={["cm", { "cm--focus": focus }]} data-editor-account={Astro.locals.user?.id ?? "anon"} data-community-base={base}>
+  <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} data-tab={activeTab} data-editor-account={Astro.locals.user?.id ?? "anon"} data-community-base={base}>
     {!focus && (
     <div class="cm__head">
       <a class="cm__identity" href={base} aria-label={`${community.name} home`}>
@@ -219,6 +226,12 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       )}
     </div>
 
+    {showJoinBar && (
+    <div class="cm__join-bar">
+      <span class="cm__join-bar-text"><strong>{community.name}</strong>{joinPrice && <span> · {joinPrice}</span>}</span>
+      <a class="cm__join-bar-btn" href={personaHref}>{hasLeft ? "REJOIN GROUP" : "JOIN GROUP"}</a>
+    </div>
+    )}
     {isMember && (
     <dialog id="cm-settings" class="cm__settings" aria-label="Settings">
       <button type="button" class="cm__dialog-x" data-settings-close aria-label="Close settings">×</button>
@@ -271,6 +284,26 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   import { api } from "../../plugins/community/src/member-api";
   import { placeMenu, clearMenuPosition } from "../../plugins/community/src/menu-position";
   installLazyEditors();
+  // N3 keyboard owner (one listener for every community sheet):
+  // iOS Safari dvh does not shrink for the virtual keyboard, so
+  // sheets measured in dvh hide their footer actions behind it.
+  // --vvh = visible height; --kb-inset = layout-viewport strip the
+  // keyboard covers, so a bottom sheet can sit on top of it.
+  // Android Chrome resizes content (interactive-widget in Base),
+  // which lands here as inset 0 + a shorter --vvh. No-op without
+  // visualViewport: CSS falls back to 100dvh.
+  const vv = window.visualViewport;
+  if (vv) {
+    const syncViewport = () => {
+      const rootEl = document.documentElement;
+      rootEl.style.setProperty("--vvh", `${Math.round(vv.height)}px`);
+      const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      rootEl.style.setProperty("--kb-inset", `${inset}px`);
+    };
+    vv.addEventListener("resize", syncViewport);
+    vv.addEventListener("scroll", syncViewport);
+    syncViewport();
+  }
   document.getElementById("cm-signout")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const note = document.querySelector(".cm__signout-note") as HTMLElement | null;
@@ -728,7 +761,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__bell-wrap{position:relative}
   .cm__bell-wrap summary{list-style:none;cursor:pointer}
   .cm__bell-wrap summary::-webkit-details-marker{display:none}
-  .cm__bell-pop{position:absolute;right:0;top:48px;z-index:var(--cm-z-popover);width:min(380px,calc(100vw - 28px));max-height:min(70dvh,560px);overflow:auto;box-sizing:border-box;padding:10px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;background:var(--color-surface,#fff);box-shadow:0 16px 40px rgb(0 0 0/.16)}
+  .cm__bell-pop{position:absolute;right:0;top:48px;z-index:var(--cm-z-popover);width:min(380px,calc(100vw - 28px));max-height:min(calc(var(--vvh,100dvh)*.7),560px);overflow:auto;box-sizing:border-box;padding:10px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;background:var(--color-surface,#fff);box-shadow:0 16px 40px rgb(0 0 0/.16)}
   .cm__bell-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 8px 10px}
   .cm__bell-head button{border:0;background:none;color:inherit;font:inherit;font-size:13px;font-weight:650;cursor:pointer;opacity:.75}
   .cm__bell-head button:hover{opacity:1;text-decoration:underline}
@@ -740,13 +773,13 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__bell-all{display:block;padding:10px 8px 4px;font-size:13.5px;font-weight:650;color:inherit}
   .cm__settings-btn{display:block;width:100%;margin-top:8px;padding:10px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:8px;background:none;color:inherit;font:inherit;font-size:13px;font-weight:750;letter-spacing:.04em;cursor:pointer}
   button.cm__upgrade{width:100%;border:0;font:inherit;cursor:pointer}
-  .cm__settings{height:fit-content;max-height:calc(100dvh - 32px);width:min(680px,calc(100vw - 24px));padding:0;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:16px;background:var(--color-surface,#fff);color:inherit}
-  .cm__settings::backdrop,.cm__post-modal::backdrop,.cm__lightbox::backdrop{background:rgb(0 0 0/.45)}
+  .cm__settings{height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);width:min(680px,calc(100vw - 24px));padding:0;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:16px;background:var(--color-surface,#fff);color:inherit}
+  .cm__settings::backdrop,.cm__post-modal::backdrop,.cm__lightbox::backdrop{background:var(--scrim)}
   .cm__dialog-x{position:absolute;top:10px;right:12px;z-index:2;width:40px;height:40px;border:0;border-radius:50%;background:color-mix(in srgb,currentColor 8%,transparent);color:inherit;font-size:22px;line-height:1;cursor:pointer}
   .cm__settings-nav{display:flex;gap:6px;padding:18px 56px 0 18px;flex-wrap:wrap}
   .cm__settings-nav button{padding:9px 16px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:999px;background:none;color:inherit;font:inherit;font-size:14px;font-weight:650;cursor:pointer;min-height:44px}
   .cm__settings-nav button[aria-pressed="true"]{background:#1c1a18;color:#fff;border-color:#1c1a18}
-  .cm__settings-body{padding:8px 22px 24px;max-height:min(72dvh,640px);overflow:auto}
+  .cm__settings-body{padding:8px 22px 24px;max-height:min(calc(var(--vvh,100dvh)*.72),640px);overflow:auto}
   .cm__settings-body h2{font-size:19px;margin:14px 0 10px}
   .cm__invite-row{display:flex;gap:8px}
   .cm__invite-row input{flex:1;min-width:0;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:transparent;color:inherit;font-size:13px}
@@ -755,7 +788,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__pref{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:48px;border-top:1px solid color-mix(in srgb,currentColor 10%,transparent);font-size:14.5px;cursor:pointer}
   .cm__pref input{width:20px;height:20px;flex:none}
   .cm__leave{border:0;background:none;color:#c0392b;font:inherit;font-weight:700;cursor:pointer;padding:8px 0}
-  .cm__post-modal{width:min(1040px,calc(100vw - 24px));height:min(94dvh,1100px);padding:0;border:0;border-radius:16px;background:var(--color-surface,#fff);overflow:hidden;box-sizing:border-box}
+  .cm__post-modal{width:min(1040px,calc(100vw - 24px));height:min(calc(var(--vvh,100dvh)*.94),1100px);padding:0;border:0;border-radius:16px;background:var(--color-surface,#fff);overflow:hidden;box-sizing:border-box}
   #cm-post-content{height:100%;overflow-y:auto;overscroll-behavior:contain}
   .cm__dialog-x--outside{top:10px;right:22px;left:auto;z-index:3;background:var(--color-surface,#fff);box-shadow:0 2px 10px rgb(0 0 0/.18)}
   @media (max-width:1024px){.cm__dialog-x--outside{left:auto;right:10px;top:10px}}
@@ -887,7 +920,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
      margin, left/top, or translate on a dialog — inset:0+margin:auto
      per-surface plus this translate shifted modals up-left by half
      their size. Surfaces own size/appearance only. */
-  :global(.cm dialog){position:fixed;left:50%;top:50%;translate:-50% -50%;margin:0;max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);box-sizing:border-box;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+  :global(.cm dialog){position:fixed;left:50%;top:50%;translate:-50% -50%;margin:0;max-width:calc(100vw - 24px);max-height:calc(var(--vvh,100dvh) - 24px);box-sizing:border-box;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
   :global(.cm dialog img),:global(.cm dialog iframe){max-width:100%}
   :global(.cm dialog *){min-width:0;max-width:100%;overflow-wrap:anywhere}
   /* Mobile dialog treatment lives in the one sheet owner at the
@@ -897,8 +930,8 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
      Selectors stay below Astro-scoped specificity so local overrides
      (e.g. index 44px close) still win; placed after the modal block so
      equal-specificity dialog rules here win max-height/mobile width. */
-  :global(dialog.profile){box-sizing:border-box;background:var(--color-bg,#fbf9f5);color:inherit;border:0;border-radius:16px;padding:30px 28px;width:min(420px,calc(100vw - 32px));height:fit-content;max-height:calc(100dvh - 32px);overflow-y:auto;text-align:center}
-  :global(.profile::backdrop){background:rgba(20,18,16,.55)}
+  :global(dialog.profile){box-sizing:border-box;background:var(--color-bg,#fbf9f5);color:inherit;border:0;border-radius:16px;padding:30px 28px;width:min(420px,calc(100vw - 32px));height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);overflow-y:auto;text-align:center}
+  :global(.profile::backdrop){background:var(--scrim)}
   :global(.profile h2){margin:14px 0 2px;font-size:21px;overflow-wrap:anywhere}
   :global(.profile__level){margin:6px 0 0;color:#2563eb;font-weight:650;font-size:14.5px}
   :global(.profile__meta){margin:2px 0;font-size:13.5px;opacity:.72}
@@ -959,15 +992,77 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
      backdrop strip stay visible; short dialogs hug their content. */
   @media (max-width:640px){
     :global(.cm dialog){
-      left:0 !important;right:0 !important;bottom:0 !important;top:auto !important;
+      left:0 !important;right:0 !important;bottom:var(--kb-inset,0px) !important;top:auto !important;
       translate:none !important;margin:0 !important;
       width:100vw !important;max-width:100vw !important;
-      max-height:calc(100dvh - max(12px,var(--safe-top,0px))) !important;
+      max-height:calc(var(--vvh,100dvh) - max(12px,var(--safe-top,0px))) !important;
       border-radius:16px 16px 0 0 !important;
     }
     :global(.cm dialog:not(.cm__post-modal):not(.composer-dialog):not(.gate-modal):not(.event-modal):not(.cm__settings):not(.cm__lightbox):not(.cm-window)){
       padding-bottom:max(24px,calc(12px + var(--safe-bottom,0px))) !important;
     }
-    .cm__lightbox img{width:100%;max-height:calc(100dvh - 64px)}
+    .cm__lightbox img{width:100%;max-height:calc(var(--vvh,100dvh) - 64px)}
+  }
+
+  /* N3 sticky join bar: visitor-only, phone-only (<=640). Slim
+     bottom bar so the join door survives the rail moving below the
+     feed; safe-area padded, content gets matching bottom room.
+     Dialogs are top-layer and cover it; no bottom nav (not Skool). */
+  .cm__join-bar{display:none}
+  @media (max-width:640px){
+    .cm--join-bar{padding-bottom:calc(144px + var(--safe-bottom,0px))}
+    .cm__join-bar{position:fixed;left:0;right:0;bottom:0;z-index:calc(var(--cm-z-sticky,30) + 5);display:flex;align-items:center;gap:12px;padding:10px max(14px,var(--safe-left,0px)) calc(10px + var(--safe-bottom,0px)) max(14px,var(--safe-right,0px));background:var(--color-surface,#fff);border-top:1px solid color-mix(in srgb,currentColor 14%,transparent);box-shadow:0 -6px 24px rgb(0 0 0/.10);box-sizing:border-box}
+    .cm__join-bar-text{flex:1;min-width:0;font-size:13.5px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .cm__join-bar-btn{flex:none;display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:10px 20px;border-radius:10px;background:var(--color-highlight);color:#1c1a18;font-size:13.5px;font-weight:800;letter-spacing:.03em;text-decoration:none;box-sizing:border-box}
+  }
+
+  /* N4 geometry polish (mobile-extra contract): landscape layer,
+     tablet reading cap, phone feed spacing, zoom leaks. Appended
+     last so it wins over the earlier layers it refines. */
+  @media (max-width:1024px){
+    /* Zoom leak: scoped .cm__search input 14px beat the global
+       16px input rule on tablet; restate at the source scope.
+       Account menu can never run past the viewport (Sign out
+       was cut off in short landscape). */
+    .cm__search input{font-size:16px}
+    .cm__me-menu{max-height:calc(100dvh - 76px);overflow-y:auto;overscroll-behavior:contain}
+  }
+  @media (min-width:641px) and (max-width:1024px){
+    /* Tablet cap: reading surfaces (feed/members/leaderboard and
+       the tab-less search/notifications/profile) stop stretching
+       to 730-980px; grid surfaces (calendar/plans/classroom/
+       quests/about/manage) keep the full column. Rail below
+       aligns to the same measure. */
+    .cm[data-tab="community"] .cm__main,.cm[data-tab="members"] .cm__main,
+    .cm[data-tab="leaderboard"] .cm__main,.cm[data-tab="none"] .cm__main,
+    .cm[data-tab="community"] .cm__rail,.cm[data-tab="members"] .cm__rail{
+      width:100%;max-width:720px;justify-self:center}
+  }
+  @media (max-width:640px){
+    /* Feed spacing: phone first viewport carried ~290px of
+       desktop chrome before the first post. Tighten shell
+       rhythm only; sticky tabs and safe areas unchanged. */
+    .cm{padding-top:max(12px,var(--safe-top,0px))}
+    .cm__tabs{margin-top:12px}
+    .cm__grid{margin-top:14px}
+  }
+  @media (orientation:landscape) and (max-height:500px){
+    /* Landscape phone (844x390) escaped the phone layer: dialogs
+       were centered cards, tabs unstuck, targets shrank to 40px.
+       Same sheet treatment as <=640, sticky tabs, 44px targets. */
+    .cm__tabs{position:sticky;top:var(--safe-top,0px);z-index:var(--cm-z-sticky);
+      background:var(--color-bg,#fbf9f5);margin-inline:-20px;padding-inline:20px;scroll-padding-inline:20px}
+    .cm__tab{min-height:44px}
+    .cm__me-menu{max-height:calc(100dvh - 64px)}
+    :global(.cm dialog){
+      left:0 !important;right:0 !important;bottom:var(--kb-inset,0px) !important;top:auto !important;
+      translate:none !important;margin:0 !important;
+      width:100vw !important;max-width:100vw !important;
+      max-height:calc(var(--vvh,100dvh) - max(12px,var(--safe-top,0px))) !important;
+      border-radius:16px 16px 0 0 !important;
+    }
+    :global(.cm dialog:not(.cm__post-modal):not(.composer-dialog):not(.gate-modal):not(.event-modal):not(.cm__settings):not(.cm__lightbox):not(.cm-window)){
+      padding-bottom:max(24px,calc(12px + var(--safe-bottom,0px))) !important;
+    }
   }
 </style>

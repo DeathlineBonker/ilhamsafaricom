@@ -132,7 +132,7 @@ describe("R2/R3 wiring (source contract)", () => {
     const feed = src("src/pages/community/[slug]/index.astro");
     expect(feed).toContain("width: min(960px, calc(100vw - 32px))");
     expect(feed).toContain(".composer-dialog{width:100vw");
-    expect(feed).toContain("height:calc(100dvh - max(12px,env(safe-area-inset-top,0px)))"); // bottom sheet (Henry)
+    expect(feed).toContain("height:calc(var(--vvh,100dvh) - max(12px,env(safe-area-inset-top,0px)))"); // bottom sheet (Henry), N3 keyboard height
     expect(feed).toContain("position: sticky; top: 0");
     expect(feed).toContain("position: sticky; bottom: 0");
     expect(feed).toContain('id="composer-draft"');
