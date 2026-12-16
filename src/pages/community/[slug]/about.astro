@@ -52,7 +52,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
     {isStaffRole(user?.role) && (
       <p class="about-meta">Visibility is {community.visibility === "private" ? "Private" : "Public"} — <a href={`${COMMUNITY_PATH}/manage#settings`}>Manage settings</a></p>
     )}
-    {!privateGate && <p class="about">{community.description}</p>}
+    {!privateGate && <RichBody class="about" body={community.description} pt={community.description_pt} />}
     {!privateGate && <ShareButton url={`${Astro.url.origin}${COMMUNITY_PATH}/about`} title={community.name} medium="community" label="Share community" />}
     {memberStatus === "banned" ? (
       <p class="about-meta">Your membership is suspended. Contact the admin if you think this is a mistake.</p>

@@ -11,6 +11,7 @@ export interface Community {
   slug: string;
   name: string;
   description: string;
+  description_pt?: string;
   visibility: string;
   cover_url: string;
   join_mode: string;
@@ -117,7 +118,8 @@ export const summaryInputSchema = z.object({}).passthrough();
 export const updateInputSchema = z.object({
   reason: z.string().trim().max(500).optional(),
   name: z.string().trim().min(1).max(80),
-  description: z.string().trim().max(500),
+  description: z.string().trim().max(2000),
+  description_pt: z.string().max(120000).optional(),
   visibility: z.enum(["public", "private"]).optional(),
   cover_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Cover must be an http(s) or site-relative URL").optional(),
   join_mode: z.enum(["open", "invite"]).optional(),

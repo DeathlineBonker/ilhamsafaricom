@@ -3,6 +3,7 @@
 import { COMMUNITY_ID, isStaffRole, isAdminRole, staffRoleSql } from "./constants";
 import { avatarUrlFromIdentity, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
 import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
+import { normalizeRichBody } from "./portable";
 
 export const getDb = async (): Promise<D1DatabaseLike> => {
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
@@ -59,7 +60,7 @@ export function chunkBinds<T>(items: T[], size = BIND_CHUNK): T[][] {
 export async function getCommunityBySlug(slug: string): Promise<Community | null> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, trial_enabled, trial_tier, trial_days, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, owner_user_id FROM community WHERE slug = ?")
+    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, trial_enabled, trial_tier, trial_days, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, owner_user_id FROM community WHERE slug = ?")
     .bind(slug)
     .first<Community>();
   return community ? withDerivedGate(community) : null;
@@ -284,7 +285,7 @@ export async function countMembers(communityId: string): Promise<number> {
 export async function getSummary(): Promise<CommunitySummary> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, trial_enabled, trial_tier, trial_days, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, owner_user_id FROM community WHERE id = ?")
+    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, trial_enabled, trial_tier, trial_days, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, owner_user_id FROM community WHERE id = ?")
     .bind(COMMUNITY_ID)
     .first<Community>();
   if (!community) throw new Error("Community is not set up yet");
@@ -297,9 +298,16 @@ export async function getSummary(): Promise<CommunitySummary> {
 export async function updateCommunity(update: CommunityUpdate, actor = "admin", reason = ""): Promise<CommunitySummary> {
   const db = await getDb();
   const before = (await getSummary()).community as unknown as Record<string, unknown>;
+  // D7: description is rich (TipTap/Portable Text) like every other
+  // description; plain `description` is its projection for rail/meta.
+  // A save that does not touch the description (e.g. a level-gate tap
+  // resending the saved text without PT) must not flatten formatting.
+  const rich = update.description_pt === undefined && update.description === before.description
+    ? { body: update.description, body_pt: String(before.description_pt ?? "") }
+    : normalizeRichBody(update.description, update.description_pt, "admin");
   await db
     .prepare(
-      `UPDATE community SET name = ?, description = ?,
+      `UPDATE community SET name = ?, description = ?, description_pt = ?,
          visibility = COALESCE(?, visibility), cover_url = COALESCE(?, cover_url),
          join_mode = COALESCE(?, join_mode),
          trial_enabled = COALESCE(?, trial_enabled), trial_tier = COALESCE(?, trial_tier),
@@ -319,7 +327,7 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
          updated_at = ? WHERE id = ?`,
     )
     .bind(
-      update.name, update.description, update.visibility ?? null, update.cover_url ?? null,
+      update.name, rich.body, rich.body_pt, update.visibility ?? null, update.cover_url ?? null,
       update.join_mode ?? null,
       update.trial_enabled === undefined ? null : update.trial_enabled ? 1 : 0,
       update.trial_tier ?? null, update.trial_days ?? null,
@@ -340,7 +348,7 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
     .run();
   const after = await getSummary();
   const changed = Object.entries(update)
-    .filter(([k, v]) => k !== "reason" && v !== undefined && String(before[k] ?? "") !== String(v))
+    .filter(([k, v]) => k !== "reason" && k !== "description_pt" && v !== undefined && String(before[k] ?? "") !== String(v))
     .map(([k, v]) => `${k}: ${String(before[k] ?? "")} -> ${String(v)}`);
   if (changed.length) await logAdmin(actor, "settings.update", COMMUNITY_ID, changed.join("; ").slice(0, 1000), reason);
   return after;

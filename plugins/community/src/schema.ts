@@ -286,7 +286,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 33;
+export const SCHEMA_VERSION = 34;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1025,7 +1025,8 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       UNIQUE (community_id, referred_id))`).run();
     await db.prepare("CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON community_referrals (community_id, referrer_id, status)").run();
     // v29 editor contract: Portable Text canonical beside plain projection.
-    for (const [t,c] of [["community_posts","body_pt"],["community_comments","body_pt"],["community_reviews","body_pt"],["community_quest_submissions","body_pt"],["community_lessons","body_pt"],["community_courses","description_pt"],["community_events","description_pt"],["community_quests","description_pt"]] as const)
+    // v34 (D7): community description joins the same system.
+    for (const [t,c] of [["community_posts","body_pt"],["community_comments","body_pt"],["community_reviews","body_pt"],["community_quest_submissions","body_pt"],["community_lessons","body_pt"],["community_courses","description_pt"],["community_events","description_pt"],["community_quests","description_pt"],["community","description_pt"]] as const)
       await addColumn(t, c, `${c} TEXT NOT NULL DEFAULT ''`);
     // E5/ED-42 backfill: legacy plain -> PT once (idempotent, empty
     // only), profile-downgraded + allowlist-validated before storage;
@@ -1040,6 +1041,7 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       ["community_courses", "description", "description_pt", "admin"],
       ["community_events", "description", "description_pt", "admin"],
       ["community_quests", "description", "description_pt", "admin"],
+      ["community", "description", "description_pt", "admin"],
     ];
     for (const [t, src, dst, profile] of backfill) {
       const rows = (await db.prepare(`SELECT id, ${src} AS v FROM ${t} WHERE ${dst} = '' AND ${src} != '' LIMIT 5000`).all<{ id: string; v: string }>()).results ?? [];
