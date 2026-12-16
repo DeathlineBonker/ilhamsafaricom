@@ -17,7 +17,7 @@ const PlansTab = lazy(() => import("./admin/PlansTab").then((m) => ({ default: m
 const ResourcesTab = lazy(() => import("./admin/ResourcesTab").then((m) => ({ default: m.ResourcesTab })));
 const SettingsTab = lazy(() => import("./admin/SettingsTab").then((m) => ({ default: m.SettingsTab })));
 import type { CommunitySummary } from "./rules";
-import { COMMUNITY_PATH } from "./constants";
+import { COMMUNITY_PATH, isStaffRole } from "./constants";
 import { MANAGE_TABS as TABS, visibleManageGroups } from "./manage-nav";
 
 function parseHash(): { tab: string; selection: string; params: string } {
@@ -44,7 +44,7 @@ export function CommunityAdmin(props: {
   const isAdmin = summary?.is_admin === true;
   const canExport = summary?.can_export === true;
   // Assigned moderator (not staff/admin): Overview queue + Members only.
-  const assignedModerator = !!summary?.is_moderator && !isAdmin && (summary?.viewer_role ?? 0) < 20;
+  const assignedModerator = !!summary?.is_moderator && !isAdmin && !isStaffRole(summary?.viewer_role);
   // Role-aware tabs (audit M17): summary needs plugins:manage; an Editor
   // moderator only has comments:moderate, so probe and show Overview only.
   const [moderatorOnly, setModeratorOnly] = useState(false);

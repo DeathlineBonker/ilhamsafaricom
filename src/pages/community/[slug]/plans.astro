@@ -3,7 +3,7 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { longDate } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG, formatIdr, tierRank } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, formatIdr, tierRank, isStaffRole } from "../../../../plugins/community/src/constants";
 import { PLAN_PERIODS, TIER_LABELS, annualFreeMonths, availablePlanPeriods, canReadInside, planBenefitLines, soldPlanSlots, visiblePlanSlots, type PlanPeriodKey } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement, trialClaimed } from "../../../../plugins/community/src/tiers";
@@ -18,7 +18,7 @@ const user = Astro.locals.user;
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const memberStatus = user ? await ensureMember(community.id, user) : null;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
 const [memberCount, tiers, plan, viewer, offers, trialUsed, benefits] = await Promise.all([
   countMembers(community.id),
   listTiers(),
@@ -88,7 +88,7 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
 >
   <div class="plans-head">
     <h2 class="plans-title">Plans</h2>
-    {(user?.role ?? 0) >= 20 && <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#plans`}>Edit plans</a>}
+    {isStaffRole(user?.role) && <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#plans`}>Edit plans</a>}
   </div>
   {PERIODS.length > 1 && <div class="billing-toggle" role="group" aria-label="Billing period">
     {PERIODS.map((period, i) => (
@@ -170,6 +170,7 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
 
 <script>
   import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
+  import { api } from "../../../../plugins/community/src/member-api";
   // Global billing toggle: one period decision, every card updates.
   const periodBtns = [...document.querySelectorAll<HTMLButtonElement>("[data-period-btn]")];
   const setPeriod = (period: string) => {
@@ -205,7 +206,7 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
   };
   periodBtns.forEach((b) => b.addEventListener("click", () => setPeriod(b.dataset.periodBtn ?? "monthly")));
   const postPayment = async (body: Record<string, unknown>) => {
-    const res = await fetch("/api/community/plan", { method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" }, body: JSON.stringify(body) });
+    const res = await api("/api/community/plan", { method: "POST", body: JSON.stringify(body) });
     return { res, out: (await res.json().catch(() => ({}))) as {
       error?: string;
       plan?: { tier?: string; expires_at?: string | null; pending_tier?: string | null; pending_starts_at?: string | null };
@@ -338,10 +339,9 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
   document.getElementById("leave-yes")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget as HTMLButtonElement;
     btn.disabled = true;
-    const res = await fetch("/api/community/feed", {
+    const res = await api("/api/community/feed", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-      body: JSON.stringify({ action: "leave-community" }),
+            body: JSON.stringify({ action: "leave-community" }),
     });
     if (res.ok) location.href = location.pathname.split("/").slice(0, 3).join("/") + "/about";
     else {

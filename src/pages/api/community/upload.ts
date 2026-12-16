@@ -3,6 +3,7 @@
 // Files land in the site's R2 MEDIA bucket under community/ and are served
 // by /api/community/media/<key>. Lesson content itself stays tier-gated;
 // image URLs are unguessable UUIDs.
+import { isStaffRole } from "../../../../plugins/community/src/constants";
 import type { APIRoute } from "astro";
 import { checkRateLimits, clientIp, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { UPLOAD_MAX_BYTES, UPLOAD_MAX_STAFF_BYTES } from "../../../../plugins/community/src/editor-upload";
@@ -19,7 +20,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   if (!user) {
     return Response.json({ success: false, error: { message: "Sign in first" } }, { status: 401 });
   }
-  const isStaff = (user.role ?? 0) >= 20;
+  const isStaff = isStaffRole(user.role);
   // P0: banned/left/non-members cannot upload (staff exempt).
   if (!isStaff) {
     const { assertActiveMember } = await import("../../../../plugins/community/src/store");

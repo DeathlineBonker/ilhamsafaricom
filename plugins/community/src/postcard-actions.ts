@@ -2,12 +2,13 @@
 // edit link is plain navigation, delete, report, like. One implementation
 // so every card menu behaves the same, pinned or not.
 import { COMMUNITY_PATH } from "./constants";
+import { api } from "./member-api";
 import { clearMenuPosition, placeMenu } from "./menu-position";
+import { pushEscape } from "./escape-stack";
 async function postAction(body: Record<string, unknown>): Promise<Response | null> {
-  return fetch("/api/community/feed", {
+  return api("/api/community/feed", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-    body: JSON.stringify(body),
+        body: JSON.stringify(body),
   }).catch(() => null);
 }
 
@@ -97,6 +98,58 @@ export async function reportWithReason(
   return !!res?.ok;
 }
 
+/** D5: one optimistic helper. `apply` flips the UI in the click frame,
+ *  `request` runs, failure rolls back + toasts, success may reconcile
+ *  with the server payload. Card and modal share this so like/pin
+ *  behave identically on both surfaces. */
+export async function runOptimistic(opts: {
+  apply: () => void;
+  rollback: () => void;
+  request: () => Promise<Response | null>;
+  onOk?: (res: Response) => void | Promise<void>;
+  failMessage: string;
+}): Promise<boolean> {
+  opts.apply();
+  const res = await opts.request();
+  if (!res?.ok) {
+    opts.rollback();
+    actionFeedback(res, await errorText(res, opts.failMessage));
+    return false;
+  }
+  await opts.onOk?.(res);
+  return true;
+}
+
+/** D5: keep every rendering of a post's like state in sync — feed/
+ *  search card button(s) and the post-modal button — without reload. */
+export function syncPostLike(postId: string, state: { count: number; pressed: boolean }): void {
+  document.querySelectorAll<HTMLButtonElement>(`[data-like-post="${postId}"]`).forEach((btn) => {
+    const count = btn.querySelector("[data-like-count]");
+    if (count) count.textContent = String(state.count);
+    btn.setAttribute("aria-pressed", state.pressed ? "true" : "false");
+    btn.setAttribute("aria-label", `${state.pressed ? "Unlike" : "Like"} post, ${state.count} likes`);
+  });
+  const modalBtn = document.querySelector<HTMLButtonElement>(`#like[data-post="${postId}"]`);
+  if (modalBtn) {
+    const span = modalBtn.querySelector("span");
+    if (span) span.textContent = String(state.count);
+    modalBtn.setAttribute("aria-pressed", state.pressed ? "true" : "false");
+  }
+}
+
+/** D5: same for pin state (card menu item + modal menu item). */
+export function syncPostPin(postId: string, pinned: boolean): void {
+  document.querySelectorAll<HTMLButtonElement>(`[data-pin-post="${postId}"]`).forEach((btn) => {
+    btn.dataset.pinned = pinned ? "1" : "0";
+    btn.textContent = pinned ? "Unpin post" : "Pin post";
+  });
+  const modalBtn = document.querySelector<HTMLButtonElement>(`#pin-post[data-post="${postId}"]`);
+  if (modalBtn) {
+    modalBtn.dataset.pinned = pinned ? "1" : "0";
+    modalBtn.textContent = pinned ? "Unpin post" : "Pin post";
+  }
+}
+
 export type PostCardClick = "ignore" | "open" | "new-tab";
 
 /**
@@ -150,8 +203,11 @@ export function initPostCardActions(): void {
     });
   });
   document.addEventListener("click", () => closeAll());
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeAll();
+  // D3: Escape via the one stack; decline when no card menu is open so
+  // a dialog above/below keeps its native cancel.
+  pushEscape(() => {
+    if (!document.querySelector(".post__menu-pop:not([hidden])")) return false;
+    closeAll();
   });
   // A fixed menu must not detach from its trigger on scroll/resize.
   document.addEventListener("scroll", (e) => {
@@ -161,11 +217,14 @@ export function initPostCardActions(): void {
   document.querySelectorAll("[data-pin-post]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
+      const postId = el.dataset.pinPost ?? "";
       const wasPinned = el.dataset.pinned === "1";
-      el.dataset.pinned = wasPinned ? "0" : "1";
-      el.textContent = wasPinned ? "Pin post" : "Unpin post";
-      const res = await postAction({ action: "pin-post", post_id: el.dataset.pinPost, pinned: !wasPinned });
-      if (!res?.ok) { el.dataset.pinned = wasPinned ? "1" : "0"; el.textContent = wasPinned ? "Unpin post" : "Pin post"; actionFeedback(res, await errorText(res, "Pin failed.")); }
+      await runOptimistic({
+        apply: () => syncPostPin(postId, !wasPinned),
+        rollback: () => syncPostPin(postId, wasPinned),
+        request: () => postAction({ action: "pin-post", post_id: postId, pinned: !wasPinned }),
+        failMessage: "Pin failed.",
+      });
     });
   });
   document.querySelectorAll("[data-delete-post]").forEach((el) => {
@@ -191,23 +250,20 @@ export function initPostCardActions(): void {
     el.addEventListener("click", async () => {
       const btn = el as HTMLButtonElement;
       if (btn.disabled) return;
-      // Optimistic: count/pressed flip in the click frame, rollback on fail.
-      const countEl = btn.querySelector("[data-like-count]");
-      const prevCount = Number(countEl?.textContent ?? 0);
+      const postId = btn.dataset.likePost ?? "";
+      const prevCount = Number(btn.querySelector("[data-like-count]")?.textContent ?? 0);
       const wasPressed = btn.getAttribute("aria-pressed") === "true";
-      if (countEl) countEl.textContent = String(prevCount + (wasPressed ? -1 : 1));
-      btn.setAttribute("aria-pressed", wasPressed ? "false" : "true");
       btn.disabled = true;
-      const res = await postAction({ action: "toggle-like", target_type: "post", target_id: btn.dataset.likePost });
-      if (!res?.ok && countEl) { countEl.textContent = String(prevCount); btn.setAttribute("aria-pressed", wasPressed ? "true" : "false"); }
-      if (!res?.ok) actionFeedback(res, await errorText(res, "Like failed. Try again."));
-      if (res?.ok) {
-        const data = (await res.json()) as { liked: boolean; like_count: number };
-        const count = btn.querySelector("[data-like-count]");
-        if (count) count.textContent = String(data.like_count);
-        btn.setAttribute("aria-pressed", data.liked ? "true" : "false");
-        btn.setAttribute("aria-label", `${data.liked ? "Unlike" : "Like"} post, ${data.like_count} likes`);
-      }
+      await runOptimistic({
+        apply: () => syncPostLike(postId, { count: prevCount + (wasPressed ? -1 : 1), pressed: !wasPressed }),
+        rollback: () => syncPostLike(postId, { count: prevCount, pressed: wasPressed }),
+        request: () => postAction({ action: "toggle-like", target_type: "post", target_id: postId }),
+        onOk: async (res) => {
+          const data = (await res.json()) as { liked: boolean; like_count: number };
+          syncPostLike(postId, { count: data.like_count, pressed: data.liked });
+        },
+        failMessage: "Like failed. Try again.",
+      });
       btn.disabled = false;
     });
   });

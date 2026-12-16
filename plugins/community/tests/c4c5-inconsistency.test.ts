@@ -95,7 +95,7 @@ describe("notify dedupe (v32)", () => {
     const raw = new Database(":memory:");
     __resetSchemaReadyForTests();
     await ensureSchema(d1(raw));
-    expect(SCHEMA_VERSION).toBe(32);
+    expect(SCHEMA_VERSION).toBe(33);
     const cols = raw.query("PRAGMA table_info(community_notifications)").all() as any[];
     expect(cols.some((c) => c.name === "dedupe_key")).toBe(true);
     const ins = (id: string, user: string, key: string | null) =>
@@ -114,8 +114,8 @@ describe("notify dedupe (v32)", () => {
   });
 });
 
-describe("comments FTS retired, not dropped", () => {
-  test("fresh schema never creates it; legacy triggers dropped, table kept", async () => {
+describe("comments FTS retired and dropped (D6 v33)", () => {
+  test("fresh schema never creates it; legacy table + triggers dropped", async () => {
     const raw = new Database(":memory:");
     __resetSchemaReadyForTests();
     await ensureSchema(d1(raw));
@@ -130,11 +130,10 @@ describe("comments FTS retired, not dropped", () => {
     __resetSchemaReadyForTests();
     await ensureSchema(d1(raw));
     const after = names();
-    expect(after.some((r) => r.type === "trigger")).toBe(false);
-    expect(after.some((r) => r.name === "community_comments_fts")).toBe(true);
+    expect(after).toEqual([]);
     const schema = src("plugins/community/src/schema.ts");
     expect(schema).not.toContain("CREATE VIRTUAL TABLE IF NOT EXISTS community_comments_fts");
-    expect(schema).not.toContain("DROP TABLE");
+    expect(schema).toContain("DROP TABLE IF EXISTS community_comments_fts");
   });
 });
 
@@ -180,5 +179,65 @@ describe("MCP classroom search reuses web search", () => {
     const m = src("plugins/community/src/mcp/member-read.ts");
     expect(m).toContain("searchCourses(c.userId, q, 1, 20)");
     expect(m).not.toContain("const needle");
+  });
+});
+
+describe("D6 v33 destructive migration (legacy DB parity)", () => {
+  test("backfills gate/body_pt/offer counts, then drops mirror columns + FTS", async () => {
+    const raw = new Database(":memory:");
+    __resetSchemaReadyForTests();
+    await ensureSchema(d1(raw)); // fresh v33 shape
+    // Re-create the pre-v33 mirror columns + legacy rows, roll version back.
+    raw.query("ALTER TABLE community_courses ADD COLUMN required_tier TEXT NOT NULL DEFAULT 'standard'").run();
+    raw.query("ALTER TABLE community_quests ADD COLUMN required_tier TEXT NOT NULL DEFAULT 'standard'").run();
+    raw.query("ALTER TABLE community_events ADD COLUMN required_tier TEXT NOT NULL DEFAULT 'standard'").run();
+    raw.query("ALTER TABLE community_lessons ADD COLUMN body_json TEXT NOT NULL DEFAULT ''").run();
+    raw.query("ALTER TABLE community_tiers ADD COLUMN price_idr INTEGER NOT NULL DEFAULT 0").run();
+    raw.query("CREATE VIRTUAL TABLE community_comments_fts USING fts5(comment_id UNINDEXED, body)").run();
+    const now = "2026-12-16T00:00:00Z";
+    raw.query(`INSERT INTO community_courses (id, community_id, title, required_tier, gate_tier, created_at)
+      VALUES ('c-prem', 'sdq', 'Premium course', 'premium', NULL, ?),
+             ('c-std', 'sdq', 'Standard course', 'standard', NULL, ?),
+             ('c-free', 'sdq', 'Free course', 'vip', 'free', ?)`).run(now, now, now);
+    raw.query(`INSERT INTO community_quests (id, community_id, title, required_tier, gate_tier, created_at, updated_at)
+      VALUES ('q-vip', 'sdq', 'VIP quest', 'vip', NULL, ?, ?)`).run(now, now);
+    raw.query(`INSERT INTO community_events (id, community_id, title, starts_at, ends_at, required_tier, gate_tier, created_at, updated_at)
+      VALUES ('e-prem', 'sdq', 'Premium event', ?, ?, 'premium', NULL, ?, ?)`).run(now, now, now, now);
+    const tiptap = JSON.stringify({ type: "doc", content: [
+      { type: "paragraph", content: [{ type: "text", text: "Legacy lesson body" }] }] });
+    raw.query(`INSERT INTO community_lessons (id, community_id, course_id, title, body, body_pt, body_json, created_at)
+      VALUES ('l1', 'sdq', 'c-prem', 'Lesson', '', '', ?, ?),
+             ('l2', 'sdq', 'c-prem', 'Plain lesson', 'Plain only', '', '', ?)`).run(tiptap, now, now);
+    raw.query("UPDATE community_tiers SET price_idr = 499000 WHERE slot = 'premium'").run();
+    raw.query("UPDATE community_schema_meta SET value = '32' WHERE key = 'schema_version'").run();
+    __resetSchemaReadyForTests();
+    await ensureSchema(d1(raw));
+    expect(SCHEMA_VERSION).toBe(33);
+    const gate = (table: string, id: string) =>
+      (raw.query(`SELECT gate_tier FROM ${table} WHERE id = ?`).get(id) as any).gate_tier;
+    expect(gate("community_courses", "c-prem")).toBe("premium");
+    expect(gate("community_courses", "c-std")).toBe("member");
+    expect(gate("community_courses", "c-free")).toBe("free"); // canonical gate wins
+    expect(gate("community_quests", "q-vip")).toBe("vip");
+    expect(gate("community_events", "e-prem")).toBe("premium");
+    const lessons = raw.query(
+      "SELECT id, body_pt FROM community_lessons ORDER BY id").all() as any[];
+    expect(lessons).toHaveLength(2);
+    expect(lessons.every((l) => l.body_pt.includes("Legacy lesson body")
+      || l.body_pt.includes("Plain only"))).toBe(true);
+    const offer = raw.query(
+      "SELECT price_idr FROM community_tier_offers WHERE id = 'sdq:premium:lifetime'").get() as any;
+    expect(offer?.price_idr).toBe(499000);
+    for (const [table, column] of [
+      ["community_courses", "required_tier"], ["community_quests", "required_tier"],
+      ["community_events", "required_tier"], ["community_lessons", "body_json"],
+      ["community_tiers", "price_idr"],
+    ]) {
+      const cols = raw.query(`PRAGMA table_info(${table})`).all() as any[];
+      expect(cols.some((c) => c.name === column)).toBe(false);
+    }
+    const fts = raw.query(
+      "SELECT name FROM sqlite_master WHERE name LIKE '%comments_fts%'").all() as any[];
+    expect(fts).toEqual([]);
   });
 });

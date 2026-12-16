@@ -5,7 +5,7 @@
 // ADD TO CALENDAR, RSVP (our extra). Tier-gated at content level.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { listEvents } from "../../../../plugins/community/src/events";
 import { TIER_LABELS, addToCalendarLinks, gateForResource, gateLabel, monthCells, canReadInside, resolveGate } from "../../../../plugins/community/src/rules";
 import RichBody from "../../../components/community/RichBody.astro";
@@ -22,8 +22,8 @@ const user = Astro.locals.user;
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const memberStatus = user ? await ensureMember(community.id, user) : null;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
-const isStaff = (user?.role ?? 0) >= 20;
+const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
+const isStaff = isStaffRole(user?.role);
 
 const now = new Date();
 const view = Astro.url.searchParams.get("cv") === "list" ? "list" : "grid";
@@ -125,7 +125,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
       </div>
       <section class="cal-agenda" aria-label={`Events in ${monthLabel}`}>
         <h3>{monthLabel}</h3>
-        {monthEvents.length === 0 ? <p class="empty">No events this month.</p> : monthEvents.map(({ e, i }) => (
+        {monthEvents.length === 0 ? <p class="cm-empty">No events this month.</p> : monthEvents.map(({ e, i }) => (
           <button type="button" class="cal-agenda__item" data-event={e.id}>
             <span class="cal-agenda__when">{fmtDay(e.starts_at, e.timezone)} · {fmtTime(e.starts_at, e.timezone)}</span>
             <span class="cal-agenda__title">{e.title}{!unlocked[i] && <> 🔒</>}</span>
@@ -133,7 +133,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
         ))}
       </section>
     ) : monthEvents.length === 0 ? (
-      <p class="empty">No events</p>
+      <p class="cm-empty">No events</p>
     ) : (
       <div class="up-list">
         {monthEvents.map(({ e, i }) => (
@@ -261,6 +261,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   import { initEditor } from "../../../../plugins/community/src/editor-loader";
   import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
   import type { Wysiwyg } from "../../../../plugins/community/src/wysiwyg";
+  import { api } from "../../../../plugins/community/src/member-api";
   // Visitor timezone line (Skool: "5:11pm Makassar time" under the month).
   const tzEl = document.querySelector("[data-tz-line]");
   if (tzEl) {
@@ -319,10 +320,9 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
         group.querySelectorAll("button").forEach((b) => (b.disabled = true));
         let res: Response | null = null;
         try {
-          res = await fetch("/api/community/feed", {
+          res = await api("/api/community/feed", {
             method: "POST",
-            headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-            body: JSON.stringify({ action: "rsvp-event", event_id: eventId, status: nextStatus }),
+                        body: JSON.stringify({ action: "rsvp-event", event_id: eventId, status: nextStatus }),
           });
           const data = (await res.json().catch(() => null)) as { error?: string; status?: string; going_count?: number } | null;
           if (!res.ok) throw new Error(data?.error ?? "RSVP failed");
@@ -402,10 +402,9 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
         openEditor(all.find((e: any) => e.id === (b as HTMLElement).dataset.editEvent))));
     editor.querySelector("[data-editor-cancel]")?.addEventListener("click", () => editor.close());
     const callEvents = async (body: unknown) => {
-      const res = await fetch("/_emdash/api/plugins/community/events", {
+      const res = await api("/_emdash/api/plugins/community/events", {
         method: "POST", credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify(body),
+                body: JSON.stringify(body),
       });
       const doc = await res.json().catch(() => null) as any;
       if (!res.ok || !doc?.success) throw new Error(doc?.error?.message || `Request failed (${res.status})`);
@@ -427,14 +426,14 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
       const list = document.querySelector(".up-list");
       if (list && !list.querySelector(".event")) {
         const p = document.createElement("p");
-        p.className = "empty";
+        p.className = "cm-empty";
         p.textContent = "No events";
         list.replaceWith(p);
       }
       const agenda = document.querySelector(".cal-agenda");
-      if (agenda && !agenda.querySelector(".cal-agenda__item") && !agenda.querySelector(".empty")) {
+      if (agenda && !agenda.querySelector(".cal-agenda__item") && !agenda.querySelector(".cm-empty")) {
         const p = document.createElement("p");
-        p.className = "empty";
+        p.className = "cm-empty";
         p.textContent = "No events this month.";
         agenda.appendChild(p);
       }
@@ -557,7 +556,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
     .cal-chip { font-size: 10px; padding: 1px 3px; }
     .cal-dow { padding: 6px 4px; font-size: 11px; }
   }
-  .empty { margin: 18px 2px 4px; } /* opacity: CommunityLayout .empty (C6) */
+  .cm-empty { margin: 18px 2px 4px; } /* opacity: .cm-empty primitive (D4) */
   .up-list { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
   .event { display: flex; gap: 16px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 14px; align-items: center; }
   .event__thumb { position: relative; flex: 0 0 132px; aspect-ratio: 16 / 10; border: 0; padding: 0; border-radius: 10px; overflow: hidden; cursor: pointer; background: color-mix(in srgb, #3f5244 18%, transparent); color: inherit; font: inherit; }

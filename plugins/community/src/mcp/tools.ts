@@ -202,7 +202,6 @@ export type WriteTool = MemberWriteTool | StaffWriteTool | SensitiveTool;
 const reason = z.string().trim().max(500).optional();
 const bodyText = z.string().trim().max(10000).optional();
 const bodyPt = z.string().max(120000).optional();
-const tierSlot = z.enum(["standard", "premium", "vip"]);
 const gateTier = z.enum(["free", "member", "premium", "vip"]);
 const gateLevel = z.number().int().min(0).max(9).optional();
 const publishStatus = z.enum(["draft", "published"]).optional();
@@ -294,7 +293,6 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     location: z.string().trim().max(300).optional(),
     join_url: z.string().trim().max(500).refine((v) => isSafeUrl(v, { httpsOnly: true }), "Join link must start with https://").optional(),
     cover_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Cover must be an http(s) or site-relative URL").optional(),
-    required_tier: tierSlot.optional(),
     gate_tier: gateTier.optional(),
     gate_level: gateLevel,
     capacity: z.number().int().min(0).max(100000).nullable().optional(),
@@ -305,7 +303,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     title: z.string().trim().min(1).max(200),
     description: z.string().trim().max(2000).optional(),
     description_pt: bodyPt,
-    required_tier: tierSlot.optional(),
+    gate_tier: gateTier.optional(),
     cover_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Cover must be an http(s) or site-relative URL").optional(),
     status: publishStatus,
     reason,
@@ -315,7 +313,6 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     description: z.string().trim().max(4000).optional(),
     description_pt: bodyPt,
     points: z.number().int().min(1).max(1000).optional(),
-    required_tier: tierSlot.optional(),
     gate_tier: gateTier.optional(),
     gate_level: gateLevel,
     status: publishStatus,
@@ -348,7 +345,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
 
 /** Route permission per write tool. Host RBAC: content:create is
  *  Contributor (role 20), plugins:manage is Admin (role 50); handlers
- *  additionally enforce active-member / staff (role>=20) / owner. */
+ *  additionally enforce active-member / staff / owner. */
 export const writePermissions: Record<WriteTool, string> = {
   create_post: "content:create",
   create_comment: "content:create",
@@ -413,7 +410,7 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   create_event:
     "Staff: create a calendar event, draft by default (status published to publish immediately). Setting a paid-tier or level access gate is owner-only.",
   create_course:
-    "Staff: create a course, draft by default (status published to publish immediately). A premium/vip required_tier gate is owner-only.",
+    "Staff: create a course, draft by default (status published to publish immediately). A premium/vip gate_tier is owner-only.",
   create_quest:
     "Staff: create a quest, draft by default (status published to publish immediately). Setting a paid-tier or level access gate is owner-only.",
   create_category:

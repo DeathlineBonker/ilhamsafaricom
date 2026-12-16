@@ -1,4 +1,5 @@
 ---
+import { COMMUNITY_PATH } from "../../../plugins/community/src/constants";
 import { displayDate, fullDateTime } from "../../../plugins/community/src/dates";
 import type { CommentRow } from "../../../plugins/community/src/rules";
 import RichBody from "./RichBody.astro";
@@ -53,7 +54,7 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
   {commentLock && (
     <section class="level-cta">
       <p><strong>Reach Level {commentLock.minLevel} to comment</strong> — you are Level {commentLock.level} with {commentLock.points} points, {commentLock.pointsToGo} to go.</p>
-      <p class="level-cta__actions"><a href="/community/sdq/quests">Do a quest</a><a href="/community/sdq/leaderboard">See levels</a></p>
+      <p class="level-cta__actions"><a href={`${COMMUNITY_PATH}/quests`}>Do a quest</a><a href={`${COMMUNITY_PATH}/leaderboard`}>See levels</a></p>
     </section>
   )}
   {canComment && (
@@ -72,17 +73,14 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
   import type { Wysiwyg } from "../../../plugins/community/src/wysiwyg";
   import { actionFeedback, reportWithReason } from "../../../plugins/community/src/postcard-actions";
   import { renderBodyHtml } from "../../../plugins/community/src/portable";
+  import { feedApi } from "../../../plugins/community/src/member-api";
   // Perf Stage A/B: delegated once, optimistic, zero reload. Fragment
   // scripts load a single time; listeners serve every post opened.
   const w = window as unknown as { __cmCommentsBound?: boolean };
   if (!w.__cmCommentsBound) {
     w.__cmCommentsBound = true;
     const editors = new WeakMap<HTMLElement, Wysiwyg>();
-    const api = (body: Record<string, unknown>) => fetch("/api/community/feed", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-      body: JSON.stringify(body),
-    }).catch(() => null);
+    const api = feedApi;
     const invalidate = () => document.dispatchEvent(new CustomEvent("cm:post-invalidate"));
     const ensureEditor = async (form: HTMLFormElement) => {
       const el = form.querySelector<HTMLElement>("[data-wys]");

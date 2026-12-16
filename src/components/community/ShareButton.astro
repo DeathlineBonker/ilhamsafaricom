@@ -28,6 +28,7 @@ const intents = [
 </span>
 <script>
   import { clearMenuPosition, placeMenu } from "../../../plugins/community/src/menu-position";
+  import { pushEscape } from "../../../plugins/community/src/escape-stack";
   document.querySelectorAll("[data-share]").forEach((root) => {
     const btn = root.querySelector("[data-share-btn]") as HTMLButtonElement;
     const menu = root.querySelector(".share__menu") as HTMLElement;
@@ -36,7 +37,8 @@ const intents = [
     const url = root.getAttribute("data-url") || location.href;
     const title = root.getAttribute("data-title") || document.title;
     if (typeof navigator.share === "function") nativeBtn.hidden = false;
-    const close = () => { menu.hidden = true; overlay.hidden = true; clearMenuPosition(menu); btn.setAttribute("aria-expanded", "false"); };
+    let popEscape: (() => void) | null = null;
+    const close = () => { menu.hidden = true; overlay.hidden = true; clearMenuPosition(menu); btn.setAttribute("aria-expanded", "false"); popEscape?.(); popEscape = null; };
     const open = () => {
       document.querySelectorAll(".share__menu").forEach((m) => { if (m !== menu) (m as HTMLElement).hidden = true; });
       document.querySelectorAll("[data-share-overlay]").forEach((o) => { if (o !== overlay) (o as HTMLElement).hidden = true; });
@@ -52,6 +54,9 @@ const intents = [
         placeMenu(btn, menu, rect.right > window.innerWidth / 2 ? "end" : "start");
       }
       (menu.querySelector("button:not([hidden]), a") as HTMLElement | null)?.focus();
+      // D3: Escape via the one stack (topmost layer only).
+      popEscape?.();
+      popEscape = pushEscape(() => { if (menu.hidden) return false; close(); btn.focus(); });
     };
     btn.addEventListener("click", () => { menu.hidden ? open() : close(); });
     overlay.addEventListener("click", close);
@@ -62,7 +67,6 @@ const intents = [
       setTimeout(close, 700);
     });
     document.addEventListener("click", (e) => { if (!root.contains(e.target as Node)) close(); });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) { e.preventDefault(); e.stopPropagation(); close(); btn.focus(); } });
     // A fixed menu must not detach from its trigger on scroll/resize.
     document.addEventListener("scroll", (e) => { if (!menu.hidden && !menu.contains(e.target as Node)) close(); }, true);
     window.addEventListener("resize", () => { if (!menu.hidden) close(); });

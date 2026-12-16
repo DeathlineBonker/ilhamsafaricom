@@ -1,7 +1,7 @@
 // In-app notifications + member reports (P2). One table each, created in
 // schema v6. Notifications are best-effort: a failed insert never breaks
 // the action that triggered it.
-import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH, isStaffRole } from "./constants";
 import { getDb, assertActiveMember, logAdmin, type DeferFn } from "./store";
 
 const uid = () => crypto.randomUUID();
@@ -83,7 +83,7 @@ export const AUTO_HIDE_WEIGHT = 5;
 /** Pure: reporter weight. Staff report alone can auto-hide; trusted and
  *  established members count more; a fresh account counts least. */
 export function reportWeight(input: { role?: number; trusted?: boolean; points?: number }): number {
-  if ((input.role ?? 0) >= 20) return AUTO_HIDE_WEIGHT;
+  if (isStaffRole(input.role)) return AUTO_HIDE_WEIGHT;
   if (input.trusted) return 3;
   if ((input.points ?? 0) >= 100) return 2;
   return 1;

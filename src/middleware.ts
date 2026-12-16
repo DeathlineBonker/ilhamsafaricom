@@ -1,7 +1,7 @@
 // Members never land in the admin UI. EmDash OAuth hardcodes its callback
 // redirect to /_emdash/admin, so a Subscriber arriving there is sent home to
 // the community instead. UX only: API routes are untouched and server
-// permissions remain the security boundary. Staff (role >= 20) pass through.
+// permissions remain the security boundary. Staff pass through.
 //
 // MCP SSO return: /sso/mcp sets a short-lived cookie before sending a
 // signed-out visitor to sign in (see src/pages/sso/[app].ts). EmDash

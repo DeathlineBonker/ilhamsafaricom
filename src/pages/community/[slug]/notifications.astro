@@ -2,7 +2,7 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { displayDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
-import { COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { getCommunityBySlug, isMember } from "../../../../plugins/community/src/store";
 import { listNotifications } from "../../../../plugins/community/src/notifications";
 import { getPrefs } from "../../../../plugins/community/src/email";
@@ -32,7 +32,7 @@ const ago = displayDate;
       ["comments", "Comments on my posts", prefs.comments],
       ["level_up", "Level up", prefs.level_up],
       ["welcome", "Welcome email", prefs.welcome],
-      ...((user.role ?? 0) >= 20 ? [
+      ...(isStaffRole(user.role) ? [
         ["admin_alerts", "Admin alerts (master)", prefs.admin_alerts],
         ["admin_reports", "Admin: reports", prefs.admin_reports],
         ["admin_queue", "Admin: moderation queue", prefs.admin_queue],
@@ -72,14 +72,14 @@ const ago = displayDate;
     )}
   <script>
     import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
+    import { api } from "../../../../plugins/community/src/member-api";
     document.querySelectorAll("[data-pref]").forEach((el) => {
       el.addEventListener("change", async () => {
         const input = el as HTMLInputElement;
         input.disabled = true;
-        await fetch("/api/community/feed", {
+        await api("/api/community/feed", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-          body: JSON.stringify({ action: "update-email-prefs", [input.dataset.pref as string]: input.checked }),
+                    body: JSON.stringify({ action: "update-email-prefs", [input.dataset.pref as string]: input.checked }),
         }).catch(() => null);
         input.disabled = false;
       });
@@ -87,9 +87,8 @@ const ago = displayDate;
     document.querySelectorAll("[data-cat]").forEach((el) => {
       el.addEventListener("change", async () => {
         const subs = [...document.querySelectorAll("[data-cat]:checked")].map((x) => (x as HTMLInputElement).dataset.cat);
-        await fetch("/api/community/feed", { method: "POST",
-          headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-          body: JSON.stringify({ action: "update-email-prefs", category_subs: subs }) }).catch(() => null);
+        await api("/api/community/feed", { method: "POST",
+                    body: JSON.stringify({ action: "update-email-prefs", category_subs: subs }) }).catch(() => null);
       });
     });
     document.getElementById("nt-read")?.addEventListener("click", async (e) => {
@@ -113,10 +112,9 @@ const ago = displayDate;
       badge?.remove();
       if (bellRead) bellRead.hidden = true;
       bell?.setAttribute("aria-label", "Notifications");
-      const res = await fetch("/api/community/feed", {
+      const res = await api("/api/community/feed", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "mark-notifications-read" }),
+                body: JSON.stringify({ action: "mark-notifications-read" }),
       }).catch(() => null);
       if (res?.ok) {
         btn.textContent = "All read";

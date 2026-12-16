@@ -49,7 +49,7 @@ describe("v17 migration (real SQLite)", () => {
              ('g2', 'sdq', 'member1', 'premium', 365, ?, 'payment', 'order2', 'admin', ?)`)
       .run(iso(30), now, iso(37), now);
     raw.query(`INSERT INTO community_quests
-      (id, community_id, title, required_tier, status, created_at, updated_at)
+      (id, community_id, title, gate_tier, status, created_at, updated_at)
       VALUES ('q1', 'sdq', 'Quest', 'premium', 'published', ?, ?)`).run(now, now);
     // Roll back to v16 and re-run: the v17 migration must convert.
     raw.query("UPDATE community_schema_meta SET value = '16' WHERE key = 'schema_version'").run();

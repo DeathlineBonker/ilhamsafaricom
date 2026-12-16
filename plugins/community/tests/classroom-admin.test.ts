@@ -27,7 +27,7 @@ describe("courseAdminWhere", () => {
   test("status and tier filters", () => {
     const { where, binds } = courseAdminWhere({ status: "draft", tier: "vip" });
     expect(where).toContain("c.status = ?");
-    expect(where).toContain("c.required_tier = ?");
+    expect(where).toContain("c.gate_tier = ?");
     expect(binds).toEqual([binds[0], "draft", "vip"]);
   });
   test("empty query is community only", () => {
@@ -68,7 +68,7 @@ describe("escapeLike", () => {
 import { gateSetDetail } from "../src/classroom";
 import {
   classroomInputSchema, effectiveGateWithSource, normalizeGateInput,
-  requiredTierForGate,
+  tierSlotForGate,
 } from "../src/rules";
 import { canSetGate, canViewGates, capabilitiesFor } from "../src/admin-team";
 
@@ -90,12 +90,12 @@ describe("gate.set normalization (Stage 2)", () => {
     expect(normalizeGateInput("lesson", { gate_tier: "vip", gate_level: 42 }).gate_level).toBe(9);
     expect(normalizeGateInput("lesson", { gate_tier: "vip", gate_level: -3 }).gate_level).toBe(0);
   });
-  test("required_tier mirror", () => {
-    expect(requiredTierForGate("free")).toBe("standard");
-    expect(requiredTierForGate("member")).toBe("standard");
-    expect(requiredTierForGate("premium")).toBe("premium");
-    expect(requiredTierForGate("vip")).toBe("vip");
-    expect(requiredTierForGate(null)).toBe("standard");
+  test("tierSlotForGate (badge/filter slot)", () => {
+    expect(tierSlotForGate("free")).toBe("standard");
+    expect(tierSlotForGate("member")).toBe("standard");
+    expect(tierSlotForGate("premium")).toBe("premium");
+    expect(tierSlotForGate("vip")).toBe("vip");
+    expect(tierSlotForGate(null)).toBe("standard");
   });
 });
 

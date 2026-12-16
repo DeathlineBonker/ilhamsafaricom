@@ -2,7 +2,7 @@
 // One active plan per member (v17): the membership row holds the plan
 // (tier + expiry + optional pending downgrade + price basis); the
 // grants table is the ledger/history of purchases and grants.
-import { COMMUNITY_ID, formatIdr } from "./constants";
+import { COMMUNITY_ID, formatIdr, isStaffRole } from "./constants";
 import {
   TIER_SLOTS, dailyPrice, levelForPoints, offerDailyPrice,
   planTransition, requireExplicitDuration, requireOfferDuration, resolvePlan,
@@ -17,7 +17,7 @@ export async function listTiers(): Promise<TierRow[]> {
   const db = await getDb();
   const rows = await db
     .prepare(
-      `SELECT t.slot, t.price_label, t.price_idr, t.benefits, t.benefit_hidden, t.active,
+      `SELECT t.slot, t.price_label, t.benefits, t.benefit_hidden, t.active,
             (SELECT COUNT(*) FROM community_memberships m
               WHERE m.community_id = t.community_id AND m.status='active'
                 AND ${effectiveTierSql("m.community_id", "m.user_id")} = t.slot) AS member_count
@@ -27,14 +27,14 @@ export async function listTiers(): Promise<TierRow[]> {
     .all<TierRow>();
   const bySlot = new Map((rows.results ?? []).map((r) => [r.slot, r]));
   return TIER_SLOTS.map(
-    (slot) => bySlot.get(slot) ?? { slot, price_label: "", price_idr: 0, benefits: "", benefit_hidden: "[]", active: 1, member_count: 0 },
+    (slot) => bySlot.get(slot) ?? { slot, price_label: "", benefits: "", benefit_hidden: "[]", active: 1, member_count: 0 },
   );
 }
 
 export async function updateTier(
   slot: TierSlot,
-  // community_tiers.price_idr is legacy/dead (checkout reads offers);
-  // it is deliberately not writable here anymore.
+  // Prices live on community_tier_offers only (D6 dropped the dead
+  // per-tier price column); this updates label/benefits/active.
   fields: { price_label?: string; benefits?: string; active?: boolean; benefit_hidden?: string[] },
   actor = "admin", reason = "",
 ): Promise<TierRow[]> {
@@ -394,7 +394,7 @@ export async function memberTier(userId: string): Promise<TierSlot> {
 export async function assertPlanCanWrite(
   userId: string, role = 0, ctx?: Pick<GateContext, "read_only"> | null,
 ): Promise<void> {
-  if (role >= 20) return;
+  if (isStaffRole(role)) return;
   if (ctx) {
     if (ctx.read_only)
       throw new Error("Your plan is in its 3-day grace period (read-only). Renew to post, comment, or submit again.");

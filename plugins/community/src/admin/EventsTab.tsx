@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { call } from "./api";
 import { WysiwygField } from "./WysiwygField";
 import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
-import { TIER_LABELS, type EventRow, type TierSlot } from "../rules";
+import { TIER_LABELS, tierSlotForGate, type EventRow } from "../rules";
 
 const TIMEZONES = ["Asia/Jakarta", "Asia/Makassar", "Asia/Kuala_Lumpur", "Asia/Makassar", "Asia/Jayapura", "UTC", "Asia/Tokyo", "Europe/London", "America/New_York", "America/Los_Angeles"];
 
@@ -33,7 +33,7 @@ const fmt = (iso: string, tz: string) =>
 interface Draft {
   id?: string; title: string; description: string; description_pt?: string; starts: string; ends: string;
   timezone: string; location: string; join_url: string; cover_url: string;
-  required_tier: TierSlot; gate_tier: string; gate_level: number; capacity: number; status: "draft" | "published";
+  gate_tier: string; gate_level: number; capacity: number; status: "draft" | "published";
 }
 // Smart defaults (audit v2): reuse last timezone/tier/location/duration.
 const lastEvent = (): Partial<Draft> & { durationMin?: number } => {
@@ -50,7 +50,7 @@ const blank = (): Draft => {
     starts: toLocalInput(start.toISOString(), tz),
     ends: toLocalInput(end.toISOString(), tz),
     timezone: tz, location: last.location ?? "", join_url: last.join_url ?? "", cover_url: "",
-    required_tier: last.required_tier ?? "standard", gate_tier: "member", gate_level: 0, capacity: 0, status: "draft",
+    gate_tier: "member", gate_level: 0, capacity: 0, status: "draft",
   };
 };
 
@@ -82,7 +82,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
       starts: toLocalInput(found.starts_at, found.timezone),
       ends: toLocalInput(found.ends_at, found.timezone),
       timezone: found.timezone, location: found.location, join_url: found.join_url, cover_url: found.cover_url ?? "",
-      required_tier: found.required_tier, gate_tier: found.gate_tier ?? "member", gate_level: found.gate_level ?? 0, capacity: found.capacity ?? 0, status: found.status === "published" ? "published" : "draft",
+      gate_tier: found.gate_tier ?? "member", gate_level: found.gate_level ?? 0, capacity: found.capacity ?? 0, status: found.status === "published" ? "published" : "draft",
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [events, selection]);
@@ -105,11 +105,11 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
         starts_at: fromLocalInput(draft.starts, draft.timezone),
         ends_at: fromLocalInput(draft.ends, draft.timezone),
         timezone: draft.timezone, location: draft.location, join_url: draft.join_url.trim(), cover_url: draft.cover_url.trim(),
-        required_tier: draft.required_tier, gate_tier: draft.gate_tier, gate_level: draft.gate_level, capacity: draft.capacity > 0 ? draft.capacity : null, status: publish ? "published" : draft.status,
+        gate_tier: draft.gate_tier, gate_level: draft.gate_level, capacity: draft.capacity > 0 ? draft.capacity : null, status: publish ? "published" : draft.status,
       };
       await call("events", body);
       try { localStorage.setItem("sdq-last-event", JSON.stringify({
-        timezone: draft.timezone, required_tier: draft.required_tier,
+        timezone: draft.timezone,
         location: draft.location, join_url: draft.join_url,
         durationMin: Math.max(15, Math.round((Date.parse(draft.ends) - Date.parse(draft.starts)) / 60000) || 60),
       })); } catch { /* ignore */ }
@@ -145,7 +145,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
         <Row key={event.id} onClick={() => onSelect(event.id)}
           title={event.title}
           badges={<>
-            <Badge variant={tierVariant(event.required_tier)}>{TIER_LABELS[event.required_tier]}</Badge>
+            <Badge variant={tierVariant(tierSlotForGate(event.gate_tier))}>{TIER_LABELS[tierSlotForGate(event.gate_tier)]}</Badge>
             <Badge variant={statusVariant(event.status)}>{event.status}</Badge>
           </>}
           meta={`${fmt(event.starts_at, event.timezone)} (${event.timezone}) · ${event.going_count} going${event.capacity ? ` / ${event.capacity} seats${event.going_count >= event.capacity ? " · Full" : ""}` : ""}${event.location ? ` · ${event.location}` : ""}`}

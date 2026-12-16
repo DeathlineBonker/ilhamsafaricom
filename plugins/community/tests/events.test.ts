@@ -25,8 +25,8 @@ describe("validEventTimes", () => {
 
 describe("eventInputSchema", () => {
   test("accepts create, rejects bad tier/status", () => {
-    expect(eventInputSchema.parse({ action: "create", title: "Live", required_tier: "premium", status: "published" }).action).toBe("create");
-    expect(() => eventInputSchema.parse({ action: "create", required_tier: "gold" })).toThrow();
+    expect(eventInputSchema.parse({ action: "create", title: "Live", gate_tier: "premium", status: "published" }).action).toBe("create");
+    expect(() => eventInputSchema.parse({ action: "create", gate_tier: "gold" })).toThrow();
     expect(() => eventInputSchema.parse({ action: "create", status: "live" })).toThrow();
   });
 });

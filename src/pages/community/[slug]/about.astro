@@ -4,7 +4,7 @@ import { shortDate, fullDateTime } from "../../../../plugins/community/src/dates
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { communityOwner, countMembers, getCommunityBySlug, membershipStatus } from "../../../../plugins/community/src/store";
 import { listTiers } from "../../../../plugins/community/src/tiers";
 import { listReviews, type ReviewSort } from "../../../../plugins/community/src/reviews";
@@ -21,7 +21,7 @@ Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility
 const reviewSort: ReviewSort = Astro.url.searchParams.get("sort") === "recent" ? "recent" : "top";
 const memberStatus = user ? await membershipStatus(community.id, user.id) : null;
 const privateGate = !canReadPublic(community, user, memberStatus);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
 const [memberCount, tiers, reviewData, owner] = await Promise.all([countMembers(community.id), listTiers(), privateGate ? Promise.resolve({ reviews: [], average: 0, count: 0 }) : listReviews(false, reviewSort).catch(() => ({ reviews: [], average: 0, count: 0 })), privateGate ? Promise.resolve(null) : communityOwner().catch(() => null)]);
 const stars = (n: number) => "★".repeat(n) + "☆".repeat(5 - n);
 const standard = tiers.find((t) => t.slot === "standard");
@@ -38,7 +38,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
   indexable={community.visibility === "public"}
   jsonLd={privateGate ? null : communityJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}/about`, image: community.cover_url, memberCount, rating: reviewData.count ? { average: reviewData.average, count: reviewData.count } : null, reviews: reviewData.reviews.filter((r) => r.status === 'visible').map((r) => ({ author: r.author_name, rating: r.rating, body: r.body, datePublished: r.created_at })) })}
 >
-  <div class="about-card">
+  <div class="cm-card about-card">
     <div class="about-body">
     <h2>{community.name}</h2>
     {!privateGate && reviewData.count > 0 && (
@@ -49,7 +49,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
       {community.visibility === "private" ? "Private" : "Public"} · {memberCount} member{memberCount === 1 ? "" : "s"}{!privateGate && ` · ${priceLine}`}
     </p>
     {!privateGate && owner?.display_name && <p class="about-owner"><Avatar name={owner.display_name} avatarUrl={owner.avatar_url} size={24} /> By {owner.display_name} <span title="Owner">👑</span></p>}
-    {(user?.role ?? 0) >= 20 && (
+    {isStaffRole(user?.role) && (
       <p class="about-meta">Visibility is {community.visibility === "private" ? "Private" : "Public"} — <a href={`${COMMUNITY_PATH}/manage#settings`}>Manage settings</a></p>
     )}
     {!privateGate && <p class="about">{community.description}</p>}
@@ -107,6 +107,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
   <script>
     import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
     import { renderExcerptHtml } from "../../../../plugins/community/src/portable";
+    import { api } from "../../../../plugins/community/src/member-api";
     document.getElementById("write-review-open")?.addEventListener("click", (e) => {
       (e.currentTarget as HTMLElement).hidden = true;
       const form = document.getElementById("review-form") as HTMLFormElement;
@@ -129,10 +130,9 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
       const bodyPt = String(data.get("body_pt") ?? "");
       if (submitBtn) submitBtn.disabled = true;
       msg.textContent = "Posting…";
-      const res = await fetch("/api/community/feed", {
+      const res = await api("/api/community/feed", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "submit-review", rating, body: bodyText, body_pt: bodyPt }),
+                body: JSON.stringify({ action: "submit-review", rating, body: bodyText, body_pt: bodyPt }),
       }).catch(() => null);
       if (!res?.ok) {
         msg.textContent = "Could not post review.";
@@ -185,7 +185,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
 </CommunityLayout>
 
 <style>
-  .about-card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; overflow: hidden; }
+  /* card border/radius: .cm-card primitive (D4) */
   .about-body { padding: 22px; }
   .about-cover { width: 100%; max-width: none; aspect-ratio: 16/9; object-fit: cover; object-position: center; display: block; border-radius: 12px; margin-top: 16px; }
   .about-rating { margin: 6px 0 0; font-size: 14.5px; font-weight: 600; }

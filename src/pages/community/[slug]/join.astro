@@ -1,7 +1,7 @@
 ---
 import AuthCard from "../../../components/community/AuthCard.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { peekInvite, redeemInvite } from "../../../../plugins/community/src/invites";
 import { ensureMember, getCommunityBySlug, isMember, reactivateIfLeft } from "../../../../plugins/community/src/store";
 import { TIER_LABELS } from "../../../../plugins/community/src/rules";
@@ -61,7 +61,7 @@ if (user && Astro.request.method === "POST") {
   if (!already) await recordJoinSignal(user, clientIp(Astro.request));
   // Raid brake: paused unless Turnstile is configured AND verified.
   let raidVerified = false;
-  if (community.raid_mode === 1 && !already && (user.role ?? 0) < 20 && turnstile) {
+  if (community.raid_mode === 1 && !already && !isStaffRole(user.role) && turnstile) {
     const form = await Astro.request.formData().catch(() => null);
     const token = form?.get("cf-turnstile-response");
     const verdict = await verifyTurnstile(turnstile,
@@ -75,8 +75,8 @@ if (user && Astro.request.method === "POST") {
     }
   }
   const raid = raidJoinDecision({ raidMode: community.raid_mode === 1,
-    staff: (user.role ?? 0) >= 20, configured: !!turnstile, verified: raidVerified });
-  const mayJoin = already || (user.role ?? 0) >= 20
+    staff: isStaffRole(user.role), configured: !!turnstile, verified: raidVerified });
+  const mayJoin = already || isStaffRole(user.role)
     || (raid === "allow" && (community.join_mode !== "invite" || inviteOk));
   if (!mayJoin) return Astro.redirect(`${COMMUNITY_PATH}/about?notice=join-unavailable`);
   const status = await ensureMember(community.id, user, { explicitJoin: true, raidVerified });
@@ -110,7 +110,7 @@ if (invite) {
 }
 ---
 
-{community.raid_mode === 1 && (user?.role ?? 0) < 20 && !(user && turnstile) ? (
+{community.raid_mode === 1 && !isStaffRole(user?.role) && !(user && turnstile) ? (
   <AuthCard community={community} heading="Joining is paused" switchLabel="Sign in"
     switchHref={`${COMMUNITY_PATH}/sign-in${signInQs ? `?${signInQs}` : ""}`} notice="New joins are temporarily paused while we handle a wave of spam. Existing members can sign in as usual — please try again soon." />
 ) : user ? (

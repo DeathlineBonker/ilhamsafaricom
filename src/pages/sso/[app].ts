@@ -14,7 +14,7 @@
 // (DeathlineBonker/orchestra src/pages/sso/[app].ts), without the old
 // entitlements lookup: the MCP worker only reads userId, email and role.
 import type { APIRoute } from "astro";
-import { COMMUNITY_PATH } from "../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, isAdminRole } from "../../../plugins/community/src/constants";
 
 export const prerender = false;
 
@@ -81,7 +81,7 @@ export const GET: APIRoute = async ({ params, locals, request, redirect }) => {
     email: user.email ?? "",
     // EmDash RBAC: role 50 is Admin. The MCP worker maps "admin" to its
     // admin role and anything else to subscriber.
-    role: (user.role ?? 0) >= 50 ? "admin" : "subscriber",
+    role: isAdminRole(user.role) ? "admin" : "subscriber",
     name: user.name || (user.email ? user.email.split("@")[0] : "Member"),
     appId: "mcp",
     issuedAt: new Date().toISOString(),

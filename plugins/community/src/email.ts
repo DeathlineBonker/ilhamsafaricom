@@ -3,7 +3,7 @@ import { longDate } from "./dates";
 // Mailketing sends ONE recipient per API call, so every email is enqueued
 // (one row per recipient) and drained in bounded batches by the EmDash
 // cron hook. Nothing here sends synchronously inside a member request.
-import { COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_PATH } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_PATH, staffRoleSql } from "./constants";
 import { getDb } from "./store";
 import { effectiveTierSql } from "./schema";
 import { parsePortableText, renderPortableEmailHtml, truncatePortable } from "./portable";
@@ -237,7 +237,7 @@ async function staffMembers(excludeUserId?: string): Promise<Recipient[]> {
     `SELECT m.user_id, m.email FROM community_memberships m
      LEFT JOIN community c ON c.id = m.community_id
      WHERE m.community_id = ? AND m.status = 'active' AND m.email <> ''
-       AND (m.staff_role >= 20 OR m.user_id = c.owner_user_id)`,
+       AND (${staffRoleSql("m.staff_role")} OR m.user_id = c.owner_user_id)`,
   ).bind(COMMUNITY_ID).all<Recipient>();
   return (rows.results ?? []).filter((r) => r.user_id !== excludeUserId);
 }

@@ -2,14 +2,13 @@
 // Points sources: like received (+1, Skool), lesson done (+2), quest
 // approved by a human mentor (+quest.points, the differentiation).
 // Every award is deduped by dedupe_key; un-like/un-done removes the event.
-import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH, isStaffRole, staffRoleSql } from "./constants";
 import { effectiveTierSql, ownerUserIdSql } from "./schema";
 import { normalizeRichBody } from "./portable";
 import {
   gateForResource,
   isSafeUrl,
   levelForPoints,
-  requiredTierForGate,
   resolveGate,
   levelProgress,
   summarizeUnlocks,
@@ -97,7 +96,7 @@ export async function directoryCounts(): Promise<{ members: number; admins: numb
   const db = await getDb();
   const row = await db.prepare(
     `SELECT COUNT(*) AS members,
-            SUM(CASE WHEN m.staff_role >= 20 OR m.user_id = ${OWNER} THEN 1 ELSE 0 END) AS admins
+            SUM(CASE WHEN ${staffRoleSql("m.staff_role")} OR m.user_id = ${OWNER} THEN 1 ELSE 0 END) AS admins
      FROM community_memberships m
      WHERE m.community_id = ? AND m.status = 'active'`,
   ).bind(COMMUNITY_ID).first<{ members: number; admins: number | null }>();
@@ -115,7 +114,7 @@ export async function listDirectory(
   const like = `%${search.replace(/[%_]/g, "")}%`;
   const size = Math.min(100, Math.max(1, perPage));
   const where = `m.community_id = ? AND m.status = 'active'
-       AND (? = 'members' OR m.staff_role >= 20 OR m.user_id = ${OWNER})
+       AND (? = 'members' OR ${staffRoleSql("m.staff_role")} OR m.user_id = ${OWNER})
        AND (? = '' OR COALESCE(pr.display_name, '') LIKE ?)`;
   const binds = [COMMUNITY_ID, filter, search, like];
   // hasMore instead of exact COUNT: fetch size+1 below. total/pages are
@@ -194,7 +193,7 @@ export async function leaderboard(period: LeaderboardPeriod, limit = 50): Promis
 
 // ---------- Quests ----------
 
-const QUEST_SELECT = `SELECT q.id, q.title, q.description, q.description_pt, q.points, q.required_tier, q.gate_tier, q.gate_level,
+const QUEST_SELECT = `SELECT q.id, q.title, q.description, q.description_pt, q.points, q.gate_tier, q.gate_level,
   q.status, q.created_at,
   (SELECT COUNT(*) FROM community_quest_submissions s WHERE s.quest_id = q.id) AS submission_count,
   (SELECT COUNT(*) FROM community_quest_submissions s WHERE s.quest_id = q.id AND s.status = 'approved') AS approved_count,
@@ -255,10 +254,7 @@ function checkedQuest(input: QuestInput) {
     ...(() => { const rich = normalizeRichBody(input.description ?? "", input.description_pt, "admin");
       return { description: rich.body, description_pt: rich.body_pt }; })(),
     points: input.points ?? 10,
-    required_tier: input.gate_tier ? requiredTierForGate(input.gate_tier)
-      : input.required_tier ?? "standard",
-    gate_tier: input.gate_tier
-      ?? (input.required_tier && input.required_tier !== "standard" ? input.required_tier : "member"),
+    gate_tier: input.gate_tier ?? "member",
     gate_level: input.gate_level ?? 0,
     status: input.status ?? "draft",
   };
@@ -269,9 +265,9 @@ export async function createQuest(input: QuestInput): Promise<{ id: string }> {
   const db = await getDb();
   const id = crypto.randomUUID();
   await db.prepare(
-    `INSERT INTO community_quests (id, community_id, title, description, description_pt, points, required_tier, gate_tier, gate_level, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(id, COMMUNITY_ID, v.title, v.description, v.description_pt, v.points, v.required_tier, v.gate_tier, v.gate_level, v.status, now(), now()).run();
+    `INSERT INTO community_quests (id, community_id, title, description, description_pt, points, gate_tier, gate_level, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(id, COMMUNITY_ID, v.title, v.description, v.description_pt, v.points, v.gate_tier, v.gate_level, v.status, now(), now()).run();
   return { id };
 }
 
@@ -280,9 +276,9 @@ export async function updateQuest(id: string, input: QuestInput): Promise<{ id: 
   const db = await getDb();
   await db.prepare(
     `UPDATE community_quests SET title = ?, description = ?, description_pt = ?, points = ?,
-       required_tier = ?, gate_tier = ?, gate_level = ?, status = ?, updated_at = ?
+       gate_tier = ?, gate_level = ?, status = ?, updated_at = ?
      WHERE id = ? AND community_id = ?`,
-  ).bind(v.title, v.description, v.description_pt, v.points, v.required_tier, v.gate_tier, v.gate_level, v.status, now(), id, COMMUNITY_ID).run();
+  ).bind(v.title, v.description, v.description_pt, v.points, v.gate_tier, v.gate_level, v.status, now(), id, COMMUNITY_ID).run();
   return { id };
 }
 
@@ -307,10 +303,10 @@ export async function submitQuest(
   if (linkUrl && !isSafeUrl(linkUrl, { httpsOnly: true })) throw new Error("Link must start with https://");
   const db = await getDb();
   const quest = await db.prepare(
-    "SELECT title, required_tier, gate_tier, gate_level, status, points FROM community_quests WHERE id = ? AND community_id = ?",
-  ).bind(questId, COMMUNITY_ID).first<{ title: string; required_tier: string; gate_tier: string | null; gate_level: number; status: string; points: number }>();
+    "SELECT title, gate_tier, gate_level, status, points FROM community_quests WHERE id = ? AND community_id = ?",
+  ).bind(questId, COMMUNITY_ID).first<{ title: string; gate_tier: string | null; gate_level: number; status: string; points: number }>();
   if (!quest || quest.status !== "published") throw new Error("Quest not found");
-  if (user.role < 20) {
+  if (!isStaffRole(user.role)) {
     const ctx = await gateContext(user.id);
     const gate = gateForResource(quest);
     const result = resolveGate(

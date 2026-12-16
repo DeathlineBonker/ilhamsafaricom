@@ -1,5 +1,6 @@
 // Settings tab (Admin Depth C): identity, visibility, cover, join rules,
 // moderation default, feed categories.
+import { isAdminRole } from "../constants";
 import { useEffect, useState } from "react";
 import { call } from "./api";
 import { MediaPicker } from "./MediaPicker";
@@ -45,7 +46,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [catSearch, setCatSearch] = useState("");
   const [renaming, setRenaming] = useState("");
   const [admins, setAdmins] = useState<{user_id:string;email:string;display_name:string;staff_role?:number;is_owner?:number}[]>([]);
-  useEffect(()=>{ void call<any>("members",{action:"list",page_size:100}).then(r=>setAdmins((r.members??[]).filter((m:any)=>(m.staff_role??0)>=50))).catch(()=>{}); },[]);
+  useEffect(()=>{ void call<any>("members",{action:"list",page_size:100}).then(r=>setAdmins((r.members??[]).filter((m:any)=>isAdminRole(m.staff_role)))).catch(()=>{}); },[]);
   const [renameLabel, setRenameLabel] = useState("");
   const [dialog, ask] = useConfirm();
   const dirty = !!summary && (

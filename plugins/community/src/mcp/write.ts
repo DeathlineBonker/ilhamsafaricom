@@ -36,11 +36,10 @@ const reasonOf = (input: any) => String(input?.reason ?? "");
  *  read-only category) is owner-only. MCP must not bypass that. */
 async function assertGateAuthority(
   c: Caller,
-  gate: { gate_tier?: string; gate_level?: number; required_tier?: string; gate_read_only?: boolean },
+  gate: { gate_tier?: string; gate_level?: number; gate_read_only?: boolean },
 ): Promise<void> {
-  const tierGate = gate.gate_tier && gate.gate_tier !== "free" && gate.gate_tier !== "member";
-  const paidTier = gate.required_tier && gate.required_tier !== "standard";
-  if (!tierGate && !paidTier && !(gate.gate_level ?? 0) && !gate.gate_read_only) return;
+  const tierGate = gate.gate_tier && gate.gate_tier !== "free" && gate.gate_tier !== "member" && gate.gate_tier !== "standard";
+  if (!tierGate && !(gate.gate_level ?? 0) && !gate.gate_read_only) return;
   if (c.userId !== (await currentOwnerId()))
     fail("FORBIDDEN", "Only the community owner can set access gates.");
 }
@@ -205,7 +204,7 @@ export const staffWriteHandlers = {
       title: input.title,
       description: input.description ?? "",
       description_pt: input.description_pt,
-      required_tier: input.required_tier ?? "standard",
+      gate_tier: input.gate_tier,
       cover_url: input.cover_url ?? "",
       status: input.status ?? "draft",
     });

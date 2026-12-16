@@ -132,9 +132,9 @@ describe("mcp write gates and audit", () => {
   test("member/staff/owner handler gates", () => {
     const g = guardSrc();
     expect(g).toContain("export function assertStaffCaller");
-    expect(g).toContain("c.role < 20");
+    expect(g).toContain("!isStaffRole(c.role)");
     expect(g).toContain("export async function assertOwnerCaller");
-    expect(g).toContain("c.role < 50");
+    expect(g).toContain("!isAdminRole(c.role)");
     expect(g).toContain("currentOwnerId()");
     const w = writeSrc();
     expect(w).toContain("assertActiveMemberCaller(c)");
@@ -172,7 +172,7 @@ describe("mcp write gates and audit", () => {
 describe("mcp sensitive two-step confirmation", () => {
   test("schema v30 table: hashed token, expiry, single-use claim", () => {
     const schema = src("plugins/community/src/schema.ts");
-    expect(schema).toContain("SCHEMA_VERSION = 32");
+    expect(schema).toContain("SCHEMA_VERSION = 33");
     expect(schema).toContain("CREATE TABLE IF NOT EXISTS community_mcp_confirmations");
     expect(schema).toContain("token_hash TEXT NOT NULL");
     expect(schema).toContain("payload_hash TEXT NOT NULL");

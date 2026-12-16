@@ -3,6 +3,8 @@
  *  Centering is owned solely by the global .cm dialog rule in
  *  CommunityLayout; this file sets size/appearance only and mounts
  *  inside .cm so that rule applies. */
+import { pushEscape } from "./escape-stack";
+
 export type ConfirmChoice = "confirm" | "alt" | "cancel";
 
 /** Three real choices: confirm / alt / cancel. Escape and backdrop
@@ -66,7 +68,9 @@ function buildDialog(opts: {
     row.appendChild(ok);
     dlg.appendChild(row);
     (document.querySelector(".cm") ?? document.body).appendChild(dlg);
-    const done = (v: ConfirmChoice) => { dlg.close(); dlg.remove(); resolve(v); };
+    // D3: one Escape owner — this dialog is the topmost layer while open.
+    const popEscape = pushEscape(() => done("cancel"));
+    const done = (v: ConfirmChoice) => { popEscape(); dlg.close(); dlg.remove(); resolve(v); };
     cancel.addEventListener("click", () => done("cancel"));
     alt?.addEventListener("click", () => done("alt"));
     ok.addEventListener("click", () => done("confirm"));

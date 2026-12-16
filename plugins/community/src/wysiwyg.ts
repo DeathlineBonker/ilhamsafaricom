@@ -23,6 +23,7 @@ import {
   type Content,
 } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
+import { api as memberApi } from "./member-api";
 import Image from "@tiptap/extension-image";
 import Youtube from "@tiptap/extension-youtube";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -1118,10 +1119,9 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
           debounce: 200,
           allow: notInCode,
           items: async ({ query, signal }) => {
-            const res = await fetch("/api/community/feed", {
+            const res = await memberApi("/api/community/feed", {
               method: "POST",
-              headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-              body: JSON.stringify({ action: "member-search", query }),
+                            body: JSON.stringify({ action: "member-search", query }),
               signal,
             }).catch(() => null);
             if (!res?.ok) return [];

@@ -5,7 +5,7 @@
 // and is never shared-cached, so leaving/being banned revokes access.
 // Public-community media stays world-readable by unguessable URL.
 import type { APIRoute } from "astro";
-import { COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
+import { COMMUNITY_SLUG, isStaffRole } from "../../../../../plugins/community/src/constants";
 import { mediaAccessAllowed, mediaHeaders } from "../../../../../plugins/community/src/rules";
 import { getCommunityBySlug, membershipStatus } from "../../../../../plugins/community/src/store";
 
@@ -21,7 +21,7 @@ export const GET: APIRoute = async ({ params, locals }) => {
   if (key.startsWith("community/private/")) {
     const user = locals.user;
     if (!user) return new Response("Not found", { status: 404 });
-    if ((user.role ?? 0) < 20) {
+    if (!isStaffRole(user.role)) {
       const { getDb } = await import("../../../../../plugins/community/src/store");
       const db = await getDb();
       const row = await db.prepare("SELECT user_id FROM community_uploads WHERE key = ?")

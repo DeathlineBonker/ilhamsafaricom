@@ -3,7 +3,7 @@
 // reviews it, approved work earns points. Tier-gated like courses.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { listQuests, listSubmissions } from "../../../../plugins/community/src/gamification";
 import { canReadInside, gateForResource, gateLabel, resolveGate } from "../../../../plugins/community/src/rules";
 import RichBody from "../../../components/community/RichBody.astro";
@@ -19,7 +19,7 @@ const user = Astro.locals.user;
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const memberStatus = user ? await ensureMember(community.id, user) : null;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
 const [memberCount, quests, ctx] = await Promise.all([
   countMembers(community.id),
   listQuests(user?.id ?? null),
@@ -30,10 +30,10 @@ const unlocked = quests.map((q) => {
   const gate = gateOf(q);
   return resolveGate([{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
     { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
-      staff: (user?.role ?? 0) >= 20, override: ctx.overrides.has(`quest:${q.id}`) }).allowed;
+      staff: isStaffRole(user?.role), override: ctx.overrides.has(`quest:${q.id}`) }).allowed;
 });
 // Slice 4: mentor review queue right in the Quests tab (staff only).
-const reviewQueue = (user?.role ?? 0) >= 20
+const reviewQueue = isStaffRole(user?.role)
   ? await listSubmissions("pending").catch(() => []) : [];
 const statusLabel: Record<string, string> = {
   pending: "In review", approved: "Approved · points earned", rejected: "Needs work — resubmit",
@@ -42,7 +42,7 @@ const statusLabel: Record<string, string> = {
 
 <CommunityLayout title="Quests" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="quests" rail={false}>
-  {(user?.role ?? 0) >= 20 && (
+  {isStaffRole(user?.role) && (
     <div class="staff-bar">
       <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#quests`}>Manage quests</a>
     </div>
@@ -65,7 +65,7 @@ const statusLabel: Record<string, string> = {
       ))}
     </section>
   )}
-  {quests.length === 0 && <p class="empty">No quests yet.{(user?.role ?? 0) >= 20 ? <> <a href={`${COMMUNITY_PATH}/manage#quests`}>Create the first quest</a></> : " Check back soon — new challenges land here."}</p>}
+  {quests.length === 0 && <p class="cm-empty">No quests yet.{isStaffRole(user?.role) ? <> <a href={`${COMMUNITY_PATH}/manage#quests`}>Create the first quest</a></> : " Check back soon — new challenges land here."}</p>}
   <div class="list">
     {quests.map((q, i) => (
       <article class="quest">
@@ -111,6 +111,7 @@ const statusLabel: Record<string, string> = {
 
 <script>
   import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
+  import { api } from "../../../../plugins/community/src/member-api";
   document.querySelectorAll<HTMLFormElement>("[data-review-form]").forEach((form) => {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -127,10 +128,9 @@ const statusLabel: Record<string, string> = {
       if (item) item.hidden = true;
       if (heading && section)
         heading.textContent = `Waiting for review (${section.querySelectorAll("[data-review-item]:not([hidden])").length})`;
-      const res = await fetch("/api/community/feed", {
+      const res = await api("/api/community/feed", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({
+                body: JSON.stringify({
           action: "review-quest", submission_id: form.dataset.reviewForm,
           decision,
           note: String(new FormData(form).get("note") ?? ""),
@@ -154,10 +154,9 @@ const statusLabel: Record<string, string> = {
       const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
       if (!(await confirmDialog({ title: "Withdraw this submission?", body: "You can submit again afterwards.", confirmLabel: "Withdraw", danger: true }))) return;
       btn.disabled = true;
-      const res = await fetch("/api/community/feed", {
+      const res = await api("/api/community/feed", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "withdraw-quest", submission_id: btn.dataset.withdraw }),
+                body: JSON.stringify({ action: "withdraw-quest", submission_id: btn.dataset.withdraw }),
       }).catch(() => null);
       if (res?.ok) {
         // Status clears in place: note + meta label go, the submit
@@ -191,10 +190,9 @@ const statusLabel: Record<string, string> = {
       btn.disabled = true; msg.textContent = "Submitting…";
       try {
         const data = new FormData(form);
-        const res = await fetch("/api/community/feed", {
+        const res = await api("/api/community/feed", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-          body: JSON.stringify({
+                    body: JSON.stringify({
             action: "submit-quest", quest_id: form.dataset.questForm,
             body: String(data.get("body") ?? ""), body_pt: String(data.get("body_pt") ?? ""), link_url: String(data.get("link_url") ?? ""),
           }),

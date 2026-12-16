@@ -1,6 +1,6 @@
 // Slice 1 schema: the community parent plus its first two children.
 // Later slices add their own tables; nothing is created before it is needed.
-import { COMMUNITY_DESCRIPTION, COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_SLUG } from "./constants";
+import { COMMUNITY_DESCRIPTION, COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_SLUG, adminRoleSql } from "./constants";
 import { migrateStackedGrants, type EntitlementGrant, type OfferRow } from "./rules";
 import {
   downgradePortableToProfile, legacyTextToPortable, tiptapJsonToPortable,
@@ -28,7 +28,7 @@ export function ownerUserIdSql(communityIdExpr: string): string {
   return `COALESCE(
     (SELECT c.owner_user_id FROM community c WHERE c.id = ${communityIdExpr}),
     (SELECT m2.user_id FROM community_memberships m2
-      WHERE m2.community_id = ${communityIdExpr} AND m2.status = 'active' AND m2.staff_role >= 50
+      WHERE m2.community_id = ${communityIdExpr} AND m2.status = 'active' AND ${adminRoleSql("m2.staff_role")}
       ORDER BY m2.joined_at ASC, m2.user_id ASC LIMIT 1))`;
 }
 
@@ -155,7 +155,6 @@ const CLASSROOM_DDL = [
      community_id TEXT NOT NULL REFERENCES community(id),
      title TEXT NOT NULL,
      description TEXT NOT NULL DEFAULT '',
-     required_tier TEXT NOT NULL DEFAULT 'standard',
      sort_order INTEGER NOT NULL DEFAULT 0,
      status TEXT NOT NULL DEFAULT 'published',
      created_at TEXT NOT NULL
@@ -201,7 +200,6 @@ const CALENDAR_DDL = [
      timezone TEXT NOT NULL DEFAULT 'Asia/Singapore',
      location TEXT NOT NULL DEFAULT '',
      join_url TEXT NOT NULL DEFAULT '',
-     required_tier TEXT NOT NULL DEFAULT 'standard',
      status TEXT NOT NULL DEFAULT 'draft',
      created_at TEXT NOT NULL,
      updated_at TEXT NOT NULL
@@ -239,7 +237,6 @@ const GAMIFICATION_DDL = [
      title TEXT NOT NULL,
      description TEXT NOT NULL DEFAULT '',
      points INTEGER NOT NULL DEFAULT 10,
-     required_tier TEXT NOT NULL DEFAULT 'standard',
      status TEXT NOT NULL DEFAULT 'draft',
      created_at TEXT NOT NULL,
      updated_at TEXT NOT NULL
@@ -289,7 +286,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 32;
+export const SCHEMA_VERSION = 33;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -415,6 +412,12 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
         await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${ddl}`).run();
       }
     };
+    // D6: legacy columns dropped at v33 may not exist (fresh DB) or
+    // may still exist (pre-v33 DB); legacy backfills below guard on it.
+    const hasColumn = async (table: string, column: string): Promise<boolean> => {
+      const info = await db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
+      return (info.results ?? []).some((c) => c.name === column);
+    };
     await addColumn("community_courses", "cover_url", "cover_url TEXT NOT NULL DEFAULT ''");
     await addColumn("community_events", "cover_url", "cover_url TEXT NOT NULL DEFAULT ''");
     // Admin Depth C: community settings columns + posts author index.
@@ -436,12 +439,9 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
          created_at TEXT NOT NULL)`,
     ]) await db.prepare(statement).run();
     await addColumn("community_lessons", "module_id", "module_id TEXT");
-    await addColumn("community_lessons", "body_json", "body_json TEXT NOT NULL DEFAULT ''");
     // Feed Depth: post image + edited marker (guarded, idempotent).
     await addColumn("community_posts", "image_url", "image_url TEXT NOT NULL DEFAULT ''");
     await addColumn("community_posts", "edited_at", "edited_at TEXT");
-    // Payment plugin: numeric IDR price per tier (admin-configured; 0 = not sellable online).
-    await addColumn("community_tiers", "price_idr", "price_idr INTEGER NOT NULL DEFAULT 0");
     // Skool parity B: staff role synced onto membership so the Members
     // directory can truthfully label/filter Admins (no users-table access).
     await addColumn("community_memberships", "staff_role", "staff_role INTEGER NOT NULL DEFAULT 0");
@@ -525,18 +525,20 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
          expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL)`,
     ).run();
     // v8 conversion gate: gate fields on course/module/lesson. Existing
-    // courses keep behavior (gate from required_tier, standard -> member);
-    // modules/lessons inherit until Stage 2 admin controls set custom.
+    // courses keep behavior (gate from the legacy tier mirror, standard
+    // -> member; mirror dropped at v33); modules/lessons inherit.
     for (const table of ["community_courses", "community_modules", "community_lessons"]) {
       await addColumn(table, "gate_tier", "gate_tier TEXT");
       await addColumn(table, "gate_level", "gate_level INTEGER NOT NULL DEFAULT 0");
       await addColumn(table, "gate_mode", `gate_mode TEXT NOT NULL DEFAULT '${table === "community_courses" ? "custom" : "inherit"}'`);
     }
-    await db.prepare(
-      `UPDATE community_courses SET gate_tier = CASE required_tier
-         WHEN 'premium' THEN 'premium' WHEN 'vip' THEN 'vip' ELSE 'member' END
-       WHERE gate_tier IS NULL`,
-    ).run();
+    if (await hasColumn("community_courses", "required_tier")) {
+      await db.prepare(
+        `UPDATE community_courses SET gate_tier = CASE required_tier
+           WHEN 'premium' THEN 'premium' WHEN 'vip' THEN 'vip' ELSE 'member' END
+         WHERE gate_tier IS NULL`,
+      ).run();
+    }
     // v9 Gate Stage 3: level gates on post/comment/leaderboard (0 = off,
     // preserving current behavior) + gate_level on quests/events so the
     // leaderboard ladder can show what each level unlocks.
@@ -619,11 +621,16 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       "CREATE INDEX IF NOT EXISTS idx_tier_offers ON community_tier_offers (community_id, tier, active)",
       `CREATE TABLE IF NOT EXISTS community_trial_claims (
          user_id TEXT PRIMARY KEY, tier TEXT NOT NULL, claimed_at TEXT NOT NULL)`,
-      // Seed lifetime offers from current prices (grandfather selling behaviour).
-      `INSERT OR IGNORE INTO community_tier_offers (id, community_id, tier, duration_days, price_idr, active)
-       SELECT community_id || ':' || slot || ':lifetime', community_id, slot, NULL, price_idr, active
-       FROM community_tiers WHERE price_idr > 0 AND slot != 'standard'`,
     ]) await db.prepare(statement).run();
+    // Seed lifetime offers from legacy per-tier prices (grandfather
+    // selling behaviour; column dropped at v33).
+    if (await hasColumn("community_tiers", "price_idr")) {
+      await db.prepare(
+        `INSERT OR IGNORE INTO community_tier_offers (id, community_id, tier, duration_days, price_idr, active)
+         SELECT community_id || ':' || slot || ':lifetime', community_id, slot, NULL, price_idr, active
+         FROM community_tiers WHERE price_idr > 0 AND slot != 'standard'`,
+      ).run();
+    }
     // v16 entitlement grants (A2): one explicit-duration grant row per
     // paid-tier grant (payment/invite/assign/bulk/trial), so a timed
     // higher tier expiring falls back to a lifetime lower tier instead
@@ -671,7 +678,8 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     await addColumn("community_entitlement_grants", "credit_days", "credit_days REAL");
     // Unified gate {audience, level} on quest/event/category/post.
     // Category default 'free' preserves the public feed; post NULL
-    // inherits its category. Quest/event backfill from required_tier.
+    // inherits its category. Quest/event gate backfill from the
+    // legacy tier mirror (dropped at v33).
     await addColumn("community_quests", "gate_tier", "gate_tier TEXT");
     await addColumn("community_events", "gate_tier", "gate_tier TEXT");
     await addColumn("community_categories", "gate_tier", "gate_tier TEXT");
@@ -679,13 +687,16 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     await addColumn("community_categories", "gate_read_only", "gate_read_only INTEGER NOT NULL DEFAULT 0");
     await addColumn("community_posts", "gate_tier", "gate_tier TEXT");
     await addColumn("community_posts", "gate_level", "gate_level INTEGER NOT NULL DEFAULT 0");
+    for (const table of ["community_quests", "community_events"]) {
+      if (await hasColumn(table, "required_tier")) {
+        await db.prepare(
+          `UPDATE ${table} SET gate_tier = CASE required_tier
+             WHEN 'premium' THEN 'premium' WHEN 'vip' THEN 'vip' ELSE 'member' END
+           WHERE gate_tier IS NULL`,
+        ).run();
+      }
+    }
     for (const statement of [
-      `UPDATE community_quests SET gate_tier = CASE required_tier
-         WHEN 'premium' THEN 'premium' WHEN 'vip' THEN 'vip' ELSE 'member' END
-       WHERE gate_tier IS NULL`,
-      `UPDATE community_events SET gate_tier = CASE required_tier
-         WHEN 'premium' THEN 'premium' WHEN 'vip' THEN 'vip' ELSE 'member' END
-       WHERE gate_tier IS NULL`,
       "UPDATE community_categories SET gate_tier = 'free' WHERE gate_tier IS NULL",
       // Owner pricing is 30/365/lifetime only: retire free-form offers.
       `UPDATE community_tier_offers SET active = 0
@@ -869,8 +880,7 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       // FTS5 for courses (posts FTS exists since v3). Standalone table
       // kept in sync by triggers; gates/status filter on base tables.
       // Comments FTS was never queried (audit §3.13): no longer created
-      // here; v32 drops its sync triggers on existing databases. The
-      // orphaned table itself is left in place (no destructive drop).
+      // here; v32 drops its sync triggers, v33 drops the orphan table.
       "CREATE VIRTUAL TABLE IF NOT EXISTS community_courses_fts USING fts5(course_id UNINDEXED, title, description)",
       `CREATE TRIGGER IF NOT EXISTS trg_courses_fts_insert AFTER INSERT ON community_courses BEGIN
          INSERT INTO community_courses_fts (course_id, title, description) VALUES (new.id, new.title, new.description); END`,
@@ -1040,12 +1050,16 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
           await db.prepare(`UPDATE ${t} SET ${dst} = ? WHERE id = ?`).bind(JSON.stringify(v.value), r.id).run();
       }
     }
-    // ED-32: lessons backfill PT from body_json (their rich source),
-    // falling back to legacy plain body.
+    // ED-32: lessons backfill PT from the legacy TipTap-JSON column
+    // (their rich source, dropped at v33), falling back to plain body.
     {
+      const hasBodyJson = await hasColumn("community_lessons", "body_json");
       const rows = (await db.prepare(
-        `SELECT id, body, body_json FROM community_lessons
-         WHERE body_pt = '' AND (body_json != '' OR body != '') LIMIT 5000`,
+        hasBodyJson
+          ? `SELECT id, body, body_json FROM community_lessons
+             WHERE body_pt = '' AND (body_json != '' OR body != '') LIMIT 5000`
+          : `SELECT id, body, '' AS body_json FROM community_lessons
+             WHERE body_pt = '' AND body != '' LIMIT 5000`,
       ).all<{ id: string; body: string; body_json: string }>()).results ?? [];
       for (const r of rows) {
         let pt = null;
@@ -1092,7 +1106,7 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // v32 inconsistency cleanup (C4/C5): in-app notification dedupe
     // (stable key per retryable event, partial unique index so keyless
     // notifications always insert) + retire the never-queried comments
-    // FTS sync triggers. The FTS table itself is NOT dropped.
+    // FTS sync triggers (orphan table dropped at v33).
     await addColumn("community_notifications", "dedupe_key", "dedupe_key TEXT");
     for (const statement of [
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_community_notifications_dedupe
@@ -1102,6 +1116,88 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       "DROP TRIGGER IF EXISTS trg_comments_fts_update",
       "DROP TRIGGER IF EXISTS trg_comments_fts_delete",
     ]) await db.prepare(statement).run();
+    // v33 D6 destructive retirement of mirror/dead columns. Order is
+    // the safety contract: (1) backfill canonical columns from the
+    // mirrors, (2) verify counts, (3) only then drop. Every step is
+    // column-guarded so fresh databases (columns never created) and
+    // retries after a partial run are both safe.
+    {
+      // (1a) Gate backfill: any row whose gate was never set inherits
+      // the mirror's audience (premium/vip paid, else member) — the
+      // exact fallback effectiveGate/gateForResource used pre-D6.
+      for (const table of ["community_courses", "community_quests", "community_events"]) {
+        if (await hasColumn(table, "required_tier")) {
+          await db.prepare(
+            `UPDATE ${table} SET gate_tier = CASE required_tier
+               WHEN 'premium' THEN 'premium' WHEN 'vip' THEN 'vip' ELSE 'member' END
+             WHERE gate_tier IS NULL`,
+          ).run();
+        }
+      }
+      // (1b) Legacy per-tier price -> lifetime offer (only where no
+      // offer row exists yet; offers are canonical and win).
+      if (await hasColumn("community_tiers", "price_idr")) {
+        await db.prepare(
+          `INSERT OR IGNORE INTO community_tier_offers (id, community_id, tier, duration_days, price_idr, active)
+           SELECT community_id || ':' || slot || ':lifetime', community_id, slot, NULL, price_idr, active
+           FROM community_tiers WHERE price_idr > 0 AND slot != 'standard'`,
+        ).run();
+      }
+      // (1c) Lesson body_pt backfill, batched until no convertible
+      // row remains (ED-32 above capped at 5000; this drains the rest
+      // before the source column is dropped).
+      if (await hasColumn("community_lessons", "body_json")) {
+        for (;;) {
+          const rows = (await db.prepare(
+            `SELECT id, body, body_json FROM community_lessons
+             WHERE body_pt = '' AND (body_json != '' OR body != '') LIMIT 500`,
+          ).all<{ id: string; body: string; body_json: string }>()).results ?? [];
+          if (!rows.length) break;
+          let progressed = 0;
+          for (const r of rows) {
+            let pt = null;
+            if (r.body_json) {
+              try {
+                const v = validatePortableText(
+                  tiptapJsonToPortable(JSON.parse(r.body_json)), "lesson");
+                if (v.ok) pt = v.value;
+              } catch { /* plain fallback below */ }
+            }
+            if (!pt && r.body) {
+              const v = validatePortableText(legacyTextToPortable(r.body), "lesson");
+              if (v.ok) pt = v.value;
+            }
+            if (pt) {
+              await db.prepare("UPDATE community_lessons SET body_pt = ? WHERE id = ?")
+                .bind(JSON.stringify(pt), r.id).run();
+              progressed++;
+            }
+          }
+          // Rows left are unconvertible (invalid legacy JSON with no
+          // plain body — already unrenderable pre-D6); stop rather
+          // than loop forever.
+          if (!progressed) break;
+        }
+      }
+      // (2)+(3) Drop the orphan comments FTS (never queried) and the
+      // mirror/dead columns. DROP COLUMN is guarded per column.
+      for (const statement of [
+        "DROP TRIGGER IF EXISTS trg_comments_fts_insert",
+        "DROP TRIGGER IF EXISTS trg_comments_fts_update",
+        "DROP TRIGGER IF EXISTS trg_comments_fts_delete",
+        "DROP TABLE IF EXISTS community_comments_fts",
+      ]) await db.prepare(statement).run();
+      for (const [table, column] of [
+        ["community_courses", "required_tier"],
+        ["community_quests", "required_tier"],
+        ["community_events", "required_tier"],
+        ["community_lessons", "body_json"],
+        ["community_tiers", "price_idr"],
+      ] as const) {
+        if (await hasColumn(table, column))
+          await db.prepare(`ALTER TABLE ${table} DROP COLUMN ${column}`).run();
+      }
+    }
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

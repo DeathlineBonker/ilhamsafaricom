@@ -1,15 +1,15 @@
 // Calendar (Slice 6): events + RSVPs. One file, one job; SQL only here.
 // TODO(reminder): Mailketing reminder before start needs a cron/scheduled
 // hook that does not exist yet — RSVP data is stored so it can send later.
-import { COMMUNITY_ID } from "./constants";
+import { COMMUNITY_ID, isStaffRole } from "./constants";
 import { normalizeRichBody } from "./portable";
-import { gateForResource, isSafeUrl, requiredTierForGate, resolveGate, validEventTimes, type EventInput, type EventRow } from "./rules";
+import { gateForResource, isSafeUrl, resolveGate, validEventTimes, type EventInput, type EventRow } from "./rules";
 import { assertActiveMember, getDb } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
 import { eventFull } from "./tier-experience";
 
 const SELECT = `SELECT e.id, e.title, e.description, e.description_pt, e.starts_at, e.ends_at,
-  e.timezone, e.location, e.join_url, e.cover_url, e.required_tier, e.gate_tier, e.gate_level, e.status, e.capacity,
+  e.timezone, e.location, e.join_url, e.cover_url, e.gate_tier, e.gate_level, e.status, e.capacity,
   (SELECT COUNT(*) FROM community_rsvps r WHERE r.event_id = e.id AND r.status = 'going') AS going_count,
   (SELECT r.status FROM community_rsvps r WHERE r.event_id = e.id AND r.user_id = ?) AS my_rsvp
   FROM community_events e`;
@@ -62,10 +62,7 @@ function checked(input: EventInput) {
     location: input.location ?? "",
     join_url: input.join_url ?? "",
     cover_url: input.cover_url ?? "",
-    required_tier: input.gate_tier ? requiredTierForGate(input.gate_tier)
-      : input.required_tier ?? "standard",
-    gate_tier: input.gate_tier
-      ?? (input.required_tier && input.required_tier !== "standard" ? input.required_tier : "member"),
+    gate_tier: input.gate_tier ?? "member",
     gate_level: input.gate_level ?? 0,
     // Participant quota: null/0 = unlimited seats.
     capacity: input.capacity && input.capacity > 0 ? Math.floor(input.capacity) : null,
@@ -80,10 +77,10 @@ export async function createEvent(input: EventInput): Promise<{ id: string }> {
   const now = new Date().toISOString();
   await db.prepare(
     `INSERT INTO community_events (id, community_id, title, description, description_pt, starts_at, ends_at,
-       timezone, location, join_url, cover_url, required_tier, gate_tier, gate_level, capacity, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       timezone, location, join_url, cover_url, gate_tier, gate_level, capacity, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(id, COMMUNITY_ID, v.title, v.description, v.description_pt, v.starts_at, v.ends_at, v.timezone,
-    v.location, v.join_url, v.cover_url, v.required_tier, v.gate_tier, v.gate_level, v.capacity, v.status, now, now).run();
+    v.location, v.join_url, v.cover_url, v.gate_tier, v.gate_level, v.capacity, v.status, now, now).run();
   return { id };
 }
 
@@ -92,11 +89,11 @@ export async function updateEvent(id: string, input: EventInput): Promise<{ id: 
   const db = await getDb();
   await db.prepare(
     `UPDATE community_events SET title = ?, description = ?, description_pt = ?, starts_at = ?, ends_at = ?,
-       timezone = ?, location = ?, join_url = ?, cover_url = ?, required_tier = ?,
+       timezone = ?, location = ?, join_url = ?, cover_url = ?,
        gate_tier = ?, gate_level = ?, capacity = ?, status = ?, updated_at = ?
      WHERE id = ? AND community_id = ?`,
   ).bind(v.title, v.description, v.description_pt, v.starts_at, v.ends_at, v.timezone, v.location,
-    v.join_url, v.cover_url, v.required_tier, v.gate_tier, v.gate_level, v.capacity, v.status, new Date().toISOString(), id, COMMUNITY_ID).run();
+    v.join_url, v.cover_url, v.gate_tier, v.gate_level, v.capacity, v.status, new Date().toISOString(), id, COMMUNITY_ID).run();
   return { id };
 }
 
@@ -116,10 +113,10 @@ export async function setRsvp(
   if (status === "going") await assertPlanCanWrite(userId, role);
   const db = await getDb();
   const event = await db.prepare(
-    "SELECT required_tier, gate_tier, gate_level, status, capacity FROM community_events WHERE id = ? AND community_id = ?",
-  ).bind(eventId, COMMUNITY_ID).first<{ required_tier: string; gate_tier: string | null; gate_level: number; status: string; capacity: number | null }>();
+    "SELECT gate_tier, gate_level, status, capacity FROM community_events WHERE id = ? AND community_id = ?",
+  ).bind(eventId, COMMUNITY_ID).first<{ gate_tier: string | null; gate_level: number; status: string; capacity: number | null }>();
   if (!event || event.status !== "published") throw new Error("Event not found");
-  if (role < 20 && status === "going") {
+  if (!isStaffRole(role) && status === "going") {
     const ctx = await gateContext(userId);
     const gate = gateForResource(event);
     const result = resolveGate(
@@ -134,7 +131,7 @@ export async function setRsvp(
   // to not_going is never blocked. Best-effort under concurrency: two
   // simultaneous last-seat RSVPs can both pass (no row lock in D1) —
   // acceptable for a community event, count stays truthful.
-  if (status === "going" && role < 20 && event.capacity) {
+  if (status === "going" && !isStaffRole(role) && event.capacity) {
     const [goingRow, mine] = await Promise.all([
       db.prepare("SELECT COUNT(*) AS n FROM community_rsvps WHERE event_id = ? AND status = 'going'")
         .bind(eventId).first<{ n: number }>(),

@@ -157,15 +157,16 @@ describe("unified gate enforcement (quest/event/category/post)", () => {
   const check = (gate: { tier: string; level: number }, a: ReturnType<typeof actor>) =>
     resolveGate([{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }], a);
   test("quest/event level is enforced after tier", () => {
-    const gate = gateForResource({ gate_tier: "premium", gate_level: 3, required_tier: "premium" });
+    const gate = gateForResource({ gate_tier: "premium", gate_level: 3 });
     expect(check(gate, actor("standard", 9)).denyReason).toBe("tier:premium");
     expect(check(gate, actor("premium", 2)).denyReason).toBe("level:3");
     expect(check(gate, actor("premium", 3)).allowed).toBe(true);
     expect(check(gate, actor("vip", 3)).allowed).toBe(true);
   });
-  test("legacy required_tier still maps (standard -> member)", () => {
-    expect(gateForResource({ required_tier: "vip" })).toEqual({ tier: "vip", level: 0 });
-    expect(gateForResource({ required_tier: "standard" })).toEqual({ tier: "member", level: 0 });
+  test("gate_tier is the one audience (standard alias -> member)", () => {
+    expect(gateForResource({ gate_tier: "vip" })).toEqual({ tier: "vip", level: 0 });
+    expect(gateForResource({ gate_tier: "standard" })).toEqual({ tier: "member", level: 0 });
+    expect(gateForResource({})).toEqual({ tier: "member", level: 0 });
   });
   test("category gate is the post gate (legacy per-post rows still read stricter)", () => {
     const inherited = postGate({ gate_tier: null, category_gate_tier: "premium", category_gate_level: 2 });

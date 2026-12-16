@@ -1,14 +1,14 @@
-// C2/C3 grep-contract: one purpose, one owner, guarded so bypasses
-// cannot quietly regrow (audit sdq-inconsistency-audit-contract.md).
-// Scope: plugins/community/src. Site pages under src/ still carry a
-// few literals/raw role checks — counted in the C2/C3 report, not
-// silently claimed clean here.
+// Grep-contract: one purpose, one owner, guarded so bypasses cannot
+// quietly regrow (audit sdq-inconsistency-audit-contract.md).
+// D2 closed the allowlists: scope is plugins/community/src + site
+// src/, zero raw role checks, zero slug literals, zero hardcoded
+// member fetch outside member-api.ts. D6: dead columns stay dead.
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { canSetGate, canViewGates, capabilitiesFor } from "../src/admin-team";
-import { formatIdr, tierRank } from "../src/constants";
+import { canModerateCategory, canSetGate, canViewGates, capabilitiesFor, isAdminActor, isModeratorActor, isStaffActor } from "../src/admin-team";
+import { adminRoleSql, formatIdr, isAdminRole, isStaffRole, staffRoleSql, tierRank } from "../src/constants";
 import { eventInputSchema, isSafeUrl } from "../src/rules";
 
 const SRC = new URL("../src/", import.meta.url).pathname;
@@ -23,6 +23,11 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 const files = walk(SRC).map((p) => ({
   rel: relative(SRC, p),
+  text: readFileSync(p, "utf8"),
+}));
+const SITE = new URL("../../../src/", import.meta.url).pathname;
+const siteFiles = walk(SITE).map((p) => ({
+  rel: relative(SITE, p),
   text: readFileSync(p, "utf8"),
 }));
 
@@ -40,41 +45,89 @@ describe("inconsistency contract (C2/C3)", () => {
   test("no literal community route outside constants/tests", () => {
     // constants.ts builds COMMUNITY_PATH from the slug; every other
     // file must import it. Zero allowlist — keep it that way.
-    const offenders = files
-      .filter((f) => f.rel !== "constants.ts" && f.text.includes("/community/sdq"))
-      .map((f) => f.rel);
+    const offenders = [
+      ...files.filter((f) => f.rel !== "constants.ts" && f.text.includes("/community/sdq"))
+        .map((f) => f.rel),
+      ...siteFiles.filter((f) => f.text.includes("/community/sdq"))
+        .map((f) => `src/${f.rel}`),
+    ];
     expect(offenders).toEqual([]);
   });
 
-  test("raw role>= only in admin-team/rules/guard + shrinking allowlist", () => {
-    // Exact remaining counts (2026-12-16, after C2/C3 core). This test
-    // fails on growth AND on an unrecorded shrink: fixing a bypass
-    // means lowering its number here in the same change. Never raise.
-    const ALLOWLIST: Record<string, number> = {
-      "admin/MembersTab.tsx": 2,
-      "admin/SettingsTab.tsx": 1,
-      "email.ts": 1,
-      "evasion.ts": 1,
-      "feed.ts": 6,
-      "gamification.ts": 2,
-      "manage-nav.ts": 2,
-      "mcp/tools.ts": 1,
-      "members.ts": 2,
-      "notifications.ts": 1,
-      "referral.ts": 1,
-      "schema.ts": 1,
-      "store.ts": 5,
-      "tiers.ts": 1,
-    };
-    const CANONICAL = new Set(["admin-team.ts", "rules.ts", "mcp/guard.ts"]);
-    const pat = /\b(?:role|staff_role|staffRole)\b[^\n]{0,16}?>=\s*(?:10|20|50)\b/g;
-    const actual: Record<string, number> = {};
-    for (const f of files) {
-      if (CANONICAL.has(f.rel)) continue;
-      const n = f.text.match(pat)?.length ?? 0;
-      if (n > 0) actual[f.rel] = n;
-    }
-    expect(actual).toEqual(ALLOWLIST);
+  test("zero raw role comparisons outside constants predicates (D2)", () => {
+    // isStaffRole/isAdminRole (constants) + ActorContext predicates
+    // (admin-team) + staffRoleSql/adminRoleSql are the only owners.
+    // Two site API routes keep a local EmDash-admin constant (not a
+    // community role): connected-apps/mailketing-settings.
+    const pat = /\b(?:role|staff_role|staffRole)\b[^\n]{0,16}?(?:>=|<)\s*(?:10|20|50)\b/;
+    const offenders = [
+      ...files.filter((f) => f.rel !== "constants.ts" && pat.test(f.text)).map((f) => f.rel),
+      ...siteFiles
+        .filter((f) => !["pages/api/connected-apps.ts", "pages/api/mailketing-settings.ts"].includes(f.rel))
+        .filter((f) => pat.test(f.text)).map((f) => `src/${f.rel}`),
+    ];
+    expect(offenders).toEqual([]);
+    expect([isStaffRole(10), isStaffRole(20), isStaffRole(null), isAdminRole(20), isAdminRole(50)])
+      .toEqual([false, true, false, false, true]);
+    expect(staffRoleSql("m.staff_role")).toBe("m.staff_role >= 20");
+    expect(adminRoleSql("m.staff_role")).toBe("m.staff_role >= 50");
+  });
+
+  test("permission matrix: owner/admin/staff/moderator/member/visitor", () => {
+    const actor = (role: number, isOwner = false, moderatorCategories: string[] = []) =>
+      ({ userId: "u", role, isOwner, moderatorCategories });
+    const matrix = [
+      actor(50, true),        // owner
+      actor(50),              // admin
+      actor(20),              // staff
+      actor(10, false, [""]), // global moderator
+      actor(10, false, ["c1"]), // category moderator
+      actor(10),              // member
+      actor(0),               // visitor
+    ].map((a) => [isAdminActor(a), isStaffActor(a), isModeratorActor(a), canSetGate(a)]);
+    expect(matrix).toEqual([
+      [true, true, true, true],
+      [true, true, true, false],
+      [false, true, true, false],
+      [false, false, true, false],
+      [false, false, true, false],
+      [false, false, false, false],
+      [false, false, false, false],
+    ]);
+    expect(canModerateCategory(actor(10, false, ["c1"]), "c1")).toBe(true);
+    expect(canModerateCategory(actor(10, false, ["c1"]), "c2")).toBe(false);
+    expect(canModerateCategory(actor(10), "c1")).toBe(false);
+  });
+
+  test("zero hardcoded member fetch outside member-api (D2)", () => {
+    const pat = /fetch\(\s*["'`]\/(?:api\/community|_emdash\/api\/plugins\/community)\//;
+    const offenders = [
+      ...files.filter((f) => f.rel !== "member-api.ts" && pat.test(f.text)).map((f) => f.rel),
+      ...siteFiles.filter((f) => pat.test(f.text)).map((f) => `src/${f.rel}`),
+    ];
+    expect(offenders).toEqual([]);
+  });
+
+  test("dead columns stay dead outside the v33 migration (D6)", () => {
+    // schema.ts alone may name them (guarded backfill + DROP COLUMN).
+    // Offer/membership price_idr is canonical money, not the dead
+    // per-tier column: tiers.ts must not read t.price_idr.
+    const offenders = [
+      ...files.filter((f) => f.rel !== "schema.ts" && /required_tier|body_json/.test(f.text))
+        .map((f) => f.rel),
+      ...siteFiles.filter((f) => /required_tier|body_json/.test(f.text))
+        .map((f) => `src/${f.rel}`),
+    ];
+    expect(offenders).toEqual([]);
+    const tiers = files.find((f) => f.rel === "tiers.ts")!.text;
+    expect(tiers).not.toContain("t.slot, t.price_label, t.price_idr");
+    const schema = files.find((f) => f.rel === "schema.ts")!.text;
+    for (const drop of [
+      "DROP TABLE IF EXISTS community_comments_fts",
+      '["community_courses", "required_tier"]',
+      '["community_lessons", "body_json"]',
+      '["community_tiers", "price_idr"]',
+    ]) expect(schema).toContain(drop);
   });
 
   test("tier rank + formatIdr defined once (constants), email copy pending", () => {
