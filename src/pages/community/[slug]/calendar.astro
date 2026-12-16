@@ -486,7 +486,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   .rsvp:disabled { opacity: 0.55; cursor: wait; }
   @media (prefers-reduced-motion: reduce) { .rsvp { transition: none; } }
   .join-link { font-size: 13.5px; font-weight: 650; color: inherit; display: inline-flex; align-items: center; min-height: 44px; padding: 6px 10px; box-sizing: border-box; }
-  .event-modal { box-sizing: border-box; margin: 0; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 0; width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); position: fixed; left: 50%; top: 50%; translate: -50% -50%; height: fit-content; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+  .event-modal { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 0; width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); height: fit-content; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
   .add-cal__menu{position:relative;z-index:3}.event-admin{position:relative;z-index:3}.event-modal__foot { position: relative; z-index: 2; background: var(--color-bg, #fbf9f5); padding-bottom: 24px; }
   .event-modal::backdrop { background: rgba(20,18,16,0.55); }
   .event-modal__cover { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; }
@@ -509,7 +509,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   .event-admin { display: flex; gap: 8px; margin: 16px 24px 0; }
   .event-admin__btn { font: inherit; font-size: 13.5px; font-weight: 650; padding: 6px 10px; min-height: 44px; display: inline-flex; align-items: center; box-sizing: border-box; cursor: pointer; background: none; color: inherit; opacity:.75; border: 0; }
   .event-admin__btn--danger { color: #d92d20; border-color: color-mix(in srgb, #d92d20 45%, transparent); }
-  .event-editor { box-sizing: border-box; margin: 0; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 24px; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); overflow-y: auto; overscroll-behavior: contain; position: fixed; left: 50%; top: 50%; translate: -50% -50%; height: fit-content; }
+  .event-editor { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 24px; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); overflow-y: auto; overscroll-behavior: contain; height: fit-content; }
   .event-editor::backdrop { background: rgba(20,18,16,0.55); }
   .event-editor h2 { margin: 0 0 16px; font-size: 20px; }
   .event-editor form[data-editor-form] { display: flex; flex-direction: column; gap: 12px; }

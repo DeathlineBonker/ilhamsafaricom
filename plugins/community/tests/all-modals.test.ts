@@ -13,7 +13,7 @@ const confirm = read("../src/confirm-dialog.ts");
 describe("all-modals audit fixes", () => {
   test("every community dialog centers explicitly, post modal included", () => {
     expect(layout).toContain(":global(.cm dialog){position:fixed;left:50%;top:50%;translate:-50% -50%");
-    expect(layout).toContain(".cm__post-modal{position:fixed;left:50%;top:50%;translate:-50% -50%");
+    expect(layout.match(/translate:-50% -50%/g)).toHaveLength(1); // single global centering, no per-surface double translate
     expect(layout).toContain("overflow-x:hidden");
   });
   test("escape inside post iframe closes modal via parent message", () => {
@@ -25,7 +25,7 @@ describe("all-modals audit fixes", () => {
     expect(index).toContain("Discard this draft?");
   });
   test("confirm modal replaces native confirm on member surfaces", () => {
-    expect(confirm).toContain("translate:-50% -50%");
+    expect(confirm).not.toContain("translate:-50%"); // centering owned by global .cm dialog rule
     for (const src of [layout, index]) expect(src).not.toContain("confirm(\"Leave");
   });
   test("checkout has back link and wraps overflow", () => {
