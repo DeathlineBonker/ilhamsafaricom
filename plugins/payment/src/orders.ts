@@ -146,10 +146,55 @@ const getDb = async () => {
   await db.prepare(
     "CREATE INDEX IF NOT EXISTS idx_payment_orders_dedupe ON payment_orders (dedupe_key, status)",
   ).run();
+  // Money audit log (stage 11): every order state change that moves
+  // or promises money, with actor + amounts at that moment. Append-only.
+  await db.prepare(
+    `CREATE TABLE IF NOT EXISTS payment_audit_log (
+       id TEXT PRIMARY KEY, order_id TEXT NOT NULL, actor TEXT NOT NULL,
+       action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+       amount_idr INTEGER, total INTEGER, method TEXT,
+       created_at TEXT NOT NULL)`,
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_payment_audit_order ON payment_audit_log (order_id, created_at)",
+  ).run();
+  // Bank-transfer totals are the matching key: enforce uniqueness for
+  // pending bank orders in the DB, not only by the clash-check loop
+  // (two concurrent creates could both pass the check). Guarded: a
+  // legacy DB with existing duplicate pending totals must not brick
+  // payment boot — the loop still protects new creates there.
+  await db.prepare(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_orders_pending_bank_total
+       ON payment_orders (total)
+       WHERE status = 'pending' AND method IN ('manual-bank', 'moota')`,
+  ).run().catch(() => {});
   })().catch((e) => { paymentReady = null; throw e; });
   await paymentReady;
   return db;
 };
+
+/** Append one money-audit row. Best-effort: an audit write failure
+ *  must never block or roll back the money transition itself. */
+async function logPaymentAudit(
+  db: any, order: { id: string; amount_idr?: number; total?: number; method?: string },
+  actor: string, action: string, detail = "",
+): Promise<void> {
+  await db.prepare(
+    `INSERT INTO payment_audit_log
+       (id, order_id, actor, action, detail, amount_idr, total, method, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(crypto.randomUUID(), order.id, actor || "system", action,
+    detail.slice(0, 500), order.amount_idr ?? null, order.total ?? null,
+    order.method ?? null, new Date().toISOString()).run().catch(() => {});
+}
+
+export async function listPaymentAudit(orderId: string, limit = 100) {
+  const db = await getDb();
+  const rows = await db.prepare(
+    "SELECT * FROM payment_audit_log WHERE order_id = ? ORDER BY created_at ASC LIMIT ?",
+  ).bind(orderId, Math.min(500, Math.max(1, limit))).all();
+  return rows.results ?? [];
+}
 
 export async function paymentSettings() {
   const [apiToken, webhookSecret, apiBase, bankName, bankAccountNumber, bankAccountName, xenditSecretKey, xenditWebhookToken, mayarApiKey, mayarWebhookToken, mayarApiBase, stripeSecretKey, stripeWebhookSecret, singapayClientId, singapayApiKey, singapayClientSecret, singapayAccountId, singapayApiBase, disabledMethods, methodOrder] =
@@ -259,6 +304,7 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
     };
     // Legacy NOT NULL columns (community_id/tier/user_id on a pre-A1 DB)
     // get '' placeholders; rowToOrder reads them back as null.
+    try {
     await db.prepare(
       `INSERT INTO payment_orders (id, community_id, user_id, email, buyer_name, tier,
          amount_idr, unique_code, total, currency, status, provider, mutation_id,
@@ -273,6 +319,13 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
       order.product_ref, order.product_title, order.product_snapshot,
       order.method, order.offer_id, order.duration_days, order.metadata,
       order.return_url, order.dedupe_key).run();
+    } catch (e) {
+      // Lost the unique-total race: allocate another code and retry.
+      if (String(e).includes("UNIQUE") && attempt < 49) continue;
+      throw e;
+    }
+    await logPaymentAudit(db, order, buyer.userId ?? "guest", "order.created",
+      `${snapshot.sourcePlugin}:${snapshot.productRef}`);
     return order;
   }
   throw new Error("Could not allocate a unique payment amount. Try again shortly.");
@@ -317,6 +370,8 @@ export async function selectOrderMethod(
          provider_invoice_id = NULL, provider_invoice_url = NULL
        WHERE id = ? AND status = 'pending' AND proof_url IS NULL`,
     ).bind(method, method, code, total, id).run();
+    await logPaymentAudit(db, { ...order, method, total }, userId,
+      "order.method-selected", `${order.method} -> ${method}`);
   }
   const fresh = (await getOrder(id))!;
   let redirect: string | null = null;
@@ -352,14 +407,21 @@ async function runFulfillment(db: any, order: Order, actor: string): Promise<voi
     await db.prepare(
       "UPDATE payment_orders SET fulfillment_status = 'done', fulfillment_error = NULL WHERE id = ?",
     ).bind(order.id).run();
+    await logPaymentAudit(db, order, actor, "order.fulfilled");
   } else {
     await db.prepare(
       "UPDATE payment_orders SET fulfillment_status = 'failed', fulfillment_error = ? WHERE id = ?",
     ).bind(result.error.slice(0, 500), order.id).run();
+    await logPaymentAudit(db, order, actor, "order.fulfillment-failed",
+      result.error.slice(0, 300));
   }
 }
 
 async function markPaid(db: any, order: Order, mutationId: string | null, actor: string) {
+  // Method required to move money: an "unselected" order has no
+  // payment channel and no unique code — a bank mutation matching its
+  // bare amount, or an admin click, must never mark it paid.
+  if (order.method === "unselected") return false;
   // P0: claim the mutation atomically first; a replayed mutation_id
   // (already consumed by another order) can never pay again.
   if (mutationId) {
@@ -378,6 +440,8 @@ async function markPaid(db: any, order: Order, mutationId: string | null, actor:
      WHERE id = ? AND status IN ('pending', 'expired')`,
   ).bind(new Date().toISOString(), mutationId, order.id).run();
   if ((res.meta?.changes ?? 0) === 0) return false; // already paid/terminal: idempotent
+  await logPaymentAudit(db, order, actor, "order.paid",
+    mutationId ? `mutation ${mutationId}` : "no mutation (admin/provider)");
   await runFulfillment(db, { ...order, status: "paid" }, actor);
   return true;
 }
@@ -395,6 +459,7 @@ export async function submitPaymentProof(id: string, userId: string, proofUrl: s
   if (!["manual-bank","moota"].includes(order.method)) throw new Error("Proof upload is for bank transfer orders.");
   await db.prepare("UPDATE payment_orders SET proof_url = ?, claimed_at = ? WHERE id = ?")
     .bind(proofUrl, new Date().toISOString(), id).run();
+  await logPaymentAudit(db, order, userId, "order.proof-submitted");
   return rowToOrder(await db.prepare("SELECT * FROM payment_orders WHERE id = ?").bind(id).first());
 }
 
@@ -404,6 +469,9 @@ export async function adminMarkPaid(id: string, actor: string): Promise<Order | 
   if (!order) return null;
   // Admin recovery path: expired orders can be marked paid too (buyer
   // transferred late / Moota missed it) — fulfills, no new order.
+  if ((order.status === "pending" || order.status === "expired")
+      && order.method === "unselected")
+    throw new Error("Buyer has not picked a payment method yet — there is no payment to confirm.");
   if (order.status === "pending" || order.status === "expired")
     await markPaid(db, order, null, actor);
   else if (canRetryFulfillment(order))
@@ -431,15 +499,16 @@ export async function adminRetryFulfillment(id: string, actor: string): Promise<
 
 /** Cancel a still-pending order. Its total stays reserved through the
  *  late-payment grace window (see createOrderForProduct clash check). */
-export async function adminCancelOrder(id: string, _actor: string): Promise<Order | null> {
+export async function adminCancelOrder(id: string, actor: string): Promise<Order | null> {
   const db = await getDb();
   const order = await getOrder(id);
   if (!order) return null;
   if (!canCancelOrder(order.status))
     throw new Error(`Only a pending order can be cancelled (this one is ${order.status}).`);
-  await db.prepare(
+  const cancelled = await db.prepare(
     "UPDATE payment_orders SET status = 'cancelled' WHERE id = ? AND status = 'pending'",
   ).bind(id).run();
+  if (cancelled.meta?.changes) await logPaymentAudit(db, order, actor, "order.cancelled");
   return getOrder(id);
 }
 
@@ -455,9 +524,12 @@ export async function adminRefundOrder(id: string, actor: string): Promise<Order
   // Revoke first: if the selling plugin fails, order stays paid and the
   // admin can retry — never refunded-but-still-entitled.
   await dispatchRefund(confirmedOrderFromRow(order), actor);
-  await db.prepare(
+  const refunded = await db.prepare(
     "UPDATE payment_orders SET status = 'refunded' WHERE id = ? AND status = 'paid'",
   ).bind(id).run();
+  if (refunded.meta?.changes)
+    await logPaymentAudit(db, order, actor, "order.refunded",
+      "bookkeeping only; money returned out of band");
   return getOrder(id);
 }
 
@@ -470,6 +542,8 @@ export async function adminRejectProof(id: string, actor: string): Promise<Order
   if (!order.proof_url || !["pending", "expired"].includes(order.status))
     throw new Error("No submitted proof to reject on this order.");
   await db.prepare("UPDATE payment_orders SET proof_url = NULL, claimed_at = NULL WHERE id = ?").bind(id).run();
+  await logPaymentAudit(db, order, actor, "order.proof-rejected");
+  // Dispatch with the pre-clear order so handlers can dedupe per proof.
   await dispatchProofReject(confirmedOrderFromRow(order), actor).catch(() => 0);
   return getOrder(id);
 }
@@ -483,7 +557,8 @@ export async function applyMutations(mutations: Mutation[], actor = "moota"): Pr
   const graceCutoff = new Date(Date.now() - LATE_PAYMENT_GRACE_HOURS * 3600_000).toISOString();
   const rows = await db.prepare(
     `SELECT * FROM payment_orders
-      WHERE status = 'pending' OR (status = 'expired' AND expires_at > ?)
+      WHERE method != 'unselected'
+        AND (status = 'pending' OR (status = 'expired' AND expires_at > ?))
       ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at ASC LIMIT 500`,
   ).bind(graceCutoff).all();
   const pending = (rows.results ?? []).map(rowToOrder);

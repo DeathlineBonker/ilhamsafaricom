@@ -13,6 +13,7 @@ import type { PluginAdminExports } from "emdash";
 import { apiFetch, parseApiResponse } from "emdash/plugin-utils";
 import * as React from "react";
 import { API_PATH } from "./constants";
+import pluginAdminCss from "../../../src/styles/plugin-admin.css?raw";
 import {
   bulkRevokeGroups,
   defaultLabel,
@@ -174,7 +175,8 @@ function ConnectedAppsPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="ca-root space-y-6">
+      <style>{pluginAdminCss}</style>
       <h1 className="text-3xl font-bold">Connected apps</h1>
       <p className="text-muted-foreground text-sm">
         OAuth and MCP connections to this site. Inspect, rename, or revoke each connection;

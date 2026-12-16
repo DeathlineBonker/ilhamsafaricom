@@ -20,7 +20,8 @@ describe("stage 5 reminders onboarding", () => {
   });
   test("money/access in-app notifications", () => {
     const a = src("plugins/community/src/payment-adapter.ts");
-    expect(a).toContain('"plan", `Your ${TIER_LABELS[grant.slot]} plan is active`');
+    expect(a).toContain("plan is scheduled"); // honest scheduled vs active promise
+    expect(a).toContain("plan is active");
     expect(a).toContain("Transfer proof not accepted");
     expect(a).toContain("order was refunded");
   });

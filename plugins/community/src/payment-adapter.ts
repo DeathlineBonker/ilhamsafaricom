@@ -259,20 +259,24 @@ export async function fulfillCommunityOrder(order: ConfirmedOrder, actor: string
           : {}),
       }
     : undefined;
-  await grantEntitlement(grant.userId, grant.slot, grant.durationDays, actor, "payment", {
+  const result = await grantEntitlement(grant.userId, grant.slot, grant.durationDays, actor, "payment", {
     sourceRef: order.id,
     price_idr: grant.amountIdr,
     mode: grant.mode,
     snapshot,
   });
-  { const { notifyPlanActive } = await import("./email");
+  // Honest promise: a scheduled downgrade is not "active now", a
+  // duplicate retry / noop grants nothing new — say exactly that.
+  if (!result.duplicate && result.action !== "noop") { const { notifyPlanActive } = await import("./email");
     const { getDb } = await import("./store");
     const m = await (await getDb()).prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?").bind(grant.userId, COMMUNITY_ID).first<{email:string}>().catch(()=>null);
     const email = (order as any).email || m?.email;
-    if (email) await notifyPlanActive({ userId: grant.userId, email, tierLabel: TIER_LABELS[grant.slot], orderId: order.id }).catch(()=>0);
+    const scheduled = result.action === "downgrade-scheduled";
+    if (email) await notifyPlanActive({ userId: grant.userId, email, tierLabel: TIER_LABELS[grant.slot], orderId: order.id, scheduled }).catch(()=>0);
     const { notify } = await import("./notifications");
-    await notify(grant.userId, "system", "plan", `Your ${TIER_LABELS[grant.slot]} plan is active`, `${COMMUNITY_PATH}/plans`,
-      { dedupeKey: `plan-active:${order.id}` }); }
+    await notify(grant.userId, "system", "plan",
+      scheduled ? `Your ${TIER_LABELS[grant.slot]} plan is scheduled` : `Your ${TIER_LABELS[grant.slot]} plan is active`,
+      `${COMMUNITY_PATH}/plans`, { dedupeKey: `plan-active:${order.id}` }); }
   // Simple referral: first paid order pays the sharer (best-effort,
   // never fails fulfillment; claim is atomic + retry-safe).
   await import("./referral").then((m) => m.rewardReferral(grant.userId, grant.slot, order.id)).catch(() => false);
@@ -283,27 +287,23 @@ async function buyerEmail(userId: string, order: ConfirmedOrder) {
   const m = await (await getDb()).prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?").bind(userId, COMMUNITY_ID).first<{email:string}>().catch(()=>null);
   return (order as any).email || m?.email || "";
 }
-/** Refund: revoke only what this order granted. If a later purchase is
- *  the live plan, just mark this grant revoked and leave the plan. */
+/** Refund: remove only what this order granted. The grant ledger is
+ *  replayed without this order (tiers.refundGrant), so earlier paid
+ *  time, trial/referral grants and later purchases survive and the
+ *  refunded time does not — in both the latest-grant and the
+ *  superseded-grant cases. */
 export async function refundCommunityOrder(order: ConfirmedOrder, actor: string): Promise<void> {
   const grant = parseCommunityOrderGrant(order);
-  const { getDb } = await import("./store");
-  const db = await getDb();
-  const latest = await db.prepare(
-    `SELECT source_ref FROM community_entitlement_grants WHERE community_id=? AND user_id=?
-     AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`).bind(COMMUNITY_ID, grant.userId).first<{source_ref:string|null}>().catch(()=>null);
-  if (latest?.source_ref === order.id) {
-    const { revokeTier } = await import("./tiers");
-    await revokeTier(grant.userId, actor, { reason: `refund order ${order.id}` });
-  } else {
-    await db.prepare("UPDATE community_entitlement_grants SET revoked_at=? WHERE source='payment' AND source_ref=?")
-      .bind(new Date().toISOString(), order.id).run();
-  }
+  const { refundGrant } = await import("./tiers");
+  const plan = await refundGrant(grant.userId, "payment", order.id, actor);
+  const kept = plan.tier !== "standard"
+    ? ` Your ${TIER_LABELS[plan.tier]} plan${plan.expires_at ? ` continues until ${plan.expires_at.slice(0, 10)}` : " continues"}.`
+    : " Your plan is now Standard.";
   const email = await buyerEmail(grant.userId, order);
   if (email) { const { notifyRefund } = await import("./email");
-    await notifyRefund({ userId: grant.userId, email, orderId: order.id }).catch(()=>0); }
+    await notifyRefund({ userId: grant.userId, email, orderId: order.id, kept }).catch(()=>0); }
   { const { notify } = await import("./notifications");
-    await notify(grant.userId, "system", "plan", "Your order was refunded and its access removed", `${COMMUNITY_PATH}/plans`,
+    await notify(grant.userId, "system", "plan", `Your order was refunded.${kept}`, `${COMMUNITY_PATH}/plans`,
       { dedupeKey: `refund:${order.id}` }); }
   await import("./referral").then((m) => m.revokeReferralForOrder(order.id)).catch(() => {});
 }
@@ -311,9 +311,11 @@ export async function rejectCommunityProof(order: ConfirmedOrder): Promise<void>
   const grant = parseCommunityOrderGrant(order);
   const email = await buyerEmail(grant.userId, order);
   if (email) { const { notifyProofRejected } = await import("./email");
-    await notifyProofRejected({ userId: grant.userId, email, orderId: order.id }).catch(()=>0); }
+    await notifyProofRejected({ userId: grant.userId, email, orderId: order.id,
+      eventKey: String((order as any).proof_url || (order as any).claimed_at || "") || undefined }).catch(()=>0); }
   { const { notify } = await import("./notifications");
-    await notify(grant.userId, "system", "plan", "Transfer proof not accepted — upload a clearer proof", `/pay/${order.id}`); }
+    await notify(grant.userId, "system", "plan", "Transfer proof not accepted — upload a clearer proof", `/pay/${order.id}`,
+      { dedupeKey: `proof-rejected:${order.id}:${String((order as any).proof_url || (order as any).claimed_at || "")}` }); }
 }
 export function registerCommunityPaymentHandler(): void {
   registerConfirmationHandler(COMMUNITY_SOURCE_PLUGIN, fulfillCommunityOrder);

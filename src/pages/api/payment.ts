@@ -140,7 +140,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const { notifyPaymentProof } = await import("../../../plugins/community/src/email");
       const { formatIdr } = await import("../../../plugins/payment/src/moota");
       await notifyPaymentProof({ orderId: order.id, buyerName: user.name || order.buyer_name || order.email,
-        totalLabel: formatIdr(order.total), origin: new URL(request.url).origin }).catch(() => 0);
+        totalLabel: formatIdr(order.total), origin: new URL(request.url).origin,
+        eventKey: order.proof_url || order.claimed_at || undefined }).catch(() => 0);
       return json({ ok: true, order: publicOrderView(order) });
     }
     if (body.action === "check-order" && body.order_id) {

@@ -105,10 +105,11 @@ describe("C1 post gate SQL semantics + override (§3.2)", () => {
 
 describe("C1 toast above dialog + Escape layered (§2.4/§2.10)", () => {
   test("member toast uses popover top layer, fallback inside open dialog", () => {
-    const actions = src("plugins/community/src/postcard-actions.ts");
-    expect(actions).toContain('toast.setAttribute("popover", "manual")');
-    expect(actions).toContain('document.querySelectorAll("dialog[open]")');
-    expect(actions).not.toContain("document.body.appendChild(toast);\n  window.setTimeout");
+    // Stage 7: one toast implementation (toast.ts) for member + Manage.
+    const toast = src("plugins/community/src/toast.ts");
+    expect(toast).toContain('toast.setAttribute("popover", "manual")');
+    expect(toast).toContain('document.querySelectorAll("dialog[open]")');
+    expect(src("plugins/community/src/postcard-actions.ts")).toContain("showToast(fallback)");
   });
   test("Manage window/confirm are native dialogs, no backdrop divs (D3)", () => {
     const css = src("plugins/community/src/admin/styles.ts");
@@ -116,15 +117,15 @@ describe("C1 toast above dialog + Escape layered (§2.4/§2.10)", () => {
     expect(css).toContain("dialog.cm-window::backdrop");
     expect(css).toContain("dialog.cm-dialog::backdrop");
     expect(css).not.toContain(".cm-window-backdrop");
-    expect(css).toContain("Legacy: MembersTab remove-member");
+    expect(css).not.toContain(".cm-dialog-backdrop"); // remove-member native (stage 7)
     expect(ui).toContain("showModal()");
     expect(ui).not.toContain('role="dialog"');
-    // Manage toast joins the top layer via popover (same system as
-    // the member toast), else it hides under an open native dialog.
-    expect(css).toContain(".cm-toast{");
+    // Manage toast is the shared toast.ts implementation (stage 7):
+    // popover top layer, else it hides under an open native dialog.
+    expect(css).not.toContain(".cm-toast{");
     const admin = src("plugins/community/src/admin.tsx");
-    expect(admin).toContain('el.setAttribute("popover", "manual")');
-    expect(admin).toContain("pop.showPopover()");
+    expect(admin).toContain('import { showToast } from "./toast"');
+    expect(admin).not.toContain("toastRef");
     // One centering system: margin:auto on a Manage dialog splits
     // the negative leftover of a 92dvh window (UA right/bottom:0)
     // and clips it above the viewport on top of the translate.

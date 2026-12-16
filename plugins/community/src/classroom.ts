@@ -9,16 +9,18 @@ import {
 import { assertActiveMember, chunkBinds, getDb } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
 import { onLessonToggled } from "./gamification";
-import { portableToPlain, validatePortableText, normalizeRichBody } from "./portable";
+import { normalizeRichBody } from "./portable";
 // body_pt is the one stored rich format (D6); plain body is its
-// projection. Invalid PT stores empty, exactly as the old TipTap-JSON
-// path did — the admin editor always sends validated PT.
-function lessonPt(bodyPt?: string): { body_pt: string; body: string } {
-  if (!bodyPt) return { body_pt: "", body: "" };
-  try {
-    const v = validatePortableText(JSON.parse(bodyPt), "lesson");
-    return v.ok ? { body_pt: JSON.stringify(v.value), body: portableToPlain(v.value) } : { body_pt: "", body: "" };
-  } catch { return { body_pt: "", body: "" }; }
+// projection. Invalid/oversized PT THROWS (same door as every other
+// rich surface, normalizeRichBody): silently storing empty overwrote
+// a real lesson body with "" behind a success toast (P0 data loss).
+// Only a genuinely empty editor (no PT, no plain body) stores empty.
+export function normalizeLessonBody(
+  bodyPt?: string, body?: string,
+): { body_pt: string; body: string } {
+  if (bodyPt?.trim()) return normalizeRichBody("", bodyPt, "lesson");
+  if (body?.trim()) return normalizeRichBody(body, undefined, "lesson");
+  return { body_pt: "", body: "" };
 }
 
 function assertLessonUrls(bodyPt?: string, videoUrl?: string) {
@@ -58,7 +60,14 @@ export async function listCourses(userId: string | null): Promise<CourseRow[]> {
 
 /** Contract 4: FTS course search with pagination (was: load every course
  *  and substring-filter in memory). Published only; gate fields ride
- *  along so the UI can lock exactly as the classroom grid does. */
+ *  along so the UI can lock exactly as the classroom grid does.
+ *  Henry decision: gated courses ARE catalog-searchable — title +
+ *  description are the catalog (conversion surface); lesson content
+ *  stays gated at the course/lesson door. Never add lesson body to
+ *  this result shape. */
+// Catalog pattern (Henry decision 2026-12-16): published courses are
+// searchable by title/description regardless of gate — the gate locks
+// lessons, not discovery. Do not add a gate filter here.
 export async function searchCourses(
   userId: string | null, query: string, page = 1, perPage = 20, opts: { countOnly?: boolean } = {},
 ): Promise<{ courses: CourseRow[]; total: number; page: number; pages: number }> {
@@ -535,6 +544,7 @@ export async function createLesson(input: {
   course_id: string; module_id?: string; title: string; body?: string; body_pt?: string; video_url?: string;
 }): Promise<{ id: string }> {
   assertLessonUrls(input.body_pt, input.video_url);
+  const rich = normalizeLessonBody(input.body_pt, input.body);
   const db = await getDb();
   const id = crypto.randomUUID();
   await db
@@ -542,7 +552,7 @@ export async function createLesson(input: {
       `INSERT INTO community_lessons (id, community_id, course_id, module_id, title, body, body_pt, video_url, sort_order, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_lessons WHERE course_id = ?), ?)`,
     )
-    .bind(id, COMMUNITY_ID, input.course_id, input.module_id ?? null, input.title, lessonPt(input.body_pt).body || (input.body ?? ""), lessonPt(input.body_pt).body_pt, input.video_url ?? "", input.course_id, new Date().toISOString())
+    .bind(id, COMMUNITY_ID, input.course_id, input.module_id ?? null, input.title, rich.body, rich.body_pt, input.video_url ?? "", input.course_id, new Date().toISOString())
     .run();
   return { id };
 }
@@ -646,9 +656,12 @@ export async function updateLesson(
   input: { title: string; body_pt?: string; video_url?: string; module_id?: string },
 ): Promise<void> {
   assertLessonUrls(input.body_pt, input.video_url);
+  // Throws on invalid/oversized PT BEFORE any write: the stored body
+  // is never overwritten with empty behind a success toast.
+  const rich = normalizeLessonBody(input.body_pt);
   const db = await getDb();
   await db.prepare("UPDATE community_lessons SET title = ?, body = ?, body_pt = ?, video_url = ?, module_id = ? WHERE id = ?")
-    .bind(input.title, lessonPt(input.body_pt).body, lessonPt(input.body_pt).body_pt, input.video_url ?? "", input.module_id || null, id).run();
+    .bind(input.title, rich.body, rich.body_pt, input.video_url ?? "", input.module_id || null, id).run();
 }
 
 // Duplicate a course (draft copy, modules+lessons copied, no progress).
@@ -740,7 +753,8 @@ export async function searchResources(query: string): Promise<ResourceHit[]> {
 // every kind (post inherits its category). Title-only, no body leak.
 export async function mentionLocks(
   mentions: { kind: string; id: string }[],
-  viewer: { loggedIn: boolean; activeMember: boolean; tier: string | null; level: number; staff: boolean },
+  viewer: { loggedIn: boolean; activeMember: boolean; tier: string | null; level: number; staff: boolean;
+    overrides?: ReadonlySet<string> },
 ): Promise<Set<string>> {
   const locked = new Set<string>();
   if (!mentions.length || viewer.staff) return locked;
@@ -748,6 +762,10 @@ export async function mentionLocks(
   for (const m of mentions) {
     const key = `${m.kind}:${m.id}`;
     if (locked.has(key)) continue;
+    // Per-resource override unlocks the chip exactly as it unlocks
+    // the resource itself (course override also covers its lessons,
+    // matching the course page gate).
+    if (viewer.overrides?.has(key)) continue;
     let allowed = true;
     if (m.kind === "course" || m.kind === "module" || m.kind === "lesson") {
       const row = m.kind === "course"
@@ -756,12 +774,13 @@ export async function mentionLocks(
           ? await db.prepare(`SELECT m.gate_tier, m.gate_level, m.gate_mode,
               c.gate_tier AS c_tier, c.gate_level AS c_level, c.gate_mode AS c_mode
               FROM community_modules m JOIN community_courses c ON c.id = m.course_id WHERE m.id = ?`).bind(m.id).first<any>()
-          : await db.prepare(`SELECT l.gate_tier, l.gate_level, l.gate_mode,
+          : await db.prepare(`SELECT l.course_id, l.gate_tier, l.gate_level, l.gate_mode,
               m.gate_tier AS m_tier, m.gate_level AS m_level, m.gate_mode AS m_mode,
               c.gate_tier AS c_tier, c.gate_level AS c_level, c.gate_mode AS c_mode
               FROM community_lessons l JOIN community_courses c ON c.id = l.course_id
               LEFT JOIN community_modules m ON m.id = l.module_id WHERE l.id = ?`).bind(m.id).first<any>();
       if (!row) { locked.add(key); continue; }
+      if (row.course_id && viewer.overrides?.has(`course:${row.course_id}`)) continue;
       const chain = [
         { gate_tier: row.c_tier ?? row.gate_tier, gate_level: row.c_level ?? row.gate_level, gate_mode: row.c_mode ?? row.gate_mode },
         ...(row.m_tier !== undefined ? [{ gate_tier: row.m_tier, gate_level: row.m_level, gate_mode: row.m_mode }] : []),

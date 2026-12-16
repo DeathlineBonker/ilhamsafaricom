@@ -74,7 +74,8 @@ let previewText = "";
               ? [{ kind: c.kind as string, id: c.id }] : [])
         : []);
     const locks = await mentionLocks(mentions,
-      { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff });
+      { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff,
+        overrides: ctx.overrides });
     // ED-25: YouTube facade (thumbnail link), lazy images.
     lessonHtml = renderPortableHtml(visible, { youtube: "facade", lockedMentions: locks });
   }
@@ -221,7 +222,7 @@ const groups = [
   // Mobile: outline starts collapsed so the lesson is the first thing
   // read; the summary stays reachable above it. Desktop stays open.
   const outline = document.querySelector<HTMLDetailsElement>("[data-outline]");
-  const outlineMq = matchMedia("(max-width: 900px)");
+  const outlineMq = matchMedia("(max-width: 1024px)");
   if (outline) {
     outline.open = !outlineMq.matches;
     outlineMq.addEventListener("change", (e) => { outline.open = !e.matches; });
@@ -290,9 +291,9 @@ const groups = [
   .locked img { width: 100%; max-width: none; aspect-ratio: 16/9; object-fit: cover; object-position: center; border-radius: 10px; filter: brightness(0.5); }
   .locked a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; margin-top: 12px; padding: 10px 22px; border-radius: 8px; background: var(--color-highlight); color: #1c1a18; font-weight: 750; font-size: 13px; text-decoration: none; }
   .layout { display: grid; grid-template-columns: 240px 1fr; gap: 28px; align-items: start; }
-  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; gap: 14px; } .side h2 { font-size: 17px; margin: 6px 0; } .bar { margin-bottom: 8px; } }
+  @media (max-width: 1024px) { .layout { grid-template-columns: 1fr; gap: 14px; } .side h2 { font-size: 17px; margin: 6px 0; } .bar { margin-bottom: 8px; } }
   .outline__summary { display: none; }
-  @media (max-width: 900px) {
+  @media (max-width: 1024px) {
     .outline { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; padding: 0 12px; }
     .outline__summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; font-weight: 700; font-size: 14.5px; cursor: pointer; list-style: none; }
     .outline__summary::-webkit-details-marker { display: none; }
@@ -328,7 +329,7 @@ const groups = [
   .prevnext__card--empty { border: 0; }
   .prevnext__card small { font-size: 12px; font-weight: 650; opacity: 0.6; }
   .prevnext__lock { font-size: 11.5px; opacity: 0.65; }
-  @media (max-width: 560px) { .prevnext { grid-template-columns: 1fr; } .prevnext__card--empty { display: none; } .lesson { padding: 18px 16px; } }
+  @media (max-width: 640px) { .prevnext { grid-template-columns: 1fr; } .prevnext__card--empty { display: none; } .lesson { padding: 18px 16px; } }
   .lesson { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 24px; min-height: 300px; }
   .lesson__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: 10px 16px; }
   .lesson__head h3 { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
@@ -364,5 +365,5 @@ const groups = [
   .gate__xp { position: relative; height: 20px; max-width: 320px; margin: 0 auto 14px; border-radius: 999px; background: color-mix(in srgb, currentColor 10%, transparent); overflow: hidden; }
   .gate__xp span { position: absolute; inset: 0 auto 0 0; background: #3f5244; }
   .gate__xp em { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11.5px; font-style: normal; font-weight: 650; mix-blend-mode: difference; color: #fff; }
-@media(max-width:900px){.side__lesson,.group__title{min-height:44px;display:flex;align-items:center;box-sizing:border-box}.lesson h1{font-size:23px;overflow-wrap:anywhere}.body{overflow-wrap:anywhere}.body pre{overflow-x:auto}}
+@media(max-width:1024px){.side__lesson,.group__title{min-height:44px;display:flex;align-items:center;box-sizing:border-box}.lesson h1{font-size:23px;overflow-wrap:anywhere}.body{overflow-wrap:anywhere}.body pre{overflow-x:auto}}
 </style>

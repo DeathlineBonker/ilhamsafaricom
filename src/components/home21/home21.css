@@ -45,6 +45,6 @@
 .h21-bubble--me{align-self:flex-end;background:var(--color-brand);color:var(--color-on-brand)}
 .h21-check{display:flex;align-items:center;gap:.5rem;font-size:.8rem}
 .h21-check b{display:grid;place-items:center;width:1.15rem;height:1.15rem;border-radius:50%;background:var(--color-success);color:#fff;font-size:.7rem;flex:none}
-@media(max-width:900px){.h21-tile,.h21-tile--wide{grid-column:span 3}}
-@media(max-width:600px){.h21-tile,.h21-tile--wide{grid-column:span 6}}
+@media(max-width:1024px){.h21-tile,.h21-tile--wide{grid-column:span 3}}
+@media(max-width:640px){.h21-tile,.h21-tile--wide{grid-column:span 6}}
 @media(prefers-reduced-motion:reduce){.h21-marquee__track,.h21-arrow,.h21-bars i{animation:none}.h21-tile{transition:none}}

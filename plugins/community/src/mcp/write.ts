@@ -66,7 +66,7 @@ async function staffGate(c: Caller, ctx: any): Promise<void> {
   await rateGate(c);
 }
 
-// ---------- Stage 1: member writes (permission content:create) ----------
+// ---------- Stage 1: member writes (permission content:read) ----------
 
 export const memberWriteHandlers = {
   async create_post(c: Caller, input: any, ctx: any) {
@@ -162,7 +162,7 @@ export const memberWriteHandlers = {
 
 export type MemberWriteTool = keyof typeof memberWriteHandlers;
 
-// ---------- Stage 2: staff writes (permission plugins:manage) ----------
+// ---------- Stage 2: staff writes (permission content:create) ----------
 
 export const staffWriteHandlers = {
   async moderate(c: Caller, input: any, ctx: any) {

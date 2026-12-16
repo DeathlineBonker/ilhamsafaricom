@@ -8,8 +8,13 @@ describe("memberWhere", () => {
     expect(where).toBe("m.community_id = ?");
     expect(binds).toEqual(["sdq"]);
   });
-  test("search matches name and email, lowercased", () => {
+  test("search matches name only by default (no email oracle)", () => {
     const { where, binds } = memberWhere({ search: " Ilham " });
+    expect(where).not.toContain("m.email");
+    expect(binds).toEqual(["sdq", "%ilham%"]);
+  });
+  test("staff opt-in search also matches email, lowercased", () => {
+    const { where, binds } = memberWhere({ search: " Ilham ", search_email: true });
     expect(where).toContain("LOWER(m.email) LIKE ?");
     expect(binds).toEqual(["sdq", "%ilham%", "%ilham%"]);
   });

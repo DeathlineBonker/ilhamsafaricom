@@ -8,7 +8,7 @@ import {
   type Community, type CourseRow, type EventRow, type GateActor,
   type LessonRow, type ModuleRow, type PostRow, type CommentRow,
 } from "../rules";
-import { currentOwnerId, getCommunityBySlug, membershipStatus, userStaffRole, viewerMembership } from "../store";
+import { currentOwnerId, getCommunityBySlug, membershipStatus } from "../store";
 import { parsePortableText, type PortableText } from "../portable";
 import { gateContext, type GateContext } from "../tiers";
 
@@ -48,20 +48,20 @@ export interface Caller {
   gate: GateContext;
 }
 
-/** Resolve the caller from ctx.user only. Staff role is the max of the
- *  host role and the mirrored staff_role, same as plugin admin routes. */
+/** Resolve the caller from ctx.user only. Host role is the authority
+ *  truth; the mirrored staff_role column never raises it (a downgraded
+ *  host role must lose staff/admin immediately, mirror or not). */
 export async function resolveCaller(ctx: any): Promise<Caller> {
   const user = ctx?.user;
   if (!user?.id) fail("UNAUTHENTICATED", "Sign in required.");
   const userId = String(user.id);
   const community = await getCommunityBySlug(COMMUNITY_SLUG);
   if (!community) fail("NOT_FOUND", "Community not found.");
-  const [status, staffRole, gate] = await Promise.all([
+  const [status, gate] = await Promise.all([
     membershipStatus(community!.id, userId),
-    userStaffRole(userId),
     gateContext(userId),
   ]);
-  const role = Math.max(Number(user.role ?? 0) || 0, staffRole);
+  const role = Number(user.role ?? 0) || 0;
   return {
     userId,
     role,
@@ -93,7 +93,7 @@ export function assertActiveMemberCaller(c: Caller): void {
 }
 
 /** Staff gate for Stage 2 write tools (handler-level defense in depth;
- *  the route permission plugins:manage is also checked by the host). */
+ *  the route permission content:create is also checked by the host). */
 export function assertStaffCaller(c: Caller): void {
   if (!isStaffRole(c.role))
     fail("FORBIDDEN", "Staff only.");
@@ -139,14 +139,18 @@ export function tokenScopesFromCtx(ctx: any): string[] | null {
 }
 
 /** Require a write-capable token scope when the host exposes scopes.
- *  Member writes need content:write; staff/owner writes need an
- *  admin-class scope. "admin" satisfies both (host hasScope rule). */
-export function assertWriteScope(ctx: any, level: "member" | "staff"): void {
+ *  Member/staff writes need content:write; owner-sensitive writes
+ *  need an admin-class scope. "admin" satisfies both. */
+export function assertWriteScope(ctx: any, level: "member" | "staff" | "owner"): void {
   const scopes = tokenScopesFromCtx(ctx);
   if (!scopes) return; // not exposed by host: see gap note above
-  const required = level === "member"
-    ? ["content:write", "admin"]
-    : ["plugins:manage", "settings:manage", "admin"];
+  // Only scopes a token can actually hold (host VALID_SCOPES):
+  // content:write (Contributor+) for member/staff writes,
+  // settings:manage/admin (Admin) for owner-sensitive writes.
+  // "plugins:manage" is a route permission, never a token scope.
+  const required = level === "owner"
+    ? ["settings:manage", "admin"]
+    : ["content:write", "admin"];
   if (!required.some((s) => scopes.includes(s)))
     fail("FORBIDDEN",
       `This connection is read-only for community writes; reconnect with ${required[0]} scope.`);
@@ -217,6 +221,9 @@ export function publicMember<T extends Record<string, unknown>>(m: T) {
   return rest;
 }
 
+/** Catalog shape: title/description/gate/allowed for every published
+ *  course (Henry: gated catalog search allowed); lesson content is
+ *  gated separately in publicLesson/get_lesson. */
 export function publicCourse(course: CourseRow, c: Caller) {
   const gate = resolveGate([course], gateActor(c, c.gate.overrides.has(`course:${course.id}`)));
   return {
@@ -303,4 +310,3 @@ export async function publicEvents(events: EventRow[], c: Caller) {
   });
 }
 
-export { viewerMembership };

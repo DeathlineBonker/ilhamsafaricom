@@ -33,7 +33,7 @@ const returnHref = order ? resolveReturnUrl(order, Astro.url.origin) : "/";
     <section style="max-width:560px;margin:0 auto;padding:32px 16px">
       <h1>Order not found</h1>
       <p>It may belong to another account, or the link is wrong. No payment was taken by opening this page.</p>
-      <a href="/">Go home</a>
+      <a href="/" style="display:inline-flex;align-items:center;min-height:44px">Go home</a>
     </section>
   )}
 </Base>

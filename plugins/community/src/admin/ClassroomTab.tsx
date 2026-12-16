@@ -11,6 +11,7 @@ import { LessonEditor } from "../LessonEditor";
 import { TIER_LABELS, TIER_SLOTS, effectiveGateWithSource, gateLabel } from "../rules";
 import { COMMUNITY_PATH, coursePath, lessonPath, modulePath } from "../constants";
 import { parsePortableText, portableToTiptapJson, tiptapJsonToPortable } from "../portable";
+import { clearDraft, draftKey } from "../editor-drafts";
 import type { CourseRow, GateFields, LessonRow, ModuleRow } from "../rules";
 import {
   Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, WindowTabs,
@@ -31,8 +32,9 @@ const lessonInitialJson = (bodyPt?: string): string => {
 };
 const lessonBodyPt = (lessonJson: string): string => {
   if (!lessonJson) return "";
-  try { return JSON.stringify(tiptapJsonToPortable(JSON.parse(lessonJson))); }
-  catch { return ""; }
+  // Throw, never "": a failed conversion sent as empty body_pt would
+  // overwrite the stored lesson with nothing (P0 data loss).
+  return JSON.stringify(tiptapJsonToPortable(JSON.parse(lessonJson)));
 };
 
 // Gate Stage 2: one-click gate control. Segmented Free·Members·Premium·VIP
@@ -384,12 +386,30 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const saveLessonInner = async (keepOpen: boolean) => {
     if (!editingLesson || !selected) return;
     const existingId = editingLesson === "new" ? lessonCreatedId.current : editingLesson.id;
+    let bodyPt: string;
+    try { bodyPt = lessonBodyPt(lessonJson); }
+    catch {
+      setError("Lesson content could not be converted — nothing was saved. Copy your text, reload, and try again.");
+      return;
+    }
     const body = existingId
-      ? { action: "update-lesson", lesson_id: existingId, module_id: lessonModule || undefined, title: lessonTitle, body_pt: lessonBodyPt(lessonJson), video_url: lessonVideo }
-      : { action: "create-lesson", course_id: selected, module_id: lessonModule || undefined, title: lessonTitle, body_pt: lessonBodyPt(lessonJson), video_url: lessonVideo };
+      ? { action: "update-lesson", lesson_id: existingId, module_id: lessonModule || undefined, title: lessonTitle, body_pt: bodyPt, video_url: lessonVideo }
+      : { action: "create-lesson", course_id: selected, module_id: lessonModule || undefined, title: lessonTitle, body_pt: bodyPt, video_url: lessonVideo };
     const ok = await act(body, keepOpen ? undefined : "Lesson saved.");
     if (!ok) return;
-    try { localStorage.removeItem(`sdq-lesson-draft:${editingLesson === "new" ? `new:${selected}` : editingLesson.id}`); } catch { /* ignore */ }
+    // Clear the draft LessonEditor actually wrote (account-bound
+    // envelope key), plus the legacy unbound key. The old code
+    // removed only the legacy key, so a saved new-lesson draft
+    // resurrected on the next new lesson.
+    try {
+      const accountId = document.querySelector<HTMLElement>("[data-editor-account]")?.dataset.editorAccount ?? "anon";
+      clearDraft(localStorage, draftKey({
+        accountId, surface: "lesson",
+        contentId: editingLesson === "new" ? `new:${selected}` : editingLesson.id,
+        field: "body",
+      }));
+      localStorage.removeItem(`sdq-lesson-draft:${editingLesson === "new" ? `new:${selected}` : editingLesson.id}`);
+    } catch { /* ignore */ }
     setLessonSaved(JSON.stringify([lessonTitle, lessonVideo, lessonModule, lessonJson]));
     if (keepOpen) {
       // Remember the created id without remounting the editor mid-typing.

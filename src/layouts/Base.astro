@@ -142,7 +142,7 @@ const wordmarkLength = [...siteTitle].length;
 <html lang={currentLocale}>
 	<head>
 		<meta charset="UTF-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 		<title>{fullTitle}</title>
 		{
 			alternates.map((a) => (
@@ -587,6 +587,10 @@ const wordmarkLength = [...siteTitle].length;
 					display: flex;
 					flex-direction: column;
 					min-height: 100vh;
+					/* viewport-fit=cover: keep content clear of the notch /
+					   home indicator; env() is 0 on non-notched screens. */
+					padding-inline: var(--safe-left) var(--safe-right);
+					padding-bottom: var(--safe-bottom);
 					font-family: var(--font-body);
 					font-size: var(--font-size-base);
 					font-feature-settings: "cv11", "ss01";
@@ -1253,7 +1257,7 @@ const wordmarkLength = [...siteTitle].length;
 				position: sticky;
 				top: 0;
 				z-index: 50;
-				padding-block-start: 12px;
+				padding-block-start: max(12px, var(--safe-top));
 				padding-inline: var(--sheet-inset);
 				pointer-events: none;
 				transition: transform var(--transition-base);
@@ -1555,7 +1559,7 @@ const wordmarkLength = [...siteTitle].length;
 				pointer-events: none;
 			}
 
-			@media (max-width: 960px) {
+			@media (max-width: 1024px) {
 				.nav {
 					gap: 16px;
 					padding-inline-start: 20px;
@@ -1577,6 +1581,28 @@ const wordmarkLength = [...siteTitle].length;
 
 				.footer__brand {
 					grid-column: 1 / -1;
+				}
+			}
+
+			/* Tablet ceiling (canonical scale): 44px targets + 16px
+			   inputs at <=1024, same as phone -- iPad-width screens are
+			   touch-first and iOS zooms sub-16px inputs there too. */
+			@media (max-width: 1024px) {
+				input:not([type="checkbox"]):not([type="radio"]),
+				select,
+				textarea {
+					font-size: var(--input-font-touch);
+					min-height: var(--tap-target);
+				}
+				.btn-sm,
+				.theme-btn,
+				.text-link {
+					min-height: var(--tap-target);
+				}
+				.theme-toggle,
+				.nav__menu-btn {
+					width: var(--tap-target);
+					height: var(--tap-target);
 				}
 			}
 

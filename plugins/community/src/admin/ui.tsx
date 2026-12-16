@@ -226,9 +226,6 @@ export function EditorWindow({ title, onClose, onBack, backLabel = "Back", foote
     // Escape via the one stack: a menu/confirm registered above this
     // window claims the press first; otherwise leave (back first).
     const popEscape = pushEscape(() => {
-      // Legacy div dialog (MembersTab remove) above this window owns
-      // Escape; claim the press so the window does not also leave.
-      if (document.querySelector(".cm-dialog-backdrop")) return;
       leaveRef.current();
     });
     const prevOverflow = document.body.style.overflow;

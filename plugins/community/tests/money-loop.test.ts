@@ -19,7 +19,7 @@ describe("money loop stage 2", () => {
     expect(o.indexOf("dispatchRefund")).toBeLessThan(o.indexOf("status = 'refunded'"));
     const a = src("plugins/community/src/payment-adapter.ts");
     expect(a).toContain("refundCommunityOrder");
-    expect(a).toContain("latest?.source_ref === order.id"); // later purchase untouched
+    expect(a).toContain("refundGrant(grant.userId"); // replay: later purchase + earlier time untouched
     expect(src("plugins/payment/src/admin.tsx")).toContain("Refund + revoke");
   });
   test("plan-active email per activation (order-keyed dedupe)", () => {

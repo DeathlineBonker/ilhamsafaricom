@@ -47,7 +47,7 @@ const ctx = await gateContext(user?.id ?? null, { overrides: false });
 const viewer = { userId: user?.id, tier: ctx.tier, level: ctx.level,
   activeMember: ctx.activeMember, staff: isStaffRole(user?.role) };
 const cacheKey = q ? searchCacheKey(q, tab, pageParam,
-  { activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff: viewer.staff }) : null;
+  { activeMember: ctx.activeMember, userId: user?.id, tier: ctx.tier, level: ctx.level, staff: viewer.staff }) : null;
 const searchKv = cacheKey ? searchKvFromEnv(await getEnv().catch(() => null)) : null;
 const cached = await readSearchCache(searchKv, cacheKey);
 Astro.response.headers.set("X-Search-Cache",
@@ -128,7 +128,7 @@ const href = (t: string, p = 1) =>
   {q && tab === "members" && isActiveMember && (members.members.length === 0
     ? <p class="sr__empty">0 results for "{q}"</p>
     : <div class="sr__list">{members.members.map((m) => (
-        <a class="sr__row" href={`${COMMUNITY_PATH}/members?q=${encodeURIComponent(m.display_name || m.email)}`}>
+        <a class="sr__row" href={m.display_name ? `${COMMUNITY_PATH}/members?q=${encodeURIComponent(m.display_name)}` : `${COMMUNITY_PATH}/members`}>
           <strong>{m.display_name || "Member"}</strong><span>{m.tier}</span>
         </a>))}</div>)}
   {q && pages > 1 && (

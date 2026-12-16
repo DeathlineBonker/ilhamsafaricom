@@ -120,39 +120,31 @@ export function createPlugin() {
       },
       [UPDATE_ROUTE]: {
         input: updateInputSchema,
-        permission: "plugins:manage",
+        // Operational settings are team work (staff 20); business
+        // settings are owner-only (Henry decision). Route permission
+        // is the member floor; handler enforces staff + owner split.
+        permission: "content:read",
         request: { body: "json" },
         handler: async (ctx: any) => {
           const update = validateCommunityUpdate(ctx.input);
           const st = await store();
+          const at = await adminTeam();
+          const actor = await at.actorContext(String(ctx.user?.id ?? ""), ctx.user?.role ?? 0);
+          if (!at.isStaffActor(actor))
+            throw new Error("Staff only.");
           const current = (await st.getSummary()).community;
-          // Trial is money authority (free paid access): owner-only in
-          // the API, matching the disabled UI for non-owners.
-          const trialChanged =
-            (update.trial_enabled !== undefined && update.trial_enabled !== (current.trial_enabled !== 0)) ||
-            (update.trial_tier !== undefined && update.trial_tier !== (current.trial_tier ?? "premium")) ||
-            (update.trial_days !== undefined && update.trial_days !== (current.trial_days ?? 7));
-          // Stage 4 quota is a plan promise too: owner-only, same door.
-          const quotaChanged =
-            (update.quota_standard !== undefined && update.quota_standard !== (current.quota_standard ?? 0)) ||
-            (update.quota_premium !== undefined && update.quota_premium !== (current.quota_premium ?? 0)) ||
-            (update.quota_vip !== undefined && update.quota_vip !== (current.quota_vip ?? 0));
-          const referralChanged =
-            (update.referral_enabled !== undefined && update.referral_enabled !== (current.referral_enabled !== 0)) ||
-            (update.referral_reward_days !== undefined && update.referral_reward_days !== (current.referral_reward_days ?? 30));
-          if (trialChanged || quotaChanged || referralChanged) {
-            const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await st.currentOwnerId());
-            if (!isOwner) throw new Error(trialChanged
-              ? "Only the community owner can change the free trial."
-              : quotaChanged ? "Only the community owner can change the daily post quota."
-              : "Only the community owner can change referral rewards.");
+          if (!actor.isOwner) {
+            const changed = at.businessSettingChanges(
+              current as unknown as Record<string, unknown>,
+              update as unknown as Record<string, unknown>);
+            if (changed.length)
+              throw new Error(
+                `Only the community owner can change business settings (${changed.join(", ")}). Operational settings (raid mode, watched words, AutoMod) are open to staff.`);
           }
           const critical = criticalChanges(current, update);
           if (!Object.keys(critical).length) return st.updateCommunity(update, String(ctx.user?.id ?? "admin"), String(ctx.input?.reason ?? ""));
-          // Visibility/joining: highest role only + emailed confirmation.
-          const isOwner = !!ctx.user?.id && String(ctx.user.id) === (await st.currentOwnerId());
-          if (!isOwner)
-            throw new Error("Only the community owner can change visibility or joining.");
+          // Visibility/joining: owner only + emailed confirmation
+          // (non-owners already rejected above as business change).
           const email = String(ctx.user?.email ?? "");
           if (!email) throw new Error("Your account has no email for confirmation.");
           if (!ctx.email) throw new Error("Email is not configured yet. Set up Mailketing first.");
@@ -574,8 +566,8 @@ export function createPlugin() {
             if (!isOwner) throw new Error("Only the community owner can grant or revoke tiers");
           }
           if (i.action === "bulk" && i.bulk_action)
-            return m.bulkMembers(actor, { ids: i.ids, allFiltered: i.all_filtered, query: i, action: i.bulk_action, slot: i.slot, durationDays: i.duration_days, hideContent: i.hide_content, reason: i.reason, banDays: i.ban_days, actorContext });
-          const list = await m.listMembers(i);
+            return m.bulkMembers(actor, { ids: i.ids, allFiltered: i.all_filtered, query: { ...i, search_email: !redact }, action: i.bulk_action, slot: i.slot, durationDays: i.duration_days, hideContent: i.hide_content, reason: i.reason, banDays: i.ban_days, actorContext });
+          const list = await m.listMembers({ ...i, search_email: !redact });
           return redact ? { ...list, members: list.members.map((r) => ({ ...r, email: "" })) } : list;
         },
       },

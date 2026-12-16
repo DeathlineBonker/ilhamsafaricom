@@ -12,7 +12,7 @@ describe("C6 safe core primitives", () => {
     for (const cls of ["cm-btn", "cm-card", "cm-input", "cm-pill", "cm-empty"]) {
       expect(layout).toContain(`.cm .${cls}:not(.cm-root *)`);
     }
-    for (const z of ["--cm-z-sticky:30", "--cm-z-menu:40", "--cm-z-popover:50", "--cm-z-toast:60"]) {
+    for (const z of ["--cm-z-sticky:var(--z-sticky,30)", "--cm-z-menu:var(--z-menu,40)", "--cm-z-popover:var(--z-popover,50)", "--cm-z-toast:var(--z-toast,60)"]) {
       expect(layout).toContain(z);
     }
   });

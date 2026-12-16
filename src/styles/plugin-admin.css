@@ -1,0 +1,72 @@
+/*
+  plugin-admin.css -- the one shared skin for plugin admin pages
+  (Henry decision, 2026-12-16): payment, mailketing, email-inbox and
+  connected-apps wear the Community Manage skin (admin/styles.ts
+  values: paper/ink/sage/hairline, radius 8/10/14, type 13/15/20).
+  Each plugin keeps its own layout and class names; this file owns
+  only the shared look + the <=1024 touch contract (44px / 16px).
+  Imported ?raw and injected after the plugin's local css, so these
+  rules win ties. Literal light-dark() fallbacks: the EmDash admin
+  host does not load the site tokens.
+*/
+.pay-root,.mk-root,.ei-root,.ca-root{
+  --pa-paper:var(--color-bg,light-dark(#FBF9F5,#181816));
+  --pa-linen:var(--color-surface,light-dark(#F4F0E8,#23221E));
+  --pa-ink:var(--color-text,light-dark(#1C1A18,#EAE6DF));
+  --pa-graphite:var(--color-text-secondary,light-dark(#5E5953,#B8B2A6));
+  --pa-hairline:var(--color-border,light-dark(#E3DDD3,#2E2C27));
+  --pa-sage:var(--color-brand,light-dark(#3F5244,#7C9282));
+  --pa-sage-ink:var(--color-on-brand,light-dark(#FBF9F5,#181816));
+  --pa-danger:#c0392b;
+  --pa-radius-btn:8px;--pa-radius-input:10px;--pa-radius-card:14px;
+  font-size:15px;line-height:1.5;
+}
+.pay-root,.mk-root{box-sizing:border-box}
+.pay-root *,.mk-root *,.ca-root *{box-sizing:border-box}
+.pay-root h1,.mk-root h1{font-size:20px;font-weight:650;margin:0 0 4px;letter-spacing:-.01em}
+.ca-root h1{font-size:20px;font-weight:650;letter-spacing:-.01em}
+.pay-card,.mk-card{border:1px solid var(--pa-hairline);border-radius:var(--pa-radius-card);padding:28px;margin-top:28px;background:light-dark(rgba(244,240,232,.35),rgba(35,34,30,.35))}
+.pay-card h2,.mk-card h2{font-size:16px;font-weight:650;margin:0 0 4px}
+.ca-root .rounded-lg{border-radius:var(--pa-radius-card)}
+.pay-muted,.mk-muted{color:var(--pa-graphite);font-size:13px}
+.pay-root label,.mk-root label{font-size:13px;font-weight:600}
+.pay-root input:not([type=checkbox]),.mk-root input:not([type=checkbox]){
+  min-height:44px;padding:10px 12px;border-radius:var(--pa-radius-input);
+  border:1px solid var(--pa-hairline);background:transparent;color:inherit;
+  font:inherit;font-size:14px;line-height:1.45}
+.pay-btn,.mk-btn{min-height:44px;padding:9px 18px;border-radius:var(--pa-radius-btn);border:1px solid transparent;cursor:pointer;font:inherit;font-size:14px;font-weight:600;background:var(--pa-sage);color:var(--pa-sage-ink)}
+.pay-btn:hover:not(:disabled),.mk-btn:hover:not(:disabled){filter:brightness(1.08)}
+.pay-btn:disabled,.mk-btn:disabled{opacity:.45;cursor:not-allowed}
+.pay-ghost,.mk-btn--ghost{background:transparent;color:inherit;border-color:var(--pa-hairline)}
+.pay-ghost:hover:not(:disabled),.mk-btn--ghost:hover:not(:disabled){border-color:var(--pa-graphite);filter:none}
+.pay-root button:focus-visible,.mk-root button:focus-visible,
+.pay-root input:focus-visible,.mk-root input:focus-visible,
+.ei-root button:focus-visible,.ei-root input:focus-visible,
+.ca-root button:focus-visible,.ca-root input:focus-visible{
+  outline:2px solid var(--pa-sage);outline-offset:2px}
+.pay-status,.mk-status{font-size:12px;font-weight:600;padding:5px 9px;border-radius:999px;border:1px solid var(--pa-hairline);color:var(--pa-graphite)}
+.pay-ok,.mk-status--ok{border-color:transparent;background:light-dark(rgba(63,82,68,.14),rgba(124,146,130,.22));color:var(--pa-sage)}
+.pay-off,.mk-status--off{border-color:transparent;background:rgba(192,57,43,.12);color:var(--pa-danger)}
+.pay-err,.mk-error{color:var(--pa-danger);font-size:13px}
+.mk-ok{color:var(--pa-sage);font-size:13px;font-weight:600}
+.pay-table th{font-size:12px;font-weight:600;color:var(--pa-graphite);border-bottom:1px solid var(--pa-hairline)}
+.pay-table td{border-bottom:1px solid var(--pa-hairline)}
+/* Email inbox keeps its mail layout + Kumo surfaces; brand, radius
+   and density join the shared skin. */
+.ei-root{--ei-brand:var(--pa-sage);--ei-brand-tint:light-dark(rgba(63,82,68,.12),rgba(124,146,130,.18));--ei-surface-active:light-dark(rgba(63,82,68,.14),rgba(124,146,130,.22));--ei-red:var(--pa-danger)}
+.ei-btn,.ei-search,.ei-menu-btn{border-radius:var(--pa-radius-btn)}
+.ei-filter{border-radius:var(--pa-radius-btn)}
+/* Tablet ceiling touch contract, same as member/Manage. */
+@media(max-width:1024px){
+  .pay-root button,.mk-root button,.ca-root button{min-height:44px}
+  .pay-root input:not([type=checkbox]):not([type=radio]),
+  .mk-root input:not([type=checkbox]):not([type=radio]),
+  .ca-root input:not([type=checkbox]):not([type=radio]),
+  .ei-root input:not([type=checkbox]):not([type=radio]){font-size:16px;min-height:44px}
+  .ei-btn,.ei-filter,.ei-menu-btn{min-height:44px}
+  .pay-root input[type=checkbox],.mk-root input[type=checkbox],
+  .ca-root input[type=checkbox]{width:22px;height:22px}
+}
+@media(max-width:640px){
+  .pay-card,.mk-card{padding:18px 16px;margin-top:18px}
+}

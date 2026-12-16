@@ -13,6 +13,9 @@ export { logAdmin };
 
 export interface MemberQuery {
   search?: string;
+  /** Staff-only: also match email. Default name-only — member-facing
+   *  search must never be an email oracle. */
+  search_email?: boolean;
   tier?: string;
   status?: string;
   trusted?: boolean;
@@ -33,8 +36,13 @@ export function memberWhere(q: MemberQuery): { where: string; binds: unknown[] }
   const binds: unknown[] = [COMMUNITY_ID];
   const search = (q.search ?? "").trim().toLowerCase();
   if (search) {
-    clauses.push("(LOWER(m.email) LIKE ? OR LOWER(COALESCE(p.display_name, '')) LIKE ?)");
-    binds.push(`%${search}%`, `%${search}%`);
+    if (q.search_email) {
+      clauses.push("(LOWER(m.email) LIKE ? OR LOWER(COALESCE(p.display_name, '')) LIKE ?)");
+      binds.push(`%${search}%`, `%${search}%`);
+    } else {
+      clauses.push("LOWER(COALESCE(p.display_name, '')) LIKE ?");
+      binds.push(`%${search}%`);
+    }
   }
   // Tier filter is plan-honest: the one active plan (pending due and
   // grace included), never a fallback grant.
@@ -272,7 +280,7 @@ export function membersCsv(rows: MemberRow[]): string {
 // No silent cap; count returned equals rows in the CSV.
 export async function exportMembers(q: MemberQuery, actor = "admin", reason = ""): Promise<{ csv: string; count: number }> {
   const db = await getDb();
-  const { where, binds } = memberWhere(q);
+  const { where, binds } = memberWhere({ ...q, search_email: true }); // export is owner/admin-gated at the route
   const list: MemberRow[] = [];
   const chunk = 5000;
   for (let offset = 0; ; offset += chunk) {

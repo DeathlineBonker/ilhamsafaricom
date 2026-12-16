@@ -1,5 +1,5 @@
 import { longDate } from "./dates";
-import { TIER_SLOTS, tierRank, type TierSlot, isStaffRole } from "./constants";
+import { TIER_SLOTS, tierRank, formatIdr, type TierSlot, isStaffRole } from "./constants";
 export { TIER_SLOTS, tierRank, formatIdr } from "./constants";
 export type { TierSlot } from "./constants";
 // Pure types and validation for the Community plugin. No I/O, no bindings.
@@ -361,6 +361,43 @@ export function soldPlanSlots(tiers: { slot: TierSlot; active: number }[]): Tier
   return TIER_SLOTS.filter((slot) => slot !== "standard"
     && tiers.find((t) => t.slot === slot)?.active === 1);
 }
+/** THE one join-price promise (rail + About + Plans agree): derived
+ *  from the sold ladder + real offers only (price_label deleted,
+ *  Henry 2026-12-16). Standard sold =
+ *  "Free"; paid-only = cheapest sold offer with its period; nothing
+ *  priced yet = "Paid" (never an invented number). */
+export function joinPricePromise(
+  tiers: { slot: TierSlot; active: number }[],
+  offers: Pick<OfferRow, "tier" | "duration_days" | "price_idr" | "active">[],
+): string {
+  if (tiers.find((t) => t.slot === "standard")?.active === 1) return "Free";
+  const sold = soldPlanSlots(tiers);
+  const priced = offers.filter((o) => o.active === 1 && o.price_idr > 0 && sold.includes(o.tier));
+  if (!priced.length) return "Paid";
+  const cheapest = [...priced].sort((a, b) => a.price_idr - b.price_idr)[0];
+  const period = cheapest.duration_days === 30 ? "/month"
+    : cheapest.duration_days === 365 ? "/year" : " lifetime";
+  return `${formatIdr(cheapest.price_idr)}${period}`;
+}
+
+/** THE one trial config (Plans display + claim door agree): a retired
+ *  trial tier falls back vip->premium only; premium retired disables
+ *  the trial instead of silently trialling the pricier slot. */
+export function trialConfigFrom(
+  community: { trial_enabled?: number | null; trial_tier?: string | null; trial_days?: number | null },
+  tiers: { slot: TierSlot; active: number }[],
+): { enabled: boolean; tier: TierSlot; days: number } {
+  const sold = new Set(soldPlanSlots(tiers));
+  const wanted: TierSlot = community.trial_tier === "vip" ? "vip" : "premium";
+  const tier: TierSlot = sold.has(wanted) ? wanted
+    : wanted === "vip" && sold.has("premium") ? "premium" : wanted;
+  return {
+    enabled: community.trial_enabled !== 0 && sold.has(tier),
+    tier,
+    days: [3, 7, 14].includes(community.trial_days ?? 7) ? community.trial_days! : 7,
+  };
+}
+
 export function availablePlanPeriods(
   offers: Pick<OfferRow, "tier" | "duration_days" | "price_idr" | "active">[],
   soldSlots: readonly string[],
@@ -622,6 +659,44 @@ export function planTransition(
     explanation: `${TIER_LABELS[current.tier]} until ${longDate(current.expires_at)}, then ${TIER_LABELS[incoming.tier]}${duration === null ? " lifetime" : ` for ${duration} days`}.` };
 }
 
+export interface ReplayGrant {
+  tier: string; duration_days: number | null; amount_idr?: number | null;
+  created_at: string; revoked_at?: string | null;
+}
+/** Rebuild the one plan from the surviving grant ledger (refund door):
+ *  replay each unrevoked grant through the one planTransition at its
+ *  grant time, in order. Refunding one order therefore removes only
+ *  that order's contribution — earlier paid time, trial, referral and
+ *  later purchases all survive — instead of resetting to Standard or
+ *  leaving the refunded time in place. Non-grant mutations (scheduled
+ *  Standard, cancelled pending) are not in the ledger and are not
+ *  replayed. A grant whose transition no longer applies (e.g. timed
+ *  grant after a lifetime grant) is skipped, never thrown. */
+export function replayPlanGrants(
+  grants: ReplayGrant[], offers: OfferRow[] = [], now = new Date(),
+): ResolvedPlan {
+  let state: PlanState = { tier: "standard", expires_at: null };
+  const ordered = [...grants]
+    .filter((g) => !g.revoked_at && tierRank(g.tier) > 0)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  for (const g of ordered) {
+    const at = new Date(g.created_at);
+    if (Number.isNaN(at.getTime())) continue;
+    try {
+      const current = resolvePlan(state, at);
+      state = planTransition(current, {
+        tier: asTier(g.tier), duration_days: g.duration_days,
+        price_idr: g.amount_idr ?? null,
+        old_daily_price: dailyPrice(current.price_idr, current.duration_days)
+          ?? offerDailyPrice(offers, current.tier),
+        new_daily_price: dailyPrice(g.amount_idr, g.duration_days)
+          ?? offerDailyPrice(offers, g.tier),
+      }, at);
+    } catch { /* grant no longer applicable against replayed plan */ }
+  }
+  return resolvePlan(state, now);
+}
+
 /** v17 migration of stacked grants to one plan (fair, documented):
  *  highest active tier wins; per-tier latest expiry captures same-tier
  *  stacking. A lower timed tier's remaining value converts to credit
@@ -718,7 +793,6 @@ export function inviteGrantNeeded(
 }
 export interface TierRow {
   slot: TierSlot;
-  price_label: string;
   benefits: string;
   /** JSON array of hidden system-benefit categories (owner-selected). */
   benefit_hidden: string;
@@ -730,7 +804,6 @@ export const tierInputSchema = z.object({
   reason: z.string().trim().max(500).optional(),
   action: z.enum(["list", "update", "assign", "override", "revoke", "offer-upsert", "offer-delete", "revoke-tier"]),
   slot: z.enum(TIER_SLOTS).optional(),
-  price_label: z.string().trim().max(40).optional(),
   price_idr: z.number().int().min(0).max(100_000_000).optional(),
   benefits: z.string().trim().max(2000).refine(
     (v) => v.split("\n").filter(Boolean).length <= 8
@@ -835,6 +908,24 @@ export function resolveGate(
     return { allowed: false, gate, denyReason: `level:${gate.level}` };
   return { allowed: true, gate, denyReason: null };
 }
+/**
+ * One gate answer for an already-effective gate (postGate/effectiveGate
+ * output): matrix, mention recipients and email audience all ask this
+ * instead of re-implementing tier/level/staff/override checks. The
+ * actor must carry staff/override truth — omitting them is how
+ * mention/email used to disagree with the read gate.
+ */
+export function effectiveGateAllows(
+  gate: EffectiveGate,
+  actor: { tier: string; level: number; staff?: boolean; override?: boolean;
+    activeMember?: boolean },
+): boolean {
+  return resolveGate(
+    [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+    { loggedIn: true, activeMember: actor.activeMember ?? true,
+      tier: actor.tier, level: actor.level,
+      staff: actor.staff, override: actor.override }).allowed;
+}
 // ---------- Unified resource gate + derived plan benefits (v17) ----------
 // One gate {audience, level} for course/module/lesson/quest/event/
 // category/post. Audience: free (visitor) | member (Standard+) |
@@ -873,6 +964,11 @@ export interface ResourceGateRow {
   gate_tier: string | null; gate_level: number; gate_mode?: string | null;
   read_only?: boolean; status?: string;
   stored_gate_tier?: string | null;
+  /** Effective (stricter-of / inherited) gate when it differs from the
+   *  stored one; gate_tier/gate_level already carry the effective
+   *  values, stored_* carry what the matrix select edits. */
+  effective_gate_tier?: string | null; effective_gate_level?: number;
+  stored_gate_level?: number;
   ends_at?: string | null; parent_gate_tier?: string | null;
 }
 export interface DerivedBenefits {
@@ -907,8 +1003,9 @@ export function derivedBenefits(
         && audienceRank(r.gate_tier ?? "member") <= audienceRank(r.parent_gate_tier)) continue; // inside counted course
       if (audienceRank(r.gate_tier ?? "member") > tierRank(slot) + 1) continue;
       counts[r.kind]++;
-      if (r.gate_level > 1) levelGated[r.kind] = true;
-      names[r.kind].push(r.gate_level > 1 ? `${r.title} (Level ${r.gate_level})` : r.title);
+      const level = r.effective_gate_level ?? r.gate_level;
+      if (level > 1) levelGated[r.kind] = true;
+      names[r.kind].push(level > 1 ? `${r.title} (Level ${level})` : r.title);
     }
     // No pre-rendered lines here: planBenefitLines() is the one
     // surface format, derived from counts + levelGated.
@@ -1604,8 +1701,11 @@ export function sandboxVerdict(input: {
 }
 export const SLOWMODE_PRESETS = [0,60,300,900,3600] as const;
 export function normalizeSlowmode(s:number){return (SLOWMODE_PRESETS as readonly number[]).includes(s)?s:0;}
-/** Paid buys trust speed, not immunity: bypass level gate only. */
-export function paidBypassesLevelGate(tier:string, readOnly=false){return !readOnly && (tier==="premium"||tier==="vip");}
+/** Henry decision: paid bypasses the POSTING level gate only —
+ *  comment/leaderboard level gates and resource (course/quest/event/
+ *  category) level gates still apply to paid members. Paid buys
+ *  trust speed, not immunity. */
+export function paidBypassesPostingLevelGate(tier:string, readOnly=false){return !readOnly && (tier==="premium"||tier==="vip");}
 export function annualFreeMonths(monthly:number, annual:number){ if(monthly<=0||annual<=0) return 0; return Math.round((12-annual/monthly)*10)/10; }
 /** Seconds left in a category slowmode window (0 = may post now). */
 export function slowmodeRemaining(lastAt: string | null, slowmodeSeconds: number, nowMs: number): number {

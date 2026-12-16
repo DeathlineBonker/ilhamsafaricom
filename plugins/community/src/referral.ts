@@ -146,16 +146,8 @@ export async function revokeReferralForOrder(orderId: string): Promise<void> {
   ).bind(orderId).first<{ id: string; referrer_id: string }>().catch(() => null);
   if (!row) return;
   await db.prepare("UPDATE community_referrals SET status = 'revoked' WHERE id = ?").bind(row.id).run().catch(() => {});
-  const latest = await db.prepare(
-    `SELECT source_ref FROM community_entitlement_grants WHERE community_id = ? AND user_id = ?
-     AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`,
-  ).bind(COMMUNITY_ID, row.referrer_id).first<{ source_ref: string | null }>().catch(() => null);
-  if (latest?.source_ref === row.id) {
-    const { revokeTier } = await import("./tiers");
-    await revokeTier(row.referrer_id, "system", { reason: `referral refund order ${orderId}` }).catch(() => {});
-  } else {
-    await db.prepare(
-      "UPDATE community_entitlement_grants SET revoked_at = ? WHERE source = 'referral' AND source_ref = ?",
-    ).bind(new Date().toISOString(), row.id).run().catch(() => {});
-  }
+  // Remove only the reward grant; replay keeps the referrer's own
+  // paid time (revokeTier would reset their whole plan).
+  const { refundGrant } = await import("./tiers");
+  await refundGrant(row.referrer_id, "referral", row.id, "system").catch(() => {});
 }

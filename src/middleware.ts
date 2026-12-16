@@ -10,7 +10,7 @@
 // landing pages, consume the cookie and resume the SSO bridge instead.
 import { defineMiddleware } from "astro:middleware";
 import { COMMUNITY_PATH, SUBSCRIBER_ROLE } from "../plugins/community/src/constants";
-import { cacheTagsForPath, PRIVATE_QUERY_PARAMS } from "../plugins/community/src/seo";
+import { cacheHeadersFor } from "../plugins/community/src/seo";
 
 const ADMIN_HTML = /^\/_emdash\/admin(\/|$)/;
 const AUTH_PAGES = /^\/_emdash\/admin\/(login|signup)(\/|$)/;
@@ -80,17 +80,28 @@ export const onRequest = defineMiddleware(async (context, next) => {
     // identical Cookie header matches -- cookieless visitors share
     // one entry, every session cookie misses to origin.
     const cc = response.headers.get("Cache-Control") ?? "";
-    const personalized = PRIVATE_QUERY_PARAMS.some((k) => context.url.searchParams.has(k));
-    if (personalized || user || response.headers.has("Set-Cookie")) {
+    // One owner for the shared/private decision (seo.cacheHeadersFor):
+    // personalized params, signed-in, Set-Cookie, and never-shared
+    // paths (join/checkout/profile/…) are private even when a page
+    // forgot and emitted a shared header.
+    const decided = cacheHeadersFor({
+      visibility: cc.includes("private") ? "private" : "public",
+      loggedIn: !!user, pathname,
+      searchParams: context.url.searchParams,
+      setCookie: response.headers.has("Set-Cookie"),
+    });
+    if (decided["Cache-Control"] === "private, no-store" && cc.includes("s-maxage")) {
       response.headers.set("Cache-Control", "private, no-store");
       response.headers.delete("CDN-Cache-Control");
       response.headers.delete("Cache-Tag");
       response.headers.set("X-Community-Edge", "bypass");
+    } else if (decided["Cache-Control"] === "private, no-store") {
+      response.headers.set("X-Community-Edge", "bypass");
     } else if (cc.includes("s-maxage")) {
       if (!response.headers.has("CDN-Cache-Control"))
         response.headers.set("CDN-Cache-Control", cc);
-      if (!response.headers.has("Cache-Tag"))
-        response.headers.set("Cache-Tag", cacheTagsForPath(pathname).join(","));
+      if (!response.headers.has("Cache-Tag") && decided["Cache-Tag"])
+        response.headers.set("Cache-Tag", decided["Cache-Tag"]);
       const vary = response.headers.get("Vary");
       if (!vary) response.headers.set("Vary", "Cookie");
       else if (!/(^|,)\s*cookie\s*(,|$)/i.test(vary))

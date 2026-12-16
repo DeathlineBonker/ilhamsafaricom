@@ -33,6 +33,52 @@ export function capabilitiesFor(a: ActorContext) {
     canExportPii: canExportPii(a),
   };
 }
+
+/** Henry decision: business settings are owner-only; operational
+ *  settings are team (staff) work. Business = identity/brand,
+ *  visibility/joining, gates, money promises (trial/quota/referral),
+ *  broadcast cadence. Operational = moderation machinery
+ *  (raid mode, watched words, AutoMod). */
+export const BUSINESS_SETTING_FIELDS = [
+  "name", "description", "description_pt", "cover_url",
+  "visibility", "join_mode", "posting_gate",
+  "comment_min_level", "leaderboard_min_level",
+  "trial_enabled", "trial_tier", "trial_days",
+  "quota_standard", "quota_premium", "quota_vip",
+  "referral_enabled", "referral_reward_days",
+  "broadcast_min_interval_hours",
+] as const;
+export const OPERATIONAL_SETTING_FIELDS = [
+  "raid_mode", "watched_words",
+  "automod_enabled", "automod_blocked_domains",
+  "automod_hold_shorteners", "automod_mention_limit",
+] as const;
+
+/** Business fields whose submitted value differs from current.
+ *  Resending the saved value (the settings form always does) is not
+ *  a change, so staff can save operational fields from the same form. */
+export function businessSettingChanges(
+  current: Record<string, unknown>, update: Record<string, unknown>,
+): string[] {
+  const boolFields = new Set(["trial_enabled", "referral_enabled"]);
+  // Stored-null defaults the settings form resends as concrete values.
+  const defaults: Record<string, unknown> = {
+    cover_url: "", description_pt: "", posting_gate: "first-post",
+    comment_min_level: 0, leaderboard_min_level: 0,
+    trial_tier: "premium", trial_days: 7,
+    quota_standard: 0, quota_premium: 0, quota_vip: 0,
+    referral_reward_days: 30, broadcast_min_interval_hours: 72,
+  };
+  return BUSINESS_SETTING_FIELDS.filter((field) => {
+    const next = update[field];
+    if (next === undefined) return false;
+    const cur = boolFields.has(field)
+      ? current[field] !== 0
+      : current[field] ?? defaults[field] ?? "";
+    return String(cur ?? "") !== String(next ?? "");
+  });
+}
+
 export const isModeratorActor = (a: ActorContext) =>
   isStaffActor(a) || a.moderatorCategories.length > 0;
 
@@ -63,24 +109,24 @@ export async function actorContext(
   const [ownerId, rows] = await Promise.all([
     // Pages/layout already loaded the community row; don't re-read it.
     knownOwnerId !== undefined ? Promise.resolve(knownOwnerId) : currentOwnerId(),
-    // One statement for staff_role + moderator categories (was two).
     db.prepare(
-      `SELECT m.staff_role AS staff_role, mod.category_id AS category_id
-       FROM (SELECT ? AS uid) u
-       LEFT JOIN community_memberships m ON m.community_id = ? AND m.user_id = u.uid
-       LEFT JOIN community_moderators mod ON mod.community_id = ? AND mod.user_id = u.uid`,
-    ).bind(userId, COMMUNITY_ID, COMMUNITY_ID)
-      .all<{ staff_role: number | null; category_id: string | null }>()
-      .catch(() => ({ results: [] as { staff_role: number | null; category_id: string | null }[] })),
+      `SELECT category_id FROM community_moderators
+       WHERE community_id = ? AND user_id = ?`,
+    ).bind(COMMUNITY_ID, userId)
+      .all<{ category_id: string }>()
+      .catch(() => ({ results: [] as { category_id: string }[] })),
   ]);
-  const membership = rows.results?.[0] ?? null;
-  const mods = { results: (rows.results ?? []).filter((r) => r.category_id)
-    .map((r) => ({ category_id: r.category_id as string })) };
   return {
     userId,
-    role: Math.max(role, membership?.staff_role ?? 0),
+    // Host role is the authority truth. The mirrored staff_role
+    // column is a display/record copy synced at login; taking
+    // max(host, mirror) kept granting staff/admin after the host
+    // role was downgraded. Every caller passes ctx.user.role.
+    role,
     isOwner: !!userId && userId === ownerId,
-    moderatorCategories: (mods.results ?? []).map((r) => r.category_id),
+    // '' is the global-moderator assignment, not a missing value:
+    // a truthy filter silently dropped global moderators.
+    moderatorCategories: (rows.results ?? []).map((r) => r.category_id),
   };
 }
 

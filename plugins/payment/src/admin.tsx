@@ -4,6 +4,7 @@ import { longDate, dateTime } from "../../community/src/dates";
 import { formatIdr } from "../../community/src/constants";
 import { apiFetch, parseApiResponse } from "emdash/plugin-utils";
 import * as React from "react";
+import pluginAdminCss from "../../../src/styles/plugin-admin.css?raw";
 
 const SETTINGS_API = "/_emdash/api/admin/plugins/payment/settings";
 const ORDERS_API = "/_emdash/api/plugins/payment/orders";
@@ -37,7 +38,7 @@ const css = `
   .pay-table td .pay-btn{min-height:44px;white-space:nowrap}
 }
 @media (min-width:641px) and (max-width:1024px){.pay-root{padding:20px}}.pay-pending{color:#b7791f}.pay-paid{color:#1e8449}.pay-expired{opacity:.55}.pay-cancelled{opacity:.55}.pay-refunded{color:#7d3c98}.pay-ful-done{color:#1e8449}.pay-ful-failed{color:#c0392b}.pay-ful-pending{color:#b7791f}.pay-sub{display:block;opacity:.65;font-size:12px;overflow-wrap:anywhere}.pay-actions{display:flex;gap:6px;flex-wrap:wrap}
-`;
+` + pluginAdminCss;
 interface SettingsData { values: Record<string, string | null>; secretsSet: Record<string, boolean> }
 interface Order {
   id: string; email: string; buyer_name?: string; tier?: string | null;

@@ -13,7 +13,7 @@ export function cleanText(s: string, max = 500): string {
 }
 export function communityJsonLd(o: {
   name: string; description: string; url: string; image?: string | null;
-  memberCount: number; priceLabel?: string;
+  memberCount: number;
   rating?: { average: number; count: number } | null;
   reviews?: { author: string; rating: number; body: string; datePublished: string }[];
 }) {

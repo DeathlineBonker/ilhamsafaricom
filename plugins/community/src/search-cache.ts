@@ -7,8 +7,11 @@
 //   On a hit the IDs are re-hydrated from D1 through the same gate
 //   clauses as a fresh search, so a post hidden or re-gated inside the
 //   60s window disappears instead of leaking from KV.
-// - The key carries the audience (active tier + level, or visitor), so
-//   a VIP result set is never served to a Standard member.
+// - The key carries the audience. Visitors share one entry; active
+//   members are keyed per user, because results also depend on
+//   authorship (own gated posts) and per-member overrides — a shared
+//   tier+level entry leaked the writer's total and shorted pages for
+//   everyone else. Hydration still re-checks gates in D1.
 // - Staff bypass entirely (staff see past gates; their result set must
 //   never become anyone else's cache entry).
 // - Fail-open: missing binding / KV error = plain uncached search.
@@ -41,6 +44,7 @@ export interface CachedSearch {
 
 export interface SearchAudience {
   activeMember: boolean;
+  userId?: string | null;
   tier?: string;
   level?: number;
   staff?: boolean;
@@ -60,10 +64,11 @@ export function searchCacheKey(
   if (audience.staff) return null;
   const q = normalizeSearchQuery(query);
   if (!q) return null;
+  if (audience.activeMember && !audience.userId) return null;
   const who = audience.activeMember
-    ? `m:${audience.tier ?? "standard"}:${Math.max(0, Math.floor(audience.level ?? 1))}`
+    ? `m:${audience.userId}:${audience.tier ?? "standard"}:${Math.max(0, Math.floor(audience.level ?? 1))}`
     : "visitor";
-  return `search:v1:${who}:${tab}:${Math.max(1, Math.floor(page))}:${encodeURIComponent(q)}`;
+  return `search:v2:${who}:${tab}:${Math.max(1, Math.floor(page))}:${encodeURIComponent(q)}`;
 }
 
 function isIdList(v: unknown): v is string[] {

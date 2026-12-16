@@ -50,11 +50,16 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     expect(plugin).toContain("...memberReadTools(), ...writeTools()");
   });
 
-  test("permission levels: content:create member, plugins:manage staff+owner", () => {
+  test("permission levels: content:read member, content:create staff, plugins:manage owner", () => {
+    // Host RBAC: Subscriber 10 / Contributor 20 (= staff) / Admin 50.
+    // Handlers enforce active-member / staff / owner on top.
     for (const t of STAGE1)
       expect(writePermissions[t as keyof typeof writePermissions])
+        .toBe("content:read");
+    for (const t of STAGE2)
+      expect(writePermissions[t as keyof typeof writePermissions])
         .toBe("content:create");
-    for (const t of [...STAGE2, ...STAGE3])
+    for (const t of STAGE3)
       expect(writePermissions[t as keyof typeof writePermissions])
         .toBe("plugins:manage");
     const routes = writeRoutes() as Record<string, any>;
@@ -172,7 +177,7 @@ describe("mcp write gates and audit", () => {
 describe("mcp sensitive two-step confirmation", () => {
   test("schema v30 table: hashed token, expiry, single-use claim", () => {
     const schema = src("plugins/community/src/schema.ts");
-    expect(schema).toContain("SCHEMA_VERSION = 34");
+    expect(schema).toContain("SCHEMA_VERSION = 35");
     expect(schema).toContain("CREATE TABLE IF NOT EXISTS community_mcp_confirmations");
     expect(schema).toContain("token_hash TEXT NOT NULL");
     expect(schema).toContain("payload_hash TEXT NOT NULL");
@@ -248,12 +253,17 @@ describe("mcp token-scope defense", () => {
     expect(() => assertWriteScope(
       { tokenScopes: ["content:write", "mcp:tools:community"] }, "member"))
       .not.toThrow();
-    // content:write alone is not staff authority.
+    // Staff authority is the host role (content:create route +
+    // handler), so the holdable write scope is content:write;
+    // owner-sensitive needs an admin-class scope. plugins:manage is
+    // a route permission, never a token scope.
     expect(() => assertWriteScope(
-      { tokenScopes: ["content:write"] }, "staff")).toThrow();
+      { tokenScopes: ["content:write"] }, "staff")).not.toThrow();
+    expect(() => assertWriteScope(
+      { tokenScopes: ["content:write"] }, "owner")).toThrow();
     expect(() => assertWriteScope({ tokenScopes: ["admin"] }, "member")).not.toThrow();
     expect(() => assertWriteScope({ tokenScopes: ["admin"] }, "staff")).not.toThrow();
     expect(() => assertWriteScope(
-      { scopes: "plugins:manage mcp:tools:community" }, "staff")).not.toThrow();
+      { scopes: "settings:manage mcp:tools:community" }, "owner")).not.toThrow();
   });
 });

@@ -5,7 +5,8 @@
 import { COMMUNITY_ID, formatIdr, isStaffRole } from "./constants";
 import {
   TIER_SLOTS, dailyPrice, levelForPoints, offerDailyPrice,
-  planTransition, requireExplicitDuration, requireOfferDuration, resolvePlan,
+  planTransition, replayPlanGrants, requireExplicitDuration, requireOfferDuration, resolvePlan,
+  trialConfigFrom,
   tierRank,
   type OfferRow, type PlanState, type PlanTransition, type ResolvedPlan,
   type TierRow, type TierSlot,
@@ -17,7 +18,7 @@ export async function listTiers(): Promise<TierRow[]> {
   const db = await getDb();
   const rows = await db
     .prepare(
-      `SELECT t.slot, t.price_label, t.benefits, t.benefit_hidden, t.active,
+      `SELECT t.slot, t.benefits, t.benefit_hidden, t.active,
             (SELECT COUNT(*) FROM community_memberships m
               WHERE m.community_id = t.community_id AND m.status='active'
                 AND ${effectiveTierSql("m.community_id", "m.user_id")} = t.slot) AS member_count
@@ -27,15 +28,15 @@ export async function listTiers(): Promise<TierRow[]> {
     .all<TierRow>();
   const bySlot = new Map((rows.results ?? []).map((r) => [r.slot, r]));
   return TIER_SLOTS.map(
-    (slot) => bySlot.get(slot) ?? { slot, price_label: "", benefits: "", benefit_hidden: "[]", active: 1, member_count: 0 },
+    (slot) => bySlot.get(slot) ?? { slot, benefits: "", benefit_hidden: "[]", active: 1, member_count: 0 },
   );
 }
 
 export async function updateTier(
   slot: TierSlot,
   // Prices live on community_tier_offers only (D6 dropped the dead
-  // per-tier price column); this updates label/benefits/active.
-  fields: { price_label?: string; benefits?: string; active?: boolean; benefit_hidden?: string[] },
+  // per-tier price columns, price_label deleted v35); benefits/active only.
+  fields: { benefits?: string; active?: boolean; benefit_hidden?: string[] },
   actor = "admin", reason = "",
 ): Promise<TierRow[]> {
   if (slot === "standard" && fields.active === false)
@@ -45,14 +46,12 @@ export async function updateTier(
   await db
     .prepare(
       `UPDATE community_tiers SET
-         price_label = COALESCE(?, price_label),
          benefits = COALESCE(?, benefits),
          benefit_hidden = COALESCE(?, benefit_hidden),
          active = COALESCE(?, active)
        WHERE community_id = ? AND slot = ?`,
     )
     .bind(
-      fields.price_label ?? null,
       fields.benefits ?? null,
       fields.benefit_hidden === undefined ? null : JSON.stringify(fields.benefit_hidden),
       fields.active === undefined ? null : fields.active ? 1 : 0,
@@ -61,7 +60,7 @@ export async function updateTier(
     )
     .run();
   await logAdmin(actor, "tier.update", slot, JSON.stringify({
-    price_label: fields.price_label, benefits: fields.benefits,
+    benefits: fields.benefits,
     active: fields.active, benefit_hidden: fields.benefit_hidden,
   }).slice(0, 500), reason);
   return listTiers();
@@ -220,8 +219,9 @@ export async function grantEntitlement(
   if (!active) throw new Error("That member is not active.");
   if (opts.sourceRef) {
     const existing = await db.prepare(
-      "SELECT expires_at FROM community_entitlement_grants WHERE source = ? AND source_ref = ?",
-    ).bind(source, opts.sourceRef).first<{ expires_at: string | null }>();
+      `SELECT expires_at FROM community_entitlement_grants
+        WHERE community_id = ? AND user_id = ? AND source = ? AND source_ref = ?`,
+    ).bind(COMMUNITY_ID, userId, source, opts.sourceRef).first<{ expires_at: string | null }>();
     if (existing)
       return { ...current, grant_expires_at: existing.expires_at, duplicate: true,
         action: "noop", credit_days: 0, explanation: "Already applied." };
@@ -333,6 +333,35 @@ export async function revokeTier(userId: string, actor = "admin", opts: { log?: 
   return listTiers();
 }
 
+/** Refund one grant (payment order): mark only that ledger row
+ *  revoked, then rebuild the plan by replaying the surviving grants.
+ *  Earlier paid time / trial / referral / later purchases survive;
+ *  the refunded order's time does not. Idempotent: refunding an
+ *  already-revoked grant replays the same surviving set. */
+export async function refundGrant(
+  userId: string, source: string, sourceRef: string, actor = "admin",
+): Promise<ResolvedPlan> {
+  const db = await getDb();
+  await db.prepare(
+    `UPDATE community_entitlement_grants SET revoked_at = ?
+      WHERE community_id = ? AND user_id = ? AND source = ? AND source_ref = ?
+        AND revoked_at IS NULL`,
+  ).bind(new Date().toISOString(), COMMUNITY_ID, userId, source, sourceRef).run();
+  const rows = await db.prepare(
+    `SELECT tier, duration_days, amount_idr, created_at, revoked_at
+       FROM community_entitlement_grants
+      WHERE community_id = ? AND user_id = ? ORDER BY created_at ASC`,
+  ).bind(COMMUNITY_ID, userId).all<any>();
+  const offers = await listOffers(true).catch(() => [] as OfferRow[]);
+  const plan = replayPlanGrants(rows.results ?? [], offers);
+  await writePlan(userId, plan);
+  await logAdmin(actor, "member.plan.refund-replay",
+    `${userId} refund ${source}:${sourceRef} -> ${plan.tier}`
+    + `${plan.expires_at ? ` until ${plan.expires_at.slice(0, 10)}` : ""}`
+    + `${plan.pending_tier ? ` then ${plan.pending_tier}` : ""}`);
+  return plan;
+}
+
 export async function trialClaimed(userId: string) {
   const db = await getDb();
   return !!(await db.prepare("SELECT 1 AS x FROM community_trial_claims WHERE user_id = ?").bind(userId).first());
@@ -342,14 +371,7 @@ export async function trialSettings(): Promise<{enabled:boolean;tier:TierSlot;da
   const db = await getDb();
   const row = await db.prepare("SELECT trial_enabled, trial_tier, trial_days FROM community WHERE id = ?")
     .bind(COMMUNITY_ID).first<{trial_enabled:number;trial_tier:string;trial_days:number}>().catch(()=>null);
-  // A retired paid slot cannot be trialled: fall back to the other
-  // sold slot, or disable the trial when nothing paid is sold.
-  const sold = new Set((await listTiers()).filter((t) => t.active === 1).map((t) => t.slot));
-  const wanted = row?.trial_tier === "vip" ? "vip" : "premium";
-  const tier = sold.has(wanted) ? wanted : wanted === "vip" && sold.has("premium") ? "premium" : wanted;
-  return { enabled: row?.trial_enabled !== 0 && sold.has(tier),
-    tier,
-    days: [3,7,14].includes(row?.trial_days ?? 7) ? row!.trial_days : 7 };
+  return trialConfigFrom(row ?? {}, await listTiers());
 }
 /** Trial: owner-configured tier/days (default Premium 7), once. */
 export async function claimTrial(userId: string) {

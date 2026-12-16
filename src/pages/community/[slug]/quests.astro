@@ -68,7 +68,7 @@ const statusLabel: Record<string, string> = {
   {quests.length === 0 && <p class="cm-empty">No quests yet.{isStaffRole(user?.role) ? <> <a href={`${COMMUNITY_PATH}/manage#quests`}>Create the first quest</a></> : " Check back soon — new challenges land here."}</p>}
   <div class="list">
     {quests.map((q, i) => (
-      <article class="quest">
+      <article class="quest cm-card">
         <div class="quest__head">
           <h2>{q.title}</h2>
           <span class="quest__points">+{q.points} pts</span>
@@ -259,7 +259,7 @@ const statusLabel: Record<string, string> = {
   .review button { padding: 6px 14px; min-height: 44px; display: inline-flex; align-items: center; box-sizing: border-box; border: 0; border-radius: 999px; background: none; color: inherit; opacity:.75; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; }
   .review__approve { background: #3f5244 !important; border-color: #3f5244 !important; color: #fbf9f5 !important; }
   .list { display: flex; flex-direction: column; gap: 14px; }
-  .quest { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 18px; }
+  .quest { padding: 18px; } /* border/radius: .cm-card primitive */
   .quest__head { display: flex; justify-content: space-between; gap: 14px; align-items: start; }
   .quest__head h2 { margin: 0; font-size: 18px; }
   .quest__points { flex: none; font-weight: 750; font-size: 13px; padding: 5px 11px; border-radius: 999px; background: color-mix(in srgb, #3f5244 16%, transparent); }
