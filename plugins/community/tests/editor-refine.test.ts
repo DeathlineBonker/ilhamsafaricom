@@ -195,6 +195,17 @@ describe("editor refine defects: alt panel + slash viewport", () => {
     expect(lesson).toContain("flipUp");
     expect(lesson).toContain("el.style.maxHeight");
   });
+  test("slash menu flips on first open, not after painting clipped", () => {
+    const wys = src("plugins/community/src/wysiwyg.ts");
+    // onStart items are empty until items() resolves; without the
+    // seed the first position fits an empty menu below the cursor
+    // and the full list paints clipped at the bottom edge.
+    expect(wys).toContain('initialItems: filterSlashCommands("", richProfile)');
+    expect(filterSlashCommands("", false).length).toBeGreaterThan(0);
+    // Single padded flip: plugin default flip must not prepend an
+    // unpadded one ahead of floatingMiddleware (slash + mention).
+    expect(wys.match(/flip: false,/g)).toHaveLength(2);
+  });
   test("alt/remove panel only for a selected image, hidden really hides", () => {
     const wys = src("plugins/community/src/wysiwyg.ts");
     // display:flex on .wys__alt would override the hidden attribute.
