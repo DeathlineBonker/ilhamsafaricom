@@ -32,7 +32,7 @@ describe("phase1 shell 1:1 Skool frame", () => {
 
   test("rail fits without hidden scroll, one responsive pattern, clickable rows", () => {
     expect(layout).not.toContain("max-height:calc(100dvh - 36px);overflow-y:auto");
-    expect(layout).toContain(".cm__rail{order:-1;position:static}");
+    expect(layout).not.toContain(".cm__rail{order:-1"); // single column: rail below posts (M1)
     expect(layout).toContain('class="cm__avatars" href={`${base}/members`}');
     expect(layout).toContain('class="cm__board-row" href={`${base}/leaderboard`}');
   });

@@ -108,6 +108,9 @@ export const css = `
 .cm-manage-badge{display:inline-grid;place-items:center;min-width:21px;height:21px;padding:0 6px;border-radius:999px;background:var(--cm-danger);color:#fff;font-size:11.5px;font-weight:750;flex:none}
 .cm-manage-main{min-width:0}
 @media(max-width:1024px){
+.cm-manage{grid-template-columns:180px minmax(0,1fr);gap:24px}
+}
+@media(max-width:640px){
 .cm-manage{grid-template-columns:minmax(0,1fr);gap:18px}
 .cm-manage-nav{position:static;flex-direction:row;gap:18px;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:4px;mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent);-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent)}
 .cm-manage-nav::-webkit-scrollbar{display:none}
@@ -435,7 +438,7 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 }
 
 
-.cm-root{max-width:100%;overflow-x:hidden}.cm-card{max-width:100%;box-sizing:border-box;overflow-x:auto}.cm-row-actions{flex-wrap:wrap;justify-content:flex-end}
+.cm-root{max-width:100%;overflow-x:hidden}.cm-card{max-width:100%;box-sizing:border-box;overflow:visible}.cm-row-actions{flex-wrap:wrap;justify-content:flex-end}
 
 /* Stage 7 tablet ceiling: Manage keeps desktop density above 1024;
    at/below it the phone 44px/16px contract applies (was <=640 only,
@@ -461,6 +464,34 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 @media(max-width:640px){
 .cm-root dialog.cm-window,.cm-root dialog.cm-dialog{left:0;right:0;bottom:0;top:auto;translate:none;margin:0;width:100vw;max-width:100vw;max-height:calc(100dvh - max(12px,env(safe-area-inset-top,0px)));border-radius:16px 16px 0 0}
 .cm-root dialog.cm-dialog{padding-bottom:max(22px,calc(12px + env(safe-area-inset-bottom,0px)))}
+}
+
+/* M4 Manage mobile: secondary filters collapse behind a details
+   summary (search stays visible); members table becomes cards
+   <=640 so Manage/tier controls never sit off-screen. */
+.cm-filter-details{margin-top:12px}
+.cm-filter-details>summary{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:8px 14px;border:1px solid var(--cm-hairline);border-radius:999px;font-size:13.5px;font-weight:650;cursor:pointer;list-style:none;width:fit-content}
+.cm-filter-details>summary::-webkit-details-marker{display:none}
+.cm-filter-details>summary::after{content:"▾";opacity:.6}
+.cm-filter-details[open]>summary::after{content:"▴"}
+.cm-filter-details .cm-filters{margin-top:12px}
+.cm-members-search{margin-top:20px}
+@media(max-width:640px){
+.cm-root .cm-table-wrap:has(.cm-members-table){overflow:visible}
+.cm-root .cm-table-wrap table.cm-members-table{display:block;min-width:0;width:100%}
+.cm-members-table thead{display:none}
+.cm-members-table tbody{display:grid;gap:12px}
+.cm-members-table tbody tr{display:block;border:1px solid var(--cm-hairline);border-radius:12px;padding:12px 14px;background:var(--cm-paper)}
+.cm-members-table tbody tr.cm-row--selected{outline:2px solid var(--cm-sage);outline-offset:-2px}
+.cm-members-table td{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:7px 0;border-bottom:1px solid var(--cm-hairline);text-align:right;overflow-wrap:anywhere;min-width:0}
+.cm-members-table td::before{content:attr(data-label);font-size:12px;font-weight:650;color:var(--cm-graphite);text-align:left;flex:none}
+.cm-members-table td[data-label=""]::before{content:none}
+.cm-members-table td:first-child{justify-content:flex-start;min-width:0;padding-top:0}
+.cm-members-table td:nth-child(2){font-weight:650;font-size:15px}
+.cm-members-table td:last-child{border-bottom:0;padding-bottom:0;justify-content:flex-end}
+.cm-members-table td:last-child button{min-height:44px;padding:10px 18px}
+.cm-members-table td select{min-width:140px;min-height:44px;font-size:16px}
+.cm-root td:first-child.cm-members-check{min-width:44px}
 }
 ` + richBodyCss.replaceAll(".rich-body", ".cm-root .rich-body");
 

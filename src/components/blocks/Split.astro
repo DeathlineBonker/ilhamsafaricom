@@ -128,5 +128,16 @@ const cta =
 		.split--image-first .split__media {
 			order: 0;
 		}
+
+		/* M5: stacked image is a banner, not a full-width portrait. */
+		.split__media {
+			aspect-ratio: 16 / 10;
+		}
+	}
+
+	@media (max-width: 640px) {
+		.split__media {
+			aspect-ratio: 4 / 3;
+		}
 	}
 </style>

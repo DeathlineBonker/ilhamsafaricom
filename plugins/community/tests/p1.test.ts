@@ -117,7 +117,9 @@ describe("P1-7/10/14 flow wiring", () => {
     const card = src("src/components/community/AuthCard.astro");
     expect(card).toContain("/_emdash/api/auth/magic-link/send");
     expect(card).toContain("/_emdash/api/auth/signup/request");
-    expect(card).toContain("If your email domain is allowed");
+    expect(card).not.toContain("allowed domain");
+    expect(card).not.toContain("verification email");
+    expect(card).not.toContain("auth__desc");
     expect(card).toContain('href="/terms"');
     expect(card).not.toContain("work or school email");
   });

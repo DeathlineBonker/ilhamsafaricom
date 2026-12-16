@@ -48,7 +48,7 @@ const benefitList = confirmTier && confirmTierRow
   : [];
 ---
 <CommunityLayout title="Confirm plan" community={community} memberCount={memberCount}
-  isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false}>
+  isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false} focus={true}>
   <p class="co-back"><a href={`${COMMUNITY_PATH}/plans`}>← Back to plans</a></p>
   <h2 class="co-title">{confirmTier ? `${actionLabel} ${TIER_LABELS[confirmTier]}` : "Confirm plan"}</h2>
   {planRetired && <div class="co-card"><p><strong>That plan is not available.</strong></p><p class="co-note">The owner no longer sells it. Existing members keep their access.</p><a class="co-btn" href={`${COMMUNITY_PATH}/plans`}>See plans</a></div>}
@@ -59,11 +59,6 @@ const benefitList = confirmTier && confirmTierRow
       <p class="co-plan">{TIER_LABELS[confirmTier]} membership</p>
       {confirmOffer && <p class="co-period">{durationLabel(confirmOffer.duration_days)}</p>}
       {confirmOffer && <p class="co-total">{formatIdr(confirmOffer.price_idr)}</p>}
-      {benefitList.length > 0 && (
-        <ul class="co-benefits">
-          {benefitList.map((b) => <li>✓ {b}</li>)}
-        </ul>
-      )}
       {preview && "transition" in preview && (
         <p class="co-note"><strong>What happens:</strong> {preview.transition.explanation}
           {preview.transition.credit_days > 0 && <> ({preview.transition.remaining_days} remaining days converted to {preview.transition.credit_days} credit days)</>}
@@ -88,10 +83,19 @@ const benefitList = confirmTier && confirmTierRow
       {confirmOffer
         ? <>
             <p class="co-note">Next, on the payment page, you choose how to pay. Orders are valid for 24 hours.</p>
+            <p class="co-status" id="co-create-status" role="status"></p>
             <button class="co-btn" id="co-create" type="button" data-tier={confirmTier} data-offer={confirmOffer.id}>Continue to payment</button>
           </>
-        : <p class="co-error">Online payment price is not set for this plan yet. Contact the admin — no order was created.</p>}
-      <p class="co-status" id="co-create-status" role="status"></p>
+        : <><p class="co-error">Online payment price is not set for this plan yet. Contact the admin — no order was created.</p>
+            <p class="co-status" id="co-create-status" role="status"></p></>}
+      {benefitList.length > 0 && (
+        <details class="co-benefits-wrap">
+          <summary>What's included</summary>
+          <ul class="co-benefits">
+            {benefitList.map((b) => <li>✓ {b}</li>)}
+          </ul>
+        </details>
+      )}
     </div>
   )}
 </CommunityLayout>
@@ -121,7 +125,9 @@ const benefitList = confirmTier && confirmTierRow
   .co-card *{min-width:0}.co-benefits li,.co-note{overflow-wrap:anywhere}
   .co-card{border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:var(--radius-card,14px);padding:24px;max-width:560px;width:100%;margin-inline:auto;box-sizing:border-box}
   .co-plan{font-weight:700;margin:0}.co-period{opacity:.7;margin:4px 0 0;font-size:14px}
-  .co-benefits{list-style:none;padding:0;margin:12px 0;line-height:1.9;font-size:14px}
+  .co-benefits{list-style:none;padding:0;margin:4px 0 0;line-height:1.9;font-size:14px}
+  .co-benefits-wrap{margin-top:18px;border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);padding-top:6px}
+  .co-benefits-wrap summary{display:flex;align-items:center;min-height:44px;cursor:pointer;font-weight:650;font-size:14px}
   .co-methods-label{font-weight:700;margin:18px 0 8px}.co-methods{display:grid;gap:10px}
   .co-method{display:flex;gap:12px;align-items:flex-start;min-height:56px;min-width:0;box-sizing:border-box;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:12px;padding:14px;cursor:pointer}
   .co-method input{width:20px;height:20px;flex:0 0 auto;margin-top:2px;accent-color:#b7791f}

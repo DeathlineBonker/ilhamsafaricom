@@ -81,16 +81,6 @@ const updated = fullDateTime(new Date().toISOString());
       <div class="self"><p class="self__next">Sign in to see your level.
         <button type="button" class="help" id="points-help" aria-label="How points work">?</button></p></div>
     )}
-    <ol class="ladder">
-      {LEVEL_TITLES.map((title, i) => (
-        <li class:list={[{ "ladder--on": user && myLevel >= i + 1 }]}>
-          <span class="ladder__badge">{user && myLevel >= i + 1 ? i + 1 : "🔒"}</span>
-          <span class="ladder__main"><strong>Level {i + 1} - {title}</strong>
-            <small>{dist[i]}% of members{ladderUnlocks[i + 1]?.length
-              ? ` · Unlocks ${ladderUnlocks[i + 1].join(", ")}` : ""}</small></span>
-        </li>
-      ))}
-    </ol>
   </section>
   <p class="updated">Live standings · {updated}</p>
   {!boardAllowed ? (
@@ -128,6 +118,20 @@ const updated = fullDateTime(new Date().toISOString());
     ))}
   </div>
   )}
+  {/* M5: ladder after the boards -- standings first, levels second. */}
+  <section class="card cm-card ladder-card" aria-label="Levels">
+    <h2 class="ladder-card__title">Levels</h2>
+    <ol class="ladder">
+      {LEVEL_TITLES.map((title, i) => (
+        <li class:list={[{ "ladder--on": user && myLevel >= i + 1 }]}>
+          <span class="ladder__badge">{user && myLevel >= i + 1 ? i + 1 : "🔒"}</span>
+          <span class="ladder__main"><strong>Level {i + 1} - {title}</strong>
+            <small>{dist[i]}% of members{ladderUnlocks[i + 1]?.length
+              ? ` · Unlocks ${ladderUnlocks[i + 1].join(", ")}` : ""}</small></span>
+        </li>
+      ))}
+    </ol>
+  </section>
   <dialog class="points" id="points-dialog" aria-label="How points work">
     <form method="dialog"><button class="points__close" aria-label="Close">✕</button></form>
     <h2>Points</h2>
@@ -150,17 +154,19 @@ const updated = fullDateTime(new Date().toISOString());
 
 <style>
   .card { padding: 20px; } /* border/radius: .cm-card primitive (D4) */
-  .top { display: grid; grid-template-columns: minmax(220px, 1fr) 2fr; gap: 28px; align-items: center; }
-  @media (max-width: 1024px) { .top { grid-template-columns: 1fr; } }
+  .top { display: block; }
+  .ladder-card { margin-top: 16px; }
+  .ladder-card__title { margin: 0 0 14px; font-size: 16px; }
   .self { display: flex; gap: 16px; align-items: center; min-width: 0; }
   .self > div { min-width: 0; }
   .ring { width: 88px; height: 88px; border-radius: 50%; display: grid; place-items: center; flex: none; }
-  .self__name { font-size: 18px; }
+  .self__name { font-size: 18px; overflow-wrap: anywhere; }
   .self__level { margin: 2px 0; color: #2563eb; font-weight: 650; font-size: 14.5px; }
   .self__next { margin: 0; font-size: 13.5px; opacity: 0.75; display: flex; align-items: center; gap: 6px; }
-  .help { flex: none; width: 26px; height: 26px; aspect-ratio: 1; border-radius: 50%; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); background: none; color: inherit; font-size: 12px; cursor: pointer; display: grid; place-items: center; padding: 0; position: relative; }
+  .help { flex: none; width: 26px; height: 26px; min-height: 26px; aspect-ratio: 1; border-radius: 50%; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); background: none; color: inherit; font-size: 12px; cursor: pointer; display: grid; place-items: center; padding: 0; position: relative; }
   .help::after { content: ""; position: absolute; inset: -9px; border-radius: 50%; }
   .ladder { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(5, auto); grid-auto-flow: column; gap: 10px 28px; }
+  @media (max-width: 1024px) { .ladder { grid-template-columns: 1fr 1fr; gap: 10px 20px; } }
   @media (max-width: 640px) { .ladder { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-flow: row; } }
   .ladder li { display: flex; gap: 12px; align-items: center; opacity: 0.55; }
   .ladder--on { opacity: 1; }
@@ -177,7 +183,8 @@ const updated = fullDateTime(new Date().toISOString());
   .gate-cta__actions a { padding: 10px 18px; min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; border-radius: 8px; background: #3f5244; color: #fbf9f5; font-weight: 650; font-size: 14px; text-decoration: none; }
   .updated { font-size: 12.5px; font-style: italic; opacity: 0.6; margin: 12px 2px 16px; }
   .boards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; align-items: start; }
-  @media (max-width: 1024px) { .boards { grid-template-columns: 1fr; } }
+  @media (max-width: 1024px) { .boards { grid-template-columns: 1fr 1fr; } .boards > .board:last-child { grid-column: 1 / -1; } .points__close { width: 44px; height: 44px; min-height: 44px; } }
+  @media (max-width: 640px) { .boards { grid-template-columns: 1fr; } .boards > .board:last-child { grid-column: auto; } }
   .board h2 { margin: 0 0 14px; font-size: 16px; }
   .board ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   .board li { display: flex; align-items: center; gap: 10px; min-height: 44px; box-sizing: border-box; padding: 7px 8px; border-radius: 10px; }

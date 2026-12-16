@@ -355,7 +355,11 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
   .staff-btn { padding: 6px 2px; color: inherit; opacity:.75; text-decoration: none; font-size: 14px; font-weight: 650; } .staff-btn:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
 
   .plans-title { max-width: 1080px; margin: 0 auto 20px; box-sizing: border-box; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
-  .plans { max-width: 1080px; width: 100%; margin: 6px auto 0; box-sizing: border-box; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 16px; }
+  .plans { max-width: 1080px; width: 100%; margin: 6px auto 0; box-sizing: border-box; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  /* Explicit columns (no auto-fit 2+1 orphan); fewer sold slots
+     get exactly as many columns as cards. */
+  .plans:has(> .plan:nth-child(2):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plans:has(> .plan:only-child) { grid-template-columns: minmax(0, 1fr); max-width: 560px; }
   .plan { min-width: 0; box-sizing: border-box; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; }
   .plan__name { margin: 0; font-weight: 700; font-size: 17px; }
   .plan__price { margin: 6px 0 0; font-size: 22px; font-weight: 700; }
@@ -383,6 +387,10 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
   .leave__cancel { margin-left: 8px; padding: 10px 16px; border-radius: 8px; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
   #leave-msg { color: #c0392b; }
 @media(max-width:640px){
+  .plans{grid-template-columns:minmax(0,1fr)}
+  .plans:has(> .plan:nth-child(2):last-child){grid-template-columns:minmax(0,1fr)}
+  /* Phone: Most popular (Premium) first, before the Free card. */
+  .plan--popular{order:-1}
   .billing-toggle{display:flex;width:100%;box-sizing:border-box}
   .billing-toggle__btn{flex:1;justify-content:center;padding:8px 4px;font-size:13px;gap:5px;min-height:44px}
   .billing-toggle__btn[data-period-btn="annual"]{flex:1.55}
