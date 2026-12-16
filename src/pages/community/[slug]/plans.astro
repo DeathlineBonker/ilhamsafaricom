@@ -222,13 +222,14 @@ const benefitLines = (slot: "standard"|"premium"|"vip"): string[] => {
     return { res, out: (await res.json().catch(() => ({}))) as { error?: string } };
   };
   document.getElementById("downgrade-standard")?.addEventListener("click", async () => {
-    const immediate = confirm("Downgrade to Standard after your current plan ends?\n\nOK = scheduled (keep paid time). Cancel = choose immediate instead.");
+    const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
+    const immediate = await confirmDialog({ title: "Downgrade to Standard after your current plan ends?", body: "Scheduled keeps your paid time. Choose immediate instead to forfeit it.", confirmLabel: "Schedule downgrade", cancelLabel: "Immediate instead" });
     if (immediate) {
       const { res, out } = await postPayment({ action: "schedule-downgrade", downgrade_mode: "scheduled" });
       if (res.ok) location.reload(); else alert(out.error ?? "Could not schedule downgrade.");
       return;
     }
-    if (!confirm("Downgrade to Standard NOW and forfeit your remaining paid time? This cannot be undone.")) return;
+    if (!(await confirmDialog({ title: "Downgrade to Standard NOW?", body: "Your remaining paid time is forfeited. This cannot be undone.", confirmLabel: "Downgrade now", danger: true }))) return;
     const { res, out } = await postPayment({ action: "schedule-downgrade", downgrade_mode: "immediate" });
     if (res.ok) location.reload(); else alert(out.error ?? "Could not downgrade.");
   });
@@ -242,8 +243,10 @@ const benefitLines = (slot: "standard"|"premium"|"vip"): string[] => {
     const res = await fetch("/api/community/plan", { method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" }, body: JSON.stringify({ action: "start-trial" }) });
     if (res.ok) location.reload(); else if (msg) msg.textContent = "Trial unavailable.";
   });
-  document.getElementById("leave-open")?.addEventListener("click", () => {
-    (document.getElementById("leave-confirm") as HTMLElement).hidden = false;
+  document.getElementById("leave-open")?.addEventListener("click", async () => {
+    const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
+    if (await confirmDialog({ title: "Leave this group?", body: "Your posts and progress are kept.", confirmLabel: "Leave group", danger: true }))
+      document.getElementById("leave-yes")?.click();
   });
   document.getElementById("leave-no")?.addEventListener("click", () => {
     (document.getElementById("leave-confirm") as HTMLElement).hidden = true;

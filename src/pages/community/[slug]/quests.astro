@@ -135,7 +135,8 @@ const statusLabel: Record<string, string> = {
   });
   document.querySelectorAll<HTMLButtonElement>("[data-withdraw]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!confirm("Withdraw this submission? You can submit again afterwards.")) return;
+      const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
+      if (!(await confirmDialog({ title: "Withdraw this submission?", body: "You can submit again afterwards.", confirmLabel: "Withdraw", danger: true }))) return;
       btn.disabled = true;
       const res = await fetch("/api/community/feed", {
         method: "POST",

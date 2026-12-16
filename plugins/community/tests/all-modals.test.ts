@@ -1,0 +1,40 @@
+// @ts-ignore bun:test types are not in this project tsconfig
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+
+const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+const layout = read("../../../src/layouts/CommunityLayout.astro");
+const index = read("../../../src/pages/community/[slug]/index.astro");
+const post = read("../../../src/pages/community/[slug]/feed/[post].astro");
+const checkout = read("../../../src/pages/community/[slug]/checkout.astro");
+const styles = read("../src/admin/styles.ts");
+const confirm = read("../src/confirm-dialog.ts");
+
+describe("all-modals audit fixes", () => {
+  test("every community dialog centers explicitly, post modal included", () => {
+    expect(layout).toContain(":global(.cm dialog){position:fixed;left:50%;top:50%;translate:-50% -50%");
+    expect(layout).toContain(".cm__post-modal{position:fixed;left:50%;top:50%;translate:-50% -50%");
+    expect(layout).toContain("overflow-x:hidden");
+  });
+  test("escape inside post iframe closes modal via parent message", () => {
+    expect(post).toContain("cmPostEscape");
+    expect(layout).toContain("cmPostEscape");
+  });
+  test("composer escape closes, cancel confirms discard", () => {
+    expect(index).toContain('dialog?.addEventListener("keydown"');
+    expect(index).toContain("Discard this draft?");
+  });
+  test("confirm modal replaces native confirm on member surfaces", () => {
+    expect(confirm).toContain("translate:-50% -50%");
+    for (const src of [layout, index]) expect(src).not.toContain("confirm(\"Leave");
+  });
+  test("checkout has back link and wraps overflow", () => {
+    expect(checkout).toContain("Back to plans");
+    expect(checkout).toContain("overflow-wrap:anywhere");
+  });
+  test("admin window has real height, scrolling body, contained tables", () => {
+    expect(styles).toContain("height:min(92dvh,960px)");
+    expect(styles).toContain(".cm-window-body{flex:1 1 auto");
+    expect(styles).toContain("overscroll-behavior-x:contain");
+  });
+});

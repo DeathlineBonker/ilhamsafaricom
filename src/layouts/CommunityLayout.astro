@@ -367,7 +367,8 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       input.disabled = false;
     }));
   settings?.querySelector("[data-leave-group]")?.addEventListener("click", async () => {
-    if (!confirm("Leave this group? Your posts and progress are kept.")) return;
+    const { confirmDialog } = await import("../../plugins/community/src/confirm-dialog");
+    if (!(await confirmDialog({ title: "Leave this group?", body: "Your posts and progress are kept.", confirmLabel: "Leave group", danger: true }))) return;
     const res = await fetch("/api/community/feed", { method: "POST",
       headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
       body: JSON.stringify({ action: "leave-community" }) }).catch(() => null);
@@ -398,6 +399,11 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   });
   postModal?.querySelector("[data-post-close]")?.addEventListener("click", closePost);
   postModal?.addEventListener("click", (e) => { if (e.target === postModal) closePost(); });
+  // Escape inside the post iframe never reaches this document —
+  // the embed page posts it up so the modal closes like Skool's.
+  addEventListener("message", (e) => {
+    if (e.origin === location.origin && (e.data as { cmPostEscape?: boolean })?.cmPostEscape) closePost();
+  });
   addEventListener("popstate", () => {
     if (postModal?.open) { postPushed = false; postModal.close(); }
   });
@@ -538,9 +544,9 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__pref{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:48px;border-top:1px solid color-mix(in srgb,currentColor 10%,transparent);font-size:14.5px;cursor:pointer}
   .cm__pref input{width:20px;height:20px;flex:none}
   .cm__leave{border:0;background:none;color:#c0392b;font:inherit;font-weight:700;cursor:pointer;padding:8px 0}
-  .cm__post-modal{width:min(860px,calc(100vw - 24px));height:min(92dvh,1000px);padding:0;border:0;border-radius:16px;background:var(--color-surface,#fff);overflow:visible}
+  .cm__post-modal{position:fixed;left:50%;top:50%;translate:-50% -50%;margin:0;width:min(860px,calc(100vw - 24px));height:min(92dvh,1000px);padding:0;border:0;border-radius:16px;background:var(--color-surface,#fff);overflow:hidden;box-sizing:border-box}
   .cm__post-modal iframe{width:100%;height:100%;border:0;border-radius:16px;display:block}
-  .cm__dialog-x--outside{top:0;left:-52px;right:auto;background:var(--color-surface,#fff)}
+  .cm__dialog-x--outside{top:10px;right:22px;left:auto;z-index:3;background:var(--color-surface,#fff);box-shadow:0 2px 10px rgb(0 0 0/.18)}
   @media (max-width:1024px){.cm__dialog-x--outside{left:auto;right:10px;top:10px}}
   @media (max-width:640px){.cm__post-modal{width:100vw;height:100dvh;max-width:100vw;max-height:100dvh;border-radius:0}.cm__post-modal iframe{border-radius:0}.cm__settings{width:100vw;max-width:100vw;border-radius:16px 16px 0 0;margin-bottom:0;top:auto;bottom:0;left:0;translate:none}}
   .cm__lightbox{padding:0;border:0;background:transparent;max-width:calc(100vw - 24px)}
@@ -648,5 +654,16 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm__cover{height:120px;aspect-ratio:auto}
     .cm__card-body{padding:12px 16px}
     .cm__rejoin{margin-top:10px;padding:10px 14px}
+  }
+  /* All-modals audit: every community dialog centers explicitly
+     (UA margin:auto is broken by the global margin reset), never
+     overflows the viewport, and scrolls internally. */
+  :global(.cm dialog){position:fixed;left:50%;top:50%;translate:-50% -50%;margin:0;max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);box-sizing:border-box;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+  :global(.cm dialog img),:global(.cm dialog iframe){max-width:100%}
+  :global(.cm dialog *){min-width:0}
+  @media (max-width:640px){
+    :global(.cm dialog){width:calc(100vw - 16px)}
+    .cm__post-modal{width:100vw;height:100dvh;max-width:100vw;max-height:100dvh}
+    .cm__settings{width:100vw;max-width:100vw;top:auto;bottom:0;left:0;translate:none}
   }
 </style>

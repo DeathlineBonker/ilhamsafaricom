@@ -119,7 +119,7 @@ export const css = `
 .cm-root td{text-align:left;padding:14px 14px 14px 0;border-bottom:1px solid var(--cm-hairline);vertical-align:middle}
 .cm-root tbody tr:last-child td{border-bottom:0}
 .cm-root td select{width:auto;padding:5px 8px;font-size:13px}
-.cm-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.cm-table-wrap{overflow-x:auto;max-width:100%;box-sizing:border-box;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 .cm-table-wrap table{min-width:680px}
 .cm-filters{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px;align-items:center}
 .cm-filters input{flex:2;min-width:180px}
@@ -185,13 +185,13 @@ tr.cm-clickable{cursor:pointer}
 tr.cm-clickable:hover td{background:var(--cm-linen)}
 tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-window-backdrop{position:fixed;inset:0;background:rgba(20,18,16,.45);z-index:60;display:flex;align-items:center;justify-content:center;padding:20px}
-.cm-window{background:var(--cm-paper);color:var(--cm-ink);width:min(920px,100%);max-height:calc(100dvh - 40px);display:flex;flex-direction:column;border-radius:14px;border:1px solid var(--cm-hairline);box-shadow:0 24px 64px rgba(0,0,0,.28)}
+.cm-window{background:var(--cm-paper);color:var(--cm-ink);width:min(920px,calc(100vw - 40px));height:min(92dvh,960px);min-height:min(480px,92dvh);max-height:calc(100dvh - 40px);display:flex;flex-direction:column;border-radius:14px;border:1px solid var(--cm-hairline);box-shadow:0 24px 64px rgba(0,0,0,.28);box-sizing:border-box;overflow:hidden}
 .cm-window--full{width:100%;height:100dvh;max-height:none;border-radius:0}
 .cm-window-backdrop:has(.cm-window--full){padding:0}
 .cm-window-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 24px;border-bottom:1px solid var(--cm-hairline);flex-shrink:0}
 .cm-window-title{margin:0;font-size:17px;letter-spacing:-.01em;font-weight:650;overflow-wrap:anywhere}
 .cm-window-tools{display:flex;align-items:center;gap:6px;flex-shrink:0}
-.cm-window-body{overflow-y:auto;padding:24px 28px 32px;min-height:0}
+.cm-window-body{flex:1 1 auto;overflow-y:auto;overflow-x:hidden;padding:24px 28px 32px;min-height:0;min-width:0;overscroll-behavior:contain}
 @media (max-width:640px){.cm-window-backdrop{padding:0}.cm-window{width:100%;height:100dvh;max-height:none;border-radius:0}}
 .cm-window-heading{display:flex;align-items:center;gap:12px;min-width:0}
 .cm-window-back{flex-shrink:0;margin-left:-12px}

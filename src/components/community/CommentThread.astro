@@ -226,7 +226,9 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
   document.querySelectorAll("[data-delete-comment]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
-      if (el.disabled || !confirm("Delete this comment?")) return;
+      if (el.disabled) return;
+      const { confirmDialog } = await import("../../../plugins/community/src/confirm-dialog");
+      if (!(await confirmDialog({ title: "Delete this comment?", confirmLabel: "Delete comment", danger: true }))) return;
       el.disabled = true;
       const res = await fetch("/api/community/feed", { method: "POST",
         headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
