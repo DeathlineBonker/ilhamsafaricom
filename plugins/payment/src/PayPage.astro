@@ -28,10 +28,6 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
   <p class="pay-eyebrow">Payment</p>
   <h1 class="pay-title">{title}</h1>
   {snapshot?.periodLabel && <p class="pay-period">{snapshot.periodLabel}</p>}
-  {benefits.length > 0 && (
-    <ul class="pay-benefits">{benefits.map((b) => <li>✓ {b}</li>)}</ul>
-  )}
-
   {order.status === "paid" && (
     <div class="pay-card">
       <p class="pay-paid">Paid ✓</p>
@@ -82,9 +78,9 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
             Method: <strong>{PAYMENT_METHODS[order.method as keyof typeof PAYMENT_METHODS]?.label ?? order.method}</strong>.
             This order expires {expiresLabel}.</p>}
 
-      {!order.proof_url && methods.length > 0 && (
+      {!order.proof_url && order.method === "unselected" && methods.length > 0 && (
         <>
-          <p class="pay-label">{order.method === "unselected" ? "Payment method" : "Change payment method"}</p>
+          <p class="pay-label">Payment method</p>
           <div class="pay-methods" role="radiogroup" aria-label="Payment method">
             {methods.map((m) => (
               <label class="pay-method">
@@ -94,7 +90,7 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
             ))}
           </div>
           <button class="pay-btn" id="pay-select" type="button">
-            {order.method === "unselected" ? "Continue to payment" : "Use this method"}
+            Continue to payment
           </button>
         </>
       )}
@@ -140,9 +136,32 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
           )}
         </>
       )}
+      {!order.proof_url && order.method !== "unselected" && methods.length > 0 && (
+        <details class="pay-change">
+          <summary>Change payment method</summary>
+          <div class="pay-methods" role="radiogroup" aria-label="Payment method">
+            {methods.map((m) => (
+              <label class="pay-method">
+                <input type="radio" name="pay-method" value={m.id} checked={order.method === m.id} />
+                <span><strong>{m.label}</strong><small>{m.detail}</small></span>
+              </label>
+            ))}
+          </div>
+          <button class="pay-btn" id="pay-select" type="button">
+            Use this method
+          </button>
+        </details>
+      )}
       <p class="pay-status" id="pay-status" role="status"></p>
       <a class="pay-link" href={returnHref}>Back</a>
     </div>
+  )}
+
+  {benefits.length > 0 && (
+    <details class="pay-benefits-wrap">
+      <summary>What's included</summary>
+      <ul class="pay-benefits">{benefits.map((b) => <li>✓ {b}</li>)}</ul>
+    </details>
   )}
 </section>
 <script>
@@ -205,7 +224,10 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
   .pay-eyebrow{text-transform:uppercase;letter-spacing:.12em;font-size:12px;opacity:.6;margin:0}
   .pay-title{font-size:26px;font-weight:700;letter-spacing:-.02em;margin:6px 0 0}
   .pay-period{opacity:.7;margin:4px 0 0;font-size:14px}
-  .pay-benefits{list-style:none;padding:0;margin:12px 0;line-height:1.9;font-size:14px}
+  .pay-benefits{list-style:none;padding:0;margin:4px 0 0;line-height:1.9;font-size:14px}
+  .pay-benefits-wrap{margin-top:20px}
+  .pay-change{margin-top:20px;border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);padding-top:6px}
+  .pay-benefits-wrap summary,.pay-change summary{display:flex;align-items:center;min-height:44px;cursor:pointer;font-weight:650;font-size:14px}
   .pay-card{border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;padding:24px;margin-top:20px;box-sizing:border-box}
   .pay-amount{font-size:clamp(28px,8vw,34px);font-weight:800;margin:0 0 8px;letter-spacing:-.02em;overflow-wrap:anywhere}
   .pay-label{font-weight:700;margin:18px 0 8px}

@@ -152,31 +152,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   return (
     <>
       {confirmDialog}
-      {stats && <div className="cm-card">
-        <div className="cm-stats">
-          {stat(stats.member_count, "Members", "members")}
-          {stat(stats.joined_30d, "Joined (30d)", "members")}
-          {stat(stats.waiting, "Moderation", "overview")}
-          {stat(stats.courses, `Courses · ${stats.courses_published} published`, "classroom")}
-          {stat(stats.active_invites, "Active invites", "plans")}
-        </div>
-        <div className="cm-actions">
-          {TIER_SLOTS.map((slot) => (
-            <Badge key={slot} variant={tierVariant(slot)}>
-              {TIER_LABELS[slot]} · {stats.tier_counts[slot] ?? 0}
-            </Badge>
-          ))}
-        </div>
-        <p className="cm-muted" style={{ marginTop: 14 }}>
-          Visibility: <strong>{stats.visibility === "private" ? "Private" : "Public"}</strong>
-          {" — "}{stats.visibility === "private"
-            ? "only active members can see inside; search engines are blocked."
-            : "anyone can read the feed and About; both are indexable."}{" "}
-          <button type="button" className="cm-ghost" onClick={() => onNavigate?.("settings")}>Settings</button>
-        </p>
-        {error && <p className="cm-error">{error}</p>}
-      </div>}
-
+      {error && <p className="cm-error">{error}</p>}
       <div className="cm-card">
         <SectionHeader title={<>Moderation queue{queue ? <span className="cm-muted"> ({queue.total})</span> : ""}</>} />
         {queue && queue.total === 0 && <EmptyState>Nothing waiting.</EmptyState>}
@@ -262,6 +238,31 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
           </p>
         )}
       </div>
+
+      {/* M4: moderation queue first; stats are secondary on mobile (and desktop). */}
+      {stats && <div className="cm-card">
+        <div className="cm-stats">
+          {stat(stats.member_count, "Members", "members")}
+          {stat(stats.joined_30d, "Joined (30d)", "members")}
+          {stat(stats.waiting, "Moderation", "overview")}
+          {stat(stats.courses, `Courses · ${stats.courses_published} published`, "classroom")}
+          {stat(stats.active_invites, "Active invites", "plans")}
+        </div>
+        <div className="cm-actions">
+          {TIER_SLOTS.map((slot) => (
+            <Badge key={slot} variant={tierVariant(slot)}>
+              {TIER_LABELS[slot]} · {stats.tier_counts[slot] ?? 0}
+            </Badge>
+          ))}
+        </div>
+        <p className="cm-muted" style={{ marginTop: 14 }}>
+          Visibility: <strong>{stats.visibility === "private" ? "Private" : "Public"}</strong>
+          {" — "}{stats.visibility === "private"
+            ? "only active members can see inside; search engines are blocked."
+            : "anyone can read the feed and About; both are indexable."}{" "}
+          <button type="button" className="cm-ghost" onClick={() => onNavigate?.("settings")}>Settings</button>
+        </p>
+      </div>}
 
       {(queue?.signals?.length ?? 0) > 0 && (
         <div className="cm-card">

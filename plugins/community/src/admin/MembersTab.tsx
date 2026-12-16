@@ -65,6 +65,12 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
     if (isAdmin) void call<{ id: string; label: string }[]>("categories", { action: "list" })
       .then(setCategories).catch(() => undefined);
   }, [isAdmin]);
+  const filterDetailsRef = useRef<HTMLDetailsElement>(null);
+  // M4: secondary filters start collapsed on phone only (one-time
+  // mount check; resizing never overrides the user's toggle).
+  useEffect(() => {
+    if (window.innerWidth <= 640) filterDetailsRef.current?.removeAttribute("open");
+  }, []);
   const [result, setResult] = useState<MemberListResult | null>(null);
   const [detail, setDetail] = useState<MemberDetail | null>(null);
   const [error, setError] = useState("");
@@ -278,13 +284,18 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
     <div className="cm-card sec-members">
       {dialog}
       <SectionHeader title={<>Members{result ? <span className="cm-muted"> ({result.total})</span> : ""}</>} />
-      <div className="cm-filters">
+      <div className="cm-filters cm-members-search">
         <input
           placeholder="Search name or email"
+          aria-label="Search name or email"
           value={search}
           onChange={(e) => { setSearch(e.target.value); setPage(1); }}
         />
-        <select value={tier} onChange={(e) => { setTier(e.target.value); setPage(1); }}>
+      </div>
+      <details className="cm-filter-details" open ref={filterDetailsRef}>
+        <summary>Filters{(() => { const n = [tier, status, sort !== "newest" ? sort : ""].filter(Boolean).length; return n ? ` (${n} active)` : ""; })()}</summary>
+      <div className="cm-filters">
+        <select value={tier} aria-label="Filter by tier" onChange={(e) => { setTier(e.target.value); setPage(1); }}>
           <option value="">All tiers</option>
           {TIER_SLOTS.map((slot) => (
             <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
@@ -311,6 +322,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
           ? <button type="button" className="cm-secondary" disabled={!!busy || !result?.total} onClick={() => void exportCsv()}>Export CSV{result ? ` (${result.total})` : ""}</button>
           : <span className="cm-muted" title="Export contains member emails">Export is owner/admin only</span>}
       </div>
+      </details>
       <div className="cm-filters">
         <input placeholder="Reason for ban / sanction / export (audit log)" aria-label="Reason for moderation action"
           value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} style={{ flex: 1 }} />
@@ -356,7 +368,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
       )}
       {result && result.members.length > 0 && (
         <div className="cm-table-wrap">
-        <table>
+        <table className="cm-members-table">
           <thead>
             <tr>
               <th><input type="checkbox" className="cm-row-check" aria-label="Select page"
@@ -369,7 +381,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
             {result.members.map((m) => (
               <tr key={m.user_id} className={`cm-clickable${m.user_id === selection ? " cm-row--selected" : ""}`}
                 onClick={() => onSelect(m.user_id)}>
-                <td onClick={(e) => e.stopPropagation()}>
+                <td className="cm-members-check" data-label="" onClick={(e) => e.stopPropagation()}>
                   <input type="checkbox" className="cm-row-check" aria-label={`Select ${m.display_name || m.email}`}
                     checked={allFiltered || checked.has(m.user_id)}
                     onChange={() => {
@@ -381,19 +393,19 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                       });
                     }} />
                 </td>
-                <td>{m.display_name || "—"}{m.is_owner ? " 👑 Owner" : isStaffRole(m.staff_role) ? " (Admin)" : ""}</td>
-                <td>{m.email || "—"}</td>
-                <td><Badge variant={statusVariant(m.status)}>{m.status}</Badge></td>
-                <td>
+                <td data-label="Name">{m.display_name || "—"}{m.is_owner ? " 👑 Owner" : isStaffRole(m.staff_role) ? " (Admin)" : ""}</td>
+                <td data-label="Email">{m.email || "—"}</td>
+                <td data-label="Status"><Badge variant={statusVariant(m.status)}>{m.status}</Badge></td>
+                <td data-label="Tier">
                   <select value={m.tier} disabled={!!busy || !isOwner} title={!isOwner ? "Tier changes are owner-only" : undefined} onClick={(e) => e.stopPropagation()} aria-label={`Tier for ${m.display_name || m.email}`} onChange={(e) => void assignTier(m.user_id, e.target.value, m.tier, m.display_name || m.email)}>
                     {TIER_SLOTS.map((slot) => (
                       <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
                     ))}
                   </select>
                 </td>
-                <td>{m.trusted ? <Badge variant="sage">Trusted</Badge> : "—"}</td>
-                <td>{longDate(m.joined_at)}</td>
-                <td>
+                <td data-label="Trusted">{m.trusted ? <Badge variant="sage">Trusted</Badge> : "—"}</td>
+                <td data-label="Joined">{longDate(m.joined_at)}</td>
+                <td data-label="">
                   <button
                     type="button"
                     className="cm-ghost"

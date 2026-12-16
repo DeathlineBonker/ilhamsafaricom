@@ -701,7 +701,11 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__grid--full { grid-template-columns: minmax(0, 1fr); }
   @media (max-width: 1024px) {
     .cm__grid { grid-template-columns: minmax(0, 1fr); }
-    .cm__rail{order:-1;position:static}
+    /* M1 single column: main first, rail below (DOM order). The
+       rail SETTINGS button duplicates INVITE (same dialog), so it
+       is hidden here; settings stays in the account menu. */
+    .cm__rail{position:static}
+    .cm__rail .cm__settings-btn{display:none}
     .cm__rail .cm__cover,.cm__rail .cm__board{display:none}
     /* Focus pages (post detail) read fullscreen-ish on mobile: no rail below. */
     .cm__grid--focus .cm__rail { display: none; }
@@ -786,13 +790,14 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   @media (min-width:641px) and (max-width:1024px){
     .cm__grid{grid-template-columns:minmax(0,1fr);gap:20px}
     .cm__grid--focus .cm__rail{display:none}
-    .cm__rail{order:-1;position:static}
+    .cm__rail{position:static}
     .cm__rail .cm__cover,.cm__rail .cm__board,.cm__rail .cm__avatars,.cm__rail .cm__card-desc{display:none}
     .cm__card-body{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 18px}
     .cm__card-name{font-size:16px}
     .cm__card-url{display:none}
     .cm__stats-row{margin:0}
-    .cm__upgrade{margin:0 0 0 auto;padding:10px 22px;min-height:44px;display:inline-flex;align-items:center;box-sizing:border-box}
+    .cm__upgrade{margin:0 0 0 auto;padding:10px 22px;min-height:44px;display:inline-flex;align-items:center;box-sizing:border-box;width:auto}
+    button.cm__upgrade{width:auto}
   }
   @media (max-width:640px){
     /* Header: identity shrinks/truncates, actions never wrap or clip. */
@@ -817,7 +822,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   }
   @media (max-width:360px){
     .cm__name{font-size:15px}
-    .cm__search-icon{display:none}
+    /* M1: search icon stays reachable at 360; identity truncates. */
   }
 
   /* Responsive pass: search shrink, stat/board targets, dialogs, sticky tabs. */
@@ -917,6 +922,8 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm__me summary{min-width:44px;display:grid;place-items:center}
     .cm__me-menu a,.cm__me-menu button{min-height:44px}
     .cm__dialog-x{width:44px;height:44px}
+    :global(dialog .profile__close){width:44px;height:44px}
+    .cm__join{display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box}
     .cm__stats-row a,.cm__board-all,.cm__board-row{min-height:44px}
     .cm__bell-head button{min-height:44px}
     .cm__invite-row input{font-size:16px}
@@ -941,7 +948,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm{padding-top:max(10px,var(--safe-top,0px));padding-bottom:calc(40px + var(--safe-bottom,0px))}
     .cm--focus{padding-top:max(14px,var(--safe-top,0px))}
   }
-  @media (max-width:640px){.cm__tabs{top:var(--safe-top,0px)}}
+  @media (max-width:640px){.cm__tabs{top:var(--safe-top,0px)}:global(.cm [id]){scroll-margin-top:calc(56px + var(--safe-top,0px))}}
 
   /* Henry decision: on phone EVERY dialog is a bottom sheet -- post,
      composer, settings, gate, profile, confirm/report (inline-styled),

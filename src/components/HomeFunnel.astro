@@ -4,9 +4,9 @@ import { communityProof } from "../../plugins/community/src/store";
 import { localizePath } from "../utils/locale";
 import Marquee from "./home21/Marquee";
 import NumberTicker from "./home21/NumberTicker";
-// Proof-first community funnel, EN + ID. Order matters for conversion:
-// live proof (avatars, counts, real courses, next event) BEFORE the
-// ask. All numbers/titles are live from D1 -- nothing static to go
+// Community funnel, EN + ID. Order matters for conversion (M5):
+// headline, lead, CTA, then live proof (avatars, counts, real
+// courses, next event) supporting the ask below it. All numbers/titles are live from D1 -- nothing static to go
 // stale or fake. Fail-open: homepage never breaks on community data.
 const id = Astro.currentLocale === "id";
 const t = id ? {
@@ -37,6 +37,12 @@ const eventDate = proof.nextEvent
     <h2 class="section-headline">{t.headline}</h2>
     <p class="lead funnel__lead">{t.lead}</p>
 
+    {/* M5: CTA after the lead; proof supports it below, not before. */}
+    <div class="actions funnel__actions">
+      <a href={COMMUNITY_PATH} class="btn btn-light btn-lg">{t.open}</a>
+      <a href={localizePath("/contact", Astro.currentLocale)} class="btn btn-glass btn-lg">{t.discuss}</a>
+    </div>
+
     {(proof.members > 0 || proof.courses > 0) && (
       <div class="funnel__proof">
         {proof.avatars.length > 0 && (
@@ -65,10 +71,6 @@ const eventDate = proof.nextEvent
 
     {proof.nextEvent && <p class="funnel__event">{t.nextEvent}: <strong>{proof.nextEvent.title}</strong> · {eventDate}</p>}
 
-    <div class="actions funnel__actions">
-      <a href={COMMUNITY_PATH} class="btn btn-light btn-lg">{t.open}</a>
-      <a href={localizePath("/contact", Astro.currentLocale)} class="btn btn-glass btn-lg">{t.discuss}</a>
-    </div>
   </div></div>
 </section>
 <style>
@@ -83,5 +85,5 @@ const eventDate = proof.nextEvent
   .funnel__inside{font-size:.8rem;letter-spacing:.08em;text-transform:uppercase;color:var(--color-on-night-muted);margin-bottom:.75rem}
   .funnel__event{margin-top:1.5rem;color:var(--color-on-night-muted)}
   .funnel__event strong{color:var(--color-on-night)}
-  .funnel__actions{margin-top:2rem}
+  .funnel__actions{margin-top:1.5rem}
 </style>

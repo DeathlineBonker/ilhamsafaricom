@@ -22,6 +22,23 @@ const ago = displayDate;
 ---
 <CommunityLayout title="Notifications" community={community} isMember={member} role={user.role ?? 0} activeTab="none" rail={false}>
   <h2 class="nt__title">Notifications</h2>
+  {items.length === 0
+    ? <p class="nt__empty">No notifications yet. <a href={`/community/${community.slug}`}>Browse the feed</a> to get started.</p>
+    : (
+      <>
+        <button type="button" id="nt-read" class="nt__read">Mark all read</button>
+        <ul class="nt__list">
+          {items.map((n) => (
+            <li class:list={["nt__item", { "nt__item--unread": !n.read_at }]}>
+              <Avatar name={n.actor_name} avatarUrl={n.actor_avatar_url} size={32} title={n.actor_name || undefined} />
+              <a href={n.href || `/community/${community.slug}`}>{n.actor_name && <strong>{n.actor_name} </strong>}{n.text}</a>
+              <small><time datetime={n.created_at} title={fullDateTime(n.created_at)}>{ago(n.created_at)}</time></small>
+            </li>
+          ))}
+        </ul>
+        {pages > 1 && <nav class="nt__pager">{page > 1 && <a href={`?page=${page - 1}`} aria-label="Previous page">‹</a>}<span>{page} / {pages} · {total}</span>{page < pages && <a href={`?page=${page + 1}`} aria-label="Next page">›</a>}</nav>}
+      </>
+    )}
   <section class="nt__prefs" aria-label="Email preferences">
     <h3>Email preferences</h3>
     {[
@@ -53,23 +70,6 @@ const ago = displayDate;
     ))}
     <p class="nt__pref-note">Transactional email (invites, payments, moderation, security) always sends and cannot be turned off.</p>
   </section>
-  {items.length === 0
-    ? <p class="nt__empty">No notifications yet. <a href={`/community/${community.slug}`}>Browse the feed</a> to get started.</p>
-    : (
-      <>
-        <button type="button" id="nt-read" class="nt__read">Mark all read</button>
-        <ul class="nt__list">
-          {items.map((n) => (
-            <li class:list={["nt__item", { "nt__item--unread": !n.read_at }]}>
-              <Avatar name={n.actor_name} avatarUrl={n.actor_avatar_url} size={32} title={n.actor_name || undefined} />
-              <a href={n.href || `/community/${community.slug}`}>{n.actor_name && <strong>{n.actor_name} </strong>}{n.text}</a>
-              <small><time datetime={n.created_at} title={fullDateTime(n.created_at)}>{ago(n.created_at)}</time></small>
-            </li>
-          ))}
-        </ul>
-        {pages > 1 && <nav class="nt__pager">{page > 1 && <a href={`?page=${page - 1}`} aria-label="Previous page">‹</a>}<span>{page} / {pages} · {total}</span>{page < pages && <a href={`?page=${page + 1}`} aria-label="Next page">›</a>}</nav>}
-      </>
-    )}
   <script>
     import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
     import { api } from "../../../../plugins/community/src/member-api";
@@ -132,7 +132,7 @@ const ago = displayDate;
   </script>
   <style>
     .nt__title { margin: 0 0 14px; font-size: 20px; }
-  .nt__prefs { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; padding: 16px 18px; margin-bottom: 20px; }
+  .nt__prefs { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; padding: 16px 18px; margin-top: 24px; }
   .nt__prefs h3 { margin: 0 0 10px; font-size: 16px; }
   .nt__pref { display: flex; gap: 10px; align-items: center; min-height: 44px; font-size: 15px; cursor: pointer; }
   .nt__pref input { width: 20px; height: 20px; flex: none; }

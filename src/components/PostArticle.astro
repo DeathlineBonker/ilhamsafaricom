@@ -133,6 +133,13 @@ const hasHeadings = (post.data.content ?? []).some(
 				</dl>
 			</div>
 
+			<div class="post-rail">
+				<details class="toc" open hidden={!hasHeadings} data-toc aria-label="On this page">
+					<summary id="toc-title" class="eyebrow toc__summary">On this page</summary>
+					<ol class="toc__list" data-toc-list></ol>
+				</details>
+			</div>
+
 			<div class="post-main">
 				<div class="prose" data-post-content>
 					<PortableText value={post.data.content} />
@@ -150,22 +157,6 @@ const hasHeadings = (post.data.content ?? []).some(
 				</section>
 			</div>
 
-			<div class="post-rail">
-				<nav
-					class="toc"
-					aria-labelledby="toc-title"
-					hidden={!hasHeadings}
-					data-toc
-				>
-					<h2 id="toc-title" class="eyebrow">On this page</h2>
-					<ol class="toc__list" data-toc-list></ol>
-				</nav>
-
-				<aside class="post-widgets" aria-labelledby="widgets-title">
-					<h2 id="widgets-title" class="sr-only">More from the blog</h2>
-					<WidgetArea name="sidebar" />
-				</aside>
-			</div>
 		</div>
 	</div>
 </article>
@@ -212,6 +203,15 @@ const hasHeadings = (post.data.content ?? []).some(
 	)
 }
 
+<section class="section post-widgets-section" aria-labelledby="widgets-title">
+	<div class="container">
+		<aside class="post-widgets">
+			<h2 id="widgets-title" class="sr-only">More from the blog</h2>
+			<WidgetArea name="sidebar" />
+		</aside>
+	</div>
+</section>
+
 <script>
 	// Build the table of contents from the body's h2/h3 headings
 	function buildToc() {
@@ -224,6 +224,8 @@ const hasHeadings = (post.data.content ?? []).some(
 			...content.querySelectorAll<HTMLHeadingElement>("h2, h3"),
 		];
 		toc.hidden = headings.length === 0;
+		// M5: collapsed details on phone/tablet, open rail on desktop.
+		if (window.innerWidth <= 1024) toc.removeAttribute("open");
 		if (headings.length === 0) return;
 
 		const links = new Map<Element, HTMLAnchorElement>();
@@ -415,9 +417,33 @@ const hasHeadings = (post.data.content ?? []).some(
 		row-gap: var(--spacing-16);
 	}
 
-	.post-meta,
-	.toc {
+	.post-meta {
 		display: none;
+	}
+
+	.toc[hidden] {
+		display: none;
+	}
+
+	.toc__summary {
+		display: flex;
+		align-items: center;
+		min-height: 44px;
+		cursor: pointer;
+		list-style: none;
+	}
+
+	.toc__summary::-webkit-details-marker {
+		display: none;
+	}
+
+	.toc__summary::after {
+		content: "▾";
+		margin-inline-start: 8px;
+	}
+
+	.toc[open] .toc__summary::after {
+		content: "▴";
 	}
 
 	.post-main,
@@ -448,8 +474,8 @@ const hasHeadings = (post.data.content ?? []).some(
 	}
 
 	/* Table of contents */
-	.toc h2 {
-		margin-block-end: var(--spacing-4);
+	.toc__summary {
+		margin-block-end: var(--spacing-2);
 	}
 
 	.toc__list {
@@ -512,6 +538,29 @@ const hasHeadings = (post.data.content ?? []).some(
 
 		.post-meta {
 			display: block;
+			grid-column: 1;
+			grid-row: 1;
+		}
+
+		.post-main {
+			grid-column: 2;
+			grid-row: 1;
+		}
+
+		.post-rail {
+			grid-column: 3;
+			grid-row: 1;
+		}
+
+		.toc__summary {
+			min-height: 0;
+			cursor: default;
+			pointer-events: none;
+			margin-block-end: var(--spacing-4);
+		}
+
+		.toc__summary::after {
+			content: none;
 		}
 
 		.post-main {
@@ -547,9 +596,17 @@ const hasHeadings = (post.data.content ?? []).some(
 	}
 
 	@media (max-width: 1024px) {
-		:global(.post-rail:not(:has(.widget))) {
+		.post-layout {
+			row-gap: var(--spacing-6);
+		}
+
+		.post-rail:has(.toc[hidden]) {
 			display: none;
 		}
+	}
+
+	:global(.post-widgets-section:not(:has(.widget))) {
+		display: none;
 	}
 
 	.post-widgets {
@@ -810,13 +867,8 @@ const hasHeadings = (post.data.content ?? []).some(
 	}
 
 	@media (min-width: 1025px) {
-		.post-widgets {
-			padding-block-start: 0;
-			border-block-start: 0;
-		}
-
 		.post-widgets :global(.widget-area) {
-			columns: auto;
+			columns: 15rem 3;
 		}
 
 		.post-widgets :global(.widget) {
@@ -836,6 +888,20 @@ const hasHeadings = (post.data.content ?? []).some(
 
 		.post-widgets :global(.widget-search__input) {
 			font-size: var(--font-size-base);
+			height: 44px;
+		}
+
+		.post-widgets :global(.widget-search__button) {
+			top: 4px;
+			height: 36px;
+			min-height: 36px;
+		}
+
+		.toc :global(.toc__link) {
+			display: flex;
+			align-items: center;
+			min-height: 44px;
+			box-sizing: border-box;
 		}
 	}
 

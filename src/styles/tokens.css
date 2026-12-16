@@ -181,6 +181,7 @@
 		--z-sticky: 30;
 		--z-menu: 40;
 		--z-popover: 50;
+		--z-drawer: 55; /* classroom outline drawer, below toast */
 		--z-toast: 60; /* popover top layer; z only orders non-top-layer */
 		--safe-top: env(safe-area-inset-top, 0px);
 		--safe-right: env(safe-area-inset-right, 0px);

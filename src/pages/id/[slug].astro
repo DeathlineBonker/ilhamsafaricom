@@ -3,6 +3,7 @@ import { decodeSlug, getEmDashEntry, getSeoMeta } from "emdash";
 import Base from "../../layouts/Base.astro";
 import PageView from "../../components/PageView.astro";
 import ContactForm from "../../components/ContactForm.astro";
+import MarketingBlocks from "../../components/MarketingBlocks.astro";
 import { entrySlug } from "../../utils/locale";
 import { heroSeoDefaults } from "../../utils/page";
 
@@ -20,6 +21,16 @@ const seo = getSeoMeta(page, {
 	path: Astro.url.pathname,
 	...heroSeoDefaults(page.data.content, Astro.url.origin),
 });
+// M3: on the contact page the form is the task — it renders before
+// the contact-option cards, not after every CMS block. Blocks before
+// the options (hero) stay first; the options and anything after
+// them follow the form.
+const isContact = slug === "kontak";
+const blocks = page.data.content ?? [];
+const contactIdx = isContact ? blocks.findIndex((b) => b._type === "marketing_contact") : -1;
+const beforeBlocks = contactIdx >= 0 ? blocks.slice(0, contactIdx) : blocks;
+const afterBlocks = contactIdx >= 0 ? blocks.slice(contactIdx) : [];
+const hasHero = blocks.some((b) => b._type === "marketing_hero");
 ---
 
 <Base
@@ -31,6 +42,28 @@ const seo = getSeoMeta(page, {
 	robots={seo.robots}
 	content={{ collection: "pages", id: page.data.id, slug: entrySlug(page) }}
 >
-	<PageView page={page} />
-	{slug === "kontak" && <ContactForm locale="id" />}
+	{contactIdx >= 0 ? (
+		<>
+			{!hasHero && (
+				<header class="container page-header">
+					<h1 class="display page-header__title">{page.data.title}</h1>
+				</header>
+			)}
+			<div class="page-blocks"><MarketingBlocks value={beforeBlocks} /></div>
+			<ContactForm locale="id" />
+			<div class="page-blocks"><MarketingBlocks value={afterBlocks} /></div>
+		</>
+	) : (
+		<>
+			<PageView page={page} />
+			{isContact && <ContactForm locale="id" />}
+		</>
+	)}
 </Base>
+
+<style>
+	/* Same page-header as PageView (its scoped styles do not reach
+	   this split render of the contact page). */
+	.page-header { padding-block-start: clamp(56px, 7vw, 104px); }
+	.page-header__title { max-width: 20ch; font-size: var(--font-size-h2); line-height: var(--leading-snug); }
+</style>

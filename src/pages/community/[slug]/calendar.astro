@@ -609,17 +609,15 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   .event-editor__foot { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 4px; padding: 12px 0; background: var(--color-bg, #fbf9f5); }
   .event-editor__save { font: inherit; font-size: 13.5px; font-weight: 700; min-height: 44px; display: inline-flex; align-items: center; box-sizing: border-box; padding: 8px 18px; border-radius: 999px; border: 0; cursor: pointer; background: #3f5244; color: #fbf9f5; }
   .event-editor__save:disabled { opacity: 0.55; cursor: wait; }
-@media(max-width:640px){.cal-toggle a{width:44px;height:44px}.cal-month a{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px}.cal-today,.cal-add{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.cal-chip{min-height:28px;padding:4px 3px}.cal-cell{min-height:72px}.event{flex-direction:column;align-items:stretch}.event__thumb{flex-basis:auto;width:100%}.event-modal,.event-editor{width:calc(100vw - 24px);max-height:calc(100dvh - 24px);overflow-y:auto}.event-modal__close{width:44px;height:44px}.event-editor__foot button{min-height:44px}}
+@media(max-width:640px){.cal-toggle a{width:44px;height:44px}.cal-month a{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px}.cal-today,.cal-add{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.event{gap:12px;padding:12px;align-items:flex-start}.event__thumb{flex:0 0 92px}.event__lock{font-size:10.5px;padding:4px}.event__lock svg{width:14px;height:14px}.event__title{overflow-wrap:anywhere}.event-modal__close{width:44px;height:44px}.event-editor__foot button{min-height:44px}}
 
   .cal-agenda { display: none; }
   @media (max-width: 640px) {
     .cal-head { grid-template-columns: 1fr auto; }
     .cal-head__center { order: 3; grid-column: 1 / -1; align-items: center; }
-    .cal-cell { min-height: 52px; flex-direction: row; flex-wrap: wrap; align-content: flex-start; justify-content: center; column-gap: 3px; }
-    .cal-day { flex-basis: 100%; text-align: center; align-self: auto; }
-    .cal-chip { position: relative; width: 8px; height: 8px; min-height: 8px; padding: 0; border-radius: 50%; background: #175cd3; color: transparent; font-size: 0; overflow: hidden; flex: none; }
-    .cal-chip--locked { background: color-mix(in srgb, currentColor 45%, transparent); }
-    .cal-chip::after { content: ""; position: absolute; inset: -12px -5px; }
+    /* M5: unlabeled dot grid above the readable agenda helps no one
+       on phone -- agenda only; grid returns >640. */
+    .cal-grid { display: none; }
     .cal-agenda { display: block; margin-top: 16px; }
     .cal-agenda h3 { margin: 0 0 8px; font-size: 15px; }
     .cal-agenda__item { display: flex; flex-direction: column; gap: 1px; width: 100%; min-height: 44px; box-sizing: border-box; text-align: left; padding: 9px 2px; border: 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); background: none; color: inherit; font: inherit; cursor: pointer; }
@@ -627,16 +625,22 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
     .cal-agenda__title { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
   }
   @media (max-width: 1024px) {
-    .cal-head { grid-template-columns: 1fr auto; }
-    .cal-head__center { order: 3; grid-column: 1 / -1; align-items: center; min-width: 0; }
-    .cal-month { max-width: 100%; }
+    /* M5: head is 3 columns on tablet; 2-row head only <=640. */
+    .cal-head { gap: 8px; }
+    .cal-head__center { min-width: 0; }
+    .cal-month { max-width: 100%; font-size: 15.5px; gap: 6px; white-space: nowrap; }
+    .cal-today, .cal-add { padding: 6px 12px; white-space: nowrap; }
+    /* P2: close button is a 44px circle, not a 34x44 oval, on tablet. */
+    .event-modal__close { width: 44px; height: 44px; min-height: 44px; }
+  }
+  @media (max-width: 640px) {
+    /* P2: event sheet respects safe areas on phone. */
+    .event-modal, .event-editor { position: fixed; left: 0; right: 0; bottom: 0; top: auto; margin: 0; width: 100vw; max-width: 100vw; max-height: calc(100dvh - max(12px, env(safe-area-inset-top, 0px))); border-radius: 16px 16px 0 0; overflow-y: auto; }
+    .event-modal__foot { padding-bottom: max(24px, calc(12px + env(safe-area-inset-bottom, 0px))); }
+    .event-editor { padding-bottom: max(24px, calc(12px + env(safe-area-inset-bottom, 0px))); }
   }
   @media (max-width: 360px) {
     .cal-card { padding: 8px; }
-    .cal-dow { padding: 5px 2px; font-size: 10.5px; text-align: center; }
-    .cal-cell { min-height: 44px; padding: 3px 1px; column-gap: 2px; }
-    .cal-day { font-size: 12px; padding: 1px 4px; }
-    .cal-chip { width: 7px; height: 7px; min-height: 7px; }
     .cal-month { font-size: 13.5px; gap: 2px; }
     .cal-head { gap: 4px; }
   }
