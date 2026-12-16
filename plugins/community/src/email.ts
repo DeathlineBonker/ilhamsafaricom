@@ -79,8 +79,9 @@ export async function resolveOrigin(origin?: string): Promise<string> {
 
 interface PrefsRow { [k: string]: number | string | null | undefined;
   email_all: number; unsubscribe_token_hash: string; category_subs?: string | null;
+  unsubscribe_token?: string | null;
 }
-const PREF_COLS = "announcements, quests, events, comments, level_up, admin_alerts, admin_reports, admin_queue, admin_payments, admin_quests, admin_system, welcome, email_all, unsubscribe_token_hash, category_subs";
+const PREF_COLS = "announcements, quests, events, comments, level_up, admin_alerts, admin_reports, admin_queue, admin_payments, admin_quests, admin_system, welcome, email_all, unsubscribe_token_hash, unsubscribe_token, category_subs";
 const boolCol = (r: PrefsRow, k: string) => r[k] === undefined || r[k] === null ? true : r[k] === 1;
 const toPrefs = (r: PrefsRow | null): NotificationPrefs => r ? {
   announcements: boolCol(r,"announcements"), quests: boolCol(r,"quests"), events: boolCol(r,"events"),
@@ -92,22 +93,37 @@ const toPrefs = (r: PrefsRow | null): NotificationPrefs => r ? {
   category_subs: (() => { try { const v = JSON.parse(r.category_subs ?? "[]"); return Array.isArray(v) ? v.filter((x: unknown) => typeof x === "string") : []; } catch { return []; } })(),
 } : { ...DEFAULT_PREFS };
 
-/** Prefs row is created lazily. The unsubscribe token rotates on every
- *  enqueue (only its hash is stored), so every email carries a working
- *  no-login unsubscribe link and the newest link wins. */
+/** Prefs row is created lazily. The unsubscribe token is STABLE per
+ *  member (v35 stores it beside its hash; it only flips email prefs):
+ *  every email ever sent carries a working no-login unsubscribe link,
+ *  not just the newest one. Legacy rows get a token once, then keep it. */
 async function ensurePrefs(userId: string): Promise<{ prefs: NotificationPrefs; token: string }> {
   const db = await getDb();
-  const token = randomToken();
-  const hash = await sha256(token);
-  await db.prepare(
-    `INSERT INTO community_notification_prefs
-       (community_id, user_id, unsubscribe_token_hash, updated_at) VALUES (?, ?, ?, ?)
-     ON CONFLICT(community_id, user_id) DO UPDATE SET unsubscribe_token_hash = excluded.unsubscribe_token_hash`,
-  ).bind(COMMUNITY_ID, userId, hash, nowIso()).run();
-  const row = await db.prepare(
+  const read = () => db.prepare(
     `SELECT ${PREF_COLS} FROM community_notification_prefs WHERE community_id = ? AND user_id = ?`,
   ).bind(COMMUNITY_ID, userId).first<PrefsRow>();
-  return { prefs: toPrefs(row), token };
+  let row = await read();
+  if (!row?.unsubscribe_token) {
+    const token = randomToken();
+    const hash = await sha256(token);
+    if (!row) {
+      await db.prepare(
+        `INSERT OR IGNORE INTO community_notification_prefs
+           (community_id, user_id, unsubscribe_token_hash, unsubscribe_token, updated_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).bind(COMMUNITY_ID, userId, hash, token, nowIso()).run();
+    } else {
+      // Legacy row: claim a stable token only if still unset, so two
+      // concurrent enqueues cannot rotate each other's link.
+      await db.prepare(
+        `UPDATE community_notification_prefs
+            SET unsubscribe_token = ?, unsubscribe_token_hash = ?
+          WHERE community_id = ? AND user_id = ? AND unsubscribe_token IS NULL`,
+      ).bind(token, hash, COMMUNITY_ID, userId).run();
+    }
+    row = await read();
+  }
+  return { prefs: toPrefs(row), token: row?.unsubscribe_token ?? "" };
 }
 
 export async function getPrefs(userId: string): Promise<NotificationPrefs> {
@@ -264,7 +280,7 @@ async function gatedMembers(excludeUserId: string | undefined, gateTier?: string
     && (!gateLevel || levelForPoints(r.points_total ?? 0) >= gateLevel));
 }
 
-export async function notifyPaymentProof(opts: { orderId: string; buyerName: string; totalLabel: string; origin?: string }) {
+export async function notifyPaymentProof(opts: { orderId: string; buyerName: string; totalLabel: string; origin?: string; eventKey?: string }) {
   return enqueueEmails({
     kind: "payment_proof", category: "admin_alerts", adminType: "payments",
     recipients: await staffMembers(),
@@ -272,24 +288,29 @@ export async function notifyPaymentProof(opts: { orderId: string; buyerName: str
       heading: "Payment proof waiting for confirmation",
       body: `${opts.buyerName || "A member"} submitted transfer proof for ${opts.totalLabel}. Open the payment dashboard, check the proof against your bank, then confirm.`,
       ctaLabel: "Open payment dashboard", ctaPath: "/_emdash/admin/plugins/payment/payment" },
-    origin: opts.origin, dedupePrefix: `payment-proof:${opts.orderId}:${Date.now()}`,
+    origin: opts.origin, dedupePrefix: `payment-proof:${opts.orderId}:${opts.eventKey ?? "submitted"}`,
   });
 }
 
-export async function notifyPlanActive(opts: { userId: string; email: string; tierLabel: string; orderId?: string; origin?: string }) {
+export async function notifyPlanActive(opts: { userId: string; email: string; tierLabel: string; orderId?: string; origin?: string; scheduled?: boolean }) {
   if (!opts.email) return 0;
   return enqueueEmails({
     kind: "plan_active", category: "transactional", transactional: true,
     recipients: [{ user_id: opts.userId, email: opts.email }],
-    content: { subject: `Your ${opts.tierLabel} plan is active`,
-      heading: `${opts.tierLabel} is active`,
-      body: "Payment confirmed. Your plan is active now — everything included in it is unlocked.",
+    content: opts.scheduled
+      ? { subject: `Your ${opts.tierLabel} plan is scheduled`,
+          heading: `${opts.tierLabel} is scheduled`,
+          body: "Payment confirmed. Your current plan continues until it ends, then this plan starts automatically — no paid time is lost.",
+          ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH }
+      : { subject: `Your ${opts.tierLabel} plan is active`,
+          heading: `${opts.tierLabel} is active`,
+          body: "Payment confirmed. Your plan is active now — everything included in it is unlocked.",
       ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH },
     origin: opts.origin, dedupePrefix: `plan-active:${opts.orderId ?? `${opts.userId}:${opts.tierLabel}`}`,
   });
 }
 
-export async function notifyProofRejected(opts: { userId: string; email: string; orderId: string }) {
+export async function notifyProofRejected(opts: { userId: string; email: string; orderId: string; eventKey?: string }) {
   if (!opts.email) return 0;
   return enqueueEmails({ kind: "proof_rejected", category: "transactional", transactional: true,
     recipients: [{ user_id: opts.userId, email: opts.email }],
@@ -297,19 +318,19 @@ export async function notifyProofRejected(opts: { userId: string; email: string;
       heading: "We could not accept that proof",
       body: "Your transfer proof did not match our bank record. Your order is still open — upload a clearer proof, or contact the admin. Do not transfer again unless the admin asks.",
       ctaLabel: "Open checkout", ctaPath: `${COMMUNITY_PATH}/checkout?order=${opts.orderId}` },
-    dedupePrefix: `proof-rejected:${opts.orderId}:${Date.now()}` });
+    dedupePrefix: `proof-rejected:${opts.orderId}:${opts.eventKey ?? "rejected"}` });
 }
-export async function notifyRefund(opts: { userId: string; email: string; orderId: string }) {
+export async function notifyRefund(opts: { userId: string; email: string; orderId: string; kept?: string }) {
   if (!opts.email) return 0;
   return enqueueEmails({ kind: "refund", category: "transactional", transactional: true,
     recipients: [{ user_id: opts.userId, email: opts.email }],
     content: { subject: `[${COMMUNITY_NAME}] Order refunded`,
       heading: "Your order was refunded",
-      body: "This order was refunded and the access it granted has been removed. The admin sends the money back to you directly.",
+      body: `This order was refunded and the access it granted has been removed.${opts.kept ?? ""} The admin sends the money back to you directly.`,
       ctaLabel: "See plans", ctaPath: `${COMMUNITY_PATH}/plans` },
     dedupePrefix: `refund:${opts.orderId}` });
 }
-export async function notifyModerationDecision(opts: { userId: string; email: string; decision: string; origin?: string }) {
+export async function notifyModerationDecision(opts: { userId: string; email: string; decision: string; origin?: string; eventKey?: string }) {
   if (!opts.email) return 0;
   return enqueueEmails({
     kind: "moderation_decision", category: "transactional", transactional: true,
@@ -317,11 +338,11 @@ export async function notifyModerationDecision(opts: { userId: string; email: st
     content: { subject: `[${COMMUNITY_NAME}] Moderation update`,
       heading: "Moderation update", body: opts.decision,
       ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH },
-    origin: opts.origin, dedupePrefix: `moderation:${opts.userId}:${Date.now()}`,
+    origin: opts.origin, dedupePrefix: `moderation:${opts.userId}:${opts.eventKey ?? opts.decision}`,
   });
 }
 
-export async function notifyQuestDecision(opts: { userId: string; email: string; approved: boolean; points: number; origin?: string }) {
+export async function notifyQuestDecision(opts: { userId: string; email: string; approved: boolean; points: number; origin?: string; submissionId?: string }) {
   if (!opts.email) return 0;
   return enqueueEmails({
     kind: "quest_decision", category: "quests",
@@ -330,7 +351,7 @@ export async function notifyQuestDecision(opts: { userId: string; email: string;
       heading: opts.approved ? `Quest approved (+${opts.points} pts)` : "Quest sent back for revision",
       body: opts.approved ? "Your quest submission was approved and points were added." : "Your quest submission needs another pass. Open Quests to see the review.",
       ctaLabel: "Open Quests", ctaPath: `${COMMUNITY_PATH}/quests` },
-    origin: opts.origin, dedupePrefix: `quest-decision:${opts.userId}:${Date.now()}`,
+    origin: opts.origin, dedupePrefix: `quest-decision:${opts.submissionId ?? opts.userId}`,
   });
 }
 
@@ -482,8 +503,26 @@ export type SendFn = (msg: { to: string; subject: string; html: string; text: st
 /** Send a bounded batch, one recipient per call. Each row is claimed
  *  atomically (pending -> sending) so overlapping cron runs never
  *  double-send; failures retry with backoff, then park as failed. */
+export const OUTBOX_RECLAIM_MINUTES = 15;
 export async function drainOutbox(send: SendFn, limit = DRAIN_BATCH): Promise<{ sent: number; failed: number; retried: number }> {
   const db = await getDb();
+  // Reclaim rows stuck in 'sending' (isolate died mid-send): without
+  // this they never send and never fail. A send that actually landed
+  // before the crash may duplicate once — the honest tradeoff vs
+  // silently losing transactional mail forever.
+  const staleBefore = new Date(Date.now() - OUTBOX_RECLAIM_MINUTES * 60000).toISOString();
+  await db.prepare(
+    `UPDATE community_email_outbox SET status = 'failed', attempts = attempts + 1,
+        last_error = 'stuck in sending; reclaimed as failed'
+      WHERE community_id = ? AND status = 'sending' AND attempts + 1 >= ?
+        AND COALESCE(claimed_at, scheduled_at) <= ?`,
+  ).bind(COMMUNITY_ID, MAX_ATTEMPTS, staleBefore).run().catch(() => {});
+  await db.prepare(
+    `UPDATE community_email_outbox SET status = 'pending', attempts = attempts + 1,
+        last_error = 'stuck in sending; reclaimed', scheduled_at = ?, claimed_at = NULL
+      WHERE community_id = ? AND status = 'sending'
+        AND COALESCE(claimed_at, scheduled_at) <= ?`,
+  ).bind(nowIso(), COMMUNITY_ID, staleBefore).run().catch(() => {});
   const rows = await db.prepare(
     `SELECT id, email, subject, html, text, attempts, kind FROM community_email_outbox
      WHERE community_id = ? AND status = 'pending' AND scheduled_at <= ?
@@ -493,8 +532,8 @@ export async function drainOutbox(send: SendFn, limit = DRAIN_BATCH): Promise<{ 
   let sent = 0, failed = 0, retried = 0;
   for (const row of rows.results ?? []) {
     const claim = await db.prepare(
-      "UPDATE community_email_outbox SET status = 'sending' WHERE id = ? AND status = 'pending'",
-    ).bind(row.id).run() as { meta?: { changes?: number } };
+      "UPDATE community_email_outbox SET status = 'sending', claimed_at = ? WHERE id = ? AND status = 'pending'",
+    ).bind(nowIso(), row.id).run() as { meta?: { changes?: number } };
     if (!claim.meta?.changes) continue;
     try {
       await send({ to: row.email, subject: row.subject, html: row.html, text: row.text });
@@ -607,10 +646,15 @@ export async function sweepEventReminders(nowMs = Date.now()): Promise<number> {
         dedupePrefix: `event-reminder:${window}:${eventId}`,
       });
       n += queued;
-      if (queued) { const { notify } = await import("./notifications");
+      // Bell is its own channel: it must not depend on the email pref
+      // or on whether this sweep queued new mail, and the dedupe key
+      // makes re-sweeps / late RSVPs bell each member exactly once.
+      { const { notify } = await import("./notifications");
         for (const m of recipients)
           await notify(m.user_id, "system", "event",
-            `${e.title} starts ${window === "1h" ? "within the hour" : "within a day"}`, `${COMMUNITY_PATH}/calendar`); }
+            `${e.title} starts ${window === "1h" ? "within the hour" : "within a day"}`,
+            `${COMMUNITY_PATH}/calendar`,
+            { dedupeKey: `event-reminder:${window}:${eventId}` }); }
     }
   }
   return n;
@@ -635,7 +679,7 @@ export async function notifyMemberMandatory(opts: {
     recipients: [{ user_id: opts.userId, email }],
     content: { subject: `[${COMMUNITY_NAME}] ${opts.subject}`, heading: opts.subject, body: opts.body,
       ctaLabel: opts.ctaLabel ?? "Open the community", ctaPath: opts.ctaPath ?? COMMUNITY_PATH },
-    dedupePrefix: opts.dedupeKey ?? `${opts.kind}:${opts.userId}:${Date.now()}` });
+    dedupePrefix: opts.dedupeKey ?? `${opts.kind}:${opts.userId}:${crypto.randomUUID()}` });
 }
 /** Staff + assigned moderators (global, or scoped to categoryId). */
 export async function moderatorRecipients(categoryId?: string | null, excludeUserId?: string): Promise<Recipient[]> {
@@ -658,7 +702,7 @@ export async function notifyAdminAlert(opts: {
     recipients: await moderatorRecipients(opts.categoryId, opts.excludeUserId),
     content: { subject: `[${COMMUNITY_NAME}] ${opts.subject}`, heading: opts.subject, body: opts.body,
       ctaLabel: "Open Manage", ctaPath: `${COMMUNITY_PATH}/manage#overview` },
-    dedupePrefix: opts.dedupeKey ?? `${opts.kind}:${Date.now()}` });
+    dedupePrefix: opts.dedupeKey ?? `${opts.kind}:${crypto.randomUUID()}` });
 }
 export async function notifyLevelUp(userId: string, level: number) {
   const email = await emailForUser(userId);

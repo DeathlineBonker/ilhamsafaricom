@@ -71,12 +71,23 @@ const SlashCommands = Extension.create({
         },
         render: () => {
           let el: HTMLDivElement | null = null;
+          let host: HTMLElement | null = null;
           let items: typeof SLASH_ITEMS = [];
           let selected = 0;
           let commandFn: ((item: (typeof SLASH_ITEMS)[number]) => void) | null = null;
           const place = (rect: DOMRect | null | undefined) => {
             if (!el || !rect) return;
-            el.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - el.offsetWidth - 8))}px`;
+            // Inside a native <dialog> (Manage EditorWindow, top
+            // layer) a body-appended menu renders UNDER the dialog
+            // and is invisible; the menu lives in the dialog instead.
+            // The dialog's translate makes it the containing block
+            // for fixed children, so viewport coords are converted
+            // to dialog coords here.
+            const hostRect = host && host !== document.body
+              ? host.getBoundingClientRect() : null;
+            const dx = hostRect ? hostRect.left + (host?.clientLeft ?? 0) : 0;
+            const dy = hostRect ? hostRect.top + (host?.clientTop ?? 0) : 0;
+            el.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - el.offsetWidth - 8)) - dx}px`;
             // Flip above the cursor when below-space is the smaller
             // side, and cap height to that side so the menu never
             // runs past the viewport edge (it scrolls inside).
@@ -88,7 +99,7 @@ const SlashCommands = Extension.create({
             const available = flipUp ? aboveSpace : belowSpace;
             el.style.maxHeight = `${Math.max(0, Math.min(320, available))}px`;
             const top = flipUp ? rect.top - gap - el.offsetHeight : rect.bottom + gap;
-            el.style.top = `${Math.min(Math.max(pad, top), Math.max(pad, window.innerHeight - el.offsetHeight - pad))}px`;
+            el.style.top = `${Math.min(Math.max(pad, top), Math.max(pad, window.innerHeight - el.offsetHeight - pad)) - dy}px`;
           };
           const paint = () => {
             if (!el) return;
@@ -115,7 +126,8 @@ const SlashCommands = Extension.create({
               el = document.createElement("div");
               el.style.cssText =
                 "position:fixed;z-index:9999;background:var(--color-bg,#fbf9f5);color:inherit;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:10px;padding:6px;box-shadow:0 10px 32px rgba(0,0,0,.2);font-size:13.5px;min-width:min(180px,calc(100vw - 16px));max-width:calc(100vw - 16px);max-height:min(320px,60dvh);overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box";
-              document.body.appendChild(el);
+              host = props.editor?.view?.dom?.closest?.("dialog") ?? document.body;
+              host?.appendChild(el);
               paint();
               place(props.clientRect?.());
             },
@@ -131,7 +143,7 @@ const SlashCommands = Extension.create({
               if (props.event.key === "Enter") { if (items[selected]) commandFn?.(items[selected]); return true; }
               return false;
             },
-            onExit: () => { el?.remove(); el = null; },
+            onExit: () => { el?.remove(); el = null; host = null; },
           };
         },
       }),
@@ -253,7 +265,9 @@ export function LessonEditor({
       Highlight,
       TextAlign.configure({ types: ["heading", "paragraph"] }),
       Youtube.configure({ nocookie: true }),
-      CharacterCount,
+      // Hard limit = server PT maxChars: typing/paste stops at the
+      // cap instead of producing a body the server must reject.
+      CharacterCount.configure({ limit: EDITOR_PROFILES.lesson.maxChars }),
       Typography,
       SlashCommands,
       ResourceMention,

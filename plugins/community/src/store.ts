@@ -566,14 +566,6 @@ const sha256 = async (text: string) => {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 };
 
-export async function userStaffRole(userId: string): Promise<number> {
-  const db = await getDb();
-  const row = await db.prepare(
-    "SELECT staff_role FROM community_memberships WHERE community_id = ? AND user_id = ?",
-  ).bind(COMMUNITY_ID, userId).first<{ staff_role: number }>();
-  return row?.staff_role ?? 0;
-}
-
 async function audit(actor: string, action: string, target: string, reason = "") {
   await logAdmin(actor, action, target, "", reason);
 }
@@ -611,6 +603,11 @@ export async function applySettingConfirmation(token: string, actor: string): Pr
   const hash = await sha256(token);
   const pending = await peekSettingConfirmation(token);
   if (!pending) return null;
+  // Bound to the requester, who must still be the community owner:
+  // any other admin holding the emailed link cannot apply it, and a
+  // request made before an ownership transfer dies with the transfer.
+  if (!actor || pending.requested_by !== actor) return null;
+  if (actor !== (await currentOwnerId())) return null;
   // Atomic single-use claim: only the request that flips used_at applies.
   const claim = await db.prepare(
     `UPDATE community_setting_confirmations SET used_at = ?

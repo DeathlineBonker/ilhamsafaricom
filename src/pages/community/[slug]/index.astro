@@ -9,7 +9,7 @@ import GateModal from "../../../components/community/GateModal.astro";
 import PostModal from "../../../components/community/PostModal.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
-import { TIER_LABELS, actionLevelAllowed, audienceRank, paidBypassesLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, postDisplay } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, actionLevelAllowed, audienceRank, paidBypassesPostingLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, postDisplay } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../plugins/community/src/portable";
 import RichBody from "../../../components/community/RichBody.astro";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
@@ -94,7 +94,7 @@ const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).s
 // Gate Stage 3: post minimum level (default off); server enforces in feed.ts.
 const viewerLevel = user && !privateGate ? { level: ctx.level, points: ctx.points } : null;
 const postMin = community.post_min_level ?? 0;
-const canPost = !user || paidBypassesLevelGate(ctx.tier, ctx.read_only) || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, postMin);
+const canPost = !user || paidBypassesPostingLevelGate(ctx.tier, ctx.read_only) || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, postMin);
 // Skool gate pattern: composer always visible; locked states open a modal.
 const levelLocked = !!user && isActiveMember && !canPost && !!viewerLevel;
 const levelTarget = LEVEL_THRESHOLDS[postMin - 1] ?? 0;
@@ -292,6 +292,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   import { actionFeedback, initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
   import { postPath } from "../../../../plugins/community/src/constants";
   import { api } from "../../../../plugins/community/src/member-api";
+  import { clearDraft, draftKey, loadTextDraft, pruneDrafts, saveTextDraft } from "../../../../plugins/community/src/editor-drafts";
   initPostCardActions();
   // Skool event strip: live countdown ("is happening in 14 minutes").
   document.querySelectorAll("[data-event-countdown]").forEach((el) => {
@@ -369,10 +370,17 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   };
   const titleInput = form?.querySelector("input[name=title]") as HTMLInputElement | null;
   // Title rides with the body draft (editor autosaves body_pt locally):
-  // closing the modal keeps both, Post/Cancel clears both.
-  const titleDraftKey = `wys-draft-title:${location.pathname}`;
+  // closing the modal keeps both, Post/Cancel clears both. Same
+  // account-bound, expiring envelope as the body (editor-drafts):
+  // the old path-only key leaked the title to the next account in
+  // this browser and never expired; pruneDrafts deletes it.
+  const titleDraftKey = draftKey({
+    accountId: document.querySelector<HTMLElement>("[data-editor-account]")?.dataset.editorAccount ?? "anon",
+    surface: "composer", contentId: "new", field: "title",
+  });
   try {
-    const savedTitle = localStorage.getItem(titleDraftKey);
+    pruneDrafts(localStorage);
+    const savedTitle = loadTextDraft(localStorage, titleDraftKey);
     if (savedTitle && titleInput && !titleInput.value) titleInput.value = savedTitle;
   } catch { /* storage blocked */ }
   const draftNote = document.getElementById("composer-draft");
@@ -382,8 +390,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   editorEl?.addEventListener("wys:input", syncDraftNote);
   titleInput?.addEventListener("input", () => {
     try {
-      if (titleInput.value) localStorage.setItem(titleDraftKey, titleInput.value);
-      else localStorage.removeItem(titleDraftKey);
+      saveTextDraft(localStorage, titleDraftKey, titleInput.value);
     } catch { /* storage blocked */ }
     syncDraftNote();
     const count = document.getElementById("composer-title-count");
@@ -429,7 +436,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
     }
     form?.reset();
     editor?.clear();
-    try { localStorage.removeItem(titleDraftKey); } catch { /* ignore */ }
+    try { clearDraft(localStorage, titleDraftKey); } catch { /* ignore */ }
     syncDraftNote();
     closeComposer();
   };
@@ -603,9 +610,10 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
 @media(max-width:640px){
   .pills{mask-image:linear-gradient(to right,black calc(100% - 28px),transparent);-webkit-mask-image:linear-gradient(to right,black calc(100% - 28px),transparent)}
   .sort-menu .sort{right:0}
-  /* Mobile: full-screen sheet, safe against the virtual keyboard. */
-  .composer-dialog{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;margin:0}
-  #composer{max-height:100dvh;height:100dvh;padding:0 16px 14px}
+  /* Mobile: bottom sheet (global sheet owner in CommunityLayout),
+     tall against the virtual keyboard. */
+  .composer-dialog{width:100vw;max-width:100vw;height:calc(100dvh - max(12px,env(safe-area-inset-top,0px)));max-height:calc(100dvh - max(12px,env(safe-area-inset-top,0px)));border-radius:16px 16px 0 0;margin:0}
+  #composer{max-height:100%;height:100%;padding:0 16px calc(14px + env(safe-area-inset-bottom,0px))}
   .composer__editor{--wys-min-height:140px;--wys-max-height:none}
 }
 @media(max-width:360px){

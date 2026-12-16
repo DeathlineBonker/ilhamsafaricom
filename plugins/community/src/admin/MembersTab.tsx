@@ -7,6 +7,7 @@ import { TIER_LABELS, TIER_SLOTS, tierSlotForGate } from "../rules";
 import { tierRank, isStaffRole } from "../constants";
 import type { CourseRow, MemberDetail, MemberListResult } from "../rules";
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
+import { pushEscape } from "../escape-stack";
 
 export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner = false, isAdmin = false, canExport = false }: {
   notify: (msg: string) => void;
@@ -38,6 +39,17 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
   // One Remove action, choice inside the dialog (Stage 8): remove vs ban
   // was two confusing buttons. target: single member or bulk selection.
   const [removing, setRemoving] = useState<null | { bulk: boolean }>(null);
+  const removeDialogRef = useRef<HTMLDialogElement>(null);
+  // Native <dialog> (stage 7, last div-dialog): top layer above the
+  // EditorWindow, ::backdrop, focus trap. Escape registers on the one
+  // stack above the window so one press closes only this dialog.
+  useEffect(() => {
+    if (!removing) return;
+    const dlg = removeDialogRef.current;
+    if (dlg && !dlg.open) dlg.showModal();
+    const popEscape = pushEscape(() => setRemoving(null));
+    return () => { popEscape(); if (dlg?.open) dlg.close(); };
+  }, [removing]);
   const [removeMode, setRemoveMode] = useState<"remove" | "ban">("remove");
   const [hideContent, setHideContent] = useState(true);
   const [reason, setReason] = useState("");
@@ -619,10 +631,9 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
       )}
 
       {removing && (
-        <div className="cm-dialog-backdrop" onClick={() => setRemoving(null)}>
-          <div className="cm-dialog" role="alertdialog" aria-modal="true"
-            aria-label="Remove member" onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => { if (e.key === "Escape") setRemoving(null); }}>
+        <dialog ref={removeDialogRef} className="cm-dialog" aria-label="Remove member"
+          onCancel={(e) => { e.preventDefault(); setRemoving(null); }}
+          onClick={(e) => { if (e.target === e.currentTarget) setRemoving(null); }}>
             <h3>{removing.bulk
               ? `Remove ${selectedCount} member${selectedCount === 1 ? "" : "s"}?`
               : `Remove ${detail?.display_name || detail?.email || "this member"}?`}</h3>
@@ -678,8 +689,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
               </button>
               <button type="button" className="cm-ghost" autoFocus onClick={() => setRemoving(null)}>Cancel</button>
             </div>
-          </div>
-        </div>
+        </dialog>
       )}
     </div>
   );

@@ -34,7 +34,10 @@ describe("simple referral", () => {
     expect(src("plugins/community/src/payment-adapter.ts")).toContain("rewardReferral");
     expect(src("plugins/community/src/payment-adapter.ts")).toContain("revokeReferralForOrder");
     expect(src("src/pages/community/[slug]/join.astro")).toContain("recordReferral");
-    expect(src("plugins/community/src/plugin.ts")).toContain("referral rewards");
+    // Referral is a business setting: owner-only via the one
+    // business/operational split (admin-team), not a per-field check.
+    expect(src("plugins/community/src/plugin.ts")).toContain("businessSettingChanges(");
+    expect(src("plugins/community/src/admin-team.ts")).toContain('"referral_reward_days"');
     expect(src("src/pages/community/[slug]/profile.astro")).toContain("Invite friends, earn access");
   });
 });

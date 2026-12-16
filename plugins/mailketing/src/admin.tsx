@@ -6,6 +6,7 @@
 import type { PluginAdminExports } from "emdash";
 import { apiFetch, parseApiResponse } from "emdash/plugin-utils";
 import * as React from "react";
+import pluginAdminCss from "../../../src/styles/plugin-admin.css?raw";
 
 const SETTINGS_API = "/_emdash/api/admin/plugins/mailketing/settings";
 const TEST_API = "/api/mailketing-settings";
@@ -34,7 +35,7 @@ const css = `
 .mk-error{color:#c0392b;font-size:13px;margin-top:12px}
 .mk-token{display:flex;gap:8px}
 .mk-token input{flex:1}
-`;
+` + pluginAdminCss;
 
 function MailketingSettingsPage() {
   const [loading, setLoading] = React.useState(true);

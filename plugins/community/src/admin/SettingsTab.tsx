@@ -157,7 +157,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         )}
         {error && <p className="cm-error">{error}</p>}
         <label htmlFor="cm-name">Community name</label>
-        <input id="cm-name" disabled={!summary} value={name} maxLength={80}
+        <input id="cm-name" disabled={!summary?.is_owner} value={name} maxLength={80}
           onChange={(e) => setName(e.target.value)} />
         <label>Description</label>
         {summary && (
@@ -184,7 +184,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
           </div>
         </div>
         {!summary?.is_owner
-          ? <p className="cm-muted">Visibility and joining can only be changed by the community owner, with email confirmation.</p>
+          ? <p className="cm-muted">Business settings (name, description, cover, visibility, joining, gates, trial, quota, referral, broadcast) are owner-only. Staff can change operational settings: raid mode, watched words, and AutoMod.</p>
           : <p className="cm-muted">Changing visibility or joining sends a confirmation email; it applies only after you confirm.</p>}
         <div className="cm-actions">
           <button type="button" disabled={busy || !summary} onClick={() => void save()}>
@@ -207,7 +207,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
             <select value={trialDays} disabled={!summary?.is_owner||!trialEnabled} onChange={(e)=>setTrialDays(Number(e.target.value))}>
               <option value={3}>3 days</option><option value={7}>7 days</option><option value={14}>14 days</option></select></div>
           <div className="cm-field"><label>Broadcast email interval</label>
-            <select value={broadcastHours} onChange={(e)=>setBroadcastHours(Number(e.target.value))}>
+            <select value={broadcastHours} disabled={!summary?.is_owner} onChange={(e)=>setBroadcastHours(Number(e.target.value))}>
               <option value={24}>At most daily</option><option value={72}>At most every 3 days</option><option value={168}>At most weekly</option></select></div>
         </div>
         <label>Watched words (one per line or comma — held for review)</label>
@@ -297,6 +297,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         {POSTING_GATES.map((g) => (
           <label key={g.key} style={{ display: "flex", gap: 10, justifyContent: "flex-start", alignItems: "flex-start", padding: "10px 0", cursor: "pointer" }}>
             <input type="radio" name="posting-gate" checked={postingGate === g.key}
+              disabled={!summary?.is_owner}
               onChange={() => setPostingGate(g.key)} style={{ marginTop: 3 }} />
             <span><strong>{g.label}</strong><br /><span className="cm-muted">{g.tradeoff}</span></span>
           </label>
@@ -314,7 +315,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
 
       <div className="cm-card">
         <SectionHeader title="Level gates" />
-        <p className="cm-muted">Minimum member level (XP). Off = every member. Staff always bypass. Each tap saves immediately.</p>
+        <p className="cm-muted">Minimum member level (XP). Off = every member. Staff always bypass. Owner-only (gate decision). Each tap saves immediately.</p>
         {([
           ["comment", "Who can comment"],
           ["leaderboard", "Who can see leaderboards"],
@@ -322,11 +323,11 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
           <div className="cm-level-gate" key={key}>
             <span className="cm-level-gate__label">{label}</span>
             <span className="cm-stepper" role="group" aria-label={label}>
-              <button type="button" disabled={!summary || gateBusy === key || levelGates[key] <= 0}
+              <button type="button" disabled={!summary?.is_owner || gateBusy === key || levelGates[key] <= 0}
                 aria-label={`Lower ${label} level`}
                 onClick={() => void saveLevelGate(key, levelGates[key] - 1)}>−</button>
               <span>{levelGates[key] === 0 ? "Off" : `Level ${levelGates[key]}`}</span>
-              <button type="button" disabled={!summary || gateBusy === key || levelGates[key] >= 9}
+              <button type="button" disabled={!summary?.is_owner || gateBusy === key || levelGates[key] >= 9}
                 aria-label={`Raise ${label} level`}
                 onClick={() => void saveLevelGate(key, levelGates[key] + 1)}>+</button>
             </span>

@@ -5,7 +5,7 @@ import {
   writeSearchCache, SEARCH_CACHE_TTL_SECONDS, type CachedSearch, type SearchKv,
 } from "../src/search-cache";
 
-const member = { activeMember: true, tier: "premium", level: 3 };
+const member = { activeMember: true, userId: "u1", tier: "premium", level: 3 };
 const payload: CachedSearch = {
   postIds: ["p1", "p2"], feedTotal: 42, feedHasMore: true,
   courseIds: ["c1"], courseTotal: 1, memberIds: ["u1"], memberTotal: 1,
@@ -18,10 +18,10 @@ describe("search cache key", () => {
       .toBe(searchCacheKey("community", "community", 1, member));
   });
   test("audience is in the key: VIP never serves Standard or visitor", () => {
-    const vip = searchCacheKey("q", "community", 1, { activeMember: true, tier: "vip", level: 3 });
-    const std = searchCacheKey("q", "community", 1, { activeMember: true, tier: "standard", level: 3 });
+    const vip = searchCacheKey("q", "community", 1, { activeMember: true, userId: "u1", tier: "vip", level: 3 });
+    const std = searchCacheKey("q", "community", 1, { activeMember: true, userId: "u1", tier: "standard", level: 3 });
     const visitor = searchCacheKey("q", "community", 1, { activeMember: false });
-    const level2 = searchCacheKey("q", "community", 1, { activeMember: true, tier: "vip", level: 2 });
+    const level2 = searchCacheKey("q", "community", 1, { activeMember: true, userId: "u1", tier: "vip", level: 2 });
     expect(new Set([vip, std, visitor, level2]).size).toBe(4);
   });
   test("tab and page are in the key", () => {

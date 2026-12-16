@@ -88,7 +88,6 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
   }, [loadInvites, search]);
 
   const tierError = (tier: TierRow): string => {
-    if (tier.price_label.length > 40) return "Price label is too long (max 40).";
     const lines = tier.benefits.split("\n").map((l) => l.trim()).filter(Boolean);
     if (lines.some((l) => l.length > 120)) return "Each benefit must be 120 characters or less.";
     return "";
@@ -109,7 +108,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
     try {
       const { tiers: rows } = await call<{ tiers: TierRow[] }>("tiers", {
         action: "update", slot: tier.slot,
-        price_label: tier.price_label, benefits: tier.benefits, active: tier.active === 1,
+        benefits: tier.benefits, active: tier.active === 1,
         benefit_hidden: parseBenefitHidden(tier.benefit_hidden),
       });
       // Merge only the saved tier; keep other cards' unsaved edits (audit M6).

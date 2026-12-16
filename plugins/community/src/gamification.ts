@@ -389,7 +389,7 @@ export async function reviewSubmission(
   { const { notifyQuestDecision } = await import("./email");
     const { getDb: _db } = await import("./store");
     const m = await (await _db()).prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?").bind(sub.user_id, COMMUNITY_ID).first<{email:string}>().catch(()=>null);
-    if (m?.email) void notifyQuestDecision({ userId: sub.user_id, email: m.email, approved: decision==="approved", points: sub.points }).catch(()=>0); }
+    if (m?.email) void notifyQuestDecision({ userId: sub.user_id, email: m.email, approved: decision==="approved", points: sub.points, submissionId }).catch(()=>0); }
   await notify(sub.user_id, reviewerId, "quest_review",
     decision === "approved" ? `quest approved (+${sub.points} pts)` : "quest sent back for revision",
     `${COMMUNITY_PATH}/quests`);

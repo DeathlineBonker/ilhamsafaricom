@@ -5,6 +5,7 @@ import { COMMUNITY_PATH } from "./constants";
 import { api } from "./member-api";
 import { clearMenuPosition, placeMenu } from "./menu-position";
 import { pushEscape } from "./escape-stack";
+import { showToast } from "./toast";
 async function postAction(body: Record<string, unknown>): Promise<Response | null> {
   return api("/api/community/feed", {
     method: "POST",
@@ -20,24 +21,7 @@ export function actionFeedback(res: Response | null, fallback = "Something went 
     location.href = `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(location.pathname + location.search)}`;
     return;
   }
-  const toast = document.createElement("div");
-  toast.setAttribute("role", "status");
-  toast.textContent = fallback;
-  toast.style.cssText = "position:fixed;inset:auto;left:50%;bottom:24px;margin:0;transform:translateX(-50%);z-index:60;background:#1c1a18;color:#fff;padding:12px 18px;border:0;border-radius:999px;font-size:14px;font-weight:600;box-shadow:0 10px 30px rgb(0 0 0/.25);max-width:calc(100vw - 32px);text-align:center";
-  // A body toast can never paint above a native <dialog> top layer.
-  // Popover puts the toast in the top layer too (above the dialog,
-  // survives the dialog closing); fallback mounts inside the open
-  // dialog so it is at least visible while the modal is up.
-  const pop = toast as HTMLElement & { showPopover?: () => void };
-  if (typeof pop.showPopover === "function") {
-    toast.setAttribute("popover", "manual");
-    document.body.appendChild(toast);
-    try { pop.showPopover(); } catch { /* already showing */ }
-  } else {
-    const open = document.querySelectorAll("dialog[open]");
-    (open[open.length - 1] ?? document.body).appendChild(toast);
-  }
-  window.setTimeout(() => toast.remove(), 3600);
+  showToast(fallback);
 }
 export async function errorText(res: Response | null, fallback: string): Promise<string> {
   const data = res ? await res.clone().json().catch(() => null) as { error?: string } | null : null;

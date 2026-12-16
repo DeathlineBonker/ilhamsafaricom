@@ -258,7 +258,7 @@ async function executeSensitive(
 
 export const sensitiveHandlers = {
   async preview_sensitive_action(c: Caller, input: any, ctx: any) {
-    assertWriteScope(ctx, "staff");
+    assertWriteScope(ctx, "owner");
     await assertOwnerCaller(c);
     await rateGate(c);
     const action = input.action as SensitiveAction;
@@ -286,7 +286,7 @@ export const sensitiveHandlers = {
   },
 
   async confirm_sensitive_action(c: Caller, input: any, ctx: any) {
-    assertWriteScope(ctx, "staff");
+    assertWriteScope(ctx, "owner");
     await assertOwnerCaller(c);
     await rateGate(c);
     const db = await getDb();

@@ -9,6 +9,9 @@ import type { PortableText } from "./portable";
 export const DRAFT_TTL_MS = 7 * 24 * 3600 * 1000;
 const PREFIX = "sdq-draft:v2:";
 const LEGACY_PREFIX = "wys-draft:";
+// Pre-account title/lesson drafts: keyed by path/lesson only, so they
+// could belong to another account — deleted, never restored.
+const LEGACY_PREFIXES = [LEGACY_PREFIX, "wys-draft-title:", "sdq-lesson-draft:"];
 
 export interface DraftIdentity {
   /** Signed-in account id; "anon" when unknown (never shared with a real account). */
@@ -42,6 +45,9 @@ export interface DraftEnvelope {
    *  at save). Same envelope, TTL and account binding either way —
    *  one draft system. */
   json?: string;
+  /** Plain-text payload (composer title). Same envelope/TTL/account
+   *  binding — the title rides with the body draft, one system. */
+  text?: string;
 }
 
 /** Parse + validate an envelope; null when malformed/expired. */
@@ -52,7 +58,8 @@ function parseEnvelope(raw: string | null, now: number): DraftEnvelope | null {
     if (parsed?.v !== 2 || typeof parsed.savedAt !== "number"
       || now - parsed.savedAt > DRAFT_TTL_MS || parsed.savedAt > now + 3600_000
       || !(Array.isArray(parsed.pt) && parsed.pt.length)
-        && !(typeof parsed.json === "string" && parsed.json.length > 30)) {
+        && !(typeof parsed.json === "string" && parsed.json.length > 30)
+        && !(typeof parsed.text === "string" && parsed.text.length > 0)) {
       return null;
     }
     return parsed as DraftEnvelope;
@@ -118,6 +125,31 @@ export function loadJsonDraft(
   }
 }
 
+export function saveTextDraft(
+  storage: DraftStorage, key: string, text: string, now = Date.now(),
+): void {
+  try {
+    if (!text) { storage.removeItem(key); return; }
+    const envelope: DraftEnvelope = { v: 2, savedAt: now, text };
+    storage.setItem(key, JSON.stringify(envelope));
+  } catch { /* storage blocked/full: editing still works */ }
+}
+
+export function loadTextDraft(
+  storage: DraftStorage, key: string, now = Date.now(),
+): string | null {
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return null;
+    const envelope = parseEnvelope(raw, now);
+    if (!envelope?.text) { storage.removeItem(key); return null; }
+    return envelope.text;
+  } catch {
+    try { storage.removeItem(key); } catch { /* ignore */ }
+    return null;
+  }
+}
+
 export function clearDraft(storage: DraftStorage, key: string): void {
   try { storage.removeItem(key); } catch { /* ignore */ }
 }
@@ -136,7 +168,7 @@ export function pruneDrafts(storage: DraftStorage, now = Date.now()): number {
       if (k) keys.push(k);
     }
     for (const k of keys) {
-      if (k.startsWith(LEGACY_PREFIX)
+      if (LEGACY_PREFIXES.some((prefix) => k.startsWith(prefix))
         // Pre-D5 lesson drafts were keyed to the shared accountId
         // "admin" — unbound, could be another staff account's draft.
         // Deleted, never restored (same rule as legacy drafts).

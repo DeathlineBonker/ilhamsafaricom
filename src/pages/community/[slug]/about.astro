@@ -6,10 +6,10 @@ import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { communityOwner, countMembers, getCommunityBySlug, membershipStatus } from "../../../../plugins/community/src/store";
-import { listTiers } from "../../../../plugins/community/src/tiers";
+import { listOffers, listTiers } from "../../../../plugins/community/src/tiers";
 import { listReviews, type ReviewSort } from "../../../../plugins/community/src/reviews";
 import { cacheControlFor, communityJsonLd } from "../../../../plugins/community/src/seo";
-import { canReadPublic } from "../../../../plugins/community/src/rules";
+import { canReadPublic, joinPricePromise } from "../../../../plugins/community/src/rules";
 import RichBody from "../../../components/community/RichBody.astro";
 
 const { slug } = Astro.params;
@@ -22,10 +22,9 @@ const reviewSort: ReviewSort = Astro.url.searchParams.get("sort") === "recent" ?
 const memberStatus = user ? await membershipStatus(community.id, user.id) : null;
 const privateGate = !canReadPublic(community, user, memberStatus);
 const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
-const [memberCount, tiers, reviewData, owner] = await Promise.all([countMembers(community.id), listTiers(), privateGate ? Promise.resolve({ reviews: [], average: 0, count: 0 }) : listReviews(false, reviewSort).catch(() => ({ reviews: [], average: 0, count: 0 })), privateGate ? Promise.resolve(null) : communityOwner().catch(() => null)]);
+const [memberCount, tiers, reviewData, owner, offers] = await Promise.all([countMembers(community.id), listTiers(), privateGate ? Promise.resolve({ reviews: [], average: 0, count: 0 }) : listReviews(false, reviewSort).catch(() => ({ reviews: [], average: 0, count: 0 })), privateGate ? Promise.resolve(null) : communityOwner().catch(() => null), listOffers(true).catch(() => [])]);
 const stars = (n: number) => "★".repeat(n) + "☆".repeat(5 - n);
-const standard = tiers.find((t) => t.slot === "standard");
-const priceLine = standard && standard.active === 1 ? (standard.price_label || "Free") : "Paid";
+const priceLine = joinPricePromise(tiers, offers);
 ---
 
 <CommunityLayout
@@ -62,7 +61,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
     </div>
   </div>
   {!privateGate && (
-    <section class="reviews">
+    <section class="reviews cm-card">
       <div class="reviews-head">
         <h3>{reviewData.count} review{reviewData.count === 1 ? "" : "s"}</h3>
         {reviewData.count > 1 && (
@@ -195,7 +194,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
   .about-owner { margin: 10px 0 0; font-size: 14px; font-weight: 600; }
   .about { font-size: 16px; line-height: 1.65; max-width: 62ch; }
   .join { display: flex; align-items: center; justify-content: center; min-height: 48px; box-sizing: border-box; margin-top: 18px; padding: 13px; border-radius: 8px; background: var(--color-highlight); color: #1c1a18; text-decoration: none; font-weight: 750; font-size: 14px; letter-spacing: 0.04em; text-align: center; }
-  .reviews { margin-top: 18px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 22px; }
+  .reviews { margin-top: 18px; padding: 22px; } /* border/radius: .cm-card primitive */
   .reviews-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
   .reviews h3 { margin: 0; font-size: 18px; }
   .reviews-sort { display: flex; gap: 6px; }

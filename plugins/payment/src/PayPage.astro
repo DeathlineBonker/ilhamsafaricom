@@ -211,7 +211,7 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
   .pay-label{font-weight:700;margin:18px 0 8px}
   .pay-methods{display:grid;gap:10px;margin-bottom:16px}
   .pay-method{display:flex;gap:12px;align-items:flex-start;min-height:56px;box-sizing:border-box;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:12px;padding:14px;cursor:pointer}
-  .pay-method input{width:20px;height:20px;flex:0 0 auto;margin-top:2px}
+  .pay-method input{width:20px;height:20px;flex:0 0 auto;margin-top:2px;accent-color:var(--color-highlight,#b7791f)}
   .pay-method:focus-within{outline:2px solid var(--color-highlight,#b7791f);outline-offset:2px}
   .pay-method:has(input:checked){border-color:var(--color-highlight,#b7791f);outline:1px solid var(--color-highlight,#b7791f)}
   .pay-method span{flex:1;min-width:0}.pay-method strong{display:block;overflow-wrap:anywhere}
@@ -226,12 +226,26 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
   .pay-paid{font-size:22px;font-weight:800;color:#1e8449;margin:0 0 6px}
   .pay-error{color:#c0392b;font-weight:600}
   .pay-status{font-size:13px;opacity:.75}
-  .pay-link{display:inline-block;margin-top:12px;font-size:14px}
+  .pay-link{display:inline-flex;align-items:center;min-height:44px;margin-top:12px;font-size:14px}
+  .pay label:has(input[type=file]){display:block;margin:12px 0}
+  .pay input[type=file]{display:block;width:100%;box-sizing:border-box;min-height:44px;margin-top:8px;font-size:16px}
   @media (max-width:640px){
-    .pay{padding:20px 12px 48px}
+    .pay{padding:20px 12px calc(48px + env(safe-area-inset-bottom,0px))}
+    .pay-title{font-size:22px}
     .pay-card{padding:18px 16px;border-radius:12px}
     .pay-btn{width:100%}
     .pay-bank div{flex-direction:column;gap:2px}
     .pay-bank dd{text-align:left}
+  }
+  /* 360 layer: same values as checkout's .co-* skin (stage 10 parity;
+     Pay previously stopped at 640 while checkout tightened further). */
+  @media (max-width:360px){
+    .pay{padding-top:16px}
+    .pay-title{font-size:21px}
+    .pay-card{padding:16px 12px;border-radius:12px}
+    .pay-method{padding:12px 10px;gap:10px;border-radius:10px}
+    .pay-methods{gap:8px}
+    .pay-bank{gap:8px;margin:14px 0}
+    .pay-btn{min-height:48px;padding:12px 14px}
   }
 </style>

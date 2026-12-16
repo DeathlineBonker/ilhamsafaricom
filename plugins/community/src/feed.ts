@@ -1,9 +1,10 @@
 // Feed data door (Slice 2). All feed SQL lives here; pages, the member API
 // route, and plugin moderation routes call these functions only.
-import { COMMUNITY_ID, COMMUNITY_PATH, isStaffRole } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH, isStaffRole, staffRoleSql } from "./constants";
 import { bodyExcerpt, normalizeRichBody } from "./portable";
 import {
   actionLevelAllowed,
+  effectiveGateAllows,
   levelForPoints,
   levelGateMessage,
   postGate,
@@ -19,14 +20,14 @@ import {
   slowmodeRemaining,
   trustAfterApproval,
   normalizeSlowmode,
-  paidBypassesLevelGate,
+  paidBypassesPostingLevelGate,
   TRUST_APPROVALS,
   type Category,
   type CommentRow,
   type PostRow,
 } from "./rules";
 import { assertPlanCanWrite, gateContext, type GateContext } from "./tiers";
-import { assertActiveMember, getDb, logAdmin, chunkBinds, type DeferFn } from "./store";
+import { assertActiveMember, currentOwnerId, getDb, logAdmin, chunkBinds, type DeferFn } from "./store";
 import { assertNotSanctioned, canModerateCategory, isStaffActor, type ActorContext } from "./admin-team";
 import { effectiveTierSql, ownerUserIdSql } from "./schema";
 import { anyQuotaSet, makassarDayBounds, priorityRankSql, quotaForTier } from "./tier-experience";
@@ -435,7 +436,7 @@ async function moderationVerdict(
   // reached the level publish; untrusted paid wait for one approval.
   if (kind === "post" && postingGateLevel(gate) > 0) {
     const gateCtx = ctx ?? await gateContext(author.id).catch(() => null);
-    const paid = !!gateCtx && paidBypassesLevelGate(gateCtx.tier, gateCtx.read_only);
+    const paid = !!gateCtx && paidBypassesPostingLevelGate(gateCtx.tier, gateCtx.read_only);
     if (!paid || trusted) return { status: "published", hold_reason: "" };
     return { status: "pending", hold_reason: "moderation: first posts reviewed" };
   }
@@ -489,7 +490,7 @@ async function assertActionLevel(
   // old shape re-ran gateContext AND a points join here.
   const gateCtx = ctx ?? (action === "post"
     ? await gateContext(author.id).catch(() => null) : null);
-  if (action === "post" && gateCtx && paidBypassesLevelGate(gateCtx.tier, gateCtx.read_only)) return;
+  if (action === "post" && gateCtx && paidBypassesPostingLevelGate(gateCtx.tier, gateCtx.read_only)) return;
   const col = action === "post" ? "posting_gate" : "comment_min_level";
   const row = gateCtx
     ? await db.prepare(`SELECT ${col} AS min_level FROM community WHERE id = ?`)
@@ -522,18 +523,34 @@ async function memberTrust(userId: string): Promise<boolean> {
  *  gated category/post must not leak its existence via a mention
  *  notification. Free/member gates pass for every active member. */
 async function mentionRecipients(
-  memberIds: string[], gate: { tier: string; level: number },
+  memberIds: string[], gate: { tier: string; level: number }, postId?: string,
 ): Promise<string[]> {
   if (!memberIds.length) return [];
   if ((gate.tier === "free" || gate.tier === "member") && gate.level <= 0)
     return memberIds;
+  // Same gate answer as reading the post: tier/level, per-post
+  // override, staff and owner bypass. (Staff truth for OTHER users
+  // is the staff_role record synced at their login — host roles are
+  // only visible for the caller; owner is explicit.)
+  const db = await getDb();
+  const [ownerId, staffRows] = await Promise.all([
+    currentOwnerId().catch(() => null),
+    db.prepare(
+      `SELECT user_id FROM community_memberships
+       WHERE community_id = ? AND status = 'active' AND ${staffRoleSql("staff_role")}
+         AND user_id IN (${memberIds.map(() => "?").join(",")})`,
+    ).bind(COMMUNITY_ID, ...memberIds).all<{ user_id: string }>()
+      .catch(() => ({ results: [] as { user_id: string }[] })),
+  ]);
+  const staffIds = new Set((staffRows.results ?? []).map((r) => r.user_id));
   const checks = await Promise.all(memberIds.map(async (id) => {
-    const ctx = await gateContext(id, { overrides: false }).catch(() => null);
+    if (id === ownerId || staffIds.has(id)) return id;
+    const ctx = await gateContext(id).catch(() => null);
     if (!ctx?.activeMember) return null;
-    const result = resolveGate(
-      [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
-      { loggedIn: true, activeMember: true, tier: ctx.tier, level: ctx.level });
-    return result.allowed ? id : null;
+    return effectiveGateAllows(
+      { tier: gate.tier as never, level: gate.level },
+      { tier: ctx.tier, level: ctx.level,
+        override: !!postId && ctx.overrides.has(`post:${postId}`) }) ? id : null;
   }));
   return checks.filter((id): id is string => !!id);
 }
@@ -543,7 +560,7 @@ async function mentionRecipients(
 async function notifyStoredMentions(opts: {
   actorId: string; body_pt: string | null; kind: "post" | "comment";
   href: string; contentKey: string; gate: { tier: string; level: number };
-  defer?: DeferFn;
+  postId?: string; defer?: DeferFn;
 }): Promise<void> {
   // With a defer context the whole resolve+notify chain leaves the
   // response path; without one it is awaited as before.
@@ -557,7 +574,7 @@ async function notifyStoredMentions(opts: {
   try {
     ids = collectMemberMentions(JSON.parse(opts.body_pt)).map((m) => m.id);
   } catch { return; }
-  const recipients = await mentionRecipients([...new Set(ids)], opts.gate);
+  const recipients = await mentionRecipients([...new Set(ids)], opts.gate, opts.postId);
   await notifyMentions({ actorId: opts.actorId, memberIds: recipients,
     kind: opts.kind, href: opts.href, contentKey: opts.contentKey });
 }
@@ -705,7 +722,7 @@ export async function createPost(
   if (status === "published" && rich.memberIds.length) {
     await sideEffect(opts, (async () => {
       const recipients = await mentionRecipients(rich.memberIds, {
-        tier: categoryGateTier ?? "free", level: categoryGateLevel });
+        tier: categoryGateTier ?? "free", level: categoryGateLevel }, id);
       await notifyMentions({ actorId: author.id, memberIds: recipients,
         kind: "post", href: `${COMMUNITY_PATH}/feed/${slug}`, contentKey: `post:${id}` });
     })());
@@ -816,7 +833,7 @@ export async function createComment(
           `${COMMUNITY_PATH}/feed/${input.post_id}`);
       if (rich.memberIds.length) {
         const gate = postGate(post);
-        const recipients = await mentionRecipients(rich.memberIds, gate);
+        const recipients = await mentionRecipients(rich.memberIds, gate, input.post_id);
         await notifyMentions({ actorId: author.id, memberIds: recipients,
           kind: "comment", href: `${COMMUNITY_PATH}/feed/${input.post_id}`,
           contentKey: `comment:${id}` });
@@ -1226,7 +1243,8 @@ export async function moderate(
     // but never resurrects auto-hidden reported content. Held mentions
     // notify only now that the content is published (ED-19).
     const heldPosts = (await db.prepare(
-      `SELECT p.id, p.slug, p.body_pt, c.gate_tier, c.gate_level
+      `SELECT p.id, p.slug, p.body_pt, p.gate_tier, p.gate_level,
+              c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
          FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id
         WHERE p.community_id = ? AND p.author_id = ? AND p.status = 'pending'`,
     ).bind(COMMUNITY_ID, targetId).all<any>().catch(() => ({ results: [] as any[] }))).results ?? [];
@@ -1242,12 +1260,12 @@ export async function moderate(
     for (const held of heldPosts)
       await notifyStoredMentions({ actorId: targetId, body_pt: held.body_pt,
         kind: "post", href: `${COMMUNITY_PATH}/feed/${held.slug ?? held.id}`,
-        contentKey: `post:${held.id}`, defer: opts.defer,
-        gate: { tier: held.gate_tier ?? "free", level: held.gate_level ?? 0 } });
+        contentKey: `post:${held.id}`, defer: opts.defer, postId: held.id,
+        gate: postGate(held) });
     for (const held of heldComments)
       await notifyStoredMentions({ actorId: targetId, body_pt: held.body_pt,
         kind: "comment", href: `${COMMUNITY_PATH}/feed/${held.post_id}`,
-        contentKey: `comment:${held.id}`, gate: postGate(held), defer: opts.defer });
+        contentKey: `comment:${held.id}`, gate: postGate(held), postId: held.post_id, defer: opts.defer });
     await logAdmin(actor, "moderation.trust", targetId, "", opts.reason ?? "");
   } else if (targetType === "post" || targetType === "comment") {
     const table = targetType === "post" ? "community_posts" : "community_comments";
@@ -1283,7 +1301,7 @@ export async function moderate(
           `Your ${targetType} was restored and is visible again.`, href));
         await notifyStoredMentions({ actorId: row.author_id, body_pt: row.body_pt ?? null,
           kind: targetType, href, contentKey: `${targetType}:${targetId}`,
-          gate: postGate(row), defer: opts.defer });
+          gate: postGate(row), postId: row.post_id, defer: opts.defer });
       }
     } else if (action === "dismiss") {
       // Keep content as-is; reports are reviewed and closed.
@@ -1315,7 +1333,7 @@ export async function moderate(
       if (action === "approve" && row && row.status === "pending")
         await notifyStoredMentions({ actorId: row.author_id, body_pt: row.body_pt ?? null,
           kind: targetType, href, contentKey: `${targetType}:${targetId}`,
-          gate: postGate(row), defer: opts.defer });
+          gate: postGate(row), postId: row.post_id, defer: opts.defer });
       if (row && row.status !== status) {
         const text = action === "approve"
           ? `Your ${targetType} was approved and is now visible.`
@@ -1325,7 +1343,8 @@ export async function moderate(
           const { notifyModerationDecision } = await import("./email");
           const m = await db.prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?")
             .bind(row.author_id, COMMUNITY_ID).first<{ email: string }>().catch(() => null);
-          if (m?.email) await notifyModerationDecision({ userId: row.author_id, email: m.email, decision: text });
+          if (m?.email) await notifyModerationDecision({ userId: row.author_id, email: m.email, decision: text,
+            eventKey: `${targetType}:${targetId}:${action}` });
         })());
       }
     } else if (targetType === "post" && (action === "pin" || action === "unpin")) {
@@ -1537,7 +1556,7 @@ export async function editComment(
     const fresh = row.status === "published"
       ? rich.memberIds.filter((id) => !oldIds.has(id)) : rich.memberIds;
     await sideEffect(opts, (async () => {
-      const recipients = await mentionRecipients(fresh, postGate(row));
+      const recipients = await mentionRecipients(fresh, postGate(row), row.post_id);
       await notifyMentions({ actorId: userId, memberIds: recipients, kind: "comment",
         href: `${COMMUNITY_PATH}/feed/${row.post_id}`, contentKey: `comment:${commentId}` });
     })());
@@ -1595,7 +1614,7 @@ export async function editPost(
     const fresh = row.status === "published"
       ? rich.memberIds.filter((id) => !oldIds.has(id)) : rich.memberIds;
     await sideEffect(opts, (async () => {
-      const recipients = await mentionRecipients(fresh, postGate(row));
+      const recipients = await mentionRecipients(fresh, postGate(row), input.post_id);
       await notifyMentions({ actorId: userId, memberIds: recipients, kind: "post",
         href: `${COMMUNITY_PATH}/feed/${row.slug ?? input.post_id}`,
         contentKey: `post:${input.post_id}` });

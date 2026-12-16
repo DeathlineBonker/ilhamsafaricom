@@ -65,12 +65,12 @@ export function ResourcesTab({ notify, isOwner = false }: {
 
   const setOne = (r: ResourceGateRow, patch: Partial<ResourceGateRow> & { audience?: string }) => {
     const audience = patch.audience
-      ?? (INHERITABLE.includes(r.kind) && r.stored_gate_tier === null && r.gate_mode === "inherit"
-        ? "inherit" : r.gate_tier ?? "member");
+      ?? (INHERITABLE.includes(r.kind) && r.stored_gate_tier === null
+        ? "inherit" : r.stored_gate_tier ?? r.gate_tier ?? "member");
     void apply({
       action: "set", kind: r.kind, id: r.id,
       gate_tier: audience === "inherit" ? null : audience,
-      gate_level: patch.gate_level ?? r.gate_level,
+      gate_level: patch.gate_level ?? r.stored_gate_level ?? r.gate_level,
       gate_read_only: patch.read_only ?? r.read_only ?? false,
     }, `${r.title}: access updated.`);
   };
@@ -150,11 +150,18 @@ export function ResourcesTab({ notify, isOwner = false }: {
                               <Badge variant="muted">{r.status}</Badge>
                             )}
                             {r.read_only && <Badge variant="gold">Read-only</Badge>}
+                            {(r.effective_gate_tier && r.effective_gate_tier !== (r.stored_gate_tier ?? r.effective_gate_tier)
+                              || (r.effective_gate_level ?? 0) !== (r.stored_gate_level ?? 0)) && (
+                              <Badge variant="muted">
+                                Effective: {AUDIENCES.find(([v]) => v === r.effective_gate_tier)?.[1] ?? r.effective_gate_tier}
+                                {(r.effective_gate_level ?? 0) > 0 ? ` · Level ${r.effective_gate_level}+` : ""}
+                              </Badge>
+                            )}
                           </div>
                         </div>
                         <div className="cm-row-actions">
                           <select
-                            value={inheriting ? "inherit" : r.gate_tier ?? "member"}
+                            value={inheriting ? "inherit" : r.stored_gate_tier ?? r.gate_tier ?? "member"}
                             disabled={busy || !isOwner} title={!isOwner ? "Owner only" : undefined}
                             aria-label={`Audience for ${r.title}`}
                             onChange={(e) => setOne(r, { audience: e.target.value })}>
@@ -168,7 +175,7 @@ export function ResourcesTab({ notify, isOwner = false }: {
                             ))}
                           </select>
                           <select
-                            value={r.gate_level}
+                            value={r.stored_gate_level ?? r.gate_level}
                             disabled={busy || inheriting || !isOwner} title={!isOwner ? "Owner only" : undefined}
                             aria-label={`Level for ${r.title}`}
                             onChange={(e) => setOne(r, { gate_level: Number(e.target.value) })}>

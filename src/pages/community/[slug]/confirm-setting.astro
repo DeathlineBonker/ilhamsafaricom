@@ -1,10 +1,11 @@
 ---
 // Critical setting confirmation: emailed link lands here; the change
-// applies only on POST by a signed-in Admin (role 50), so mail scanners
-// prefetching the link cannot trigger it. Token is single-use, 30 min.
+// applies only on POST by the signed-in requester, who must still be
+// the community owner, so mail scanners prefetching the link — or any
+// other admin holding it — cannot trigger it. Token single-use, 30 min.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_SLUG, isAdminRole } from "../../../../plugins/community/src/constants";
-import { getCommunityBySlug, peekSettingConfirmation, applySettingConfirmation } from "../../../../plugins/community/src/store";
+import { currentOwnerId, getCommunityBySlug, peekSettingConfirmation, applySettingConfirmation } from "../../../../plugins/community/src/store";
 export const prerender = false;
 const community = await getCommunityBySlug(Astro.params.slug ?? COMMUNITY_SLUG);
 const user = Astro.locals.user;
@@ -13,13 +14,21 @@ if (!user) return Astro.redirect(`/community/${community.slug}/sign-in`);
 const token = Astro.url.searchParams.get("token") ?? "";
 let message = "";
 let pending = token ? await peekSettingConfirmation(token) : null;
-if (Astro.request.method === "POST") {
+// Bound to requester + current owner: anyone else sees no change
+// details and cannot apply, admin role or not.
+const isRequesterOwner = !!pending && pending.requested_by === user.id
+  && user.id === (await currentOwnerId());
+if (pending && !isRequesterOwner) {
+  message = "This confirmation link belongs to the community owner who requested the change. Sign in as that account to confirm.";
+  pending = null;
+}
+if (Astro.request.method === "POST" && !message) {
   if (!isAdminRole(user.role)) message = "Only the community owner (Admin) can confirm this change.";
   else {
     const applied = await applySettingConfirmation(token, user.id);
     message = applied
       ? `Applied: ${Object.entries(applied).map(([k, v]) => `${k} → ${v}`).join(", ")}.`
-      : "This confirmation link is expired or already used.";
+      : "This confirmation link is expired, already used, or not yours to confirm.";
     pending = null;
   }
 }

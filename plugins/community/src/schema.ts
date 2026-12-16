@@ -119,7 +119,6 @@ const TIER_DDL = [
   `CREATE TABLE IF NOT EXISTS community_tiers (
      community_id TEXT NOT NULL REFERENCES community(id),
      slot TEXT NOT NULL,
-     price_label TEXT NOT NULL DEFAULT '',
      benefits TEXT NOT NULL DEFAULT '',
      active INTEGER NOT NULL DEFAULT 1,
      PRIMARY KEY (community_id, slot)
@@ -286,7 +285,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 34;
+export const SCHEMA_VERSION = 35;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1200,6 +1199,23 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
           await db.prepare(`ALTER TABLE ${table} DROP COLUMN ${column}`).run();
       }
     }
+    // v35 (stages 4-6): stable unsubscribe token (plaintext beside its
+    // hash; the token only flips email prefs, and stability means old
+    // email links keep working), outbox claim stamp for stale-sending
+    // reclaim, and grant idempotency scoped per member (the old unique
+    // index let one member's source_ref block another member's grant).
+    // Henry decision: price_label deleted fully — the one price
+    // promise derives from sold ladder + offers (joinPricePromise).
+    if (await hasColumn("community_tiers", "price_label"))
+      await db.prepare("ALTER TABLE community_tiers DROP COLUMN price_label").run();
+    await addColumn("community_notification_prefs", "unsubscribe_token", "unsubscribe_token TEXT");
+    await addColumn("community_email_outbox", "claimed_at", "claimed_at TEXT");
+    await db.prepare("DROP INDEX IF EXISTS idx_entitlement_grants_source_ref").run();
+    await db.prepare(
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_entitlement_grants_source_ref
+         ON community_entitlement_grants (community_id, user_id, source, source_ref)
+         WHERE source_ref IS NOT NULL`,
+    ).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

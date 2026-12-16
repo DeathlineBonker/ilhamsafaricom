@@ -3,7 +3,7 @@
 // opening each resource, and plan benefits derived from real gates.
 import { COMMUNITY_ID } from "./constants";
 import {
-  derivedBenefits, gateForResource, normalizeGateInput,
+  derivedBenefits, effectiveGate, gateForResource, normalizeGateInput, postGate,
   type DerivedBenefits, type GateTier, type ResourceGateRow, type ResourceKind,
   type TierSlot,
 } from "./rules";
@@ -18,16 +18,66 @@ const TABLES: Record<ResourceKind, string> = {
 
 export interface ResourceList { resources: ResourceGateRow[]; benefits: Record<TierSlot, DerivedBenefits> }
 
+
+/**
+ * One matrix row with the EFFECTIVE gate — the same answer the read
+ * path gives. Post = stricter-of post/category (postGate), lesson =
+ * course→module→lesson chain (effectiveGate), category null = free,
+ * quest/event/course null = member. gate_tier/gate_level carry the
+ * effective values (benefits derive from them); stored_* carry the
+ * raw values the matrix select edits. Previously the matrix showed
+ * the post's own (possibly wider) gate and lessons ignored their
+ * module, so Plans promised what the gate would refuse (and hid
+ * what it would allow).
+ */
+export function resourceGateRow(kind: ResourceKind, r: any): ResourceGateRow {
+  const course = { gate_tier: r.course_gate_tier ?? null,
+    gate_level: r.course_gate_level ?? 0, gate_mode: r.course_gate_mode ?? "custom" };
+  const module = r.module_id
+    ? { gate_tier: r.module_gate_tier ?? null,
+        gate_level: r.module_gate_level ?? 0, gate_mode: r.module_gate_mode ?? "inherit" }
+    : null;
+  let gate: { tier: string; level: number };
+  let parentTier: string | null = null;
+  if (kind === "post") gate = postGate(r);
+  else if (kind === "lesson") {
+    gate = effectiveGate([course, ...(module ? [module] : []), r]);
+    parentTier = effectiveGate([course, ...(module ? [module] : [])]).tier;
+  } else if (kind === "module") {
+    gate = effectiveGate([course, r]);
+    parentTier = effectiveGate([course]).tier;
+  } else if (kind === "course") gate = effectiveGate([r]);
+  else if (kind === "category")
+    gate = gateForResource({ gate_tier: r.gate_tier ?? "free", gate_level: r.gate_level });
+  else gate = gateForResource(r); // quest/event: null = member
+  return {
+    kind, id: r.id, title: r.title,
+    gate_tier: gate.tier, gate_level: gate.level,
+    effective_gate_tier: gate.tier, effective_gate_level: gate.level,
+    stored_gate_tier: r.gate_tier ?? null,
+    stored_gate_level: r.gate_level ?? 0,
+    gate_mode: r.gate_mode ?? "custom",
+    read_only: kind === "category" ? r.gate_read_only === 1 : undefined,
+    status: r.status ?? "published", ends_at: r.ends_at ?? null,
+    parent_gate_tier: parentTier,
+  } as ResourceGateRow;
+}
+
 export async function listResources(): Promise<ResourceList> {
   const db = await getDb();
   const [courses, modules, lessons, quests, events, categories, posts, quotaRow] = await Promise.all([
     db.prepare(`SELECT id, title, gate_tier, gate_level, gate_mode, status FROM community_courses
       WHERE community_id = ? ORDER BY sort_order, created_at`).bind(COMMUNITY_ID).all<any>(),
-    db.prepare(`SELECT m.id, m.title, m.gate_tier, m.gate_level, m.gate_mode, c.status, c.gate_tier AS parent_gate_tier
+    db.prepare(`SELECT m.id, m.title, m.gate_tier, m.gate_level, m.gate_mode, c.status,
+        c.gate_tier AS course_gate_tier, c.gate_level AS course_gate_level, c.gate_mode AS course_gate_mode
       FROM community_modules m JOIN community_courses c ON c.id = m.course_id
       WHERE m.community_id = ? ORDER BY m.sort_order, m.created_at`).bind(COMMUNITY_ID).all<any>(),
-    db.prepare(`SELECT l.id, l.title, l.gate_tier, l.gate_level, l.gate_mode, c.status, c.gate_tier AS parent_gate_tier
+    db.prepare(`SELECT l.id, l.title, l.gate_tier, l.gate_level, l.gate_mode, c.status,
+        c.gate_tier AS course_gate_tier, c.gate_level AS course_gate_level, c.gate_mode AS course_gate_mode,
+        m.gate_tier AS module_gate_tier, m.gate_level AS module_gate_level, m.gate_mode AS module_gate_mode,
+        l.module_id AS module_id
       FROM community_lessons l JOIN community_courses c ON c.id = l.course_id
+      LEFT JOIN community_modules m ON m.id = l.module_id
       WHERE l.community_id = ? ORDER BY l.sort_order, l.created_at`).bind(COMMUNITY_ID).all<any>(),
     db.prepare(`SELECT id, title, gate_tier, gate_level, status FROM community_quests
       WHERE community_id = ? ORDER BY created_at DESC`).bind(COMMUNITY_ID).all<any>(),
@@ -48,18 +98,7 @@ export async function listResources(): Promise<ResourceList> {
       .bind(COMMUNITY_ID).first<TierQuotas>().catch(() => null),
   ]);
   const rows = (kind: ResourceKind, list: any[] | undefined): ResourceGateRow[] =>
-    (list ?? []).map((r) => ({
-      kind, id: r.id, title: r.title,
-      gate_tier: kind === "post" ? (r.gate_tier ?? r.category_gate_tier ?? "free")
-        : (r.gate_tier ?? gateForResource(r).tier),
-      gate_level: kind === "post" && !r.gate_tier ? (r.category_gate_level ?? 0) : (r.gate_level ?? 0),
-      gate_mode: r.gate_mode ?? "custom",
-      read_only: kind === "category" ? r.gate_read_only === 1 : undefined,
-      status: r.status ?? "published", ends_at: r.ends_at ?? null, parent_gate_tier: r.parent_gate_tier ?? null,
-      // Raw stored gate (null = inherit) so the matrix can show it.
-      ...(kind === "post" || kind === "module" || kind === "lesson"
-        ? { stored_gate_tier: r.gate_tier ?? null } : {}),
-    } as ResourceGateRow));
+    (list ?? []).map((r) => resourceGateRow(kind, r));
   const resources = [
     ...rows("course", courses.results), ...rows("module", modules.results),
     ...rows("lesson", lessons.results), ...rows("quest", quests.results),

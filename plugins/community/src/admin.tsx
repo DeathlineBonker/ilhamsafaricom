@@ -19,6 +19,7 @@ const SettingsTab = lazy(() => import("./admin/SettingsTab").then((m) => ({ defa
 import type { CommunitySummary } from "./rules";
 import { COMMUNITY_PATH, isStaffRole } from "./constants";
 import { MANAGE_TABS as TABS, visibleManageGroups } from "./manage-nav";
+import { showToast } from "./toast";
 
 function parseHash(): { tab: string; selection: string; params: string } {
   const [path, params = ""] = window.location.hash.replace("#", "").split("?");
@@ -48,7 +49,6 @@ export function CommunityAdmin(props: {
   // Role-aware tabs (audit M17): summary needs plugins:manage; an Editor
   // moderator only has comments:moderate, so probe and show Overview only.
   const [moderatorOnly, setModeratorOnly] = useState(false);
-  const [toast, setToast] = useState("");
   // Keep-alive (Stage 8 perf): visited tabs stay mounted (hidden) so
   // switching back never refetches. Per-tab selection/params are kept so a
   // hidden tab never receives another tab's selection.
@@ -62,25 +62,9 @@ export function CommunityAdmin(props: {
   const routeRef = useRef(route);
   routeRef.current = route;
   const [dialog, ask] = useConfirm();
-  const toastTimer = useRef<number | undefined>(undefined);
-  const toastRef = useRef<HTMLParagraphElement>(null);
-  const notify = (msg: string) => {
-    setToast(msg);
-    window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(""), 3200);
-  };
-  // Toast in the top layer (same system as the member toast): a plain
-  // fixed element sits under an open native <dialog>, so copy/save
-  // confirmations fired while a modal was up were invisible.
-  useEffect(() => {
-    const el = toastRef.current;
-    if (!toast || !el) return;
-    const pop = el as HTMLElement & { showPopover?: () => void; hidePopover?: () => void };
-    if (typeof pop.showPopover !== "function") return;
-    el.setAttribute("popover", "manual");
-    try { pop.showPopover(); } catch { /* already showing */ }
-    return () => { try { pop.hidePopover?.(); } catch { /* already hidden */ } };
-  }, [toast]);
+  // One toast implementation (toast.ts, shared with member surfaces):
+  // popover top layer so confirmations paint above an open dialog.
+  const notify = (msg: string) => showToast(msg);
   const onDirtyChange = (dirty: boolean) => { dirtyRef.current = dirty; };
 
   const navigate = (tab: string, selection = "") => {
@@ -145,7 +129,6 @@ export function CommunityAdmin(props: {
     <div className="cm-root">
       <style>{css}</style>
       {dialog}
-      {toast && <p ref={toastRef} className="cm-toast" role="status">{toast}</p>}
       <header className="cm-manage-head">
         <a className="cm-manage-back" href={COMMUNITY_PATH}>← Back to community</a>
         <div className="cm-manage-title">

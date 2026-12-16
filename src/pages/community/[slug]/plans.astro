@@ -4,7 +4,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { longDate } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, formatIdr, tierRank, isStaffRole } from "../../../../plugins/community/src/constants";
-import { PLAN_PERIODS, TIER_LABELS, annualFreeMonths, availablePlanPeriods, canReadInside, planBenefitLines, soldPlanSlots, visiblePlanSlots, type PlanPeriodKey } from "../../../../plugins/community/src/rules";
+import { PLAN_PERIODS, TIER_LABELS, annualFreeMonths, availablePlanPeriods, canReadInside, planBenefitLines, soldPlanSlots, trialConfigFrom, visiblePlanSlots, type PlanPeriodKey } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement, trialClaimed } from "../../../../plugins/community/src/tiers";
 import { planBenefits } from "../../../../plugins/community/src/resources";
@@ -60,16 +60,14 @@ const priceLabel = (slot: string, period: PeriodKey): { main: string; sub?: stri
   if (!o) return { main: "—" };
   return { main: rp(o.price_idr) };
 };
-const freeMonths = Math.max(0, ...["premium","vip"].map(slot=>{
-  const m=offerFor(slot,"monthly"), a=offerFor(slot,"annual");
-  return m&&a?annualFreeMonths(m.price_idr,a.price_idr):0;}));
+// Badge promise must hold for every sold slot with an annual offer:
+// the minimum, never the max across tiers.
+const annualSavings = soldSlots.filter(slot=>offerFor(slot,"annual"))
+  .map(slot=>{ const m=offerFor(slot,"monthly"), a=offerFor(slot,"annual");
+    return m&&a?annualFreeMonths(m.price_idr,a.price_idr):0; });
+const freeMonths = annualSavings.length ? Math.min(...annualSavings) : 0;
 const annualBadge = freeMonths>=0.5 ? `${freeMonths % 1 ? freeMonths.toFixed(1) : freeMonths} months free` : "";
-const trialWanted = (community.trial_tier === "vip" ? "vip" : "premium") as "premium"|"vip";
-const trialTier = soldSlots.includes(trialWanted) ? trialWanted
-  : trialWanted === "vip" && soldSlots.includes("premium") ? "premium" : trialWanted;
-const trialCfg = { enabled: community.trial_enabled !== 0 && soldSlots.includes(trialTier),
-  tier: trialTier,
-  days: [3,7,14].includes(community.trial_days ?? 7) ? community.trial_days! : 7 };
+const trialCfg = trialConfigFrom(community, tiers);
 const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? "Extend" : tierRank(slot)>tierRank(current) ? "Upgrade" : "Downgrade";
 // One benefit list everywhere: tier-labelled count summary selected
 // by the owner, manual lines additional below. Most popular stays.

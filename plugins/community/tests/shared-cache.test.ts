@@ -34,7 +34,8 @@ describe("shared cache", () => {
   test("malformed payload is miss", () => {
     expect(parseShared("nope")).toBeNull();
     expect(parseShared("42")).toBeNull();
-    expect(parseShared('{"a":1}')).toEqual({ a: 1 });
+    expect(parseShared('{"a":1}')).toBeNull(); // legacy pre-envelope: unknown age = miss
+    expect(parseShared('{"at":5,"value":{"a":1}}')).toEqual({ at: 5, value: { a: 1 } });
   });
   test("loader once, then memo/KV hit", async () => {
     clearSharedMemo();

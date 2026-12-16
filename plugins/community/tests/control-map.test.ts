@@ -1,9 +1,9 @@
 // @ts-ignore
 import { describe, expect, test } from "bun:test";
-import { annualFreeMonths, inviteInputSchema, normalizeSlowmode, paidBypassesLevelGate, updateInputSchema } from "../src/rules";
+import { annualFreeMonths, inviteInputSchema, normalizeSlowmode, paidBypassesPostingLevelGate, updateInputSchema } from "../src/rules";
 import { checkSpam, parseWatchedWords } from "../src/spam";
 describe("control map",()=>{
- test("paid bypass level only",()=>{expect(paidBypassesLevelGate("premium")).toBe(true);expect(paidBypassesLevelGate("vip",true)).toBe(false);expect(paidBypassesLevelGate("standard")).toBe(false);});
+ test("paid bypass posting level gate only",()=>{expect(paidBypassesPostingLevelGate("premium")).toBe(true);expect(paidBypassesPostingLevelGate("vip",true)).toBe(false);expect(paidBypassesPostingLevelGate("standard")).toBe(false);});
  test("trial/watched/broadcast presets",()=>{const p=updateInputSchema.parse({name:"x",description:"",trial_days:14,trial_tier:"vip",broadcast_min_interval_hours:168});expect(p.trial_days).toBe(14);expect(()=>updateInputSchema.parse({name:"x",description:"",trial_days:5})).toThrow();});
  test("slowmode preset lock",()=>{expect(normalizeSlowmode(300)).toBe(300);expect(normalizeSlowmode(123)).toBe(0);});
  test("invite 0 never",()=>{expect(inviteInputSchema.parse({action:"create",expires_days:0}).expires_days).toBe(0);});

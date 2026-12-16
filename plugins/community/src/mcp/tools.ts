@@ -343,24 +343,31 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
   }).strict(),
 };
 
-/** Route permission per write tool. Host RBAC: content:create is
- *  Contributor (role 20), plugins:manage is Admin (role 50); handlers
- *  additionally enforce active-member / staff / owner. */
+/** Route permission per write tool, matched to the handler promise.
+ *  Host RBAC (verified @emdash-cms/auth rbac.ts): content:read =
+ *  Subscriber (10, the ordinary member role), content:create =
+ *  Contributor (20 = community staff threshold), plugins:manage =
+ *  Admin (50). Member writes therefore use content:read and the
+ *  handler enforces active membership (same gate as the web);
+ *  staff writes use content:create and the handler enforces staff;
+ *  owner-sensitive tools stay plugins:manage + owner handler gate.
+ *  Previously member tools required Contributor and staff tools
+ *  Admin, so ordinary members/staff could never call them. */
 export const writePermissions: Record<WriteTool, string> = {
-  create_post: "content:create",
-  create_comment: "content:create",
-  toggle_like: "content:create",
-  rsvp_event: "content:create",
-  submit_quest: "content:create",
-  mark_lesson_done: "content:create",
-  update_email_preferences: "content:create",
-  moderate: "plugins:manage",
-  pin_post: "plugins:manage",
-  create_event: "plugins:manage",
-  create_course: "plugins:manage",
-  create_quest: "plugins:manage",
-  create_category: "plugins:manage",
-  create_announcement_draft: "plugins:manage",
+  create_post: "content:read",
+  create_comment: "content:read",
+  toggle_like: "content:read",
+  rsvp_event: "content:read",
+  submit_quest: "content:read",
+  mark_lesson_done: "content:read",
+  update_email_preferences: "content:read",
+  moderate: "content:create",
+  pin_post: "content:create",
+  create_event: "content:create",
+  create_course: "content:create",
+  create_quest: "content:create",
+  create_category: "content:create",
+  create_announcement_draft: "content:create",
   preview_sensitive_action: "plugins:manage",
   confirm_sensitive_action: "plugins:manage",
 };
