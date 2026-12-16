@@ -168,12 +168,30 @@ const isStaff = isStaffRole(user?.role);
       const durSel = document.querySelector(`[data-tier-duration="${sel.dataset.tierAssign}"]`) as HTMLSelectElement | null;
       const durationDays = durSel?.value === "lifetime" ? null : Number(durSel?.value ?? 30);
       const durLabel = durationDays === null ? "lifetime" : `${durationDays} days`;
-      const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
-      if (!(await confirmDialog({ title: sel.value === "standard"
-        ? "Reset this member to Standard?"
-        : `Grant ${label} for ${durLabel}?`,
-        body: sel.value === "standard" ? "All paid access is revoked." : "A lower grant never removes higher active access.",
-        confirmLabel: "Confirm" }))) {
+      const { confirmDialog, choiceDialog } = await import("../../../../plugins/community/src/confirm-dialog");
+      // One honest semantics, matching the server (P0-B): Standard is
+      // scheduled at the current plan's expiry by default and paid
+      // access is kept until then; ending paid access now is a
+      // separate explicit choice. A scheduled paid plan behind the
+      // current one is never silently dropped (P0-A): scheduling
+      // Standard over it is refused by the server with an
+      // explanation, and "now" says it ends that plan too.
+      let mode: "scheduled" | "immediate" = "scheduled";
+      if (sel.value === "standard") {
+        const choice = await choiceDialog({
+          title: "Move this member to Standard?",
+          body: "By default Standard is scheduled when the current paid plan expires — paid access is kept until then. If a paid plan is already scheduled after that, scheduling Standard is refused so it is not lost. Ending paid access now also ends any scheduled paid plan.",
+          confirmLabel: "Schedule at expiry",
+          altLabel: "End paid access now",
+          altDanger: true,
+        });
+        if (choice === "cancel") { sel.value = previous; return; }
+        mode = choice === "alt" ? "immediate" : "scheduled";
+      } else if (!(await confirmDialog({
+        title: `Grant ${label} for ${durLabel}?`,
+        body: "Same plan extends from its expiry; a lower plan is scheduled after the current expiry. If this would drop a scheduled paid plan, the server refuses and explains instead of overwriting it.",
+        confirmLabel: "Confirm",
+      }))) {
         sel.value = previous;
         return;
       }
@@ -181,12 +199,14 @@ const isStaff = isStaffRole(user?.role);
       try {
         const res = await api("/_emdash/api/plugins/community/tiers", {
           method: "POST",
-                    body: JSON.stringify({ action: "assign", user_id: sel.dataset.tierAssign, slot: sel.value, duration_days: durationDays }),
+                    body: JSON.stringify({ action: "assign", user_id: sel.dataset.tierAssign, slot: sel.value, duration_days: durationDays, mode }),
         });
         const doc = (await res.json().catch(() => null)) as { success?: boolean; error?: { message?: string } } | null;
         if (!res.ok || !doc?.success) throw new Error(doc?.error?.message || `Request failed (${res.status})`);
         previous = sel.value;
-        if (status) status.textContent = "Tier updated.";
+        if (status) status.textContent = sel.value !== "standard" ? "Tier updated."
+          : mode === "immediate" ? "Paid access ended — Standard now."
+          : "Standard scheduled at the current plan's expiry.";
       } catch (e) {
         sel.value = previous;
         if (status) status.textContent = e instanceof Error ? e.message : "Could not update tier.";

@@ -560,6 +560,12 @@ export interface PlanTransitionInput {
   price_idr?: number | null;
   /** Downgrades only: scheduled (default) or immediate forfeit. */
   mode?: "scheduled" | "immediate";
+  /** Explicit confirmation to discard an existing scheduled paid
+   *  plan (pending Premium/VIP). Without it, a transition that would
+   *  drop/replace that plan is rejected — never silently overwritten
+   *  (P0-A). Assigning Standard immediately is the other explicit
+   *  reset and needs no flag. */
+  replace_pending?: boolean;
   old_daily_price?: number | null;
   new_daily_price?: number | null;
 }
@@ -579,8 +585,116 @@ export interface PlanTransition {
 }
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-/** The one plan transition: renew / upgrade-with-credit / downgrade. */
+export interface ScheduledPaidPlan {
+  tier: TierSlot; duration_days: number | null;
+  starts_at: string | null; price_idr: number | null;
+}
+/** The scheduled paid-tier plan waiting behind the current one
+ *  (e.g. Premium bought to start when VIP expires), or null. A
+ *  pending Standard is free and needs no protection. */
+export function scheduledPaidPlan(
+  planRaw: PlanState, now = new Date(),
+): ScheduledPaidPlan | null {
+  const plan = resolvePlan(planRaw, now);
+  if (!plan.pending_tier || tierRank(plan.pending_tier) === 0) return null;
+  return { tier: plan.pending_tier, duration_days: plan.pending_duration_days,
+    starts_at: plan.pending_starts_at, price_idr: plan.pending_price_idr };
+}
+/** Member/admin-facing description of the scheduled paid plan. */
+export function pendingPaidPlanWarning(
+  planRaw: PlanState, now = new Date(),
+): string | null {
+  const pending = scheduledPaidPlan(planRaw, now);
+  if (!pending) return null;
+  const length = pending.duration_days === null ? "lifetime" : `${pending.duration_days} days`;
+  const starts = pending.starts_at ? ` starting ${longDate(pending.starts_at)}` : "";
+  const paid = pending.price_idr ? ` (${formatIdr(pending.price_idr)} paid)` : "";
+  return `A scheduled ${TIER_LABELS[pending.tier]} plan (${length}${starts})${paid} is already in place.`;
+}
+
+/** P0-A guard: a scheduled paid plan is never silently dropped.
+ *  Lossless outcomes pass (kept as-is, shifted to the new expiry on
+ *  a same-plan extend, or replaced by a longer plan of the same
+ *  tier); anything else throws unless the caller explicitly
+ *  confirmed replacement (replace_pending) or an immediate Standard
+ *  reset (explicit_reset), in which case the explanation says the
+ *  scheduled plan is removed. Also applied to checkout snapshots at
+ *  fulfillment, where the plan may have changed since checkout. */
+export function assertPendingPaidPlanKept(
+  currentRaw: PlanState, transition: PlanTransition,
+  opts: { replace_pending?: boolean; explicit_reset?: boolean; now?: Date } = {},
+): PlanTransition {
+  const now = opts.now ?? new Date();
+  const current = resolvePlan(currentRaw, now);
+  const pending = scheduledPaidPlan(current, now);
+  if (!pending) return transition;
+  const kept = transition.pending_tier === pending.tier
+    && (transition.pending_duration_days === null
+      || (pending.duration_days !== null
+        && transition.pending_duration_days >= pending.duration_days));
+  if (kept) {
+    const longer = transition.pending_duration_days === null
+      ? pending.duration_days !== null
+      : pending.duration_days !== null
+        && transition.pending_duration_days > pending.duration_days;
+    return longer
+      ? { ...transition, explanation: `${transition.explanation} This replaces the scheduled ${TIER_LABELS[pending.tier]} plan (${pending.duration_days} days) with a longer one.` }
+      : transition;
+  }
+  if (opts.replace_pending || opts.explicit_reset)
+    return { ...transition,
+      explanation: `${transition.explanation} The scheduled ${TIER_LABELS[pending.tier]} plan is removed.` };
+  // Same-plan extend: the scheduled plan simply starts later.
+  if (!transition.pending_tier && transition.tier === current.tier
+      && transition.expires_at && current.expires_at
+      && transition.expires_at > current.expires_at)
+    return { ...transition,
+      pending_tier: pending.tier, pending_duration_days: pending.duration_days,
+      pending_starts_at: transition.expires_at, pending_price_idr: pending.price_idr,
+      explanation: `${transition.explanation} Your scheduled ${TIER_LABELS[pending.tier]} plan then starts ${longDate(transition.expires_at)}.` };
+  // No-op (e.g. lifetime already active): keep the scheduled plan.
+  if (transition.action === "noop" && transition.tier === current.tier)
+    return { ...transition,
+      pending_tier: pending.tier, pending_duration_days: pending.duration_days,
+      pending_starts_at: pending.starts_at, pending_price_idr: pending.price_idr };
+  throw new Error(`${pendingPaidPlanWarning(current, now)} `
+    + "This change would remove it, so it was not applied. "
+    + "Cancel the scheduled plan on Plans first if you really want to replace it.");
+}
+
+/** The one plan transition: renew / upgrade-with-credit / downgrade.
+ *  Guarded by assertPendingPaidPlanKept: no grant path (payment,
+ *  referral, trial, invite, assign, bulk) can silently overwrite a
+ *  scheduled paid plan. */
 export function planTransition(
+  currentRaw: PlanState, incoming: PlanTransitionInput, now = new Date(),
+): PlanTransition {
+  const current = resolvePlan(currentRaw, now);
+  const pending = scheduledPaidPlan(current, now);
+  // Re-scheduling the same tier for no longer than the scheduled
+  // plan adds nothing and would consume the new grant (e.g. a
+  // referral reward) for zero gain: reject so the grant stays
+  // claimable later instead of replacing paid time with itself.
+  if (pending && !incoming.replace_pending && incoming.mode !== "immediate"
+      && incoming.tier === pending.tier
+      && tierRank(incoming.tier) < tierRank(current.tier)) {
+    const duration = requireExplicitDuration(incoming.duration_days);
+    const longer = duration === null ? pending.duration_days !== null
+      : pending.duration_days !== null && duration > pending.duration_days;
+    if (!longer)
+      throw new Error(`${pendingPaidPlanWarning(current, now)} `
+        + `Scheduling ${TIER_LABELS[incoming.tier]} again for `
+        + `${duration === null ? "lifetime" : `${duration} days`} would replace it `
+        + "without adding time, so it was not applied. "
+        + "Cancel the scheduled plan on Plans first if you really want to replace it.");
+  }
+  return assertPendingPaidPlanKept(current,
+    planTransitionRaw(current, incoming, now),
+    { replace_pending: incoming.replace_pending, now,
+      explicit_reset: incoming.tier === "standard" && incoming.mode === "immediate" });
+}
+
+function planTransitionRaw(
   currentRaw: PlanState, incoming: PlanTransitionInput, now = new Date(),
 ): PlanTransition {
   const current = resolvePlan(currentRaw, now);
@@ -693,6 +807,10 @@ export function replayPlanGrants(
     try {
       const current = resolvePlan(state, at);
       state = planTransition(current, {
+        // Replay reconstructs the ledger as it was applied, including
+        // a grant that historically superseded a scheduled plan;
+        // the P0-A guard governs new grants, not history.
+        replace_pending: true,
         tier: asTier(g.tier), duration_days: g.duration_days,
         price_idr: g.amount_idr ?? null,
         old_daily_price: dailyPrice(current.price_idr, current.duration_days)

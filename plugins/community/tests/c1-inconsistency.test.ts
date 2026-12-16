@@ -47,7 +47,7 @@ describe("C1 MCP write rate limit (§3.4)", () => {
     expect(write).toContain("await rateGate(c, kind)");
     expect(write).toContain('await memberGate(c, ctx, "like")');
     expect(write.match(/await memberGate\(c, ctx\)/g)).toHaveLength(6);
-    expect(write.match(/await staffGate\(c, ctx\)/g)).toHaveLength(7);
+    expect(write.match(/await staffGate\(c, ctx\)/g)).toHaveLength(21);
     const sensitive = src("plugins/community/src/mcp/sensitive.ts");
     expect(sensitive.match(/await rateGate\(c\)/g)).toHaveLength(2);
     // Same buckets as the web API route.
