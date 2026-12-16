@@ -50,9 +50,10 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
     // Centered like composer/report dialogs, not anchored top-left:
     // explicit fixed+inset+margin auto (UA dialog centering is not
     // relied on), fit-content height so margin auto centers vertically.
-    expect(layout).toContain(
-      ".cm__settings{position:fixed;left:50%;top:50%;translate:-50% -50%;margin:0;height:fit-content;",
-    );
+    // Centering is single-source: the global .cm dialog rule only;
+    // per-surface translate doubled the offset and shifted modals up-left.
+    expect(layout).toContain(":global(.cm dialog){position:fixed;left:50%;top:50%;translate:-50% -50%");
+    expect(layout.match(/translate:-50% -50%/g)).toHaveLength(1);
   });
 
   test("MR-12 image lightbox", () => {

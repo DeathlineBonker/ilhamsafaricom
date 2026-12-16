@@ -1,7 +1,8 @@
 /** In-page confirm modal replacing native confirm() (invisible to
  *  automation, unstyled, and inconsistent across surfaces). Centered
- *  with explicit translate — never relies on UA dialog margin:auto,
- *  which the global margin reset breaks (top-left anchoring bug). */
+ *  Centering is owned solely by the global .cm dialog rule in
+ *  CommunityLayout; this file sets size/appearance only and mounts
+ *  inside .cm so that rule applies. */
 export function confirmDialog(opts: {
   title: string; body?: string; confirmLabel?: string; cancelLabel?: string; danger?: boolean;
 }): Promise<boolean> {
@@ -10,7 +11,6 @@ export function confirmDialog(opts: {
     dlg.className = "cm-confirm";
     dlg.setAttribute("aria-label", opts.title);
     dlg.style.cssText = [
-      "position:fixed", "left:50%", "top:50%", "translate:-50% -50%", "margin:0",
       "width:min(420px,calc(100vw - 32px))", "max-height:calc(100dvh - 32px)",
       "overflow-y:auto", "overscroll-behavior:contain", "box-sizing:border-box",
       "border:0", "border-radius:16px", "padding:24px",
@@ -39,7 +39,7 @@ export function confirmDialog(opts: {
     ok.style.cssText = `min-height:44px;padding:10px 18px;border-radius:8px;border:0;font:inherit;font-weight:700;cursor:pointer;${opts.danger ? "background:#c0392b;color:#fff" : "background:var(--color-highlight,#e8c15a);color:#1c1a18"}`;
     row.appendChild(cancel); row.appendChild(ok);
     dlg.appendChild(row);
-    document.body.appendChild(dlg);
+    (document.querySelector(".cm") ?? document.body).appendChild(dlg);
     const done = (v: boolean) => { dlg.close(); dlg.remove(); resolve(v); };
     cancel.addEventListener("click", () => done(false));
     ok.addEventListener("click", () => done(true));

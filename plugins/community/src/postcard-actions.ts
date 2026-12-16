@@ -45,7 +45,7 @@ export function pickReportReason(): Promise<string | null> {
   return new Promise((resolve) => {
     const dialog = document.createElement("dialog");
     dialog.setAttribute("aria-label", "Report content");
-    dialog.style.cssText = "position:fixed;left:50%;top:50%;translate:-50% -50%;margin:0;height:fit-content;max-height:calc(100dvh - 32px);overflow-y:auto;box-sizing:border-box;border:1px solid rgb(0 0 0/.15);border-radius:16px;padding:20px;max-width:min(400px,calc(100vw - 32px));width:100%";
+    dialog.style.cssText = "height:fit-content;max-height:calc(100dvh - 32px);overflow-y:auto;box-sizing:border-box;border:1px solid rgb(0 0 0/.15);border-radius:16px;padding:20px;max-width:min(400px,calc(100vw - 32px));width:100%";
     const title = document.createElement("h3");
     title.textContent = "Report to moderators";
     title.style.cssText = "margin:0 0 6px;font-size:17px";
@@ -68,7 +68,7 @@ export function pickReportReason(): Promise<string | null> {
     cancel.addEventListener("click", () => { dialog.close(); dialog.remove(); resolve(null); });
     dialog.appendChild(list); dialog.appendChild(cancel);
     dialog.addEventListener("cancel", () => { dialog.remove(); resolve(null); });
-    document.body.appendChild(dialog);
+    (document.querySelector(".cm") ?? document.body).appendChild(dialog);
     dialog.showModal();
   });
 }
