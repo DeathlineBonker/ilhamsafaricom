@@ -734,6 +734,8 @@ export interface TierRow {
   price_label: string;
   price_idr: number;
   benefits: string;
+  /** JSON array of hidden system-benefit categories (owner-selected). */
+  benefit_hidden: string;
   active: number;
   member_count: number;
 }
@@ -749,6 +751,7 @@ export const tierInputSchema = z.object({
       && v.split("\n").every((l) => l.trim().length <= 120),
     "max 8 benefit lines, 120 characters each").optional(),
   active: z.boolean().optional(),
+  benefit_hidden: z.array(z.enum(["courses", "categories", "quests", "events", "feed", "quota_priority"])).max(6).optional(),
   user_id: z.string().max(80).optional(),
   resource_type: z.string().trim().max(40).optional(),
   resource_id: z.string().trim().max(80).optional(),
@@ -891,6 +894,9 @@ export interface DerivedBenefits {
   counts: Record<ResourceKind, number>;
   names: Record<ResourceKind, string[]>;
   lines: string[];
+  levelGated?: Record<ResourceKind, boolean>;
+  /** Quota/priority lines from real config (tier-experience). */
+  experience?: string[];
 }
 const BENEFIT_LABEL: Record<ResourceKind, [string, string]> = {
   course: ["course", "courses"], module: ["module", "modules"], lesson: ["lesson", "lessons"],
@@ -932,9 +938,65 @@ export function derivedBenefits(
         ? `${n} ${n === 1 ? one : many} included${note}`
         : `${n} ${n === 1 ? one : many} included: ${shown}${more}${note}`);
     }
-    out[slot] = { counts, names, lines };
+    out[slot] = { counts, names, lines, levelGated, experience: [] };
   }
   return out;
+}
+// ---------- Plan benefit summary (one list, every surface) ----------
+// Plans sells a comparison summary; Classroom is the catalog. System
+// benefits are tier-labelled counts ("50 Premium courses"), never
+// "+N courses" and never a name list that breaks at scale. The owner
+// selects which categories show; manual lines are additional, below
+// the selected system lines, never a replacement.
+export const BENEFIT_CATEGORIES = ["courses", "categories", "quests", "events", "feed", "quota_priority"] as const;
+export type BenefitCategory = typeof BENEFIT_CATEGORIES[number];
+export const BENEFIT_CATEGORY_LABELS: Record<BenefitCategory, string> = {
+  courses: "Courses", categories: "Categories", quests: "Quests",
+  events: "Events", feed: "Feed access", quota_priority: "Quota & priority",
+};
+export function parseBenefitHidden(raw: string | string[] | null | undefined): BenefitCategory[] {
+  let v: unknown = raw;
+  if (typeof raw === "string") { try { v = JSON.parse(raw || "[]"); } catch { v = []; } }
+  return Array.isArray(v)
+    ? [...new Set(v.filter((x): x is BenefitCategory =>
+        (BENEFIT_CATEGORIES as readonly string[]).includes(x as string)))]
+    : [];
+}
+const BENEFIT_KIND: [BenefitCategory, ResourceKind][] = [
+  ["courses", "course"], ["categories", "category"],
+  ["quests", "quest"], ["events", "event"],
+];
+export function planBenefitLines(
+  slot: TierSlot,
+  derived: Record<TierSlot, DerivedBenefits> | null | undefined,
+  opts: { hidden?: string | string[] | null; manual?: string | null; soldSlots?: TierSlot[] } = {},
+): string[] {
+  const hidden = new Set(parseBenefitHidden(opts.hidden));
+  const sold = opts.soldSlots ?? TIER_SLOTS;
+  const below: TierSlot | null = slot === "standard" ? null
+    : slot === "vip" && sold.includes("premium") ? "premium" : "standard";
+  const lines: string[] = [];
+  if (below) lines.push(`Everything in ${TIER_LABELS[below]}`);
+  let levelNoteUsed = false;
+  for (const [cat, kind] of BENEFIT_KIND) {
+    if (hidden.has(cat) || !derived) continue;
+    const total = derived[slot]?.counts[kind] ?? 0;
+    const n = below ? total - (derived[below]?.counts[kind] ?? 0) : total;
+    if (n <= 0) continue;
+    const [one, many] = BENEFIT_LABEL[kind];
+    const tierWord = slot === "standard" ? (kind === "course" ? "free " : "") : `${TIER_LABELS[slot]} `;
+    let line = `${n} ${tierWord}${n === 1 ? one : many}`;
+    if (!levelNoteUsed && derived[slot]?.levelGated?.[kind]) {
+      line += " (some open at higher levels)"; levelNoteUsed = true;
+    }
+    lines.push(line);
+  }
+  if (slot === "standard" && !hidden.has("feed")) lines.push("Community feed access");
+  if (!hidden.has("quota_priority"))
+    lines.push(...(derived?.[slot]?.experience ?? []));
+  // Manual = additional, below the selected system lines.
+  lines.push(...supplementaryBenefits(opts.manual));
+  return lines;
 }
 export const resourceInputSchema = z.object({
   reason: z.string().trim().max(500).optional(),

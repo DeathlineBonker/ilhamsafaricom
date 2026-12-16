@@ -4,7 +4,7 @@
 import { COMMUNITY_PATH, coursePath, postPath } from "../constants";
 import {
   addToCalendarLinks, directoryRoleLabel, gateForResource, gateLabel, levelForPoints,
-  resolveGate,
+  planBenefitLines, resolveGate, soldPlanSlots,
 } from "../rules";
 import {
   legacyTextToPortable, parsePortableText, portableCharCount, portableToPlain,
@@ -391,7 +391,9 @@ export const memberReadHandlers = {
       ok: true,
       plans: plans.map((t) => ({
         ...t,
-        derived_benefits: benefits?.[t.slot]?.lines ?? [],
+        // One final benefit list, same as Plans/checkout.
+        benefits: planBenefitLines(t.slot, benefits,
+          { hidden: t.benefit_hidden, manual: t.benefits, soldSlots: soldPlanSlots(plans) }),
         offers: offers.filter((o) => o.tier === t.slot),
       })),
       viewer_tier: c.activeMember ? c.gate.tier : null,

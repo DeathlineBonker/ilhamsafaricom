@@ -73,7 +73,7 @@ export async function listResources(): Promise<ResourceList> {
   // derived here so Plans, checkout, and the Access matrix all agree.
   const extra = tierExperienceBenefits(quotaRow ?? {});
   for (const slot of ["standard", "premium", "vip"] as const)
-    benefits[slot].lines.push(...extra[slot]);
+    benefits[slot].experience = extra[slot];
   return { resources, benefits };
 }
 

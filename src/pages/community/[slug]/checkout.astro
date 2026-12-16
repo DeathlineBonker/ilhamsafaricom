@@ -8,7 +8,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { longDate } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { TIER_LABELS, durationLabel, supplementaryBenefits, type TierSlot } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, durationLabel, planBenefitLines, soldPlanSlots, type TierSlot } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement } from "../../../../plugins/community/src/tiers";
 import { previewCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
@@ -45,8 +45,10 @@ const immediatePreview = isDowngrade && confirmTier && confirmOffer
   ? await previewCommunityOrder(user.id, confirmTier, confirmOffer, "immediate").catch(() => null)
   : null;
 const actionLabel = !currentPlan || currentPlan.tier === "standard" ? "Join" : confirmTier === currentPlan.tier ? "Extend" : isDowngrade ? "Downgrade to" : "Upgrade to";
-const derivedBenefits = confirmTier
-  ? (await planBenefits().catch(() => null))?.[confirmTier]?.lines ?? [] : [];
+const benefitList = confirmTier && confirmTierRow
+  ? planBenefitLines(confirmTier, await planBenefits().catch(() => null),
+      { hidden: confirmTierRow.benefit_hidden, manual: confirmTierRow.benefits, soldSlots: soldPlanSlots(tiers) })
+  : [];
 ---
 <CommunityLayout title="Confirm plan" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false}>
@@ -60,10 +62,9 @@ const derivedBenefits = confirmTier
       <p class="co-plan">{TIER_LABELS[confirmTier]} membership</p>
       {confirmOffer && <p class="co-period">{durationLabel(confirmOffer.duration_days)}</p>}
       {confirmOffer && <p class="co-total">{formatIdr(confirmOffer.price_idr)}</p>}
-      {(derivedBenefits.length > 0 || confirmTierRow?.benefits) && (
+      {benefitList.length > 0 && (
         <ul class="co-benefits">
-          {derivedBenefits.map((b) => <li>✓ {b}</li>)}
-          {supplementaryBenefits(confirmTierRow?.benefits, derivedBenefits).map((b) => <li>✓ {b}</li>)}
+          {benefitList.map((b) => <li>✓ {b}</li>)}
         </ul>
       )}
       {preview && "transition" in preview && (

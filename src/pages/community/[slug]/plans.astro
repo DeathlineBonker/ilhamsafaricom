@@ -4,7 +4,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { longDate } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { PLAN_PERIODS, TIER_LABELS, annualFreeMonths, availablePlanPeriods, canReadInside, soldPlanSlots, supplementaryBenefits, visiblePlanSlots, type PlanPeriodKey } from "../../../../plugins/community/src/rules";
+import { PLAN_PERIODS, TIER_LABELS, annualFreeMonths, availablePlanPeriods, canReadInside, planBenefitLines, soldPlanSlots, visiblePlanSlots, type PlanPeriodKey } from "../../../../plugins/community/src/rules";
 import { countMembers, ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement, trialClaimed } from "../../../../plugins/community/src/tiers";
 import { planBenefits } from "../../../../plugins/community/src/resources";
@@ -72,20 +72,10 @@ const trialCfg = { enabled: community.trial_enabled !== 0 && soldSlots.includes(
   tier: trialTier,
   days: [3,7,14].includes(community.trial_days ?? 7) ? community.trial_days! : 7 };
 const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? "Extend" : RANK[slot]>RANK[current] ? "Upgrade" : "Downgrade";
-const KIND_LABEL: Record<string,[string,string]> = { course:["course","courses"], quest:["quest","quests"], event:["event","events"], category:["category","categories"] };
-// Simple: counts only, delta vs the tier below. No names, no prose.
-const benefitLines = (slot: "standard"|"premium"|"vip"): string[] => {
-  const counts = benefits?.[slot]?.counts ?? {};
-  const below = slot === "vip" && visibleSlots.includes("premium") ? "premium" : slot === "standard" ? null : "standard";
-  const base = below ? (benefits?.[below]?.counts ?? {}) : {};
-  const lines: string[] = [];
-  if (below) lines.push(`Everything in ${TIER_LABELS[below]}`);
-  for (const [kind,[one,many]] of Object.entries(KIND_LABEL)) {
-    const n = (counts as any)[kind] ?? 0, d = n - ((base as any)[kind] ?? 0);
-    if (below ? d > 0 : n > 0) lines.push(`${below ? "+" : ""}${below ? d : n} ${n === 1 && !below ? one : many}`);
-  }
-  return lines.slice(0, 5);
-};
+// One benefit list everywhere: tier-labelled count summary selected
+// by the owner, manual lines additional below. Most popular stays.
+const benefitLines = (tier: typeof visible[number]): string[] =>
+  planBenefitLines(tier.slot, benefits, { hidden: tier.benefit_hidden, manual: tier.benefits, soldSlots });
 ---
 
 <CommunityLayout
@@ -120,8 +110,7 @@ const benefitLines = (slot: "standard"|"premium"|"vip"): string[] => {
           </p>
         ); })}
         <ul class="plan__benefits">
-          {benefitLines(tier.slot).map((b) => <li>✓ {b}</li>)}
-          {supplementaryBenefits(tier.benefits, benefits?.[tier.slot]?.lines ?? []).filter((b) => !/\bcourses?\b|\bcategories\b|\bquests?\b|\bevents?\b/i.test(b) || !benefitLines(tier.slot).some((x) => /course|categor|quest|event/i.test(x))).slice(0, 2).map((b) => <li>✓ {b}</li>)}
+          {benefitLines(tier).map((b) => <li>✓ {b}</li>)}
         </ul>
         {user && isActiveMember && soldSlots.includes(tier.slot) && plan?.pending_tier !== tier.slot && tierOffers(tier.slot).length > 0 && (
           <form class="plan__offer-form" method="get" action={`${COMMUNITY_PATH}/checkout`} data-plan-form={tier.slot}>
