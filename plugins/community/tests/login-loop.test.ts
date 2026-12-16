@@ -1,0 +1,212 @@
+// @ts-ignore bun:test types are not in this project tsconfig
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { createD1SessionDriver, type D1SessionDb } from "../../../src/lib/d1-session-driver";
+
+/**
+ * Login loop 2026-12-16: Astro sessions lived in Workers KV (eventually
+ * consistent), so the session written by the OAuth callback could be
+ * invisible to the very next /_emdash/admin request in another colo and
+ * EmDash bounced back to the login page. Sessions now live in D1
+ * (strongly consistent), keyed by SHA-256(session ID), idle 14 days
+ * sliding with a 90-day hard cap (Henry 2026-12-16). These tests lock
+ * the driver behaviour and the config that wires it, plus the pinned
+ * SESSION binding + staging logs.
+ */
+
+const DAY = 24 * 60 * 60 * 1000;
+
+function fakeD1() {
+	const rows = new Map<
+		string,
+		{ data: string; created_at: number; expires_at: number; hard_expires_at: number }
+	>();
+	const sqls: string[] = [];
+	const db: D1SessionDb = {
+		prepare(sql: string) {
+			sqls.push(sql);
+			return {
+				bind(...values: unknown[]) {
+					return {
+						async first<T>() {
+							const row = rows.get(values[0] as string);
+							return (row ?? null) as T | null;
+						},
+						async run() {
+							if (sql.startsWith("INSERT")) {
+								const [id, data, created, expires, hard, at] = values as [
+									string, string, number, number, number, number,
+								];
+								const old = rows.get(id);
+								if (!old || old.hard_expires_at <= at) {
+									rows.set(id, {
+										data, created_at: created,
+										expires_at: expires, hard_expires_at: hard,
+									});
+								} else {
+									rows.set(id, {
+										...old, data,
+										expires_at: Math.min(expires, old.hard_expires_at),
+									});
+								}
+							} else if (sql.startsWith("UPDATE")) {
+								const row = rows.get(values[1] as string);
+								if (row) row.expires_at = values[0] as number;
+							} else if (sql.includes("LIMIT 100")) {
+								let n = 0;
+								for (const [id, row] of rows) {
+									if (row.expires_at <= (values[0] as number) && n++ < 100) {
+										rows.delete(id);
+									}
+								}
+							} else if (sql.startsWith("DELETE")) {
+								rows.delete(values[0] as string);
+							}
+							return {};
+						},
+					};
+				},
+				async run() {
+					return {};
+				},
+			};
+		},
+	};
+	return { db, rows, sqls };
+}
+
+function clock(start = 1_700_000_000_000) {
+	let at = start;
+	return { now: () => at, advance: (ms: number) => (at += ms), start };
+}
+
+describe("D1 session driver", () => {
+	test("read-after-write sees the session immediately (the login-loop fix)", async () => {
+		const { db } = fakeD1();
+		const driver = createD1SessionDriver(async () => db);
+		await driver.setItem("sess-1", '[{"user":1}]');
+		expect(await driver.getItem("sess-1")).toBe('[{"user":1}]');
+		expect(await driver.hasItem("sess-1")).toBe(true);
+	});
+
+	test("D1 stores only the SHA-256 hash of the session ID, never plaintext", async () => {
+		const { db, rows } = fakeD1();
+		const driver = createD1SessionDriver(async () => db);
+		await driver.setItem("sess-secret-id", "a");
+		const [storedId] = [...rows.keys()];
+		expect(storedId).not.toBe("sess-secret-id");
+		expect(storedId).toMatch(/^[0-9a-f]{64}$/);
+		expect(await driver.getItem("sess-secret-id")).toBe("a");
+		await driver.removeItem("sess-secret-id");
+		expect(rows.size).toBe(0);
+	});
+
+	test("idle 14 days sliding: activity refreshes expiry, inactivity kills", async () => {
+		const { db, rows } = fakeD1();
+		const c = clock();
+		const driver = createD1SessionDriver(async () => db, { now: c.now });
+		await driver.setItem("sess-1", "a");
+		const [row] = [...rows.values()];
+		expect(row.expires_at).toBe(c.start + 14 * DAY);
+		expect(row.hard_expires_at).toBe(c.start + 90 * DAY);
+		// Activity at day 10 (less than half the window left) slides to day 24.
+		c.advance(10 * DAY);
+		expect(await driver.getItem("sess-1")).toBe("a");
+		expect(row.expires_at).toBe(c.start + 24 * DAY);
+		// No activity for the full idle window after that: dead and removed.
+		c.advance(14 * DAY + 1);
+		expect(await driver.getItem("sess-1")).toBeNull();
+		expect(rows.size).toBe(0);
+	});
+
+	test("hard cap 90 days: constant activity never extends past it", async () => {
+		const { db, rows } = fakeD1();
+		const c = clock();
+		const driver = createD1SessionDriver(async () => db, { now: c.now });
+		await driver.setItem("sess-1", "a");
+		const [row] = [...rows.values()];
+		for (let day = 10; day <= 80; day += 10) {
+			c.advance(10 * DAY);
+			expect(await driver.getItem("sess-1")).toBe("a");
+		}
+		c.advance(9 * DAY); // day 89, still alive, refresh clamps to cap
+		expect(await driver.getItem("sess-1")).toBe("a");
+		expect(row.expires_at).toBe(c.start + 90 * DAY);
+		c.advance(DAY + 1); // past the hard cap despite activity yesterday
+		expect(await driver.getItem("sess-1")).toBeNull();
+		expect(rows.size).toBe(0);
+	});
+
+	test("overwrite keeps creation and hard cap; one row", async () => {
+		const { db, rows } = fakeD1();
+		const c = clock();
+		const driver = createD1SessionDriver(async () => db, { now: c.now });
+		await driver.setItem("sess-1", "a");
+		c.advance(5 * DAY);
+		await driver.setItem("sess-1", "b");
+		expect(rows.size).toBe(1);
+		const [row] = [...rows.values()];
+		expect(row.data).toBe("b");
+		expect(row.created_at).toBe(c.start);
+		expect(row.hard_expires_at).toBe(c.start + 90 * DAY);
+	});
+
+	test("cleanup is indexed, bounded, and only removes expired rows", async () => {
+		const { db, rows, sqls } = fakeD1();
+		const c = clock();
+		const driver = createD1SessionDriver(async () => db, { now: c.now });
+		await driver.setItem("sess-old", "x");
+		c.advance(15 * DAY);
+		await driver.setItem("sess-new", "y"); // write triggers cleanup
+		expect(rows.size).toBe(1);
+		expect(await driver.getItem("sess-new")).toBe("y");
+		expect(sqls.some((s) => s.includes("CREATE INDEX IF NOT EXISTS"))).toBe(true);
+		expect(sqls.some((s) => s.includes("LIMIT 100"))).toBe(true);
+	});
+
+	test("removeItem destroys the session (logout/regenerate)", async () => {
+		const { db } = fakeD1();
+		const driver = createD1SessionDriver(async () => db);
+		await driver.setItem("sess-1", "a");
+		await driver.removeItem("sess-1");
+		expect(await driver.getItem("sess-1")).toBeNull();
+	});
+
+	test("clear() refuses mass deletion", async () => {
+		const { db, rows } = fakeD1();
+		const driver = createD1SessionDriver(async () => db);
+		await driver.setItem("sess-1", "a");
+		await expect(driver.clear()).rejects.toThrow(/not supported/);
+		expect(rows.size).toBe(1);
+	});
+
+	test("missing binding fails loudly, never silently unauthenticated", async () => {
+		const driver = createD1SessionDriver(async () => undefined as never);
+		await expect(driver.getItem("sess-1")).rejects.toThrow(/binding "DB"/);
+	});
+});
+
+describe("login-loop config guards", () => {
+	const astro = readFileSync(new URL("../../../astro.config.mjs", import.meta.url), "utf8");
+	const wrangler = readFileSync(new URL("../../../wrangler.jsonc", import.meta.url), "utf8");
+
+	test("astro session uses the D1 driver, idle 14d sliding, hard cap 90d", () => {
+		expect(astro).toContain("d1-session-driver.ts");
+		expect(astro).toContain(
+			'config: { binding: "DB", idleTtl: 1209600, hardCapTtl: 7776000 }',
+		);
+		expect(astro.match(/ttl: 7776000/g)).toHaveLength(1);
+		expect(astro.match(/cookie: \{ maxAge: 7776000 \}/g)).toHaveLength(1);
+		// No cookie domain/name override: __Host- host-only guarantee stands.
+		expect(astro).not.toMatch(/cookie: \{[^}]*domain/);
+	});
+
+	test("SESSION KV binding pinned in staging + production (no silent rebind)", () => {
+		expect(wrangler).toContain('"binding": "SESSION", "id": "4c0571a58bb34bf594be6b3dd35f6de1"');
+		expect(wrangler).toContain('"binding": "SESSION", "id": "663869ef2d97485197c8dfa473371b7c"');
+	});
+
+	test("observability/logs enabled on staging as well as production", () => {
+		expect(wrangler.match(/"observability"/g)?.length).toBe(3);
+	});
+});

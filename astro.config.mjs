@@ -38,12 +38,23 @@ export default defineConfig({
 		routing: { prefixDefaultLocale: false },
 	},
 	adapter: cloudflare(),
-	// 14 hari sejak login (absolut): cookie browser dan entry sesi di KV
-	// kedaluwarsa bersamaan. Tanpa maxAge cookie mati saat browser ditutup;
-	// tanpa ttl entry KV hidup selamanya. Kedua angka harus sama persis.
+	// Sesi sliding batas keras (keputusan Henry 2026-12-16): idle 14 hari
+	// sliding ditegakkan driver D1 (aktivitas menggeser expiry), batas
+	// keras 90 hari sejak login tidak bisa dilewati aktivitas apa pun.
+	// Astro hanya menerbitkan ulang cookie/entry saat login, jadi ttl dan
+	// cookie maxAge = batas keras 90 hari; tanpa maxAge cookie mati saat
+	// browser ditutup. Tiga angka ini satu bahasa, ubah bersamaan.
+	// Driver D1, bukan KV bawaan adapter: KV eventually consistent membuat
+	// sesi yang baru ditulis callback login tidak terlihat request berikutnya
+	// di colo lain -> bounce balik ke halaman auth (login loop 2026-12-16).
+	// D1 strongly consistent. Ganti store = semua sesi lama invalid sekali.
 	session: {
-		ttl: 1209600, // 14 * 24 * 60 * 60
-		cookie: { maxAge: 1209600 },
+		driver: {
+			entrypoint: new URL("./src/lib/d1-session-driver.ts", import.meta.url),
+			config: { binding: "DB", idleTtl: 1209600, hardCapTtl: 7776000 },
+		},
+		ttl: 7776000, // 90 * 24 * 60 * 60, batas keras
+		cookie: { maxAge: 7776000 },
 	},
 	// Edge cache (Workers Cache via Astro route caching): anonymous
 	// visitor renders of the listed routes are served without running
