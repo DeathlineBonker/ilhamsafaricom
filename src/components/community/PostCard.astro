@@ -74,7 +74,7 @@ const ago = displayDate;
 </article>
 
 <style>
-  .post { position: relative; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 16px 18px; margin-bottom: 14px; }
+  .post { position: relative; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 14px 16px; margin-bottom: 12px; }
   .post--pinned { border-color: #d9a514; }
   .post__pin { position: absolute; top: 12px; right: 14px; font-size: 12px; font-weight: 650; opacity: 0.75; }
   .post__head { display: flex; gap: 10px; align-items: center; }
@@ -121,7 +121,7 @@ const ago = displayDate;
     .post__count { min-height: 44px; }
     .post__new { margin-left: 0; width: 100%; }
   }
-  .post__new { margin-left: auto; font-size: 13px; color: #2563eb; text-decoration: none; }
+  .post__new { margin-left: auto; font-size: 13px; color: inherit; opacity:.65; text-decoration: none; } .post__new:hover{opacity:1;text-decoration:underline}
 
   /* Responsive pass: 44px menu/avatar targets at every width; the head
      reserves room so menu + Pinned never crowd author/crown. */
