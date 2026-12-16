@@ -343,4 +343,19 @@ const replies = (id: string) => comments.filter((c) => c.parent_id === id);
   #comment-form .replying,#comment-form .form-note{grid-column:2}
   #comment-form button[type="submit"]{grid-column:2;justify-self:end;align-self:end}
   @media (max-width:640px){#comment-form button[type="submit"]{justify-self:stretch}}
+
+  /* N3 comment bar: sticky at the sheet bottom (Skool), compact
+     avatar + input + send on one row; expands on focus (hint line
+     returns, editor may grow). Negative inline margins span the
+     PostModal padding (36px desktop / 16px phone) so comments
+     scroll under an opaque bar, never beside it. */
+  #comment-form{position:sticky;bottom:0;z-index:5;grid-template-columns:32px minmax(0,1fr) auto;align-items:end;margin:0 -36px;padding:12px 36px calc(12px + env(safe-area-inset-bottom,0px));background:var(--color-surface,#fff);border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);box-sizing:border-box}
+  #comment-form button[type="submit"]{grid-column:3;grid-row:1;justify-self:end;align-self:end;min-height:48px;padding:10px 20px}
+  #comment-form .replying,#comment-form .form-note{grid-column:2/4}
+  #comment-form:not(:focus-within) :global(.wys__bar){display:none}
+  #comment-form :global(.wys__box){max-height:min(calc(var(--vvh,100dvh)*.3),260px)}
+  @media (max-width:640px){
+    #comment-form{margin:0 -16px;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));gap:8px}
+    #comment-form button[type="submit"]{justify-self:end;padding:10px 16px}
+  }
 </style>

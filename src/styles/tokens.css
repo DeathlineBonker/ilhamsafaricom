@@ -187,7 +187,39 @@
 		--safe-right: env(safe-area-inset-right, 0px);
 		--safe-bottom: env(safe-area-inset-bottom, 0px);
 		--safe-left: env(safe-area-inset-left, 0px);
+		/* N1: ONE locked-cover treatment for every gated surface
+		   (classroom card, event thumb/modal, GateModal, course
+		   banner). Light dim + opaque chip: readability lives in
+		   the chip, so the cover stays recognizable as the sales
+		   asset. Never re-darken per surface. */
+		--locked-cover-filter: brightness(0.72) saturate(0.85);
+		--locked-chip-bg: rgb(20 18 16 / 0.72);
+		--locked-chip-fg: #fff;
+		--locked-chip-border: rgb(255 255 255 / 0.18);
+		/* N1 bonus: one modal/drawer backdrop scrim (was .45/.5/.55
+		   per surface). Distinct from the locked cover above. */
+		--scrim: rgb(20 18 16 / 0.5);
 	}
+
+	/* Shared locked treatment (N1): surfaces add these classes, they
+	   never restate filter/overlay values. Parent must be relative
+	   for --center/--corner placement. */
+	.locked-cover { filter: var(--locked-cover-filter); }
+	.locked-chip {
+		display: inline-flex; align-items: center; gap: 7px;
+		box-sizing: border-box; max-width: calc(100% - 16px);
+		padding: 8px 14px; border: 1px solid var(--locked-chip-border);
+		border-radius: 999px; background: var(--locked-chip-bg);
+		color: var(--locked-chip-fg); font-size: 13px; font-weight: 700;
+		line-height: 1.25; text-align: center; overflow-wrap: anywhere;
+	}
+	.locked-chip svg { flex: none; }
+	.locked-chip--center {
+		position: absolute; inset: 0; margin: auto;
+		width: fit-content; height: fit-content;
+	}
+	.locked-chip--corner { position: absolute; left: 14px; bottom: 14px; }
+	.locked-chip--sm { padding: 6px 10px; font-size: 11px; gap: 5px; }
 
 	@media (max-width: 640px) {
 		:root {

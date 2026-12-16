@@ -615,7 +615,8 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       <WysiwygField surface="course-description" label="Course description" placeholder="What will members learn? Type / for commands"
         value={form.description} valuePt={form.description_pt}
         onChange={(description, description_pt) => setForm({ ...form, description, description_pt })} />
-      <MediaPicker label="Cover image" value={form.cover_url}
+      <MediaPicker label="Cover image" value={form.cover_url} bannerPreview
+        guidance="Recommended 1600×900 (16:9). Keep title/logo in the center band — the course-page banner crops top and bottom."
         onChange={(url) => setForm({ ...form, cover_url: url })} />
       <p className="cm-muted">Access gate lives on the Modules &amp; lessons tab — one place. Changes autosave; Publish makes it visible.</p>
     </div>

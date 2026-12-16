@@ -197,7 +197,7 @@ tr.cm-row--selected td{background:var(--cm-linen)}
    splits the negative leftover of a 92dvh window and shifts it
    above the viewport on top of the translate (invite modal clip). */
 .cm-root dialog.cm-window{padding:0;position:fixed;left:50%;top:50%;right:auto;bottom:auto;translate:-50% -50%;margin:0}
-.cm-root dialog.cm-window::backdrop{background:rgba(20,18,16,.45)}
+.cm-root dialog.cm-window::backdrop{background:var(--scrim, rgb(20 18 16 / 0.5))}
 .cm-window{background:var(--cm-paper);color:var(--cm-ink);width:min(920px,calc(100vw - 40px));height:min(92dvh,960px);min-height:min(480px,92dvh);max-height:calc(100dvh - 40px);display:flex;flex-direction:column;border-radius:14px;border:1px solid var(--cm-hairline);box-shadow:0 24px 64px rgba(0,0,0,.28);box-sizing:border-box;overflow:hidden}
 .cm-window--full{width:100%;height:100dvh;max-height:none;border-radius:0}
 .cm-root dialog.cm-window--full{left:0;top:0;translate:none;width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0}
@@ -252,7 +252,7 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-dialog .cm-pickrow input{margin-top:3px}
 .cm-dialog{width:min(460px,calc(100vw - 40px));max-height:calc(100dvh - 40px);overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--cm-paper);color:var(--cm-ink);border-radius:var(--cm-radius-card);border:1px solid var(--cm-hairline);box-shadow:0 24px 64px rgba(0,0,0,.28);padding:26px 28px}
 .cm-root dialog.cm-dialog{position:fixed;left:50%;top:50%;right:auto;bottom:auto;translate:-50% -50%;margin:0}
-.cm-root dialog.cm-dialog::backdrop{background:rgba(20,18,16,.45)}
+.cm-root dialog.cm-dialog::backdrop{background:var(--scrim, rgb(20 18 16 / 0.5))}
 .cm-dialog .cm-actions{position:sticky;bottom:0;background:var(--cm-paper);padding:12px 0}
 .cm-dialog h3{margin:0 0 8px;font-size:17px;font-weight:650}
 .cm-dialog p{margin:0;color:var(--cm-graphite);font-size:14px;line-height:1.6}

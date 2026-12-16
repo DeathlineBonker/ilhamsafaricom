@@ -68,7 +68,10 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
 
   {order.status === "pending" && (
     <div class="pay-card">
-      <p class="pay-amount">{formatIdr(order.method === "unselected" ? order.amount_idr : order.total)}</p>
+      <div class="pay-amount-row">
+        <p class="pay-amount">{formatIdr(order.method === "unselected" ? order.amount_idr : order.total)}</p>
+        {bankMethod && <button type="button" class="pay-copy" data-copy={String(order.total)} aria-label="Copy exact total">Copy total</button>}
+      </div>
       {order.proof_url
         ? <p class="pay-note"><strong>Status: Proof submitted</strong> — waiting for admin confirmation. Do not transfer again.</p>
         : order.method === "unselected"
@@ -115,7 +118,7 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
           {bank.configured ? (
             <dl class="pay-bank">
               <div><dt>Bank</dt><dd>{bank.name}</dd></div>
-              <div><dt>Account number</dt><dd>{bank.accountNumber}</dd></div>
+              <div><dt>Account number</dt><dd class="pay-bank__acct"><span>{bank.accountNumber}</span><button type="button" class="pay-copy" data-copy={bank.accountNumber} aria-label="Copy account number">Copy</button></dd></div>
               <div><dt>Account name</dt><dd>{bank.accountName}</dd></div>
             </dl>
           ) : <p class="pay-error">Bank account is not configured yet. Contact the admin before paying.</p>}
@@ -166,6 +169,26 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
 </section>
 <script>
   const box = document.querySelector<HTMLElement>(".pay");
+  // N3: copy account number / exact total (raw digits) instead of
+  // retyping across the bank app -- a wrong digit also breaks
+  // automatic matching. Clipboard API with a legacy fallback.
+  document.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const text = btn.dataset.copy ?? "";
+      let ok = false;
+      try { await navigator.clipboard.writeText(text); ok = true; }
+      catch {
+        const ta = document.createElement("textarea");
+        ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+        document.body.appendChild(ta); ta.select();
+        try { ok = document.execCommand("copy"); } catch { ok = false; }
+        ta.remove();
+      }
+      const original = btn.textContent;
+      btn.textContent = ok ? "Copied ✓" : "Copy failed";
+      setTimeout(() => { btn.textContent = original; }, 2000);
+    });
+  });
   const status = document.getElementById("pay-status");
   const post = async (body: Record<string, unknown>) => {
     const res = await fetch("/api/payment", {
@@ -230,6 +253,11 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
   .pay-benefits-wrap summary,.pay-change summary{display:flex;align-items:center;min-height:44px;cursor:pointer;font-weight:650;font-size:14px}
   .pay-card{border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;padding:24px;margin-top:20px;box-sizing:border-box}
   .pay-amount{font-size:clamp(28px,8vw,34px);font-weight:800;margin:0 0 8px;letter-spacing:-.02em;overflow-wrap:anywhere}
+  .pay-amount-row{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap}
+  .pay-amount-row .pay-amount{flex:1;min-width:0}
+  .pay-copy{flex:none;display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border-radius:8px;border:1px solid color-mix(in srgb,currentColor 25%,transparent);background:none;color:inherit;font:inherit;font-size:13.5px;font-weight:700;cursor:pointer;box-sizing:border-box}
+  .pay-copy:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
+  .pay-bank__acct{display:flex;align-items:center;gap:10px;justify-content:flex-end;flex-wrap:wrap}
   .pay-label{font-weight:700;margin:18px 0 8px}
   .pay-methods{display:grid;gap:10px;margin-bottom:16px}
   .pay-method{display:flex;gap:12px;align-items:flex-start;min-height:56px;box-sizing:border-box;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:12px;padding:14px;cursor:pointer}
@@ -258,6 +286,7 @@ const expiresLabel = new Date(order.expires_at).toLocaleString("en-GB", {
     .pay-btn{width:100%}
     .pay-bank div{flex-direction:column;gap:2px}
     .pay-bank dd{text-align:left}
+    .pay-bank__acct{justify-content:flex-start}
   }
   /* 360 layer: same values as checkout's .co-* skin (stage 10 parity;
      Pay previously stopped at 640 while checkout tightened further). */
