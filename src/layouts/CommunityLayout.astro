@@ -12,7 +12,11 @@ import { leaderboard } from "../../plugins/community/src/gamification";
 import { robotsFor } from "../../plugins/community/src/seo";
 import { pendingCounts } from "../../plugins/community/src/feed";
 import { actorContext, isModeratorActor } from "../../plugins/community/src/admin-team";
-import { unreadCount } from "../../plugins/community/src/notifications";
+import { listNotifications, unreadCount } from "../../plugins/community/src/notifications";
+import { referralStats } from "../../plugins/community/src/referral";
+import { getPrefs } from "../../plugins/community/src/email";
+import { longDate } from "../../plugins/community/src/dates";
+import { TIER_LABELS } from "../../plugins/community/src/rules";
 import { sharedCached } from "../../plugins/community/src/shared-cache";
 import Avatar from "../components/community/Avatar.astro";
 import { avatarUrlFromIdentity } from "../../plugins/community/src/rules";
@@ -41,7 +45,7 @@ const { title, community, memberCount, isMember, role = 0, activeTab = "communit
 // Entitlement: private community meta never carries page content (post body,
 // course copy) into OG/description, even for a signed-in member view.
 const isPrivate = community.visibility === "private";
-const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, railTiers] = await Promise.all([
+const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, railTiers, bellItems, referral, prefs] = await Promise.all([
   // Rail + board are identical for every viewer: 60s shared KV cache
   // instead of 4 D1 statements per member render (HTML unchanged).
   rail ? sharedCached("rail", () => railData(memberCount)) : Promise.resolve(null),
@@ -59,6 +63,11 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, ra
     community.owner_user_id ?? undefined).catch(() => null) : Promise.resolve(null),
   // Rail join price: same tier source as About/Plans, shared-cached.
   rail && !isMember ? sharedCached("tiers", () => listTiers()).catch(() => []) : Promise.resolve([]),
+  // Tahap 2.5 Skool shell: bell dropdown + settings modal live in the
+  // shell, so their data loads with it (member only, fail-open).
+  Astro.locals.user && isMember ? listNotifications(Astro.locals.user.id, 1).then((r) => r.items.slice(0, 12)).catch(() => []) : Promise.resolve([]),
+  Astro.locals.user && isMember ? referralStats(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),
+  Astro.locals.user && isMember ? getPrefs(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),
 ]);
 // Manage menu only for staff/owner/assigned moderators — never ordinary
 // members (truthful role from membership + moderator assignment, not a
@@ -89,6 +98,8 @@ const NOTICES: Record<string,string> = {
   "join-unavailable": "Joining is not available for this account right now. Contact the admin if you think this is a mistake.",
 };
 const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
+const referralLink = referral?.code ? `${Astro.url.origin}${base}/join?ref=${referral.code}` : "";
+const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 ---
 
 <Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.description} image={isPrivate ? community.cover_url || null : image || community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false}>
@@ -109,10 +120,22 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
       <div class="cm__head-right">
       <a class="cm__search-icon" href={`${base}/search`} aria-label="Search community"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></a>
       {isMember && (
-        <a class="cm__bell" href={`${base}/notifications`} aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}>
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10.3 21a2 2 0 0 0 3.4 0"/></svg>
-          {unread > 0 && <span class="cm__tab-badge">{unread}</span>}
-        </a>
+        <details class="cm__bell-wrap">
+          <summary class="cm__bell" aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"} title="Notifications">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10.3 21a2 2 0 0 0 3.4 0"/></svg>
+            {unread > 0 && <span class="cm__tab-badge" data-bell-badge>{unread}</span>}
+          </summary>
+          <div class="cm__bell-pop" role="menu" aria-label="Notifications">
+            <div class="cm__bell-head"><strong>Notifications</strong>{unread > 0 && <button type="button" data-bell-read>Mark all as read</button>}</div>
+            {bellItems.length === 0
+              ? <p class="cm__bell-empty">No notifications yet.</p>
+              : <ul class="cm__bell-list">{bellItems.map((n) => (
+                  <li class:list={["cm__bell-item", { "cm__bell-item--unread": !n.read_at }]}>
+                    <a href={n.href || base}>{n.actor_name && <strong>{n.actor_name} </strong>}{n.text}</a>
+                  </li>))}</ul>}
+            <a class="cm__bell-all" href={`${base}/notifications`}>See all notifications</a>
+          </div>
+        </details>
       )}
       {Astro.locals.user && (
         <details class="cm__me">
@@ -121,7 +144,7 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
           </summary>
           <div class="cm__me-menu">
             <a href={`${base}/profile`}>Profile</a>
-            {isMember && <a href={`${base}/notifications`}>Notifications{unread > 0 ? ` (${unread})` : ""}</a>}
+            {isMember && <button type="button" data-settings-open="notifications">Settings</button>}
             {isMember && <a href={`${base}/leaderboard`}>Your level & points</a>}
             {showUpgrade && <a href={`${base}/plans`}>Upgrade plan</a>}
             {canManage && <a href={`${base}/manage`}>Manage community{(pending.moderation + pending.quests) > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation + pending.quests} waiting for the team`}>{pending.moderation + pending.quests}</span>}</a>}
@@ -186,7 +209,8 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
             )}
             {showUpgrade && <a class="cm__upgrade cm__upgrade--member" href={`${base}/plans`}>{upgradeLabel}</a>}
             {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={`${base}/join`}>{hasLeft ? "REJOIN GROUP" : joinPrice ? `JOIN GROUP · ${joinPrice}` : "JOIN GROUP"}</a>}
-            {isMember && !showUpgrade && <a class="cm__upgrade" href={canManage ? `${base}/manage#plans` : `${base}/profile`}>INVITE MEMBERS</a>}
+            {isMember && !showUpgrade && <button type="button" class="cm__upgrade" data-settings-open="invite">INVITE MEMBERS</button>}
+            {isMember && <button type="button" class="cm__settings-btn" data-settings-open="invite">SETTINGS</button>}
             </div>
           </div>
           {railBoard.length > 0 && (
@@ -203,6 +227,50 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
         </aside>
       )}
     </div>
+
+    {isMember && (
+    <dialog id="cm-settings" class="cm__settings" aria-label="Settings">
+      <button type="button" class="cm__dialog-x" data-settings-close aria-label="Close settings">×</button>
+      <nav class="cm__settings-nav" aria-label="Settings sections">
+        <button type="button" data-settings-tab="invite" aria-pressed="true">Invite</button>
+        <button type="button" data-settings-tab="notifications" aria-pressed="false">Notifications</button>
+        <button type="button" data-settings-tab="membership" aria-pressed="false">Membership</button>
+      </nav>
+      <div class="cm__settings-body">
+        <section data-settings-panel="invite">
+          <h2>Invite members</h2>
+          {referral?.enabled && referralLink ? <>
+            <p>Share your link. When a friend joins and first pays for Premium or VIP, you get <strong>{referral.rewardDays} days</strong> of the same plan, added to your expiry.</p>
+            <div class="cm__invite-row"><input id="cm-invite-link" readonly value={referralLink} aria-label="Your invite link" /><button type="button" id="cm-invite-copy">Copy</button></div>
+            <p class="cm__settings-note">{referral.joined} joined through your link · {referral.paying} paying · {referral.daysEarned} reward days earned</p>
+          </> : <p>Share {community.name} with this link:</p>}
+          {!(referral?.enabled && referralLink) && <div class="cm__invite-row"><input id="cm-invite-link" readonly value={`${Astro.url.origin}${base}/about`} aria-label="Community link" /><button type="button" id="cm-invite-copy">Copy</button></div>}
+        </section>
+        <section data-settings-panel="notifications" hidden>
+          <h2>Notifications</h2>
+          {prefs && [["email_all","All community email",prefs.email_all],["announcements","Admin announcements",prefs.announcements],["quests","Quest updates",prefs.quests],["events","Event reminders",prefs.events],["comments","Comments on my posts",prefs.comments],["level_up","Level up",prefs.level_up]].map(([key,label,on]) => (
+            <label class="cm__pref"><span>{label}</span><input type="checkbox" data-cm-pref={key} checked={on as boolean} /></label>
+          ))}
+          <p class="cm__settings-note">Transactional email (invites, payments, moderation, security) always sends. <a href={`${base}/notifications`}>All notification settings</a></p>
+        </section>
+        <section data-settings-panel="membership" hidden>
+          <h2>Membership</h2>
+          {memberSince && <p>You've been a member since {longDate(memberSince)}.</p>}
+          <p>Current plan: <strong>{TIER_LABELS[viewerTier]}</strong>{viewerGate.tier_expires_at ? ` until ${longDate(viewerGate.tier_expires_at)}` : ""}</p>
+          <p><a href={`${base}/plans`}>Change plan</a></p>
+          {viewer?.is_owner !== 1 && <p><button type="button" class="cm__leave" data-leave-group>Leave group</button></p>}
+        </section>
+      </div>
+    </dialog>
+    )}
+    <dialog id="cm-post-modal" class="cm__post-modal" aria-label="Post">
+      <button type="button" class="cm__dialog-x cm__dialog-x--outside" data-post-close aria-label="Close post">×</button>
+      <iframe id="cm-post-frame" title="Post" loading="lazy"></iframe>
+    </dialog>
+    <dialog id="cm-lightbox" class="cm__lightbox" aria-label="Image">
+      <button type="button" class="cm__dialog-x" data-lightbox-close aria-label="Close image">×</button>
+      <img id="cm-lightbox-img" alt="" />
+    </dialog>
   </section>
 </Base>
 <script>
@@ -242,6 +310,122 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
     tabs.addEventListener("scroll", fade, { passive: true });
     addEventListener("resize", fade);
   }
+
+  // Tahap 2.5 shell (Skool pattern): bell dropdown, settings/invite
+  // modal, post hybrid modal, image lightbox. Pages stay pages for
+  // search/plans; /pay stays a page (payment plugin boundary).
+  const bell = document.querySelector<HTMLDetailsElement>(".cm__bell-wrap");
+  document.addEventListener("click", (e) => {
+    if (bell?.open && !bell.contains(e.target as Node)) bell.open = false;
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && bell?.open) bell.open = false;
+  });
+  document.querySelector("[data-bell-read]")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    btn.disabled = true;
+    const res = await fetch("/api/community/feed", { method: "POST",
+      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "mark-notifications-read" }) }).catch(() => null);
+    if (res?.ok) {
+      document.querySelector("[data-bell-badge]")?.remove();
+      document.querySelectorAll(".cm__bell-item--unread").forEach((el) => el.classList.remove("cm__bell-item--unread"));
+      btn.remove();
+    } else btn.disabled = false;
+  });
+  const settings = document.getElementById("cm-settings") as HTMLDialogElement | null;
+  const showSettingsTab = (tab: string) => {
+    settings?.querySelectorAll("[data-settings-tab]").forEach((b) =>
+      b.setAttribute("aria-pressed", String((b as HTMLElement).dataset.settingsTab === tab)));
+    settings?.querySelectorAll("[data-settings-panel]").forEach((panel) => {
+      (panel as HTMLElement).hidden = (panel as HTMLElement).dataset.settingsPanel !== tab;
+    });
+  };
+  document.querySelectorAll("[data-settings-open]").forEach((el) =>
+    el.addEventListener("click", () => {
+      showSettingsTab((el as HTMLElement).dataset.settingsOpen || "invite");
+      if (me) me.open = false;
+      settings?.showModal();
+    }));
+  settings?.querySelectorAll("[data-settings-tab]").forEach((b) =>
+    b.addEventListener("click", () => showSettingsTab((b as HTMLElement).dataset.settingsTab || "invite")));
+  settings?.querySelector("[data-settings-close]")?.addEventListener("click", () => settings.close());
+  settings?.addEventListener("click", (e) => { if (e.target === settings) settings.close(); });
+  document.getElementById("cm-invite-copy")?.addEventListener("click", async (e) => {
+    const input = document.getElementById("cm-invite-link") as HTMLInputElement | null;
+    if (!input) return;
+    try { await navigator.clipboard.writeText(input.value); (e.currentTarget as HTMLElement).textContent = "Copied"; }
+    catch { input.select(); }
+  });
+  settings?.querySelectorAll("[data-cm-pref]").forEach((el) =>
+    el.addEventListener("change", async () => {
+      const input = el as HTMLInputElement;
+      input.disabled = true;
+      await fetch("/api/community/feed", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ action: "update-email-prefs", [input.dataset.cmPref as string]: input.checked }) }).catch(() => null);
+      input.disabled = false;
+    }));
+  settings?.querySelector("[data-leave-group]")?.addEventListener("click", async () => {
+    if (!confirm("Leave this group? Your posts and progress are kept.")) return;
+    const res = await fetch("/api/community/feed", { method: "POST",
+      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "leave-community" }) }).catch(() => null);
+    if (res?.ok) location.reload();
+  });
+  // Post hybrid: click from feed/search/notifications opens a routed
+  // modal (URL changes, deep-linkable); direct link/refresh/share is
+  // the full server page. One render source: the post page in embed
+  // mode, so like/comment/edit scripts keep working inside the modal.
+  const postModal = document.getElementById("cm-post-modal") as HTMLDialogElement | null;
+  const postFrame = document.getElementById("cm-post-frame") as HTMLIFrameElement | null;
+  let postPushed = false;
+  let postTrigger: HTMLElement | null = null;
+  const openPost = (href: string, trigger: HTMLElement) => {
+    if (!postModal || !postFrame) return false;
+    postTrigger = trigger;
+    postFrame.src = href + (href.includes("?") ? "&" : "?") + "embed=1";
+    postModal.showModal();
+    history.pushState({ cmPost: href }, "", href);
+    postPushed = true;
+    return true;
+  };
+  const closePost = () => { if (postModal?.open) postModal.close(); };
+  postModal?.addEventListener("close", () => {
+    if (postFrame) postFrame.src = "about:blank";
+    if (postPushed) { postPushed = false; history.back(); }
+    postTrigger?.focus();
+  });
+  postModal?.querySelector("[data-post-close]")?.addEventListener("click", closePost);
+  postModal?.addEventListener("click", (e) => { if (e.target === postModal) closePost(); });
+  addEventListener("popstate", () => {
+    if (postModal?.open) { postPushed = false; postModal.close(); }
+  });
+  document.addEventListener("click", (e) => {
+    const a = (e.target as HTMLElement).closest?.("a[href]") as HTMLAnchorElement | null;
+    if (!a || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    if (a.target === "_blank" || a.hasAttribute("download")) return;
+    const url = new URL(a.href, location.href);
+    if (url.origin !== location.origin) return;
+    if (!/^\/community\/[^/]+\/feed\/[^/]+$/.test(url.pathname)) return;
+    if (url.searchParams.has("embed")) return;
+    // Already on that post page: let the browser handle it.
+    if (location.pathname === url.pathname) return;
+    if (openPost(url.pathname + url.search, a)) e.preventDefault();
+  });
+  // Image lightbox (MR-12): body images open full-size; card thumbs
+  // keep opening the post.
+  const lightbox = document.getElementById("cm-lightbox") as HTMLDialogElement | null;
+  const lightboxImg = document.getElementById("cm-lightbox-img") as HTMLImageElement | null;
+  document.addEventListener("click", (e) => {
+    const img = (e.target as HTMLElement).closest?.(".cm__main .body img, .cm__main .post-image, .cm__main .rich-body img") as HTMLImageElement | null;
+    if (!img || !lightbox || !lightboxImg || img.closest("a")) return;
+    lightboxImg.src = img.currentSrc || img.src;
+    lightboxImg.alt = img.alt || "";
+    lightbox.showModal();
+  });
+  lightbox?.querySelector("[data-lightbox-close]")?.addEventListener("click", () => lightbox.close());
+  lightbox?.addEventListener("click", (e) => { if (e.target === lightbox) lightbox.close(); });
   // Rich-content tables scroll inside a wrapper instead of stretching
   // the page (Manage tables keep their own .cm-table-wrap).
   document.querySelectorAll<HTMLTableElement>(".cm table").forEach((table) => {
@@ -260,7 +444,7 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
   :global([data-wys]:not(.wys):empty::before) { content:attr(data-placeholder); opacity:.5; }
   :global([data-wys]:not(.wys):focus-visible) { outline:2px solid color-mix(in srgb,currentColor 45%,transparent); outline-offset:1px; }
   .cm--focus { padding-top: 28px; } .cm--focus .cm__grid { margin-top: 0; }
-  .cm { max-width: 1120px; margin: 0 auto; padding: 18px 20px 96px; box-sizing: border-box; overflow-x: clip; } .cm img, .cm video, .cm iframe { max-width: 100%; } .cm table { max-width: 100%; }
+  .cm { max-width: 1280px; margin: 0 auto; padding: 18px 20px 96px; box-sizing: border-box; overflow-x: clip; } .cm img, .cm video, .cm iframe { max-width: 100%; } .cm table { max-width: 100%; }
   
   .cm__head{display:flex;align-items:center;gap:16px}
   .cm__identity{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;min-width:0;flex:none}
@@ -315,13 +499,52 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
     .cm__tab { white-space: nowrap; }
     .cm__name { font-size: 17px; } .cm__identity-level{display:none}
   }
-  .cm__rail{position:sticky;top:18px;display:flex;flex-direction:column;gap:12px} @media(max-width:820px){.cm__rail{position:static}} .cm__card-name{margin:0;font-size:18px;font-weight:750} .cm__card-url{margin:2px 0 0;font-size:13px;opacity:.55} .cm__stats-row{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin:14px 0 0;font-size:13px;opacity:.9} .cm__stats-row a{color:inherit;text-decoration:none} .cm__stats-row a:hover{text-decoration:underline} .cm__board{padding:16px 18px} .cm__board-title{margin:0 0 10px;font-weight:700;font-size:14.5px} .cm__board ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px} .cm__board li{font-size:14px} .cm__board-row{display:flex;gap:10px;align-items:center;color:inherit;text-decoration:none;min-height:40px;border-radius:8px;padding-inline:4px} .cm__board-row:hover{background:color-mix(in srgb,currentColor 6%,transparent)} .cm__board-rank{width:20px;text-align:center;font-weight:700;opacity:.6} .cm__board-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .cm__board-pts{font-weight:650;opacity:.75} .cm__board-all{display:inline-block;margin-top:12px;font-size:13.5px;font-weight:650;color:inherit;opacity:.75;text-decoration:none} .cm__board-all:hover{opacity:1;text-decoration:underline}
+  .cm__rail{position:static;display:flex;flex-direction:column;gap:12px} @media(max-width:820px){.cm__rail{position:static}} .cm__card-name{margin:0;font-size:18px;font-weight:750} .cm__card-url{margin:2px 0 0;font-size:13px;opacity:.55} .cm__stats-row{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin:14px 0 0;font-size:13px;opacity:.9} .cm__stats-row a{color:inherit;text-decoration:none} .cm__stats-row a:hover{text-decoration:underline} .cm__board{padding:16px 18px} .cm__board-title{margin:0 0 10px;font-weight:700;font-size:14.5px} .cm__board ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px} .cm__board li{font-size:14px} .cm__board-row{display:flex;gap:10px;align-items:center;color:inherit;text-decoration:none;min-height:40px;border-radius:8px;padding-inline:4px} .cm__board-row:hover{background:color-mix(in srgb,currentColor 6%,transparent)} .cm__board-rank{width:20px;text-align:center;font-weight:700;opacity:.6} .cm__board-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .cm__board-pts{font-weight:650;opacity:.75} .cm__board-all{display:inline-block;margin-top:12px;font-size:13.5px;font-weight:650;color:inherit;opacity:.75;text-decoration:none} .cm__board-all:hover{opacity:1;text-decoration:underline}
   .cm__card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; overflow: hidden; }
   .cm__card-body { padding: 14px 16px; }
   .cm__cover { width: 100%; max-width: none; height: 110px; object-fit: cover; object-position: center; display: block; }
   .cm__avatars { display: flex; margin-top: 10px; text-decoration:none; width:max-content; max-width:100%; --avatar-overlap: -7px; --avatar-ring: 2px solid var(--color-bg, #fff); }
   .cm__card-desc { margin: 6px 0 0; font-size: 13.5px; opacity: 0.75; line-height: 1.45; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
   .cm__upgrade { display: block; margin-top: 12px; text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; letter-spacing: 0.04em; text-decoration: none; background: var(--color-highlight); color: #1c1a18; }
+
+  /* Tahap 2.5: bell dropdown, settings modal, post modal, lightbox */
+  .cm__bell-wrap{position:relative}
+  .cm__bell-wrap summary{list-style:none;cursor:pointer}
+  .cm__bell-wrap summary::-webkit-details-marker{display:none}
+  .cm__bell-pop{position:absolute;right:0;top:48px;z-index:50;width:min(380px,calc(100vw - 28px));max-height:min(70dvh,560px);overflow:auto;box-sizing:border-box;padding:10px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;background:var(--color-surface,#fff);box-shadow:0 16px 40px rgb(0 0 0/.16)}
+  .cm__bell-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 8px 10px}
+  .cm__bell-head button{border:0;background:none;color:inherit;font:inherit;font-size:13px;font-weight:650;cursor:pointer;opacity:.75}
+  .cm__bell-head button:hover{opacity:1;text-decoration:underline}
+  .cm__bell-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+  .cm__bell-item a{display:block;padding:10px 8px 10px 20px;border-radius:8px;color:inherit;text-decoration:none;font-size:14px;line-height:1.45;position:relative}
+  .cm__bell-item a:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
+  .cm__bell-item--unread a::before{content:"";position:absolute;left:6px;top:17px;width:7px;height:7px;border-radius:50%;background:#2563eb}
+  .cm__bell-empty{padding:8px;font-size:14px;opacity:.7}
+  .cm__bell-all{display:block;padding:10px 8px 4px;font-size:13.5px;font-weight:650;color:inherit}
+  .cm__settings-btn{display:block;width:100%;margin-top:8px;padding:10px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:8px;background:none;color:inherit;font:inherit;font-size:13px;font-weight:750;letter-spacing:.04em;cursor:pointer}
+  button.cm__upgrade{width:100%;border:0;font:inherit;cursor:pointer}
+  .cm__settings{width:min(680px,calc(100vw - 24px));padding:0;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:16px;background:var(--color-surface,#fff);color:inherit}
+  .cm__settings::backdrop,.cm__post-modal::backdrop,.cm__lightbox::backdrop{background:rgb(0 0 0/.45)}
+  .cm__dialog-x{position:absolute;top:10px;right:12px;z-index:2;width:40px;height:40px;border:0;border-radius:50%;background:color-mix(in srgb,currentColor 8%,transparent);color:inherit;font-size:22px;line-height:1;cursor:pointer}
+  .cm__settings-nav{display:flex;gap:6px;padding:18px 56px 0 18px;flex-wrap:wrap}
+  .cm__settings-nav button{padding:9px 16px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:999px;background:none;color:inherit;font:inherit;font-size:14px;font-weight:650;cursor:pointer;min-height:44px}
+  .cm__settings-nav button[aria-pressed="true"]{background:#1c1a18;color:#fff;border-color:#1c1a18}
+  .cm__settings-body{padding:8px 22px 24px;max-height:min(72dvh,640px);overflow:auto}
+  .cm__settings-body h2{font-size:19px;margin:14px 0 10px}
+  .cm__invite-row{display:flex;gap:8px}
+  .cm__invite-row input{flex:1;min-width:0;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:transparent;color:inherit;font-size:13px}
+  .cm__invite-row button{min-height:44px;padding:0 20px;border-radius:10px;border:0;background:var(--color-highlight);color:#1c1a18;font-weight:750;cursor:pointer}
+  .cm__settings-note{font-size:13.5px;opacity:.75;line-height:1.5}
+  .cm__pref{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:48px;border-top:1px solid color-mix(in srgb,currentColor 10%,transparent);font-size:14.5px;cursor:pointer}
+  .cm__pref input{width:20px;height:20px;flex:none}
+  .cm__leave{border:0;background:none;color:#c0392b;font:inherit;font-weight:700;cursor:pointer;padding:8px 0}
+  .cm__post-modal{width:min(860px,calc(100vw - 24px));height:min(92dvh,1000px);padding:0;border:0;border-radius:16px;background:var(--color-surface,#fff);overflow:visible}
+  .cm__post-modal iframe{width:100%;height:100%;border:0;border-radius:16px;display:block}
+  .cm__dialog-x--outside{top:0;left:-52px;right:auto;background:var(--color-surface,#fff)}
+  @media (max-width:1024px){.cm__dialog-x--outside{left:auto;right:10px;top:10px}}
+  @media (max-width:640px){.cm__post-modal{width:100vw;height:100dvh;max-width:100vw;max-height:100dvh;border-radius:0}.cm__post-modal iframe{border-radius:0}.cm__settings{width:100vw;max-width:100vw;border-radius:16px 16px 0 0;margin-bottom:0}}
+  .cm__lightbox{padding:0;border:0;background:transparent;max-width:calc(100vw - 24px)}
+  .cm__lightbox img{max-width:100%;max-height:calc(100dvh - 48px);display:block;border-radius:10px}
 </style>
 
 <style>
@@ -421,7 +644,7 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
     .cm__tabs{margin-top:10px}
     .cm__tab{padding-block:8px;min-height:40px;box-sizing:border-box}
     .cm__grid{margin-top:14px}
-    .cm__rail{top:10px;gap:10px}
+    .cm__rail{gap:10px}
     .cm__cover{height:120px;aspect-ratio:auto}
     .cm__card-body{padding:12px 16px}
     .cm__rejoin{margin-top:10px;padding:10px 14px}

@@ -33,7 +33,6 @@ const filter: DirectoryFilter = Astro.url.searchParams.get("t") === "admin" ? "a
 const pageParam = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
 const [counts, directory] = await Promise.all([directoryCounts(), listDirectory(q, filter, pageParam)]);
 const members = directory.members;
-const inviteUrl = new URL(`${COMMUNITY_PATH}/join`, Astro.url.origin).href;
 const joined = longDate;
 const pillHref = (t: string, page = 1) => {
   const p = new URLSearchParams();
@@ -58,7 +57,7 @@ const isStaff = (user?.role ?? 0) >= 20;
         Admins <span>{counts.admins}</span>
       </a>
     </nav>
-    <button type="button" class="invite" data-invite={inviteUrl}>INVITE</button>
+    <button type="button" class="invite" data-settings-open="invite">INVITE</button>
   </div>
   <form class="search" method="get">
     {filter === "admins" && <input type="hidden" name="t" value="admin" />}
@@ -192,17 +191,6 @@ const isStaff = (user?.role ?? 0) >= 20;
         sel.disabled = false;
       }
     });
-  });
-  const invite = document.querySelector<HTMLButtonElement>("[data-invite]");
-  invite?.addEventListener("click", async () => {
-    const url = invite.dataset.invite ?? "";
-    try {
-      await navigator.clipboard.writeText(url);
-      invite.textContent = "LINK COPIED";
-    } catch {
-      window.prompt("Copy your invite link:", url);
-    }
-    setTimeout(() => { invite.textContent = "INVITE"; }, 2000);
   });
 </script>
 
