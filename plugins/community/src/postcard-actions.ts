@@ -156,7 +156,8 @@ export function initPostCardActions(): void {
   document.querySelectorAll("[data-delete-post]").forEach((el) => {
     el.addEventListener("click", async () => {
       const btn = el as HTMLButtonElement;
-      if (!confirm("Delete this post? This cannot be undone.")) return;
+      const { confirmDialog } = await import("./confirm-dialog");
+      if (!(await confirmDialog({ title: "Delete this post?", body: "This cannot be undone.", confirmLabel: "Delete post", danger: true }))) return;
       btn.disabled = true;
       const res = await postAction({ action: "delete-post", post_id: btn.dataset.deletePost });
       if (res?.ok) btn.closest(".post")?.remove(); else { btn.disabled = false; actionFeedback(res, await errorText(res, "Delete failed.")); }

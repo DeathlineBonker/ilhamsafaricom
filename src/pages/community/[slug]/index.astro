@@ -375,7 +375,19 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
       form.requestSubmit();
     }
   });
-  const collapseComposer = () => {
+  dialog?.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    // Editor menu/form layers own Escape first; otherwise close
+    // (draft stays saved, reopening restores it).
+    if (dialog.querySelector(".wys__menu, .wys__panel")) return;
+    e.preventDefault();
+    closeComposer();
+  });
+  const collapseComposer = async () => {
+    if (editor?.getText()?.trim() || titleInput?.value.trim()) {
+      const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
+      if (!(await confirmDialog({ title: "Discard this draft?", body: "Your title and post text will be cleared.", confirmLabel: "Discard draft", danger: true }))) return;
+    }
     form?.reset();
     editor?.clear();
     try { localStorage.removeItem(titleDraftKey); } catch { /* ignore */ }

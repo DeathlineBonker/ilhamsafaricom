@@ -420,7 +420,8 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
     document.querySelectorAll("[data-delete-event]").forEach((b) =>
       b.addEventListener("click", async () => {
         const el = b as HTMLElement;
-        if (!confirm(`Delete “${el.dataset.title}”? The event and its RSVPs are deleted.`)) return;
+        const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
+        if (!(await confirmDialog({ title: `Delete “${el.dataset.title}”?`, body: "The event and its RSVPs are deleted.", confirmLabel: "Delete event", danger: true }))) return;
         try {
           await callEvents({ action: "delete", id: el.dataset.deleteEvent });
           location.reload();
