@@ -20,11 +20,14 @@
  *   BETTER_AUTH_URL              canonical origin per environment, e.g.
  *                                https://dev.ilhamsafari.com (staging) /
  *                                https://ilhamsafari.com (production)
- *   MEMBER_GOOGLE_CLIENT_ID      Google OAuth client for THIS door,
- *   MEMBER_GOOGLE_CLIENT_SECRET  separate from EmDash's
- *                                EMDASH_OAUTH_GOOGLE_* so rotating/revoking
- *                                one door never kills the other. Redirect
- *                                URI: <BETTER_AUTH_URL>/api/auth/callback/google
+ *   MEMBER_GOOGLE_CLIENT_ID      Optional dedicated Google OAuth client
+ *   MEMBER_GOOGLE_CLIENT_SECRET  for THIS door. When unset, falls back to
+ *                                EmDash's EMDASH_OAUTH_GOOGLE_* pair (same
+ *                                Google Cloud client, Henry 2026-12-17) —
+ *                                that client must then also register the
+ *                                redirect URI
+ *                                <BETTER_AUTH_URL>/api/auth/callback/google
+ *                                alongside EmDash's own callback.
  *   TURNSTILE_SECRET_KEY         existing Turnstile secret (falls back to
  *                                EMDASH_TURNSTILE_SECRET_KEY, the name the
  *                                deploy workflows already provision)
@@ -61,6 +64,8 @@ export interface MemberAuthEnv {
 	BETTER_AUTH_URL?: unknown;
 	MEMBER_GOOGLE_CLIENT_ID?: unknown;
 	MEMBER_GOOGLE_CLIENT_SECRET?: unknown;
+	EMDASH_OAUTH_GOOGLE_CLIENT_ID?: unknown;
+	EMDASH_OAUTH_GOOGLE_CLIENT_SECRET?: unknown;
 	TURNSTILE_SECRET_KEY?: unknown;
 	EMDASH_TURNSTILE_SECRET_KEY?: unknown;
 	[key: string]: unknown;
@@ -214,12 +219,25 @@ export function memberAuthOptions(
 		throw new MemberAuthConfigError("BETTER_AUTH_SECRET is missing or shorter than 32 characters");
 	const { baseURL, origin } = canonicalBaseUrl(env);
 
-	const googleClientId = envString(env, "MEMBER_GOOGLE_CLIENT_ID");
-	const googleClientSecret = envString(env, "MEMBER_GOOGLE_CLIENT_SECRET");
-	if (!!googleClientId !== !!googleClientSecret)
+	// Dedicated member client wins; otherwise fall back to the same
+	// Google OAuth client EmDash already uses (Henry 2026-12-17: one
+	// client per environment, both doors register their callback URI
+	// on it). A half-set pair is a config error, never a silent mix of
+	// one door's id with the other door's secret.
+	const memberGoogleId = envString(env, "MEMBER_GOOGLE_CLIENT_ID");
+	const memberGoogleSecret = envString(env, "MEMBER_GOOGLE_CLIENT_SECRET");
+	if (!!memberGoogleId !== !!memberGoogleSecret)
 		throw new MemberAuthConfigError(
 			"MEMBER_GOOGLE_CLIENT_ID and MEMBER_GOOGLE_CLIENT_SECRET must be set together",
 		);
+	const emdashGoogleId = envString(env, "EMDASH_OAUTH_GOOGLE_CLIENT_ID");
+	const emdashGoogleSecret = envString(env, "EMDASH_OAUTH_GOOGLE_CLIENT_SECRET");
+	if (!memberGoogleId && !!emdashGoogleId !== !!emdashGoogleSecret)
+		throw new MemberAuthConfigError(
+			"EMDASH_OAUTH_GOOGLE_CLIENT_ID and EMDASH_OAUTH_GOOGLE_CLIENT_SECRET must be set together",
+		);
+	const googleClientId = memberGoogleId || emdashGoogleId;
+	const googleClientSecret = memberGoogleSecret || emdashGoogleSecret;
 	if (!googleClientId)
 		console.error("[member-auth] google sign-in: client not configured (magic link only)");
 
