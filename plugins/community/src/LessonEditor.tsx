@@ -23,7 +23,7 @@ import { Extension } from "@tiptap/core";
 import Suggestion from "@tiptap/suggestion";
 import { EDITOR_PROFILES, charCountState } from "./editor-profiles";
 import { draftKey as makeDraftKey, loadJsonDraft, pruneDrafts, saveJsonDraft } from "./editor-drafts";
-import { UPLOAD_ACCEPT, UPLOAD_MAX_STAFF_BYTES, uploadImages } from "./editor-upload";
+import { UPLOAD_ACCEPT, UPLOAD_MAX_STAFF_BYTES, uploadImages } from "./media/upload-client";
 import { cleanPastedHtml } from "./editor-paste";
 import { ResourceMention, parseInternalUrl } from "./mention";
 import { ResourcePicker } from "./admin/ResourcePicker";

@@ -12,7 +12,7 @@ import { postGateSqlClause } from "../src/feed";
 import { effectiveTierSql } from "../src/schema";
 import { renderBodyHtml } from "../src/portable";
 import { charCountState, editorProfile, surfaceMaxChars } from "../src/editor-profiles";
-import { validateImageFile, UPLOAD_MAX_BYTES, UPLOAD_MAX_STAFF_BYTES } from "../src/editor-upload";
+import { validateImageFile, UPLOAD_MAX_BYTES, UPLOAD_MAX_STAFF_BYTES } from "../src/media/upload-client";
 import { isSafeUrl } from "../src/rules";
 import { createEvent } from "../src/events";
 import { RATE_LIMITS } from "../src/ratelimit";

@@ -26,3 +26,10 @@ export function legacyToMedia(b: any): MediaBlock | null {
   return null;
 }
 export const isMediaLike = (b: any): boolean => legacyToMedia(b) !== null;
+/** Kinds that can enter through the one upload door (R3). */
+export type UploadKind = "image" | "video" | "audio" | "file";
+/** Upload door response: enough to insert a whole media block (R4). */
+export interface UploadedMedia {
+  url: string; kind: UploadKind; mime: string; size: number; name: string;
+  width?: number; height?: number; duration?: number;
+}

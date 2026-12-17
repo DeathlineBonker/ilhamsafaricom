@@ -458,6 +458,13 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
          WHERE pe.community_id = community_memberships.community_id
            AND pe.user_id = community_memberships.user_id), 0)`,
     ]) await db.prepare(statement).run();
+    // Media R3 metadata (additive; legacy rows kind NULL = image era).
+    for (const [col, ddl] of [
+      ["kind", "kind TEXT"], ["mime", "mime TEXT"], ["name", "name TEXT"],
+      ["width", "width INTEGER"], ["height", "height INTEGER"],
+      ["duration", "duration INTEGER"],
+    ] as const) await addColumn("community_uploads", col, ddl);
+
     // Fixed tier slots are seeded by seedCommunity() above, so
     // listTiers() stays a pure read.
 

@@ -18,7 +18,7 @@ import {
 import { cleanPastedHtml } from "../src/editor-paste";
 import {
   uploadImageWithRetry, uploadImages, validateImageFile,
-} from "../src/editor-upload";
+} from "../src/media/upload-client";
 import { publicComment, publicCourse, publicPost } from "../src/mcp/guard";
 import { renderEmail } from "../src/email";
 

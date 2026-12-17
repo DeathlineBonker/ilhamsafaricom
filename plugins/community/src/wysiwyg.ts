@@ -58,7 +58,7 @@ import {
 import { cleanPastedHtml } from "./editor-paste";
 import {
   UPLOAD_ACCEPT, UPLOAD_MAX_STAFF_BYTES, uploadImages, validateImageFile,
-} from "./editor-upload";
+} from "./media/upload-client";
 import { ResourceMention, parseInternalUrl } from "./mention";
 import { COMMUNITY_PATH } from "./constants";
 

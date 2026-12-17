@@ -1,106 +1,87 @@
-// Image upload: staff for classroom media; signed-in members for feed
-// post images (no SVG for members, smaller cap).
-// Files land in the site's R2 MEDIA bucket under community/ and are served
-// by /api/community/media/<key>. Lesson content itself stays tier-gated;
-// image URLs are unguessable UUIDs.
+// The ONE upload door (media R3): image/video/audio/PDF per the
+// registry table. Files land in R2 MEDIA under community/<uuid>.<ext>
+// and are served by /api/community/media/<key>. Video file = staff
+// only (member = embed); audio+PDF = member. Payment proof is the
+// payment plugin's own door, never accepted here.
 import { isStaffRole } from "../../../../plugins/community/src/constants";
 import type { APIRoute } from "astro";
 import { checkRateLimits, clientIp, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
-import { UPLOAD_MAX_BYTES, UPLOAD_MAX_STAFF_BYTES } from "../../../../plugins/community/src/editor-upload";
-const TYPES: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/webp": "webp",
-  "image/gif": "gif",
-  "image/svg+xml": "svg",
+import {
+  UPLOAD_KIND_LABEL, matchesMagicBytes, sanitizeDownloadName,
+  uploadCapBytes, uploadSpecForMime,
+} from "../../../../plugins/community/src/media/registry";
+
+const fail = (message: string, status: number) =>
+  Response.json({ success: false, error: { message } }, { status });
+const clampInt = (raw: FormDataEntryValue | null, max: number): number | undefined => {
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 && n <= max ? n : undefined;
 };
 
 export const POST: APIRoute = async ({ request, locals }) => {
-  // Stage 2: CSRF first, then the canonical viewer (Better Auth
-  // member or EmDash staff) — never locals.user alone.
-  if (request.headers.get("X-EmDash-Request") !== "1") {
-    return Response.json({ success: false, error: { message: "CSRF" } }, { status: 403 });
-  }
+  if (request.headers.get("X-EmDash-Request") !== "1") return fail("CSRF", 403);
   const { viewerUser } = await import("../../../lib/identity");
   const user = viewerUser(locals as never);
-  if (!user) {
-    return Response.json({ success: false, error: { message: "Sign in first" } }, { status: 401 });
-  }
+  if (!user) return fail("Sign in first", 401);
   const isStaff = isStaffRole(user.role);
-  // P0: banned/left/non-members cannot upload (staff exempt).
   if (!isStaff) {
     const { assertActiveMember } = await import("../../../../plugins/community/src/store");
     try {
       await assertActiveMember({ id: user.id, role: user.role });
     } catch {
-      return Response.json({ success: false, error: { message: "Your membership is not active." } }, { status: 403 });
+      return fail("Your membership is not active.", 403);
     }
   }
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
   const rl = await checkRateLimits(env, "upload", { userId: user.id, ip: clientIp(request) });
   if (!rl.success) return tooManyRequests(rl.retryAfter);
   const form = await request.formData().catch(() => null);
+  if (form?.get("purpose") === "proof")
+    return fail("Payment proof is uploaded on the payment page.", 400);
   const file = form?.get("file");
-  if (!(file instanceof File)) {
-    return Response.json({ success: false, error: { message: "No file" } }, { status: 400 });
-  }
-  const ext = TYPES[file.type];
-  if (!isStaff && file.type === "image/svg+xml") {
-    return Response.json({ success: false, error: { message: "Images only (png, jpg, webp, gif)" } }, { status: 400 });
-  }
-  if (!ext) {
-    return Response.json({ success: false, error: { message: "Images only (png, jpg, webp, gif, svg)" } }, { status: 400 });
-  }
-  const capBytes = isStaff ? UPLOAD_MAX_STAFF_BYTES : UPLOAD_MAX_BYTES;
-  if (file.size > capBytes) {
-    // Message must name the cap that actually applied (member 5 MB).
-    return Response.json({ success: false, error: { message: `Max ${Math.round(capBytes / 1024 / 1024)} MB` } }, { status: 400 });
-  }
-  const media = env.MEDIA as { put: (k: string, v: ArrayBuffer, o: unknown) => Promise<unknown> } | undefined;
-  if (!media) {
-    return Response.json({ success: false, error: { message: "Media storage unavailable" } }, { status: 500 });
-  }
-  const bytes = await file.arrayBuffer();
-  // Magic-byte check (P0): never trust the client-supplied MIME type.
-  if (!matchesMagicBytes(new Uint8Array(bytes.slice(0, 512)), file.type)) {
-    return Response.json({ success: false, error: { message: "File content does not match its image type" } }, { status: 400 });
-  }
-  const userId = user.id;
+  if (!(file instanceof File)) return fail("No file", 400);
+  const spec = uploadSpecForMime(file.type);
+  if (!spec)
+    return fail("That file type is not supported — images, MP4/WebM video, MP3/M4A/OGG audio or PDF.", 400);
+  const capBytes = uploadCapBytes(spec, isStaff);
+  if (capBytes === null)
+    return fail(spec.kind === "video"
+      ? "Video files are staff-only — paste a YouTube, Vimeo or Loom link instead."
+      : `${UPLOAD_KIND_LABEL[spec.kind]} are staff-only.`, 403);
+  if (file.size === 0) return fail("That file is empty.", 400);
+  if (file.size > capBytes)
+    return fail(`Max ${Math.round(capBytes / 1024 / 1024)} MB`, 400);
+  const head = new Uint8Array(await file.slice(0, 512).arrayBuffer());
+  if (!matchesMagicBytes(head, file.type))
+    return fail("File content does not match its type.", 400);
   if (!isStaff) {
     const { uploadQuotaExceeded } = await import("../../../../plugins/community/src/uploads");
-    if (await uploadQuotaExceeded(userId, file.size)) {
-      return Response.json(
-        { success: false, error: { message: "Daily upload limit reached (20 files / 50 MB)" } },
-        { status: 429 },
-      );
-    }
+    if (await uploadQuotaExceeded(user.id, file.size, spec.kind))
+      return fail("Daily upload limit reached (20 files / 50 MB)", 429);
   }
-  // Community media only. Payment proof uploads go to the payment
-  // cashier's own door — purpose=proof is no longer accepted here.
-  if (form?.get("purpose") === "proof") {
-    return Response.json({ success: false, error: { message: "Payment proof is uploaded on the payment page." } }, { status: 400 });
-  }
-  const key = `community/${crypto.randomUUID()}.${ext}`;
-  await media.put(key, bytes, { httpMetadata: { contentType: file.type } });
+  const media = env.MEDIA as {
+    put: (k: string, v: ReadableStream, o: unknown) => Promise<unknown>;
+  } | undefined;
+  if (!media) return fail("Media storage unavailable", 500);
+  const name = sanitizeDownloadName(file.name || `upload.${spec.ext}`);
+  const key = `community/${crypto.randomUUID()}.${spec.ext}`;
+  await media.put(key, file.stream(), {
+    httpMetadata: {
+      contentType: file.type,
+      ...(spec.kind === "file"
+        ? { contentDisposition: `attachment; filename="${name}"` } : {}),
+    },
+  });
+  const meta = {
+    kind: spec.kind, mime: file.type, name,
+    width: clampInt(form?.get("width") ?? null, 20000),
+    height: clampInt(form?.get("height") ?? null, 20000),
+    duration: clampInt(form?.get("duration") ?? null, 86400),
+  };
   const { recordUpload } = await import("../../../../plugins/community/src/uploads");
-  await recordUpload(key, userId, file.size).catch(() => {});
-  return Response.json({ success: true, data: { url: `/api/community/media/${key}` } });
+  await recordUpload(key, user.id, file.size, meta).catch(() => {});
+  return Response.json({
+    success: true,
+    data: { url: `/api/community/media/${key}`, size: file.size, ...meta },
+  });
 };
-
-// Exported for tests. SVG is text: must start (after BOM/whitespace/XML
-// prolog) with <svg or <?xml and contain <svg near the start.
-export function matchesMagicBytes(head: Uint8Array, type: string): boolean {
-  const starts = (...sig: number[]) => sig.every((b, i) => head[i] === b);
-  switch (type) {
-    case "image/png": return starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
-    case "image/jpeg": return starts(0xff, 0xd8, 0xff);
-    case "image/gif": return starts(0x47, 0x49, 0x46, 0x38);
-    case "image/webp":
-      return starts(0x52, 0x49, 0x46, 0x46) && head[8] === 0x57 && head[9] === 0x45 && head[10] === 0x42 && head[11] === 0x50;
-    case "image/svg+xml": {
-      const text = new TextDecoder().decode(head).replace(/^\uFEFF/, "").trimStart().toLowerCase();
-      return text.startsWith("<svg") || (text.startsWith("<?xml") && text.includes("<svg"));
-    }
-    default: return false;
-  }
-}

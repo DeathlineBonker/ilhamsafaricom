@@ -1423,26 +1423,6 @@ export function questWithdrawAllowed(
 ): boolean {
   return !!sub && sub.user_id === userId && sub.status === "pending";
 }
-/** Media route access (P1-11): private-community files need an active
- *  membership (or staff); public files stay world-readable by URL. */
-export function mediaAccessAllowed(
-  visibility: string, status: string | null, role: number,
-): boolean {
-  if (visibility !== "private") return true;
-  return isStaffRole(role) || status === "active";
-}
-/** Media response headers: CSP sandbox neutralises script inside a
- *  directly-navigated SVG (stored XSS); private files are never shared-
- *  cached, so revoking membership revokes the image quickly. */
-export function mediaHeaders(contentType: string, isPrivate: boolean): Record<string, string> {
-  return {
-    "Content-Type": contentType,
-    "Cache-Control": isPrivate ? "private, max-age=300" : "public, max-age=300, s-maxage=300",
-    "X-Content-Type-Options": "nosniff",
-    "Content-Security-Policy": "sandbox",
-    "Content-Disposition": "inline",
-  };
-}
 // P1-13: only allowlisted, human-written messages reach the client.
 // DB/driver/Zod internals (SQL text, constraint names, schema paths)
 // collapse to a generic fallback; the real error stays server-side.

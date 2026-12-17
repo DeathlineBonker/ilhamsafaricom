@@ -1,6 +1,6 @@
 // Image field: upload to R2 via the site API, or paste a URL.
 import { useState } from "react";
-import { uploadImage } from "./upload";
+import { uploadImage } from "../media/upload-client";
 
 export function MediaPicker({
   label,
