@@ -15,6 +15,23 @@ const index = read("../../../src/pages/community/[slug]/index.astro");
 const layout = read("../../../src/layouts/CommunityLayout.astro");
 const feed = read("../src/feed.ts");
 const wysiwyg = read("../src/wysiwyg.ts");
+const loader = read("../src/editor-loader.ts");
+const threadAstro = read("../../../src/components/community/CommentThread.astro");
+const modalCss = read("../../../src/styles/post-modal.css");
+// Declaration blocks in post-modal.css whose selector mentions needle
+// (M1.4: assert the sized/painted rule, not a stray "44px" string).
+const declsFor = (needle: string) =>
+  [...modalCss.replace(/\/\*[\s\S]*?\*\//g, "")
+    .matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter((m) => m[1].includes(needle))
+    .flatMap((m) => m[2].split(";").flatMap((d) => {
+      const k = d.indexOf(":");
+      return k < 0 ? [] : [{ prop: d.slice(0, k).trim(),
+        value: d.slice(k + 1).trim() }];
+    }));
+const maxPx = (needle: string, prop: string) => Math.max(0,
+  ...declsFor(needle).filter((d) => d.prop === prop)
+    .map((d) => Number(d.value.match(/([\d.]+)px/)?.[1] ?? NaN)));
 
 describe("C1 hierarchy readable, indent bounded", () => {
   test("tokens: desktop indent 42, mobile 20, reply avatar 28, line", () => {
@@ -98,13 +115,13 @@ describe("C4 composer roomy + aligned", () => {
 });
 
 describe("C5 collapse replies", () => {
-  test(">4 replies show 3 + Show N more, aria-expanded, content-visibility", () => {
+  test(">4 replies show 3 + Show N more, aria-expanded, no content-visibility jump", () => {
     expect(thread).toContain("const COLLAPSE_OVER = 4");
     expect(thread).toContain("const COLLAPSE_SHOW = 3");
     expect(thread).toContain("hidden={collapsed && i >= COLLAPSE_SHOW}");
     expect(thread).toContain('aria-expanded="false"');
     expect(thread).toContain("more replies");
-    expect(thread).toContain("content-visibility: auto");
+    expect(thread).not.toContain("content-visibility: auto"); // intrinsic-size estimate jumped scroll height on mobile
   });
 });
 
@@ -181,5 +198,75 @@ describe("comment persistence (Better Auth member, 2026-12-17)", () => {
     expect(thread).toContain('li.dataset.pending = "1"');
     expect(thread).toContain('"Waiting for approval"');
     expect(thread).not.toContain('note.textContent = res?.ok ? "Waiting for approval."');
+  });
+});
+
+describe("M1.4 comment like/reply handlers (mobile/tablet)", () => {
+  test("like+reply delegated on document, never per-button bound", () => {
+    // Fragment swaps replace the thread DOM; only delegation keeps
+    // like/reply alive on the swapped-in nodes (dead first tap P0).
+    expect(threadAstro).toMatch(
+      /document\.addEventListener\("click"[\s\S]*?closest<HTMLButtonElement>\("\[data-reply\]"\)/);
+    expect(threadAstro).toMatch(
+      /document\.addEventListener\("click"[\s\S]*?closest<HTMLButtonElement>\("\[data-like-comment\]"\)/);
+    // (querySelectorAll("[data-like-comment]") exists only to
+    // retarget ids after optimistic save — never to bind clicks.)
+    expect(threadAstro).not.toMatch(
+      /querySelectorAll(?:<[^>]*>)?\("\[data-(?:reply|like-comment)\]"\)[\s\S]{0,160}?addEventListener/);
+  });
+  test("comment like: is-liked truth, 44px target, paint toggles state", () => {
+    // Both levels paint server truth at render.
+    for (const who of ["c", "r"]) {
+      expect(threadAstro).toContain(
+        `"is-liked": ${who}.liked_by_me === 1`);
+      expect(threadAstro).toContain(
+        `aria-pressed={${who}.liked_by_me === 1 ? "true" : "false"}`);
+    }
+    // Optimistic paint flips class + aria together, rollback reuses
+    // the same paint (no second state system to drift).
+    expect(threadAstro).toContain('likeBtn.classList.toggle("is-liked", pressed)');
+    expect(threadAstro).toContain("paint(prev, wasPressed)");
+    // >=44px wide AND tall; liked colour + filled icon rule exists
+    // for the comment like specifically (not just any 44px string).
+    expect(maxPx(".comment__like", "min-width")).toBeGreaterThanOrEqual(44);
+    expect(maxPx(".comment__action", "min-height")).toBeGreaterThanOrEqual(44);
+    expect(declsFor(".comment__like.is-liked")
+      .some((d) => d.prop === "color")).toBe(true);
+    expect(declsFor(".comment__like.is-liked svg")
+      .some((d) => d.prop === "fill")).toBe(true);
+    // Inline min-width on the rendered buttons backs the CSS up in
+    // the fragment even before post-modal.css applies.
+    expect(threadAstro.match(/style="min-width:44px"[^>]*comment__like/g)
+      ?.length).toBeGreaterThanOrEqual(2);
+  });
+  test("reply preloads editor on press intent via [data-reply]", () => {
+    // [data-reply] is an editor trigger: hover/press/focus intent
+    // warms the TipTap chunk BEFORE the tap lands, so Reply does
+    // not wait on a download to respond.
+    const trigger = loader.slice(loader.indexOf("TRIGGER_SELECTOR"),
+      loader.indexOf("installLazyEditors"));
+    expect(trigger).toContain('"[data-reply]"');
+    for (const ev of ["pointerover", "pointerdown", "touchstart", "focusin"])
+      expect(loader).toContain(`"${ev}"`);
+    expect(loader).toMatch(/closest\?\.\(TRIGGER_SELECTOR\)[\s\S]*?preloadEditor\(\)/);
+    // A failed chunk is not cached as loaded: next intent retries.
+    expect(loader).toMatch(/loadEditor[\s\S]*?\.catch\([\s\S]*?modulePromise = null/);
+    expect(loader).toContain("pending.delete(el)");
+  });
+  test("reply responds in the tap frame, editor awaited after", () => {
+    // Ordering guard: scroll + synchronous focus happen BEFORE
+    // await ensureEditor — waiting on TipTap first read as
+    // "Reply does nothing" and lost the iOS keyboard.
+    const start = threadAstro.indexOf('closest<HTMLButtonElement>("[data-reply]")');
+    const slice = threadAstro.slice(start,
+      threadAstro.indexOf('closest("#reply-cancel")', start));
+    const scrollAt = slice.indexOf("form.scrollIntoView");
+    const focusAt = slice.indexOf("focus({ preventScroll: true })");
+    const awaitAt = slice.indexOf("await ensureEditor(form)");
+    expect(scrollAt).toBeGreaterThanOrEqual(0);
+    expect(focusAt).toBeGreaterThan(scrollAt);
+    expect(awaitAt).toBeGreaterThan(focusAt);
+    // Editor chunk failure is honest + retryable, never silent.
+    expect(slice).toContain("Tap Reply again to retry");
   });
 });

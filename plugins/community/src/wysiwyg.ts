@@ -1223,7 +1223,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
         updateDelay: 0,
         resizeDelay: 0,
         shouldShow: ({ editor: ed, from, to }) =>
-          ed.isEditable && !menuOpen && !panelOpen() &&
+          ed.isEditable && ed.isFocused && !menuOpen && !panelOpen() &&
           !ed.isActive("codeBlock") &&
           (from !== to || ed.isActive("link")),
         options: { strategy: "fixed", placement: "top", offset: 8, flip: true, shift: true },

@@ -8,7 +8,7 @@
    .cm-postmodal-content; declarations are byte-identical to the
    former scoped styles — geometry unchanged. */
 
-  .cm-postmodal-content{padding:28px 36px 40px;box-sizing:border-box}
+  .cm-postmodal-content{padding:28px 36px 40px;box-sizing:border-box;min-height:100%;display:flex;flex-direction:column}
   .cm-postmodal-content .pending-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; border: 1.5px solid var(--color-highlight); border-radius: 12px; padding: 12px 14px; margin-top: 14px; font-size: 14px; }
   .cm-postmodal-content .pending-bar button { padding: 6px 4px; border: 0; background: none; color: inherit; opacity:.75; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; } .cm-postmodal-content .pending-bar button:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
   .cm-postmodal-content .pending-bar__approve { opacity:1 !important; }
@@ -98,6 +98,7 @@
     --comment-line-offset: 26px;
     --comment-line: color-mix(in srgb, currentColor 18%, transparent);
     margin-top: 28px; min-width: 0;
+    flex: 1; display: flex; flex-direction: column;
   }
   .cm-postmodal-content .comments__head { margin: 0 0 14px; font-size: 17px; }
   .cm-postmodal-content .comments__head:focus { outline: none; }
@@ -106,12 +107,15 @@
     clip: rect(0 0 0 0); white-space: nowrap;
   }
   .cm-postmodal-content .comment-list, .cm-postmodal-content .comment-replies { list-style: none; margin: 0; padding: 0; }
+  .cm-postmodal-content .comment-list { padding-bottom: 24px; }
   .cm-postmodal-content .comment-list > .comment + .comment { margin-top: 20px; }
   /* C5: long threads skip off-screen rendering. The ⋯ menu handler
      lifts this while open (paint containment would clip the fixed
      menu popover to the comment box). */
   .cm-postmodal-content .comment-list > .comment {
-    content-visibility: auto; contain-intrinsic-size: auto 96px;
+    /* No content-visibility: the 96px intrinsic estimate vs real
+       thread height made scroll height jump (bar rising, space
+       below the modal) when sending/scrolling on mobile. */
     border-radius: 12px; min-width: 0;
   }
   .cm-postmodal-content .comment.is-highlight { animation: comment-highlight 2.6s ease-out; }
@@ -196,8 +200,21 @@
     outline: 2px solid color-mix(in srgb, currentColor 55%, transparent);
     outline-offset: 1px; border-radius: 8px;
   }
-  .cm-postmodal-content .comment__like.is-liked { color: #3f5244; }
-  .cm-postmodal-content .comment__like.is-liked svg { fill: currentColor; }
+  /* One liked system for post + comment (M1): same colour/fill
+     from .is-liked or aria-pressed, and a >=44px wide tap
+     target (height was already 44; width was ~35). */
+  .cm-postmodal-content .comment__like,
+  .cm-postmodal-content .post-actions #like { min-width: 44px; justify-content: center; box-sizing: border-box; }
+  .cm-postmodal-content .comment__like.is-liked,
+  .cm-postmodal-content .comment__like[aria-pressed="true"] { color: #3f5244; }
+  .cm-postmodal-content .comment__like.is-liked svg,
+  .cm-postmodal-content .comment__like[aria-pressed="true"] svg { fill: currentColor; }
+  .cm-postmodal-content .post-actions #like.is-liked,
+  .cm-postmodal-content .post-actions #like[aria-pressed="true"] { color: #3f5244; opacity: 1; }
+  .cm-postmodal-content .post-actions #like.is-liked svg,
+  .cm-postmodal-content .post-actions #like[aria-pressed="true"] svg { fill: currentColor; }
+  .cm-postmodal-content .comment__action { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  .cm-postmodal-content .post-actions button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
   .cm-postmodal-content .comment__like [data-like-count][hidden] { display: none; }
   .cm-postmodal-content .comment-menu { position: relative; margin-left: auto; }
   .cm-postmodal-content .comment-menu summary {
@@ -264,22 +281,30 @@
   .cm-postmodal-content .comment__edit-actions .comment__edit-save { background: #3f5244; color: #fbf9f5; border: 0; }
   .cm-postmodal-content .comment__edit-actions button:disabled { opacity: 0.55; cursor: default; }
 
-  /* C4 composer: sticky bar, avatar 28 + editor + icon send 44 on one
-     stretched row; the editor box is exactly 48px idle (placeholder
-     and mounted agree), hint/bar/meta out of the alignment row.
-     At 320px: 320 - 32 padding - 28 avatar - 8 gap - 44 send - 8 gap
-     = 200px editor. */
+  /* C4 composer: in-flow bar at the very end of the thread (Henry
+     2026-12-17: scroll to the bottom, below the latest comment —
+     never a floating/sticky/fixed bar), avatar 28 + editor + icon
+     send 44 on one stretched row; the editor box is exactly 48px
+     idle (placeholder and mounted agree), hint/bar/meta out of the
+     alignment row. At 320px: 320 - 32 padding - 28 avatar - 8 gap
+     - 44 send - 8 gap = 200px editor. */
   .cm-postmodal-content #comment-form {
-    position: sticky; bottom: 0; z-index: 5;
+    position: static;
     display: grid; align-items: stretch; column-gap: 8px; row-gap: 0;
     grid-template-columns: 28px minmax(0, 1fr) 44px;
     grid-template-areas: "replying replying replying" "avatar editor send" "note note note";
-    margin: 24px -36px 0; padding: 12px 36px calc(12px + env(safe-area-inset-bottom, 0px));
+    /* Full-bleed to the modal edges; the -40px bottom margin
+       cancels the content's 40px bottom padding so this bar is
+       the modal's bottom edge when scrolled to the end. A locked
+       post (no thread) keeps that padding. */
+    /* margin-top:auto pins the bar to the modal bottom on short
+       threads (no empty space below it) and keeps it in flow
+       below the latest comment on long ones. */
+    margin: auto -36px -40px; padding: 12px 36px calc(12px + env(safe-area-inset-bottom, 0px));
     background: var(--color-surface, #fff);
     border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
     box-sizing: border-box; width: auto;
   }
-  .cm-postmodal-content #comment-form:focus-within { padding-bottom: calc(38px + env(safe-area-inset-bottom, 0px)); }
   .cm-postmodal-content .comment-form__avatar {
     grid-area: avatar; align-self: end; margin-bottom: 10px;
     display: grid; place-items: center; width: 28px; height: 28px;
@@ -344,15 +369,16 @@
   }
 
 
-  /* Skool structure pass (Henry 2026-12-17): modal is 800px and the
+  /* Skool structure pass (Henry 2026-12-17): modal is 1120px
+     full-height (CommunityLayout owns that geometry) and the
      body/comments use the full column — no empty right space.
      Comments are clean bubbles (avatar outside, name+time+body in a
      sunken bubble, Like/Reply below it, replies indented under the
-     parent), the comment input is pinned to the modal bottom like
-     Skool (sticky-bottom never pinned before the thread end, so the
-     input was invisible while reading), and a Latest pill scrolls
-     to the newest comment. */
-  .cm-postmodal-content{padding-bottom:118px}
+     parent). The comment input sits in flow at the very bottom,
+     below the latest comment (Henry 2026-12-17 evening: scroll to
+     the bottom — no floating bar), and a Latest pill scrolls to
+     the newest comment. */
+
   .cm-postmodal-content .comment__bubble{
     background:color-mix(in srgb,currentColor 6%,transparent);
     border-radius:16px;padding:10px 14px 12px;min-width:0;
@@ -362,18 +388,9 @@
   .cm-postmodal-content .comment-list > .comment + .comment{margin-top:18px}
   .cm-postmodal-content .comment.is-highlight .comment__bubble{
     background:color-mix(in srgb,var(--color-highlight,#f5c542) 26%,transparent)}
-  /* Pinned input: fixed to the dialog's bottom edge. Dialog geometry
-     is width min(800px,100vw-24px), height min(94dvh,1100px), centred
-     — the form mirrors that box exactly. */
-  .cm-postmodal-content #comment-form{
-    position:fixed;left:50%;transform:translateX(-50%);
-    width:min(800px,calc(100vw - 24px));box-sizing:border-box;
-    bottom:max(3dvh,calc((100dvh - 1100px)/2));z-index:6;
-    margin:0;border-radius:0 0 16px 16px;
-  }
   .cm-postmodal-content .comments__latest{
     position:fixed;left:50%;transform:translateX(-50%);
-    bottom:calc(max(3dvh,calc((100dvh - 1100px)/2)) + 86px);z-index:6;
+    bottom:24px;z-index:6;
     display:inline-flex;align-items:center;gap:6px;min-height:44px;
     padding:0 18px;border:0;border-radius:999px;cursor:pointer;
     background:#1c1a18;color:#fbf9f5;font:inherit;font-size:13.5px;
@@ -382,11 +399,32 @@
   .cm-postmodal-content .comments__latest[hidden]{display:none}
   .cm-postmodal-content .comments__latest:hover{opacity:.92}
   @media(max-width:640px),(orientation:landscape) and (max-height:500px){
-    /* Fullscreen work dialog: input + Latest hug the visible bottom,
+    /* Fullscreen work dialog: input still in flow at the thread
+       end, flush with the bottom edge (negative margin cancels
+       the mobile content bottom padding); Latest pill floats
        above the keyboard inset. */
-    .cm-postmodal-content #comment-form{
-      width:100dvw;bottom:var(--kb-inset,0px);border-radius:0}
     .cm-postmodal-content .comments__latest{
-      bottom:calc(var(--kb-inset,0px) + 86px)}
-    .cm-postmodal-content{padding-bottom:calc(118px + env(safe-area-inset-bottom,0px))}
+      bottom:calc(var(--kb-inset,0px) + 24px)}
+  }
+  @media(max-width:640px){
+    .cm-postmodal-content #comment-form{
+      margin-bottom:calc(-24px - env(safe-area-inset-bottom,0px))}
+  }
+
+  /* M1 tablet geometry (641-1024): the modal is full-bleed here,
+     so desktop padding (28/36/40) and a meta row running under
+     the floating X were both wrong. Padding steps down, the
+     author/title rows reserve the X column like phone, and the
+     comment form's negative margins stay in sync with the new
+     padding so it remains flush to the modal bottom on short
+     threads (margin-top:auto from the base rule is untouched;
+     safe-area stays counted once, inside the form). The dialog
+     itself is bottom-anchored to --vvh/--kb-inset by the layout
+     owner, so the form is never behind the iOS keyboard. */
+  @media(min-width:641px) and (max-width:1024px){
+    .cm-postmodal-content{padding:24px 24px 32px}
+    .cm-postmodal-content .meta--author{padding-right:52px}
+    .cm-postmodal-content .title-row{padding-right:52px}
+    .cm-postmodal-content #comment-form{
+      margin-inline:-24px;margin-bottom:-32px;padding-inline:24px}
   }

@@ -44,9 +44,20 @@ const comments = commentPage.comments;
 const commentMin = community.comment_min_level ?? 0;
 const canComment = !!user && !postLocked && !ctx.read_only && post.category_read_only !== 1
   && actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, commentMin);
-const commentLock = user && !canComment && viewerLevel
+const levelBlocked = !!user && !actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, commentMin);
+const commentLock = levelBlocked && viewerLevel
   ? { minLevel: commentMin, level: viewerLevel.level, points: viewerLevel.points,
       pointsToGo: pointsToLevel(viewerLevel.points, commentMin) }
+  : null;
+// Reply/comment must never vanish silently: when the plan or the
+// category is read-only (not level, not locked post, not signed
+// out — those have their own UI), say why above the thread.
+const commentReadOnlyNote = user && !postLocked && !canComment && !levelBlocked
+  ? ctx.read_only
+    ? { text: "Your current plan is read-only, so you can't comment or reply right now.", href: `${COMMUNITY_PATH}/plans`, link: "See plans" }
+    : post.category_read_only === 1
+      ? { text: "This category is read-only, so comments and replies are turned off here.", href: null, link: null }
+      : null
   : null;
 const display = postDisplay(post.title, post.body);
 const date = displayDate(post.created_at);
@@ -87,9 +98,9 @@ const date = displayDate(post.created_at);
   )}
   <div class="post-actions">
   {user ? (
-    <button id="like" data-post={post.id} type="button" aria-pressed={post.liked_by_me === 1 ? "true" : "false"}><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
+    <button id="like" data-post={post.id} type="button" style="min-width:44px;min-height:44px;justify-content:center" class:list={[{ "is-liked": post.liked_by_me === 1 }]} aria-pressed={post.liked_by_me === 1 ? "true" : "false"} aria-label={`${post.liked_by_me === 1 ? "Unlike" : "Like"} post, ${post.like_count} likes`}><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
   ) : (<>
-    <button id="like" data-post={post.id} type="button" aria-label="Like post — sign in first"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
+    <button id="like" data-post={post.id} type="button" style="min-width:44px;min-height:44px;justify-content:center" aria-label="Like post — sign in first"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
     {!postLocked && <span class="meta">· <a href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`}>Sign in to join the discussion</a></span>}
   </>)}
   {user && (user.id !== post.author_id || isStaffRole(user.role)) ? (
@@ -110,6 +121,9 @@ const date = displayDate(post.created_at);
   )}
   </div></details>) : null}
   </div>
+  {commentReadOnlyNote && (
+    <p class="meta" role="note">{commentReadOnlyNote.text}{commentReadOnlyNote.href && <> <a href={commentReadOnlyNote.href}>{commentReadOnlyNote.link}</a></>}</p>
+  )}
   {!postLocked && <CommentThread comments={comments} canComment={canComment} commentLock={commentLock} postId={post.id} postSlug={post.slug ?? post.id} totalComments={commentPage.totalComments} totalThreads={commentPage.total} shownThreads={comments.filter((c) => !c.parent_id).length} hasMore={commentPage.hasMore} commentLimit={commentLimit} commentsPage={COMMENTS_PAGE} highlightCommentId={commentId} viewerName={user?.name ?? ""} viewerAvatarUrl={(user as { avatarUrl?: string | null } | null)?.avatarUrl ?? null} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} postAuthorId={post.author_id} mentionNames={mentionNames} />}
   <dialog id="delete-dialog" class="delete-dialog" aria-label="Delete this post?">
     <p><strong>Delete this post?</strong></p>
@@ -125,7 +139,7 @@ const date = displayDate(post.created_at);
   import { clearMenuPosition, placeMenu } from "../../../plugins/community/src/menu-position";
   import { actionFeedback, reportWithReason, runOptimistic, syncPostLike, syncPostPin } from "../../../plugins/community/src/postcard-actions";
   import { pushEscape } from "../../../plugins/community/src/escape-stack";
-  import { feedApi } from "../../../plugins/community/src/member-api";
+  import { api as memberApi, feedApi } from "../../../plugins/community/src/member-api";
   // Perf Stage A: delegated once. Fragment scripts load a single time;
   // document listeners serve every post opened afterwards, so opening
   // 10 posts adds zero listeners and never re-executes this module.
@@ -200,10 +214,14 @@ const date = displayDate(post.created_at);
         const prev = Number(likeBtn.querySelector("span")?.textContent ?? 0);
         const wasPressed = likeBtn.getAttribute("aria-pressed") === "true";
         likeBtn.disabled = true;
-        await runOptimistic({
+        try { await runOptimistic({
           apply: () => syncPostLike(postId, { count: prev + (wasPressed ? -1 : 1), pressed: !wasPressed }),
           rollback: () => syncPostLike(postId, { count: prev, pressed: wasPressed }),
-          request: () => api({ action: "toggle-like", target_type: "post", target_id: postId }),
+          // Explicit timeout: settles into try/finally, never a
+          // permanently disabled like button on a hung request.
+          request: () => memberApi("/api/community/feed", { method: "POST",
+            body: JSON.stringify({ action: "toggle-like", target_type: "post", target_id: postId }),
+            signal: AbortSignal.timeout(15_000) }).catch(() => null),
           onOk: async (res) => {
             const out = (await res.clone().json().catch(() => null)) as { like_count?: number; liked?: boolean } | null;
             if (out?.like_count !== undefined)
@@ -211,8 +229,7 @@ const date = displayDate(post.created_at);
             invalidate();
           },
           failMessage: "Like failed. Try again.",
-        });
-        likeBtn.disabled = false;
+        }); } finally { likeBtn.disabled = false; }
         return;
       }
       const reportBtn = target.closest<HTMLButtonElement>("#report-post");

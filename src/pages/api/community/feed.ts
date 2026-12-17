@@ -94,6 +94,16 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const gate = await membershipGate(COMMUNITY_ID, user.id);
       await Promise.all([syncMemberProfile(COMMUNITY_ID, user, gate), claimOwnerIfUnset(COMMUNITY_ID, user, gate)]);
       await joinCommunity(COMMUNITY_ID, user, {}, gate);
+    } else if (assertCovered) {
+      // Better Auth first-write: a member can reach the composer from
+      // a cached shell / deep link before any surface load ran the
+      // sign-in auto-join doors, so the membership row may not exist
+      // yet and create-post died "membership not active". One gate
+      // snapshot; join only when there is no row and no tombstone
+      // (banned/left/private still fail in the handler, untouched).
+      const gate = await membershipGate(COMMUNITY_ID, user.id);
+      if (!gate.status && !gate.blocked)
+        await joinCommunity(COMMUNITY_ID, user, {}, gate);
     }
     if (body.action === "member-search") {
       // @mention suggestion (ED-18): active members only, public fields

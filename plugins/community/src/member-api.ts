@@ -19,7 +19,9 @@ export function api(path: CommunityApiPath, init: RequestInit = {}): Promise<Res
   headers.set("X-EmDash-Request", "1");
   if (typeof init.body === "string" && !headers.has("Content-Type"))
     headers.set("Content-Type", "application/json");
-  return fetch(path, { ...init, headers });
+  // A hung request must not lock like/send buttons forever.
+  const signal = init.signal ?? AbortSignal.timeout(20_000);
+  return fetch(path, { ...init, headers, signal });
 }
 
 /** Feed action shorthand: POST /api/community/feed, null on network

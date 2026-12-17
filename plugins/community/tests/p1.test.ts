@@ -23,6 +23,14 @@ describe("P1-13 generic client errors", () => {
     const zod = new Error('[{"code":"too_big","path":["body"]}]'); zod.name = "ZodError";
     expect(safeErrorMessage(zod, "F")).toBe("Please check your input and try again.");
   });
+  test("publishing errors are human, never generic Request failed", () => {
+    for (const msg of ["Choose a category.", "Write a comment first.",
+      "Comment is too long — max 5,000 characters.",
+      "Slowmode: wait 42s before posting in this category again.",
+      "Daily post limit reached: your Standard plan allows 3 posts per day. Try again tomorrow (Asia/Makassar), or upgrade your plan for a higher limit."])
+      expect(safeErrorMessage(new Error(msg), "Request failed.")).toBe(msg);
+    expect(safeErrorMessage(new Error("Slowmode: wait x; DROP TABLE"), "F")).toBe("F");
+  });
   test("feed + payment routes use the safe mapper", () => {
     expect(src("src/pages/api/community/feed.ts")).toContain("safeErrorMessage");
     // Payment route is a thin forwarder; safe errors live in the plugin.

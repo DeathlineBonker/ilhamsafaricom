@@ -11,7 +11,7 @@ export function showToast(message: string): void {
   toast.setAttribute("role", "status");
   toast.textContent = message;
   toast.style.cssText =
-    "position:fixed;inset:auto;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));margin:0;transform:translateX(-50%);z-index:60;background:#1c1a18;color:#fff;padding:12px 18px;border:0;border-radius:999px;font-size:14px;font-weight:600;box-shadow:0 10px 30px rgb(0 0 0/.25);max-width:calc(100vw - 32px);text-align:center";
+    "position:fixed;inset:auto;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));margin:0;transform:translateX(-50%);z-index:60;background:#1c1a18;color:#fff;padding:12px 18px;border:0;border-radius:999px;font-size:14px;font-weight:600;box-shadow:0 10px 30px rgb(0 0 0/.25);max-width:calc(100vw - 32px);text-align:center;pointer-events:none";
   const pop = toast as HTMLElement & { showPopover?: () => void };
   if (typeof pop.showPopover === "function") {
     toast.setAttribute("popover", "manual");

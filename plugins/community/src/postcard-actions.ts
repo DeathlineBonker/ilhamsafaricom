@@ -7,9 +7,13 @@ import { clearMenuPosition, placeMenu } from "./menu-position";
 import { pushEscape } from "./escape-stack";
 import { showToast } from "./toast";
 async function postAction(body: Record<string, unknown>): Promise<Response | null> {
+  // Explicit timeout (member-api also defaults one): a hung like
+  // request must settle so the caller's try/finally re-enables the
+  // button instead of locking it disabled until reload.
   return api("/api/community/feed", {
     method: "POST",
-        body: JSON.stringify(body),
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
   }).catch(() => null);
 }
 
@@ -111,6 +115,7 @@ export function syncPostLike(postId: string, state: { count: number; pressed: bo
     const count = btn.querySelector("[data-like-count]");
     if (count) count.textContent = String(state.count);
     btn.setAttribute("aria-pressed", state.pressed ? "true" : "false");
+    btn.classList.toggle("is-liked", state.pressed);
     btn.setAttribute("aria-label", `${state.pressed ? "Unlike" : "Like"} post, ${state.count} likes`);
   });
   const modalBtn = document.querySelector<HTMLButtonElement>(`#like[data-post="${postId}"]`);
@@ -118,6 +123,8 @@ export function syncPostLike(postId: string, state: { count: number; pressed: bo
     const span = modalBtn.querySelector("span");
     if (span) span.textContent = String(state.count);
     modalBtn.setAttribute("aria-pressed", state.pressed ? "true" : "false");
+    modalBtn.classList.toggle("is-liked", state.pressed);
+    modalBtn.setAttribute("aria-label", `${state.pressed ? "Unlike" : "Like"} post, ${state.count} likes`);
   }
 }
 
@@ -155,6 +162,10 @@ const INTERACTIVE_SELECTOR =
   "a, button, input, select, textarea, label, summary, [role='menu'], .share";
 
 export function initPostCardActions(): void {
+  // Bind once: a second init would double-toggle every like.
+  const w = window as unknown as { __cmPostCardActionsBound?: boolean };
+  if (w.__cmPostCardActionsBound) return;
+  w.__cmPostCardActionsBound = true;
   // Delegated so cards prepended after posting behave the same.
   document.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;
@@ -230,15 +241,16 @@ export function initPostCardActions(): void {
       btn.disabled = ok;
     });
   });
-  document.querySelectorAll("[data-like-post]").forEach((el) => {
-    el.addEventListener("click", async () => {
-      const btn = el as HTMLButtonElement;
+  // Delegated: cards prepended after posting like the same way.
+  document.addEventListener("click", async (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-like-post]");
+    if (btn) {
       if (btn.disabled) return;
       const postId = btn.dataset.likePost ?? "";
       const prevCount = Number(btn.querySelector("[data-like-count]")?.textContent ?? 0);
       const wasPressed = btn.getAttribute("aria-pressed") === "true";
       btn.disabled = true;
-      await runOptimistic({
+      try { await runOptimistic({
         apply: () => syncPostLike(postId, { count: prevCount + (wasPressed ? -1 : 1), pressed: !wasPressed }),
         rollback: () => syncPostLike(postId, { count: prevCount, pressed: wasPressed }),
         request: () => postAction({ action: "toggle-like", target_type: "post", target_id: postId }),
@@ -248,7 +260,7 @@ export function initPostCardActions(): void {
         },
         failMessage: "Like failed. Try again.",
       });
-      btn.disabled = false;
-    });
+      } finally { btn.disabled = false; }
+    }
   });
 }
