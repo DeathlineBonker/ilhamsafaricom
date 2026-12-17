@@ -79,3 +79,34 @@ describe("composer fill contract", () => {
     expect(wys).toContain(".wys__mount>.wys__box{flex:1 1 auto;min-height:0}");
   });
 });
+
+describe("skool modal structure (Henry 2026-12-17)", () => {
+  test("no empty right space: 800px modal, full-width body", () => {
+    expect(layout).toContain("width:min(800px,calc(100vw - 24px))");
+    expect(layout).not.toContain("min(1040px");
+    expect(modalCss).not.toContain("max-width: 68ch");
+    expect(modalCss).not.toContain("max-width:min(68ch,100%)");
+  });
+  test("comments are bubbles, actions below, builder matches", () => {
+    expect(comment).toContain('class="comment__bubble"');
+    expect(comment).toContain('bubble.className = "comment__bubble"');
+    expect(modalCss).toContain(".comment__bubble{");
+  });
+  test("latest pill pages in all threads then highlights newest", () => {
+    expect(comment).toContain("data-latest-comments");
+    expect(comment).toContain("syncLatestPill");
+    expect(comment).toContain('section.dataset.hasMore === "1"');
+    expect(modalCss).toContain(".comments__latest{");
+  });
+  test("comment input pinned to modal bottom, keyboard-aware", () => {
+    expect(modalCss).toContain("#comment-form{\n    position:fixed");
+    expect(modalCss).toContain("bottom:var(--kb-inset,0px)");
+  });
+  test("mobile/tablet media plays in fullscreen lightbox stage", () => {
+    expect(layout).toContain('matchMedia("(max-width: 1024px)")');
+    expect(layout).toContain("cm-lightbox-media");
+    expect(layout).toContain("@media(max-width:1024px){\n    .cm__lightbox{inset:0");
+    // Closing the stage removes the player node (no background audio).
+    expect(layout).toContain('lightbox?.addEventListener("close"');
+  });
+});

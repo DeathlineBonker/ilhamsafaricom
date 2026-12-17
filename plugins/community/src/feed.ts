@@ -485,6 +485,12 @@ async function moderationVerdict(
   }
   const gate = normalizePostingGate(row?.posting_gate);
   if (gate === "off") return { status: "published", hold_reason: "" };
+  // The posting gate governs POSTS only (Skool: new members help in
+  // comments first to earn trust/level). Holding comments of every
+  // untrusted member made a saved comment vanish from the modal —
+  // optimistic node removed, "not saved" in the member's eyes.
+  // Spam/AutoMod/sandbox/raid/evasion holds above still apply.
+  if (kind === "comment") return { status: "published", hold_reason: "" };
   // Paid bypasses the LEVEL gate (assertActionLevel) but first-post
   // approval + sandbox still apply until trusted. Free members who
   // reached the level publish; untrusted paid wait for one approval.

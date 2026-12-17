@@ -283,9 +283,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       <button type="button" class="cm__dialog-x cm__dialog-x--outside" data-post-close aria-label="Close post">×</button>
       <div id="cm-post-content"><slot name="postmodal" /></div>
     </dialog>
-    <dialog id="cm-lightbox" class="cm__lightbox" aria-label="Image">
-      <button type="button" class="cm__dialog-x" data-lightbox-close aria-label="Close image">×</button>
+    <dialog id="cm-lightbox" class="cm__lightbox" aria-label="Media">
+      <button type="button" class="cm__dialog-x" data-lightbox-close aria-label="Close media">×</button>
       <img id="cm-lightbox-img" alt="" />
+      <div id="cm-lightbox-media" hidden></div>
     </dialog>
   </section>
 </Base>
@@ -748,6 +749,27 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     const id = new URL(facade.href).searchParams.get("v");
     if (!id || !/^[A-Za-z0-9_-]{6,20}$/.test(id)) return;
     e.preventDefault();
+    // Mobile/tablet (Henry 2026-12-17): video plays in the fullscreen
+    // lightbox stage, not squeezed inside the modal column. Desktop
+    // keeps the inline swap in the same 16/9 geometry.
+    if (matchMedia("(max-width: 1024px)").matches) {
+      const box = document.getElementById("cm-lightbox") as HTMLDialogElement | null;
+      const stage = document.getElementById("cm-lightbox-media");
+      const pic = document.getElementById("cm-lightbox-img") as HTMLImageElement | null;
+      if (box && stage) {
+        const frame = document.createElement("iframe");
+        frame.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0&playsinline=1`;
+        frame.title = "YouTube video";
+        frame.allow = "accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen";
+        frame.allowFullscreen = true;
+        frame.referrerPolicy = "strict-origin-when-cross-origin";
+        stage.replaceChildren(frame);
+        stage.hidden = false;
+        if (pic) pic.hidden = true;
+        if (!box.open) box.showModal();
+        return;
+      }
+    }
     const frame = document.createElement("iframe");
     frame.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0`;
     frame.title = "YouTube video";
@@ -764,15 +786,46 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // keep opening the post.
   const lightbox = document.getElementById("cm-lightbox") as HTMLDialogElement | null;
   const lightboxImg = document.getElementById("cm-lightbox-img") as HTMLImageElement | null;
+  const lightboxStage = document.getElementById("cm-lightbox-media");
+  const openLightboxImage = (src: string, alt: string) => {
+    if (!lightbox || !lightboxImg) return;
+    if (lightboxStage) { lightboxStage.replaceChildren(); lightboxStage.hidden = true; }
+    lightboxImg.hidden = false;
+    lightboxImg.src = src;
+    lightboxImg.alt = alt;
+    if (!lightbox.open) lightbox.showModal();
+  };
   document.addEventListener("click", (e) => {
-    const img = (e.target as HTMLElement).closest?.(".cm__main .body img, .cm__main .post-image, .cm__main .rich-body img") as HTMLImageElement | null;
-    if (!img || !lightbox || !lightboxImg || img.closest("a")) return;
-    lightboxImg.src = img.currentSrc || img.src;
-    lightboxImg.alt = img.alt || "";
-    lightbox.showModal();
+    const target = e.target as HTMLElement;
+    // Native <video> in post/comment body: same fullscreen stage on
+    // mobile/tablet (controls + autoplay from the tap gesture).
+    const vid = target.closest?.(".cm-postmodal-content video, .cm__main .rich-body video") as HTMLVideoElement | null;
+    if (vid && lightbox && lightboxStage && matchMedia("(max-width: 1024px)").matches) {
+      e.preventDefault();
+      const clone = document.createElement("video");
+      clone.src = vid.currentSrc || vid.src;
+      clone.controls = true; clone.autoplay = true; clone.playsInline = true;
+      if (vid.poster) clone.poster = vid.poster;
+      lightboxStage.replaceChildren(clone);
+      lightboxStage.hidden = false;
+      if (lightboxImg) lightboxImg.hidden = true;
+      if (!lightbox.open) lightbox.showModal();
+      void clone.play().catch(() => null);
+      return;
+    }
+    const img = target.closest?.(".cm__main .body img, .cm__main .post-image, .cm__main .rich-body img, .cm-postmodal-content .post-image, .cm-postmodal-content .comment__body img") as HTMLImageElement | null;
+    if (!img || img.closest("a")) return;
+    openLightboxImage(img.currentSrc || img.src, img.alt || "");
   });
   lightbox?.querySelector("[data-lightbox-close]")?.addEventListener("click", () => lightbox.close());
   lightbox?.addEventListener("click", (e) => { if (e.target === lightbox) lightbox.close(); });
+  // Closing stops playback: the stage node (iframe/video) is removed,
+  // never left playing behind the modal.
+  lightbox?.addEventListener("close", () => {
+    lightboxStage?.replaceChildren();
+    if (lightboxStage) lightboxStage.hidden = true;
+    if (lightboxImg) { lightboxImg.hidden = false; lightboxImg.removeAttribute("src"); }
+  });
   // Rich-content tables scroll inside a wrapper instead of stretching
   // the page (Manage tables keep their own .cm-table-wrap).
   document.querySelectorAll<HTMLTableElement>(".cm table").forEach((table) => {
@@ -889,13 +942,13 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__pref{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:48px;border-top:1px solid color-mix(in srgb,currentColor 10%,transparent);font-size:14.5px;cursor:pointer}
   .cm__pref input{width:20px;height:20px;flex:none}
   .cm__leave{border:0;background:none;color:#c0392b;font:inherit;font-weight:700;cursor:pointer;padding:8px 0}
-  .cm__post-modal{width:min(1040px,calc(100vw - 24px));height:min(calc(var(--vvh,100dvh)*.94),1100px);padding:0;border:0;border-radius:16px;background:var(--color-surface,#fff);overflow:hidden;box-sizing:border-box}
+  .cm__post-modal{width:min(800px,calc(100vw - 24px));height:min(calc(var(--vvh,100dvh)*.94),1100px);padding:0;border:0;border-radius:16px;background:var(--color-surface,#fff);overflow:hidden;box-sizing:border-box}
   #cm-post-content{height:100%;overflow-y:auto;overscroll-behavior:contain}
   /* Cold-click skeleton (contract A): fixed height, neutral bars,
      no hero/excerpt — the fragment swaps in exactly once. Warm
      (prefetched) clicks never see this. */
   :global(#cm-post-content .cm-post-skeleton){padding:28px 36px 40px;box-sizing:border-box;min-height:min(560px,80dvh);display:flex;flex-direction:column;gap:14px}
-  :global(#cm-post-content .cm-post-skeleton__bar){display:block;height:16px;border-radius:6px;background:color-mix(in srgb,currentColor 10%,transparent);max-width:68ch}
+  :global(#cm-post-content .cm-post-skeleton__bar){display:block;height:16px;border-radius:6px;background:color-mix(in srgb,currentColor 10%,transparent)}
   :global(#cm-post-content .cm-post-skeleton__bar--meta){width:220px;height:14px;margin-top:8px}
   :global(#cm-post-content .cm-post-skeleton__bar--title){width:min(520px,90%);height:30px;margin-top:6px}
   :global(#cm-post-content .cm-post-skeleton__bar--short){width:45%}
@@ -907,6 +960,18 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   @media (max-width:1024px){.cm__dialog-x--outside{left:auto;right:10px;top:10px}}
   .cm__lightbox{padding:0;border:0;background:transparent;max-width:calc(100vw - 24px)}
   .cm__lightbox img{max-width:100%;max-height:calc(100dvh - 48px);display:block;border-radius:10px}
+  .cm__lightbox img[hidden],#cm-lightbox-media[hidden]{display:none}
+  #cm-lightbox-media{width:min(1100px,calc(100vw - 24px));aspect-ratio:16/9}
+  #cm-lightbox-media iframe,#cm-lightbox-media video{width:100%;height:100%;border:0;border-radius:10px;display:block;background:#000}
+  /* Tablet + phone: media stage is fullscreen (Henry 2026-12-17),
+     contained, close X in the safe area. */
+  @media(max-width:1024px){
+    .cm__lightbox{inset:0;width:100dvw;max-width:100dvw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);margin:0;border-radius:0;background:#000}
+    .cm__lightbox img{width:100%;height:100%;object-fit:contain;border-radius:0;max-height:none}
+    #cm-lightbox-media{width:100%;height:100%;aspect-ratio:auto;display:grid;place-items:center}
+    #cm-lightbox-media iframe,#cm-lightbox-media video{width:100%;height:auto;aspect-ratio:16/9;max-height:100%;border-radius:0}
+    .cm__lightbox .cm__dialog-x{top:max(10px,var(--safe-top,0px));right:max(12px,var(--safe-right,0px));background:rgb(255 255 255/.16);color:#fff;z-index:3}
+  }
 </style>
 
 <style>
