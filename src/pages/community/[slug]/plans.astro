@@ -1,12 +1,12 @@
 ---
 // Plans page, Skool pattern: tier cards, Current plan, JOIN <TIER>.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
 import { longDate } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, formatIdr, tierRank, isStaffRole } from "../../../../plugins/community/src/constants";
 import { PLAN_PERIODS, TIER_LABELS, annualFreeMonths, availablePlanPeriods, canReadInside, planBenefitLines, soldPlanSlots, trialConfigFrom, visiblePlanSlots, type PlanPeriodKey } from "../../../../plugins/community/src/rules";
-import { countMembers, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
+import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement, trialClaimed } from "../../../../plugins/community/src/tiers";
 import { planBenefits } from "../../../../plugins/community/src/resources";
 import { cacheControlFor } from "../../../../plugins/community/src/seo";
@@ -25,15 +25,16 @@ const isActiveMember = snapshot.isActiveMember;
 // auto-joins); signed-in carries it through /join auto-process to
 // checkout — no JOIN GROUP confirmation either way.
 const planDoor = user ? "join" : "sign-in";
-const [memberCount, tiers, plan, viewer, offers, trialUsed, benefits] = await Promise.all([
+const [memberCount, tiers, viewer, offers, trialUsed, benefits] = await Promise.all([
   countMembers(community.id),
   listTiers(),
-  user ? memberEntitlement(user.id) : Promise.resolve(null),
-  user ? viewerMembership(user.id).catch(() => null) : Promise.resolve(null),
+  viewerBundleFor(Astro.locals),
   listOffers(true).catch(() => []),
   user ? trialClaimed(user.id).catch(() => true) : Promise.resolve(true),
   planBenefits().catch(() => null),
 ]);
+// Entitlement resolves from the bundle plan row: no second load.
+const plan = user ? await memberEntitlement(user.id, viewer?.plan) : null;
 const current = plan?.tier ?? "standard";
 const planLabel = plan
   ? `${TIER_LABELS[plan.tier]}${plan.expires_at ? ` until ${longDate(plan.expires_at)}` : plan.tier !== "standard" ? " lifetime" : ""}`
@@ -82,6 +83,9 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
 ---
 
 <CommunityLayout
+  viewerBundle={viewer}
+  viewerStatus={memberStatus}
+  viewerIsOwner={snapshot.isOwner || viewer?.is_owner === 1}
   title="Plans"
   community={community}
   memberCount={memberCount}

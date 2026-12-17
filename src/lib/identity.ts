@@ -111,6 +111,7 @@ export async function resolveViewer(
 		await resolveSessionIdentities(request, locals);
 	if (!flagOn) return emdashUser ? legacyViewer(emdashUser) : null;
 	if (!emdashUser && !baUser) return null;
+	let knownPersonId: string | null = null;
 	if (baUser && !emdashUser) {
 		// Tahap 3 §3.1: the one provisioning caller. Already-linked
 		// users cost one link lookup inside ensure; no write happens
@@ -118,13 +119,13 @@ export async function resolveViewer(
 		// sign-in: resolvePerson still answers (placeholder person,
 		// no membership) and the next request retries the ensure.
 		try {
-			await ensureBetterAuthPerson(baUser);
+			knownPersonId = (await ensureBetterAuthPerson(baUser)).personId;
 		} catch {
 			/* fail open to resolvePerson below */
 		}
 	}
 	try {
-		return (await resolvePerson({ emdashUser, baUser }))
+		return (await resolvePerson({ emdashUser, baUser, knownPersonId }))
 			?? (emdashUser ? legacyViewer(emdashUser) : null);
 	} catch {
 		return emdashUser ? legacyViewer(emdashUser) : null;
@@ -190,6 +191,21 @@ export async function memberSnapshot(
 	community: { id: string; owner_user_id?: string | null },
 	opts: { readOnly?: boolean } = {},
 ): Promise<MemberSnapshot> {
+	// Kontrak B request memo: page + layout + doors sharing one
+	// locals object compose the snapshot once per request.
+	const { requestMemo } = await import(
+		"../../plugins/community/src/shared-cache");
+	const userId = viewerUser(locals)?.id ?? "anon";
+	return requestMemo(locals as object | null,
+		`snapshot:${community.id}:${userId}:${opts.readOnly ? "ro" : "rw"}`,
+		() => loadMemberSnapshot(locals, community, opts));
+}
+
+async function loadMemberSnapshot(
+	locals: { user?: EmDashIdentity | null; viewer?: ResolvedPerson | null } | null | undefined,
+	community: { id: string; owner_user_id?: string | null },
+	opts: { readOnly?: boolean } = {},
+): Promise<MemberSnapshot> {
 	const user = viewerUser(locals);
 	const { isActiveMember, isPlaceholderPersonId } =
 		await import("../../plugins/community/src/identity");
@@ -217,4 +233,20 @@ export async function memberSnapshot(
 		isOwner: !!community.owner_user_id && community.owner_user_id === user.id,
 		provisioned,
 	};
+}
+
+/** Kontrak B: the viewer bundle for this request, computed once
+ *  (request memo) and shared by page + shell. Null for anon /
+ *  placeholder persons (no domain row to bundle). */
+export async function viewerBundleFor(
+	locals: { user?: EmDashIdentity | null; viewer?: ResolvedPerson | null } | null | undefined,
+) {
+	const user = viewerUser(locals);
+	if (!user || user.id.startsWith("better-auth:")) return null;
+	const { requestMemo } = await import(
+		"../../plugins/community/src/shared-cache");
+	return requestMemo(locals as object | null, `bundle:${user.id}`, async () => {
+		const store = await import("../../plugins/community/src/store");
+		return store.viewerBundle(user.id).catch(() => null);
+	});
 }

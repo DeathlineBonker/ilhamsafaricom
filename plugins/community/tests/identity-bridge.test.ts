@@ -293,7 +293,7 @@ describe("one provisioning caller (§3.1 guard)", () => {
     expect(site).toContain("if (!flagOn) return");
     expect(site).toContain("if (baUser && !emdashUser)");
     expect(site.indexOf("await ensureBetterAuthPerson(baUser)"))
-      .toBeLessThan(site.indexOf("await resolvePerson({ emdashUser, baUser })"));
+      .toBeLessThan(site.indexOf("await resolvePerson({ emdashUser, baUser, knownPersonId })"));
   });
 });
 

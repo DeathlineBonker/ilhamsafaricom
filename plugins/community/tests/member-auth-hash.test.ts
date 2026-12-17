@@ -131,7 +131,7 @@ describe("session token hashed at rest (§1.2 B)", () => {
 		expect(options.session.expiresIn).toBe(14 * 24 * 60 * 60);
 		expect(options.session.updateAge).toBe(SESSION_UPDATE_AGE_SECONDS);
 		expect(options.session.updateAge).toBe(24 * 60 * 60);
-		expect(options.session.cookieCache).toEqual({ enabled: false });
+		expect(options.session.cookieCache).toEqual({ enabled: true, maxAge: 30 });
 		expect(typeof options.database).toBe("function");
 	});
 

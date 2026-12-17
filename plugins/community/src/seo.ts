@@ -128,13 +128,44 @@ export function cacheTagsForPath(pathname: string): string[] {
   return tags;
 }
 const NEVER_SHARED = /\/(join|sign-in|checkout|profile|notifications|manage|confirm-setting|unsubscribe)(\/|$)/;
+// Kontrak B: only AUTH cookies may split shared vs private. An
+// irrelevant cookie (theme/analytics/intent) must not force a
+// private render, and a request carrying an auth cookie is private
+// even when the session behind it no longer resolves (expired /
+// revoked / flag dark) -- it must never be stored as the anonymous
+// variant nor served one. Names: Better Auth cookiePrefix
+// "better-auth" (session_token + cookie-cache session_data /
+// account_data, each also in __Secure- form on https) and the
+// EmDash/Astro staff session cookie.
+export const AUTH_COOKIE_NAMES = [
+  "better-auth.session_token", "__Secure-better-auth.session_token",
+  "better-auth.session_data", "__Secure-better-auth.session_data",
+  "better-auth.account_data", "__Secure-better-auth.account_data",
+  "astro-session",
+] as const;
+export function hasAuthCookie(cookieHeader: string | null | undefined): boolean {
+  if (!cookieHeader) return false;
+  return cookieHeader.split(";").some((part) => {
+    const name = part.split("=")[0]?.trim();
+    return !!name && (AUTH_COOKIE_NAMES as readonly string[]).includes(name);
+  });
+}
+/** The one cache-variant answer for a request: "member" (private,
+ *  never shared) iff signed in or carrying an auth cookie. */
+export function cacheVariantFor(input: {
+  loggedIn: boolean; cookieHeader?: string | null;
+}): "member" | "anon" {
+  return input.loggedIn || hasAuthCookie(input.cookieHeader) ? "member" : "anon";
+}
 export function cacheHeadersFor(input: {
   visibility: string; loggedIn: boolean; pathname: string;
   searchParams?: URLSearchParams; setCookie?: boolean;
+  cookieHeader?: string | null;
 }): Record<string, string> {
   const personalized = !!input.searchParams
     && PRIVATE_QUERY_PARAMS.some((k) => input.searchParams!.has(k));
-  const shared = input.visibility !== "private" && !input.loggedIn
+  const shared = input.visibility !== "private"
+    && cacheVariantFor(input) === "anon"
     && !personalized && !input.setCookie && !NEVER_SHARED.test(input.pathname);
   if (!shared) return { "Cache-Control": "private, no-store" };
   const cc = cacheControlFor(input.visibility, input.loggedIn);

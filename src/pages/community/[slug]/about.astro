@@ -1,6 +1,6 @@
 ---
 import ShareButton from "../../../components/community/ShareButton.astro";
-import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
 import { shortDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import Avatar from "../../../components/community/Avatar.astro";
@@ -26,12 +26,15 @@ const snapshot = await memberSnapshot(Astro.locals, community);
 const memberStatus = snapshot.status;
 const privateGate = !canReadPublic(community, user, memberStatus);
 const isActiveMember = snapshot.isActiveMember;
-const [memberCount, tiers, reviewData, owner, offers] = await Promise.all([countMembers(community.id), listTiers(), privateGate ? Promise.resolve({ reviews: [], average: 0, count: 0 }) : listReviews(false, reviewSort).catch(() => ({ reviews: [], average: 0, count: 0 })), privateGate ? Promise.resolve(null) : communityOwner().catch(() => null), listOffers(true).catch(() => [])]);
+const [memberCount, tiers, reviewData, owner, offers, bundle] = await Promise.all([countMembers(community.id), listTiers(), privateGate ? Promise.resolve({ reviews: [], average: 0, count: 0 }) : listReviews(false, reviewSort).catch(() => ({ reviews: [], average: 0, count: 0 })), privateGate ? Promise.resolve(null) : communityOwner().catch(() => null), listOffers(true).catch(() => []), viewerBundleFor(Astro.locals)]);
 const stars = (n: number) => "★".repeat(n) + "☆".repeat(5 - n);
 const priceLine = joinPricePromise(tiers, offers);
 ---
 
 <CommunityLayout
+  viewerBundle={bundle}
+  viewerStatus={memberStatus}
+  viewerIsOwner={snapshot.isOwner || bundle?.is_owner === 1}
   title="About"
   community={community}
   memberCount={memberCount}

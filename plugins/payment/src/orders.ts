@@ -335,6 +335,50 @@ export async function paymentSettings() {
   return base;
 }
 
+/** Kontrak B buyer settings: the 5 settings the buyer path actually
+ *  reads (bank display x3, Moota configured flag, disabled methods)
+ *  instead of all 22 incl. dormant gateway secrets on every /pay
+ *  render, order create and method select. methodOrder is not read:
+ *  GW0 has one buyer method, so order cannot change the answer.
+ *  Desk/webhook/gateway paths keep paymentSettings() above. */
+export const BUYER_SETTING_KEYS = [
+  "apiToken", "bankName", "bankAccountNumber", "bankAccountName",
+  "disabledMethods",
+] as const;
+export async function buyerPaymentSettings() {
+  const values = coreDeps.settings && coreDeps.db
+    ? BUYER_SETTING_KEYS.map(() => undefined)
+    : await Promise.all(BUYER_SETTING_KEYS.map(
+        (k) => getPluginSetting(PLUGIN_ID, SETTINGS_KEYS[k])));
+  const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const [apiToken, bankName, bankAccountNumber, bankAccountName, disabledMethods] = values;
+  const base = {
+    configured: !!s(apiToken),
+    bankName: s(bankName), bankAccountNumber: s(bankAccountNumber),
+    bankAccountName: s(bankAccountName),
+    bankConfigured: !!(s(bankName) && s(bankAccountNumber)),
+    disabledMethods: s(disabledMethods), methodOrder: "",
+  };
+  if (coreDeps.settings) {
+    for (const k of ["bankName", "bankAccountNumber", "bankAccountName", "disabledMethods"] as const)
+      if (coreDeps.settings[k] !== undefined)
+        base[k] = s(coreDeps.settings[k]);
+    if (coreDeps.settings.apiToken !== undefined)
+      base.configured = !!s(coreDeps.settings.apiToken);
+    base.bankConfigured = !!(base.bankName && base.bankAccountNumber);
+  }
+  return base;
+}
+
+/** One setting without the other 21 (public door origin fallback). */
+export async function paymentSiteOrigin(): Promise<string> {
+  if (coreDeps.settings?.siteOrigin !== undefined)
+    return String(coreDeps.settings.siteOrigin ?? "").trim();
+  const v = await getPluginSetting(PLUGIN_ID, SETTINGS_KEYS.siteOrigin)
+    .catch(() => null);
+  return typeof v === "string" ? v.trim() : "";
+}
+
 /** Persist cashier settings (Tahap 4 §3.3, Manage payment desk).
  *  Same store the EmDash admin settings form writes — the options
  *  table under `plugin:payment:settings:<key>`, JSON value + revision
@@ -518,12 +562,12 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
   const { buyer, snapshot, method, returnUrl, metadata } = normalized;
   // Dedupe is namespaced per seller inside the cashier, always.
   const dedupeKey = namespacedDedupeKey(snapshot.sourcePlugin, normalized.dedupeKey);
-  const settings = await paymentSettings();
+  const settings = await buyerPaymentSettings();
   // P1-7: never create an order the buyer cannot pay — no bank account
   // configured means no order, not an order plus an error afterwards.
   if (method !== "unselected" && !isHostedMethod(method) && !settings.bankConfigured)
     throw new Error("Bank account is not configured yet. Contact the admin before paying.");
-  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured }, parseMethodPrefs(settings.disabledMethods, settings.methodOrder));
+  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: false, mayarConfigured: false, stripeConfigured: false, singapayConfigured: false }, parseMethodPrefs(settings.disabledMethods, settings.methodOrder));
   // Tahap 4 §3.3: an "unselected" order must still have a payable
   // method waiting on /pay — bank unconfigured (or bank-transfer
   // disabled) means checkout refuses honestly, never a dead order.
@@ -671,8 +715,8 @@ export async function selectOrderMethod(
     throw new Error("This order is not awaiting payment.");
   if (order.proof_url)
     throw new Error("Proof already submitted — the admin is checking it. Do not pay again.");
-  const settings = await paymentSettings();
-  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured }, parseMethodPrefs(settings.disabledMethods, settings.methodOrder));
+  const settings = await buyerPaymentSettings();
+  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: false, mayarConfigured: false, stripeConfigured: false, singapayConfigured: false }, parseMethodPrefs(settings.disabledMethods, settings.methodOrder));
   if (!methods.some((m) => m.id === method))
     throw new Error("That payment method is not available yet. Pick another method.");
   const provider = bankProviderFor(settings.configured);

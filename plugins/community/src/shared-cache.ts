@@ -1,22 +1,41 @@
-// Shared-parts cache: rail counts/avatars, rail leaderboard and feed
-// categories are identical for every viewer, so member renders should
-// not re-query them from single-threaded D1 on every page. Cached 60s
-// in the existing SEARCH_CACHE_KV namespace (new key prefix, zero new
-// infra) with an in-isolate memo in front. Only staleness (<=60s) is
-// traded; nothing audience-specific is ever stored here, and access
-// gates always re-read D1 in the feed query itself.
-// KV rejects expirationTtl < 60 -- 60 is the platform minimum.
+// Shared-parts cache: rail counts/avatars, board, tiers/offers,
+// plan benefits, member count and feed categories are identical for
+// every viewer, so member renders should not re-query them from
+// single-threaded D1 on every page. Cached 300s (Kontrak B, Henry
+// approved TTL + purge-on-owner-change) in the existing
+// SEARCH_CACHE_KV namespace (key prefix, zero new infra) with an
+// in-isolate memo in front. Only staleness (<=300s, less after a
+// purge) is traded; nothing audience-specific is ever stored here,
+// and access gates always re-read D1 in the surface query itself.
+// KV rejects expirationTtl < 60 -- 300 is comfortably above.
 // Staleness never stacks: KV entries carry their write time in an
 // envelope and the in-isolate memo expires at write-time + TTL, so a
-// value read from KV at +59s is memoised for 1s, not another 60s.
-export const SHARED_CACHE_TTL_SECONDS = 60;
+// value read from KV at +299s is memoised for 1s, not another 300s.
+//
+// Kontrak B hardening:
+// - single-flight: concurrent misses in one isolate share ONE
+//   loader run (previously every request stampeded D1 on a miss);
+// - KV write never blocks the render: it rides waitUntil when the
+//   caller passes one, fire-and-forget otherwise;
+// - purgeShared() is the owner-change door (tiers/offers/benefits):
+//   memo + KV entries drop immediately, TTL is only the backstop.
+export const SHARED_CACHE_TTL_SECONDS = 300;
 
 export interface SharedKv {
   get(key: string): Promise<string | null>;
   put(key: string, value: string, opts?: { expirationTtl?: number }): Promise<void>;
+  delete?(key: string): Promise<void>;
+}
+
+export interface SharedCacheOpts {
+  ttlSeconds?: number;
+  /** Workers waitUntil: keeps the isolate alive for the KV write
+   *  off the render path. */
+  waitUntil?: (promise: Promise<unknown>) => void;
 }
 
 const memo = new Map<string, { at: number; value: unknown }>();
+const inflight = new Map<string, Promise<unknown>>();
 
 export function sharedCacheKey(part: string): string {
   return `shared:v1:${part}`;
@@ -55,41 +74,97 @@ export async function sharedCached<T>(
   part: string,
   loader: () => Promise<T>,
   kv?: SharedKv | null,
+  opts: SharedCacheOpts = {},
 ): Promise<T> {
+  const ttlMs = (opts.ttlSeconds ?? SHARED_CACHE_TTL_SECONDS) * 1000;
   const key = sharedCacheKey(part);
   const hit = memo.get(key);
-  if (hit && Date.now() - hit.at < SHARED_CACHE_TTL_SECONDS * 1000) {
-    return hit.value as T;
+  if (hit && Date.now() - hit.at < ttlMs) return hit.value as T;
+  const flying = inflight.get(key);
+  if (flying) return flying as Promise<T>;
+  const job = (async (): Promise<T> => {
+    const store = kv === undefined ? await kvFromEnv() : kv;
+    if (store) {
+      try {
+        const cached = parseShared<T>(await store.get(key));
+        if (cached !== null && Date.now() - cached.at < ttlMs) {
+          // Memo inherits the KV write time: total staleness <= TTL.
+          memo.set(key, { at: cached.at, value: cached.value });
+          return cached.value;
+        }
+      } catch {
+        // fail open to loader
+      }
+    }
+    const value = await loader();
+    const at = Date.now();
+    memo.set(key, { at, value });
+    if (store) {
+      // Never awaited on the render path; a cache-write failure
+      // must never fail the page.
+      const write = store.put(key, JSON.stringify({ at, value }), {
+        expirationTtl: Math.max(60, Math.round(ttlMs / 1000)),
+      }).catch(() => {});
+      if (opts.waitUntil) {
+        try { opts.waitUntil(write); } catch { void write; }
+      } else void write;
+    }
+    return value;
+  })();
+  inflight.set(key, job);
+  try {
+    return await job;
+  } finally {
+    if (inflight.get(key) === job) inflight.delete(key);
+  }
+}
+
+/** Owner-change purge: drop memo + KV for the named parts so the
+ *  next render re-reads D1. Best-effort and fail-open like reads;
+ *  TTL 300s remains the backstop if a purge is lost. */
+export async function purgeShared(
+  parts: string[],
+  kv?: SharedKv | null,
+): Promise<void> {
+  const keys = parts.map(sharedCacheKey);
+  for (const key of keys) {
+    memo.delete(key);
+    inflight.delete(key);
   }
   const store = kv === undefined ? await kvFromEnv() : kv;
-  if (store) {
-    try {
-      const cached = parseShared<T>(await store.get(key));
-      if (cached !== null && Date.now() - cached.at < SHARED_CACHE_TTL_SECONDS * 1000) {
-        // Memo inherits the KV write time: total staleness <= TTL.
-        memo.set(key, { at: cached.at, value: cached.value });
-        return cached.value;
-      }
-    } catch {
-      // fail open to loader
-    }
+  if (!store?.delete) return;
+  await Promise.all(keys.map((key) => store.delete!(key).catch(() => {})));
+}
+
+/** Request memo: one computation per (locals, key) per request.
+ *  Page + layout sharing one Astro locals object never re-run the
+ *  same viewer/bundle/snapshot work twice. WeakMap keyed by the
+ *  locals object itself: entries die with the request. */
+const requestMemos = new WeakMap<object, Map<string, Promise<unknown>>>();
+export function requestMemo<T>(
+  locals: object | null | undefined,
+  key: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  if (!locals || typeof locals !== "object") return fn();
+  let perRequest = requestMemos.get(locals);
+  if (!perRequest) {
+    perRequest = new Map();
+    requestMemos.set(locals, perRequest);
   }
-  const value = await loader();
-  const at = Date.now();
-  memo.set(key, { at, value });
-  if (store) {
-    try {
-      await store.put(key, JSON.stringify({ at, value }), {
-        expirationTtl: SHARED_CACHE_TTL_SECONDS,
-      });
-    } catch {
-      // Cache write failure must never fail the page.
-    }
-  }
-  return value;
+  const hit = perRequest.get(key);
+  if (hit) return hit as Promise<T>;
+  const job = fn();
+  perRequest.set(key, job);
+  // A failed computation must not poison the rest of the request.
+  job.catch(() => {
+    if (perRequest!.get(key) === job) perRequest!.delete(key);
+  });
+  return job;
 }
 
 /** Test hook: drop in-isolate memo entries. */
 export function clearSharedMemo(): void {
   memo.clear();
+  inflight.clear();
 }

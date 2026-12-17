@@ -3,7 +3,7 @@
 // divided rows, profile popup. No Online pill: there is no presence /
 // last-active data, and we do not fake it.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
@@ -33,7 +33,7 @@ if (q) {
 }
 const filter: DirectoryFilter = Astro.url.searchParams.get("t") === "admin" ? "admins" : "members";
 const pageParam = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
-const [counts, directory] = await Promise.all([directoryCounts(), listDirectory(q, filter, pageParam)]);
+const [counts, directory, bundle] = await Promise.all([directoryCounts(), listDirectory(q, filter, pageParam), viewerBundleFor(Astro.locals)]);
 const members = directory.members;
 const joined = longDate;
 const pillHref = (t: string, page = 1) => {
@@ -48,7 +48,7 @@ const filterKey = filter === "admins" ? "admin" : "members";
 const isStaff = isStaffRole(user?.role);
 ---
 
-<CommunityLayout viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Members" community={community} memberCount={counts.members}
+<CommunityLayout viewerBundle={bundle} viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Members" community={community} memberCount={counts.members}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="members">
   <div class="toolbar">
     <nav class="pills" aria-label="Member filters">

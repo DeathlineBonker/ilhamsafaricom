@@ -1,7 +1,7 @@
 ---
 // Community root = feed (Skool pattern). Visitor reads; member writes.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import PostCard from "../../../components/community/PostCard.astro";
@@ -13,7 +13,7 @@ import { listCategories, listPosts, moderationQueue, type FeedSort } from "../..
 import { TIER_LABELS, actionLevelAllowed, audienceRank, paidBypassesPostingLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, postDisplay } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../plugins/community/src/portable";
 import RichBody from "../../../components/community/RichBody.astro";
-import { countMembers, joinCommunity, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { countMembers, joinCommunity, getCommunityBySlug, makeDefer } from "../../../../plugins/community/src/store";
 import { peekInvite } from "../../../../plugins/community/src/invites";
 import { nextEvent } from "../../../../plugins/community/src/events";
 import { cacheControlFor, feedJsonLd } from "../../../../plugins/community/src/seo";
@@ -77,14 +77,17 @@ const sort: FeedSort = sortParam === "new" || sortParam === "top" ? sortParam : 
 // Instant post modal: a partial fragment must not pay for the whole
 // feed (list + categories + queue + rail counts) before rendering one
 // post — that was the slow open. PostModal loads its own gate/comments.
-const [upcomingEvent, ctx, memberCount, categories] = await Promise.all([
+const [upcomingEvent, bundle, memberCount, categories] = await Promise.all([
   privateGate || postPartialEarly ? Promise.resolve(null) : nextEvent(user?.id ?? null).catch(() => null),
-  postPartialEarly
-    ? Promise.resolve({ tier: "standard", level: 1, points: 0, activeMember: isActiveMember, read_only: false, tier_expires_at: null, overrides: new Set<string>() } as Awaited<ReturnType<typeof gateContext>>)
-    : gateContext(user?.id ?? null, { overrides: false }),
+  postPartialEarly ? Promise.resolve(null) : viewerBundleFor(Astro.locals),
   postPartialEarly ? Promise.resolve(0) : countMembers(community.id),
-  privateGate || postPartialEarly ? Promise.resolve([]) : sharedCached("categories", () => listCategories()),
+  privateGate || postPartialEarly ? Promise.resolve([])
+    : sharedCached("categories", () => listCategories(), undefined,
+        { waitUntil: makeDefer(Astro.locals) }),
 ]);
+const ctx = postPartialEarly
+  ? { tier: "standard", level: 1, points: 0, activeMember: isActiveMember, read_only: false, tier_expires_at: null, overrides: new Set<string>() } as Awaited<ReturnType<typeof gateContext>>
+  : await gateContext(user?.id ?? null, { overrides: false, bundle });
 const [feed, pending] = await Promise.all([
   privateGate || postPartialEarly ? Promise.resolve({ posts: [], total: 0, hasMore: false })
     : listPosts(category, page, 30, q || null, sort,
@@ -144,7 +147,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
 {postPartial ? (
   <PostModal postId={openPostSlug!} community={community} user={user} memberStatus={memberStatus} origin={Astro.url.origin} commentLimit={commentLimitParam} commentId={highlightCommentId} />
 ) : (
-<CommunityLayout gateCtx={ctx} viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id}
+<CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id}
   title={community.name}
   community={community}
   memberCount={memberCount}

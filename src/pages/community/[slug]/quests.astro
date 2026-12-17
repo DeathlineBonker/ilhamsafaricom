@@ -2,7 +2,7 @@
 // Quests (Slice 7 differentiation): do real work, submit it, a mentor
 // reviews it, approved work earns points. Tier-gated like courses.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { listQuests, listSubmissions } from "../../../../plugins/community/src/gamification";
@@ -22,10 +22,11 @@ const snapshot = await memberSnapshot(Astro.locals, community);
 const memberStatus = snapshot.status;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = snapshot.isActiveMember;
+const bundle = await viewerBundleFor(Astro.locals);
 const [memberCount, quests, ctx] = await Promise.all([
   countMembers(community.id),
   listQuests(user?.id ?? null),
-  gateContext(user?.id ?? null),
+  gateContext(user?.id ?? null, { bundle }),
 ]);
 const gateOf = (q: (typeof quests)[number]) => gateForResource(q);
 const unlocked = quests.map((q) => {
@@ -42,7 +43,7 @@ const statusLabel: Record<string, string> = {
 };
 ---
 
-<CommunityLayout title="Quests" community={community} memberCount={memberCount}
+<CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={snapshot.isOwner || bundle?.is_owner === 1} title="Quests" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="quests" rail={false}>
   {isStaffRole(user?.role) && (
     <div class="staff-bar">

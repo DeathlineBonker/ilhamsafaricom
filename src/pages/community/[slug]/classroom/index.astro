@@ -1,6 +1,6 @@
 ---
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
-import { memberSnapshot, viewerUser } from "../../../../lib/identity";
+import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../../lib/identity";
 import GateModal from "../../../../components/community/GateModal.astro";
 import { communityNotFound, communityUnavailable } from "../../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../../plugins/community/src/constants";
@@ -21,10 +21,11 @@ const snapshot = await memberSnapshot(Astro.locals, community);
 const memberStatus = snapshot.status;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = snapshot.isActiveMember;
+const bundle = await viewerBundleFor(Astro.locals);
 const [memberCount, courses, ctx] = await Promise.all([
   countMembers(community.id),
   listCourses(user?.id ?? null),
-  gateContext(user?.id ?? null),
+  gateContext(user?.id ?? null, { bundle }),
 ]);
 const staff = isStaffRole(user?.role);
 const gates = courses.map((c) => resolveGate([c],
@@ -44,7 +45,7 @@ const pct = (c: (typeof courses)[number]) =>
   c.lesson_count ? Math.round((c.done_count / c.lesson_count) * 100) : 0;
 ---
 
-<CommunityLayout title="Classroom" community={community} memberCount={memberCount}
+<CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={snapshot.isOwner || bundle?.is_owner === 1} title="Classroom" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false}>
   <div class="grid">
     {courses.map((course, i) => (

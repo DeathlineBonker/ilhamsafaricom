@@ -13,9 +13,22 @@ import {
   type TierRow, type TierSlot,
 } from "./rules";
 import { effectiveTierSql } from "./schema";
-import { getDb, logAdmin } from "./store";
+import { getDb, logAdmin, type ViewerBundle } from "./store";
+import { purgeShared, sharedCached } from "./shared-cache";
+
+/** Owner-change purge for every shared part derived from tiers /
+ *  offers (Kontrak B: purge on change + TTL 300s backstop). */
+async function purgeTierShared(): Promise<void> {
+  await purgeShared(["tiers", "offers", "offers-active", "join-price"])
+    .catch(() => {});
+}
 
 export async function listTiers(): Promise<TierRow[]> {
+  // Viewer-independent (incl. per-tier member_count): shared cache
+  // TTL 300s, purged by updateTier/upsertOffer/deleteOffer below.
+  return sharedCached("tiers", loadTiers);
+}
+async function loadTiers(): Promise<TierRow[]> {
   const db = await getDb();
   const rows = await db
     .prepare(
@@ -64,10 +77,15 @@ export async function updateTier(
     benefits: fields.benefits,
     active: fields.active, benefit_hidden: fields.benefit_hidden,
   }).slice(0, 500), reason);
+  await purgeTierShared();
   return listTiers();
 }
 
 export async function listOffers(activeOnly = false): Promise<OfferRow[]> {
+  return sharedCached(activeOnly ? "offers-active" : "offers",
+    () => loadOffers(activeOnly));
+}
+async function loadOffers(activeOnly = false): Promise<OfferRow[]> {
   const db = await getDb();
   const r = await db.prepare(
     `SELECT id,tier,duration_days,price_idr,active,sort_order FROM community_tier_offers
@@ -104,6 +122,7 @@ export async function upsertOffer(
        price_idr=excluded.price_idr,active=excluded.active`,
   ).bind(id, COMMUNITY_ID, o.tier, duration, o.price_idr, o.active === false ? 0 : 1).run();
   await logAdmin(actor, "offer.upsert", id, `${o.tier} ${o.duration_days ?? "lifetime"} ${formatIdr(o.price_idr)}`, reason);
+  await purgeTierShared();
   return listOffers();
 }
 export async function deleteOffer(id: string, actor = "admin", reason = "") {
@@ -111,6 +130,7 @@ export async function deleteOffer(id: string, actor = "admin", reason = "") {
   await db.prepare("UPDATE community_tier_offers SET active=0 WHERE community_id=? AND id=?")
     .bind(COMMUNITY_ID, id).run();
   await logAdmin(actor, "offer.deactivate", id, "", reason);
+  await purgeTierShared();
   return listOffers();
 }
 
@@ -141,11 +161,17 @@ async function writePlan(userId: string, plan: ResolvedPlan | PlanTransition): P
     COMMUNITY_ID, userId).run();
 }
 
-/** Resolve + materialize lazy transitions (pending due, grace end). */
+/** Resolve + materialize lazy transitions (pending due, grace end).
+ *  `preloaded` is the viewer-bundle plan row (Kontrak B): same
+ *  resolve + materialize-write semantics, no duplicate load. */
 export async function materializePlan(
   userId: string, now = new Date(),
+  preloaded?: ViewerBundle["plan"] | null,
 ): Promise<{ plan: ResolvedPlan; active: boolean; points: number }> {
-  const row = await loadPlanRow(userId);
+  const row: PlanRow | null = preloaded
+    ? { ...preloaded, status: preloaded.status ?? "",
+        tier: preloaded.tier ?? "standard" }
+    : await loadPlanRow(userId);
   if (!row || row.status !== "active")
     return { plan: resolvePlan({ tier: "standard", expires_at: null }, now), active: false, points: 0 };
   const plan = resolvePlan(row, now);
@@ -427,8 +453,9 @@ export async function claimTrial(userId: string) {
 /** The member's one active plan (pending + grace included). */
 export async function memberEntitlement(
   userId: string,
+  preloaded?: ViewerBundle["plan"] | null,
 ): Promise<ResolvedPlan & { active: boolean }> {
-  const { plan, active } = await materializePlan(userId);
+  const { plan, active } = await materializePlan(userId, new Date(), preloaded);
   return { ...plan, active };
 }
 
@@ -508,14 +535,17 @@ export interface GateContext {
   pending_tier: TierSlot | null;
   pending_starts_at: string | null;
 }
-export async function gateContext(userId: string | null, opts: { overrides?: boolean } = {}): Promise<GateContext> {
+export async function gateContext(
+  userId: string | null,
+  opts: { overrides?: boolean; bundle?: ViewerBundle | null } = {},
+): Promise<GateContext> {
   const empty: GateContext = { activeMember: false, tier: "standard", tier_expires_at: null,
     points: 0, level: 1, overrides: new Set(), read_only: false,
     pending_tier: null, pending_starts_at: null };
   if (!userId) return empty;
   const db = await getDb();
   const [{ plan, active, points }, ov] = await Promise.all([
-    materializePlan(userId),
+    materializePlan(userId, new Date(), opts.bundle?.plan),
     // Feed/search/layout never consume overrides; skip that query there.
     opts.overrides === false
       ? Promise.resolve({ results: [] as { resource_type: string; resource_id: string }[] })
