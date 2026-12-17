@@ -258,6 +258,13 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       const word = section.querySelector("[data-comment-word]");
       if (count) count.textContent = String(total);
       if (word) word.textContent = total === 1 ? "comment" : "comments";
+      const slug = section.dataset.postSlug;
+      if (slug) document.querySelectorAll<HTMLElement>(`article.post[data-post-href$="/feed/${CSS.escape(slug)}"]`).forEach((card) => {
+        const el = card.querySelector("[data-card-comment-count]");
+        if (el) el.textContent = String(total);
+        const last = card.querySelector<HTMLElement>("[data-card-last-comment]");
+        if (last && delta > 0) last.innerHTML = `New comment <time datetime="${new Date().toISOString()}">just now</time>`;
+      });
     };
     // Astro scoped styles key on data-astro-cid-*; client-built nodes
     // must carry the section's cid or they render unstyled.

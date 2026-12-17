@@ -68,7 +68,7 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
     </button>
     <a class="post__count" href={href}>
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z"/></svg>
-      {post.comment_count}
+      <span data-card-comment-count>{post.comment_count}</span>
     </a>
     {commenters.length > 0 && (
       <span class="post__commenters">
@@ -76,7 +76,7 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
       </span>
     )}
     {post.last_comment_at && (
-      <a class="post__new" href={href}>{Date.now() - new Date(post.last_comment_at).getTime() < 86400000 ? "New" : "Last"} comment <time datetime={post.last_comment_at} title={fullDateTime(post.last_comment_at)}>{ago(post.last_comment_at)}</time></a>
+      <a class="post__new" data-card-last-comment href={href}>{Date.now() - new Date(post.last_comment_at).getTime() < 86400000 ? "New" : "Last"} comment <time datetime={post.last_comment_at} title={fullDateTime(post.last_comment_at)}>{ago(post.last_comment_at)}</time></a>
     )}
   </footer>
 </article>
