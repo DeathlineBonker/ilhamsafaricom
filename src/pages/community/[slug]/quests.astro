@@ -2,51 +2,39 @@
 // Quests (Slice 7 differentiation): do real work, submit it, a mentor
 // reviews it, approved work earns points. Tier-gated like courses.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
-import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { communityPageContext } from "../../../../plugins/community/src/page-context";
+import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { listQuests, listSubmissions } from "../../../../plugins/community/src/gamification";
-import { canReadInside, gateForResource, gateLabel, resolveGate } from "../../../../plugins/community/src/rules";
+import { gateForResource, gateLabel, resolveEffectiveGate } from "../../../../plugins/community/src/rules";
 import RichBody from "../../../components/community/RichBody.astro";
-import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
-import { gateContext } from "../../../../plugins/community/src/tiers";
-
-import { cacheControlFor } from "../../../../plugins/community/src/seo";
-const { slug } = Astro.params;
-if (slug !== COMMUNITY_SLUG) return communityNotFound();
-const community = await getCommunityBySlug(slug);
-if (!community) return communityUnavailable();
-const user = viewerUser(Astro.locals);
-Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
-const snapshot = await memberSnapshot(Astro.locals, community);
-const memberStatus = snapshot.status;
-if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = snapshot.isActiveMember;
-const bundle = await viewerBundleFor(Astro.locals);
-const [memberCount, quests, ctx] = await Promise.all([
+import { countMembers } from "../../../../plugins/community/src/store";
+const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "inside", gate: { overrides: true }, cache: "public", headers: Astro.response.headers });
+if (pageCtx.response) return pageCtx.response;
+if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
+const { community, user, memberStatus, isActiveMember, isOwner, bundle, gateCtx: ctx } = pageCtx;
+const [memberCount, quests] = await Promise.all([
   countMembers(community.id),
   listQuests(user?.id ?? null),
-  gateContext(user?.id ?? null, { bundle }),
 ]);
 const gateOf = (q: (typeof quests)[number]) => gateForResource(q);
 const unlocked = quests.map((q) => {
   const gate = gateOf(q);
-  return resolveGate([{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+  return resolveEffectiveGate(gate,
     { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
-      staff: canRoleNumber(user?.role, "gate.view", { isOwner: snapshot.isOwner }), override: ctx.overrides.has(`quest:${q.id}`) }).allowed;
+      staff: canRoleNumber(user?.role, "gate.view", { isOwner }), override: ctx.overrides.has(`quest:${q.id}`) }).allowed;
 });
 // Slice 4: mentor review queue right in the Quests tab (staff only).
-const reviewQueue = canRoleNumber(user?.role, "moderation.queue", { isOwner: snapshot.isOwner })
+const reviewQueue = canRoleNumber(user?.role, "moderation.queue", { isOwner })
   ? await listSubmissions("pending").catch(() => []) : [];
 const statusLabel: Record<string, string> = {
   pending: "In review", approved: "Approved · points earned", rejected: "Needs work — resubmit",
 };
 ---
 
-<CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={snapshot.isOwner || bundle?.is_owner === 1} title="Quests" community={community} memberCount={memberCount}
+<CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Quests" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="quests" rail={false}>
-  {canRoleNumber(user?.role, "gate.view", { isOwner: snapshot.isOwner }) && (
+  {canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) && (
     <div class="staff-bar">
       <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#quests`}>Manage quests</a>
     </div>
@@ -69,7 +57,7 @@ const statusLabel: Record<string, string> = {
       ))}
     </section>
   )}
-  {quests.length === 0 && <p class="cm-empty">No quests yet.{canRoleNumber(user?.role, "gate.view", { isOwner: snapshot.isOwner }) ? <> <a href={`${COMMUNITY_PATH}/manage#quests`}>Create the first quest</a></> : " Check back soon — new challenges land here."}</p>}
+  {quests.length === 0 && <p class="cm-empty">No quests yet.{canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) ? <> <a href={`${COMMUNITY_PATH}/manage#quests`}>Create the first quest</a></> : " Check back soon — new challenges land here."}</p>}
   <div class="list">
     {quests.map((q, i) => (
       <article class="quest cm-card">

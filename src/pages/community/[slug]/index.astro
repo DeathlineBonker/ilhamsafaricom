@@ -1,71 +1,64 @@
 ---
 // Community root = feed (Skool pattern). Visitor reads; member writes.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
+import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
-import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import PostCard from "../../../components/community/PostCard.astro";
 import Avatar from "../../../components/community/Avatar.astro";
 import GateModal from "../../../components/community/GateModal.astro";
 import PostModal from "../../../components/community/PostModal.astro";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
-import { TIER_LABELS, actionLevelAllowed, audienceRank, paidBypassesPostingLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, postDisplay } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, actionLevelAllowed, effectiveGateAllows, gateForResource, paidBypassesPostingLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, postDisplay } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../plugins/community/src/portable";
 import RichBody from "../../../components/community/RichBody.astro";
-import { countMembers, joinCommunity, getCommunityBySlug, makeDefer } from "../../../../plugins/community/src/store";
+import { countMembers, makeDefer } from "../../../../plugins/community/src/store";
 import { peekInvite } from "../../../../plugins/community/src/invites";
 import { nextEvent } from "../../../../plugins/community/src/events";
-import { cacheControlFor, feedJsonLd } from "../../../../plugins/community/src/seo";
+import { feedJsonLd } from "../../../../plugins/community/src/seo";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
-import { gateContext } from "../../../../plugins/community/src/tiers";
 import { sharedCached } from "../../../../plugins/community/src/shared-cache";
 import { mentionNamesRecord } from "../../../../plugins/community/src/member-mentions";
-
-const { slug } = Astro.params;
-if (slug !== COMMUNITY_SLUG) return communityNotFound();
-const community = await getCommunityBySlug(slug);
-if (!community) return communityUnavailable();
 
 // Cutover: Better Auth viewer is signed in on the feed too; personId
 // keys membership/composer/rail, effectiveRole is the staff truth.
 // Without this a member-door login rendered visitor: JOIN GROUP rail,
-// "?" composer avatar, join gate.
-const user = viewerUser(Astro.locals);
-const viewerIsOwner = !!user && community.owner_user_id === user.id;
-const staff = canRoleNumber(user?.role, "gate.view", { isOwner: viewerIsOwner });
-Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
-// Sign-in IS joining (Henry, 2026-12-17): joinCommunity below
-// auto-creates the active membership for a public, open community.
-// A valid pending invite routes to /join, which auto-processes
-// redemption (no confirmation click). Private feed needs active
-// membership; banned/left read nothing.
+// "?" composer avatar, join gate. Sign-in IS joining (Henry,
+// 2026-12-17): the snapshot auto-creates the active membership for a
+// public, open community. Private feed needs active membership;
+// banned/left read nothing.
 const openPostSlugEarly = Astro.url.searchParams.get("post");
 const postPartialEarly = Astro.url.searchParams.get("partial") === "1" && !!openPostSlugEarly;
-let memberStatus: string | null = null;
-let snapshotIsActive = false;
-if (user && postPartialEarly) {
-  // Partial fragment: read-only. Opening a post must not pay for
-  // profile sync / owner claim / auto-join writes or invite peeks —
-  // the feed load that preceded the click already did them, and
-  // PostModal only needs the member status. This was ~half the
-  // server time of every modal open.
-  const snap = await memberSnapshot(Astro.locals, community, { readOnly: true });
-  memberStatus = snap.status; snapshotIsActive = snap.isActiveMember;
-} else if (user) {
-  const pendingInvite = Astro.cookies.get("sdq_invite")?.value;
-  const inviteOk = pendingInvite ? await peekInvite(pendingInvite, user.email ?? "") : false;
-  const snap = await memberSnapshot(Astro.locals, community);
-  memberStatus = snap.status; snapshotIsActive = snap.isActiveMember;
-  if (pendingInvite && inviteOk)
-    return Astro.redirect(`${COMMUNITY_PATH}/join?invite=${encodeURIComponent(pendingInvite)}`);
-  // Only a bogus/expired invite cookie is dropped; a valid one stays
-  // until /join consumes it (peek must not eat a live invite).
-  if (pendingInvite && !inviteOk) Astro.cookies.delete("sdq_invite", { path: "/" });
-}
-const privateGate = !canReadPublic(community, user, memberStatus);
-const isActiveMember = snapshotIsActive;
+const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, {
+  access: "public", cache: "public", headers: Astro.response.headers,
+  // Partial fragment: read-only snapshot, no bundle/gate queries.
+  // Opening a post must not pay for profile sync / owner claim /
+  // auto-join writes or invite peeks — the feed load that preceded
+  // the click already did them, and PostModal only needs the member
+  // status. This was ~half the server time of every modal open.
+  snapshot: postPartialEarly ? { readOnly: true } : true,
+  bundle: !postPartialEarly,
+  gate: postPartialEarly ? "partial" : { overrides: false },
+  // A valid pending invite routes to /join, which auto-processes
+  // redemption (no confirmation click).
+  afterSnapshot: async ({ user }) => {
+    if (!user || postPartialEarly) return null;
+    const pendingInvite = Astro.cookies.get("sdq_invite")?.value;
+    if (!pendingInvite) return null;
+    const inviteOk = await peekInvite(pendingInvite, user.email ?? "");
+    if (inviteOk)
+      return `${COMMUNITY_PATH}/join?invite=${encodeURIComponent(pendingInvite)}`;
+    // Only a bogus/expired invite cookie is dropped; a valid one
+    // stays until /join consumes it (peek must not eat a live invite).
+    Astro.cookies.delete("sdq_invite", { path: "/" });
+    return null;
+  },
+});
+if (pageCtx.response) return pageCtx.response;
+if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
+const { community, user, memberStatus, isActiveMember, isOwner: viewerIsOwner, bundle, gateCtx: ctx, privateGate } = pageCtx;
+const staff = canRoleNumber(user?.role, "gate.view", { isOwner: viewerIsOwner });
 const category = Astro.url.searchParams.get("category");
 const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
 if (q) {
@@ -80,17 +73,13 @@ const sort: FeedSort = sortParam === "new" || sortParam === "top" ? sortParam : 
 // Instant post modal: a partial fragment must not pay for the whole
 // feed (list + categories + queue + rail counts) before rendering one
 // post — that was the slow open. PostModal loads its own gate/comments.
-const [upcomingEvent, bundle, memberCount, categories] = await Promise.all([
+const [upcomingEvent, memberCount, categories] = await Promise.all([
   privateGate || postPartialEarly ? Promise.resolve(null) : nextEvent(user?.id ?? null).catch(() => null),
-  postPartialEarly ? Promise.resolve(null) : viewerBundleFor(Astro.locals),
   postPartialEarly ? Promise.resolve(0) : countMembers(community.id),
   privateGate || postPartialEarly ? Promise.resolve([])
     : sharedCached("categories", () => listCategories(), undefined,
         { waitUntil: makeDefer(Astro.locals) }),
 ]);
-const ctx = postPartialEarly
-  ? { tier: "standard", level: 1, points: 0, activeMember: isActiveMember, read_only: false, tier_expires_at: null, overrides: new Set<string>() } as Awaited<ReturnType<typeof gateContext>>
-  : await gateContext(user?.id ?? null, { overrides: false, bundle });
 const [feed, pending] = await Promise.all([
   privateGate || postPartialEarly ? Promise.resolve({ posts: [], total: 0, hasMore: false })
     : listPosts(category, page, 30, q || null, sort,
@@ -239,8 +228,9 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
                 {categories.map((c) => {
                   const gateTier = c.gate_tier ?? "free";
                   const locked = !staff && (c.gate_read_only === 1
-                    || audienceRank(gateTier) > audienceRank(ctx.tier === "standard" ? "member" : ctx.tier)
-                    || (c.gate_level ?? 0) > ctx.level);
+                    || !effectiveGateAllows(
+                      gateForResource({ gate_tier: gateTier, gate_level: c.gate_level }),
+                      { tier: ctx.tier, level: ctx.level, activeMember: isActiveMember }));
                   const gateNote = c.gate_read_only ? " · Read-only"
                     : gateTier === "premium" ? " · Premium" : gateTier === "vip" ? " · VIP"
                     : gateTier === "member" ? " · Members" : "";

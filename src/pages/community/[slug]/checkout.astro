@@ -5,36 +5,28 @@
 // selection, exact total, bank details and proof live. Old order links
 // redirect there so emails/bookmarks keep working.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
+import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { longDate } from "../../../../plugins/community/src/dates";
-import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG, formatIdr, tierRank } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, formatIdr, tierRank } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, durationLabel, pendingPaidPlanWarning, planBenefitLines, soldPlanSlots, type TierSlot } from "../../../../plugins/community/src/rules";
-import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { countMembers } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement } from "../../../../plugins/community/src/tiers";
 import { previewCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
 import { payPath } from "../../../../plugins/payment/src/public";
 import { planBenefits } from "../../../../plugins/community/src/resources";
 import { validateOffer, validatePlan } from "../../../../plugins/community/src/intent";
 
-const { slug } = Astro.params;
-if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const orderId = Astro.url.searchParams.get("order");
-if (orderId) return Astro.redirect(payPath(orderId));
-const community = await getCommunityBySlug(slug);
-if (!community) return communityUnavailable();
-const user = viewerUser(Astro.locals);
-if (!user) {
-  // Anonymous checkout keeps BOTH plan and offer through sign-in.
-  const anonPlan = validatePlan(Astro.url.searchParams.get("tier")) ?? "premium";
-  const anonOffer = validateOffer(Astro.url.searchParams.get("offer"));
-  return Astro.redirect(`${COMMUNITY_PATH}/sign-in?plan=${anonPlan}${anonOffer ? `&offer=${encodeURIComponent(anonOffer)}` : ""}`);
-}
-const snapshot = await memberSnapshot(Astro.locals, community);
-const memberStatus = snapshot.status;
-const isActiveMember = snapshot.isActiveMember;
+// Anonymous checkout keeps BOTH plan and offer through sign-in.
+const anonPlan = validatePlan(Astro.url.searchParams.get("tier")) ?? "premium";
+const anonOffer = validateOffer(Astro.url.searchParams.get("offer"));
+const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { earlyRedirect: orderId ? payPath(orderId) : null, requireUser: `${COMMUNITY_PATH}/sign-in?plan=${anonPlan}${anonOffer ? `&offer=${encodeURIComponent(anonOffer)}` : ""}` });
+if (pageCtx.response) return pageCtx.response;
+if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
+const { community, memberStatus, isActiveMember, isOwner, bundle, gateCtx } = pageCtx;
+const user = pageCtx.user!;
 const tierParam = Astro.url.searchParams.get("tier");
-const [memberCount, tiers, offers, bundle] = await Promise.all([countMembers(community.id), listTiers(), listOffers(true).catch(()=>[]), viewerBundleFor(Astro.locals)]);
+const [memberCount, tiers, offers] = await Promise.all([countMembers(community.id), listTiers(), listOffers(true).catch(()=>[])]);
 const planRetired = (tierParam === "premium" || tierParam === "vip")
   && tiers.find((t) => t.slot === tierParam)?.active !== 1;
 const confirmTier = isActiveMember && !planRetired && (tierParam === "premium" || tierParam === "vip")
@@ -66,7 +58,7 @@ const benefitList = confirmTier && confirmTierRow
       { hidden: confirmTierRow.benefit_hidden, manual: confirmTierRow.benefits, soldSlots: soldPlanSlots(tiers) })
   : [];
 ---
-<CommunityLayout viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={snapshot.isOwner || bundle?.is_owner === 1} title="Confirm plan" community={community} memberCount={memberCount}
+<CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Confirm plan" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false} focus={true}>
   <p class="co-back"><a href={`${COMMUNITY_PATH}/plans`}>← Back to plans</a></p>
   <h2 class="co-title">{confirmTier ? `${actionLabel} ${TIER_LABELS[confirmTier]}` : "Confirm plan"}</h2>

@@ -17,18 +17,20 @@ const page = src("src/pages/community/[slug]/manage.astro");
 const dataDoor = src("src/pages/api/community/manage/[route].ts");
 const identity = src("src/lib/identity.ts");
 const middleware = src("src/middleware.ts");
+const pageContext = src("plugins/community/src/page-context.ts");
 
 describe("manage page viewer gate (Tahap 4 §3.2)", () => {
   test("viewer wins, legacy locals.user is the fallback", () => {
-    // Stage 2: one canonical viewerUser; no synthetic spread object.
-    expect(page).toContain("const user = viewerUser(Astro.locals);");
+    // Kontrak E: viewerUser runs inside the one page ritual.
+    expect(page).toContain("communityPageContext(Astro.locals");
+    expect(pageContext).toContain("viewerUser(locals)");
     expect(page).not.toContain("Astro.locals.user");
   });
 
   test("page precedence matches the Manage data door precedence", () => {
     // Both doors derive the actor via the same viewerUser.
     expect(dataDoor).toContain("viewerUser(locals");
-    expect(page).toContain("viewerUser(Astro.locals)");
+    expect(pageContext).toContain("viewerUser(locals)");
   });
 
   test("flag-dark identity is the legacy identity (behavior identical)", () => {
@@ -44,17 +46,16 @@ describe("manage page viewer gate (Tahap 4 §3.2)", () => {
   });
 
   test("anon and non-moderator redirects unchanged", () => {
+    // Same targets, now ritual options (requireUser + guard).
     expect(page).toContain(
-      "if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/manage`)}`);",
+      "requireUser: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/manage`)}`",
     );
-    expect(page).toContain(
-      "if (!actor || !isModeratorActor(actor)) return Astro.redirect(`${COMMUNITY_PATH}?notice=manage-staff`);",
-    );
+    expect(page).toContain("`${COMMUNITY_PATH}?notice=manage-staff`");
   });
 
   test("capability gate + membership doors read the unified identity", () => {
     expect(page).toContain("actorContext(user.id, user.role ?? 0)");
-    expect(page).toContain("memberSnapshot(Astro.locals, community)");
+    expect(pageContext).toContain("memberSnapshot(");
     // Layout role prop is the same unified role (effectiveRole when
     // the viewer resolved, EmDash role flag-dark).
     expect(page).toContain("role={user.role ?? 0}");

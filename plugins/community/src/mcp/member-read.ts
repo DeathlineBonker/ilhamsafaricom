@@ -4,7 +4,7 @@
 import { COMMUNITY_PATH, coursePath, postPath } from "../constants";
 import {
   addToCalendarLinks, directoryRoleLabel, gateForResource, gateLabel, levelForPoints,
-  planBenefitLines, resolveGate, soldPlanSlots,
+  planBenefitLines, resolveEffectiveGate, resolveGate, soldPlanSlots,
 } from "../rules";
 import {
   legacyTextToPortable, parsePortableText, portableCharCount, portableToPlain,
@@ -314,8 +314,7 @@ export const memberReadHandlers = {
         gate_tier: q.gate_tier ?? "member",
         gate: gateForResource(q),
         gate_label: gateLabel(gateForResource(q)),
-        allowed: resolveGate(
-          [{ gate_tier: gateForResource(q).tier, gate_level: gateForResource(q).level, gate_mode: "custom" }],
+        allowed: resolveEffectiveGate(gateForResource(q),
           gateActor(c, c.gate.overrides.has(`quest:${q.id}`))).allowed,
         created_at: q.created_at,
         submission_count: q.submission_count,

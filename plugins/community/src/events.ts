@@ -4,7 +4,7 @@
 import { COMMUNITY_ID } from "./constants";
 import { canRoleNumber } from "./capability";
 import { normalizeRichBody } from "./portable";
-import { gateForResource, isSafeUrl, resolveGate, validEventTimes, type EventInput, type EventRow } from "./rules";
+import { gateForResource, isSafeUrl, resolveEffectiveGate, validEventTimes, type EventInput, type EventRow } from "./rules";
 import { assertActiveMember, getDb } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
 import { eventFull } from "./tier-experience";
@@ -119,9 +119,7 @@ export async function setRsvp(
   if (!event || event.status !== "published") throw new Error("Event not found");
   if (!canRoleNumber(role, "gate.view") && status === "going") {
     const ctx = await gateContext(userId);
-    const gate = gateForResource(event);
-    const result = resolveGate(
-      [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+    const result = resolveEffectiveGate(gateForResource(event),
       { loggedIn: true, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
         override: ctx.overrides.has(`event:${eventId}`) });
     if (!result.allowed) throw new Error("This event is for a higher tier");

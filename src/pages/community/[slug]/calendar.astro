@@ -4,32 +4,23 @@
 // list view rail returns with event cards. Modal: cover, time, tz,
 // ADD TO CALENDAR, RSVP (our extra). Tier-gated at content level.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
-import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { communityPageContext } from "../../../../plugins/community/src/page-context";
+import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { listEvents } from "../../../../plugins/community/src/events";
-import { TIER_LABELS, addToCalendarLinks, gateForResource, gateLabel, monthCells, canReadInside, resolveGate } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, addToCalendarLinks, gateForResource, gateLabel, monthCells, resolveEffectiveGate } from "../../../../plugins/community/src/rules";
 import RichBody from "../../../components/community/RichBody.astro";
-import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
-import { gateContext } from "../../../../plugins/community/src/tiers";
+import { countMembers } from "../../../../plugins/community/src/store";
 import { eventFull, spotsLeft } from "../../../../plugins/community/src/tier-experience";
 
-import { cacheControlFor } from "../../../../plugins/community/src/seo";
 import { uploadAccept } from "../../../../plugins/community/src/media/registry";
 // Cover picker accept comes from the media registry (R4), staff row.
 const coverAccept = uploadAccept(["image"], true);
-const { slug } = Astro.params;
-if (slug !== COMMUNITY_SLUG) return communityNotFound();
-const community = await getCommunityBySlug(slug);
-if (!community) return communityUnavailable();
-const user = viewerUser(Astro.locals);
-Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
-const snapshot = await memberSnapshot(Astro.locals, community);
-const memberStatus = snapshot.status;
-if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = snapshot.isActiveMember;
-const isStaff = canRoleNumber(user?.role, "gate.view", { isOwner: snapshot.isOwner });
+const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "inside", gate: { overrides: true }, cache: "public", headers: Astro.response.headers });
+if (pageCtx.response) return pageCtx.response;
+if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
+const { community, user, memberStatus, isActiveMember, isOwner, bundle, gateCtx: ctx } = pageCtx;
+const isStaff = canRoleNumber(user?.role, "gate.view", { isOwner });
 
 const now = new Date();
 const view = Astro.url.searchParams.get("cv") === "list" ? "list" : "grid";
@@ -49,16 +40,14 @@ const viewHref = (v: string) =>
   `${COMMUNITY_PATH}/calendar?month=${monthKey}${v === "list" ? "&cv=list" : ""}`;
 const todayKey = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Makassar",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
 
-const bundle = await viewerBundleFor(Astro.locals);
-const [memberCount, events, ctx] = await Promise.all([
+const [memberCount, events] = await Promise.all([
   countMembers(community.id),
   listEvents(user?.id ?? null),
-  gateContext(user?.id ?? null, { bundle }),
 ]);
 const gateOf = (e: (typeof events)[number]) => gateForResource(e);
 const unlocked = events.map((e) => {
   const gate = gateOf(e);
-  return resolveGate([{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+  return resolveEffectiveGate(gate,
     { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
       staff: isStaff, override: ctx.overrides.has(`event:${e.id}`) }).allowed;
 });
@@ -86,7 +75,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   !isStaff && e.my_rsvp !== "going" && eventFull(e.capacity, e.going_count);
 ---
 
-<CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={snapshot.isOwner || bundle?.is_owner === 1} title="Calendar" community={community} memberCount={memberCount}
+<CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Calendar" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="calendar" rail={view === "list"}>
   <div class="cal-card">
     <div class="cal-head">

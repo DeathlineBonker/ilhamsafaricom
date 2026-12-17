@@ -128,13 +128,13 @@ describe("inconsistency contract (C2/C3)", () => {
     ]) expect(schema).toContain(drop);
   });
 
-  test("tier rank + formatIdr defined once (constants), email copy pending", () => {
+  test("tier rank + formatIdr defined once (constants), email copy deleted (Kontrak E)", () => {
     const rankDefs = files
-      .filter((f) => /TIER_RANK|const RANK =|standard: 0, premium: 1/.test(f.text))
+      .filter((f) => /\bTIER_RANK\b|const RANK =|standard: 0, premium: 1/.test(f.text))
       .map((f) => f.rel);
-    // email.ts is another agent's file in this batch; its map equals
-    // tierRank (free/unknown = 0) and must be deleted when touched.
-    expect(rankDefs).toEqual(["email.ts"]);
+    // Kontrak E deleted the email.ts TIER_RANK mirror; the gate
+    // owner (rules.gateTierRank) is the only gate rank now.
+    expect(rankDefs).toEqual([]);
     const idrDefs = files
       .filter((f) => /function formatIdr|const formatIdr/.test(f.text))
       .map((f) => f.rel);

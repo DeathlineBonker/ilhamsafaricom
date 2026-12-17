@@ -10,7 +10,7 @@ import { COMMENTS_PAGE, getPostForModal, listComments } from "../../../plugins/c
 import { mentionNamesRecord } from "../../../plugins/community/src/member-mentions";
 import "../../styles/post-modal.css";
 import RichBody from "./RichBody.astro";
-import { actionLevelAllowed, gateLabel, pointsToLevel, postDisplay, postGate, resolveGate } from "../../../plugins/community/src/rules";
+import { actionLevelAllowed, gateLabel, pointsToLevel, postDisplay, postGate, resolveEffectiveGate } from "../../../plugins/community/src/rules";
 import { gateContext } from "../../../plugins/community/src/tiers";
 
 interface Props { postId: string; community: any; user: any; memberStatus: string | null; origin: string; edit?: boolean; commentLimit?: number; commentId?: string | null }
@@ -30,8 +30,7 @@ if (!post || (post.status !== "published" && !staff)) return;
 const isActiveMember = isActiveMemberOf(memberStatus, user?.role);
 const viewerLevel = user ? { level: ctx.level, points: ctx.points } : null;
 const gate = postGate(post);
-const gateResult = resolveGate(
-  [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+const gateResult = resolveEffectiveGate(gate,
   { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
     staff, override: ctx.overrides.has(`post:${post.id}`) });
 const postLocked = !gateResult.allowed && user?.id !== post.author_id;

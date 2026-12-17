@@ -8,14 +8,17 @@ import {
   actionLevelAllowed,
   COMMENT_MAX_CHARS,
   effectiveGateAllows,
+  GATE_TIER_RANK,
+  gateForResource,
+  gateTierRank,
+  gateTierRankSql,
+  resolveEffectiveGate,
   levelForPoints,
   levelGateMessage,
   postGate,
-  resolveGate,
   slugifyCategory,
   postDisplay,
   slugifyPostTitle,
-  tierRank,
   TIER_LABELS,
   normalizePostingGate,
   postingGateLevel,
@@ -214,13 +217,18 @@ export interface FeedViewer {
  *  - author and staff always see their posts.
  *  Binds: [authorId, viewerRank, viewerLevel, (overrideUserId)]. */
 export function postGateSqlClause(viewer: FeedViewer): { clause: string; binds: unknown[] } {
+  // Derived from the gate owner (Kontrak E): rank SQL is generated
+  // from GATE_TIER_RANK, viewer rank is gateTierRank floored at the
+  // member rank for active members (resolveGate passes any active
+  // member through a member gate). Parity: gate-parity.test.ts.
   const viewerRank = viewer.staff ? 99
-    : viewer.activeMember ? 1 + tierRank(viewer.tier ?? "standard") : 0;
+    : viewer.activeMember
+      ? Math.max(GATE_TIER_RANK.member, gateTierRank(viewer.tier ?? "standard")) : 0;
   const viewerLevel = viewer.staff ? 99 : viewer.activeMember ? (viewer.level ?? 1) : 0;
-  const rankSql = (col: string) =>
-    `(CASE ${col} WHEN 'vip' THEN 3 WHEN 'premium' THEN 2 WHEN 'member' THEN 1 WHEN 'standard' THEN 1 ELSE 0 END)`;
+  const rankSql = gateTierRankSql;
   const levelSql = (tierCol: string, levelCol: string) =>
-    `(CASE WHEN ${tierCol} IS NOT NULL THEN COALESCE(${levelCol},0) ELSE 0 END)`;
+    `(CASE WHEN ${tierCol} IS NOT NULL AND ${tierCol} <> ''
+       THEN MIN(9, MAX(0, COALESCE(${levelCol},0))) ELSE 0 END)`;
   const override = viewer.activeMember && viewer.userId
     ? ` OR EXISTS (SELECT 1 FROM community_overrides o
          WHERE o.user_id = ? AND o.resource_type = 'post' AND o.resource_id = p.id)`
@@ -724,8 +732,8 @@ export async function createPost(
   const categoryGateLevel = cat.gate_level ?? 0;
   if (!canRoleNumber(author.role, "gate.view") && ctx) {
     if (cat.gate_read_only === 1) throw new Error("This category is read-only.");
-    const gate = resolveGate(
-      [{ gate_tier: cat.gate_tier ?? "free", gate_level: cat.gate_level ?? 0, gate_mode: "custom" }],
+    const gate = resolveEffectiveGate(
+      gateForResource({ gate_tier: cat.gate_tier ?? "free", gate_level: cat.gate_level }),
       { loggedIn: true, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level });
     if (!gate.allowed) throw new Error("This category is for a higher tier");
   }
@@ -858,9 +866,7 @@ export async function createComment(
   if (!canRoleNumber(author.role, "gate.view") && ctx) {
     if (post.category_read_only === 1) throw new Error("This category is read-only.");
     if (post.author_id !== author.id) {
-      const gate = postGate(post);
-      const result = resolveGate(
-        [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+      const result = resolveEffectiveGate(postGate(post),
         { loggedIn: true, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
           override: ctx.overrides.has(`post:${post.id}`) });
       if (!result.allowed) throw new Error("This post is for a higher tier");
@@ -998,9 +1004,7 @@ export async function toggleLike(
   // Like checks the same gate as reading: no points/activity on a post
   // the liker cannot open. Un-liking stays allowed (existing branch).
   if (!existing && target && target.x !== userId && !canRoleNumber(user.role, "gate.view") && ctx) {
-    const gate = postGate(target);
-    const result = resolveGate(
-      [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+    const result = resolveEffectiveGate(postGate(target),
       { loggedIn: true, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
         override: ctx.overrides.has(`post:${target.post_id}`) });
     if (!result.allowed) throw new Error("This post is for a higher tier");

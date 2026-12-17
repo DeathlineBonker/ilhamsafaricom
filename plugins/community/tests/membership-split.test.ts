@@ -92,8 +92,12 @@ describe("membership doors (Tahap 3 §3.4)", () => {
       .toBeLessThan(identity.indexOf("joinCommunity("));
     expect(identity).toContain("syncMemberProfile(");
     expect(identity).toContain("claimOwnerIfUnset(");
+    // Kontrak E: pages consume the one page ritual; the snapshot
+    // composition itself lives in page-context.ts.
     for (const f of CALLERS.filter((f) => f.endsWith(".astro")
       && !f.endsWith("sign-in.astro") && !f.endsWith("join.astro")))
-      expect(src(f), f).toContain("memberSnapshot(Astro.locals, community");
+      expect(src(f), f).toContain("communityPageContext(Astro.locals");
+    expect(src("plugins/community/src/page-context.ts"))
+      .toContain("memberSnapshot(");
   });
 });

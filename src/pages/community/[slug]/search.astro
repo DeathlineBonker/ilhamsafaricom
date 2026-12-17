@@ -3,36 +3,26 @@
 // Community / Classroom / Members result tabs. Same gates as the feed:
 // private community search needs active membership, nothing leaks.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
+import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import PostCard from "../../../components/community/PostCard.astro";
-import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { hydrateSearchPosts, listPosts } from "../../../../plugins/community/src/feed";
 import { hydrateSearchCourses, searchCourses } from "../../../../plugins/community/src/classroom";
 import { hydrateSearchMembers, listMembers } from "../../../../plugins/community/src/members";
 import { readSearchCache, searchCacheKey, searchKvFromEnv, writeSearchCache } from "../../../../plugins/community/src/search-cache";
-import { cacheControlFor } from "../../../../plugins/community/src/seo";
-import { canReadPublic, gateLabel, resolveGate } from "../../../../plugins/community/src/rules";
+import { gateLabel, resolveGate } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../plugins/community/src/portable";
-import { getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
-import { gateContext } from "../../../../plugins/community/src/tiers";
 
 // NOTE: AsyncLocalStorage render instrumentation (PR #141) made this
 // route 404 in production Workers; do not re-add node:async_hooks here.
-const { slug } = Astro.params;
-if (slug !== COMMUNITY_SLUG) return communityNotFound();
-const community = await getCommunityBySlug(slug);
-if (!community) return communityUnavailable();
-const user = viewerUser(Astro.locals);
 // Anonymous public search is edge-cacheable full-answer (route rule);
 // signed-in/private stays private via cacheControlFor + middleware.
-Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
-const snapshot = await memberSnapshot(Astro.locals, community);
-const memberStatus = snapshot.status;
-if (!canReadPublic(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = snapshot.isActiveMember;
+const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "public-redirect", cache: "public", headers: Astro.response.headers });
+if (pageCtx.response) return pageCtx.response;
+if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
+const { community, user, memberStatus, isActiveMember, isOwner, bundle, gateCtx: ctx } = pageCtx;
 const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
 const tabParam = Astro.url.searchParams.get("t");
 const tab = tabParam === "classroom" || tabParam === "members" ? tabParam : "community";
@@ -42,14 +32,12 @@ if (q) {
 }
 const PER_PAGE = 20;
 const pageParam = Math.max(1, Math.min(500, Number(Astro.url.searchParams.get("page") ?? 1) || 1));
-const bundle = await viewerBundleFor(Astro.locals);
-const ctx = await gateContext(user?.id ?? null, { overrides: false, bundle });
 // Contract 4: FTS relevance + real pagination on every tab. Only the
 // active tab pays for its page; counts come from total-only queries.
 // Orchestrate step 1: hot-query IDs cached in KV 45s per audience;
 // hits re-hydrate through D1 gate clauses (see search-cache.ts).
 const viewer = { userId: user?.id, tier: ctx.tier, level: ctx.level,
-  activeMember: ctx.activeMember, staff: canRoleNumber(user?.role, "gate.view", { isOwner: snapshot.isOwner }) };
+  activeMember: ctx.activeMember, staff: canRoleNumber(user?.role, "gate.view", { isOwner }) };
 const cacheKey = q ? searchCacheKey(q, tab, pageParam,
   { activeMember: ctx.activeMember, userId: user?.id, tier: ctx.tier, level: ctx.level, staff: viewer.staff }) : null;
 const searchKv = cacheKey ? searchKvFromEnv(await getEnv().catch(() => null)) : null;
@@ -104,7 +92,7 @@ const courses = coursePage.courses;
 // (same resolveGate answer as the classroom grid).
 const courseGates = courses.map((c) => resolveGate([c],
   { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
-    staff: canRoleNumber(user?.role, "gate.view", { isOwner: snapshot.isOwner }), override: false }));
+    staff: canRoleNumber(user?.role, "gate.view", { isOwner }), override: false }));
 const counts = { community: feed.total, classroom: coursePage.total, members: members.total };
 const activeTotal = tab === "classroom" ? coursePage.total : tab === "members" ? members.total : feed.total;
 const pages = tab === "community" ? pageParam + (feed.hasMore ? 1 : 0) : Math.max(1, Math.ceil(activeTotal / PER_PAGE));
@@ -127,7 +115,7 @@ const href = (t: string, p = 1) =>
   {!q && <p class="sr__empty">Search posts, courses{isActiveMember ? " and members" : ""}.</p>}
   {q && tab === "community" && (feed.posts.length === 0
     ? <p class="sr__empty">0 results for "{q}"</p>
-    : <div class="sr__list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={canRoleNumber(user?.role, "gate.view", { isOwner: snapshot.isOwner })} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={snapshot.isOwner} />)}</div>)}
+    : <div class="sr__list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={canRoleNumber(user?.role, "gate.view", { isOwner: isOwner })} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={isOwner} />)}</div>)}
   {q && tab === "classroom" && (courses.length === 0
     ? <p class="sr__empty">0 results for "{q}"</p>
     : <div class="sr__list">{courses.map((c, i) => (

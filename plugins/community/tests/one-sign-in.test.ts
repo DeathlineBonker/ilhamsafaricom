@@ -128,7 +128,10 @@ describe("sign-in door + join shim", () => {
   test("sign-in captures full intent, private no-store, landing table", () => {
     expect(signIn).toContain("intentFromParams");
     expect(signIn).toContain("INTENT_COOKIE");
-    expect(signIn).toContain('Astro.response.headers.set("Cache-Control", "private, no-store")');
+    // Kontrak E: private no-store is the ritual cache option.
+    expect(signIn).toContain('cache: "private"');
+    expect(src("plugins/community/src/page-context.ts"))
+      .toContain('"private, no-store"');
     expect(signIn).toContain("decideLanding");
     expect(signIn).toContain("peekInviteCode");
     expect(signIn).not.toContain("switchLabel");
@@ -235,7 +238,7 @@ describe("cutover: Better Auth community door (flag on)", () => {
     expect(signIn).toContain("Astro.locals.viewer");
     expect(signIn).toContain("viewer?.personId");
     expect(signIn).toContain("`${COMMUNITY_PATH}/manage`");
-    expect(join).toContain("viewerUser(Astro.locals)");
+    expect(join).toContain("communityPageContext(Astro.locals");
   });
 });
 
@@ -247,12 +250,14 @@ describe("cutover: community shell recognizes Better Auth viewer", () => {
     expect(layout).toContain("viewerUser(Astro.locals)");
     expect(layout).toContain("{shellUser && (");
     expect(layout).toContain("{!shellUser && !hasLeft && !isBanned && (");
-    // Kontrak B: shell membership truth comes from the viewer bundle.
-    expect(layout).toContain("viewerBundleFor(Astro.locals)");
+    // Kontrak B+E: shell membership truth is the viewer bundle,
+    // computed by the page ritual and passed in (no layout fallback).
+    expect(layout).not.toContain("viewerBundleFor(");
+    expect(layout).toContain("viewerBundle: ViewerBundle | null");
     expect(layout).toContain("isActiveMemberOf(viewer?.status, effectiveRole)");
   });
   test("profile page accepts Better Auth viewer", () => {
-    expect(src("src/pages/community/[slug]/profile.astro")).toContain("viewerUser(Astro.locals)");
+    expect(src("src/pages/community/[slug]/profile.astro")).toContain("communityPageContext(Astro.locals");
   });
   test("post header: only who-block flexes, avatar never stretches", () => {
     expect(card).toContain('class="post__who"');
@@ -264,7 +269,7 @@ describe("cutover: community shell recognizes Better Auth viewer", () => {
 describe("cutover: feed recognizes Better Auth viewer", () => {
   const feed = src("src/pages/community/[slug]/index.astro");
   test("membership/composer/rail keyed by viewer personId", () => {
-    expect(feed).toContain("viewerUser(Astro.locals)");
+    expect(feed).toContain("communityPageContext(Astro.locals");
     expect(feed).not.toContain("const user = Astro.locals.user;\nAstro.response");
   });
 });
@@ -298,7 +303,11 @@ describe("5a: viewer sweep — one pattern, every community surface", () => {
   test("pages/layout derive user via viewerUser, never locals.user alone", () => {
     for (const f of surfaces) {
       const body = src(f);
-      expect(body).toContain("viewerUser(Astro.locals)");
+      // Kontrak E: community pages derive user via the page ritual
+      // (viewerUser inside page-context); layout/pay call it direct.
+      if (f.includes("/community/[slug]/"))
+        expect(body, f).toContain("communityPageContext(Astro.locals");
+      else expect(body, f).toContain("viewerUser(Astro.locals)");
       expect(body).not.toContain("const user = Astro.locals.user");
       expect(body).not.toContain("const shellUser = Astro.locals.user");
     }

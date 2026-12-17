@@ -17,23 +17,27 @@
 // decides, classroom stays Editor 40.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { CommunityAdmin } from "../../../../plugins/community/src/admin";
-import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { getCommunityBySlug } from "../../../../plugins/community/src/store";
-import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
+import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { actorContext, isModeratorActor, isStaffActor } from "../../../../plugins/community/src/admin-team";
 import { listCategories, moderationQueue, pendingCounts } from "../../../../plugins/community/src/feed";
 import { manageRoleLabel } from "../../../../plugins/community/src/manage-nav";
 
-const { slug } = Astro.params;
-if (slug !== COMMUNITY_SLUG) return communityNotFound();
-const community = await getCommunityBySlug(slug);
-if (!community) return communityUnavailable();
-const user = viewerUser(Astro.locals);
-if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/manage`)}`);
-const actor = await actorContext(user.id, user.role ?? 0).catch(() => null);
-if (!actor || !isModeratorActor(actor)) return Astro.redirect(`${COMMUNITY_PATH}?notice=manage-staff`);
-await memberSnapshot(Astro.locals, community);
+let actorRef: Awaited<ReturnType<typeof actorContext>> | null = null;
+const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, {
+  requireUser: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/manage`)}`,
+  // Staff check before snapshot side effects, as before.
+  guard: async ({ user }) => {
+    actorRef = await actorContext(user.id, user.role ?? 0).catch(() => null);
+    return !actorRef || !isModeratorActor(actorRef)
+      ? `${COMMUNITY_PATH}?notice=manage-staff` : null;
+  },
+});
+if (pageCtx.response) return pageCtx.response;
+if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
+const { community, bundle, gateCtx } = pageCtx;
+const user = pageCtx.user!;
+const actor = actorRef!;
 
 // Header identity + sidebar queue badges, computed server-side so the
 // shell is truthful on first paint. Staff get global counts; an assigned
@@ -55,7 +59,7 @@ const roleLabel = manageRoleLabel({
 });
 ---
 
-<CommunityLayout title="Manage" community={community} isMember={true}
+<CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} title="Manage" community={community} isMember={true}
   role={user.role ?? 0} activeTab="manage" rail={false} focus={true}>
   <CommunityAdmin client:only="react" communityName={community.name} roleLabel={roleLabel}
     pendingModeration={pending?.moderation ?? scopedQueue?.total ?? 0}
