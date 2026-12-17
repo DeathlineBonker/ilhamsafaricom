@@ -8,20 +8,21 @@ import { COMMENTS_PAGE, getPost, listComments } from "../../../plugins/community
 import RichBody from "./RichBody.astro";
 import { actionLevelAllowed, gateLabel, pointsToLevel, postDisplay, postGate, resolveGate } from "../../../plugins/community/src/rules";
 import { gateContext } from "../../../plugins/community/src/tiers";
-import { memberLevel } from "../../../plugins/community/src/gamification";
 
 interface Props { postId: string; community: any; user: any; memberStatus: string | null; origin: string; edit?: boolean; commentLimit?: number; commentId?: string | null }
 const { postId, community, user, memberStatus, origin, edit, commentLimit: commentLimitProp, commentId = null } = Astro.props;
-const post = await getPost(postId);
+const commentLimitEarly = Math.min(500, Math.max(COMMENTS_PAGE, commentLimitProp ?? COMMENTS_PAGE));
+// Parallel: post + gate together; comments need the post id, so they
+// follow. Viewer level/points come from gateContext — a separate
+// memberLevel query here was a duplicate round-trip per modal open.
+const [post, ctx] = await Promise.all([
+  getPost(postId),
+  gateContext(user?.id ?? null),
+]);
 if (!post || (post.status !== "published" && !isStaffRole(user?.role))) return;
 const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
-// Parallel: gate + comments + level together, not three round-trips.
-const commentLimitEarly = Math.min(500, Math.max(COMMENTS_PAGE, commentLimitProp ?? COMMENTS_PAGE));
-const [ctx, commentPage, viewerLevel] = await Promise.all([
-  gateContext(user?.id ?? null),
-  listComments(post.id, commentLimitEarly, user?.id ?? null),
-  user ? memberLevel(user.id).catch(() => null) : Promise.resolve(null),
-]);
+const commentPage = await listComments(post.id, commentLimitEarly, user?.id ?? null);
+const viewerLevel = user ? { level: ctx.level, points: ctx.points } : null;
 const gate = postGate(post);
 const gateResult = resolveGate(
   [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],

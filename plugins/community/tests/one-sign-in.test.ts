@@ -335,9 +335,12 @@ describe("sign-out + post modal video/perf (Henry 2026-12-17)", () => {
     expect(layout).toContain("autoplay=1");
     expect(src("plugins/community/src/portable.ts")).toContain("encrypted-media");
   });
-  test("instant paint uses fragment classes, no inline geometry drift", () => {
+  test("instant paint geometry matches fragment via global classes", () => {
+    // Fragment classes are Astro-scoped: JS nodes reusing them render
+    // unstyled, so the swap flickered (Henry video 2026-12-17).
     const layout = src("src/layouts/CommunityLayout.astro");
-    expect(layout).not.toContain('padding:28px 36px 40px;box-sizing:border-box');
-    expect(layout).toContain('div.className = "rich-body body"');
+    expect(layout).toContain(":global(#cm-post-content .cm-instant){padding:28px 36px 40px");
+    expect(layout).toContain('div.className = "rich-body cm-instant__body"');
+    expect(layout).not.toContain('wrap.className = "cm-postmodal-content"');
   });
 });
