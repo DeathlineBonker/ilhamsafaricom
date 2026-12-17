@@ -1372,15 +1372,6 @@ export const classroomInputSchema = z.object({
   apply_to_children: z.boolean().optional(),
 });
 
-// YouTube/Vimeo watch URLs become embed URLs; anything else is rejected.
-export function videoEmbedUrl(url: string): string | null {
-  const yt = url.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{6,})/);
-  if (yt) return `https://www.youtube-nocookie.com/embed/${yt[1]}`;
-  const vm = url.match(/vimeo\.com\/(\d+)/);
-  if (vm) return `https://player.vimeo.com/video/${vm[1]}`;
-  return null;
-}
-
 // ---------- Membership gate (P0 security) ----------
 // Sign-in IS joining (Henry, 2026-12-17): auto-join only for a
 // public, open community. Private or invite-only communities require

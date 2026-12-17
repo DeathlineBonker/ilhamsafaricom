@@ -1,6 +1,10 @@
-// Image field: upload to R2 via the site API, or paste a URL.
+// The ONE cover picker (media R4): upload through the R3 uploader
+// only — free URL / hotlink entry is dead. A cover value stored
+// before R4 still displays as-is; it can be replaced by uploading
+// or cleared with Remove cover, never edited as a URL.
 import { useState } from "react";
 import { uploadImage } from "../media/upload-client";
+import { uploadAccept } from "../media/registry";
 
 export function MediaPicker({
   label,
@@ -30,14 +34,16 @@ export function MediaPicker({
         </>
       )}
       {guidance && <p className="cm-muted">{guidance}</p>}
-      <input value={value} placeholder="https://… or upload below" onChange={(e) => onChange(e.target.value)} />
       <input
         type="file"
-        accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+        accept={uploadAccept(["image"], true)}
         disabled={busy}
-        style={{ marginTop: 8 }}
+        aria-label={`Upload ${label.toLowerCase()}`}
         onChange={(e) => {
           const file = e.target.files?.[0];
+          // Reset so re-picking the same file (e.g. after Remove)
+          // still fires onChange.
+          e.target.value = "";
           if (!file) return;
           setBusy(true);
           setError("");
@@ -47,6 +53,12 @@ export function MediaPicker({
             .finally(() => setBusy(false));
         }}
       />
+      {value && (
+        <button type="button" className="cm-ghost" disabled={busy} style={{ marginTop: 8 }}
+          onClick={() => { setError(""); onChange(""); }}>
+          Remove cover
+        </button>
+      )}
       {busy && <p className="cm-muted">Uploading…</p>}
       {error && <p className="cm-error">{error}</p>}
     </div>

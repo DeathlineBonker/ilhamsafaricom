@@ -21,6 +21,7 @@ export {
 } from "./editor-drafts";
 export { cleanPastedHtml, type PasteCleanup } from "./editor-paste";
 export {
-  uploadImages, uploadImageWithRetry, validateImageFile,
+  uploadImages, uploadImageWithRetry, validateImageFile, validateUploadFile,
   compressImageIfLarge, UPLOAD_ACCEPT, UPLOAD_MAX_BYTES,
 } from "./media/upload-client";
+export { recognizeEmbed, uploadAccept } from "./media/registry";

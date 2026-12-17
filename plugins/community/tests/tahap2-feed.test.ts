@@ -12,7 +12,8 @@ describe("tahap2 feed composer modal 1:1 Skool", () => {
     // Editor refine R2 (ED-02): the 4 media buttons are gone; "/" is
     // the insert door, with one "+" button inside the editor.
     expect(feed).not.toContain("data-media=");
-    expect(feed).toContain("type / to add image, video, link");
+    expect(feed).toContain("type / to add media, video, link");
+    expect(feed).toContain("composer-attach");
     expect(feed).toContain("Select a category");
     expect(feed).not.toContain("Audience");
     expect(feed).not.toContain("Welcome in!");

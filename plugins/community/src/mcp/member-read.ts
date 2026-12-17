@@ -233,7 +233,7 @@ export const memberReadHandlers = {
     // server (same rule as the course page).
     const previewPt = pt
       ? truncatePortable(pt, Math.max(1, Math.floor(portableCharCount(pt) * 0.3)))
-          .filter((b) => b._type !== "image" && b._type !== "youtube")
+          .filter((b) => b._type !== "image" && b._type !== "youtube" && b._type !== "media")
       : [];
     const deny = gate.denyReason;
     const cta = deny === "login"

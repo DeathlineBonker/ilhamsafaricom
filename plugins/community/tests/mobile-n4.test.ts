@@ -98,14 +98,12 @@ describe("N4 classroom sisa", () => {
     expect(course).toContain("!gateFor(nav.next).allowed");
   });
 
-  test("lesson video is a click facade, no eager iframe", () => {
-    expect(course).toContain("data-video-facade");
-    expect(course).toContain('document.createElement("iframe")');
-    expect(course).not.toContain("<iframe src={videoEmbedUrl");
+  test("lesson video is registry markup, no eager iframe, gate first (R4)", () => {
+    expect(course).not.toContain("lesson-video");
+    expect(course).not.toContain("videoEmbedUrl");
+    expect(course).toContain("renderMediaHtml");
     // Denied readers never receive the embed URL.
-    expect(course).toContain(
-      "const videoEmbed = currentGate.allowed && current ? videoEmbedUrl(current.video_url) : null;",
-    );
+    expect(course).toContain("if (!currentGate.allowed");
   });
 
   test("dead CSS + dead previewText removed, fade anchored", () => {

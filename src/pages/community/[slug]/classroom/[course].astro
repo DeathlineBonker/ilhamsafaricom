@@ -5,7 +5,8 @@ import { communityNotFound, communityUnavailable } from "../../../../../plugins/
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, coursePath, lessonPath, isStaffRole } from "../../../../../plugins/community/src/constants";
 import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, mentionLocks, orderedLessons } from "../../../../../plugins/community/src/classroom";
-import { LEVEL_THRESHOLDS, canReadInside, gateLabel, resolveGate, linkify, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
+import { LEVEL_THRESHOLDS, canReadInside, gateLabel, resolveGate, linkify } from "../../../../../plugins/community/src/rules";
+import { MEDIA_PATH_RE, kindFromSrc, recognizeEmbed, renderMediaHtml } from "../../../../../plugins/community/src/media/registry";
 import {
   bodyExcerpt, legacyTextToPortable, parsePortableText, portableCharCount,
   renderPortableHtml, truncatePortable,
@@ -56,10 +57,23 @@ const progressPrefix = current ? `Lesson ${nav.index + 1} of ${nav.total} · ` :
 const currentGate = current ? gateFor(current) : courseGate;
 const showLocked = !currentGate.allowed && lessons.length === 0;
 const showLayout = lessons.length > 0 || currentGate.allowed;
-// N4: lesson video is a click facade like body embeds (ED-25) --
-// no YouTube/Vimeo iframe (or its JS) until the member plays it.
-const videoEmbed = currentGate.allowed && current ? videoEmbedUrl(current.video_url) : null;
-const videoYtId = videoEmbed?.match(/youtube-nocookie\.com\/embed\/([\w-]+)/)?.[1] ?? null;
+// Media R4: lesson video renders through the one media registry,
+// same data-media-* markup as body media (viewer in the layout
+// swaps the facade for the real embed on play; Shorts stay
+// vertical). A recognized YouTube/Vimeo/Loom link or our own
+// uploaded video file; anything else renders nothing. Gate
+// first: a locked lesson's video_url never enters the HTML.
+const lessonVideoHtml = (() => {
+  if (!currentGate.allowed || !current?.video_url) return "";
+  const src = current.video_url.trim();
+  const ref = recognizeEmbed(src);
+  if (ref) return renderMediaHtml({ _type: "media", _key: "", kind: "embed",
+    provider: ref.provider, providerId: ref.providerId,
+    ...(ref.vertical ? { width: 9, height: 16 } : {}) });
+  if (MEDIA_PATH_RE.test(src) && kindFromSrc(src) === "video")
+    return renderMediaHtml({ _type: "media", _key: "", kind: "video", src });
+  return "";
+})();
 const lessonBody = current ? await getLessonBody(current.id) : null;
 // Lesson renders from Portable Text — one source of truth (D6);
 // legacy plain body is only the pre-backfill fallback.
@@ -74,7 +88,7 @@ let lessonHtml = "";
     const visible = currentGate.allowed
       ? pt
       : truncatePortable(pt, Math.max(1, Math.floor(portableCharCount(pt) * 0.3)))
-          .filter((b) => b._type !== "image" && b._type !== "youtube");
+          .filter((b) => b._type !== "image" && b._type !== "youtube" && b._type !== "media");
     const mentions = visible.flatMap((b) =>
       b._type === "block"
         ? b.children.flatMap((c) =>
@@ -198,13 +212,7 @@ const groups = [
               {currentGate.allowed && <button type="button" class:list={["done", { on: !!current.done }]} data-lesson={current.id}
                 title={current.done ? "Completed" : "Mark as done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true">✓</span><span data-done-label>{current.done ? "Completed" : "Mark as done"}</span></button>}
             </div>
-            {videoEmbed && (
-              <button type="button" class="lesson-video" data-video-facade data-video-embed={videoEmbed}
-                data-video-title={current.title} aria-label={`Play video: ${current.title}`}>
-                {videoYtId && <img src={`https://i.ytimg.com/vi/${videoYtId}/hqdefault.jpg`} alt="" loading="lazy" decoding="async" width="480" height="360" />}
-                <span class="lesson-video__play" aria-hidden="true">▶</span>
-              </button>
-            )}
+            {lessonVideoHtml && <div class="body rich-body" set:html={lessonVideoHtml} />}
             {currentGate.allowed ? (
               lessonHtml
                 ? <div class="body rich-body" set:html={lessonHtml} />
@@ -370,21 +378,6 @@ const groups = [
         : null;
     if (link) location.href = link.href;
   });
-  // N4 video facade: swap in the real embed only on play.
-  document.querySelectorAll<HTMLElement>("[data-video-facade]").forEach((facade) => {
-    facade.addEventListener("click", () => {
-      const embed = facade.dataset.videoEmbed;
-      if (!embed) return;
-      const frame = document.createElement("iframe");
-      frame.src = `${embed}${embed.includes("?") ? "&" : "?"}autoplay=1`;
-      frame.title = facade.dataset.videoTitle ?? "Lesson video";
-      frame.allow = "autoplay; fullscreen; picture-in-picture";
-      frame.allowFullscreen = true;
-      frame.className = "lesson-video__frame";
-      facade.replaceWith(frame);
-      frame.focus();
-    });
-  });
   document.querySelectorAll("[data-lesson]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
@@ -525,12 +518,6 @@ const groups = [
   .done:hover .done__check { border-color: #3f5244; color: #3f5244; }
   .done.on { background: #3f5244; border-color: #3f5244; color: #fff; }
   .done.on .done__check { border-color: #fff; background: #fff; color: #3f5244; }
-  /* N4 facade (block, 16/9) + the swapped-in frame share geometry. */
-  .lesson-video { display: block; position: relative; width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 12px; margin: 0 0 16px; padding: 0; overflow: hidden; background: #000; cursor: pointer; }
-  .lesson-video img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .lesson-video__play { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 44px; text-shadow: 0 2px 14px rgba(0,0,0,.65); }
-  .lesson-video:focus-visible { outline: 2px solid var(--color-highlight); outline-offset: 2px; }
-  .lesson-video__frame { display: block; width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 12px; margin-bottom: 16px; background: #000; }
   .done-row { display: flex; justify-content: flex-end; margin-top: 24px; }
   .done-row + .prevnext { margin-top: 14px; }
   .body { line-height: 1.7; max-width: 68ch; }
