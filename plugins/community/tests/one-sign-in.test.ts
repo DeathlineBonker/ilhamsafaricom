@@ -223,3 +223,24 @@ describe("cutover: Better Auth community door (flag on)", () => {
     expect(join).toContain("id: viewer.personId");
   });
 });
+
+describe("cutover: community shell recognizes Better Auth viewer", () => {
+  const layout = src("src/layouts/CommunityLayout.astro");
+  const card = src("src/components/community/PostCard.astro");
+  test("shell identity = viewer personId, account menu not persona", () => {
+    expect(layout).toContain("const identity = Astro.locals.viewer");
+    expect(layout).toContain("id: identity.personId");
+    expect(layout).toContain("{shellUser && (");
+    expect(layout).toContain("{!shellUser && !hasLeft && !isBanned && (");
+    expect(layout).toContain("viewerMembership(personId)");
+    expect(layout).toContain('viewer?.status === "active"');
+  });
+  test("profile page accepts Better Auth viewer", () => {
+    expect(src("src/pages/community/[slug]/profile.astro")).toContain("id: viewerIdentity.personId");
+  });
+  test("post header: only who-block flexes, avatar never stretches", () => {
+    expect(card).toContain('class="post__who"');
+    expect(card).toContain(".post__head>.post__who{");
+    expect(card).not.toContain(".post__head>span{");
+  });
+});

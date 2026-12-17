@@ -40,29 +40,40 @@ interface Props {
   viewerStatus?: string | null;
   viewerIsOwner?: boolean;
 }
-const { title, community, memberCount, isMember, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd, image, hideRailMobile = false, focus = false, gateCtx, viewerStatus: viewerStatusProp, viewerIsOwner } = Astro.props;
+const { title, community, memberCount, isMember: isMemberProp, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd, image, hideRailMobile = false, focus = false, gateCtx, viewerStatus: viewerStatusProp, viewerIsOwner } = Astro.props;
 // Entitlement: private community meta never carries page content (post body,
 // course copy) into OG/description, even for a signed-in member view.
+// Better Auth cutover: shell identity is the resolved viewer
+// (personId + effectiveRole), EmDash session is only a fallback.
+// Without this a member-door sign-in rendered as a visitor:
+// Sign in persona, JOIN GROUP rail, no account menu.
+const identity = Astro.locals.viewer;
+const shellUser = Astro.locals.user ?? (identity ? {
+  id: identity.personId, email: identity.email, name: identity.name,
+  role: identity.effectiveRole, avatarUrl: identity.avatarUrl,
+} : null);
+const personId = identity?.personId ?? Astro.locals.user?.id ?? null;
+const effectiveRole = identity?.effectiveRole ?? Astro.locals.user?.role ?? role;
 const isPrivate = community.visibility === "private";
 const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, railJoinPrice] = await Promise.all([
   // Rail + board are identical for every viewer: 60s shared KV cache
   // instead of 4 D1 statements per member render (HTML unchanged).
   rail ? sharedCached("rail", () => railData(memberCount)) : Promise.resolve(null),
   rail ? sharedCached("board30d5", () => leaderboard("30d", 5)).catch(() => []) : Promise.resolve([]),
-  gateCtx ? Promise.resolve(gateCtx) : gateContext(Astro.locals.user?.id ?? null, { overrides: false }),
-  viewerStatusProp !== undefined
+  gateCtx ? Promise.resolve(gateCtx) : gateContext(personId, { overrides: false }),
+  viewerStatusProp !== undefined && !(identity && !Astro.locals.user)
     ? Promise.resolve({ status: viewerStatusProp, is_owner: viewerIsOwner ? 1 : 0 })
-    : Astro.locals.user ? viewerMembership(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),
+    : personId ? viewerMembership(personId).catch(() => null) : Promise.resolve(null),
   // Slice 4: staff see queue badges on the tabs where they act.
-  !focus && isStaffRole(Astro.locals.user?.role)
+  !focus && isStaffRole(effectiveRole)
     ? pendingCounts().catch(() => ({ moderation: 0, quests: 0 }))
     : Promise.resolve({ moderation: 0, quests: 0 }),
-  !focus && Astro.locals.user ? unreadCount(Astro.locals.user.id) : Promise.resolve(0),
-  !focus && Astro.locals.user ? actorContext(Astro.locals.user.id, Astro.locals.user.role ?? 0,
+  !focus && personId ? unreadCount(personId) : Promise.resolve(0),
+  !focus && personId ? actorContext(personId, effectiveRole,
     community.owner_user_id ?? undefined).catch(() => null) : Promise.resolve(null),
   // Rail join price: the one promise from sold ladder + offers
   // (joinPricePromise, same as About/Plans), shared-cached.
-  !isMember && !focus && activeTab !== "plans" ? sharedCached("join-price", async () =>
+  !isMemberProp && !focus && activeTab !== "plans" ? sharedCached("join-price", async () =>
     joinPricePromise(await listTiers(), await listOffers(true))).catch(() => "") : Promise.resolve(""),
   // Perf Stage C: bell items / referral / prefs are lazy — loaded
   // from /api/community/shell on first open, not on every render.
@@ -70,6 +81,7 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, ra
 // Manage menu only for staff/owner/assigned moderators — never ordinary
 // members (truthful role from membership + moderator assignment, not a
 // stale page prop).
+const isMember = isMemberProp || viewer?.status === "active" || isStaffRole(effectiveRole);
 const canManage = !!viewerActor && isModeratorActor(viewerActor);
 const initialsOf = (name: string) =>
   (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
@@ -82,7 +94,7 @@ const personaHref = `${base}/sign-in?returnTo=${encodeURIComponent(Astro.url.pat
 const viewerTier = viewerGate.tier;
 // Private/invite-only: non-members only see tabs they can actually open
 // (About landing + Plans), never six tabs that redirect without a word.
-const canInside = canReadInside(community, Astro.locals.user, viewer?.status ?? null);
+const canInside = canReadInside(community, shellUser, viewer?.status ?? null);
 const joinPrice = typeof railJoinPrice === "string" ? railJoinPrice : "";
 const showUpgrade = !!isMember && viewerTier !== "vip" && viewer?.is_owner !== 1;
 const upgradeLabel = viewerTier === "premium" ? "UPGRADE TO VIP" : "UPGRADE";
@@ -108,7 +120,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 ---
 
 <Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.description} image={isPrivate ? community.cover_url || null : image || community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false}>
-  <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} data-tab={activeTab} data-editor-account={Astro.locals.user?.id ?? "anon"} data-community-base={base}>
+  <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} data-tab={activeTab} data-editor-account={personId ?? "anon"} data-community-base={base}>
     {!focus && (
     <div class="cm__head">
       <a class="cm__identity" href={base} aria-label={`${community.name} home`}>
@@ -137,10 +149,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
           </div>
         </details>
       )}
-      {Astro.locals.user && (
+      {shellUser && (
         <details class="cm__me">
           <summary aria-label="Your account">
-            <Avatar name={Astro.locals.user.name || Astro.locals.user.email || "Member"} avatarUrl={avatarUrlFromIdentity(Astro.locals.user)} size={38} />
+            <Avatar name={shellUser.name || shellUser.email || "Member"} avatarUrl={identity?.avatarUrl ?? avatarUrlFromIdentity(Astro.locals.user)} size={38} />
           </summary>
           <div class="cm__me-menu">
             <a href={`${base}/profile`}>Profile</a>
@@ -153,7 +165,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
           </div>
         </details>
       )}
-      {!Astro.locals.user && !hasLeft && !isBanned && (
+      {!shellUser && !hasLeft && !isBanned && (
         <a class="cm__persona" href={personaHref} aria-label="Sign in" title="Sign in">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
         </a>
@@ -208,7 +220,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
               </a>
             )}
             {showUpgrade && <a class="cm__upgrade cm__upgrade--member" href={`${base}/plans`}>{upgradeLabel}</a>}
-            {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={Astro.locals.user ? `${base}/join` : personaHref}>{hasLeft ? "REJOIN GROUP" : joinPrice ? `JOIN GROUP · ${joinPrice}` : "JOIN GROUP"}</a>}
+            {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={shellUser ? `${base}/join` : personaHref}>{hasLeft ? "REJOIN GROUP" : joinPrice ? `JOIN GROUP · ${joinPrice}` : "JOIN GROUP"}</a>}
             {isMember && !showUpgrade && <button type="button" class="cm__upgrade" data-settings-open="invite">INVITE MEMBERS</button>}
             {isMember && <button type="button" class="cm__settings-btn" data-settings-open="invite">SETTINGS</button>}
             </div>
@@ -231,7 +243,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     {showJoinBar && (
     <div class="cm__join-bar">
       {joinPrice && <span class="cm__join-bar-text">{joinPrice}</span>}
-      <a class="cm__join-bar-btn" href={Astro.locals.user ? `${base}/join` : personaHref}>{hasLeft ? "REJOIN GROUP" : "JOIN GROUP"}</a>
+      <a class="cm__join-bar-btn" href={shellUser ? `${base}/join` : personaHref}>{hasLeft ? "REJOIN GROUP" : "JOIN GROUP"}</a>
     </div>
     )}
     {isMember && (

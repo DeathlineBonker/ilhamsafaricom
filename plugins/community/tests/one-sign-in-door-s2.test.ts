@@ -53,7 +53,7 @@ describe("S2 one sign-in door sweep", () => {
     const layout = src("src/layouts/CommunityLayout.astro");
     expect(layout).toContain("const personaHref = `${base}/sign-in?returnTo=");
     expect(layout).toContain('aria-label="Sign in" title="Sign in"');
-    expect(layout).toContain("href={Astro.locals.user ? `${base}/join` : personaHref}");
+    expect(layout).toContain("href={shellUser ? `${base}/join` : personaHref}");
     // Referral links stay /join (invite link, not an auth door).
     expect(layout).toContain("/join?ref=");
   });
