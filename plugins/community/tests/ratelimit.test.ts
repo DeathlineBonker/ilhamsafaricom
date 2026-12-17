@@ -1,7 +1,7 @@
 // @ts-ignore bun:test types are not in this project's tsconfig
 import { describe, expect, test } from "bun:test";
 import { checkInIsolate, checkRateLimit, RATE_LIMITS } from "../src/ratelimit";
-import { matchesMagicBytes } from "../../../src/pages/api/community/upload";
+import { matchesMagicBytes } from "../src/media/registry";
 
 describe("rate limiter", () => {
   test("in-isolate fallback allows up to limit then blocks with retryAfter", () => {

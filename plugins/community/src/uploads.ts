@@ -9,9 +9,10 @@
 // Payment proof is the cashier's (payment plugin owns its storage,
 // retention and deletion); this scan never reads payment tables.
 import { getDb } from "./store";
+import { MEMBER_DAILY_BYTES, MEMBER_DAILY_UPLOADS } from "./media/registry";
+import type { UploadKind } from "./media/model";
+export { MEMBER_DAILY_BYTES, MEMBER_DAILY_UPLOADS };
 
-export const MEMBER_DAILY_UPLOADS = 20;
-export const MEMBER_DAILY_BYTES = 50 * 1024 * 1024;
 export const ORPHAN_GRACE_DAYS = 7;
 
 export function isOrphan(
@@ -75,20 +76,34 @@ export const ORPHAN_REFERENCE_QUERIES: string[] = [
   mediaLike("community", "description_pt"),
 ];
 
-export async function uploadQuotaExceeded(userId: string, bytes: number): Promise<boolean> {
+/** Member daily envelope across image+audio+file (legacy kind NULL
+ *  counts as image). Staff video never reaches here. */
+export async function uploadQuotaExceeded(
+  userId: string, bytes: number, _kind: UploadKind = "image",
+): Promise<boolean> {
   const db = await getDb();
   const since = new Date(Date.now() - 86400000).toISOString();
   const row = await db.prepare(
-    "SELECT COUNT(*) AS n, COALESCE(SUM(bytes),0) AS total FROM community_uploads WHERE user_id = ? AND created_at >= ?",
+    "SELECT COUNT(*) AS n, COALESCE(SUM(bytes),0) AS total FROM community_uploads WHERE user_id = ? AND created_at >= ? AND (kind IS NULL OR kind IN ('image','audio','file'))",
   ).bind(userId, since).first<{ n: number; total: number }>();
   return (row?.n ?? 0) >= MEMBER_DAILY_UPLOADS || (row?.total ?? 0) + bytes > MEMBER_DAILY_BYTES;
 }
 
-export async function recordUpload(key: string, userId: string, bytes: number): Promise<void> {
+export interface UploadRecordMeta {
+  kind?: UploadKind; mime?: string; name?: string;
+  width?: number; height?: number; duration?: number;
+}
+export async function recordUpload(
+  key: string, userId: string, bytes: number, meta: UploadRecordMeta = {},
+): Promise<void> {
   const db = await getDb();
   await db.prepare(
-    "INSERT OR IGNORE INTO community_uploads (key, user_id, bytes, created_at) VALUES (?, ?, ?, ?)",
-  ).bind(key, userId, bytes, new Date().toISOString()).run();
+    `INSERT OR IGNORE INTO community_uploads
+       (key, user_id, bytes, created_at, kind, mime, name, width, height, duration)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(key, userId, bytes, new Date().toISOString(),
+    meta.kind ?? null, meta.mime ?? null, meta.name ?? null,
+    meta.width ?? null, meta.height ?? null, meta.duration ?? null).run();
 }
 
 interface R2Like {

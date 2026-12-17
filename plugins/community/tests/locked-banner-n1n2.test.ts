@@ -18,7 +18,7 @@ const course = read("../../../src/pages/community/[slug]/classroom/[course].astr
 const calendar = read("../../../src/pages/community/[slug]/calendar.astro");
 const search = read("../../../src/pages/community/[slug]/search.astro");
 const mediaPicker = read("../src/admin/MediaPicker.tsx");
-const upload = read("../src/admin/upload.ts");
+const upload = read("../src/media/upload-client.ts");
 const classroomTab = read("../src/admin/ClassroomTab.tsx");
 
 function astroFiles(dir: URL): string[] {
@@ -122,7 +122,7 @@ describe("N2 course banner", () => {
     expect(classroomTab).toContain("bannerPreview");
     expect(mediaPicker).toContain("Course-page banner crop preview");
     expect(mediaPicker).toContain('aspectRatio: "31 / 8"');
-    expect(upload).toContain("compressImageIfLarge(file)");
+    expect(upload).toContain("compressImageIfLarge(file).catch");
     expect(upload).toContain('file.type === "image/svg+xml"');
   });
 });

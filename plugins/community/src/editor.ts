@@ -23,4 +23,4 @@ export { cleanPastedHtml, type PasteCleanup } from "./editor-paste";
 export {
   uploadImages, uploadImageWithRetry, validateImageFile,
   compressImageIfLarge, UPLOAD_ACCEPT, UPLOAD_MAX_BYTES,
-} from "./editor-upload";
+} from "./media/upload-client";

@@ -144,3 +144,111 @@ export function renderMediaEmailHtml(raw: unknown, origin: string): string {
   const plain = mediaPlain(b);
   return plain ? `<p style="margin:0 0 14px"><a href="${esc(abs(plain))}">${esc(b.name || plain)}</a></p>` : "";
 }
+
+// ── Upload + serve spec (R3): ONE table client and server both read.
+// Caps per Henry-approved recommendation: image 5/10 MB, video staff
+// 200 MB (member = embed), audio/PDF 25/50 MB, member daily envelope
+// 20 files / 50 MB across image+audio+file.
+import { isStaffRole } from "../constants";
+import type { UploadKind } from "./model";
+const MB = 1024 * 1024;
+export interface UploadSpec {
+  mime: string; ext: string; kind: UploadKind;
+  memberBytes: number | null; staffBytes: number;
+}
+export const UPLOAD_SPECS: UploadSpec[] = [
+  { mime: "image/png", ext: "png", kind: "image", memberBytes: 5 * MB, staffBytes: 10 * MB },
+  { mime: "image/jpeg", ext: "jpg", kind: "image", memberBytes: 5 * MB, staffBytes: 10 * MB },
+  { mime: "image/webp", ext: "webp", kind: "image", memberBytes: 5 * MB, staffBytes: 10 * MB },
+  { mime: "image/gif", ext: "gif", kind: "image", memberBytes: 5 * MB, staffBytes: 10 * MB },
+  { mime: "image/svg+xml", ext: "svg", kind: "image", memberBytes: null, staffBytes: 10 * MB },
+  { mime: "video/mp4", ext: "mp4", kind: "video", memberBytes: null, staffBytes: 200 * MB },
+  { mime: "video/webm", ext: "webm", kind: "video", memberBytes: null, staffBytes: 200 * MB },
+  { mime: "audio/mpeg", ext: "mp3", kind: "audio", memberBytes: 25 * MB, staffBytes: 50 * MB },
+  { mime: "audio/mp4", ext: "m4a", kind: "audio", memberBytes: 25 * MB, staffBytes: 50 * MB },
+  { mime: "audio/x-m4a", ext: "m4a", kind: "audio", memberBytes: 25 * MB, staffBytes: 50 * MB },
+  { mime: "audio/ogg", ext: "ogg", kind: "audio", memberBytes: 25 * MB, staffBytes: 50 * MB },
+  { mime: "application/pdf", ext: "pdf", kind: "file", memberBytes: 25 * MB, staffBytes: 50 * MB },
+];
+export const MEMBER_DAILY_UPLOADS = 20;
+export const MEMBER_DAILY_BYTES = 50 * MB;
+export const uploadSpecForMime = (mime: string): UploadSpec | null =>
+  UPLOAD_SPECS.find((s) => s.mime === mime) ?? null;
+export const uploadCapBytes = (spec: UploadSpec, isStaff: boolean): number | null =>
+  isStaff ? spec.staffBytes : spec.memberBytes;
+export const uploadAccept = (kinds: UploadKind[], isStaff = false): string =>
+  UPLOAD_SPECS.filter((s) => kinds.includes(s.kind) && uploadCapBytes(s, isStaff) !== null)
+    .map((s) => s.mime).join(",");
+export const UPLOAD_KIND_LABEL: Record<UploadKind, string> = {
+  image: "Images (PNG, JPG, WebP, GIF)", video: "Video (MP4 or WebM)",
+  audio: "Audio (MP3, M4A, OGG)", file: "PDF files",
+};
+
+/** Magic-byte check per kind: never trust the client-supplied MIME. */
+export function matchesMagicBytes(head: Uint8Array, type: string): boolean {
+  const starts = (...sig: number[]) => sig.every((b, i) => head[i] === b);
+  const ascii = (off: number, s: string) =>
+    [...s].every((c, i) => head[off + i] === c.charCodeAt(0));
+  switch (type) {
+    case "image/png": return starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+    case "image/jpeg": return starts(0xff, 0xd8, 0xff);
+    case "image/gif": return ascii(0, "GIF8");
+    case "image/webp": return ascii(0, "RIFF") && ascii(8, "WEBP");
+    case "image/svg+xml": {
+      const text = new TextDecoder().decode(head).replace(/^\uFEFF/, "").trimStart().toLowerCase();
+      return text.startsWith("<svg") || (text.startsWith("<?xml") && text.includes("<svg"));
+    }
+    case "video/mp4": case "audio/mp4": case "audio/x-m4a": return ascii(4, "ftyp");
+    case "video/webm": return starts(0x1a, 0x45, 0xdf, 0xa3);
+    case "audio/mpeg":
+      return ascii(0, "ID3") || (head[0] === 0xff && [0xfb, 0xf3, 0xf2].includes(head[1]));
+    case "audio/ogg": return ascii(0, "OggS");
+    case "application/pdf": return ascii(0, "%PDF-");
+    default: return false;
+  }
+}
+
+/** Private-community media needs active membership (or staff). */
+export function mediaAccessAllowed(
+  visibility: string, status: string | null, role: number,
+): boolean {
+  if (visibility !== "private") return true;
+  return isStaffRole(role) || status === "active";
+}
+export function sanitizeDownloadName(name: string): string {
+  const clean = name.replace(/[\\/\u0000-\u001f\u007f"]/g, "_").trim().slice(0, 180);
+  return clean || "download";
+}
+/** Serve headers (R3): public UUID files immutable; private never
+ *  shared-cached; CSP sandbox neutralises script in a navigated SVG. */
+export function mediaHeaders(
+  contentType: string, isPrivate: boolean, disposition?: string | null,
+): Record<string, string> {
+  return {
+    "Content-Type": contentType,
+    "Cache-Control": isPrivate
+      ? "private, max-age=300"
+      : "public, max-age=31536000, immutable",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "sandbox",
+    "Content-Disposition": disposition || "inline",
+    "Accept-Ranges": "bytes",
+  };
+}
+/** Parse a single Range header. null = no range; "invalid" = 416. */
+export function parseRange(
+  header: string | null, size: number,
+): { start: number; end: number } | "invalid" | null {
+  if (!header) return null;
+  const m = header.trim().match(/^bytes=(\d*)-(\d*)$/);
+  if (!m || (m[1] === "" && m[2] === "") || size <= 0) return "invalid";
+  if (m[1] === "") {
+    const suffix = Number(m[2]);
+    if (suffix <= 0) return "invalid";
+    return { start: Math.max(0, size - suffix), end: size - 1 };
+  }
+  const start = Number(m[1]);
+  const end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1);
+  if (start > end || start >= size) return "invalid";
+  return { start, end };
+}
