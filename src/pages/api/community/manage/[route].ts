@@ -16,7 +16,7 @@ import {
   type ManageActorUser,
   type ManageEmailMessage,
 } from "../../../../../plugins/community/src/manage-routes";
-import { resolveSessionIdentities } from "../../../../lib/identity";
+import { resolveSessionIdentities, viewerUser } from "../../../../lib/identity";
 
 export const prerender = false;
 
@@ -76,15 +76,10 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
   if (request.headers.get("X-EmDash-Request") !== "1")
     return fail(403, "Missing required header.");
 
-  const viewer = locals.viewer;
-  const legacy = (locals as {
-    user?: { id?: string; role?: number; email?: string | null };
-  }).user;
-  const actorUser: ManageActorUser | null = viewer?.personId
-    ? { id: viewer.personId, role: viewer.effectiveRole ?? 0, email: viewer.email ?? null }
-    : legacy?.id
-      ? { id: String(legacy.id), role: legacy.role ?? 0, email: legacy.email ?? null }
-      : null;
+  const actor = viewerUser(locals as never);
+  const actorUser: ManageActorUser | null = actor
+    ? { id: actor.id, role: actor.role, email: actor.email || null }
+    : null;
   if (!actorUser) return fail(401, "Sign in first.");
 
   const body = await request.json().catch(() => null);

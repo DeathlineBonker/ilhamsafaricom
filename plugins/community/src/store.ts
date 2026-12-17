@@ -107,6 +107,11 @@ export async function banRecord(userId: string): Promise<{ kind: string } | null
 }
 
 export async function assertActiveMember(user: { id: string; role?: number }): Promise<void> {
+  // Stage 2: a placeholder person (provisioning not landed) writes
+  // nothing; the next request retries provisioning (readable page,
+  // write refused with a retry message — Henry §10a).
+  if (user.id.startsWith("better-auth:"))
+    throw new Error("Your account is still being set up. Try again in a moment.");
   // A ban/removal tombstone blocks writes even for staff roles: role
   // bypass must never resurrect a banned staff account (Contract 1).
   const [status, ban] = await Promise.all([
@@ -215,6 +220,7 @@ export async function syncMemberProfile(
   user: MemberIdentity,
   gate?: MembershipGateResult,
 ): Promise<void> {
+  if (user.id.startsWith("better-auth:")) return; // placeholder: no profile write
   const g = gate ?? (await membershipGate(communityId, user.id));
   const row = g.snapshot;
   if (!row || g.blocked || !row.status) return;
@@ -282,6 +288,8 @@ export async function joinCommunity(
   opts: { explicitJoin?: boolean; raidVerified?: boolean } = {},
   gate?: MembershipGateResult,
 ): Promise<string | null> {
+  // Stage 2: placeholder ids never become a real membership.
+  if (user.id.startsWith("better-auth:")) return null;
   const g = gate ?? (await membershipGate(communityId, user.id, opts));
   const row = g.snapshot;
   if (!row) return null;

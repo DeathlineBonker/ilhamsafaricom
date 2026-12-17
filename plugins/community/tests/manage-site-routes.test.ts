@@ -165,8 +165,7 @@ describe("manage site routes: callers switched, plugin door stays", () => {
     const route = src("src/pages/api/community/manage/[route].ts");
     expect(route).toContain('request.headers.get("Origin")');
     expect(route).toContain('request.headers.get("X-EmDash-Request") !== "1"');
-    expect(route).toContain("viewer.personId");
-    expect(route).toContain("viewer.effectiveRole");
+    expect(route).toContain("viewerUser(locals");
     expect(route).toContain("fail(401");
     expect(route).toContain("{ success: true, data }");
     expect(route).toContain("sendViaMailketing");

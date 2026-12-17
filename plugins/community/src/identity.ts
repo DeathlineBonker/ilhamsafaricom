@@ -74,6 +74,18 @@ export interface ResolvedPerson {
   effectiveRole: number;
 }
 
+/** Placeholder person id for an unlinked Better Auth user whose
+ *  provisioning has not landed yet (Stage 2). It may READ as a
+ *  signed-in visitor; it must never write domain rows. */
+export const isPlaceholderPersonId = (id: string | null | undefined): boolean =>
+  !!id && id.startsWith("better-auth:");
+
+/** The one member-status formula (Stage 2): every surface asks
+ *  here instead of re-deriving `status === "active" || staff`. */
+export const isActiveMember = (
+  status: string | null | undefined, role: number | null | undefined,
+): boolean => status === "active" || isStaffRole(role);
+
 export class IdentityLinkError extends Error {
   code: string;
   constructor(code: string, message: string) {

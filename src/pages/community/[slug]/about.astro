@@ -1,12 +1,12 @@
 ---
 import ShareButton from "../../../components/community/ShareButton.astro";
-import { viewerUser } from "../../../lib/identity";
+import { memberSnapshot, viewerUser } from "../../../lib/identity";
 import { shortDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
-import { claimOwnerIfUnset, communityOwner, countMembers, getCommunityBySlug, joinCommunity, membershipGate, syncMemberProfile } from "../../../../plugins/community/src/store";
+import { communityOwner, countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers } from "../../../../plugins/community/src/tiers";
 import { listReviews, type ReviewSort } from "../../../../plugins/community/src/reviews";
 import { cacheControlFor, communityJsonLd } from "../../../../plugins/community/src/seo";
@@ -22,15 +22,10 @@ Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility
 const reviewSort: ReviewSort = Astro.url.searchParams.get("sort") === "recent" ? "recent" : "top";
 // Sign-in IS joining: same membership doors as every surface, so
 // landing on About first still auto-joins a public, open community.
-let memberStatus: string | null = null;
-if (user) {
-  const gate = await membershipGate(community.id, user.id);
-  await Promise.all([syncMemberProfile(community.id, user, gate),
-    claimOwnerIfUnset(community.id, user, gate)]);
-  memberStatus = await joinCommunity(community.id, user, {}, gate);
-}
+const snapshot = await memberSnapshot(Astro.locals, community);
+const memberStatus = snapshot.status;
 const privateGate = !canReadPublic(community, user, memberStatus);
-const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
+const isActiveMember = snapshot.isActiveMember;
 const [memberCount, tiers, reviewData, owner, offers] = await Promise.all([countMembers(community.id), listTiers(), privateGate ? Promise.resolve({ reviews: [], average: 0, count: 0 }) : listReviews(false, reviewSort).catch(() => ({ reviews: [], average: 0, count: 0 })), privateGate ? Promise.resolve(null) : communityOwner().catch(() => null), listOffers(true).catch(() => [])]);
 const stars = (n: number) => "★".repeat(n) + "☆".repeat(5 - n);
 const priceLine = joinPricePromise(tiers, offers);

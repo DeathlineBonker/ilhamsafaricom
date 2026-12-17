@@ -16,7 +16,13 @@ const TYPES: Record<string, string> = {
 };
 
 export const POST: APIRoute = async ({ request, locals }) => {
-  const user = (locals as { user?: { role?: number } }).user;
+  // Stage 2: CSRF first, then the canonical viewer (Better Auth
+  // member or EmDash staff) — never locals.user alone.
+  if (request.headers.get("X-EmDash-Request") !== "1") {
+    return Response.json({ success: false, error: { message: "CSRF" } }, { status: 403 });
+  }
+  const { viewerUser } = await import("../../../lib/identity");
+  const user = viewerUser(locals as never);
   if (!user) {
     return Response.json({ success: false, error: { message: "Sign in first" } }, { status: 401 });
   }
@@ -25,16 +31,13 @@ export const POST: APIRoute = async ({ request, locals }) => {
   if (!isStaff) {
     const { assertActiveMember } = await import("../../../../plugins/community/src/store");
     try {
-      await assertActiveMember({ id: (user as { id?: string }).id ?? "", role: user.role ?? 0 });
+      await assertActiveMember({ id: user.id, role: user.role });
     } catch {
       return Response.json({ success: false, error: { message: "Your membership is not active." } }, { status: 403 });
     }
   }
-  if (request.headers.get("X-EmDash-Request") !== "1") {
-    return Response.json({ success: false, error: { message: "CSRF" } }, { status: 403 });
-  }
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
-  const rl = await checkRateLimits(env, "upload", { userId: (user as { id?: string }).id, ip: clientIp(request) });
+  const rl = await checkRateLimits(env, "upload", { userId: user.id, ip: clientIp(request) });
   if (!rl.success) return tooManyRequests(rl.retryAfter);
   const form = await request.formData().catch(() => null);
   const file = form?.get("file");
@@ -62,7 +65,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   if (!matchesMagicBytes(new Uint8Array(bytes.slice(0, 512)), file.type)) {
     return Response.json({ success: false, error: { message: "File content does not match its image type" } }, { status: 400 });
   }
-  const userId = (user as { id?: string }).id ?? "unknown";
+  const userId = user.id;
   if (!isStaff) {
     const { uploadQuotaExceeded } = await import("../../../../plugins/community/src/uploads");
     if (await uploadQuotaExceeded(userId, file.size)) {

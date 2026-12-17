@@ -2,13 +2,13 @@
 // Quests (Slice 7 differentiation): do real work, submit it, a mentor
 // reviews it, approved work earns points. Tier-gated like courses.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { viewerUser } from "../../../lib/identity";
+import { memberSnapshot, viewerUser } from "../../../lib/identity";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { listQuests, listSubmissions } from "../../../../plugins/community/src/gamification";
 import { canReadInside, gateForResource, gateLabel, resolveGate } from "../../../../plugins/community/src/rules";
 import RichBody from "../../../components/community/RichBody.astro";
-import { countMembers, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { gateContext } from "../../../../plugins/community/src/tiers";
 
 import { cacheControlFor } from "../../../../plugins/community/src/seo";
@@ -18,14 +18,10 @@ const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
 const user = viewerUser(Astro.locals);
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
-let memberStatus: string | null = null;
-if (user) {
-  const gate = await membershipGate(community.id, user.id);
-  await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
-  memberStatus = await joinCommunity(community.id, user, {}, gate);
-}
+const snapshot = await memberSnapshot(Astro.locals, community);
+const memberStatus = snapshot.status;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
+const isActiveMember = snapshot.isActiveMember;
 const [memberCount, quests, ctx] = await Promise.all([
   countMembers(community.id),
   listQuests(user?.id ?? null),

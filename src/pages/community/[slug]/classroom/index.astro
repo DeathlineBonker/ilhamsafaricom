@@ -1,13 +1,13 @@
 ---
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
-import { viewerUser } from "../../../../lib/identity";
+import { memberSnapshot, viewerUser } from "../../../../lib/identity";
 import GateModal from "../../../../components/community/GateModal.astro";
 import { communityNotFound, communityUnavailable } from "../../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../../plugins/community/src/constants";
 import { listCourses } from "../../../../../plugins/community/src/classroom";
 import { canReadInside, gateLabel, resolveGate } from "../../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../../plugins/community/src/portable";
-import { countMembers, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug } from "../../../../../plugins/community/src/store";
+import { countMembers, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { gateContext } from "../../../../../plugins/community/src/tiers";
 
 import { cacheControlFor } from "../../../../../plugins/community/src/seo";
@@ -17,14 +17,10 @@ const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
 const user = viewerUser(Astro.locals);
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
-let memberStatus: string | null = null;
-if (user) {
-  const gate = await membershipGate(community.id, user.id);
-  await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
-  memberStatus = await joinCommunity(community.id, user, {}, gate);
-}
+const snapshot = await memberSnapshot(Astro.locals, community);
+const memberStatus = snapshot.status;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
+const isActiveMember = snapshot.isActiveMember;
 const [memberCount, courses, ctx] = await Promise.all([
   countMembers(community.id),
   listCourses(user?.id ?? null),

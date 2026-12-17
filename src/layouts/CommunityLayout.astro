@@ -1,6 +1,7 @@
 ---
 import { isStaffRole } from "../../plugins/community/src/constants";
 import { viewerUser } from "../lib/identity";
+import { isActiveMember as isActiveMemberOf } from "../../plugins/community/src/identity";
 // Community shell: one identity (top-left), one search, notifications,
 // account menu; member tabs only (staff tools live in the account menu);
 // quiet info rail with a single CTA. Progressive disclosure: the shell
@@ -61,7 +62,7 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, ra
   rail ? sharedCached("rail", () => railData(memberCount)) : Promise.resolve(null),
   rail ? sharedCached("board30d5", () => leaderboard("30d", 5)).catch(() => []) : Promise.resolve([]),
   gateCtx ? Promise.resolve(gateCtx) : gateContext(personId, { overrides: false }),
-  viewerStatusProp !== undefined && !(identity && !Astro.locals.user)
+  viewerStatusProp !== undefined
     ? Promise.resolve({ status: viewerStatusProp, is_owner: viewerIsOwner ? 1 : 0 })
     : personId ? viewerMembership(personId).catch(() => null) : Promise.resolve(null),
   // Slice 4: staff see queue badges on the tabs where they act.
@@ -81,7 +82,7 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, ra
 // Manage menu only for staff/owner/assigned moderators — never ordinary
 // members (truthful role from membership + moderator assignment, not a
 // stale page prop).
-const isMember = isMemberProp || viewer?.status === "active" || isStaffRole(effectiveRole);
+const isMember = isMemberProp || isActiveMemberOf(viewer?.status, effectiveRole);
 const canManage = !!viewerActor && isModeratorActor(viewerActor);
 const initialsOf = (name: string) =>
   (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
@@ -153,7 +154,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       {shellUser && (
         <details class="cm__me">
           <summary aria-label="Your account">
-            <Avatar name={shellUser.name || shellUser.email || "Member"} avatarUrl={shellUser.avatarUrl ?? avatarUrlFromIdentity(Astro.locals.user)} size={38} />
+            <Avatar name={shellUser.name || shellUser.email || "Member"} avatarUrl={shellUser.avatarUrl} size={38} />
           </summary>
           <div class="cm__me-menu">
             <a href={`${base}/profile`}>Profile</a>
