@@ -314,9 +314,15 @@ describe("login-loop config guards", () => {
 		expect(driver).toContain('"driver-set"');
 		for (const source of [middleware, driver]) {
 			for (const line of source.split("\n").filter((l) => l.includes("b0Log(") && !l.includes("function b0Log"))) {
+				// Fingerprint prefixes (b0Fingerprint) are allowed: 8 hex
+				// chars match presented-vs-outgoing, never usable raw.
+				if (line.includes("b0Fingerprint")) continue;
 				expect(line).not.toMatch(/\.value|cookieValue|headers\.get\("cookie"\)/i);
 			}
 		}
+		expect(middleware).toContain("presented_fp");
+		expect(middleware).toContain("outgoing_fp");
+		expect(middleware).toContain("session_cookie_count");
 		// Driver log fields are outcome/duration/length only.
 		expect(driver).not.toMatch(/b0Log\([^)]*\b(key|id|data|value)\b\s*[,}]/);
 	});

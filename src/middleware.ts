@@ -53,6 +53,18 @@ const B0_AUTH_PATH = /^\/_emdash\/(admin|api\/auth)(\/|$)/;
 function b0Log(stage: string, fields: Record<string, unknown>): void {
   console.log(`[b0-auth] ${stage} ${JSON.stringify(fields)}`);
 }
+// 2026-12-17 loop: callback driver-set ok + D1 row exists, next request
+// driver-get miss with cookie present. Either the new Set-Cookie never
+// reaches/is accepted by the browser, or a duplicate astro-session
+// cookie shadows it. Fingerprint = first 8 hex of SHA-256(value):
+// enough to match presented-vs-outgoing across requests, useless as a
+// credential. Never log the value itself.
+async function b0Fingerprint(value: string | undefined): Promise<string | null> {
+  if (!value) return null;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].slice(0, 4)
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export const onRequest = defineMiddleware(async (context, next) => {
   const { pathname } = context.url;
@@ -77,9 +89,12 @@ export const onRequest = defineMiddleware(async (context, next) => {
   }
   const b0 = B0_AUTH_PATH.test(pathname);
   if (b0) {
+    const rawCookie = context.request.headers.get("cookie") ?? "";
     b0Log("middleware-in", {
       path: pathname, method: context.request.method,
       session_cookie: context.cookies.get("astro-session") ? "present" : "absent",
+      session_cookie_count: rawCookie.split("astro-session=").length - 1,
+      presented_fp: await b0Fingerprint(context.cookies.get("astro-session")?.value),
       user: user ? "present" : "absent",
       role: user?.role ?? null, disabled: user?.disabled ?? null,
     });
@@ -201,9 +216,15 @@ export const onRequest = defineMiddleware(async (context, next) => {
     if (location) {
       try { redirectPath = new URL(location, context.url).pathname; } catch { redirectPath = "unparseable"; }
     }
+    const outgoing = [...context.cookies.headers()];
+    const outgoingSession = outgoing.find((h) => h.startsWith("astro-session="));
     b0Log("middleware-out", {
       path: pathname, status: response.status, redirect_path: redirectPath,
       set_cookie: response.headers.has("Set-Cookie") ? "present" : "absent",
+      outgoing_cookie_names: outgoing.map((h) => h.split("=")[0]),
+      outgoing_fp: await b0Fingerprint(
+        outgoingSession?.split(";")[0].split("=").slice(1).join("=")),
+      outgoing_attrs: outgoingSession?.split(";").slice(1).map((a) => a.trim()),
     });
   }
   return response;
