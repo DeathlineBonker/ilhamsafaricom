@@ -1,12 +1,13 @@
 // Member management (Admin Depth A): server-side search/filter/sort/pagination
 // so the dashboard stays usable at 10,000 members. One data door, like store.ts.
-import { COMMUNITY_ID, isStaffRole, staffRoleSql } from "./constants";
+import { COMMUNITY_ID } from "./constants";
 import { currentOwnerId, getDb, logAdmin } from "./store";
 import { effectiveTierExpirySql, effectiveTierSql, ownerUserIdSql } from "./schema";
 import { requireExplicitDuration, type MemberDetail, type MemberListResult, type MemberRow, type TierSlot } from "./rules";
 import { grantEntitlement, revokeTier } from "./tiers";
-import { activeSanctions, banLimitDays, isAdminActor, isModeratorActor, type ActorContext } from "./admin-team";
-import { revokeBetterAuthSessionsForPerson, revokeBetterAuthSessionsForPersons } from "./identity";
+import { activeSanctions, assertMemberActionAllowed, banLimitDays, isModeratorActor, isStaffActor, protectedMemberIds, type ActorContext } from "./admin-team";
+import { liveStaffRoles, revokeBetterAuthSessionsForPerson, revokeBetterAuthSessionsForPersons } from "./identity";
+import { ADMIN_ROLE } from "./constants";
 
 // Re-exported for existing importers; implementation lives in store.ts
 // (tiers.ts logs grants through it without an import cycle).
@@ -53,6 +54,8 @@ export function memberWhere(q: MemberQuery): { where: string; binds: unknown[] }
   return { where: clauses.join(" AND "), binds };
 }
 
+// staff_role in this SELECT is a display-only label mirror (Kontrak
+// D); no decision in this file reads it — authority is live role.
 const SELECT = `SELECT m.user_id, m.email, COALESCE(p.display_name, '') AS display_name,
   COALESCE(p.avatar_url, '') AS avatar_url,
   m.status, m.joined_at, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier,
@@ -76,7 +79,12 @@ export async function listMembers(q: MemberQuery & { countOnly?: boolean }): Pro
     .prepare(`${SELECT} WHERE ${where} ORDER BY ${SORTS[q.sort ?? "newest"] ?? SORTS.newest} LIMIT ? OFFSET ?`)
     .bind(...binds, pageSize, (page - 1) * pageSize)
     .all<MemberRow>();
-  return { members: rows.results ?? [], total: totalRow?.n ?? 0, page, page_size: pageSize };
+  const members = rows.results ?? [];
+  // is_admin from LIVE EmDash role (Kontrak D): the transfer-owner
+  // shortlist and any UI decision read this, never staff_role.
+  const liveAdmins = await liveStaffRoles(db, ADMIN_ROLE).catch(() => new Map());
+  for (const m of members) m.is_admin = m.is_owner || liveAdmins.has(m.user_id) ? 1 : 0;
+  return { members, total: totalRow?.n ?? 0, page, page_size: pageSize };
 }
 
 /** Search-cache hydration: active-only re-check in D1 (emails are read
@@ -216,13 +224,18 @@ export async function setStatus(actor: string, userId: string, status: string, o
     throw new Error("You cannot ban or remove yourself.");
   if (status !== "active" && userId === (await currentOwnerId()))
     throw new Error("The community owner cannot be banned or removed; transfer ownership first");
-  if (status !== "active" && opts.actorContext && !isAdminActor(opts.actorContext)) {
-    // Limited moderator power: short ban only, never remove, never staff.
-    if (status === "removed") throw new Error("Moderators cannot remove members; ask an admin.");
-    const target = await db.prepare("SELECT staff_role FROM community_memberships WHERE community_id = ? AND user_id = ?")
-      .bind(COMMUNITY_ID, userId).first<{ staff_role: number }>();
-    if (isStaffRole(target?.staff_role)) throw new Error("Moderators cannot ban staff; ask an admin.");
-    if (!opts.reason?.trim()) throw new Error("A reason is required for a moderator ban.");
+  if (status !== "active" && opts.actorContext) {
+    // Kontrak D §9.3, by live role (never the staff_role mirror):
+    // staff+ ban/remove members (permanent allowed) but never team;
+    // moderators only short-ban members — never remove, never staff
+    // or other moderators, reason required. Owner may act on team.
+    const actor = opts.actorContext;
+    if (!isStaffActor(actor)) {
+      if (!isModeratorActor(actor)) throw new Error("Only moderators can ban members.");
+      if (status === "removed") throw new Error("Moderators cannot remove members; ask an admin.");
+      if (!opts.reason?.trim()) throw new Error("A reason is required for a moderator ban.");
+    }
+    await assertMemberActionAllowed(actor, userId, status === "removed" ? "remove" : "ban");
   }
   if (status === "removed") {
     await writeTombstone(actor, userId, "removed", !!opts.hideContent, opts.reason ?? "");
@@ -338,20 +351,22 @@ export async function bulkMembers(
     if (ownerId) ids = ids.filter((id) => id !== ownerId);
   }
   if (!ids.length) return { count: 0 };
-  if (opts.actorContext && !isAdminActor(opts.actorContext) && (opts.action === "ban" || opts.action === "remove")) {
-    if (opts.action === "remove") throw new Error("Moderators cannot remove members; ask an admin.");
-    if (!isModeratorActor(opts.actorContext)) throw new Error("Only moderators can ban members.");
-    if (!opts.reason?.trim()) throw new Error("A reason is required for a moderator ban.");
-    banLimitDays(opts.actorContext, opts.banDays);
-    if (ids.length > 50) throw new Error("Moderator bulk ban is limited to 50 members.");
-    let staffFound = false;
-    for (const part of chunks(ids)) {
-      const staffRows = await db.prepare(
-        `SELECT user_id FROM community_memberships WHERE community_id = ? AND ${staffRoleSql("staff_role")} AND user_id IN (${part.map(() => "?").join(",")})`,
-      ).bind(COMMUNITY_ID, ...part).all<{ user_id: string }>();
-      if ((staffRows.results ?? []).length) { staffFound = true; break; }
+  if (opts.actorContext && (opts.action === "ban" || opts.action === "remove")) {
+    // Kontrak D §9.3 in bulk, live roles only: protected targets
+    // (team for non-owner staff; staff+moderators for moderators)
+    // are excluded like the owner above — count stays truthful.
+    // Moderator limits (no remove, reason, <=7d, <=50) still throw.
+    const actor = opts.actorContext;
+    if (!isStaffActor(actor)) {
+      if (opts.action === "remove") throw new Error("Moderators cannot remove members; ask an admin.");
+      if (!isModeratorActor(actor)) throw new Error("Only moderators can ban members.");
+      if (!opts.reason?.trim()) throw new Error("A reason is required for a moderator ban.");
+      banLimitDays(actor, opts.banDays);
+      if (ids.length > 50) throw new Error("Moderator bulk ban is limited to 50 members.");
     }
-    if (staffFound) throw new Error("Moderators cannot ban staff; ask an admin.");
+    const protectedIds = await protectedMemberIds(actor, ids);
+    if (protectedIds.size) ids = ids.filter((id) => !protectedIds.has(id));
+    if (!ids.length) return { count: 0 };
   }
   if (opts.action === "tier") {
     // Bulk tier is a grant, not a silent lifetime set: explicit duration

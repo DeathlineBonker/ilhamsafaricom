@@ -2,7 +2,9 @@
 // Points sources: like received (+1, Skool), lesson done (+2), quest
 // approved by a human mentor (+quest.points, the differentiation).
 // Every award is deduped by dedupe_key; un-like/un-done removes the event.
-import { COMMUNITY_ID, COMMUNITY_PATH, isStaffRole, staffRoleSql } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
+import { canRoleNumber } from "./capability";
+import { liveStaffRoles } from "./identity";
 import { effectiveTierSql, ownerUserIdSql } from "./schema";
 import { normalizeRichBody } from "./portable";
 import {
@@ -22,7 +24,7 @@ import {
 // levelForPoints (rules.ts, pure) is the single level source; re-exported
 // here so gamification surfaces import level math from one door.
 export { levelForPoints, levelProgress, levelTitle, pointsToNextLevel } from "./rules";
-import { assertActiveMember, getDb } from "./store";
+import { assertActiveMember, currentOwnerId, getDb } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
 import { notify } from "./notifications";
 import { sharedCached } from "./shared-cache";
@@ -94,15 +96,37 @@ const OWNER = ownerUserIdSql("m.community_id");
 
 export type DirectoryFilter = "members" | "admins";
 
+/** Live admin roster (Kontrak D): personId -> live role, plus the
+ *  explicit owner. The staff_role mirror never decides who counts
+ *  as admin; returned rows carry the live role as their label. */
+async function liveAdminRoles(db: Awaited<ReturnType<typeof getDb>>) {
+  const roles = await liveStaffRoles(db).catch(() => new Map<string, number>());
+  const ownerId = await currentOwnerId(db).catch(() => null);
+  if (ownerId && !roles.has(ownerId)) roles.set(ownerId, 0);
+  return roles;
+}
+
 export async function directoryCounts(): Promise<{ members: number; admins: number }> {
   const db = await getDb();
-  const row = await db.prepare(
-    `SELECT COUNT(*) AS members,
-            SUM(CASE WHEN ${staffRoleSql("m.staff_role")} OR m.user_id = ${OWNER} THEN 1 ELSE 0 END) AS admins
-     FROM community_memberships m
-     WHERE m.community_id = ? AND m.status = 'active'`,
-  ).bind(COMMUNITY_ID).first<{ members: number; admins: number | null }>();
-  return { members: row?.members ?? 0, admins: row?.admins ?? 0 };
+  const [row, roles] = await Promise.all([
+    db.prepare(
+      `SELECT COUNT(*) AS members FROM community_memberships m
+        WHERE m.community_id = ? AND m.status = 'active'`,
+    ).bind(COMMUNITY_ID).first<{ members: number }>(),
+    liveAdminRoles(db),
+  ]);
+  let admins = 0;
+  const ids = [...roles.keys()];
+  for (let i = 0; i < ids.length; i += 50) {
+    const part = ids.slice(i, i + 50);
+    const r = await db.prepare(
+      `SELECT COUNT(*) AS n FROM community_memberships
+        WHERE community_id = ? AND status = 'active'
+          AND user_id IN (${part.map(() => "?").join(",")})`,
+    ).bind(COMMUNITY_ID, ...part).first<{ n: number }>();
+    admins += r?.n ?? 0;
+  }
+  return { members: row?.members ?? 0, admins };
 }
 
 export const DIRECTORY_PAGE = 50;
@@ -115,10 +139,18 @@ export async function listDirectory(
   const db = await getDb();
   const like = `%${search.replace(/[%_]/g, "")}%`;
   const size = Math.min(100, Math.max(1, perPage));
+  // Admins filter + label by LIVE role (Kontrak D), not the mirror.
+  const roles = await liveAdminRoles(db);
+  const adminIds = [...roles.keys()];
+  const adminClause = filter === "admins"
+    ? (adminIds.length
+      ? `AND m.user_id IN (${adminIds.map(() => "?").join(",")})`
+      : "AND 1 = 0")
+    : "";
   const where = `m.community_id = ? AND m.status = 'active'
-       AND (? = 'members' OR ${staffRoleSql("m.staff_role")} OR m.user_id = ${OWNER})
+       ${adminClause}
        AND (? = '' OR COALESCE(pr.display_name, '') LIKE ?)`;
-  const binds = [COMMUNITY_ID, filter, search, like];
+  const binds = [COMMUNITY_ID, ...(filter === "admins" ? adminIds : []), search, like];
   // hasMore instead of exact COUNT: fetch size+1 below. total/pages are
   // lower bounds; directoryCounts() carries the exact pill numbers.
   const current = Math.max(1, page);
@@ -141,6 +173,8 @@ export async function listDirectory(
      ) page`,
   ).bind(...binds, size + 1, (current - 1) * size).all<DirectoryMember>();
   const all = rows.results ?? [];
+  // Label from live role; a stale mirror must not badge a member.
+  for (const m of all) m.staff_role = roles.get(m.user_id) ?? 0;
   const hasMore = all.length > size;
   const members = hasMore ? all.slice(0, size) : all;
   const total = (current - 1) * size + members.length + (hasMore ? 1 : 0);
@@ -304,7 +338,7 @@ export async function submitQuest(
     "SELECT title, gate_tier, gate_level, status, points FROM community_quests WHERE id = ? AND community_id = ?",
   ).bind(questId, COMMUNITY_ID).first<{ title: string; gate_tier: string | null; gate_level: number; status: string; points: number }>();
   if (!quest || quest.status !== "published") throw new Error("Quest not found");
-  if (!isStaffRole(user.role)) {
+  if (!canRoleNumber(user.role, "gate.view")) {
     const ctx = await gateContext(user.id);
     const gate = gateForResource(quest);
     const result = resolveGate(
@@ -475,7 +509,7 @@ export async function levelUnlocks(): Promise<Record<number, string[]>> {
  *  as listDirectory rows; never includes email. */
 export async function directoryMember(userId: string): Promise<DirectoryMember | null> {
   const db = await getDb();
-  return db.prepare(
+  const row = await db.prepare(
     `SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
             COALESCE(pr.avatar_url, '') AS avatar_url,
             COALESCE(pr.bio, '') AS bio, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier, m.joined_at,
@@ -488,6 +522,8 @@ export async function directoryMember(userId: string): Promise<DirectoryMember |
      LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
      WHERE m.community_id = ? AND m.status = 'active' AND m.user_id = ?`,
   ).bind(COMMUNITY_ID, userId).first<DirectoryMember>();
+  if (row) row.staff_role = (await liveAdminRoles(db)).get(userId) ?? 0;
+  return row;
 }
 
 /** Own-profile activity counts: published posts + comments. */

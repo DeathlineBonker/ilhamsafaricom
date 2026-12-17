@@ -5,7 +5,8 @@
 // hashes. Set COMMUNITY_HASH_SECRET (env secret) to HMAC-style pepper
 // the hashes; rotating it orphans old hashes (signals simply stop
 // matching), it never breaks joins.
-import { COMMUNITY_ID, isStaffRole } from "./constants";
+import { COMMUNITY_ID } from "./constants";
+import { canRoleNumber } from "./capability";
 import { getDb, logAdmin } from "./store";
 
 /** Canonical email for matching: lowercase, +tag stripped, Gmail dots
@@ -76,7 +77,7 @@ async function openSignal(userId: string, type: string, detail: string): Promise
  * Returns the signal types opened (for tests/logging; UI reads the queue).
  */
 export async function recordJoinSignal(user: { id: string; email?: string | null; role?: number }, ip: string): Promise<string[]> {
-  if (isStaffRole(user.role)) return [];
+  if (canRoleNumber(user.role, "gate.view")) return [];
   try {
     const db = await getDb();
     const secret = await hashSecret();

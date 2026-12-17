@@ -3,7 +3,8 @@ import BackButton from "../../../../components/community/BackButton.astro";
 import { memberSnapshot, viewerUser } from "../../../../lib/identity";
 import { communityNotFound, communityUnavailable } from "../../../../../plugins/community/src/notfound";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
-import { COMMUNITY_PATH, COMMUNITY_SLUG, coursePath, lessonPath, isStaffRole } from "../../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, coursePath, lessonPath } from "../../../../../plugins/community/src/constants";
+import { canRoleNumber } from "../../../../../plugins/community/src/capability";
 import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, mentionLocks, orderedLessons } from "../../../../../plugins/community/src/classroom";
 import { LEVEL_THRESHOLDS, canReadInside, gateLabel, resolveGate, linkify } from "../../../../../plugins/community/src/rules";
 import { MEDIA_PATH_RE, kindFromSrc, recognizeEmbed, renderMediaHtml } from "../../../../../plugins/community/src/media/registry";
@@ -25,10 +26,12 @@ if (community && !canReadInside(community, user, memberStatus)) return Astro.red
 const isActiveMember = snapshot?.isActiveMember ?? false;
 // Draft courses are invisible to members; staff preview them (Admin Depth B).
 const course = (await getCourse(courseId, user?.id ?? null))
-  ?? (isStaffRole(user?.role) ? await getCourseAdmin(courseId) : null);
+  ?? (canRoleNumber(user?.role, "gate.view", { isOwner: snapshot?.isOwner }) ? await getCourseAdmin(courseId) : null);
 if (!community) return communityUnavailable();
 if (!course) return communityNotFound();
-const staff = isStaffRole(user?.role);
+const staff = canRoleNumber(user?.role, "gate.view", { isOwner: snapshot?.isOwner });
+// Edit/add-lesson menu = classroom.manage (Editor 40+, Henry 2026-12-17).
+const canManageClassroom = canRoleNumber(user?.role, "classroom.manage", { isOwner: snapshot?.isOwner });
 const [memberCount, lessons, modules, ctx] = await Promise.all([
   countMembers(community.id),
   listLessons(course.id, user?.id ?? null),
@@ -138,7 +141,7 @@ const groups = [
         <strong>{course.title}</strong>
         <small data-course-progress data-progress-prefix={progressPrefix}>{showLocked ? gateLabel(courseGate.gate) : `${progressPrefix}${pct}% complete`}</small>
       </div>
-      {staff && (
+      {canManageClassroom && (
         <details class="staff-menu" data-staff-menu>
           <summary aria-label="Course actions" title="Course actions">⋯</summary>
           <div class="staff-menu__list">

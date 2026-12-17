@@ -27,15 +27,24 @@ describe("A0 seam: two getDb doors only", () => {
   test("no JOIN/FROM into EmDash core tables", () => {
     for (const f of [...tsFiles("plugins/community/src"), ...tsFiles("plugins/payment/src")]) {
       const src = read(f);
-      // Contract-backed exception (Better Auth §5.4): identity.ts
-      // reads EmDash users read-only in exactly two named places —
-      // live role/disabled by id for the linked staff row, and
-      // staff provisioning. Verified email never looks up EmDash
-      // users (Henry 2026-12-17: two user systems, not mixed).
-      // No JOIN, no write, no other core table, nowhere else.
+      // Contract-backed exception (Better Auth §5.4 + Kontrak D):
+      // identity.ts reads EmDash users read-only in exactly four
+      // named places — live role/disabled BY ID (linked staff row +
+      // liveEmDashRoleForPerson), the live staff roster
+      // (liveStaffRoles: users by role, then identity links by
+      // chunked IN), and staff provisioning. Verified email never
+      // looks up EmDash users (Henry 2026-12-17: two user systems,
+      // not mixed). No JOIN into core, no write, no other core
+      // table, nowhere else.
       if (f === "plugins/community/src/identity.ts") {
-        expect(src.match(/\bFROM\s+users\b/gi) ?? []).toHaveLength(2);
-        expect(src).toContain("SELECT role, disabled FROM users WHERE id = ?");
+        expect(src.match(/\bFROM\s+users\b/gi) ?? []).toHaveLength(4);
+        // Two by-id reads, one roster read, one provisioning read —
+        // together they account for every FROM users above.
+        expect(src.match(/SELECT role, disabled FROM users WHERE id = \?/g) ?? [])
+          .toHaveLength(2);
+        expect(src).toContain("SELECT id, role FROM users");
+        expect(src).toContain('FROM users WHERE ${staffRoleSql("role")}');
+        expect(src).not.toMatch(/FROM users\s+WHERE[^`]*lower\(email\)/i);
         expect(src).not.toMatch(/\bJOIN\s+(users|content_entries|_plugin_storage|_emdash\w*)\b/i);
         expect(src).not.toMatch(/\b(FROM|JOIN)\s+(content_entries|_plugin_storage|_emdash\w*)\b/i);
         expect(src).not.toMatch(/\b(INSERT INTO|UPDATE|DELETE FROM)\s+users\b/i);

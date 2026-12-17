@@ -1,5 +1,6 @@
 ---
-import { COMMUNITY_PATH, isStaffRole } from "../../../plugins/community/src/constants";
+import { COMMUNITY_PATH } from "../../../plugins/community/src/constants";
+import { canRoleNumber } from "../../../plugins/community/src/capability";
 import { displayDate, fullDateTime } from "../../../plugins/community/src/dates";
 import type { CommentRow } from "../../../plugins/community/src/rules";
 import RichBody from "./RichBody.astro";
@@ -17,7 +18,7 @@ interface Props {
   shownThreads?: number; hasMore?: boolean; commentLimit?: number;
   commentsPage?: number; highlightCommentId?: string | null;
   viewerName?: string; viewerAvatarUrl?: string | null; viewerId?: string;
-  viewerRole?: number; postAuthorId?: string;
+  viewerRole?: number; viewerIsOwner?: boolean; postAuthorId?: string;
   commentLock?: { minLevel: number; level: number; points: number; pointsToGo: number } | null;
   mentionNames?: Record<string, string | null>;
 }
@@ -26,9 +27,9 @@ const {
   totalComments = comments.length, totalThreads = 0, shownThreads = 0,
   hasMore = false, commentLimit = 20, commentsPage = 20,
   highlightCommentId = null, viewerName = "", viewerAvatarUrl = null,
-  viewerId = "", viewerRole = 0, commentLock = null, postAuthorId = "", mentionNames,
+  viewerId = "", viewerRole = 0, viewerIsOwner = false, commentLock = null, postAuthorId = "", mentionNames,
 } = Astro.props;
-const staff = isStaffRole(viewerRole);
+const staff = canRoleNumber(viewerRole, "gate.view", { isOwner: viewerIsOwner });
 const canPin = viewerId !== "" && (viewerId === postAuthorId || staff);
 const top = comments.filter((c) => !c.parent_id);
 const repliesOf = (id: string) => comments.filter((c) => c.parent_id === id);

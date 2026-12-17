@@ -3,7 +3,8 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { viewerBundleFor, viewerUser } from "../../../lib/identity";
 import { displayDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
-import { COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { getCommunityBySlug, isMember } from "../../../../plugins/community/src/store";
 import { listNotifications } from "../../../../plugins/community/src/notifications";
 import { getPrefs } from "../../../../plugins/community/src/email";
@@ -56,7 +57,7 @@ const ago = displayDate;
       ["comments", "Comments on my posts", prefs.comments],
       ["level_up", "Level up", prefs.level_up],
       ["welcome", "Welcome email", prefs.welcome],
-      ...(isStaffRole(user.role) ? [
+      ...(canRoleNumber(user.role, "moderation.queue", { isOwner: community.owner_user_id === user.id }) ? [
         ["admin_alerts", "Admin alerts (master)", prefs.admin_alerts],
         ["admin_reports", "Admin: reports", prefs.admin_reports],
         ["admin_queue", "Admin: moderation queue", prefs.admin_queue],

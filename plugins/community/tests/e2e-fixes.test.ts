@@ -17,7 +17,14 @@ describe("E2E fixes", () => {
   });
   test("owner receives staff alerts; checkout proof status copy", () => {
     const email = readFileSync(new URL("../src/email.ts", import.meta.url), "utf8");
-    expect(email).toContain("m.user_id = c.owner_user_id");
+    // Kontrak D: staff-alert recipients come from the LIVE EmDash
+    // role roster plus the explicit owner (who may hold no staff
+    // role) — never the staff_role mirror, never a JOIN into core.
+    expect(email).toContain("liveStaffPersonIds(db)");
+    expect(email).toContain("currentOwnerId(db)");
+    expect(email).toContain("ids.add(ownerId)");
+    expect(email).not.toContain("m.user_id = c.owner_user_id");
+    expect(email).not.toMatch(/staff_role\s*>=/);
     // Proof status copy lives on payment's /pay page (boundary #162),
     // not community checkout; scheduled downgrade shows on Plans.
     const pay = readFileSync(new URL("../../payment/src/PayPage.astro", import.meta.url), "utf8");

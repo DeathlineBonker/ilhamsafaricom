@@ -991,7 +991,7 @@ function assertTeam(actorCtx: PaymentActor | undefined, action: string): void {
   // No actor context = trusted internal call (legacy); plugin route and
   // host adapters MUST pass it. With context, team rule is enforced.
   if (actorCtx && !canMarkPaid(actorCtx))
-    throw new Error(`Only payment team (role >= 20) can ${action}.`);
+    throw new Error(`Only payment team can ${action}.`);
 }
 
 export async function adminMarkPaid(
@@ -1063,13 +1063,13 @@ export async function adminCancelOrder(
 /** Mark a paid order refunded. MANUAL refund (Henry decision): no
  *  provider refund call is made — bookkeeping + seller revoke here,
  *  money returned manually by the admin, buyer email says exactly
- *  that. Owner-only when actor context is passed (role >= 50 AND
- *  isOwner). Missing seller onRefund handler blocks the refund. */
+ *  that. Owner-identity-only when actor context is passed.
+ *  Missing seller onRefund handler blocks the refund. */
 export async function adminRefundOrder(
   id: string, actor: string, actorCtx?: PaymentActor,
 ): Promise<Order | null> {
   if (actorCtx && !canRefundPaymentOrder(actorCtx))
-    throw new Error("Only the owner (role >= 50 and owner) can refund orders.");
+    throw new Error("Only the owner can refund orders.");
   const db = await getDb();
   const order = await getOrder(id);
   if (!order) return null;
@@ -1099,7 +1099,7 @@ export async function adminRejectProof(
   id: string, actor: string, actorCtx?: PaymentActor,
 ): Promise<Order | null> {
   if (actorCtx && !canRejectProof(actorCtx))
-    throw new Error("Only payment team (role >= 20) can reject proof.");
+    throw new Error("Only payment team can reject proof.");
   const db = await getDb();
   const order = await getOrder(id);
   if (!order) return null;

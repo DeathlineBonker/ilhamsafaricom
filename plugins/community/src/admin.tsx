@@ -18,7 +18,7 @@ const PaymentTab = lazy(() => import("./admin/PaymentTab").then((m) => ({ defaul
 const ResourcesTab = lazy(() => import("./admin/ResourcesTab").then((m) => ({ default: m.ResourcesTab })));
 const SettingsTab = lazy(() => import("./admin/SettingsTab").then((m) => ({ default: m.SettingsTab })));
 import type { CommunitySummary } from "./rules";
-import { COMMUNITY_PATH, isStaffRole } from "./constants";
+import { COMMUNITY_PATH } from "./constants";
 import { MANAGE_TABS as TABS, visibleManageGroups } from "./manage-nav";
 import { showToast } from "./toast";
 
@@ -40,13 +40,18 @@ export function CommunityAdmin(props: {
 } = {}) {
   const [route, setRoute] = useState(parseHash);
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
-  // Capability truth from server (admin-team.ts): gate-setting is
-  // owner-only; tabs disable gate controls from this, never role math.
-  const isOwner = summary?.capabilities?.canSetGate ?? (summary?.is_owner === true);
-  const isAdmin = summary?.is_admin === true;
-  const canExport = summary?.can_export === true;
-  // Assigned moderator (not staff/admin): Overview queue + Members only.
-  const assignedModerator = !!summary?.is_moderator && !isAdmin && !isStaffRole(summary?.viewer_role);
+  // Capability truth from server (summary.capabilities, admin-team.ts
+  // capabilitiesFor): every show/hide decision below reads these
+  // answers, never role flags or role math in the browser.
+  // canSetGate/canPaymentRefund/canCashierSettings are owner-only rows.
+  const isOwner = summary?.capabilities?.canSetGate === true;
+  // Owner/admin set = canExportPii row (moderator assignment + export).
+  const isAdmin = summary?.capabilities?.canExportPii === true;
+  const canExport = summary?.capabilities?.canExportPii === true;
+  // Assigned moderator without staff capabilities (canViewGates is the
+  // staff+ row): Overview queue + Members only.
+  const assignedModerator = !!summary?.is_moderator
+    && summary?.capabilities?.canViewGates === false;
   // Role-aware tabs (audit M17): summary needs plugins:manage; an Editor
   // moderator only has comments:moderate, so probe and show Overview only.
   const [moderatorOnly, setModeratorOnly] = useState(false);
@@ -186,7 +191,7 @@ export function CommunityAdmin(props: {
       )}
       {visited.has("members") && (
         <div hidden={route.tab !== "members"}>
-          <MembersTab {...tabProps} isOwner={isOwner} isAdmin={isAdmin} canExport={canExport}
+          <MembersTab {...tabProps} isOwner={isOwner} isAdmin={isAdmin} canExport={canExport} canBanPermanent={summary?.capabilities?.canBanPermanent === true}
             selection={tabState.current.members?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}

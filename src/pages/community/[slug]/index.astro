@@ -8,7 +8,8 @@ import PostCard from "../../../components/community/PostCard.astro";
 import Avatar from "../../../components/community/Avatar.astro";
 import GateModal from "../../../components/community/GateModal.astro";
 import PostModal from "../../../components/community/PostModal.astro";
-import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
 import { TIER_LABELS, actionLevelAllowed, audienceRank, paidBypassesPostingLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, postDisplay } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../plugins/community/src/portable";
@@ -32,6 +33,8 @@ if (!community) return communityUnavailable();
 // Without this a member-door login rendered visitor: JOIN GROUP rail,
 // "?" composer avatar, join gate.
 const user = viewerUser(Astro.locals);
+const viewerIsOwner = !!user && community.owner_user_id === user.id;
+const staff = canRoleNumber(user?.role, "gate.view", { isOwner: viewerIsOwner });
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 // Sign-in IS joining (Henry, 2026-12-17): joinCommunity below
 // auto-creates the active membership for a public, open community.
@@ -92,8 +95,8 @@ const [feed, pending] = await Promise.all([
   privateGate || postPartialEarly ? Promise.resolve({ posts: [], total: 0, hasMore: false })
     : listPosts(category, page, 30, q || null, sort,
       { userId: user?.id, tier: ctx.tier, level: ctx.level,
-        activeMember: ctx.activeMember, staff: isStaffRole(user?.role) }),
-  isStaffRole(user?.role) && !privateGate && !postPartialEarly ? moderationQueue(1).catch(() => null) : Promise.resolve(null),
+        activeMember: ctx.activeMember, staff }),
+  canRoleNumber(user?.role, "moderation.queue", { isOwner: viewerIsOwner }) && !privateGate && !postPartialEarly ? moderationQueue(1).catch(() => null) : Promise.resolve(null),
 ]);
 // Contract A: one mention-label query for the whole feed page
 // (was one per card that mentions someone).
@@ -235,7 +238,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
                 <option value="" disabled selected={!category}>Select a category</option>
                 {categories.map((c) => {
                   const gateTier = c.gate_tier ?? "free";
-                  const locked = !isStaffRole(user.role) && (c.gate_read_only === 1
+                  const locked = !staff && (c.gate_read_only === 1
                     || audienceRank(gateTier) > audienceRank(ctx.tier === "standard" ? "member" : ctx.tier)
                     || (c.gate_level ?? 0) > ctx.level);
                   const gateNote = c.gate_read_only ? " · Read-only"
@@ -246,7 +249,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
                 })}
               </select>
             </label>
-            {isStaffRole(user.role) && (
+            {canRoleNumber(user.role, "broadcast", { isOwner: viewerIsOwner }) && (
               <label class="composer__broadcast">
                 <input type="checkbox" name="email_members" /> Email members (announcement)
               </label>
@@ -288,7 +291,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
       </nav>
     </details>
   </div>
-  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={isStaffRole(user?.role)} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} mentionNames={feedMentionNames} />)}</div>
+  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={staff} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={viewerIsOwner} mentionNames={feedMentionNames} />)}</div>
   {privateGate ? (
     <p class="cm-empty">This community is private. {user ? <a href={`${COMMUNITY_PATH}/join`}>Join</a> : <a href={`${COMMUNITY_PATH}/sign-in`}>Sign in</a>} to see inside.</p>
   ) : feed.posts.length === 0 && <p class="cm-empty">{q ? `No posts match “${q}”.` : "No posts yet — write the first one above."}</p>}

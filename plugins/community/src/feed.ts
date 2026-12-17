@@ -1,6 +1,8 @@
 // Feed data door (Slice 2). All feed SQL lives here; pages, the member API
 // route, and plugin moderation routes call these functions only.
-import { COMMUNITY_ID, COMMUNITY_PATH, isStaffRole, staffRoleSql } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
+import { canRoleNumber } from "./capability";
+import { liveStaffPersonIds } from "./identity";
 import { bodyExcerpt, normalizeRichBody } from "./portable";
 import {
   actionLevelAllowed,
@@ -421,7 +423,7 @@ export async function listComments(
 // run them in one wave, still surface the membership error first.
 const assertCanWrite = async (author: { id: string; role: number }) => {
   const active = assertActiveMember(author);
-  const sanction = !isStaffRole(author.role)
+  const sanction = !canRoleNumber(author.role, "gate.view")
     ? assertNotSanctioned(author.id, "write") : Promise.resolve();
   sanction.catch(() => {}); // awaited below; avoid unhandled if active throws
   await active;
@@ -436,7 +438,7 @@ async function moderationVerdict(
   author: { id: string; role: number }, text = "", kind: "post" | "comment" = "post",
   mentionCount?: number, ctx?: GateContext | null,
 ): Promise<ModerationVerdict> {
-  if (isStaffRole(author.role)) return { status: "published", hold_reason: "" };
+  if (canRoleNumber(author.role, "gate.view")) return { status: "published", hold_reason: "" };
   const db = await getDb();
   const [m, row] = await Promise.all([
     db.prepare(
@@ -510,7 +512,7 @@ async function assertSlowmode(
   author: { id: string; role: number }, categoryId: string | null,
   knownSecs?: number | null,
 ): Promise<void> {
-  if (isStaffRole(author.role) || !categoryId) return;
+  if (canRoleNumber(author.role, "gate.view") || !categoryId) return;
   const db = await getDb();
   // Stage D: create-post/comment already loaded the category row —
   // passing its slowmode_seconds skips this duplicate query.
@@ -544,7 +546,7 @@ async function assertActionLevel(
   author: { id: string; role: number }, action: "post" | "comment",
   ctx?: GateContext | null,
 ): Promise<void> {
-  if (isStaffRole(author.role)) return;
+  if (canRoleNumber(author.role, "gate.view")) return;
   const db = await getDb();
   // Stage D: shared GateContext carries tier/read_only/points — the
   // old shape re-ran gateContext AND a points join here.
@@ -589,20 +591,27 @@ async function mentionRecipients(
   if ((gate.tier === "free" || gate.tier === "member") && gate.level <= 0)
     return memberIds;
   // Same gate answer as reading the post: tier/level, per-post
-  // override, staff and owner bypass. (Staff truth for OTHER users
-  // is the staff_role record synced at their login — host roles are
-  // only visible for the caller; owner is explicit.)
+  // override, staff and owner bypass. Staff truth for OTHER users
+  // is their LIVE EmDash role (Kontrak D, never the staff_role
+  // mirror); owner is explicit. Active membership still required.
   const db = await getDb();
-  const [ownerId, staffRows] = await Promise.all([
+  const [ownerId, liveStaff] = await Promise.all([
     currentOwnerId().catch(() => null),
-    db.prepare(
-      `SELECT user_id FROM community_memberships
-       WHERE community_id = ? AND status = 'active' AND ${staffRoleSql("staff_role")}
-         AND user_id IN (${memberIds.map(() => "?").join(",")})`,
-    ).bind(COMMUNITY_ID, ...memberIds).all<{ user_id: string }>()
-      .catch(() => ({ results: [] as { user_id: string }[] })),
+    liveStaffPersonIds(db).catch(() => [] as string[]),
   ]);
-  const staffIds = new Set((staffRows.results ?? []).map((r) => r.user_id));
+  const liveSet = new Set(liveStaff);
+  const candidates = memberIds.filter((id) => liveSet.has(id));
+  const staffIds = new Set<string>();
+  for (let i = 0; i < candidates.length; i += 50) {
+    const part = candidates.slice(i, i + 50);
+    const rows = await db.prepare(
+      `SELECT user_id FROM community_memberships
+        WHERE community_id = ? AND status = 'active'
+          AND user_id IN (${part.map(() => "?").join(",")})`,
+    ).bind(COMMUNITY_ID, ...part).all<{ user_id: string }>()
+      .catch(() => ({ results: [] as { user_id: string }[] }));
+    for (const r of rows.results ?? []) staffIds.add(r.user_id);
+  }
   const checks = await Promise.all(memberIds.map(async (id) => {
     if (id === ownerId || staffIds.has(id)) return id;
     const ctx = await gateContext(id).catch(() => null);
@@ -646,7 +655,7 @@ async function notifyStoredMentions(opts: {
 async function assertDailyQuota(
   author: { id: string; role: number }, ctx?: GateContext | null,
 ): Promise<void> {
-  if (isStaffRole(author.role)) return;
+  if (canRoleNumber(author.role, "gate.view")) return;
   const db = await getDb();
   const quotas = await db.prepare(
     "SELECT quota_standard, quota_premium, quota_vip FROM community WHERE id = ?",
@@ -686,7 +695,7 @@ export async function createPost(
   // category row are independent. Queries run in parallel; throws
   // still surface in the original assert order below.
   const canWrite = assertCanWrite(author);
-  const ctxP = !isStaffRole(author.role)
+  const ctxP = !canRoleNumber(author.role, "gate.view")
     ? gateContext(author.id) : Promise.resolve<GateContext | null>(null);
   const richP = resolveMemberMentions(
     normalizeRichBody(input.body, input.body_pt, "member"));
@@ -713,7 +722,7 @@ export async function createPost(
   const categoryId = cat.id;
   const categoryGateTier = cat.gate_tier ?? null;
   const categoryGateLevel = cat.gate_level ?? 0;
-  if (!isStaffRole(author.role) && ctx) {
+  if (!canRoleNumber(author.role, "gate.view") && ctx) {
     if (cat.gate_read_only === 1) throw new Error("This category is read-only.");
     const gate = resolveGate(
       [{ gate_tier: cat.gate_tier ?? "free", gate_level: cat.gate_level ?? 0, gate_mode: "custom" }],
@@ -748,14 +757,15 @@ export async function createPost(
       null, 0, verdict.hold_reason,
       (await import("./automod")).contentFingerprint(`${input.title} ${input.body}`))
     .run();
-  // Admin announcement broadcast: staff opt-in per post, published only.
+  // Announcement broadcast (Kontrak D §9.2): broadcast capability
+  // = staff+ only, moderators may not; frequency brake unchanged.
   // Stage D: brake claim stays synchronous (-1 = brake blocked, the
   // poster learns immediately); recipient resolution + outbox inserts
   // move behind waitUntil, so `broadcast` (queued count) is only
   // known on the no-defer path — deferred returns broadcast_queued.
   let broadcast: number | undefined;
   let broadcastQueued: boolean | undefined;
-  if (input.email_members && isStaffRole(author.role) && status === "published") {
+  if (input.email_members && canRoleNumber(author.role, "broadcast") && status === "published") {
     const email = await import("./email");
     const bOpts = {
       postId: id, slug, title: input.title, body: input.body, bodyPt: rich.body_pt,
@@ -809,7 +819,7 @@ export async function createComment(
   // post row, mention resolution, parent row, and category/slowmode
   // are independent queries. Throws surface in original order.
   const canWrite = assertCanWrite(author);
-  const ctxP = !isStaffRole(author.role)
+  const ctxP = !canRoleNumber(author.role, "gate.view")
     ? gateContext(author.id) : Promise.resolve<GateContext | null>(null);
   const postP = getPost(input.post_id);
   const richP = resolveMemberMentions(
@@ -845,7 +855,7 @@ export async function createComment(
   await assertActionLevel(author, "comment", ctx);
   const post = await postP;
   if (!post || post.status !== "published") throw new Error("Post not found");
-  if (!isStaffRole(author.role) && ctx) {
+  if (!canRoleNumber(author.role, "gate.view") && ctx) {
     if (post.category_read_only === 1) throw new Error("This category is read-only.");
     if (post.author_id !== author.id) {
       const gate = postGate(post);
@@ -955,9 +965,9 @@ export async function toggleLike(
   // hidden/deleted content). Un-liking stays allowed if it was hidden since.
   const gateCols = `p.gate_tier, p.gate_level, c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level`;
   const activeP = assertActiveMember(user);
-  const sanctionP = !isStaffRole(user.role)
+  const sanctionP = !canRoleNumber(user.role, "gate.view")
     ? assertNotSanctioned(user.id, "interact") : Promise.resolve();
-  const ctxP = !isStaffRole(user.role)
+  const ctxP = !canRoleNumber(user.role, "gate.view")
     ? gateContext(userId) : Promise.resolve<GateContext | null>(null);
   const targetP = targetType === "post"
     ? db.prepare(
@@ -987,7 +997,7 @@ export async function toggleLike(
   if (!existing && !target) throw new Error("Post not found");
   // Like checks the same gate as reading: no points/activity on a post
   // the liker cannot open. Un-liking stays allowed (existing branch).
-  if (!existing && target && target.x !== userId && !isStaffRole(user.role) && ctx) {
+  if (!existing && target && target.x !== userId && !canRoleNumber(user.role, "gate.view") && ctx) {
     const gate = postGate(target);
     const result = resolveGate(
       [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
@@ -1509,7 +1519,7 @@ export async function hiddenContent(page = 1, actor?: ActorContext) {
 
 // Staff pin/unpin from the member surface (Skool: owner pins from feed).
 export async function setPinned(role: number, postId: string, pinned: boolean, actor = "staff", reason = ""): Promise<boolean> {
-  if (!isStaffRole(role)) return false;
+  if (!canRoleNumber(role, "gate.view")) return false;
   const db = await getDb();
   const post = await db.prepare("SELECT id, pinned FROM community_posts WHERE id = ? AND status = 'published'")
     .bind(postId).first<{ id: string; pinned: number }>();
@@ -1536,7 +1546,7 @@ export async function setPinnedComment(
   const post = await db.prepare(
     "SELECT author_id FROM community_posts WHERE id = ? AND status = 'published' AND deleted_at IS NULL",
   ).bind(postId).first<{ author_id: string }>();
-  if (!post || (post.author_id !== user.id && !isStaffRole(user.role))) return false;
+  if (!post || (post.author_id !== user.id && !canRoleNumber(user.role, "gate.view"))) return false;
   if (commentId) {
     const c = await db.prepare(
       `SELECT id FROM community_comments WHERE id = ? AND post_id = ? AND parent_id IS NULL
@@ -1557,7 +1567,7 @@ export async function deletePost(userId: string, role: number, postId: string): 
   const post = await db.prepare("SELECT author_id FROM community_posts WHERE id = ?")
     .bind(postId).first<{ author_id: string }>();
   if (!post) return false;
-  if (post.author_id !== userId && !isStaffRole(role)) return false;
+  if (post.author_id !== userId && !canRoleNumber(role, "gate.view")) return false;
   await db.prepare("UPDATE community_posts SET status = 'hidden', deleted_at = ? WHERE id = ?")
     .bind(new Date().toISOString(), postId).run();
   if (post.author_id !== userId) await logAdmin(userId, "moderation.delete", `post:${postId}`, `author:${post.author_id}`);
@@ -1569,7 +1579,7 @@ export async function deletePost(userId: string, role: number, postId: string): 
 export function editNeedsHold(input: {
   spamHold: boolean; oldLinks: number; newLinks: number; trusted: boolean; role: number;
 }): boolean {
-  if (isStaffRole(input.role) || input.trusted) return false;
+  if (canRoleNumber(input.role, "gate.view") || input.trusted) return false;
   return input.spamHold || input.newLinks > input.oldLinks;
 }
 
@@ -1586,11 +1596,11 @@ async function editVerdict(
     db.prepare("SELECT watched_words, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit FROM community WHERE id = ?")
       .bind(COMMUNITY_ID).first<any>().catch(() => null),
   ]);
-  if (!isStaffRole(author.role) && m?.evasion_review === 1)
+  if (!canRoleNumber(author.role, "gate.view") && m?.evasion_review === 1)
     return { status: "pending", hold_reason: "evasion review: identity signal awaiting moderator" };
   const spam = checkSpam(newText, { joinedAt: m?.joined_at, trusted: m?.trusted === 1,
     watchedWords: parseWatchedWords(row?.watched_words) });
-  if (!isStaffRole(author.role)) {
+  if (!canRoleNumber(author.role, "gate.view")) {
     const { evaluateAutoMod, automodConfigFromRow } = await import("./automod");
     const auto = evaluateAutoMod(newText, automodConfigFromRow(row), { trusted: m?.trusted === 1, mentionCount });
     if (auto.hold) return { status: "pending", hold_reason: auto.reasons.join("; ") };
@@ -1653,7 +1663,7 @@ export async function deleteComment(userId: string, role: number, commentId: str
   const db = await getDb();
   const row = await db.prepare("SELECT author_id FROM community_comments WHERE id = ? AND deleted_at IS NULL")
     .bind(commentId).first<{ author_id: string }>();
-  if (!row || (row.author_id !== userId && !isStaffRole(role))) return false;
+  if (!row || (row.author_id !== userId && !canRoleNumber(role, "gate.view"))) return false;
   await db.prepare("UPDATE community_comments SET deleted_at = ? WHERE id = ?")
     .bind(new Date().toISOString(), commentId).run();
   if (row.author_id !== userId) await logAdmin(userId, "moderation.delete", `comment:${commentId}`, `author:${row.author_id}`);

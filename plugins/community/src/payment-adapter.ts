@@ -380,6 +380,11 @@ export interface PaymentDeskManageActor {
   role: number;
   isOwner: boolean;
   isAdmin: boolean;
+  /** Capability answers computed by the community table
+   *  (payment.markPaid / payment.refund); payment never re-derives
+   *  authority from the raw role number (Kontrak D). */
+  canMarkPaid: boolean;
+  canRefund: boolean;
 }
 export async function handlePaymentDesk(
   actor: PaymentDeskManageActor,
@@ -392,6 +397,7 @@ export async function handlePaymentDesk(
   const deskActor = {
     id: actor.id, role: actor.role,
     isOwner: actor.isOwner, isAdmin: actor.isAdmin,
+    canMarkPaid: actor.canMarkPaid, canRefund: actor.canRefund,
   };
   try {
     const action = String(body.action ?? "list");

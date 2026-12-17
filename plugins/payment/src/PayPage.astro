@@ -19,7 +19,7 @@ interface Props {
   /** Guest order token from the ?t= link in the order email. */
   guestToken?: string;
   /** Session user from the host route, if signed in. */
-  user?: { id: string; role?: number | null } | null;
+  user?: { id: string; role?: number | null; isOwner?: boolean; isAdmin?: boolean; canMarkPaid?: boolean } | null;
   origin: string;
   signInHref?: string;
 }

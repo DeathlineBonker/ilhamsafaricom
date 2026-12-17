@@ -4,16 +4,25 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { longDate, dateTime } from "../dates";
 import { call, callCached } from "./api";
 import { TIER_LABELS, TIER_SLOTS, tierSlotForGate } from "../rules";
-import { tierRank, isStaffRole } from "../constants";
+import { tierRank } from "../constants";
+import { canRoleNumber } from "../capability";
 import type { CourseRow, MemberDetail, MemberListResult } from "../rules";
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 import { pushEscape } from "../escape-stack";
 
-export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner = false, isAdmin = false, canExport = false }: {
+/** Display label only: staff_role is a mirrored record copy, so this
+ *  "(Admin)" badge may be stale and must never drive a decision.
+ *  Show/hide decisions come from summary.capabilities via props. */
+const adminLabel = (staffRole: number | undefined) =>
+  canRoleNumber(staffRole, "gate.view");
+
+export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner = false, isAdmin = false, canExport = false, canBanPermanent = false }: {
   notify: (msg: string) => void;
   isOwner?: boolean;
   isAdmin?: boolean;
   canExport?: boolean;
+  /** Staff+ may ban members permanently (Kontrak D §9.3); moderators max 7 days. */
+  canBanPermanent?: boolean;
   selection: string;
   onSelect: (id: string) => void;
   onDirtyChange: (dirty: boolean) => void;
@@ -393,7 +402,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                       });
                     }} />
                 </td>
-                <td data-label="Name">{m.display_name || "—"}{m.is_owner ? " 👑 Owner" : isStaffRole(m.staff_role) ? " (Admin)" : ""}</td>
+                <td data-label="Name">{m.display_name || "—"}{m.is_owner ? " 👑 Owner" : adminLabel(m.staff_role) ? " (Admin)" : ""}</td>
                 <td data-label="Email">{m.email || "—"}</td>
                 <td data-label="Status"><Badge variant={statusVariant(m.status)}>{m.status}</Badge></td>
                 <td data-label="Tier">
@@ -437,7 +446,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
               <Badge variant={statusVariant(detail.status)}>{detail.status}</Badge>
               <Badge variant={tierVariant(detail.tier)}>{TIER_LABELS[detail.tier as keyof typeof TIER_LABELS] ?? detail.tier}</Badge>
               {detail.trusted ? <Badge variant="sage">Trusted</Badge> : null}
-              {detail.is_owner ? <Badge variant="sage">Owner</Badge> : isStaffRole(detail.staff_role) ? <Badge variant="muted">Admin</Badge> : null}
+              {detail.is_owner ? <Badge variant="sage">Owner</Badge> : adminLabel(detail.staff_role) ? <Badge variant="muted">Admin</Badge> : null}
             </h3>
             <p className="cm-muted" style={{ marginTop: 4 }}>
               {detail.email} · joined {longDate(detail.joined_at)}{detail.tier!=='standard' ? detail.tier_expires_at ? ` · ${detail.tier} until ${longDate(detail.tier_expires_at)}` : ` · Lifetime ${detail.tier}` : ' · Standard'}{detail.pending_tier ? ` · then ${detail.pending_tier} from ${longDate(detail.pending_starts_at!)}` : ''}
@@ -667,11 +676,11 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
             </label>
             {removeMode === "ban" && (
               <label className="cm-pickrow"><span><strong>Ban duration</strong>
-                <span className="cm-pickrow-sub">Moderators: max 7 days, reason required. Permanent is admin/owner only.</span></span>
+                <span className="cm-pickrow-sub">Moderators: max 7 days, reason required. Staff may ban members permanently; team only by the owner.</span></span>
                 <select value={banDays} aria-label="Ban duration" onChange={(e) => setBanDays(e.target.value)}>
                   <option value="1">1 day</option><option value="7">7 days</option>
-                  {isAdmin && <option value="30">30 days</option>}
-                  {isAdmin && <option value="permanent">Permanent</option>}
+                  {canBanPermanent && <option value="30">30 days</option>}
+                  {canBanPermanent && <option value="permanent">Permanent</option>}
                 </select>
               </label>
             )}

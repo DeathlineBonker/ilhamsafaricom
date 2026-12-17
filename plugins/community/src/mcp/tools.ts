@@ -527,11 +527,14 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
  *  staff writes use content:create and the handler enforces staff;
  *  classroom tools use content:edit_any and the handler enforces
  *  classroom.manage (Editor+ or the owner person);
- *  preview_sensitive_action is content:create because staff preview
- *  creates an owner-approval request (handler enforces staff, owner
- *  gets the confirm token instead), while confirm_sensitive_action
+ *  preview_sensitive_action is content:read because an assigned
+ *  moderator (member role) may preview a ban/mute within §9.3
+ *  limits; the handler enforces the per-action capability row
+ *  (broadcast staff+ only, grant/offer staff preview, owner gets
+ *  the confirm token instead), while confirm_sensitive_action
  *  stays plugins:manage + owner handler gate. Approval polling is
- *  content:create; deciding is Manage-only, never an MCP tool.
+ *  content:read, scoped to the requester's own requests (owner
+ *  reads all); deciding is Manage-only, never an MCP tool.
  *  Previously member tools required Contributor and staff tools
  *  Admin, so ordinary members/staff could never call them. */
 export const writePermissions: Record<WriteTool, string> = {
@@ -566,10 +569,10 @@ export const writePermissions: Record<WriteTool, string> = {
   move_lesson: "content:edit_any",
   duplicate_course: "content:edit_any",
   duplicate_lesson: "content:edit_any",
-  preview_sensitive_action: "content:create",
+  preview_sensitive_action: "content:read",
   confirm_sensitive_action: "plugins:manage",
-  list_approval_requests: "content:create",
-  get_approval_request: "content:create",
+  list_approval_requests: "content:read",
+  get_approval_request: "content:read",
 };
 
 /** destructive per EmDash docs: publish / hide / charge-class actions
@@ -634,15 +637,15 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   pin_post:
     "Staff: pin (default) or unpin (pinned=false) a published post. At most 3 pinned posts.",
   create_event:
-    "Staff: create a calendar event, draft by default (status published to publish immediately). Setting a paid-tier or level access gate is an owner decision: staff get an approval_request_id for the owner to approve in Manage and nothing executes until then; the owner proceeds directly.",
+    "Staff: create a calendar event, draft by default (status published to publish immediately). Setting an explicit free, paid-tier, or level access gate is an owner decision: staff get an approval_request_id for the owner to approve in Manage and nothing executes until then; the owner proceeds directly. Omitting gate_tier keeps the default.",
   create_course:
-    "Staff: create a course, draft by default (status published to publish immediately). A premium/vip gate_tier is an owner decision: staff get an approval_request_id for the owner to approve in Manage and nothing executes until then; the owner proceeds directly.",
+    "Staff: create a course, draft by default (status published to publish immediately). An explicit free or premium/vip gate_tier is an owner decision: staff get an approval_request_id for the owner to approve in Manage and nothing executes until then; the owner proceeds directly. Omitting gate_tier keeps the default.",
   create_quest:
-    "Staff: create a quest, draft by default (status published to publish immediately). Setting a paid-tier or level access gate is an owner decision: staff get an approval_request_id for the owner to approve in Manage and nothing executes until then; the owner proceeds directly.",
+    "Staff: create a quest, draft by default (status published to publish immediately). Setting an explicit free, paid-tier, or level access gate is an owner decision: staff get an approval_request_id for the owner to approve in Manage and nothing executes until then; the owner proceeds directly. Omitting gate_tier keeps the default.",
   create_category:
-    "Staff: create a feed category. A paid-tier, level, or read-only gate is an owner decision: staff get an approval_request_id for the owner to approve in Manage; otherwise returns the category list.",
+    "Staff: create a feed category. An explicit free, paid-tier, level, or read-only gate is an owner decision: staff get an approval_request_id for the owner to approve in Manage; omitting gate_tier keeps the default and returns the category list.",
   create_announcement_draft:
-    "Staff: publish a post in the Announcements category WITHOUT emailing anyone. To email members, the owner then runs broadcast_announcement via preview_sensitive_action with this post_id.",
+    "Staff: publish a post in the Announcements category WITHOUT emailing anyone. To email members, staff run broadcast_announcement via preview_sensitive_action with this post_id (broadcast is staff+, moderators cannot; the fixed frequency brake applies to everyone).",
 
   list_courses_admin:
     "Staff: list all courses including drafts, with gate, status, and lesson count. Optional search (or q), status draft/published, tier/gate_tier filter, page and page_size (max 100).",
@@ -651,9 +654,9 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   update_course:
     "Staff: update a course title, description (plain or description_pt Portable Text), cover_url/banner_url (existing media URL), and/or status draft/published; omitted fields keep current values. Publishing or unpublishing a premium/vip or level-gated course is owner-class: staff get an approval_request_id for the owner to approve in Manage (nothing changes until then); the owner uses two-step confirm (first call returns summary + confirm_token, repeat identical fields plus confirm_token to execute). Staff publish free/member courses directly.",
   set_course_gate:
-    "Staff: set a course gate (gate_tier free/member/premium/vip + gate_level 0-9, both required). If the current or new gate is premium/vip or level > 0, this is owner-class: staff get an approval_request_id for the owner to approve in Manage (nothing changes until then); the owner uses two-step confirm (first call returns confirm_token, repeat identical fields plus confirm_token). Lessons inheriting the course gate follow it.",
+    "Staff: set a course gate (gate_tier free/member/premium/vip + gate_level 0-9, both required). If the current gate is premium/vip or level > 0, or the new gate is free, premium/vip, or level > 0, this is owner-class: staff get an approval_request_id for the owner to approve in Manage (nothing changes until then); the owner uses two-step confirm (first call returns confirm_token, repeat identical fields plus confirm_token). Lessons inheriting the course gate follow it.",
   set_lesson_gate:
-    "Staff: set a lesson gate: gate_mode inherit alone, or gate_tier + gate_level together. If the lesson's current effective gate or the new gate is premium/vip or level > 0, this is owner-class: staff get an approval_request_id for the owner to approve in Manage; the owner uses two-step confirm.",
+    "Staff: set a lesson gate: gate_mode inherit alone, or gate_tier + gate_level together. If the lesson's current effective gate is premium/vip or level > 0, or the new gate is free, premium/vip, or level > 0, this is owner-class: staff get an approval_request_id for the owner to approve in Manage; the owner uses two-step confirm.",
   create_module:
     "Staff: create a module at the end of a course.",
   rename_module:
@@ -661,9 +664,9 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   delete_module:
     "Staff two-step confirm: first call returns summary + confirm_token and deletes nothing; repeat identical fields plus confirm_token to delete the module. Its lessons are NOT deleted; they become ungrouped in the same course. Deleting a module of a paid/level-gated course is owner-class: staff get an approval_request_id for the owner to approve in Manage instead of a confirm_token.",
   create_lesson:
-    "Staff: create a lesson at the end of a course (optional module_id, body plain or body_pt Portable Text validated server-side - invalid Portable Text is an error, never an empty body - video_url (YouTube/Vimeo/Loom link or uploaded community video), optional complete gate). An explicit gate inside a paid/level-gated course, or a premium/vip/level gate, is owner-class: staff get an approval_request_id for the owner to approve in Manage; the owner uses two-step confirm.",
+    "Staff: create a lesson at the end of a course (optional module_id, body plain or body_pt Portable Text validated server-side - invalid Portable Text is an error, never an empty body - video_url (YouTube/Vimeo/Loom link or uploaded community video), optional complete gate). An explicit gate inside a paid/level-gated course, or an explicit free/premium/vip/level gate, is owner-class: staff get an approval_request_id for the owner to approve in Manage; the owner uses two-step confirm.",
   update_lesson:
-    "Staff: update a lesson title, body/body_pt (Portable Text validated; invalid is an error and the stored body is untouched), video_url (YouTube/Vimeo/Loom link or uploaded community video), module_id (null = ungrouped), and/or complete gate; omitted fields keep current values. A gate change touching paid/level access is owner-class: staff get an approval_request_id for the owner to approve in Manage; the owner uses two-step confirm. All field changes apply together on approval/confirm.",
+    "Staff: update a lesson title, body/body_pt (Portable Text validated; invalid is an error and the stored body is untouched), video_url (YouTube/Vimeo/Loom link or uploaded community video), module_id (null = ungrouped), and/or complete gate; omitted fields keep current values. A gate change touching free/paid/level access is owner-class: staff get an approval_request_id for the owner to approve in Manage; the owner uses two-step confirm. All field changes apply together on approval/confirm.",
   delete_lesson:
     "Two-step confirm: first call returns summary + confirm_token and deletes nothing; repeat identical fields plus confirm_token to delete the lesson and its member progress. Deleting a lesson whose effective gate is premium/vip or level > 0 is owner-class: staff get an approval_request_id for the owner to approve in Manage; staff delete free/member lessons with their own confirm_token.",
   delete_course:
@@ -677,13 +680,13 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   duplicate_lesson:
     "Staff: duplicate a lesson at the end of the same course/module with the same gate and body. Lessons have no draft status, so the copy is visible exactly when the course is published and the reader passes the gate.",
   preview_sensitive_action:
-    "Staff preview of a sensitive action: validates and returns a summary; nothing executes yet. Staff (not owner) get an approval_request_id (pending, expires in 72 hours) for the owner to approve or reject in Manage, then poll list_approval_requests. The owner instead gets a single-use confirm_token (10 minutes) for confirm_sensitive_action. action + payload: grant_tier {user_id, tier, duration_days (days or null=lifetime, required for paid), mode?, reason?}; revoke_tier {user_id, reason?}; ban_member {user_id, ban_days?, hide_content?, reason}; mute_member {user_id, duration_hours 1|24|168, reason}; broadcast_announcement {post_id} or {title, body, category_slug?}; upsert_plan_offer {tier premium|vip, duration_days 30|365|null, price_idr, active?, reason?}. user_id is the target member, never the actor.",
+    "Preview of a sensitive action: validates and returns a summary; nothing executes yet. Non-owner staff (and assigned moderators for ban_member up to 7 days / mute_member, members only, never team or the owner) get an approval_request_id (pending, expires in 72 hours) for the owner to approve or reject in Manage, then poll list_approval_requests. Broadcast is staff+ only, moderators cannot broadcast. The owner instead gets a single-use confirm_token (10 minutes) for confirm_sensitive_action. action + payload: grant_tier {user_id, tier, duration_days (days or null=lifetime, required for paid), mode?, reason?}; revoke_tier {user_id, reason?}; ban_member {user_id, ban_days?, hide_content?, reason}; mute_member {user_id, duration_hours 1|24|168, reason}; broadcast_announcement {post_id} or {title, body, category_slug?}; upsert_plan_offer {tier premium|vip, duration_days 30|365|null, price_idr, active?, reason?}. user_id is the target member, never the actor.",
   confirm_sensitive_action:
     "Owner only, step 2 of 2: execute the sensitive action bound to confirm_token from preview_sensitive_action. Single-use, expires in 10 minutes, bound to the same owner and payload; a failed execution consumes the token, preview again. Staff cannot confirm; staff previews are decided by the owner in Manage.",
   list_approval_requests:
-    "Staff: list your own approval requests (the owner lists all), newest first, optionally filtered by status pending/approved/rejected/executed/expired. Approval requests are created when staff preview an owner-class action; the owner approves or rejects in Manage only - there is no MCP approve tool. Executed requests include their result.",
+    "List your own approval requests (the owner lists all), newest first, optionally filtered by status pending/approved/rejected/executed/expired. Approval requests are created when staff preview an owner-class action; the owner approves or rejects in Manage only - there is no MCP approve tool. Executed requests include their result.",
   get_approval_request:
-    "Staff: read one of your own approval requests by approval_request_id (the owner can read any), including status, summary, payload, expiry, and execution result.",
+    "Read one of your own approval requests by approval_request_id (the owner can read any), including status, summary, payload, expiry, and execution result.",
 };
 
 const writeHandlers: Record<string, Handler> = {

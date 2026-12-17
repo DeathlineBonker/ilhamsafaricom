@@ -3,7 +3,8 @@ import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../../lib/identity";
 import GateModal from "../../../../components/community/GateModal.astro";
 import { communityNotFound, communityUnavailable } from "../../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
+import { canRoleNumber } from "../../../../../plugins/community/src/capability";
 import { listCourses } from "../../../../../plugins/community/src/classroom";
 import { canReadInside, gateLabel, resolveGate } from "../../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../../plugins/community/src/portable";
@@ -27,7 +28,7 @@ const [memberCount, courses, ctx] = await Promise.all([
   listCourses(user?.id ?? null),
   gateContext(user?.id ?? null, { bundle }),
 ]);
-const staff = isStaffRole(user?.role);
+const staff = canRoleNumber(user?.role, "gate.view", { isOwner: snapshot.isOwner });
 const gates = courses.map((c) => resolveGate([c],
   { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff,
     override: ctx.overrides.has(`course:${c.id}`) }));

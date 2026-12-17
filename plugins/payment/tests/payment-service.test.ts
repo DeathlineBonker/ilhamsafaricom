@@ -96,15 +96,25 @@ describe("P1 public contract primitives", () => {
       .toBe("community:u1:premium:x");
     expect(namespacedDedupeKey("s", null)).toBeNull();
   });
-  test("authority: mark-paid/reject team >=20, refund owner-only", () => {
-    expect(canMarkPaid({ id: "t", role: 20 })).toBe(true);
+  test("authority: explicit capability flags decide, role number never does", () => {
+    // Kontrak D: payment is generic; the caller computes flags
+    // (community payment.markPaid / payment.refund rows). A role
+    // number alone grants nothing, however high.
+    expect(canMarkPaid({ id: "t", canMarkPaid: true })).toBe(true);
+    expect(canMarkPaid({ id: "t", role: 20 })).toBe(false);
+    expect(canMarkPaid({ id: "t", role: 50 })).toBe(false);
     expect(canMarkPaid({ id: "m", role: 0 })).toBe(false);
-    expect(canRefundPaymentOrder({ id: "o", role: 50, isOwner: true })).toBe(true);
+    expect(canMarkPaid({ id: "a", isAdmin: true })).toBe(true);
+    expect(canMarkPaid({ id: "o", isOwner: true })).toBe(true);
+    expect(canMarkPaid({ canMarkPaid: true })).toBe(false);
+    expect(canRefundPaymentOrder({ id: "o", isOwner: true, canRefund: true })).toBe(true);
     expect(canRefundPaymentOrder({ id: "a", role: 50 })).toBe(false);
+    expect(canRefundPaymentOrder({ id: "a", isAdmin: true, canRefund: true })).toBe(false);
     expect(canRefundPaymentOrder({ id: "a", role: 50, isOwner: false })).toBe(false);
     // Owner identity alone decides (Better Auth owner may carry no
-    // EmDash role number); admin role alone never does.
-    expect(canRefundPaymentOrder({ id: "t", role: 20, isOwner: true })).toBe(true);
+    // EmDash role number); an explicit canRefund=false still refuses.
+    expect(canRefundPaymentOrder({ id: "t", isOwner: true })).toBe(true);
+    expect(canRefundPaymentOrder({ id: "t", isOwner: true, canRefund: false })).toBe(false);
   });
   test("missing refund/reject handler throws explicitly, never no-ops", async () => {
     const order = { sourcePlugin: "no-such-seller" } as ConfirmedOrder;
@@ -229,8 +239,12 @@ describe("P6 second seller end-to-end (no community anywhere)", () => {
     const denied = await handlePaymentRequest(new Request(serveUrl));
     expect(denied.status).toBe(404);
 
-    // Team mark-paid (role 20) -> onPaid with complete ConfirmedOrder.
-    const paid = await adminMarkPaid(created.orderId, "team-1", { id: "team-1", role: 20 });
+    // A role number alone is not authority (Kontrak D).
+    await expect(adminMarkPaid(created.orderId, "team-1", { id: "team-1", role: 20 }))
+      .rejects.toThrow(/Only payment team/);
+    // Team mark-paid (explicit canMarkPaid flag) -> onPaid with
+    // complete ConfirmedOrder.
+    const paid = await adminMarkPaid(created.orderId, "team-1", { id: "team-1", canMarkPaid: true });
     expect(paid?.status).toBe("paid");
     expect(paid?.fulfillment_status).toBe("done");
     expect(paidCalls.length).toBe(1);
@@ -256,12 +270,12 @@ describe("P6 second seller end-to-end (no community anywhere)", () => {
     expect(sent.some((m) => m.subject.includes("Payment received"))).toBe(true);
 
     // Refund: team and non-owner admin refused; owner succeeds.
-    await expect(adminRefundOrder(created.orderId, "team-1", { id: "team-1", role: 20 }))
+    await expect(adminRefundOrder(created.orderId, "team-1", { id: "team-1", canMarkPaid: true }))
       .rejects.toThrow(/Only the owner/);
-    await expect(adminRefundOrder(created.orderId, "admin-1", { id: "admin-1", role: 50 }))
+    await expect(adminRefundOrder(created.orderId, "admin-1", { id: "admin-1", isAdmin: true, canRefund: true }))
       .rejects.toThrow(/Only the owner/);
     const refunded = await adminRefundOrder(
-      created.orderId, "owner-1", { id: "owner-1", role: 50, isOwner: true });
+      created.orderId, "owner-1", { id: "owner-1", isOwner: true, canRefund: true });
     expect(refunded?.status).toBe("refunded");
     expect(refundCalls.length).toBe(1);
     emails = await listOrderCashierEmails(created.orderId);
@@ -294,7 +308,7 @@ describe("P6 second seller end-to-end (no community anywhere)", () => {
     const withProof = await getOrder(created.orderId);
     const key = proofKeyFromUrl(withProof!.proof_url)!;
     expect(media.store.has(key)).toBe(true);
-    const rejected = await adminRejectProof(created.orderId, "team-1", { id: "team-1", role: 20 });
+    const rejected = await adminRejectProof(created.orderId, "team-1", { id: "team-1", canMarkPaid: true });
     expect(rejected?.proof_url).toBeNull();
     expect(media.store.has(key)).toBe(false);
     expect(rejectCalls.length).toBe(1);
@@ -306,11 +320,11 @@ describe("P6 second seller end-to-end (no community anywhere)", () => {
       seller: "handlerless", product: { ref: "y", title: "Y", amount: 10000 },
       buyer: { email: "g3@example.com" }, preselectMethod: "manual-bank",
     });
-    await adminMarkPaid(orphan.orderId, "team-1", { id: "team-1", role: 20 });
+    await adminMarkPaid(orphan.orderId, "team-1", { id: "team-1", canMarkPaid: true });
     const orphanRow = await getOrder(orphan.orderId);
     expect(orphanRow?.fulfillment_status).toBe("failed");
     await expect(adminRefundOrder(
-      orphan.orderId, "owner-1", { id: "owner-1", role: 50, isOwner: true }))
+      orphan.orderId, "owner-1", { id: "owner-1", isOwner: true, canRefund: true }))
       .rejects.toThrow(/refund blocked/);
     expect((await getOrder(orphan.orderId))?.status).toBe("paid");
   });
@@ -327,7 +341,7 @@ describe("P2/P5 lifecycle guards", () => {
       seller: "flaky-shop", product: { ref: "z", title: "Z", amount: 30000 },
       buyer: { email: "g4@example.com" }, preselectMethod: "manual-bank",
     });
-    await adminMarkPaid(created.orderId, "team-1", { id: "team-1", role: 20 });
+    await adminMarkPaid(created.orderId, "team-1", { id: "team-1", canMarkPaid: true });
     let row = await getOrder(created.orderId);
     expect(row?.fulfillment_status).toBe("failed");
     expect(row?.fulfillment_attempts).toBe(1);

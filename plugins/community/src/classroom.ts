@@ -1,5 +1,6 @@
 // Classroom data door (Slice 5).
-import { COMMUNITY_ID, isStaffRole } from "./constants";
+import { COMMUNITY_ID } from "./constants";
+import { canRoleNumber } from "./capability";
 import {
   gateForResource, gateLabel, isSafeUrl, normalizeGateInput, postGate,
   resolveGate,
@@ -593,7 +594,7 @@ export async function toggleProgress(
       .bind(userId, lessonId).run();
   } else {
     await assertPlanCanWrite(userId, user.role ?? 0);
-    if (!isStaffRole(user.role)) {
+    if (!canRoleNumber(user.role, "gate.view")) {
       const ctx = await gateContext(userId);
       const gate = resolveGate([
         { gate_tier: lesson.c_gate_tier, gate_level: lesson.c_gate_level, gate_mode: lesson.c_gate_mode },

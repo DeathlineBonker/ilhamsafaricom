@@ -154,8 +154,11 @@ describe("sign-in door + join shim", () => {
     const store = src("plugins/community/src/store.ts");
     expect(store).toContain("Sign-in IS joining");
     expect(store).toContain(
-      "const mayCreate = opts.explicitJoin || isStaffRole(user.role) || autoJoinAllowed(row)");
+      'const mayCreate = opts.explicitJoin || canRoleNumber(user.role, "gate.view") || autoJoinAllowed(row)');
     expect(store).not.toContain("NEVER auto-joins");
+    // Predicate only via constants+capability: the raw staff-role
+    // predicate no longer decides in store.
+    expect(store).not.toContain("isStaffRole(user.role)");
   });
 });
 

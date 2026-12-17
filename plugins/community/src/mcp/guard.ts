@@ -2,8 +2,8 @@
 // sensitive-field filtering for MCP tools live. Identity comes only from
 // ctx.user (resolved by the EmDash host); never from tool input.
 // No auto-join: calling a read tool never creates a membership.
-import { COMMUNITY_ID, COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole, isEditorRole, isAdminRole } from "../constants";
-import { can, capabilityActorFromLegacy } from "../capability";
+import { COMMUNITY_ID, COMMUNITY_PATH, COMMUNITY_SLUG } from "../constants";
+import { canRoleNumber, isOwnerPerson, type Capability } from "../capability";
 import {
   canReadInside, canReadPublic, gateForResource, postGate, resolveGate, safeErrorMessage,
   type Community, type CourseRow, type EventRow, type GateActor,
@@ -102,7 +102,8 @@ export async function resolveCallerIdentity(input: {
     personId = await personIdForEmDash(emdashUserId, db);
   }
   if (!personId) {
-    if (isStaffRole(role))
+    // Staff+ set = gate.view row (owner/admin/editor/staff).
+    if (canRoleNumber(role, "gate.view"))
       fail("IDENTITY_NOT_LINKED",
         "This staff account has no linked community identity. " +
         "Ask the community owner to link it before using MCP tools.");
@@ -112,15 +113,18 @@ export async function resolveCallerIdentity(input: {
     (input.membershipStatusFn ?? membershipStatus)(community.id, personId!, db),
     (input.gateContextFn ?? gateContext)(personId!),
   ]);
+  const staff = canRoleNumber(role, "gate.view", {
+    isOwner: isOwnerPerson(personId, community.owner_user_id),
+  });
   return {
     userId: personId!,
     personId: personId!,
     emdashUserId,
     role,
-    staff: isStaffRole(role),
+    staff,
     community,
     status,
-    activeMember: status === "active" || isStaffRole(role),
+    activeMember: status === "active" || staff,
     gate,
   };
 }
@@ -165,39 +169,49 @@ export function assertActiveMemberCaller(c: Caller): void {
     fail("FORBIDDEN", "Your membership is not active.");
 }
 
+/** Capability answer for a caller, from the ONE table. Owner is the
+ *  explicit community owner identity; moderator categories are passed
+ *  by callers that loaded them (actorContext). */
+export function callerCan(
+  c: Caller, capability: Capability, moderatorCategories?: string[],
+): boolean {
+  return canRoleNumber(c.role, capability, {
+    isOwner: isOwnerPerson(c.personId, c.community?.owner_user_id),
+    moderatorCategories,
+  });
+}
+
 /** Staff gate for Stage 2 write tools (handler-level defense in depth;
- *  the route permission content:create is also checked by the host). */
+ *  the route permission content:create is also checked by the host).
+ *  Staff+ set = gate.view row, owner identity included. */
 export function assertStaffCaller(c: Caller): void {
-  if (!isStaffRole(c.role))
+  if (!callerCan(c, "gate.view"))
     fail("FORBIDDEN", "Staff only.");
 }
 
-/** Classroom manager gate (Henry 2026-12-17): EmDash Editor (40)+,
- *  or the explicit community owner person. Same classroom.manage
- *  capability row Manage reads; generic staff (Contributor 20 /
- *  Author 30) are refused here even though they keep other staff
- *  tools. The host route permission is content:edit_any (= Editor). */
+/** Classroom manager gate: the classroom.manage capability row
+ *  (owner/admin/editor), same row Manage reads; generic staff are
+ *  refused here even though they keep other staff tools. The host
+ *  route permission is content:edit_any. */
 export async function assertClassroomManagerCaller(
   c: Caller, db?: D1DatabaseLike,
 ): Promise<void> {
-  if (isEditorRole(c.role)) return;
+  if (canRoleNumber(c.role, "classroom.manage")) return;
   const ownerId = await currentOwnerId(db);
-  const actor = capabilityActorFromLegacy({
-    role: c.role, isOwner: !!ownerId && c.personId === ownerId,
-  });
-  if (!can(actor, "classroom.manage"))
+  if (!canRoleNumber(c.role, "classroom.manage", {
+    isOwner: isOwnerPerson(c.personId, ownerId),
+  }))
     fail("FORBIDDEN",
-      "Classroom managers only (Editor role or above).");
+      "Classroom managers only.");
 }
 
-/** Owner truth: EmDash Admin role AND the explicit community owner
+/** Owner truth: the explicit community owner identity only
  *  (community.owner_user_id via currentOwnerId, no fallback), compared
- *  as person_id. Role alone is not enough — same rule as
- *  tier/billing authority in the plugin routes. */
+ *  as person_id. No role requirement and role alone is never enough —
+ *  the same owner definition Manage/payment read (Kontrak D). */
 export async function isOwnerCaller(c: Caller, db?: D1DatabaseLike): Promise<boolean> {
-  if (!isAdminRole(c.role)) return false;
   const ownerId = await currentOwnerId(db);
-  return !!ownerId && c.personId === ownerId;
+  return isOwnerPerson(c.personId, ownerId);
 }
 
 /** Owner gate for Stage 3 sensitive tools. */
@@ -230,6 +244,14 @@ export const isPaidGateTier = (tier: string | null | undefined): boolean =>
  *  remove or bypass an existing paid gate. */
 export function gateNeedsOwnerConfirm(gate: GateLike): boolean {
   return isPaidGateTier(gate.gate_tier) || (gate.gate_level ?? 0) > 0;
+}
+
+/** Setting a NEW gate: explicit free is owner-class too (gate.free,
+ *  Henry 2026-12-18 §9.1) — opening content to the public is a
+ *  business decision. An EXISTING free gate alone does not make
+ *  publish/delete owner-class; only the set-to-free decision does. */
+export function gateSetNeedsOwnerConfirm(gate: GateLike): boolean {
+  return gateNeedsOwnerConfirm(gate) || gate.gate_tier === "free";
 }
 
 // ---------- Two-step confirmation store (one system) ----------

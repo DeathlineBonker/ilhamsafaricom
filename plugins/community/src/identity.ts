@@ -20,7 +20,8 @@
 // - links are written only from server-side authenticated sessions,
 //   never from client input; a client-supplied person_id is ignored
 //   by construction (no function here accepts one from a request).
-import { COMMUNITY_ID, SUBSCRIBER_ROLE, isStaffRole, staffRoleSql } from "./constants";
+import { COMMUNITY_ID, STAFF_ROLE, SUBSCRIBER_ROLE, staffRoleSql } from "./constants";
+import { canRoleNumber } from "./capability";
 import { avatarUrlFromIdentity } from "./rules";
 import type { D1DatabaseLike } from "./schema";
 import { currentOwnerId, getDb } from "./store";
@@ -84,7 +85,7 @@ export const isPlaceholderPersonId = (id: string | null | undefined): boolean =>
  *  here instead of re-deriving `status === "active" || staff`. */
 export const isActiveMember = (
   status: string | null | undefined, role: number | null | undefined,
-): boolean => status === "active" || isStaffRole(role);
+): boolean => status === "active" || canRoleNumber(role, "gate.view");
 
 export class IdentityLinkError extends Error {
   code: string;
@@ -293,27 +294,28 @@ export type VerifiedEmailLinkResult =
 /** The existing NON-STAFF member a verified email belongs to, if
  *  exactly one. Membership rows only — EmDash user rows are the
  *  internal-team system and are never candidates by email. A
- *  candidate who is staff (membership staff_role or live EmDash
- *  role) or the explicit owner is refused: staff rights need the
+ *  candidate who is staff by LIVE EmDash role (never the mirrored
+ *  staff_role — a stale mirror must not refuse, Kontrak D) or the
+ *  explicit owner is refused: staff rights need the
  *  ceremony / owner approval, never email (Henry 2026-12-17). */
 async function verifiedEmailCandidate(
   email: string, db: D1DatabaseLike,
 ): Promise<{ personId: string } | "ambiguous" | "staff" | null> {
   const memberships = await db.prepare(
-    `SELECT user_id, staff_role FROM community_memberships
+    `SELECT user_id FROM community_memberships
       WHERE community_id = ? AND email <> '' AND lower(email) = ?`,
-  ).bind(COMMUNITY_ID, email).all<{ user_id: string; staff_role: number | null }>();
+  ).bind(COMMUNITY_ID, email).all<{ user_id: string }>();
   const rows = memberships.results ?? [];
   const personIds = new Set(rows.map((r) => r.user_id));
   if (personIds.size === 0) return null;
   if (personIds.size > 1) return "ambiguous";
   const personId = [...personIds][0];
-  if (rows.some((r) => isStaffRole(Number(r.staff_role ?? 0) || 0)))
-    return "staff";
   if ((await currentOwnerId(db)) === personId) return "staff";
-  // Live EmDash role for this person id (read-only, by id — never
-  // an email lookup into the internal-team system).
-  if ((await emdashStaffRole(personId, db)) !== null) return "staff";
+  // Live EmDash role only (read-only, by id via the identity link —
+  // never an email lookup into the internal-team system, and never
+  // the staff_role mirror).
+  const liveRole = await liveEmDashRoleForPerson(personId, db);
+  if (canRoleNumber(liveRole, "gate.view")) return "staff";
   return { personId };
 }
 
@@ -601,10 +603,86 @@ async function emdashStaffRole(
     ).bind(emdashUserId).first<{ role: number; disabled: number | null }>();
     if (!row || row.disabled) return null;
     const role = Number(row.role ?? 0) || 0;
-    return isStaffRole(role) ? role : null;
+    return canRoleNumber(role, "gate.view") ? role : null;
   } catch {
     return null;
   }
+}
+
+/** Kontrak D live authority for ANOTHER person: their EmDash role
+ *  read live (identity link provider='emdash' -> users.role/disabled
+ *  by id; A0 seam: separate by-id reads, never a JOIN into EmDash
+ *  core). Legacy people whose person_id IS their EmDash id and who
+ *  have no link row yet fall back to that id — still the live users
+ *  row, never the staff_role mirror. Fail-closed: no link/user,
+ *  disabled, or a missing table all return null. */
+export async function liveEmDashRoleForPerson(
+  personId: string, db?: D1DatabaseLike,
+): Promise<number | null> {
+  if (!personId) return null;
+  const database = await dbOr(db);
+  let emdashId = personId;
+  try {
+    const link = await database.prepare(
+      `SELECT provider_user_id FROM community_identity_links
+        WHERE person_id = ? AND provider = 'emdash' LIMIT 1`,
+    ).bind(personId).first<{ provider_user_id: string }>();
+    if (link?.provider_user_id) emdashId = link.provider_user_id;
+  } catch { /* links table absent: legacy id fallback below */ }
+  try {
+    const row = await database.prepare(
+      "SELECT role, disabled FROM users WHERE id = ?",
+    ).bind(emdashId).first<{ role: number; disabled: number | null }>();
+    if (!row || row.disabled) return null;
+    return Number(row.role ?? 0) || 0;
+  } catch {
+    return null;
+  }
+}
+
+/** Kontrak D live staff roster: personId -> live EmDash role for
+ *  everyone at/above minRole. Reads the (small) live staff set from
+ *  users.role first, then maps EmDash ids to person ids through the
+ *  identity links (chunked IN, no JOIN into core); the EmDash id
+ *  itself is included for legacy people (person_id = EmDash id).
+ *  The staff_role mirror plays no part. Missing users table = []. */
+export async function liveStaffRoles(
+  db?: D1DatabaseLike, minRole: number = STAFF_ROLE,
+): Promise<Map<string, number>> {
+  const database = await dbOr(db);
+  const out = new Map<string, number>();
+  let staff: { id: string; role: number }[] = [];
+  try {
+    const rows = await database.prepare(
+      `SELECT id, role FROM users
+        WHERE role >= ? AND COALESCE(disabled, 0) = 0`,
+    ).bind(minRole).all<{ id: string; role: number }>();
+    staff = rows.results ?? [];
+  } catch {
+    return out;
+  }
+  for (const r of staff) out.set(r.id, Number(r.role) || 0);
+  for (let i = 0; i < staff.length; i += 50) {
+    const part = staff.slice(i, i + 50);
+    try {
+      const links = await database.prepare(
+        `SELECT person_id, provider_user_id FROM community_identity_links
+          WHERE provider = 'emdash'
+            AND provider_user_id IN (${part.map(() => "?").join(",")})`,
+      ).bind(...part.map((r) => r.id))
+        .all<{ person_id: string; provider_user_id: string }>();
+      const roleById = new Map(part.map((r) => [r.id, Number(r.role) || 0]));
+      for (const l of links.results ?? [])
+        out.set(l.person_id, roleById.get(l.provider_user_id) ?? minRole);
+    } catch { /* links absent: legacy ids above still stand */ }
+  }
+  return out;
+}
+
+export async function liveStaffPersonIds(
+  db?: D1DatabaseLike, minRole: number = STAFF_ROLE,
+): Promise<string[]> {
+  return [...(await liveStaffRoles(db, minRole)).keys()];
 }
 
 /** Resolve whichever sessions exist into one person. Read-only: it
@@ -639,7 +717,7 @@ export async function resolvePerson(
     personId = (await personIdForEmDash(emdashUser.id, database))
       ?? emdashUser.id;
     const role = Number(emdashUser.role ?? 0) || 0;
-    if (isStaffRole(role) && !emdashUser.disabled)
+    if (canRoleNumber(role, "gate.view") && !emdashUser.disabled)
       staff = { emdashUserId: emdashUser.id, role };
   } else {
     // Kontrak B: ONE joined statement replaces link lookup +

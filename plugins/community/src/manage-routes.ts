@@ -64,7 +64,7 @@ import {
   canSetGate,
   canViewGates,
   capabilitiesFor,
-  isAdminActor,
+  canPaymentDesk, canPaymentRefund, isAdminActor,
   isModeratorActor,
   isStaffActor,
   type ActorContext,
@@ -215,7 +215,8 @@ export async function handleManageRoute(
       const { handlePaymentDesk } = await import("./payment-adapter");
       try {
         return await handlePaymentDesk(
-          { id: user.id, role: user.role, isOwner: actor.isOwner, isAdmin: isAdminActor(actor) },
+          { id: user.id, role: user.role, isOwner: actor.isOwner, isAdmin: isAdminActor(actor),
+            canMarkPaid: canPaymentDesk(actor), canRefund: canPaymentRefund(actor) },
           body, { sendEmail });
       } catch (e) {
         const message = e instanceof Error ? e.message : "Payment desk request failed.";
@@ -755,7 +756,11 @@ export async function handleManageRoute(
       const actorId = user.id;
       const reason = String((i as any).reason ?? "");
       if (i.action === "create" && i.label) {
-        if (((i.gate_tier && i.gate_tier !== "free") || (i.gate_level ?? 0) !== 0 || i.gate_read_only) && !canSetGate(actor))
+        // Kontrak D §9.1: explicitly setting ANY gate on create —
+        // including gate_tier='free' (public) — is owner-only.
+        // No gate fields at all keeps the staff create door + the
+        // system default.
+        if ((i.gate_tier || (i.gate_level ?? 0) !== 0 || i.gate_read_only) && !canSetGate(actor))
           throw new Error("Only the community owner can set access gates.");
         return f.createCategory(i.label, { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only }, actorId, reason);
       }

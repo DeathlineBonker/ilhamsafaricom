@@ -1,5 +1,6 @@
 ---
 import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
+import { canRoleNumber } from "../../plugins/community/src/capability";
 import { sharedCached } from "../../plugins/community/src/shared-cache";
 import { makeDefer } from "../../plugins/community/src/store";
 import { Icon } from "astro-iconset/components";
@@ -273,7 +274,7 @@ const wordmarkLength = [...siteTitle].length;
 													{ui.door}
 												</a>
 											</li>
-											{userRole >= 20 && (
+											{canRoleNumber(userRole, "gate.view") && (
 												<li class="panel__item">
 													<a
 														class="panel__link panel__link--muted"

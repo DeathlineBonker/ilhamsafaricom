@@ -1,5 +1,5 @@
 ---
-import { isStaffRole } from "../../plugins/community/src/constants";
+import { canRoleNumber } from "../../plugins/community/src/capability";
 import { viewerBundleFor, viewerUser } from "../lib/identity";
 import { isActiveMember as isActiveMemberOf } from "../../plugins/community/src/identity";
 // Community shell: one identity (top-left), one search, notifications,
@@ -82,7 +82,7 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, ra
           joined_at: bundle.joined_at ?? undefined }
       : null),
   // Slice 4: staff see queue badges on the tabs where they act.
-  !focus && isStaffRole(effectiveRole)
+  !focus && canRoleNumber(effectiveRole, "moderation.queue", { isOwner: viewerIsOwner || bundle?.is_owner === 1 || (!!community.owner_user_id && community.owner_user_id === personId) })
     ? pendingCounts().catch(() => ({ moderation: 0, quests: 0 }))
     : Promise.resolve({ moderation: 0, quests: 0 }),
   Promise.resolve(!focus && bundle ? bundle.unread : 0),

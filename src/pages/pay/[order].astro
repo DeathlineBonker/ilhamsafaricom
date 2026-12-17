@@ -10,6 +10,7 @@ import Base from "../../layouts/Base.astro";
 import { viewerUser } from "../../lib/identity";
 import PayPage from "../../../plugins/payment/src/PayPage.astro";
 import { COMMUNITY_PATH } from "../../../plugins/community/src/constants";
+import { canRoleNumber } from "../../../plugins/community/src/capability";
 
 const user = viewerUser(Astro.locals);
 const guestToken = Astro.url.searchParams.get("t") ?? "";
@@ -21,7 +22,7 @@ const signInHref = `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astr
   <PayPage
     orderId={Astro.params.order ?? ""}
     guestToken={guestToken}
-    user={user ? { id: user.id, role: user.role } : null}
+    user={user ? { id: user.id, role: user.role, isAdmin: canRoleNumber(user.role, "member.exportPii"), canMarkPaid: canRoleNumber(user.role, "payment.markPaid") } : null}
     origin={Astro.url.origin}
     signInHref={signInHref}
   />

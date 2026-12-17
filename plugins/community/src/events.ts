@@ -1,7 +1,8 @@
 // Calendar (Slice 6): events + RSVPs. One file, one job; SQL only here.
 // TODO(reminder): Mailketing reminder before start needs a cron/scheduled
 // hook that does not exist yet — RSVP data is stored so it can send later.
-import { COMMUNITY_ID, isStaffRole } from "./constants";
+import { COMMUNITY_ID } from "./constants";
+import { canRoleNumber } from "./capability";
 import { normalizeRichBody } from "./portable";
 import { gateForResource, isSafeUrl, resolveGate, validEventTimes, type EventInput, type EventRow } from "./rules";
 import { assertActiveMember, getDb } from "./store";
@@ -116,7 +117,7 @@ export async function setRsvp(
     "SELECT gate_tier, gate_level, status, capacity FROM community_events WHERE id = ? AND community_id = ?",
   ).bind(eventId, COMMUNITY_ID).first<{ gate_tier: string | null; gate_level: number; status: string; capacity: number | null }>();
   if (!event || event.status !== "published") throw new Error("Event not found");
-  if (!isStaffRole(role) && status === "going") {
+  if (!canRoleNumber(role, "gate.view") && status === "going") {
     const ctx = await gateContext(userId);
     const gate = gateForResource(event);
     const result = resolveGate(
@@ -131,7 +132,7 @@ export async function setRsvp(
   // to not_going is never blocked. Best-effort under concurrency: two
   // simultaneous last-seat RSVPs can both pass (no row lock in D1) —
   // acceptable for a community event, count stays truthful.
-  if (status === "going" && !isStaffRole(role) && event.capacity) {
+  if (status === "going" && !canRoleNumber(role, "gate.view") && event.capacity) {
     const [goingRow, mine] = await Promise.all([
       db.prepare("SELECT COUNT(*) AS n FROM community_rsvps WHERE event_id = ? AND status = 'going'")
         .bind(eventId).first<{ n: number }>(),

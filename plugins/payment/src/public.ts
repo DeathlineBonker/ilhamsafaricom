@@ -442,7 +442,7 @@ export async function updateCashierSettings(
 // --- handlePaymentRequest -----------------------------------------------------
 export interface PaymentRequestDeps {
   /** Session user from the host route, if signed in. */
-  user?: { id: string; role?: number | null; name?: string | null; email?: string | null; isOwner?: boolean } | null;
+  user?: { id: string; role?: number | null; name?: string | null; email?: string | null; isOwner?: boolean; isAdmin?: boolean; canMarkPaid?: boolean; canRefund?: boolean } | null;
   origin?: string;
   /** Host rate limiter: return false / {success:false} to 429. */
   rateLimit?: (kind: "webhook" | "buyer", request: Request) =>
@@ -508,7 +508,8 @@ export async function handlePaymentRequest(
       order, url.searchParams.get("t") ?? request.headers.get("x-guest-token"));
     const actor: PaymentActor = {
       id: deps.user?.id ?? null, role: deps.user?.role ?? null,
-      isOwner: deps.user?.isOwner,
+      isOwner: deps.user?.isOwner, isAdmin: deps.user?.isAdmin,
+      canMarkPaid: deps.user?.canMarkPaid, canRefund: deps.user?.canRefund,
     };
     if (!canServeProof({
       order, key, userId: deps.user?.id ?? null,
@@ -651,7 +652,8 @@ export async function handlePaymentRequest(
     if (body.action === "check-order" && body.order_id) {
       const actor: PaymentActor = {
         id: deps.user?.id ?? null, role: deps.user?.role ?? null,
-        isOwner: deps.user?.isOwner,
+        isOwner: deps.user?.isOwner, isAdmin: deps.user?.isAdmin,
+        canMarkPaid: deps.user?.canMarkPaid, canRefund: deps.user?.canRefund,
       };
       const order = await getOrderForBuyer(body.order_id, {
         ...auth, isTeam: isPaymentTeam(actor),

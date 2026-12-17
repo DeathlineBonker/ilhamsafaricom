@@ -138,16 +138,32 @@ describe("ban revoke ba_session (§3.5)", () => {
 
 describe("owner conflict surface (§3.2)", () => {
   test("ambiguous refusals listed, routine noise excluded", async () => {
-    const { db, member } = await freshDb();
+    const { raw, db, member } = await freshDb();
     member("emdash-a", "dup@example.com");
     member("emdash-b", "dup@example.com");
     member("emdash-staff", "staff@example.com", 20);
+    // Kontrak D: staff-ness is the LIVE EmDash role, never the
+    // staff_role mirror — give emdash-staff a live users row.
+    raw.exec(`CREATE TABLE users (
+      id TEXT PRIMARY KEY, email TEXT, role INTEGER, disabled INTEGER)`);
+    raw.query("INSERT INTO users (id, email, role, disabled) VALUES (?, ?, ?, 0)")
+      .run("emdash-staff", "staff@example.com", 20);
+    // A stale mirror alone (downgraded staff, no live role) must
+    // NOT refuse: this person links as an ordinary member.
+    member("emdash-stale", "stale@example.com", 20);
     await ensureBetterAuthPerson(
       { id: "ba-amb", email: "dup@example.com", emailVerified: true }, db);
     await ensureBetterAuthPerson(
       { id: "ba-staff", email: "staff@example.com", emailVerified: true }, db);
     await ensureBetterAuthPerson(
       { id: "ba-new", email: "new@example.com", emailVerified: true }, db);
+    await ensureBetterAuthPerson(
+      { id: "ba-stale", email: "stale@example.com", emailVerified: true }, db);
+    const staleLink = raw.query(
+      `SELECT person_id FROM community_identity_links
+        WHERE provider = 'better-auth' AND provider_user_id = 'ba-stale'`,
+    ).get() as any;
+    expect(staleLink?.person_id).toBe("emdash-stale");
     const conflicts = await listIdentityConflicts(50, db);
     // Staff verified-email is refused (email never lifts team
     // rights); ambiguous + staff-requires-ceremony both surface.

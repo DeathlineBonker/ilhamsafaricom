@@ -35,6 +35,21 @@ import {
   publicLesson, publicMember, publicPost, type Caller,
 } from "./guard";
 
+/** Directory row for MCP. staff_role is a mirrored record copy: it
+ *  feeds ONLY the display role_label here, never an authority
+ *  decision, and the raw mirror value does not leave through MCP. */
+function directoryMemberView<T extends {
+  is_owner: number; staff_role: number; points: number;
+}>(m: T) {
+  const { staff_role, ...rest } = m;
+  return {
+    ...publicMember(rest),
+    level: levelForPoints(m.points),
+    is_owner: m.is_owner === 1,
+    role_label: directoryRoleLabel(m.is_owner, staff_role),
+  };
+}
+
 const pages = (total: number, perPage: number) =>
   Math.max(1, Math.ceil(total / perPage));
 
@@ -348,12 +363,7 @@ export const memberReadHandlers = {
     const result = await listDirectory(input.q ?? "", type, input.page ?? 1, 50);
     return {
       ok: true,
-      members: result.members.map((m) => ({
-        ...publicMember({ ...m }),
-        level: levelForPoints(m.points),
-        is_owner: m.is_owner === 1,
-        role_label: directoryRoleLabel(m.is_owner, m.staff_role),
-      })),
+      members: result.members.map(directoryMemberView),
       total: result.total,
       page: result.page,
       pages: result.pages,
@@ -367,12 +377,7 @@ export const memberReadHandlers = {
     if (!member) fail("NOT_FOUND", "Member not found.");
     return {
       ok: true,
-      member: {
-        ...publicMember({ ...member! }),
-        level: levelForPoints(member!.points),
-        is_owner: member!.is_owner === 1,
-        role_label: directoryRoleLabel(member!.is_owner, member!.staff_role),
-      },
+      member: directoryMemberView(member!),
     };
   },
 

@@ -1,4 +1,4 @@
-import { isStaffRole, isAdminRole, isEditorRole } from "./constants";
+import { canRoleNumber } from "./capability";
 // Manage mode navigation (Stage A+B refactor): grouped sidebar instead of
 // a second tab row stacked under the member tabs. Pure data + helpers so
 // grouping/visibility/role labelling are unit-tested without React.
@@ -49,9 +49,11 @@ export function manageRoleLabel(opts: {
   categoryLabels?: string[];
 }): string {
   if (opts.isOwner) return "Owner";
-  if (isAdminRole(opts.role)) return "Admin";
-  if (isEditorRole(opts.role)) return "Editor";
-  if (isStaffRole(opts.role)) return "Staff";
+  // Hat label from the capability rows that define each tier:
+  // exportPii = admin+, classroom.manage = editor+, gate.view = staff+.
+  if (canRoleNumber(opts.role, "member.exportPii")) return "Admin";
+  if (canRoleNumber(opts.role, "classroom.manage")) return "Editor";
+  if (canRoleNumber(opts.role, "gate.view")) return "Staff";
   const labels = (opts.categoryLabels ?? []).filter(Boolean);
   if (labels.length > 0) return `Moderator — ${labels.join(", ")}`;
   if (opts.moderatorCategories.includes("")) return "Moderator — all categories";

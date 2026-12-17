@@ -2,7 +2,8 @@
 // One active plan per member (v17): the membership row holds the plan
 // (tier + expiry + optional pending downgrade + price basis); the
 // grants table is the ledger/history of purchases and grants.
-import { COMMUNITY_ID, formatIdr, isStaffRole } from "./constants";
+import { COMMUNITY_ID, formatIdr } from "./constants";
+import { canRoleNumber } from "./capability";
 import {
   TIER_SLOTS, assertPendingPaidPlanKept, dailyPrice, levelForPoints, offerDailyPrice,
   pendingPaidPlanWarning,
@@ -472,7 +473,7 @@ export async function memberTier(userId: string): Promise<TierSlot> {
 export async function assertPlanCanWrite(
   userId: string, role = 0, ctx?: Pick<GateContext, "read_only"> | null,
 ): Promise<void> {
-  if (isStaffRole(role)) return;
+  if (canRoleNumber(role, "gate.view")) return;
   if (ctx) {
     if (ctx.read_only)
       throw new Error("Your plan is in its 3-day grace period (read-only). Renew to post, comment, or submit again.");

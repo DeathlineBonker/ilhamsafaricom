@@ -114,7 +114,7 @@ export interface ProofServeAuth {
   order: { user_id?: string | null; proof_url?: string | null };
   key: string;
   userId?: string | null;
-  /** Team/admin viewer (role >= 20 or admin) — computed by caller. */
+  /** Team/admin viewer — capability flag computed by caller. */
   isTeam?: boolean;
   /** Guest token already verified against THIS order by caller. */
   guestTokenValid?: boolean;

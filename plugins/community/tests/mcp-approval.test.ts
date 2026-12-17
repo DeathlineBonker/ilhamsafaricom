@@ -217,14 +217,20 @@ describe("mcp approval wiring", () => {
 
   test("sensitive preview: staff -> approval, owner -> token, staff confirm forbidden", () => {
     const s = src("plugins/community/src/mcp/sensitive.ts");
-    expect(s).toContain("assertStaffCaller(c)");
+    // Kontrak D: preview gate is the per-action capability row
+    // (broadcast staff+ only; ban/mute staff+moderator), not a
+    // blanket staff gate — a moderator may preview ban/mute.
+    expect(s).toContain("assertSensitiveCapability(c, action, payload, owner)");
+    expect(s).toContain('callerCan(c, "broadcast")');
+    expect(s).not.toContain("assertStaffCaller(c)");
     expect(s).toContain("createApprovalRequest({");
     expect(s).toContain("approval_request_id: request.id");
     expect(s).toContain('next: "Owner must approve in Manage.');
     // Confirm stays owner-only (the one assertOwnerCaller left).
     expect(s.match(/assertOwnerCaller\(c\)/g)).toHaveLength(1);
-    // Staff can call preview (content:create); confirm stays Admin.
-    expect(writePermissions.preview_sensitive_action).toBe("content:create");
+    // Preview is content:read, handler capability decides; confirm
+    // stays Admin + owner handler gate.
+    expect(writePermissions.preview_sensitive_action).toBe("content:read");
     expect(writePermissions.confirm_sensitive_action).toBe("plugins:manage");
   });
 
@@ -245,14 +251,16 @@ describe("mcp approval wiring", () => {
     expect(a).toContain("ensureApprovalSchema");
   });
 
-  test("polling tools declared staff-read; no MCP approve tool", () => {
+  test("polling tools declared content:read (own requests); no MCP approve tool", () => {
     const tools = writeTools() as Record<string, any>;
     expect(tools.list_approval_requests).toBeTruthy();
     expect(tools.get_approval_request).toBeTruthy();
     expect(tools.list_approval_requests.description)
       .toContain("no MCP approve tool");
-    expect(writePermissions.list_approval_requests).toBe("content:create");
-    expect(writePermissions.get_approval_request).toBe("content:create");
+    // Kontrak D: polling is content:read, scoped in the handler to
+    // the requester's own requests (owner reads all).
+    expect(writePermissions.list_approval_requests).toBe("content:read");
+    expect(writePermissions.get_approval_request).toBe("content:read");
     for (const name of Object.keys(tools))
       expect(name).not.toMatch(/approve|reject/);
   });

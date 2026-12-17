@@ -3,7 +3,7 @@
 // and are served by /api/community/media/<key>. Video file = staff
 // only (member = embed); audio+PDF = member. Payment proof is the
 // payment plugin's own door, never accepted here.
-import { isStaffRole } from "../../../../plugins/community/src/constants";
+import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import type { APIRoute } from "astro";
 import { checkRateLimits, clientIp, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import {
@@ -23,7 +23,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
   const { viewerUser } = await import("../../../lib/identity");
   const user = viewerUser(locals as never);
   if (!user) return fail("Sign in first", 401);
-  const isStaff = isStaffRole(user.role);
+  // Staff upload caps = gate.view row (owner/admin/editor/staff).
+  const isStaff = canRoleNumber(user.role, "gate.view");
   if (!isStaff) {
     const { assertActiveMember } = await import("../../../../plugins/community/src/store");
     try {

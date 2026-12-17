@@ -78,15 +78,22 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     for (const t of STAGE1)
       expect(writePermissions[t as keyof typeof writePermissions])
         .toBe("content:read");
-    for (const t of [...STAGE2.filter((x) => x !== "create_course"), ...APPROVAL])
+    for (const t of STAGE2.filter((x) => x !== "create_course"))
       expect(writePermissions[t as keyof typeof writePermissions])
         .toBe("content:create");
+    // Kontrak D: preview + approval polling are content:read at the
+    // route (an assigned moderator is a member-role caller); the
+    // handler capability row decides per action / own requests.
+    for (const t of APPROVAL)
+      expect(writePermissions[t as keyof typeof writePermissions])
+        .toBe("content:read");
     for (const t of ["create_course", ...CLASSROOM])
       expect(writePermissions[t as keyof typeof writePermissions])
         .toBe("content:edit_any");
-    // Staff preview creates an owner-approval request, so preview is
-    // staff-callable; confirm (owner token) stays Admin.
-    expect(writePermissions.preview_sensitive_action).toBe("content:create");
+    // Preview is content:read (moderator ban/mute preview, §9.3);
+    // the handler enforces the per-action capability. Confirm
+    // (owner token) stays Admin.
+    expect(writePermissions.preview_sensitive_action).toBe("content:read");
     expect(writePermissions.confirm_sensitive_action).toBe("plugins:manage");
     const routes = writeRoutes() as Record<string, any>;
     expect(Object.keys(routes)).toHaveLength(34);
@@ -194,18 +201,27 @@ describe("mcp write gates and audit", () => {
   test("member/staff/owner handler gates", () => {
     const g = guardSrc();
     expect(g).toContain("export function assertStaffCaller");
-    expect(g).toContain("!isStaffRole(c.role)");
+    // Capability table decides, not raw role predicates (Kontrak D).
+    expect(g).toContain('callerCan(c, "gate.view")');
+    expect(g).not.toContain("isStaffRole(c.role)");
+    expect(g).not.toContain("isAdminRole(c.role)");
     expect(g).toContain("export async function assertOwnerCaller");
-    expect(g).toContain("!isAdminRole(c.role)");
+    // Owner = explicit owner identity only; role alone never enough.
+    expect(g).toContain("isOwnerPerson(c.personId, ownerId)");
     expect(g).toContain("currentOwnerId(");
     const w = writeSrc();
     expect(w).toContain("assertActiveMemberCaller(c)");
     expect(w).toContain("assertStaffCaller(c)");
     // Confirm re-checks owner authority (staff confirm forbidden);
-    // preview is staff-gated and branches owner-token vs staff
-    // approval request.
+    // preview is per-action capability-gated (broadcast staff+,
+    // ban/mute staff+moderator §9.3, grant/offer staff) and
+    // branches owner-token vs approval request.
     expect(sensitiveSrc().match(/assertOwnerCaller\(c\)/g)).toHaveLength(1);
-    expect(sensitiveSrc()).toContain("assertStaffCaller(c)");
+    expect(sensitiveSrc()).toContain("assertSensitiveCapability(c, action, payload, owner)");
+    expect(sensitiveSrc()).toContain('callerCan(c, "broadcast")');
+    expect(sensitiveSrc()).toContain('"member.ban"');
+    expect(sensitiveSrc()).toContain('"member.mute"');
+    expect(sensitiveSrc()).not.toContain("assertStaffCaller(c)");
     expect(sensitiveSrc()).toContain("createApprovalRequest({");
   });
 

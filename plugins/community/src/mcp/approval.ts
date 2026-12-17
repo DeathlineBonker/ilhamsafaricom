@@ -21,14 +21,15 @@
 // short enough that a stale preview (prices, gates, member state)
 // cannot execute days later without a fresh preview. Expired
 // pending/approved rows are swept to status=expired on every read.
-import { COMMUNITY_ID, COMMUNITY_SLUG, isStaffRole } from "../constants";
+import { COMMUNITY_ID, COMMUNITY_SLUG } from "../constants";
+import { canRoleNumber } from "../capability";
 import type { D1DatabaseLike } from "../schema";
 import {
   currentOwnerId, getCommunityBySlug, getDb, logAdmin, membershipStatus,
 } from "../store";
 import { gateContext } from "../tiers";
 import {
-  assertStaffCaller, fail, isOwnerCaller, payloadHash, type Caller,
+  fail, isOwnerCaller, payloadHash, type Caller,
 } from "./guard";
 
 export const APPROVAL_TTL_MS = 72 * 60 * 60 * 1000;
@@ -546,16 +547,19 @@ export async function approvalOwnerCaller(
   ]);
   return {
     userId: actor.userId, personId: actor.userId,
-    emdashUserId: actor.userId, role, staff: isStaffRole(role),
+    emdashUserId: actor.userId, role,
+    staff: canRoleNumber(role, "gate.view", { isOwner: true }),
     community: community!, status, activeMember: true, gate,
   };
 }
 
-// ---------- Staff polling tools (read-only; decide is Manage-only) ----------
+// ---------- Polling tools (read-only; decide is Manage-only) ----------
+// The requester polls their own requests (staff, or an assigned
+// moderator who previewed a ban/mute); the owner reads all. Scoping
+// below is the gate — a caller with no requests sees an empty list.
 
 export const approvalHandlers = {
   async list_approval_requests(c: Caller, input: any) {
-    assertStaffCaller(c);
     const owner = await isOwnerCaller(c);
     const requests = await listApprovalRequests({
       status: input.status,
@@ -572,7 +576,6 @@ export const approvalHandlers = {
   },
 
   async get_approval_request(c: Caller, input: any) {
-    assertStaffCaller(c);
     const request = await getApprovalRequest(
       String(input.approval_request_id));
     const owner = await isOwnerCaller(c);
@@ -583,7 +586,3 @@ export const approvalHandlers = {
 };
 
 export type ApprovalTool = keyof typeof approvalHandlers;
-
-// Staff threshold re-exported for callers building previews without
-// importing constants twice.
-export { isStaffRole };

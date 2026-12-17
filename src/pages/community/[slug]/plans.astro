@@ -4,7 +4,8 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
 import { longDate } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG, formatIdr, tierRank, isStaffRole } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, formatIdr, tierRank } from "../../../../plugins/community/src/constants";
+import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { PLAN_PERIODS, TIER_LABELS, annualFreeMonths, availablePlanPeriods, canReadInside, planBenefitLines, soldPlanSlots, trialConfigFrom, visiblePlanSlots, type PlanPeriodKey } from "../../../../plugins/community/src/rules";
 import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement, trialClaimed } from "../../../../plugins/community/src/tiers";
@@ -96,7 +97,7 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
 >
   <div class="plans-head">
     <h2 class="plans-title">Plans</h2>
-    {isStaffRole(user?.role) && <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#plans`}>Edit plans</a>}
+    {canRoleNumber(user?.role, "gate.view", { isOwner: snapshot.isOwner }) && <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#plans`}>Edit plans</a>}
   </div>
   {PERIODS.length > 1 && <div class="billing-toggle" role="group" aria-label="Billing period">
     {PERIODS.map((period, i) => (
