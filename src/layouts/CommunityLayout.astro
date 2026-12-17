@@ -1226,12 +1226,18 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     /* Work class: fullscreen, zero gap, opaque surface. */
     :global(.cm dialog.cm__post-modal),:global(.cm dialog.composer-dialog),
     :global(.cm dialog.cm__settings),:global(.cm dialog.event-modal),
-    :global(.cm dialog.event-editor),:global(.cm dialog.cm-window),
+    :global(.cm dialog.event-editor),:global(.cm dialog.cm-window){
+      top:0 !important;bottom:0 !important;
       width:100dvw !important;max-width:100dvw !important;
       height:var(--vvh,100dvh) !important;max-height:var(--vvh,100dvh) !important;
       border:0 !important;border-radius:0 !important;
       padding-bottom:0 !important;
     }
+    /* Post modal: dialog itself never scrolls; #cm-post-content is
+       the ONE scroll owner (nested dialog+content scrolling made
+       touch scroll stick and hide content on phone). */
+    :global(.cm dialog.cm__post-modal){overflow:hidden !important}
+    #cm-post-content{overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}
     /* Settings fills the screen: nav pinned, body scrolls the rest. */
     :global(.cm dialog.cm__settings[open]){display:flex !important;flex-direction:column}
     .cm__settings-nav{padding-top:max(18px,var(--safe-top,0px));flex:none}
