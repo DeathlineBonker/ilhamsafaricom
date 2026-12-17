@@ -11,12 +11,18 @@
 import { defineMiddleware } from "astro:middleware";
 import { COMMUNITY_PATH, SUBSCRIBER_ROLE } from "../plugins/community/src/constants";
 import { cacheHeadersFor } from "../plugins/community/src/seo";
+import {
+  INTENT_COOKIE, INTENT_COOKIE_NAMES, LEGACY_INVITE_COOKIE,
+  LEGACY_RETURN_TO_COOKIE, SSO_RETURN_COOKIE, clearCookieHeader,
+  decideLanding, decodeIntent, hasIntent, mergeIntent,
+  validateInviteCode, validateReturnTo, type SignInIntent,
+} from "../plugins/community/src/intent";
 
 const ADMIN_HTML = /^\/_emdash\/admin(\/|$)/;
 const AUTH_PAGES = /^\/_emdash\/admin\/(login|signup)(\/|$)/;
-// Keep in sync with src/pages/sso/[app].ts.
-const MCP_SSO_RETURN_COOKIE = "mcp_sso_return";
-const RETURN_TO_COOKIE = "sdq_return_to";
+// Cookie names + intent validation: one owner (intent.ts), shared
+// with sign-in/join. Keep SSO name in sync with src/pages/sso/[app].ts.
+const MCP_SSO_RETURN_COOKIE = SSO_RETURN_COOKIE;
 const SSO_LANDING_PAGES = new Set([
   COMMUNITY_PATH,
   `${COMMUNITY_PATH}/`,
@@ -38,40 +44,66 @@ function isSsoLandingPage(pathname: string): boolean {
 export const onRequest = defineMiddleware(async (context, next) => {
   const { pathname } = context.url;
   const user = (context.locals as { user?: { role?: number } }).user;
+  const secure = context.url.protocol === "https:";
+  // Logout clears every intent cookie server-side (they are httpOnly,
+  // so client JS cannot): the next person on a shared device must not
+  // inherit invite/ref/returnTo/SSO intent.
+  if (pathname === "/_emdash/api/auth/logout" && context.request.method === "POST") {
+    const response = await next();
+    if (response.ok) {
+      for (const name of INTENT_COOKIE_NAMES)
+        response.headers.append("Set-Cookie", clearCookieHeader(name, secure));
+    }
+    return response;
+  }
+  // SSO return has priority over every other intent.
   if (
     user &&
     isSsoLandingPage(pathname) &&
     context.cookies.get(MCP_SSO_RETURN_COOKIE)?.value === "1"
   ) {
-    const secure = context.url.protocol === "https:";
-    const headers = new Headers({
-      Location: "/sso/mcp",
-      "Set-Cookie": [
-        `${MCP_SSO_RETURN_COOKIE}=`,
-        "Path=/",
-        "Max-Age=0",
-        "HttpOnly",
-        "SameSite=Lax",
-        ...(secure ? ["Secure"] : []),
-      ].join("; "),
-    });
+    const headers = new Headers({ Location: "/sso/mcp" });
+    for (const name of INTENT_COOKIE_NAMES)
+      headers.append("Set-Cookie", clearCookieHeader(name, secure));
     return new Response(null, { status: 302, headers });
   }
-  const returnTo = user && isSsoLandingPage(pathname) ? context.cookies.get(RETURN_TO_COOKIE)?.value ?? "" : "";
-  if (returnTo.startsWith("/") && !returnTo.startsWith("//") && returnTo !== pathname) {
-    const secure = context.url.protocol === "https:";
-    return new Response(null, { status: 302, headers: new Headers({
-      Location: returnTo,
-      "Set-Cookie": [`${RETURN_TO_COOKIE}=`, "Path=/", "Max-Age=0", "HttpOnly", "SameSite=Lax", ...(secure ? ["Secure"] : [])].join("; "),
-    }) });
+  // Consume the sign-in intent in ONE place: a signed-in visitor
+  // landing from auth (community root, sign-in, admin) with a stored
+  // intent is routed by the shared landing table, and the cookie is
+  // cleared either way. Legacy returnTo/invite cookies fold in once.
+  if (user && isSsoLandingPage(pathname)) {
+    const legacy: SignInIntent = {};
+    const legacyReturn = validateReturnTo(context.cookies.get(LEGACY_RETURN_TO_COOKIE)?.value);
+    if (legacyReturn) legacy.returnTo = legacyReturn;
+    const legacyInvite = validateInviteCode(context.cookies.get(LEGACY_INVITE_COOKIE)?.value);
+    if (legacyInvite) legacy.invite = legacyInvite;
+    const intent = mergeIntent(legacy,
+      decodeIntent(context.cookies.get(INTENT_COOKIE)?.value));
+    if (hasIntent(intent)) {
+      const target = decideLanding({ role: user.role, status: "unknown", intent });
+      const headers = new Headers();
+      for (const name of [INTENT_COOKIE, LEGACY_RETURN_TO_COOKIE, LEGACY_INVITE_COOKIE])
+        headers.append("Set-Cookie", clearCookieHeader(name, secure));
+      if (target && target.split("?")[0] !== pathname) {
+        headers.set("Location", target);
+        return new Response(null, { status: 302, headers });
+      }
+      // Already where the intent points (or nowhere to go): clear the
+      // cookies on the normal response instead of looping.
+      const response = await next();
+      for (const name of [INTENT_COOKIE, LEGACY_RETURN_TO_COOKIE, LEGACY_INVITE_COOKIE])
+        response.headers.append("Set-Cookie", clearCookieHeader(name, secure));
+      return response;
+    }
   }
   if (user?.role === SUBSCRIBER_ROLE && ADMIN_HTML.test(pathname) && !AUTH_PAGES.test(pathname)) {
     return context.redirect(COMMUNITY_PATH, 302);
   }
   const response = await next();
   if (pathname.startsWith("/community/") && context.request.method === "GET") {
-    // Cache accuracy, enforced centrally so a page that forgets cannot
-    // leak a shared copy: personalized query params, signed-in
+    // Cache accuracy backstop (auth pages set private, no-store
+    // themselves; this catches a page that forgets): personalized
+    // query params, signed-in
     // renders, and Set-Cookie responses are private; remaining public
     // pages carry Cache-Tag for targeted purge.
     // Vary: Cookie is the signed-in bypass at serve time: Workers

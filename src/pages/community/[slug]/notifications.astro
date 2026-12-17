@@ -11,7 +11,7 @@ export const prerender = false;
 const community = await getCommunityBySlug(Astro.params.slug ?? COMMUNITY_SLUG);
 const user = Astro.locals.user;
 if (!community) return new Response("Not found", { status: 404 });
-if (!user) return Astro.redirect(`/community/${community.slug}/sign-in`);
+if (!user) return Astro.redirect(`/community/${community.slug}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`);
 const member = await isMember(community.id, user.id);
 if (!member) return Astro.redirect(`/community/${community.slug}`);
 const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);

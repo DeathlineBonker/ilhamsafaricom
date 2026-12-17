@@ -203,7 +203,7 @@ export async function setTrusted(actor: string, userId: string, trusted: boolean
 // Ban vs Remove semantics (audit C4):
 // - banned: membership kept with status='banned'; cannot post/comment/use tier,
 //   cannot rejoin (ensureMember INSERT OR IGNORE keeps the ban) until unbanned.
-// - removed: membership + overrides deleted; the person may sign up again later
+// - removed: membership + overrides deleted; the person may join again later
 //   as a fresh Standard member. Posts/comments/progress history are kept.
 export async function setStatus(actor: string, userId: string, status: string, opts: { hideContent?: boolean; purgeContent?: boolean; reason?: string; banDays?: number | null; actorContext?: ActorContext } = {}): Promise<MemberDetail | null> {
   const db = await getDb();

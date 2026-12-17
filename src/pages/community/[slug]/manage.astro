@@ -18,7 +18,7 @@ if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
 const user = Astro.locals.user;
-if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in`);
+if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/manage`)}`);
 const viewer = await viewerMembership(user.id).catch(() => null);
 const actor = await actorContext(user.id, user.role ?? 0).catch(() => null);
 if (!actor || !isModeratorActor(actor)) return Astro.redirect(`${COMMUNITY_PATH}?notice=manage-staff`);

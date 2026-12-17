@@ -31,7 +31,7 @@ const gates = courses.map((c) => resolveGate([c],
 const unlocked = gates.map((g) => g.allowed);
 const ctaFor = (i: number) => {
   const d = gates[i].denyReason;
-  return d === "login" ? { label: "Sign up free", href: `${COMMUNITY_PATH}/join` }
+  return d === "login" ? { label: "Sign in", href: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/classroom`)}` }
     : d === "join" ? { label: "Join community", href: `${COMMUNITY_PATH}/join` }
     : d === "tier:premium" ? { label: "Upgrade to Premium", href: `${COMMUNITY_PATH}/plans` }
     : d === "tier:vip" ? { label: "Upgrade to VIP", href: `${COMMUNITY_PATH}/plans` }

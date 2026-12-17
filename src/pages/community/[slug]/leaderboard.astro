@@ -78,7 +78,7 @@ const updated = fullDateTime(new Date().toISOString());
         </div>
       </div>
     ) : (
-      <div class="self"><p class="self__next">Sign in to see your level.
+      <div class="self"><p class="self__next"><a href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/leaderboard`)}`}>Sign in</a> to see your level.
         <button type="button" class="help" id="points-help" aria-label="How points work">?</button></p></div>
     )}
   </section>

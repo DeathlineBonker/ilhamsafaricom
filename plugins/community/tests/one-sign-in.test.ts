@@ -1,0 +1,196 @@
+// S1 one sign-in door guards: one AuthCard (no mode/switch, email
+// asks BOTH EmDash endpoints), intent captured in sdq_intent and
+// consumed in one place, /join anon shim keeps old links alive,
+// JOIN GROUP stays explicit, banned/left/member-invite states honest.
+// @ts-ignore bun:test types are not installed in this repo
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import {
+  INTENT_COOKIE, INTENT_COOKIE_NAMES, INTENT_TTL_SECONDS, decideLanding,
+  decodeIntent, encodeIntent, intentCookieOptions, intentFromParams,
+  intentToParams, validateOffer, validatePlan, validateReturnTo,
+} from "../src/intent";
+
+const src = (p: string) =>
+  readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
+
+describe("intent validation (one owner)", () => {
+  test("returnTo rejects external, protocol-relative and backslash", () => {
+    expect(validateReturnTo("/community/sdq/profile")).toBe("/community/sdq/profile");
+    expect(validateReturnTo("/community/sdq/confirm-setting?token=abc")).toContain("token=abc");
+    for (const bad of ["https://evil.example", "//evil.example", "/\\evil",
+      "javascript:alert(1)", "", null, undefined, "/a b", "/a\nb"])
+      expect(validateReturnTo(bad as string)).toBe("");
+  });
+  test("plan/offer validated, junk dropped", () => {
+    expect(validatePlan("premium")).toBe("premium");
+    expect(validatePlan("vip")).toBe("vip");
+    expect(validatePlan("gold")).toBeNull();
+    expect(validateOffer("offer_1:x-2")).toBe("offer_1:x-2");
+    expect(validateOffer("../etc")).toBe("");
+    const intent = intentFromParams(new URLSearchParams(
+      "returnTo=//evil&plan=gold&offer=ok_1&invite=abc123&ref=code42&join=1"));
+    expect(intent).toEqual({ offer: "ok_1", invite: "abc123", ref: "CODE42", join: true });
+  });
+  test("cookie round-trip revalidates; tampered value yields {}", () => {
+    const intent = { returnTo: "/community/sdq/plans", plan: "vip" as const,
+      offer: "o1", invite: "inv123", ref: "CODE42", join: true };
+    expect(decodeIntent(encodeIntent(intent))).toEqual(intent);
+    expect(decodeIntent("not-base64!!")).toEqual({});
+    expect(decodeIntent(encodeIntent({ returnTo: "//evil" }))).toEqual({});
+    expect(intentToParams(intent).get("plan")).toBe("vip");
+  });
+  test("cookie is httpOnly Lax Secure-on-https, 30 minutes", () => {
+    expect(INTENT_COOKIE).toBe("sdq_intent");
+    expect(INTENT_TTL_SECONDS).toBe(1800);
+    expect(intentCookieOptions(true)).toMatchObject(
+      { httpOnly: true, sameSite: "lax", secure: true, maxAge: 1800, path: "/" });
+    expect(intentCookieOptions(false).secure).toBe(false);
+    expect([...INTENT_COOKIE_NAMES]).toEqual(expect.arrayContaining(
+      ["sdq_intent", "sdq_return_to", "sdq_invite", "sdq_ref", "mcp_sso_return"]));
+  });
+});
+
+describe("landing table", () => {
+  const paid = { plan: "premium" as const, offer: "o1" };
+  test("staff: admin by default, intent wins", () => {
+    expect(decideLanding({ role: 50, status: null, intent: {} })).toBe("/_emdash/admin");
+    expect(decideLanding({ role: 20, status: "active", intent: { returnTo: "/community/sdq/manage" } }))
+      .toBe("/community/sdq/manage");
+    expect(decideLanding({ role: 20, status: null, intent: paid }))
+      .toBe("/community/sdq/checkout?tier=premium&offer=o1");
+  });
+  test("member: returnTo, then checkout, then feed; invite redeems via join", () => {
+    expect(decideLanding({ role: 10, status: "active", intent: { returnTo: "/community/sdq/profile" } }))
+      .toBe("/community/sdq/profile");
+    expect(decideLanding({ role: 10, status: "active", intent: paid }))
+      .toContain("/checkout?tier=premium&offer=o1");
+    expect(decideLanding({ role: 10, status: "active", intent: {} })).toBe("/community/sdq");
+    expect(decideLanding({ role: 10, status: "active", intent: { invite: "inv123" } }))
+      .toBe("/community/sdq/join?invite=inv123");
+  });
+  test("non-member: intent -> JOIN GROUP screen, none -> feed, never auto-join", () => {
+    expect(decideLanding({ role: 10, status: null, intent: paid }))
+      .toBe("/community/sdq/join?plan=premium&offer=o1");
+    expect(decideLanding({ role: 10, status: null, intent: { invite: "inv123" } }))
+      .toContain("/join?invite=inv123");
+    expect(decideLanding({ role: 10, status: null, intent: {} })).toBe("/community/sdq");
+  });
+  test("left -> Rejoin screen, banned -> suspended screen, whatever the intent", () => {
+    expect(decideLanding({ role: 10, status: "left", intent: {} })).toContain("/join");
+    expect(decideLanding({ role: 10, status: "banned", intent: paid })).toContain("/join");
+  });
+  test("middleware (status unknown): membership decisions route to /join", () => {
+    expect(decideLanding({ role: 10, status: "unknown", intent: paid })).toContain("/join?");
+    expect(decideLanding({ role: 10, status: "unknown", intent: { returnTo: "/community/sdq/profile" } }))
+      .toBe("/community/sdq/profile");
+    expect(decideLanding({ role: 10, status: "unknown", intent: {} })).toBeNull();
+  });
+});
+
+describe("one AuthCard", () => {
+  const card = src("src/components/community/AuthCard.astro");
+  test("no mode, no switch, one Sign in heading", () => {
+    expect(card).not.toContain("switchLabel");
+    expect(card).not.toContain("switchHref");
+    expect(card).not.toContain("data-mode");
+    expect(card).not.toContain("sign-up link");
+    expect(card).toContain('heading = "Sign in"');
+    expect(card).toContain("Send sign-in link");
+  });
+  test("email form calls BOTH EmDash endpoints", () => {
+    expect(card).toContain('send("/_emdash/api/auth/magic-link/send")');
+    expect(card).toContain('send("/_emdash/api/auth/signup/request")');
+    expect(card).toContain("Promise.allSettled");
+  });
+  test("honest copy: conditional success, 15 minutes, passkey warning", () => {
+    expect(card).toContain("If this email can be used");
+    expect(card).toContain("15 minutes");
+    expect(card).toContain("passkey");
+    expect(card).toContain("create your account");
+  });
+});
+
+describe("sign-in door + join shim", () => {
+  const signIn = src("src/pages/community/[slug]/sign-in.astro");
+  const join = src("src/pages/community/[slug]/join.astro");
+  test("sign-in captures full intent, private no-store, landing table", () => {
+    expect(signIn).toContain("intentFromParams");
+    expect(signIn).toContain("INTENT_COOKIE");
+    expect(signIn).toContain('Astro.response.headers.set("Cache-Control", "private, no-store")');
+    expect(signIn).toContain("decideLanding");
+    expect(signIn).toContain("peekInviteCode");
+    expect(signIn).not.toContain("switchLabel");
+  });
+  test("join anon: cookies first, 302 to sign-in with all params", () => {
+    expect(join).toContain("encodeIntent(intent)");
+    expect(join).toContain("`${COMMUNITY_PATH}/sign-in${qs ? `?${qs}` : \"\"}`, 302");
+    expect(join).not.toContain('mode="sign-up"');
+    expect(join).not.toContain("switchLabel");
+  });
+  test("join signed-in: explicit JOIN/REJOIN, banned has no form, member invite redeems", () => {
+    expect(join).toContain("JOIN GROUP");
+    expect(join).toContain("REJOIN GROUP");
+    expect(join).toContain("Membership suspended");
+    expect(join).toContain("explicitJoin: true");
+    // existing-member branch redeems before redirecting away
+    const memberBranch = join.slice(join.indexOf("if (alreadyMember)"));
+    expect(memberBranch).toContain("redeemInvite(invite, user)");
+  });
+  test("login never auto-joins: stale ensureMember comments fixed", () => {
+    const store = src("plugins/community/src/store.ts");
+    expect(store).not.toContain("opening a tab auto-joins");
+    expect(store).toContain("NEVER auto-joins");
+    expect(store).toContain("declared exception: staff");
+    expect(src("src/pages/community/[slug]/index.astro"))
+      .not.toContain("auto-join only public+open");
+  });
+});
+
+describe("middleware consume + logout", () => {
+  const mw = src("src/middleware.ts");
+  test("SSO priority before intent consume; shared validation", () => {
+    expect(mw.indexOf("/sso/mcp")).toBeLessThan(mw.indexOf("decideLanding"));
+    expect(mw).toContain("decodeIntent");
+    expect(mw).toContain("validateReturnTo");
+    expect(mw).not.toContain('startsWith("//")');
+  });
+  test("logout clears intent cookies server-side", () => {
+    expect(mw).toContain('pathname === "/_emdash/api/auth/logout"');
+    expect(mw).toContain("INTENT_COOKIE_NAMES");
+    expect(mw).toContain("clearCookieHeader");
+  });
+  test("both layouts: one honest logout behavior", () => {
+    for (const layout of ["src/layouts/Base.astro", "src/layouts/CommunityLayout.astro"]) {
+      const s = src(layout);
+      expect(s).toContain('if (!res.ok) throw new Error("logout failed")');
+      expect(s).toContain("clearIntentCookiesClient()");
+      expect(s).toContain("still signed in");
+    }
+    expect(src("src/layouts/Base.astro")).not.toContain(".catch(() => null)");
+  });
+});
+
+describe("anon redirects keep their destination", () => {
+  test("manage/notifications/confirm-setting carry returnTo", () => {
+    expect(src("src/pages/community/[slug]/manage.astro")).toContain("sign-in?returnTo=");
+    expect(src("src/pages/community/[slug]/notifications.astro")).toContain("sign-in?returnTo=");
+    const confirm = src("src/pages/community/[slug]/confirm-setting.astro");
+    expect(confirm).toContain("sign-in?returnTo=");
+    expect(confirm).toContain("Astro.url.pathname + Astro.url.search");
+  });
+  test("checkout anon carries plan AND offer to sign-in", () => {
+    const co = src("src/pages/community/[slug]/checkout.astro");
+    expect(co).toContain("sign-in?plan=${anonPlan}");
+    expect(co).toContain("offer=${encodeURIComponent(anonOffer)}");
+    expect(co).toContain("validatePlan");
+    expect(co).toContain("validateOffer");
+  });
+  test("no duplicated offer regex / returnTo validation left in pages", () => {
+    for (const page of ["sign-in", "join", "checkout"]) {
+      const s = src(`src/pages/community/[slug]/${page}.astro`);
+      expect(s).not.toContain("[A-Za-z0-9:_-]{1,120}");
+      expect(s).not.toContain('startsWith("//")');
+    }
+  });
+});

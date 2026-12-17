@@ -182,7 +182,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
     if (!confirmed && !(await ask({
       title: `${label} ${selectedCount} member${selectedCount === 1 ? "" : "s"}?`,
       body: action === "remove"
-        ? "Their memberships and tiers are deleted. They may sign up again later as new Standard members. Use Ban to block them instead."
+        ? "Their memberships and tiers are deleted. They may join again later as new Standard members. Use Ban to block them instead."
         : action === "ban"
           ? "They keep their accounts but cannot post, comment, use tier access, or rejoin until unbanned."
           : "This applies immediately to every selected member.",
@@ -654,7 +654,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                 onChange={() => setRemoveMode("remove")} />
               <span>
                 <strong>Remove</strong>
-                <span className="cm-pickrow-sub">Membership and tier are deleted. They may sign up again later as a new Standard member.</span>
+                <span className="cm-pickrow-sub">Membership and tier are deleted. They may join again later as a new Standard member.</span>
               </span>
             </label>
             <label className={`cm-pickrow${removeMode === "ban" ? " cm-pickrow--on" : ""}`}>

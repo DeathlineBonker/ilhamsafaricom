@@ -8,12 +8,10 @@
 import { COMMUNITY_ID, COMMUNITY_PATH, isStaffRole } from "./constants";
 import { TIER_LABELS, tierRank, type TierSlot } from "./rules";
 import { getDb } from "./store";
+import { normalizeRefCode, REFERRAL_COOKIE_NAME } from "./intent";
 
-export const REFERRAL_COOKIE = "sdq_ref";
-export function normalizeReferralCode(raw: string | null | undefined): string {
-  const code = (raw ?? "").trim().toUpperCase();
-  return /^[A-Z0-9]{6,16}$/.test(code) ? code : "";
-}
+export const REFERRAL_COOKIE = REFERRAL_COOKIE_NAME;
+export const normalizeReferralCode = normalizeRefCode;
 /** Reward tier: purchased tier, lifted to the sharer's current tier. */
 export function referralRewardTier(current: TierSlot, purchased: TierSlot): TierSlot {
   return tierRank(current) > tierRank(purchased) ? current : purchased;

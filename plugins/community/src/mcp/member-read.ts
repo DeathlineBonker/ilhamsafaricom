@@ -236,9 +236,11 @@ export const memberReadHandlers = {
           .filter((b) => b._type !== "image" && b._type !== "youtube")
       : [];
     const deny = gate.denyReason;
-    const cta = deny === "join"
-      ? { label: "Join community", path: `${COMMUNITY_PATH}/join` }
-      : deny === "tier:premium"
+    const cta = deny === "login"
+      ? { label: "Sign in", path: `${COMMUNITY_PATH}/sign-in` }
+      : deny === "join"
+        ? { label: "Join community", path: `${COMMUNITY_PATH}/join` }
+        : deny === "tier:premium"
         ? { label: "Upgrade to Premium", path: `${COMMUNITY_PATH}/plans` }
         : deny === "tier:vip"
           ? { label: "Upgrade to VIP", path: `${COMMUNITY_PATH}/plans` }

@@ -27,17 +27,21 @@ if (!community) return communityUnavailable();
 
 const user = Astro.locals.user;
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
-// P0 gate: auto-join only public+open (ensureMember enforces); a valid
-// pending invite cookie is an explicit join. Private feed needs active
-// membership; banned/left read nothing.
+// P0 gate: login never auto-joins (ensureMember creates only on the
+// explicit JOIN GROUP click, or for staff). A valid pending invite
+// routes to the /join confirmation screen; it is never redeemed or
+// joined silently here. Private feed needs active membership;
+// banned/left read nothing.
 let memberStatus: string | null = null;
 if (user) {
   const pendingInvite = Astro.cookies.get("sdq_invite")?.value;
   const inviteOk = pendingInvite ? await peekInvite(pendingInvite, user.email ?? "") : false;
   memberStatus = await ensureMember(community.id, user);
-  if (pendingInvite && inviteOk && memberStatus !== "active")
+  if (pendingInvite && inviteOk)
     return Astro.redirect(`${COMMUNITY_PATH}/join?invite=${encodeURIComponent(pendingInvite)}`);
-  if (pendingInvite) Astro.cookies.delete("sdq_invite", { path: "/" });
+  // Only a bogus/expired invite cookie is dropped; a valid one stays
+  // until /join consumes it (peek must not eat a live invite).
+  if (pendingInvite && !inviteOk) Astro.cookies.delete("sdq_invite", { path: "/" });
 }
 const privateGate = !canReadPublic(community, user, memberStatus);
 const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
@@ -111,7 +115,9 @@ const postPartial = Astro.url.searchParams.get("partial") === "1" && !!openPostS
 const commentLimitParam = Math.min(500, Math.max(0,
   Number(Astro.url.searchParams.get("comments") ?? 0) || 0)) || undefined;
 const highlightCommentId = Astro.url.searchParams.get("comment");
-const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`;
+// Anon lands on the one Sign in door; a signed-in non-member lands on
+// the explicit JOIN GROUP confirmation. Same "Join free" funnel label.
+const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`;
 ---
 
 {postPartial ? (
@@ -258,7 +264,7 @@ const joinHref = `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(Astro.url
   </div>
   <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={isStaffRole(user?.role)} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />)}</div>
   {privateGate ? (
-    <p class="cm-empty">This community is private. <a href={`${COMMUNITY_PATH}/join`}>Join</a> or <a href={`${COMMUNITY_PATH}/sign-in`}>sign in</a> to see inside.</p>
+    <p class="cm-empty">This community is private. {user ? <a href={`${COMMUNITY_PATH}/join`}>Join</a> : <a href={`${COMMUNITY_PATH}/sign-in`}>Sign in</a>} to see inside.</p>
   ) : feed.posts.length === 0 && <p class="cm-empty">{q ? `No posts match “${q}”.` : "No posts yet — write the first one above."}</p>}
   {feed.total > 0 && (
     <nav class="pager" aria-label="Feed pages">

@@ -1020,8 +1020,8 @@
       "items": [
         {
           "type": "custom",
-          "label": "Sign In",
-          "url": "/_emdash/admin/login"
+          "label": "Sign in",
+          "url": "/community/sdq/sign-in"
         }
       ]
     },
@@ -1185,7 +1185,7 @@
         {
           "type": "custom",
           "label": "Masuk",
-          "url": "/_emdash/admin/login"
+          "url": "/community/sdq/sign-in"
         }
       ]
     }
