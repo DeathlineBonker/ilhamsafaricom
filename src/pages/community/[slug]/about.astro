@@ -1,5 +1,6 @@
 ---
 import ShareButton from "../../../components/community/ShareButton.astro";
+import { viewerUser } from "../../../lib/identity";
 import { shortDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import Avatar from "../../../components/community/Avatar.astro";
@@ -16,7 +17,7 @@ const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
-const user = Astro.locals.user;
+const user = viewerUser(Astro.locals);
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const reviewSort: ReviewSort = Astro.url.searchParams.get("sort") === "recent" ? "recent" : "top";
 const memberStatus = user ? await membershipStatus(community.id, user.id) : null;

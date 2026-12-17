@@ -5,6 +5,7 @@
 // and is never shared-cached, so leaving/being banned revokes access.
 // Public-community media stays world-readable by unguessable URL.
 import type { APIRoute } from "astro";
+import { viewerUser } from "../../../../lib/identity";
 import { COMMUNITY_SLUG, isStaffRole } from "../../../../../plugins/community/src/constants";
 import { mediaAccessAllowed, mediaHeaders } from "../../../../../plugins/community/src/rules";
 import { getCommunityBySlug, membershipStatus } from "../../../../../plugins/community/src/store";
@@ -21,7 +22,7 @@ export const GET: APIRoute = async ({ params, locals }) => {
   // keep working for uploader/staff; new proof is payment-owned and
   // never lands here. Never world-readable, never shared-cached.
   if (key.startsWith("community/private/")) {
-    const user = locals.user;
+    const user = viewerUser(locals);
     if (!user) return new Response("Not found", { status: 404 });
     if (!isStaffRole(user.role)) {
       const { getDb } = await import("../../../../../plugins/community/src/store");
@@ -44,7 +45,7 @@ export const GET: APIRoute = async ({ params, locals }) => {
   if (!community) return new Response("Not found", { status: 404 }); // fail closed
   const isPrivate = community.visibility === "private";
   if (isPrivate) {
-    const user = locals.user;
+    const user = viewerUser(locals);
     const status = user ? await membershipStatus(community.id, user.id).catch(() => null) : null;
     if (!mediaAccessAllowed(community.visibility, status, user?.role ?? 0))
       return new Response("Not found", { status: 404 });

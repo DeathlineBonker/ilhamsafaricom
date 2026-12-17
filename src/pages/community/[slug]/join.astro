@@ -5,6 +5,7 @@
 // signed-in non-members get the explicit JOIN GROUP screen here.
 // Login alone never creates membership.
 import AuthCard from "../../../components/community/AuthCard.astro";
+import { viewerUser } from "../../../lib/identity";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { peekInvite, redeemInvite } from "../../../../plugins/community/src/invites";
@@ -40,11 +41,7 @@ if (refCode) Astro.cookies.set(REFERRAL_COOKIE, refCode, { path: "/", maxAge: 60
 if (refCode && !intent.ref) intent.ref = refCode;
 // Cutover: Better Auth viewer is signed in here too; personId is the
 // canonical identity every membership call below is keyed by.
-const viewer = Astro.locals.viewer;
-const user = Astro.locals.user ?? (viewer ? {
-  id: viewer.personId, email: viewer.email, name: viewer.name,
-  role: viewer.effectiveRole, avatarUrl: viewer.avatarUrl,
-} : null);
+const user = viewerUser(Astro.locals);
 if (!user) {
   // Old /join links never break: stash the whole intent, then 302 to
   // the one Sign in door carrying every param.

@@ -2,6 +2,7 @@
 // Quests (Slice 7 differentiation): do real work, submit it, a mentor
 // reviews it, approved work earns points. Tier-gated like courses.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { viewerUser } from "../../../lib/identity";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { listQuests, listSubmissions } from "../../../../plugins/community/src/gamification";
@@ -15,7 +16,7 @@ const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
-const user = Astro.locals.user;
+const user = viewerUser(Astro.locals);
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 let memberStatus: string | null = null;
 if (user) {

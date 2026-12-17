@@ -5,6 +5,7 @@
 // selection, exact total, bank details and proof live. Old order links
 // redirect there so emails/bookmarks keep working.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { viewerUser } from "../../../lib/identity";
 import { longDate } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, formatIdr, tierRank, isStaffRole } from "../../../../plugins/community/src/constants";
@@ -22,7 +23,7 @@ const orderId = Astro.url.searchParams.get("order");
 if (orderId) return Astro.redirect(payPath(orderId));
 const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
-const user = Astro.locals.user;
+const user = viewerUser(Astro.locals);
 if (!user) {
   // Anonymous checkout keeps BOTH plan and offer through sign-in.
   const anonPlan = validatePlan(Astro.url.searchParams.get("tier")) ?? "premium";
