@@ -8,7 +8,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { CommunityAdmin } from "../../../../plugins/community/src/admin";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
+import { claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
 import { actorContext, isModeratorActor, isStaffActor } from "../../../../plugins/community/src/admin-team";
 import { listCategories, moderationQueue, pendingCounts } from "../../../../plugins/community/src/feed";
 import { manageRoleLabel } from "../../../../plugins/community/src/manage-nav";
@@ -22,7 +22,9 @@ if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURI
 const viewer = await viewerMembership(user.id).catch(() => null);
 const actor = await actorContext(user.id, user.role ?? 0).catch(() => null);
 if (!actor || !isModeratorActor(actor)) return Astro.redirect(`${COMMUNITY_PATH}?notice=manage-staff`);
-await ensureMember(community.id, user);
+const gate = await membershipGate(community.id, user.id);
+await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
+await joinCommunity(community.id, user, {}, gate);
 
 // Header identity + sidebar queue badges, computed server-side so the
 // shell is truthful on first paint. Staff get global counts; an assigned

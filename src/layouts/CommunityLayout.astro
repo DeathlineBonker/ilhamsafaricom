@@ -35,7 +35,7 @@ interface Props {
   hideRailMobile?: boolean;
   focus?: boolean;
   gateCtx?: GateContext;
-  // Page already knows these (ensureMember + community row): passing
+  // Page already knows these (membership doors + community row): passing
   // them skips a duplicate viewerMembership query per render.
   viewerStatus?: string | null;
   viewerIsOwner?: boolean;
@@ -149,7 +149,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
             {showUpgrade && <a href={`${base}/plans`}>Upgrade plan</a>}
             {canManage && <a href={`${base}/manage`}>Manage community{(pending.moderation + pending.quests) > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation + pending.quests} waiting for the team`}>{pending.moderation + pending.quests}</span>}</a>}
             <a href="/">Back to ilhamsafari.com</a>
-            <form id="cm-signout"><button type="submit">Sign out</button><p class="cm__signout-note" role="alert" hidden></p></form>
+            <form id="cm-signout" data-member-session={Astro.locals.viewer?.member ? "1" : "0"}><button type="submit">Sign out</button><p class="cm__signout-note" role="alert" hidden></p></form>
           </div>
         </details>
       )}
@@ -310,13 +310,27 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   document.getElementById("cm-signout")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const note = document.querySelector(".cm__signout-note") as HTMLElement | null;
+    const form = e.currentTarget as HTMLFormElement;
     try {
+      // One logout closes both doors (Tahap 3 §3.5): member
+      // (Better Auth) session first when this page was rendered
+      // with one, then the team (EmDash) session. Either failure
+      // is honest — we stay on the page and say so; retrying is
+      // safe because signing out an already-closed door succeeds.
+      if (form.dataset.memberSession === "1") {
+        const member = await fetch("/api/auth/sign-out", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        if (!member.ok) throw new Error("member sign-out failed");
+      }
       const res = await fetch("/_emdash/api/auth/logout?redirect=/", { method: "POST", headers: { "X-EmDash-Request": "1" } });
       if (!res.ok) throw new Error("logout failed");
       clearIntentCookiesClient();
       location.href = "/";
     } catch {
-      if (note) { note.hidden = false; note.textContent = "Sign out failed — you are still signed in. Try again."; }
+      if (note) { note.hidden = false; note.textContent = "Sign out failed — you may still be signed in. Try again."; }
     }
   });
   // Close the account menu on outside click / Escape.

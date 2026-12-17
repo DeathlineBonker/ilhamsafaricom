@@ -540,3 +540,92 @@ export async function resolvePerson(
         : SUBSCRIBER_ROLE,
   };
 }
+
+// ---------- Ban revoke + owner conflict surface (Tahap 3 §3.2/§3.5) ----------
+
+/** Revoke every Better Auth session of the given people (ban/remove).
+ *  Better Auth has no revoke-other-user API without the admin plugin
+ *  (rejected by contract: no second role system), so this deletes the
+ *  `ba_session` rows of the linked `ba_user` ids directly — same D1,
+ *  indexed by userId, our own data, stated plainly (contract §1).
+ *  Cookie cache is off, so the next request with that cookie is anon.
+ *  A missing ba_session / links table (flag dark, migration not yet
+ *  applied) revokes 0 instead of failing the ban; any other error
+ *  propagates so a ban never silently leaves sessions alive.
+ *  Unban never resurrects these rows: the person signs in again. */
+export async function revokeBetterAuthSessionsForPersons(
+  personIds: string[],
+  actorPersonId?: string | null,
+  db?: D1DatabaseLike,
+): Promise<{ revoked: number }> {
+  const ids = [...new Set(personIds.filter(Boolean))];
+  if (!ids.length) return { revoked: 0 };
+  const database = await dbOr(db);
+  let revoked = 0;
+  try {
+    // Chunked IN(...) stays under D1 bind limits on bulk bans.
+    for (let i = 0; i < ids.length; i += 50) {
+      const part = ids.slice(i, i + 50);
+      const res = await database.prepare(
+        `DELETE FROM ba_session WHERE "userId" IN (
+           SELECT provider_user_id FROM community_identity_links
+            WHERE provider = 'better-auth'
+              AND person_id IN (${part.map(() => "?").join(",")}))`,
+      ).bind(...part).run() as { meta?: { changes?: number } };
+      revoked += res.meta?.changes ?? 0;
+    }
+  } catch (e) {
+    if (isMissingTable(e)) return { revoked: 0 };
+    throw e;
+  }
+  if (revoked > 0)
+    await auditAuthEvent({
+      event: "identity.sessions-revoked",
+      personId: ids.length === 1 ? ids[0] : null,
+      actorPersonId: actorPersonId ?? null,
+      detail: `better-auth:sessions=${revoked};persons=${ids.length}`,
+    }, database);
+  return { revoked };
+}
+
+export const revokeBetterAuthSessionsForPerson = (
+  personId: string,
+  actorPersonId?: string | null,
+  db?: D1DatabaseLike,
+): Promise<{ revoked: number }> =>
+  revokeBetterAuthSessionsForPersons([personId], actorPersonId, db);
+
+export interface IdentityConflict {
+  id: string;
+  person_id: string | null;
+  detail: string;
+  created_at: string;
+}
+
+/** Owner surface for manual merges (contract §3.2): recent link
+ *  refusals that need a human — ambiguous email, staff-requires-
+ *  ceremony, link conflict. Routine refusals (unverified / no
+ *  candidate = every new member) are excluded as noise. Detail
+ *  carries reasons only, never emails (audit rule above). */
+export async function listIdentityConflicts(
+  limit = 50, db?: D1DatabaseLike,
+): Promise<IdentityConflict[]> {
+  const database = await dbOr(db);
+  const capped = Math.min(200, Math.max(1, Math.floor(limit) || 50));
+  try {
+    const rows = await database.prepare(
+      `SELECT id, person_id, detail, created_at
+         FROM community_auth_audit
+        WHERE event = 'identity.link-refused'
+          AND (detail LIKE '%:ambiguous'
+               OR detail LIKE '%:staff-requires-ceremony'
+               OR detail LIKE '%:conflict')
+        ORDER BY created_at DESC, rowid DESC
+        LIMIT ?`,
+    ).bind(capped).all<IdentityConflict>();
+    return rows.results ?? [];
+  } catch (e) {
+    if (isMissingTable(e)) return [];
+    throw e;
+  }
+}

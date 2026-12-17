@@ -10,14 +10,19 @@ import {
   renderPortableHtml, truncatePortable,
 } from "../../../../../plugins/community/src/portable";
 import CourseBanner from "../../../../components/community/CourseBanner.astro";
-import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
+import { countMembers, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { gateContext } from "../../../../../plugins/community/src/tiers";
 
 const { slug, course: courseId } = Astro.params;
 if (slug !== COMMUNITY_SLUG || !courseId) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 const user = Astro.locals.user;
-const memberStatus = user && community ? await ensureMember(community.id, user) : null;
+let memberStatus: string | null = null;
+if (user && community) {
+  const gate = await membershipGate(community.id, user.id);
+  await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
+  memberStatus = await joinCommunity(community.id, user, {}, gate);
+}
 if (community && !canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
 // Draft courses are invisible to members; staff preview them (Admin Depth B).

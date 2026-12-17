@@ -46,6 +46,167 @@ interface Queue {
   signals?: ReviewSignal[];
 }
 
+interface IdentityLinkRow {
+  person_id: string; provider: string; provider_user_id: string;
+  email_at_link: string; link_method: string; created_at: string;
+}
+interface IdentityStatus {
+  person_id: string; is_owner: boolean;
+  sessions: { emdash: boolean; better_auth: boolean; same_email: boolean | null };
+  links: IdentityLinkRow[];
+  conflicts?: { id: string; person_id: string | null; detail: string; created_at: string }[];
+}
+
+// Identity bridge panel (Tahap 3 §3.2): staff link their member
+// (Better Auth) session to their team (EmDash) identity once, in
+// this browser, with the same email on both doors. The owner also
+// sees link conflicts that need a manual merge and can approve a
+// link by hand (different emails, service accounts). No new page.
+function IdentityPanel({ notify }: { notify: (msg: string) => void }) {
+  const [status, setStatus] = useState<IdentityStatus | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [personId, setPersonId] = useState("");
+  const [provider, setProvider] = useState("better-auth");
+  const [providerUserId, setProviderUserId] = useState("");
+  const [email, setEmail] = useState("");
+  const [lookup, setLookup] = useState<IdentityLinkRow[] | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setStatus(await call<IdentityStatus>("identity", { action: "status" }));
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load identity status.");
+    }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  const act = async (body: Record<string, unknown>, done: string) => {
+    setBusy(true);
+    try {
+      await call("identity", body);
+      notify(done);
+      await load();
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Identity action failed.");
+    } finally { setBusy(false); }
+  };
+
+  if (!status && !error) return null;
+  const linked = new Set((status?.links ?? []).map((l) => l.provider));
+  const bothSessions = !!status?.sessions.emdash && !!status?.sessions.better_auth;
+  const alreadyLinked = linked.has("emdash") && linked.has("better-auth");
+  return (
+    <div className="cm-card">
+      <SectionHeader title="Team access link" />
+      {error && <p className="cm-error">{error}</p>}
+      {status && (
+        <>
+          <p className="cm-muted">
+            {alreadyLinked
+              ? "Your member and team accounts are linked. Manage works with your member sign-in alone."
+              : "Link your member sign-in to your team identity once, so Manage works without the team door. Both sessions must be active in this browser with the same email."}
+          </p>
+          <p className="cm-muted">
+            Team session: {status.sessions.emdash ? "active" : "not in this browser"} ·
+            {" "}Member session: {status.sessions.better_auth ? "active" : "not in this browser"}
+            {status.sessions.same_email === false
+              ? " · Emails differ — ask the owner to approve the link below."
+              : ""}
+          </p>
+          {(status.links ?? []).map((l) => (
+            <Row key={`${l.provider}:${l.provider_user_id}`}
+              title={l.provider === "better-auth" ? "Member account" : "Team account"}
+              badges={<Badge variant="neutral">{l.link_method}</Badge>}
+              meta={<>{l.provider_user_id}{l.email_at_link ? ` · ${l.email_at_link}` : ""} · linked {dateTime(l.created_at)}</>} />
+          ))}
+          {!alreadyLinked && (
+            <div className="cm-actions">
+              <button type="button" className="cm-secondary"
+                disabled={busy || !bothSessions || status.sessions.same_email !== true}
+                onClick={() => void act({ action: "link-my-team-access" }, "Team access linked.")}>
+                Link my team access
+              </button>
+            </div>
+          )}
+          {status.is_owner && (
+            <>
+              <SectionHeader title={<>Identity conflicts <span className="cm-muted">({status.conflicts?.length ?? 0})</span></>} />
+              {(status.conflicts?.length ?? 0) === 0
+                ? <EmptyState>No link conflicts waiting.</EmptyState>
+                : status.conflicts!.map((c) => (
+                  <Row key={c.id} title={c.detail}
+                    meta={<>{dateTime(c.created_at)}{c.person_id ? ` · person ${c.person_id}` : ""}</>} />
+                ))}
+              <p className="cm-muted">
+                Approve a link by hand for staff whose two doors use different
+                emails, or for a service account. This never merges two people
+                automatically — a conflicting account is refused.
+              </p>
+              <div className="cm-form-grid">
+                <div className="cm-field">
+                  <label>Person ID</label>
+                  <input value={personId} maxLength={200}
+                    onChange={(e) => setPersonId(e.target.value)} />
+                </div>
+                <div className="cm-field">
+                  <label>Door</label>
+                  <select value={provider} onChange={(e) => setProvider(e.target.value)}>
+                    <option value="better-auth">Member (Better Auth)</option>
+                    <option value="emdash">Team (EmDash)</option>
+                  </select>
+                </div>
+                <div className="cm-field">
+                  <label>Account ID on that door</label>
+                  <input value={providerUserId} maxLength={200}
+                    onChange={(e) => setProviderUserId(e.target.value)} />
+                </div>
+                <div className="cm-field">
+                  <label>Email (optional)</label>
+                  <input value={email} maxLength={320}
+                    onChange={(e) => setEmail(e.target.value)} />
+                </div>
+              </div>
+              <div className="cm-actions">
+                <button type="button" className="cm-secondary"
+                  disabled={busy || !personId.trim() || !providerUserId.trim()}
+                  onClick={() => void act({
+                    action: "owner-approved-link", person_id: personId.trim(),
+                    provider, provider_user_id: providerUserId.trim(),
+                    email: email.trim() || undefined,
+                  }, "Identity link approved.")}>
+                  Approve link
+                </button>
+                <button type="button" className="cm-ghost"
+                  disabled={busy || !personId.trim()}
+                  onClick={() => {
+                    setBusy(true);
+                    call<{ links: IdentityLinkRow[] }>("identity",
+                      { action: "links", person_id: personId.trim() })
+                      .then((r) => setLookup(r.links))
+                      .catch((e) => notify(e instanceof Error ? e.message : "Lookup failed."))
+                      .finally(() => setBusy(false));
+                  }}>
+                  Show links for person
+                </button>
+              </div>
+              {lookup && (lookup.length === 0
+                ? <EmptyState>No links for that person.</EmptyState>
+                : lookup.map((l) => (
+                  <Row key={`${l.provider}:${l.provider_user_id}`}
+                    title={l.provider === "better-auth" ? "Member account" : "Team account"}
+                    badges={<Badge variant="neutral">{l.link_method}</Badge>}
+                    meta={<>{l.provider_user_id}{l.email_at_link ? ` · ${l.email_at_link}` : ""} · linked {dateTime(l.created_at)}</>} />
+                )))}
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   notify: (msg: string) => void;
   moderatorOnly?: boolean;
@@ -182,6 +343,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
           ))}
         </div>
       )}
+      {!moderatorOnly && <IdentityPanel notify={notify} />}
       <div className="cm-card">
         <SectionHeader title={<>Moderation queue{queue ? <span className="cm-muted"> ({queue.total})</span> : ""}</>} />
         {queue && queue.total === 0 && <EmptyState>Nothing waiting.</EmptyState>}

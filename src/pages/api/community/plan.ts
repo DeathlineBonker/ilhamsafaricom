@@ -4,7 +4,7 @@
 // actions on an existing order live at /api/payment.
 import type { APIRoute } from "astro";
 import { COMMUNITY_ID } from "../../../../plugins/community/src/constants";
-import { ensureMember } from "../../../../plugins/community/src/store";
+import { claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile } from "../../../../plugins/community/src/store";
 import { TIER_SLOTS, safeErrorMessage, type TierSlot } from "../../../../plugins/community/src/rules";
 import { createCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../lib/ratelimit";
@@ -20,7 +20,9 @@ export const POST: APIRoute = async ({ locals, request }) => {
     return json({ error: "Missing required header" }, 403);
   let body: { action?: string; tier?: string; offer_id?: string; downgrade_mode?: string };
   try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
-  await ensureMember(COMMUNITY_ID, user);
+  const gate = await membershipGate(COMMUNITY_ID, user.id);
+  await Promise.all([syncMemberProfile(COMMUNITY_ID, user, gate), claimOwnerIfUnset(COMMUNITY_ID, user, gate)]);
+  await joinCommunity(COMMUNITY_ID, user, {}, gate);
   try {
     if (body.action === "create-order") {
       const rl = await checkRateLimits(await getEnv(), "createOrder", { userId: user.id, ip: clientIp(request) });

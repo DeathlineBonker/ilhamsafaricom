@@ -1,19 +1,35 @@
-// Site identity door (Better Auth contract §3): re-exports the plugin
-// identity link/resolver (one owner, plugins/community/src/identity.ts)
-// and adds resolveViewer, which reads whichever sessions the request
-// carries — Better Auth member session (only when MEMBER_AUTH_ENABLED)
-// and/or the EmDash staff session in locals.user — and returns the one
-// viewer object.
+// Site identity door (Better Auth contract §3; Tahap 3 §3.1):
+// re-exports the plugin identity link/resolver (one owner,
+// plugins/community/src/identity.ts) and adds resolveViewer, which
+// reads whichever sessions the request carries — Better Auth member
+// session (only when MEMBER_AUTH_ENABLED) and/or the EmDash staff
+// session in locals.user — and returns the one viewer object.
 //
-// B2 is parallel mode: middleware fills locals.viewer beside the legacy
-// locals.user and no page depends on it yet. While the flag is off the
-// Better Auth lookup is skipped entirely and the viewer is the legacy
-// EmDash identity (person_id = EmDash id) — zero cost, zero behavior
-// change. Resolution fails OPEN to that legacy path: a Better Auth or
-// link-table failure must never break the existing signed-in
-// experience.
+// Tahap 3 closes the dead end where ensureBetterAuthPerson had no
+// production caller: with the flag on and a Better Auth session,
+// resolveViewer ensures the person (verified-email link to an
+// existing member, else a fresh person with NO membership — joining
+// stays the explicit JOIN GROUP click) BEFORE resolvePerson, so a
+// member-door sign-in never resolves to the namespaced
+// `better-auth:<id>` placeholder. This is the one provisioning
+// caller; no page/route provisions on its own (guard test).
+//
+// One deliberate exception: when an EmDash session is ALSO present,
+// provisioning is skipped. The EmDash session already identifies the
+// person (resolvePerson precedence), and pre-creating a fresh person
+// for the Better Auth id would poison the both-sessions link
+// ceremony in Manage — the two links would point at two different
+// people and the ceremony could only refuse as a manual merge.
+// Staff sign in on both doors, then press "Link my team access".
+//
+// While the flag is off the Better Auth lookup is skipped entirely
+// and the viewer is the legacy EmDash identity (person_id = EmDash
+// id) — zero cost, zero behavior change. Resolution fails OPEN to
+// that legacy path: a Better Auth or link-table failure must never
+// break the existing signed-in experience.
 export * from "../../plugins/community/src/identity";
 import {
+	ensureBetterAuthPerson,
 	resolvePerson,
 	type BetterAuthIdentity,
 	type EmDashIdentity,
@@ -30,6 +46,43 @@ import { isStaffRole } from "../../plugins/community/src/constants";
 interface ViewerLocals {
 	user?: EmDashIdentity | null;
 	[key: string]: unknown;
+}
+
+export interface SessionIdentities {
+	/** MEMBER_AUTH_ENABLED === "1" on this request's env. */
+	flagOn: boolean;
+	emdashUser: EmDashIdentity | null;
+	baUser: BetterAuthIdentity | null;
+}
+
+/** Read both door sessions for this request. The Better Auth lookup
+ *  runs only while the flag is on; any failure reads as "no member
+ *  session" so the legacy EmDash path is untouched. Shared by
+ *  resolveViewer and the Manage identity route (link ceremony needs
+ *  the raw door identities, never client-supplied ids). */
+export async function resolveSessionIdentities(
+	request: Request,
+	locals: ViewerLocals | null | undefined,
+): Promise<SessionIdentities> {
+	const emdashUser = locals?.user?.id ? locals.user : null;
+	let baUser: BetterAuthIdentity | null = null;
+	let flagOn = false;
+	try {
+		const env = await resolveMemberAuthEnv();
+		flagOn = memberAuthEnabled(env);
+		if (flagOn) {
+			const auth = createMemberAuth(env!, {
+				waitUntil: waitUntilFromLocals(locals),
+			});
+			const session = await auth.api?.getSession?.({
+				headers: request.headers,
+			});
+			if (session?.user?.id) baUser = session.user as BetterAuthIdentity;
+		}
+	} catch {
+		baUser = null; // fail open to the legacy EmDash session
+	}
+	return { flagOn, emdashUser, baUser };
 }
 
 /** Legacy viewer straight from the EmDash session: person_id = EmDash
@@ -53,26 +106,22 @@ export async function resolveViewer(
 	request: Request,
 	locals: ViewerLocals | null | undefined,
 ): Promise<ResolvedPerson | null> {
-	const emdashUser = locals?.user?.id ? locals.user : null;
-	let baUser: BetterAuthIdentity | null = null;
-	let flagOn = false;
-	try {
-		const env = await resolveMemberAuthEnv();
-		flagOn = memberAuthEnabled(env);
-		if (flagOn) {
-			const auth = createMemberAuth(env!, {
-				waitUntil: waitUntilFromLocals(locals),
-			});
-			const session = await auth.api?.getSession?.({
-				headers: request.headers,
-			});
-			if (session?.user?.id) baUser = session.user as BetterAuthIdentity;
-		}
-	} catch {
-		baUser = null; // fail open to the legacy EmDash session below
-	}
+	const { flagOn, emdashUser, baUser } =
+		await resolveSessionIdentities(request, locals);
 	if (!flagOn) return emdashUser ? legacyViewer(emdashUser) : null;
 	if (!emdashUser && !baUser) return null;
+	if (baUser && !emdashUser) {
+		// Tahap 3 §3.1: the one provisioning caller. Already-linked
+		// users cost one link lookup inside ensure; no write happens
+		// in steady state. A provisioning failure must not break
+		// sign-in: resolvePerson still answers (placeholder person,
+		// no membership) and the next request retries the ensure.
+		try {
+			await ensureBetterAuthPerson(baUser);
+		} catch {
+			/* fail open to resolvePerson below */
+		}
+	}
 	try {
 		return (await resolvePerson({ emdashUser, baUser }))
 			?? (emdashUser ? legacyViewer(emdashUser) : null);

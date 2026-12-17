@@ -104,7 +104,7 @@ const toolsLinks = (footerCompanyResult.data?.items ?? []).filter((item) =>
 );
 
 const isId=currentLocale==="id";
-const ui=isId?{site:"Situs",community:"Komunitas",door:"Self Dev Quest",account:"Akun",tools:"Alat",social:"Media sosial",search:"Cari...",searchBtn:"Cari",searchLabel:"Cari di situs",signout:"Keluar",signoutFail:"Keluar gagal — kamu masih masuk. Coba lagi.",terms:"Ketentuan",privacy:"Privasi"}:{site:"Site",community:"Community",door:"Self Dev Quest",account:"Account",tools:"Tools",social:"Social media",search:"Search...",searchBtn:"Search",searchLabel:"Search the site",signout:"Sign out",signoutFail:"Sign out failed — you are still signed in. Try again.",terms:"Terms",privacy:"Privacy"};
+const ui=isId?{site:"Situs",community:"Komunitas",door:"Self Dev Quest",account:"Akun",tools:"Alat",social:"Media sosial",search:"Cari...",searchBtn:"Cari",searchLabel:"Cari di situs",signout:"Keluar",signoutFail:"Keluar gagal — kamu mungkin masih masuk. Coba lagi.",terms:"Ketentuan",privacy:"Privasi"}:{site:"Site",community:"Community",door:"Self Dev Quest",account:"Account",tools:"Tools",social:"Social media",search:"Search...",searchBtn:"Search",searchLabel:"Search the site",signout:"Sign out",signoutFail:"Sign out failed — you may still be signed in. Try again.",terms:"Terms",privacy:"Privacy"};
 // Footer order: Site first, then Services/Support, Community last (below).
 const footerColumns = [footerCompanyResult, footerProductResult, footerSupportResult]
 	.map((result) => ({
@@ -273,7 +273,7 @@ const wordmarkLength = [...siteTitle].length;
 											)}
 										{isLoggedIn && (
 											<li class="panel__item">
-												<form id="panel-signout">
+												<form id="panel-signout" data-member-session={Astro.locals.viewer?.member ? "1" : "0"}>
 													<button type="submit" class="panel__link panel__link--muted panel__signout">
 														{ui.signout}
 													</button>
@@ -1626,12 +1626,25 @@ const wordmarkLength = [...siteTitle].length;
 <script>
   import { clearIntentCookiesClient } from "../../plugins/community/src/intent";
   // One honest logout behavior everywhere (same as CommunityLayout):
-  // only leave the page when the server confirms; on failure say so
-  // instead of pretending. Intent cookies are cleared server-side on
-  // the logout response (middleware) + swept here best-effort.
+  // one logout closes both doors (Tahap 3 §3.5) — member (Better
+  // Auth) session first when this page was rendered with one, then
+  // the team (EmDash) session. Only leave the page when both
+  // confirm; on any failure say so instead of pretending (retry is
+  // safe: signing out an already-closed door succeeds). Intent
+  // cookies are cleared server-side on the logout responses
+  // (middleware) + swept here best-effort.
   document.getElementById("panel-signout")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const form = e.currentTarget as HTMLFormElement;
     try {
+      if (form.dataset.memberSession === "1") {
+        const member = await fetch("/api/auth/sign-out", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        if (!member.ok) throw new Error("member sign-out failed");
+      }
       const res = await fetch("/_emdash/api/auth/logout?redirect=/", {
         method: "POST",
         headers: { "X-EmDash-Request": "1" },

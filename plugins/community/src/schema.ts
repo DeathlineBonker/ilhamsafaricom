@@ -597,8 +597,8 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // owner" derivation. Backfill preserves current behavior exactly
     // (earliest active member becomes the explicit owner); afterwards
     // ownership only changes via transferOwnership(). NULL stays only
-    // when no active member exists yet — ensureMember claims it for
-    // the first active member, reads fall back to earliest meanwhile.
+    // when no active member exists yet — claimOwnerIfUnset claims it
+    // for the first active admin, reads fall back to earliest meanwhile.
     await addColumn("community", "owner_user_id", "owner_user_id TEXT");
     await db.prepare(
       `UPDATE community SET owner_user_id = (

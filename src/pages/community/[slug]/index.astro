@@ -12,7 +12,7 @@ import { listCategories, listPosts, moderationQueue, type FeedSort } from "../..
 import { TIER_LABELS, actionLevelAllowed, audienceRank, paidBypassesPostingLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, postDisplay } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../plugins/community/src/portable";
 import RichBody from "../../../components/community/RichBody.astro";
-import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { countMembers, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { peekInvite } from "../../../../plugins/community/src/invites";
 import { nextEvent } from "../../../../plugins/community/src/events";
 import { cacheControlFor, feedJsonLd } from "../../../../plugins/community/src/seo";
@@ -27,7 +27,7 @@ if (!community) return communityUnavailable();
 
 const user = Astro.locals.user;
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
-// P0 gate: login never auto-joins (ensureMember creates only on the
+// P0 gate: login never auto-joins (joinCommunity creates only on the
 // explicit JOIN GROUP click, or for staff). A valid pending invite
 // routes to the /join confirmation screen; it is never redeemed or
 // joined silently here. Private feed needs active membership;
@@ -36,7 +36,9 @@ let memberStatus: string | null = null;
 if (user) {
   const pendingInvite = Astro.cookies.get("sdq_invite")?.value;
   const inviteOk = pendingInvite ? await peekInvite(pendingInvite, user.email ?? "") : false;
-  memberStatus = await ensureMember(community.id, user);
+  const gate = await membershipGate(community.id, user.id);
+  await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
+  memberStatus = await joinCommunity(community.id, user, {}, gate);
   if (pendingInvite && inviteOk)
     return Astro.redirect(`${COMMUNITY_PATH}/join?invite=${encodeURIComponent(pendingInvite)}`);
   // Only a bogus/expired invite cookie is dropped; a valid one stays

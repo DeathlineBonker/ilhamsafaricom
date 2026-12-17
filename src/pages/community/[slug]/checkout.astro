@@ -9,7 +9,7 @@ import { longDate } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, formatIdr, tierRank, isStaffRole } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, durationLabel, pendingPaidPlanWarning, planBenefitLines, soldPlanSlots, type TierSlot } from "../../../../plugins/community/src/rules";
-import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { countMembers, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement } from "../../../../plugins/community/src/tiers";
 import { previewCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
 import { payPath } from "../../../../plugins/payment/src/public";
@@ -29,7 +29,9 @@ if (!user) {
   const anonOffer = validateOffer(Astro.url.searchParams.get("offer"));
   return Astro.redirect(`${COMMUNITY_PATH}/sign-in?plan=${anonPlan}${anonOffer ? `&offer=${encodeURIComponent(anonOffer)}` : ""}`);
 }
-const memberStatus = await ensureMember(community.id, user);
+const gate = await membershipGate(community.id, user.id);
+await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
+const memberStatus = await joinCommunity(community.id, user, {}, gate);
 const isActiveMember = memberStatus === "active" || isStaffRole(user.role);
 const tierParam = Astro.url.searchParams.get("tier");
 const [memberCount, tiers, offers] = await Promise.all([countMembers(community.id), listTiers(), listOffers(true).catch(()=>[])]);

@@ -16,6 +16,7 @@ import {
   type ManageActorUser,
   type ManageEmailMessage,
 } from "../../../../../plugins/community/src/manage-routes";
+import { resolveSessionIdentities } from "../../../../lib/identity";
 
 export const prerender = false;
 
@@ -94,6 +95,13 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
     const data = await handleManageRoute(params.route ?? "", body, actorUser, {
       sendEmail: sendEmailViaMailketing,
       url: (path) => new URL(path, request.url).href,
+      // Identity link ceremony (Tahap 3 §3.2): raw door sessions,
+      // resolved server-side only when the identity route asks.
+      resolveIdentitySessions: async () => {
+        const sessions = await resolveSessionIdentities(
+          request, locals as unknown as Record<string, unknown>);
+        return { emdashUser: sessions.emdashUser, baUser: sessions.baUser };
+      },
     });
     return json({ success: true, data });
   } catch (e) {

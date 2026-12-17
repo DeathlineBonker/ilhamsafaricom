@@ -20,7 +20,7 @@ import {
   planBenefitLines, requireExplicitDuration, soldPlanSlots, tierRank,
   type OfferRow, type PlanTransition, type ResolvedPlan, type TierSlot,
 } from "./rules";
-import { assertActiveMember, ensureMember } from "./store";
+import { assertActiveMember, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile } from "./store";
 import { grantEntitlement, listOffers, listTiers, memberEntitlement } from "./tiers";
 import {
   payPath, registerSeller,
@@ -114,7 +114,9 @@ export async function createCommunityOrder(
   opts: { downgrade_mode?: "scheduled" | "immediate" } = {},
 ): Promise<CommunityCreatedOrder> {
   if (slot === "standard") throw new Error("Standard is free — no payment needed.");
-  await ensureMember(COMMUNITY_ID, user);
+  const gate = await membershipGate(COMMUNITY_ID, user.id);
+  await Promise.all([syncMemberProfile(COMMUNITY_ID, user, gate), claimOwnerIfUnset(COMMUNITY_ID, user, gate)]);
+  await joinCommunity(COMMUNITY_ID, user, {}, gate);
   await assertActiveMember(user);
   const current = await memberEntitlement(user.id);
   // Lifetime at this tier: a rebuy adds nothing — never charge for it.

@@ -87,8 +87,14 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const secure = context.url.protocol === "https:";
   // Logout clears every intent cookie server-side (they are httpOnly,
   // so client JS cannot): the next person on a shared device must not
-  // inherit invite/ref/returnTo/SSO intent.
-  if (pathname === "/_emdash/api/auth/logout" && context.request.method === "POST") {
+  // inherit invite/ref/returnTo/SSO intent. Both doors count (Tahap 3
+  // §3.5): the layouts sign out member (Better Auth) then team
+  // (EmDash); clearing on the first success already protects the
+  // shared device if the second call fails and is retried.
+  if (
+    (pathname === "/_emdash/api/auth/logout" || pathname === "/api/auth/sign-out")
+    && context.request.method === "POST"
+  ) {
     const response = await next();
     if (response.ok) {
       for (const name of INTENT_COOKIE_NAMES)
