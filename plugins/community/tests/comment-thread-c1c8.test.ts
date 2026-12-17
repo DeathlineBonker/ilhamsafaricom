@@ -34,13 +34,20 @@ const maxPx = (needle: string, prop: string) => Math.max(0,
     .map((d) => Number(d.value.match(/([\d.]+)px/)?.[1] ?? NaN)));
 
 describe("C1 hierarchy readable, indent bounded", () => {
-  test("tokens: desktop indent 42, mobile 20, reply avatar 28, line", () => {
+  test("tokens: desktop indent 42, mobile 40, reply avatar 24, line", () => {
     expect(thread).toContain("--comment-indent: 42px");
-    expect(thread).toContain("--comment-indent: 20px");
-    expect(thread).toContain("--comment-reply-avatar: 28px");
-    expect(thread).toContain("margin: 14px 0 0 var(--comment-indent)");
+    expect(thread).toContain("--comment-indent: 40px");
+    expect(thread).toContain("--comment-line-offset: 24px");
+    expect(thread).toContain("--comment-reply-avatar: 24px");
+    expect(thread).toContain("margin: 10px 0 0 var(--comment-indent)");
     expect(thread).toContain(".comment-replies::before");
-    expect(thread).toContain("size={28}");
+    expect(thread).toContain("size={24}");
+    expect(thread).toContain("opts.isReply ? 24 : 32");
+    // Reply bubble subordinate to root bubble (Henry phone
+    // screenshots 2026-12-17: identical bubbles erased hierarchy).
+    expect(thread).toContain(".comment--reply .comment__bubble");
+    expect(thread).toContain("currentColor 3%");
+    expect(thread).not.toContain("--comment-indent: 20px");
     // The old mobile hierarchy erasure is gone for good.
     expect(thread).not.toContain("margin-left:-42px");
     expect(thread).not.toContain("margin-left: -42px");

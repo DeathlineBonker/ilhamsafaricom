@@ -94,9 +94,9 @@
     --control-h: 48px;
     --comment-indent: 42px;
     --comment-avatar: 32px;
-    --comment-reply-avatar: 28px;
+    --comment-reply-avatar: 24px;
     --comment-line-offset: 26px;
-    --comment-line: color-mix(in srgb, currentColor 18%, transparent);
+    --comment-line: color-mix(in srgb, currentColor 30%, transparent);
     margin-top: 28px; min-width: 0;
     flex: 1; display: flex; flex-direction: column;
   }
@@ -108,7 +108,7 @@
   }
   .cm-postmodal-content .comment-list, .cm-postmodal-content .comment-replies { list-style: none; margin: 0; padding: 0; }
   .cm-postmodal-content .comment-list { padding-bottom: 24px; }
-  .cm-postmodal-content .comment-list > .comment + .comment { margin-top: 20px; }
+  .cm-postmodal-content .comment-list > .comment + .comment { margin-top: 28px; }
   /* C5: long threads skip off-screen rendering. The ⋯ menu handler
      lifts this while open (paint containment would clip the fixed
      menu popover to the comment box). */
@@ -157,17 +157,17 @@
   /* C1 hierarchy: replies indent by token with a vertical line under
      the parent avatar; mobile keeps a readable 20px (never 0). */
   .cm-postmodal-content .comment-replies {
-    position: relative; margin: 14px 0 0 var(--comment-indent);
+    position: relative; margin: 10px 0 0 var(--comment-indent);
   }
   .cm-postmodal-content .comment-replies::before {
-    content: ""; position: absolute; top: -8px; bottom: 16px;
+    content: ""; position: absolute; top: -6px; bottom: 12px;
     left: calc(-1 * var(--comment-line-offset)); width: 2px;
     border-radius: 2px; background: var(--comment-line);
   }
   .cm-postmodal-content .comment--reply { position: relative; min-width: 0; }
-  .cm-postmodal-content .comment--reply + .comment--reply { margin-top: 14px; }
+  .cm-postmodal-content .comment--reply + .comment--reply { margin-top: 10px; }
   .cm-postmodal-content .comment--reply::before {
-    content: ""; position: absolute; top: 14px;
+    content: ""; position: absolute; top: 12px;
     left: calc(-1 * var(--comment-line-offset));
     width: var(--comment-line-offset);
     border-top: 2px solid var(--comment-line);
@@ -361,7 +361,7 @@
   .cm-postmodal-content .form-note[hidden] { display: none; }
 
   @media (max-width: 640px) {
-    .cm-postmodal-content .comments { --comment-indent: 20px; --comment-line-offset: 10px; }
+    .cm-postmodal-content .comments { --comment-indent: 40px; --comment-line-offset: 24px; }
     .cm-postmodal-content #comment-form {
       margin-inline: -16px;
       padding-inline: 16px;
@@ -384,8 +384,17 @@
     border-radius:16px;padding:10px 14px 12px;min-width:0;
   }
   .cm-postmodal-content .comment__bubble .comment__body{margin-top:2px}
+  /* Hierarchy (Henry 2026-12-17 phone screenshots): root and reply
+     bubbles were identical, so a reply read as a new comment.
+     Skool 2-level: reply sits one avatar column in under the root,
+     on the connector line, with a smaller avatar and a lighter,
+     tighter bubble; root threads separate by the wider 28px gap. */
+  .cm-postmodal-content .comment--reply .comment__bubble{
+    background:color-mix(in srgb,currentColor 3%,transparent);
+    border-radius:14px;padding:8px 12px 10px}
+  .cm-postmodal-content .comment--reply .comment__name{font-size:13.5px}
+  .cm-postmodal-content .comment--reply .comment__body{font-size:14.5px}
   .cm-postmodal-content .comment__actions{margin-top:0;padding-left:4px}
-  .cm-postmodal-content .comment-list > .comment + .comment{margin-top:18px}
   .cm-postmodal-content .comment.is-highlight .comment__bubble{
     background:color-mix(in srgb,var(--color-highlight,#f5c542) 26%,transparent)}
   .cm-postmodal-content .comments__latest{
