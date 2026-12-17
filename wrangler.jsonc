@@ -11,7 +11,7 @@
 	// MEMBER_GOOGLE_CLIENT_SECRET, TURNSTILE_SECRET_KEY
 	// (or the already-provisioned EMDASH_TURNSTILE_SECRET_KEY).
 	"vars": {
-		"MEMBER_AUTH_ENABLED": "0",
+		"MEMBER_AUTH_ENABLED": "1",
 		"BETTER_AUTH_URL": "https://dev.ilhamsafari.com",
 	},
 	// Workers Cache in front of the Worker (Astro route cache provider
@@ -78,7 +78,7 @@
 			"name": "ilhamsafaricom-staging",
 			// Member auth dark (B1): see top-level vars note for secret names.
 			"vars": {
-				"MEMBER_AUTH_ENABLED": "0",
+				"MEMBER_AUTH_ENABLED": "1",
 				"BETTER_AUTH_URL": "https://dev.ilhamsafari.com",
 			},
 			"cache": { "enabled": true },
