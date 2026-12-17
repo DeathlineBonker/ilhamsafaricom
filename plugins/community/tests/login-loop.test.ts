@@ -267,4 +267,27 @@ describe("login-loop config guards", () => {
 	test("observability/logs enabled on staging as well as production", () => {
 		expect(wrangler.match(/"observability"/g)?.length).toBe(3);
 	});
+
+	test("B0 bounce diagnostics log categories only, never cookie/session values", () => {
+		// Temporary (contract B0, removed in B5): middleware logs cookie
+		// presence + user/role/disabled + status; driver logs get/set
+		// outcome + duration. Neither may log a cookie value, session
+		// ID/hash, or session data.
+		const middleware = readFileSync(
+			new URL("../../../src/middleware.ts", import.meta.url), "utf8");
+		const driver = readFileSync(
+			new URL("../../../src/lib/d1-session-driver.ts", import.meta.url), "utf8");
+		expect(middleware).toContain("[b0-auth]");
+		expect(middleware).toContain('b0Log("middleware-in"');
+		expect(middleware).toContain('session_cookie: context.cookies.get("astro-session") ? "present" : "absent"');
+		expect(driver).toContain('"driver-get"');
+		expect(driver).toContain('"driver-set"');
+		for (const source of [middleware, driver]) {
+			for (const line of source.split("\n").filter((l) => l.includes("b0Log(") && !l.includes("function b0Log"))) {
+				expect(line).not.toMatch(/\.value|cookieValue|headers\.get\("cookie"\)/i);
+			}
+		}
+		// Driver log fields are outcome/duration/length only.
+		expect(driver).not.toMatch(/b0Log\([^)]*\b(key|id|data|value)\b\s*[,}]/);
+	});
 });
