@@ -197,3 +197,29 @@ describe("anon redirects keep their destination", () => {
     }
   });
 });
+
+describe("cutover: Better Auth community door (flag on)", () => {
+  const card = src("src/components/community/AuthCard.astro");
+  const signIn = src("src/pages/community/[slug]/sign-in.astro");
+  const join = src("src/pages/community/[slug]/join.astro");
+  test("Google + magic link go through Better Auth, callback to sign-in", () => {
+    expect(card).toContain('fetch("/api/auth/sign-in/social"');
+    expect(card).toContain('provider: "google"');
+    expect(card).toContain('fetch("/api/auth/sign-in/magic-link"');
+    expect(card).toContain('"x-captcha-response"');
+    expect(card).toContain("newUserCallbackURL: callbackURL");
+    expect(card).toContain("`${COMMUNITY_PATH}/sign-in`");
+    expect(card).toContain("cf-turnstile");
+  });
+  test("flag off keeps legacy EmDash door", () => {
+    expect(card).toContain('href="/_emdash/api/auth/oauth/google"');
+    expect(signIn).toContain('authEnv.MEMBER_AUTH_ENABLED === "1"');
+    expect(signIn).toContain("memberAuth={memberAuth}");
+  });
+  test("sign-in/join recognize Better Auth viewer; staff land Manage", () => {
+    expect(signIn).toContain("Astro.locals.viewer");
+    expect(signIn).toContain("viewer?.personId");
+    expect(signIn).toContain("`${COMMUNITY_PATH}/manage`");
+    expect(join).toContain("id: viewer.personId");
+  });
+});

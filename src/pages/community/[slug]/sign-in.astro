@@ -28,23 +28,40 @@ const intent = mergeIntent(
   intentFromParams(Astro.url.searchParams),
 );
 const user = Astro.locals.user;
-if (user) {
-  // Signed-in: no auth form, land by the table (staff -> admin,
-  // member -> returnTo/checkout, non-member with intent -> JOIN
-  // GROUP screen, left -> Rejoin, banned -> suspended notice).
+// Cutover: a Better Auth session (locals.viewer, filled by middleware
+// when MEMBER_AUTH_ENABLED=1) is signed in at THIS door even without
+// an EmDash session. personId is the canonical community identity.
+const viewer = Astro.locals.viewer;
+const personId = user?.id ?? viewer?.personId;
+if (personId) {
+  // Signed-in: no auth form, land by the table (member ->
+  // returnTo/checkout, non-member with intent -> JOIN GROUP screen,
+  // left -> Rejoin, banned -> suspended notice). Staff through the
+  // member door land in Manage, never the EmDash admin login bounce;
+  // staff with a live EmDash session keep the admin landing.
   const [status, ban] = await Promise.all([
-    membershipStatus(community.id, user.id).catch(() => null),
-    banRecord(user.id).catch(() => null),
+    membershipStatus(community.id, personId).catch(() => null),
+    banRecord(personId).catch(() => null),
   ]);
-  const landing = decideLanding({
-    role: user.role,
+  let landing = decideLanding({
+    role: user?.role ?? viewer?.effectiveRole,
     status: ban?.kind === "ban" || status === "banned" ? "banned"
       : status === "active" || status === "left" ? status : null,
     intent,
   });
+  if (landing === "/_emdash/admin" && !user)
+    landing = `${COMMUNITY_PATH}/manage`;
   Astro.cookies.delete(INTENT_COOKIE, { path: "/" });
   return Astro.redirect(landing ?? COMMUNITY_PATH);
 }
+// Anonymous: which door does the card render? Flag on = Better Auth
+// (staging first); flag off = legacy EmDash door, unchanged.
+const authEnv = await getEnv().catch(() => ({} as Record<string, unknown>));
+const memberAuth = authEnv.MEMBER_AUTH_ENABLED === "1";
+const turnstileSiteKey = typeof authEnv.TURNSTILE_SITE_KEY === "string" && authEnv.TURNSTILE_SITE_KEY.trim()
+  ? authEnv.TURNSTILE_SITE_KEY.trim()
+  : typeof authEnv.EMDASH_TURNSTILE_SITE_KEY === "string" && authEnv.EMDASH_TURNSTILE_SITE_KEY.trim()
+    ? authEnv.EMDASH_TURNSTILE_SITE_KEY.trim() : null;
 // Anonymous: remember intent across the auth round trip. Referral
 // keeps its own 30-day cookie (attribution outlives one sign-in).
 if (hasIntent(intent)) {
@@ -84,9 +101,9 @@ if (notice) {
 ---
 
 {notice ? (
-  <AuthCard community={community} heading="Sign in" notice={notice}>
+  <AuthCard community={community} heading="Sign in" notice={notice} memberAuth={memberAuth} turnstileSiteKey={turnstileSiteKey}>
     <p style="margin:0;text-align:center"><a href={`${COMMUNITY_PATH}/sign-in`}>Sign in</a></p>
   </AuthCard>
 ) : (
-  <AuthCard community={community} heading="Sign in" />
+  <AuthCard community={community} heading="Sign in" memberAuth={memberAuth} turnstileSiteKey={turnstileSiteKey} />
 )}

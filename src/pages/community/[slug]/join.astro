@@ -38,7 +38,13 @@ const refCode = intent.ref
 if (refCode) Astro.cookies.set(REFERRAL_COOKIE, refCode, { path: "/", maxAge: 60*60*24*30,
   httpOnly: true, sameSite: "lax", secure: Astro.url.protocol === "https:" });
 if (refCode && !intent.ref) intent.ref = refCode;
-const user = Astro.locals.user;
+// Cutover: Better Auth viewer is signed in here too; personId is the
+// canonical identity every membership call below is keyed by.
+const viewer = Astro.locals.viewer;
+const user = Astro.locals.user ?? (viewer ? {
+  id: viewer.personId, email: viewer.email, name: viewer.name,
+  role: viewer.effectiveRole, avatarUrl: viewer.avatarUrl,
+} : null);
 if (!user) {
   // Old /join links never break: stash the whole intent, then 302 to
   // the one Sign in door carrying every param.

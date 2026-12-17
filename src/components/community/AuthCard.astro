@@ -3,13 +3,20 @@ import Base from "../../layouts/Base.astro";
 import type { Community } from "../../../plugins/community/src/rules";
 import BackButton from "./BackButton.astro";
 // One sign-in door (S1): no mode, no switch link. The same card serves
-// new and returning people; the email form asks BOTH EmDash endpoints
-// (exactly one sends, depending on whether the account exists), so
-// nobody falls into the silent wrong-door trap. A `notice` turns the
-// card into a plain message (join confirmation, suspended, paused)
-// with no auth form.
-interface Props { community: Community; heading?: string; notice?: string; }
-const { community, heading = "Sign in", notice } = Astro.props;
+// new and returning people. Cutover (Tahap 5): when the member door is
+// enabled (MEMBER_AUTH_ENABLED=1, staging first) Google + magic link
+// go through Better Auth (/api/auth/*, callback back to this sign-in
+// page so intent landing runs in one place); flag off keeps the legacy
+// EmDash door byte-identical (email asks BOTH EmDash endpoints).
+// A `notice` turns the card into a plain message (join confirmation,
+// suspended, paused) with no auth form.
+import { COMMUNITY_PATH } from "../../../plugins/community/src/constants";
+interface Props {
+  community: Community; heading?: string; notice?: string;
+  memberAuth?: boolean; turnstileSiteKey?: string | null;
+}
+const { community, heading = "Sign in", notice, memberAuth = false, turnstileSiteKey = null } = Astro.props;
+const callbackURL = `${COMMUNITY_PATH}/sign-in`;
 ---
 <Base title={`${heading} | ilhamsafari.com`} chrome={false}>
   <p class="auth__back"><BackButton href="/" label="Back to ilhamsafari.com" /></p>
@@ -21,16 +28,26 @@ const { community, heading = "Sign in", notice } = Astro.props;
         <h1 class="auth__heading">{heading}</h1>
         {notice && <p class="auth__notice">{notice}</p>}<slot />{!notice && (<>
         <p class="auth__sub">New here? Continue with Google or an email link and we will create your account. Already have an account? This same door signs you in.</p>
+        {memberAuth ? (
+        <button type="button" class="auth__google" data-google-signin data-callback={callbackURL}>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.66-.22-2.45H12v4.64h6.45a5.52 5.52 0 0 1-2.4 3.58v2.97h3.88c2.27-2.09 3.57-5.16 3.57-8.74z"/><path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.94-2.91l-3.88-2.97c-1.08.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.96H1.29v3.07A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.29 14.31a7.2 7.2 0 0 1 0-4.62V6.62H1.29a12 12 0 0 0 0 10.76l4-3.07z"/><path fill="#EA4335" d="M12 4.73c1.76 0 3.35.61 4.6 1.8l3.42-3.42A11.98 11.98 0 0 0 1.29 6.62l4 3.07C6.23 6.84 8.88 4.73 12 4.73z"/></svg>
+          Continue with Google
+        </button>
+        ) : (
         <a class="auth__google" href="/_emdash/api/auth/oauth/google">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.66-.22-2.45H12v4.64h6.45a5.52 5.52 0 0 1-2.4 3.58v2.97h3.88c2.27-2.09 3.57-5.16 3.57-8.74z"/><path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.94-2.91l-3.88-2.97c-1.08.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.96H1.29v3.07A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.29 14.31a7.2 7.2 0 0 1 0-4.62V6.62H1.29a12 12 0 0 0 0 10.76l4-3.07z"/><path fill="#EA4335" d="M12 4.73c1.76 0 3.35.61 4.6 1.8l3.42-3.42A11.98 11.98 0 0 0 1.29 6.62l4 3.07C6.23 6.84 8.88 4.73 12 4.73z"/></svg>
           Continue with Google
         </a>
+        )}
         <div class="auth__divider" aria-hidden="true"><span>or</span></div>
-        <form class="auth__email" data-magic-form>
+        <form class="auth__email" data-magic-form data-member-auth={memberAuth ? "1" : "0"} data-callback={callbackURL}>
           <label class="auth__label" for="auth-email">Email</label>
           <input id="auth-email" name="email" type="email" required autocomplete="email" placeholder="you@example.com" />
+          {memberAuth && turnstileSiteKey && (
+            <div class="cf-turnstile" data-sitekey={turnstileSiteKey}></div>
+          )}
           <button type="submit">Send sign-in link</button>
-          <p class="auth__passkey">New here and using email? The link will ask you to create a passkey to finish setting up your account.</p>
+          {!memberAuth && <p class="auth__passkey">New here and using email? The link will ask you to create a passkey to finish setting up your account.</p>}
           <p class="auth__status" data-magic-status role="status" aria-live="polite"></p>
         </form>
         <p class="auth__legal">By continuing you agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.</p>
@@ -38,14 +55,59 @@ const { community, heading = "Sign in", notice } = Astro.props;
       </div>
     </div>
   </section>
+  {memberAuth && turnstileSiteKey && (
+    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer is:inline></script>
+  )}
   <script>
     const form = document.querySelector("[data-magic-form]") as HTMLFormElement | null;
+    const memberAuth = form?.dataset.memberAuth === "1";
+    const callbackURL = form?.dataset.callback || "";
+    const googleBtn = document.querySelector("[data-google-signin]") as HTMLButtonElement | null;
+    googleBtn?.addEventListener("click", async () => {
+      googleBtn.disabled = true;
+      try {
+        const res = await fetch("/api/auth/sign-in/social", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider: "google", callbackURL,
+            errorCallbackURL: `${callbackURL}?error=google` }),
+        });
+        const data = await res.json().catch(() => null) as { url?: string } | null;
+        if (res.ok && data?.url) { window.location.href = data.url; return; }
+        throw new Error("google sign-in unavailable");
+      } catch {
+        googleBtn.disabled = false;
+        const st = document.querySelector("[data-magic-status]");
+        if (st) st.textContent = "Google sign-in could not start. Try the email link below.";
+      }
+    });
     const status = document.querySelector("[data-magic-status]");
     form?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = form.querySelector("button") as HTMLButtonElement;
       const email = new FormData(form).get("email");
       btn.disabled = true; if (status) status.textContent = "Sending…";
+      if (memberAuth) {
+        // Better Auth magic link: one endpoint for new + returning
+        // (disableSignUp=false), Turnstile token in x-captcha-response
+        // (captcha plugin gates /sign-in/magic-link). Callback returns
+        // to this page; intent landing runs server-side there.
+        const captcha = form.querySelector<HTMLInputElement>(
+          '[name="cf-turnstile-response"]')?.value ?? "";
+        const res = await fetch("/api/auth/sign-in/magic-link", {
+          method: "POST",
+          headers: { "Content-Type": "application/json",
+            ...(captcha ? { "x-captcha-response": captcha } : {}) },
+          body: JSON.stringify({ email, callbackURL,
+            newUserCallbackURL: callbackURL,
+            errorCallbackURL: `${callbackURL}?error=magic-link` }),
+        }).catch(() => null);
+        if (status) status.textContent = res?.ok
+          ? "If this email can be used, a link is on its way — check your inbox and spam. It works for 15 minutes."
+          : "Could not send the link. Complete the verification check if shown, wait a few minutes and try again, or continue with Google.";
+        btn.disabled = false;
+        return;
+      }
       // One door, both endpoints: magic-link/send mails existing
       // accounts, signup/request mails new ones; the other stays
       // silent. Both answer generically, so the copy below neither
@@ -81,7 +143,7 @@ const { community, heading = "Sign in", notice } = Astro.props;
   .auth__brand{margin:0;font-size:11.5px;font-weight:650;letter-spacing:.09em;text-transform:uppercase;opacity:.55}
   .auth__heading{margin:-4px 0 0;font-size:26px;font-weight:650;letter-spacing:-.02em;overflow-wrap:anywhere}
   .auth__notice{margin:0;font-size:14.5px;line-height:1.55;overflow-wrap:anywhere}
-  .auth__google{display:flex;align-items:center;justify-content:center;gap:10px;min-height:46px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:10px;font-size:15px;font-weight:550;color:inherit;text-decoration:none}
+  .auth__google{display:flex;width:100%;font:inherit;background:transparent;cursor:pointer;align-items:center;justify-content:center;gap:10px;min-height:46px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:10px;font-size:15px;font-weight:550;color:inherit;text-decoration:none}
   .auth__google:hover{background:color-mix(in srgb,currentColor 5%,transparent)}
   .auth__divider{display:flex;align-items:center;gap:12px;opacity:.5;font-size:11.5px;text-transform:uppercase;letter-spacing:.08em}
   .auth__divider::before,.auth__divider::after{content:"";flex:1;height:1px;background:currentColor;opacity:.25}
