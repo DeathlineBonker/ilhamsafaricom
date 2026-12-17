@@ -132,7 +132,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
                   <li class="comment comment--reply" data-comment-id={r.id}
                     id={`comment-${r.id}`} hidden={collapsed && i >= COLLAPSE_SHOW}>
                     <article class="comment__row" aria-label={`Reply by ${nameOf(r)}`} tabindex="-1">
-                      <Avatar name={r.author_name} avatarUrl={r.author_avatar_url} size={28} />
+                      <Avatar name={r.author_name} avatarUrl={r.author_avatar_url} size={24} />
                       <div class="comment__main">
                         <div class="comment__bubble">
                         <p class="comment__head">
@@ -288,7 +288,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       li.className = opts.isReply ? "comment comment--reply" : "comment";
       li.dataset.commentId = opts.id;
       li.id = `comment-${opts.id}`;
-      const size = opts.isReply ? 28 : 32;
+      const size = opts.isReply ? 24 : 32;
       const avatar = document.createElement("span");
       avatar.className = "cavatar";
       avatar.setAttribute("aria-hidden", "true");
