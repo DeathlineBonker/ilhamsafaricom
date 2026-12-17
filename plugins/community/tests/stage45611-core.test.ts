@@ -150,7 +150,7 @@ describe("stage 6 search/cache", () => {
       .toEqual({ at: 5, value: { rail: 1 } });
     clearSharedMemo();
     const staleKv = {
-      get: async () => JSON.stringify({ at: Date.now() - 61_000, value: { v: "stale" } }),
+      get: async () => JSON.stringify({ at: Date.now() - 301_000, value: { v: "stale" } }),
       put: async () => {},
     };
     let loads = 0;

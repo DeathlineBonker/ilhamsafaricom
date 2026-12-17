@@ -4,6 +4,7 @@ import { COMMUNITY_ID, isStaffRole, isAdminRole, staffRoleSql } from "./constant
 import { autoJoinAllowed, avatarUrlFromIdentity, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
 import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
 import { normalizeRichBody } from "./portable";
+import { purgeShared, sharedCached } from "./shared-cache";
 
 export const getDb = async (): Promise<D1DatabaseLike> => {
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
@@ -382,15 +383,21 @@ export async function communityProof() {
   };
 }
 
+/** Active member count: identical for every viewer, so it rides the
+ *  shared cache (TTL 300s, Kontrak B) instead of a COUNT(*) on
+ *  nearly every page + rail render. Display number only -- gates
+ *  never read it. */
 export async function countMembers(communityId: string): Promise<number> {
-  const db = await getDb();
-  const row = await db
-    .prepare(
-      "SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active'",
-    )
-    .bind(communityId)
-    .first<{ n: number }>();
-  return row?.n ?? 0;
+  return sharedCached(`member-count:${communityId}`, async () => {
+    const db = await getDb();
+    const row = await db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active'",
+      )
+      .bind(communityId)
+      .first<{ n: number }>();
+    return row?.n ?? 0;
+  });
 }
 
 export async function getSummary(): Promise<CommunitySummary> {
@@ -458,6 +465,9 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
     )
     .run();
   const after = await getSummary();
+  // Owner changed community settings: derived shared parts (quota
+  // benefit lines, rail, join price) purge now, TTL is backstop.
+  await purgeShared(["plan-benefits", "rail", "join-price"]).catch(() => {});
   const changed = Object.entries(update)
     .filter(([k, v]) => k !== "reason" && k !== "description_pt" && v !== undefined && String(before[k] ?? "") !== String(v))
     .map(([k, v]) => `${k}: ${String(before[k] ?? "")} -> ${String(v)}`);
@@ -467,29 +477,32 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
 
 export async function railData(knownMemberCount?: number) {
   const db = await getDb();
-  const [courses, avatars, admins, members] = await Promise.all([
-    db.prepare("SELECT COUNT(*) AS n FROM community_courses WHERE community_id = ? AND status = 'published'")
-      .bind(COMMUNITY_ID).first<{ n: number }>(),
+  // Kontrak B: three COUNT(*) statements collapse into one; avatars
+  // stay a row list. Same numbers, half the statements on a miss
+  // (the bundle itself is shared-cached by the layout).
+  const [counts, avatars] = await Promise.all([
+    db.prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM community_courses
+           WHERE community_id = ? AND status = 'published') AS courses,
+         (SELECT COUNT(*) FROM community_memberships m
+           WHERE m.community_id = ? AND m.status = 'active'
+             AND (${staffRoleSql("m.staff_role")} OR m.user_id = ${ownerUserIdSql("m.community_id")})) AS admins,
+         (SELECT COUNT(*) FROM community_memberships
+           WHERE community_id = ? AND status = 'active') AS members`,
+    ).bind(COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID)
+      .first<{ courses: number; admins: number; members: number }>(),
     db.prepare(
       `SELECT COALESCE(p.display_name, '') AS display_name,
               COALESCE(p.avatar_url, '') AS avatar_url
        FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
        WHERE m.community_id = ? AND m.status = 'active' ORDER BY m.joined_at DESC LIMIT 8`,
     ).bind(COMMUNITY_ID).all<{ display_name: string; avatar_url: string }>(),
-    db.prepare(
-      `SELECT COUNT(*) AS n FROM community_memberships m
-       WHERE m.community_id = ? AND m.status = 'active'
-         AND (${staffRoleSql("m.staff_role")} OR m.user_id = ${ownerUserIdSql("m.community_id")})`,
-    ).bind(COMMUNITY_ID).first<{ n: number }>(),
-    knownMemberCount === undefined
-      ? db.prepare("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active'")
-          .bind(COMMUNITY_ID).first<{ n: number }>()
-      : Promise.resolve({ n: knownMemberCount }),
   ]);
   return {
-    members: members?.n ?? 0,
-    courses: courses?.n ?? 0,
-    admins: admins?.n ?? 0,
+    members: knownMemberCount ?? counts?.members ?? 0,
+    courses: counts?.courses ?? 0,
+    admins: counts?.admins ?? 0,
     avatars: avatars.results ?? [],
   };
 }
@@ -640,6 +653,99 @@ export async function viewerMembership(userId: string) {
        (user_id = ${ownerUserIdSql("community_memberships.community_id")}) AS is_owner
      FROM community_memberships WHERE community_id = ? AND user_id = ?`,
   ).bind(COMMUNITY_ID, userId).first<{ tier: string; tier_expires_at: string|null; joined_at: string; status: string; onboarded_at: string|null; staff_role: number; is_owner: number }>();
+}
+
+/** Kontrak B viewer bundle: membership + plan row + points + unread
+ *  + moderator categories + owner flag in ONE statement. The shell
+ *  previously paid gateContext (plan load) + viewerMembership +
+ *  unreadCount + actorContext (moderators) as separate queries on
+ *  every member render, and pages repeated several of them.
+ *  Always returns a row (signed-in non-member included: status null,
+ *  unread/moderator still real). Plan fields are the raw membership
+ *  plan row; tiers.gateContext/memberEntitlement resolve +
+ *  materialize from it without re-loading. */
+export interface ViewerBundle {
+  status: string | null;
+  joined_at: string | null;
+  onboarded_at: string | null;
+  staff_role: number | null;
+  is_owner: number;
+  tier: string;
+  tier_expires_at: string | null;
+  points: number;
+  unread: number;
+  moderatorCategories: string[];
+  plan: {
+    status: string | null; tier: string | null;
+    expires_at: string | null; pending_tier: string | null;
+    pending_duration_days: number | null;
+    pending_starts_at: string | null;
+    pending_price_idr: number | null;
+    price_idr: number | null; duration_days: number | null;
+    points_total: number;
+  };
+}
+export async function viewerBundle(
+  userId: string, dbOverride?: D1DatabaseLike,
+): Promise<ViewerBundle> {
+  const db = dbOverride ?? (await getDb());
+  const row = await db.prepare(
+    `SELECT m.status AS status, m.joined_at AS joined_at,
+            m.onboarded_at AS onboarded_at, m.staff_role AS staff_role,
+            (m.user_id = ${ownerUserIdSql("m.community_id")}) AS is_owner,
+            (CASE WHEN m.status = 'active'
+               THEN ${effectiveTierSql("m.community_id", "m.user_id")}
+               ELSE 'standard' END) AS tier,
+            (CASE WHEN m.status = 'active'
+               THEN ${effectiveTierExpirySql("m.community_id", "m.user_id")}
+               ELSE NULL END) AS tier_expires_at,
+            COALESCE(m.points_total, 0) AS points,
+            m.tier AS plan_tier, m.tier_expires_at AS plan_expires_at,
+            m.pending_tier AS pending_tier,
+            m.pending_duration_days AS pending_duration_days,
+            m.pending_starts_at AS pending_starts_at,
+            m.pending_price_idr AS pending_price_idr,
+            m.plan_price_idr AS plan_price_idr,
+            m.plan_duration_days AS plan_duration_days,
+            (SELECT COUNT(*) FROM community_notifications n
+              WHERE n.community_id = ? AND n.user_id = ?
+                AND n.read_at IS NULL) AS unread,
+            (SELECT GROUP_CONCAT(category_id, char(31))
+               FROM community_moderators
+              WHERE community_id = ? AND user_id = ?) AS moderator_categories
+       FROM (SELECT ? AS user_id) v
+       LEFT JOIN community_memberships m
+         ON m.community_id = ? AND m.user_id = v.user_id`,
+  ).bind(COMMUNITY_ID, userId, COMMUNITY_ID, userId, userId, COMMUNITY_ID)
+    .first<Record<string, unknown>>();
+  const categories = typeof row?.moderator_categories === "string"
+    && row.moderator_categories
+    ? row.moderator_categories.split("\u001f")
+    : [];
+  return {
+    status: (row?.status as string | null) ?? null,
+    joined_at: (row?.joined_at as string | null) ?? null,
+    onboarded_at: (row?.onboarded_at as string | null) ?? null,
+    staff_role: (row?.staff_role as number | null) ?? null,
+    is_owner: Number(row?.is_owner ?? 0),
+    tier: (row?.tier as string) ?? "standard",
+    tier_expires_at: (row?.tier_expires_at as string | null) ?? null,
+    points: Number(row?.points ?? 0),
+    unread: Number(row?.unread ?? 0),
+    moderatorCategories: categories,
+    plan: {
+      status: (row?.status as string | null) ?? null,
+      tier: (row?.plan_tier as string | null) ?? null,
+      expires_at: (row?.plan_expires_at as string | null) ?? null,
+      pending_tier: (row?.pending_tier as string | null) ?? null,
+      pending_duration_days: (row?.pending_duration_days as number | null) ?? null,
+      pending_starts_at: (row?.pending_starts_at as string | null) ?? null,
+      pending_price_idr: (row?.pending_price_idr as number | null) ?? null,
+      price_idr: (row?.plan_price_idr as number | null) ?? null,
+      duration_days: (row?.plan_duration_days as number | null) ?? null,
+      points_total: Number(row?.points ?? 0),
+    },
+  };
 }
 
 // Leave group (Settings modal): status='left' sticks because

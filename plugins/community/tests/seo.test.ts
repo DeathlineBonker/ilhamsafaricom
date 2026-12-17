@@ -64,3 +64,49 @@ describe("AEO/GEO discovery", () => {
     expect((feed.mainEntity as { numberOfItems: number }).numberOfItems).toBe(1);
   });
 });
+
+import { cacheHeadersFor, cacheTagsForPath, cacheVariantFor, hasAuthCookie } from "../src/seo";
+import { readFileSync } from "node:fs";
+
+describe("Kontrak B cache variant: auth cookie only splits", () => {
+  const pub = { visibility: "public", loggedIn: false, pathname: "/community/sdq/classroom" };
+  test("anon + irrelevant cookie stays shared-cacheable", () => {
+    const h = cacheHeadersFor({ ...pub, cookieHeader: "theme=dark; _ga=xyz; sdq_invite=abc" });
+    expect(h["Cache-Control"]).toContain("s-maxage=30");
+    expect(h["Cache-Tag"]).toBe("community,community-classroom");
+  });
+  test("auth cookie is private even when session does not resolve", () => {
+    for (const c of [
+      "better-auth.session_token=abc",
+      "__Secure-better-auth.session_token=abc; theme=dark",
+      "better-auth.session_data=abc",
+      "astro-session=abc",
+    ]) {
+      expect(hasAuthCookie(c)).toBe(true);
+      expect(cacheHeadersFor({ ...pub, cookieHeader: c })["Cache-Control"])
+        .toBe("private, no-store");
+    }
+  });
+  test("signed-in member never shared; lookalike cookie names do not split", () => {
+    expect(cacheVariantFor({ loggedIn: true })).toBe("member");
+    expect(hasAuthCookie("xbetter-auth.session_token=abc")).toBe(false);
+    expect(hasAuthCookie("better-auth.session_tokenx=abc")).toBe(false);
+    expect(hasAuthCookie(null)).toBe(false);
+  });
+  test("personal surfaces never shared, 5 new surfaces tagged", () => {
+    for (const p of ["profile", "notifications", "checkout", "manage", "sign-in"])
+      expect(cacheHeadersFor({ ...pub, pathname: `/community/sdq/${p}` })["Cache-Control"])
+        .toBe("private, no-store");
+    for (const [p, tag] of [["classroom", "community-classroom"], ["calendar", "community-calendar"],
+      ["members", "community-members"], ["quests", "community-quests"],
+      ["leaderboard", "community-leaderboard"]] as const)
+      expect(cacheTagsForPath(`/community/sdq/${p}`)).toEqual(["community", tag]);
+  });
+  test("routeRules cover the 5 public surfaces, no personal surface", () => {
+    const cfg = readFileSync(new URL("../../../astro.config.mjs", import.meta.url), "utf8");
+    for (const p of ["classroom", "calendar", "members", "quests", "leaderboard"])
+      expect(cfg).toContain(`"/community/[slug]/${p}": { maxAge: 30, swr: 60`);
+    for (const p of ["profile", "notifications", "checkout", "manage", "sign-in"])
+      expect(cfg).not.toContain(`"/community/[slug]/${p}"`);
+  });
+});

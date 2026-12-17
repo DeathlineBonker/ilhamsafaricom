@@ -1,5 +1,7 @@
 ---
 import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
+import { sharedCached } from "../../plugins/community/src/shared-cache";
+import { makeDefer } from "../../plugins/community/src/store";
 import { Icon } from "astro-iconset/components";
 import {
 	getHreflangAlternates,
@@ -46,7 +48,17 @@ const [
 	footerSupportResult,
 	alternates,
 ] = await Promise.all([
-	getSiteSettingsWithCacheHint(),
+	// Kontrak B: community renders (chrome={false}) read site
+	// settings through the shared cache (TTL 300s) instead of an
+	// EmDash settings query on every member page. Marketing pages
+	// keep the cache-hint door untouched. A settings edit in the
+	// EmDash admin can lag <=300s on community surfaces only.
+	chrome
+		? getSiteSettingsWithCacheHint()
+		: sharedCached("site-settings",
+				async () => (await getSiteSettingsWithCacheHint()).data,
+				undefined, { waitUntil: makeDefer(Astro.locals) })
+			.then((data) => ({ data, cacheHint: null })),
 	// Community surfaces render chrome={false}: menus never display,
 	// so don't pay 4 EmDash data calls per member render.
 	chrome ? getMenuWithCacheHint("primary", { locale: currentLocale }) : Promise.resolve({ data: null, cacheHint: null }),

@@ -623,6 +623,9 @@ export async function resolvePerson(
   input: {
     emdashUser?: EmDashIdentity | null;
     baUser?: BetterAuthIdentity | null;
+    /** Person already ensured this request (resolveViewer): skips
+     *  re-reading the Better Auth link ensure just read/wrote. */
+    knownPersonId?: string | null;
   },
   db?: D1DatabaseLike,
 ): Promise<ResolvedPerson | null> {
@@ -639,21 +642,44 @@ export async function resolvePerson(
     if (isStaffRole(role) && !emdashUser.disabled)
       staff = { emdashUserId: emdashUser.id, role };
   } else {
-    personId = (await personIdForBetterAuth(baUser!.id, database))
+    // Kontrak B: ONE joined statement replaces link lookup +
+    // linksForPerson (2 sequential queries on every member
+    // request; the staff-role read below runs only for the
+    // trusted staff-linked minority, and stays a by-id read —
+    // A0 seam: no JOIN into EmDash core tables). BA-only session:
+    // staff rights only when the link between the doors was made
+    // by ceremony or owner approval — never by verified email or
+    // provisioning (Henry 2026-12-17). Role is read live from
+    // EmDash so disable/demote applies at once.
+    let row: {
+      person_id: string | null; emdash_id: string | null; trusted: number;
+    } | null = null;
+    try {
+      row = await database.prepare(
+        `SELECT ba.person_id AS person_id,
+                el.provider_user_id AS emdash_id,
+                EXISTS (SELECT 1 FROM community_identity_links t
+                         WHERE t.person_id = COALESCE(v.known_person, ba.person_id)
+                           AND t.link_method IN ('both-sessions', 'owner-approved'))
+                  AS trusted
+           FROM (SELECT ? AS ba_id, ? AS known_person) v
+           LEFT JOIN community_identity_links ba
+             ON ba.provider = 'better-auth' AND ba.provider_user_id = v.ba_id
+           LEFT JOIN community_identity_links el
+             ON el.person_id = COALESCE(v.known_person, ba.person_id)
+            AND el.provider = 'emdash'`,
+      ).bind(baUser!.id, input.knownPersonId ?? null).first();
+    } catch (e) {
+      if (!isMissingTable(e)) throw e;
+      // Missing links table (pre-v37 parallel deploy): no link,
+      // exactly like findIdentityLink/linksForPerson before.
+    }
+    personId = input.knownPersonId ?? row?.person_id
       ?? `better-auth:${baUser!.id}`;
-    // BA-only session: staff rights only when the link between the
-    // doors was made by ceremony or owner approval — never by
-    // verified email or provisioning (Henry 2026-12-17). Role is
-    // read live from EmDash so disable/demote applies at once.
-    const personLinks = await linksForPerson(personId, database);
-    const emdashLink = personLinks.find((l) => l.provider === "emdash");
-    const doorLinkTrusted = personLinks.some(
-      (l) => l.link_method === "both-sessions"
-        || l.link_method === "owner-approved");
-    if (emdashLink && doorLinkTrusted) {
-      const role = await emdashStaffRole(emdashLink.provider_user_id, database);
+    if (row?.emdash_id && row.trusted) {
+      const role = await emdashStaffRole(row.emdash_id, database);
       if (role !== null)
-        staff = { emdashUserId: emdashLink.provider_user_id, role };
+        staff = { emdashUserId: row.emdash_id, role };
     }
   }
 
@@ -683,7 +709,9 @@ export async function resolvePerson(
  *  (rejected by contract: no second role system), so this deletes the
  *  `ba_session` rows of the linked `ba_user` ids directly — same D1,
  *  indexed by userId, our own data, stated plainly (contract §1).
- *  Cookie cache is off, so the next request with that cookie is anon.
+ *  Cookie cache is 30s (Kontrak B), so session recognition can lag
+ *  <=30s; the membership snapshot still blocks the banned member
+ *  on every surface immediately.
  *  A missing ba_session / links table (flag dark, migration not yet
  *  applied) revokes 0 instead of failing the ban; any other error
  *  propagates so a ban never silently leaves sessions alive.

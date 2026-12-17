@@ -25,6 +25,8 @@ export { levelForPoints, levelProgress, levelTitle, pointsToNextLevel } from "./
 import { assertActiveMember, getDb } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
 import { notify } from "./notifications";
+import { sharedCached } from "./shared-cache";
+import { LEVEL_THRESHOLDS } from "./rules";
 import { mentionNamesRecord } from "./member-mentions";
 
 const now = () => new Date().toISOString();
@@ -146,14 +148,14 @@ export async function listDirectory(
 }
 
 export type LeaderboardPeriod = "7d" | "30d" | "all";
-// Rail leaderboard renders on every railed page; cache 60s in-isolate so
-// the all-members aggregation runs at most once a minute per isolate.
-const leaderboardCache = new Map<string, { at: number; rows: LeaderboardRow[] }>();
-
+// Rail + leaderboard page render the same boards for every viewer:
+// shared cache TTL 300s (Kontrak B) with single-flight, replacing
+// the per-isolate 60s map every isolate re-warmed from D1.
 export async function leaderboard(period: LeaderboardPeriod, limit = 50): Promise<LeaderboardRow[]> {
-  const cacheKey = `${period}:${limit}`;
-  const cached = leaderboardCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < 60_000) return cached.rows;
+  return sharedCached(`board:${period}:${limit}`,
+    () => loadLeaderboard(period, limit));
+}
+async function loadLeaderboard(period: LeaderboardPeriod, limit = 50): Promise<LeaderboardRow[]> {
   const db = await getDb();
   if (period === "all") {
     // All-time reads stored points_total via index, no event aggregation.
@@ -167,9 +169,7 @@ export async function leaderboard(period: LeaderboardPeriod, limit = 50): Promis
        WHERE m.community_id = ? AND m.status = 'active'
        ORDER BY m.points_total DESC, m.joined_at ASC LIMIT ?`,
     ).bind(COMMUNITY_ID, limit).all<LeaderboardRow>();
-    const result = rows.results ?? [];
-    leaderboardCache.set(cacheKey, { at: Date.now(), rows: result });
-    return result;
+    return rows.results ?? [];
   }
   const since = new Date(Date.now() - (period === "7d" ? 7 : 30) * 86400000).toISOString();
   const rows = await db.prepare(
@@ -186,9 +186,7 @@ export async function leaderboard(period: LeaderboardPeriod, limit = 50): Promis
      WHERE m.community_id = ? AND m.status = 'active'
      ORDER BY points DESC, total_points DESC, m.joined_at ASC LIMIT ?`,
   ).bind(COMMUNITY_ID, since, COMMUNITY_ID, limit).all<LeaderboardRow>();
-  const result = rows.results ?? [];
-  leaderboardCache.set(cacheKey, { at: Date.now(), rows: result });
-  return result;
+  return rows.results ?? [];
 }
 
 // ---------- Quests ----------
@@ -406,18 +404,34 @@ export async function memberPoints(userId: string): Promise<number> {
   return row?.points ?? 0;
 }
 
-/** % of active members at each level 1-9 (Skool ladder). */
-export async function levelDistribution(): Promise<number[]> {
-  const db = await getDb();
-  const rows = await db.prepare(
-    `SELECT m.points_total AS points
-     FROM community_memberships m
-     WHERE m.community_id = ? AND m.status = 'active'`,
-  ).bind(COMMUNITY_ID).all<{ points: number }>();
-  const counts = Array(9).fill(0) as number[];
-  for (const r of rows.results ?? []) counts[levelForPoints(r.points) - 1]++;
-  const total = (rows.results ?? []).length;
-  return counts.map((c) => (total ? Math.round((c / total) * 1000) / 10 : 0));
+/** % of active members at each level 1-9 (Skool ladder). Kontrak B:
+ *  bucketed in SQL by LEVEL_THRESHOLDS (one row per level) instead
+ *  of reading every member's points into JS; shared-cached 300s. */
+export async function levelDistribution(
+  dbOverride?: Awaited<ReturnType<typeof getDb>>,
+): Promise<number[]> {
+  const load = async () => {
+    const db = dbOverride ?? (await getDb());
+    const bucket = LEVEL_THRESHOLDS.map((t, i) =>
+      i === 0 ? `WHEN points_total < ${LEVEL_THRESHOLDS[1]} THEN 1`
+        : i === LEVEL_THRESHOLDS.length - 1 ? `ELSE ${i + 1}`
+        : `WHEN points_total < ${LEVEL_THRESHOLDS[i + 1]} THEN ${i + 1}`,
+    ).join(" ");
+    const rows = await db.prepare(
+      `SELECT (CASE ${bucket} END) AS level, COUNT(*) AS n
+         FROM community_memberships
+        WHERE community_id = ? AND status = 'active'
+        GROUP BY level`,
+    ).bind(COMMUNITY_ID).all<{ level: number; n: number }>();
+    const counts = Array(9).fill(0) as number[];
+    let total = 0;
+    for (const r of rows.results ?? []) {
+      counts[r.level - 1] = r.n;
+      total += r.n;
+    }
+    return counts.map((c) => (total ? Math.round((c / total) * 1000) / 10 : 0));
+  };
+  return dbOverride ? load() : sharedCached("level-distribution", load);
 }
 
 /** Viewer level + XP from the points_total aggregate (same source the

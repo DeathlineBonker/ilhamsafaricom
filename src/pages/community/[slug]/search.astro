@@ -3,7 +3,7 @@
 // Community / Classroom / Members result tabs. Same gates as the feed:
 // private community search needs active membership, nothing leaks.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
 import PostCard from "../../../components/community/PostCard.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
@@ -41,7 +41,8 @@ if (q) {
 }
 const PER_PAGE = 20;
 const pageParam = Math.max(1, Math.min(500, Number(Astro.url.searchParams.get("page") ?? 1) || 1));
-const ctx = await gateContext(user?.id ?? null, { overrides: false });
+const bundle = await viewerBundleFor(Astro.locals);
+const ctx = await gateContext(user?.id ?? null, { overrides: false, bundle });
 // Contract 4: FTS relevance + real pagination on every tab. Only the
 // active tab pays for its page; counts come from total-only queries.
 // Orchestrate step 1: hot-query IDs cached in KV 45s per audience;
@@ -110,7 +111,7 @@ const page = tab === "community" ? pageParam : Math.min(pageParam, pages);
 const href = (t: string, p = 1) =>
   `${COMMUNITY_PATH}/search?q=${encodeURIComponent(q)}${t === "community" ? "" : `&t=${t}`}${p > 1 ? `&page=${p}` : ""}`;
 ---
-<CommunityLayout gateCtx={ctx} viewerStatus={memberStatus} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Search" community={community} isMember={isActiveMember} role={user?.role ?? 0} activeTab="none" rail={false}>
+<CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Search" community={community} isMember={isActiveMember} role={user?.role ?? 0} activeTab="none" rail={false}>
   <form class="sr__form" method="get" role="search">
     <input type="search" name="q" value={q} placeholder="Search" aria-label="Search community" maxlength="100" autofocus />
     <button type="submit">Search</button>

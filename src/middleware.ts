@@ -171,10 +171,16 @@ export const onRequest = defineMiddleware(async (context, next) => {
     // renders, and Set-Cookie responses are private; remaining public
     // pages carry Cache-Tag for targeted purge.
     // Vary: Cookie is the signed-in bypass at serve time: Workers
-    // Cache key ignores cookies by default, so without it a member
-    // would be served the cached anonymous variant. With it, only an
-    // identical Cookie header matches -- cookieless visitors share
-    // one entry, every session cookie misses to origin.
+    // Cache runs in front of the Worker and keys Vary variants by
+    // the exact header value, so without it a member would be
+    // served the cached anonymous variant. Narrowing the key to
+    // auth cookies only is impossible from inside the Worker (the
+    // lookup already happened); it needs a gateway entrypoint that
+    // normalizes Cookie before dispatch -- declared Kontrak B
+    // deviation. What IS narrowed here: the shared/private decision
+    // (seo.cacheVariantFor) splits on auth cookies only, so an
+    // irrelevant cookie never forces private and an auth cookie
+    // always does, even when its session no longer resolves.
     const cc = response.headers.get("Cache-Control") ?? "";
     // One owner for the shared/private decision (seo.cacheHeadersFor):
     // personalized params, signed-in, Set-Cookie, and never-shared
@@ -185,6 +191,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
       loggedIn: signedIn, pathname,
       searchParams: context.url.searchParams,
       setCookie: response.headers.has("Set-Cookie"),
+      cookieHeader: context.request.headers.get("cookie"),
     });
     if (decided["Cache-Control"] === "private, no-store" && cc.includes("s-maxage")) {
       response.headers.set("Cache-Control", "private, no-store");

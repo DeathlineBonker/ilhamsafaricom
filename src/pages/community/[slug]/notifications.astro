@@ -1,6 +1,6 @@
 ---
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { viewerUser } from "../../../lib/identity";
+import { viewerBundleFor, viewerUser } from "../../../lib/identity";
 import { displayDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
@@ -8,20 +8,26 @@ import { getCommunityBySlug, isMember } from "../../../../plugins/community/src/
 import { listNotifications } from "../../../../plugins/community/src/notifications";
 import { getPrefs } from "../../../../plugins/community/src/email";
 import { listCategories } from "../../../../plugins/community/src/feed";
+import { sharedCached } from "../../../../plugins/community/src/shared-cache";
 export const prerender = false;
 const community = await getCommunityBySlug(Astro.params.slug ?? COMMUNITY_SLUG);
 const user = viewerUser(Astro.locals);
 if (!community) return new Response("Not found", { status: 404 });
 if (!user) return Astro.redirect(`/community/${community.slug}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`);
-const member = await isMember(community.id, user.id);
-if (!member) return Astro.redirect(`/community/${community.slug}`);
 const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
-const { items, total, pages } = await listNotifications(user.id, page);
-const prefs = await getPrefs(user.id);
-const categories = await listCategories().catch(() => []);
+// Kontrak B: one parallel wave instead of 4 sequential round trips.
+const [member, notif, prefs, categories, bundle] = await Promise.all([
+  isMember(community.id, user.id),
+  listNotifications(user.id, page),
+  getPrefs(user.id),
+  sharedCached("categories", () => listCategories()).catch(() => []),
+  viewerBundleFor(Astro.locals),
+]);
+if (!member) return Astro.redirect(`/community/${community.slug}`);
+const { items, total, pages } = notif;
 const ago = displayDate;
 ---
-<CommunityLayout title="Notifications" community={community} isMember={member} role={user.role ?? 0} activeTab="none" rail={false}>
+<CommunityLayout viewerBundle={bundle} title="Notifications" community={community} isMember={member} role={user.role ?? 0} activeTab="none" rail={false}>
   <h2 class="nt__title">Notifications</h2>
   {items.length === 0
     ? <p class="nt__empty">No notifications yet. <a href={`/community/${community.slug}`}>Browse the feed</a> to get started.</p>

@@ -8,6 +8,7 @@ import {
   type TierSlot,
 } from "./rules";
 import { getDb, logAdmin } from "./store";
+import { purgeShared, sharedCached } from "./shared-cache";
 import { tierExperienceBenefits, type TierQuotas } from "./tier-experience";
 
 const TABLES: Record<ResourceKind, string> = {
@@ -63,8 +64,10 @@ export function resourceGateRow(kind: ResourceKind, r: any): ResourceGateRow {
   } as ResourceGateRow;
 }
 
-export async function listResources(): Promise<ResourceList> {
-  const db = await getDb();
+export async function listResources(
+  dbOverride?: Awaited<ReturnType<typeof getDb>>,
+): Promise<ResourceList> {
+  const db = dbOverride ?? (await getDb());
   const [courses, modules, lessons, quests, events, categories, posts, quotaRow] = await Promise.all([
     db.prepare(`SELECT id, title, gate_tier, gate_level, gate_mode, status FROM community_courses
       WHERE community_id = ? ORDER BY sort_order, created_at`).bind(COMMUNITY_ID).all<any>(),
@@ -124,6 +127,12 @@ export interface ResourceGateInput {
 
 /** Set one resource's gate. Module/lesson/post accept gate_tier null
  *  (inherit). gate_tier is the one stored audience (D6). */
+let gateBulkDepth = 0;
+async function purgeBenefits(): Promise<void> {
+  if (gateBulkDepth === 0)
+    await purgeShared(["plan-benefits"]).catch(() => {});
+}
+
 export async function setResourceGate(
   kind: ResourceKind, id: string, input: ResourceGateInput, actor = "admin", reason = "",
 ): Promise<ResourceGateRow> {
@@ -148,6 +157,7 @@ export async function setResourceGate(
     }
     await logAdmin(actor, "gate.set", `${kind}:${id}`,
       gate.gate_mode === "inherit" ? "inherit" : `${gate.gate_tier} level ${gate.gate_level}`, reason);
+    await purgeBenefits();
     return { kind, id, title: "", gate_tier: gate.gate_tier, gate_level: gate.gate_level, gate_mode: gate.gate_mode };
   }
   if (kind === "quest" || kind === "event") {
@@ -156,6 +166,7 @@ export async function setResourceGate(
       `UPDATE ${table} SET gate_tier = ?, gate_level = ? WHERE id = ?`,
     ).bind(tier, level, id).run();
     await logAdmin(actor, "gate.set", `${kind}:${id}`, `${tier} level ${level}`, reason);
+    await purgeBenefits();
     return { kind, id, title: "", gate_tier: tier, gate_level: level, gate_mode: "custom" };
   }
   if (kind === "category") {
@@ -165,6 +176,7 @@ export async function setResourceGate(
     ).bind(tier, level, input.gate_read_only ? 1 : 0, id).run();
     await logAdmin(actor, "gate.set", `category:${id}`,
       `${tier} level ${level}${input.gate_read_only ? " read-only" : ""}`, reason);
+    await purgeBenefits();
     return { kind, id, title: "", gate_tier: tier, gate_level: level, read_only: !!input.gate_read_only };
   }
   // post: null audience = inherit category gate.
@@ -172,6 +184,7 @@ export async function setResourceGate(
     .bind(input.gate_tier ?? null, input.gate_tier ? level : 0, id).run();
   await logAdmin(actor, "gate.set", `post:${id}`,
     input.gate_tier ? `${input.gate_tier} level ${level}` : "inherit category", reason);
+  await purgeBenefits();
   return { kind, id, title: "", gate_tier: input.gate_tier ?? null, gate_level: level };
 }
 
@@ -180,14 +193,131 @@ export async function bulkSetResourceGate(
   items: { kind: ResourceKind; id: string }[], input: ResourceGateInput, actor = "admin", reason = "",
 ): Promise<{ count: number }> {
   let count = 0;
-  for (const item of items.slice(0, 500)) {
-    await setResourceGate(item.kind, item.id, input, actor, reason);
-    count++;
+  gateBulkDepth++;
+  try {
+    for (const item of items.slice(0, 500)) {
+      await setResourceGate(item.kind, item.id, input, actor, reason);
+      count++;
+    }
+  } finally {
+    gateBulkDepth--;
   }
+  await purgeBenefits();
   return { count };
 }
 
-/** Derived benefits only (Plans/checkout pages). */
-export async function planBenefits(): Promise<Record<TierSlot, DerivedBenefits>> {
-  return (await listResources()).benefits;
+/** Derived benefits only (Plans/checkout pages). Kontrak B: ONE
+ *  aggregate statement (kind x audience-rank buckets) + shared
+ *  cache TTL 300s, purged on gate/quota change. Previously this
+ *  ran listResources(): 8 unbounded queries reading every
+ *  course/module/lesson/quest/event/category/post row into JS to
+ *  count them. Bucket semantics replicate resourceGateRow +
+ *  derivedBenefits exactly (custom-only module/lesson, parent-rank
+ *  skip, post stricter-of + stored-null skip + recent-200 cap,
+ *  past-event skip, published-only); names stay empty because no
+ *  benefit surface reads them (counts/levelGated/experience only).
+ *  listResources() remains the Manage matrix door. */
+// SQL mirror of rules.audienceRank (free 0, member/standard 1,
+// premium 2, vip 3) for the aggregate buckets below.
+const AUDIENCE_RANK_SQL = (col: string) =>
+  `(CASE WHEN ${col} = 'vip' THEN 3 WHEN ${col} = 'premium' THEN 2
+         WHEN ${col} = 'free' OR ${col} IS NULL THEN 0 ELSE 1 END)`;
+export async function planBenefits(
+  dbOverride?: Awaited<ReturnType<typeof getDb>>,
+): Promise<Record<TierSlot, DerivedBenefits>> {
+  if (dbOverride) return loadPlanBenefits(dbOverride);
+  return sharedCached("plan-benefits", () => loadPlanBenefits());
+}
+async function loadPlanBenefits(
+  dbOverride?: Awaited<ReturnType<typeof getDb>>,
+): Promise<Record<TierSlot, DerivedBenefits>> {
+  const db = dbOverride ?? (await getDb());
+  const now = new Date().toISOString();
+  const rows = await db.prepare(
+    `WITH buckets AS (
+       SELECT kind, rank, COUNT(*) AS n, MAX(level > 1) AS level_gated FROM (
+         SELECT 'course' AS kind,
+                ${AUDIENCE_RANK_SQL("COALESCE(gate_tier, 'member')")} AS rank,
+                COALESCE(gate_level, 0) AS level
+           FROM community_courses
+          WHERE community_id = ? AND status = 'published'
+            AND COALESCE(gate_mode, 'custom') != 'inherit'
+         UNION ALL
+         SELECT 'module',
+                ${AUDIENCE_RANK_SQL("COALESCE(m.gate_tier, 'member')")},
+                COALESCE(m.gate_level, 0)
+           FROM community_modules m
+           JOIN community_courses c ON c.id = m.course_id
+          WHERE m.community_id = ? AND c.status = 'published'
+            AND COALESCE(m.gate_mode, 'custom') != 'inherit'
+            AND ${AUDIENCE_RANK_SQL("COALESCE(c.gate_tier, 'member')")}
+                < ${AUDIENCE_RANK_SQL("COALESCE(m.gate_tier, 'member')")}
+         UNION ALL
+         SELECT 'lesson',
+                ${AUDIENCE_RANK_SQL("COALESCE(l.gate_tier, 'member')")},
+                COALESCE(l.gate_level, 0)
+           FROM community_lessons l
+           JOIN community_courses c ON c.id = l.course_id
+           LEFT JOIN community_modules m ON m.id = l.module_id
+          WHERE l.community_id = ? AND c.status = 'published'
+            AND COALESCE(l.gate_mode, 'custom') != 'inherit'
+            AND (CASE WHEN m.id IS NOT NULL
+                        AND COALESCE(m.gate_mode, 'custom') = 'custom'
+                      THEN ${AUDIENCE_RANK_SQL("COALESCE(m.gate_tier, 'member')")}
+                      ELSE ${AUDIENCE_RANK_SQL("COALESCE(c.gate_tier, 'member')")} END)
+                < ${AUDIENCE_RANK_SQL("COALESCE(l.gate_tier, 'member')")}
+         UNION ALL
+         SELECT 'quest', ${AUDIENCE_RANK_SQL("COALESCE(gate_tier, 'member')")},
+                COALESCE(gate_level, 0)
+           FROM community_quests
+          WHERE community_id = ? AND status = 'published'
+         UNION ALL
+         SELECT 'event', ${AUDIENCE_RANK_SQL("COALESCE(gate_tier, 'member')")},
+                COALESCE(gate_level, 0)
+           FROM community_events
+          WHERE community_id = ? AND status = 'published'
+            AND (ends_at IS NULL OR ends_at > ?)
+         UNION ALL
+         SELECT 'category', ${AUDIENCE_RANK_SQL("COALESCE(gate_tier, 'free')")},
+                COALESCE(gate_level, 0)
+           FROM community_categories WHERE community_id = ?
+         UNION ALL
+         SELECT 'post',
+                MAX(${AUDIENCE_RANK_SQL("p.gate_tier")}, ${AUDIENCE_RANK_SQL("c.gate_tier")}),
+                COALESCE(p.gate_level, 0)
+           FROM (SELECT * FROM community_posts
+                  WHERE community_id = ? AND status = 'published'
+                    AND deleted_at IS NULL
+                  ORDER BY created_at DESC LIMIT 200) p
+           LEFT JOIN community_categories c ON c.id = p.category_id
+          WHERE p.gate_tier IS NOT NULL
+       ) GROUP BY kind, rank
+     ), quota AS (
+       SELECT quota_standard, quota_premium, quota_vip
+         FROM community WHERE id = ?
+     )
+     SELECT b.kind, b.rank, b.n, b.level_gated,
+            q.quota_standard, q.quota_premium, q.quota_vip
+       FROM quota q LEFT JOIN buckets b ON 1 = 1`,
+  ).bind(COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID,
+    COMMUNITY_ID, now, COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID)
+    .all<{ kind: ResourceKind | null; rank: number | null; n: number | null;
+      level_gated: number | null } & TierQuotas>();
+  const kinds: ResourceKind[] = ["course", "module", "lesson", "quest", "event", "category", "post"];
+  const out = {} as Record<TierSlot, DerivedBenefits>;
+  for (const [slot, maxRank] of [["standard", 1], ["premium", 2], ["vip", 3]] as const) {
+    const counts = Object.fromEntries(kinds.map((k) => [k, 0])) as Record<ResourceKind, number>;
+    const names = Object.fromEntries(kinds.map((k) => [k, [] as string[]])) as Record<ResourceKind, string[]>;
+    const levelGated = Object.fromEntries(kinds.map((k) => [k, false])) as Record<ResourceKind, boolean>;
+    for (const r of rows.results ?? []) {
+      if (!r.kind || r.rank === null || r.rank > maxRank) continue;
+      counts[r.kind] += r.n ?? 0;
+      if (r.level_gated) levelGated[r.kind] = true;
+    }
+    out[slot] = { counts, names, levelGated, experience: [] };
+  }
+  const extra = tierExperienceBenefits(rows.results?.[0] ?? {});
+  for (const slot of ["standard", "premium", "vip"] as const)
+    out[slot].experience = extra[slot];
+  return out;
 }

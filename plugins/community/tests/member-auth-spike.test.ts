@@ -128,7 +128,7 @@ describe("B1 member-auth config contract", () => {
 		expect(options.session.expiresIn).toBe(SESSION_EXPIRES_IN_SECONDS);
 		expect(options.session.expiresIn).toBe(14 * 24 * 60 * 60);
 		expect(options.session.updateAge).toBe(SESSION_UPDATE_AGE_SECONDS);
-		expect(options.session.cookieCache).toEqual({ enabled: false });
+		expect(options.session.cookieCache).toEqual({ enabled: true, maxAge: 30 });
 		expect(options.account.modelName).toBe("ba_account");
 		expect(options.account.encryptOAuthTokens).toBe(true);
 		expect(options.verification.modelName).toBe("ba_verification");

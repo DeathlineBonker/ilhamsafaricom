@@ -79,9 +79,13 @@ export interface CheckoutPreview {
 export async function previewCommunityOrder(
   userId: string, slot: TierSlot, offer: OfferRow,
   mode: "scheduled" | "immediate" = "scheduled", now = new Date(),
+  // Kontrak B: checkout page already loaded current plan + offers;
+  // passing them skips both refetches (previously 2 previews on a
+  // downgrade re-read entitlement + offers twice more).
+  known: { current?: ResolvedPlan; offers?: OfferRow[] } = {},
 ): Promise<CheckoutPreview> {
-  const current = await memberEntitlement(userId);
-  const offers = await listOffers(true);
+  const current = known.current ?? await memberEntitlement(userId);
+  const offers = known.offers ?? await listOffers(true);
   const transition = planTransition(current, {
     tier: slot, duration_days: offer.duration_days, price_idr: offer.price_idr, mode,
     old_daily_price: dailyPrice(current.price_idr, current.duration_days)

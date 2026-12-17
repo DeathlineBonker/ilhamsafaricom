@@ -10,7 +10,7 @@ import {
   PAYMENT_METHODS, availableMethods, isBankTransferMethod, isPaymentTeam, parseMethodPrefs,
   parseSnapshot, resolveReturnUrl, type PaymentMethod,
 } from "./api";
-import { getOrder, paymentSettings, type Order } from "./orders";
+import { buyerPaymentSettings, getOrder, type Order } from "./orders";
 import { verifyGuestToken } from "./public";
 import { formatIdr } from "./format";
 
@@ -53,11 +53,11 @@ const expiresLabel = view ? new Date(view.expires_at).toLocaleString("en-GB", {
   timeZone: "Asia/Makassar", day: "numeric", month: "short", year: "numeric",
   hour: "2-digit", minute: "2-digit",
 }) + " WITA" : "";
-const settings = view ? await paymentSettings().catch(() => null) : null;
+const settings = view ? await buyerPaymentSettings().catch(() => null) : null;
 const methods: PaymentMethod[] = settings ? availableMethods(
   { bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured,
-    xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured,
-    stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured },
+    xenditConfigured: false, mayarConfigured: false,
+    stripeConfigured: false, singapayConfigured: false },
   parseMethodPrefs(settings.disabledMethods, settings.methodOrder)) : [];
 const bank = settings
   ? { configured: settings.bankConfigured, name: settings.bankName,

@@ -96,11 +96,11 @@ describe("schema_version gate", () => {
       },
     };
     await ensureSchema(db);
-    // Meta create + version select + idempotent community/tier seed only;
-    // no DDL waves, no backfill. The seed heals a current-version
-    // database whose community row is missing.
-    expect(statements.length).toBe(6);
-    expect(statements.some((q) => q.includes("INSERT OR IGNORE INTO community ("))).toBe(true);
+    // Kontrak B: current version = ONE version SELECT, zero writes.
+    // Seed/DDL run only when the schema is behind (boot/migration),
+    // never on the steady-state read path.
+    expect(statements.length).toBe(1);
+    expect(statements[0]).toContain("SELECT value FROM community_schema_meta");
     expect(statements.some((q) => q.includes("community_point_events"))).toBe(false);
     __resetSchemaReadyForTests();
   });

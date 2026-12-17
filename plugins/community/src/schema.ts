@@ -348,17 +348,29 @@ async function seedCommunity(db: D1DatabaseLike): Promise<void> {
 }
 
 export function ensureSchema(db: D1DatabaseLike): Promise<void> {
+  // Kontrak B: the steady-state read path writes NOTHING. A cold
+  // isolate pays one version SELECT; DDL + seed run only when the
+  // schema is actually behind (fresh/behind database = boot/migration
+  // work, still self-healing, never per-render). Previously every
+  // cold isolate paid CREATE + SELECT + 4 seed INSERTs before its
+  // first read, contending with readers on single-threaded D1.
+  // A current-version database whose community row was deleted now
+  // fails loud (community unavailable) instead of silently healing
+  // on a read -- that is the declared trade.
   ready ??= (async () => {
+    let version = 0;
+    try {
+      const versionRow = await db
+        .prepare("SELECT value FROM community_schema_meta WHERE key = 'schema_version'")
+        .first<{ value: string }>();
+      version = Number(versionRow?.value ?? 0);
+    } catch {
+      version = 0; // meta table absent: fresh database, full path below
+    }
+    if (version >= SCHEMA_VERSION) return;
     await db.prepare(
       "CREATE TABLE IF NOT EXISTS community_schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     ).run();
-    const versionRow = await db
-      .prepare("SELECT value FROM community_schema_meta WHERE key = 'schema_version'")
-      .first<{ value: string }>();
-    if (Number(versionRow?.value ?? 0) >= SCHEMA_VERSION) {
-      await seedCommunity(db);
-      return;
-    }
     // Two parallel waves: tables first, then indexes. Index DDL is NOT
     // independent of its table — firing everything at once raced index
     // creation ahead of the new community_events/community_rsvps tables

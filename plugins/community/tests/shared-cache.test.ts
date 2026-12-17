@@ -55,3 +55,75 @@ describe("shared cache", () => {
     expect(await sharedCached("categories", async () => [1, 2], null)).toEqual([1, 2]);
   });
 });
+
+import { purgeShared, requestMemo } from "../src/shared-cache";
+
+describe("Kontrak B shared cache hardening", () => {
+  test("TTL is 300s", () => {
+    expect(SHARED_CACHE_TTL_SECONDS).toBe(300);
+  });
+  test("single-flight: concurrent misses share one loader", async () => {
+    clearSharedMemo();
+    const { kv } = fakeKv();
+    let calls = 0;
+    const load = async () => {
+      calls++;
+      await new Promise((r) => setTimeout(r, 20));
+      return { n: calls };
+    };
+    const [a, b, c] = await Promise.all([
+      sharedCached("tiers", load, kv),
+      sharedCached("tiers", load, kv),
+      sharedCached("tiers", load, kv),
+    ]);
+    expect(calls).toBe(1);
+    expect(a).toEqual(b);
+    expect(b).toEqual(c);
+  });
+  test("KV write rides waitUntil, render does not await it", async () => {
+    clearSharedMemo();
+    let putDone = false;
+    const kv: SharedKv = {
+      async get() { return null; },
+      async put() {
+        await new Promise((r) => setTimeout(r, 30));
+        putDone = true;
+      },
+    };
+    const deferred: Promise<unknown>[] = [];
+    const value = await sharedCached("offers", async () => [1], kv,
+      { waitUntil: (p) => deferred.push(p) });
+    expect(value).toEqual([1]);
+    expect(putDone).toBe(false);
+    expect(deferred).toHaveLength(1);
+    await Promise.all(deferred);
+    expect(putDone).toBe(true);
+  });
+  test("purge drops memo + KV so owner change is immediate", async () => {
+    clearSharedMemo();
+    const { kv, store } = fakeKv();
+    (kv as SharedKv).delete = async (key) => { store.delete(key); };
+    let calls = 0;
+    const load = async () => ++calls;
+    expect(await sharedCached("tiers", load, kv)).toBe(1);
+    expect(await sharedCached("tiers", load, kv)).toBe(1);
+    await purgeShared(["tiers"], kv);
+    expect(store.has(sharedCacheKey("tiers"))).toBe(false);
+    expect(await sharedCached("tiers", load, kv)).toBe(2);
+  });
+  test("request memo: once per locals+key, failure does not poison", async () => {
+    const locals = {};
+    let calls = 0;
+    const fn = async () => ++calls;
+    expect(await requestMemo(locals, "bundle:u1", fn)).toBe(1);
+    expect(await requestMemo(locals, "bundle:u1", fn)).toBe(1);
+    expect(await requestMemo({}, "bundle:u1", fn)).toBe(2);
+    let fails = 0;
+    const flaky = async () => {
+      if (++fails === 1) throw new Error("boom");
+      return "ok";
+    };
+    await expect(requestMemo(locals, "flaky", flaky)).rejects.toThrow("boom");
+    expect(await requestMemo(locals, "flaky", flaky)).toBe("ok");
+  });
+});

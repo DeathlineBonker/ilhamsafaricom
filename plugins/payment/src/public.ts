@@ -23,7 +23,8 @@ import {
   applySingaPayWebhook, applyStripeEvent, applyXenditCallback,
   checkPayments, configurePaymentCore, createOrderForProduct,
   drainCashierEmailQueue, getOrder, getOrderForBuyer, getSellerOrderRow,
-  listOrders, listSellerOrderRows, paymentSettings, selectOrderMethod,
+  listOrders, listSellerOrderRows, paymentSettings, paymentSiteOrigin,
+  selectOrderMethod,
   setCashierEmailTransport, submitPaymentProof, testConnection,
   uploadProofForOrder, verifyGuestToken, writeCashierSettings,
   type BuyerAuth, type Order, type PaymentCoreDeps,
@@ -205,7 +206,7 @@ export async function createOrder(
   });
   const path = payPath(order.id, order.guest_token);
   const origin = deps.origin
-    ?? (await paymentSettings().catch(() => null))?.siteOrigin ?? "";
+    ?? (await paymentSiteOrigin().catch(() => ""));
   return {
     orderId: order.id,
     payUrl: origin ? `${origin.replace(/\/$/, "")}${path}` : path,

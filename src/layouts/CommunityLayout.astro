@@ -1,6 +1,6 @@
 ---
 import { isStaffRole } from "../../plugins/community/src/constants";
-import { viewerUser } from "../lib/identity";
+import { viewerBundleFor, viewerUser } from "../lib/identity";
 import { isActiveMember as isActiveMemberOf } from "../../plugins/community/src/identity";
 // Community shell: one identity (top-left), one search, notifications,
 // account menu; member tabs only (staff tools live in the account menu);
@@ -10,12 +10,11 @@ import Base from "./Base.astro";
 import type { Community } from "../../plugins/community/src/rules";
 import { gateContext, listOffers, listTiers, type GateContext } from "../../plugins/community/src/tiers";
 import { canReadInside, joinPricePromise } from "../../plugins/community/src/rules";
-import { railData, viewerMembership } from "../../plugins/community/src/store";
+import { makeDefer, railData, type ViewerBundle } from "../../plugins/community/src/store";
 import { leaderboard } from "../../plugins/community/src/gamification";
 import { robotsFor } from "../../plugins/community/src/seo";
 import { pendingCounts } from "../../plugins/community/src/feed";
-import { actorContext, isModeratorActor } from "../../plugins/community/src/admin-team";
-import { unreadCount } from "../../plugins/community/src/notifications";
+import { isModeratorActor } from "../../plugins/community/src/admin-team";
 import { longDate } from "../../plugins/community/src/dates";
 import { TIER_LABELS } from "../../plugins/community/src/rules";
 import { sharedCached } from "../../plugins/community/src/shared-cache";
@@ -44,8 +43,11 @@ interface Props {
   // them skips a duplicate viewerMembership query per render.
   viewerStatus?: string | null;
   viewerIsOwner?: boolean;
+  // Page already loaded the bundle (request memo makes this the
+  // same object either way; passing it skips even the memo lookup).
+  viewerBundle?: ViewerBundle | null;
 }
-const { title, community, memberCount, isMember: isMemberProp, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd, image, hideRailMobile = false, focus = false, gateCtx, viewerStatus: viewerStatusProp, viewerIsOwner } = Astro.props;
+const { title, community, memberCount, isMember: isMemberProp, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd, image, hideRailMobile = false, focus = false, gateCtx, viewerStatus: viewerStatusProp, viewerIsOwner, viewerBundle: viewerBundleProp } = Astro.props;
 // Entitlement: private community meta never carries page content (post body,
 // course copy) into OG/description, even for a signed-in member view.
 // Better Auth cutover: shell identity is the resolved viewer
@@ -57,26 +59,43 @@ const shellUser = viewerUser(Astro.locals);
 const personId = shellUser?.id ?? null;
 const effectiveRole = shellUser?.role ?? role;
 const isPrivate = community.visibility === "private";
+const defer = makeDefer(Astro.locals);
+// Kontrak B viewer bundle: ONE statement for membership + plan +
+// points + unread + moderator categories + owner (request-memoised,
+// shared with the page). It replaces gateContext's plan load +
+// viewerMembership + unreadCount + actorContext here.
+const bundle = viewerBundleProp !== undefined
+  ? viewerBundleProp
+  : await viewerBundleFor(Astro.locals);
 const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, railJoinPrice] = await Promise.all([
-  // Rail + board are identical for every viewer: 60s shared KV cache
-  // instead of 4 D1 statements per member render (HTML unchanged).
-  rail ? sharedCached("rail", () => railData(memberCount)) : Promise.resolve(null),
-  rail ? sharedCached("board30d5", () => leaderboard("30d", 5)).catch(() => []) : Promise.resolve([]),
-  gateCtx ? Promise.resolve(gateCtx) : gateContext(personId, { overrides: false }),
-  viewerStatusProp !== undefined
-    ? Promise.resolve({ status: viewerStatusProp, is_owner: viewerIsOwner ? 1 : 0 })
-    : personId ? viewerMembership(personId).catch(() => null) : Promise.resolve(null),
+  // Rail + board are identical for every viewer: shared KV cache
+  // TTL 300s instead of D1 statements per member render.
+  rail ? sharedCached("rail", () => railData(memberCount), undefined, { waitUntil: defer }) : Promise.resolve(null),
+  rail ? leaderboard("30d", 5).catch(() => []) : Promise.resolve([]),
+  gateCtx ? Promise.resolve(gateCtx)
+    : gateContext(personId, { overrides: false, bundle }),
+  Promise.resolve(viewerStatusProp !== undefined
+    ? { status: viewerStatusProp, is_owner: viewerIsOwner ? 1 : 0,
+        joined_at: bundle?.joined_at ?? undefined }
+    : bundle
+      ? { status: bundle.status, is_owner: bundle.is_owner,
+          joined_at: bundle.joined_at ?? undefined }
+      : null),
   // Slice 4: staff see queue badges on the tabs where they act.
   !focus && isStaffRole(effectiveRole)
     ? pendingCounts().catch(() => ({ moderation: 0, quests: 0 }))
     : Promise.resolve({ moderation: 0, quests: 0 }),
-  !focus && personId ? unreadCount(personId) : Promise.resolve(0),
-  !focus && personId ? actorContext(personId, effectiveRole,
-    community.owner_user_id ?? undefined).catch(() => null) : Promise.resolve(null),
+  Promise.resolve(!focus && bundle ? bundle.unread : 0),
+  Promise.resolve(!focus && personId && bundle
+    ? { userId: personId, role: effectiveRole,
+        isOwner: bundle.is_owner === 1
+          || (!!community.owner_user_id && community.owner_user_id === personId),
+        moderatorCategories: bundle.moderatorCategories }
+    : null),
   // Rail join price: the one promise from sold ladder + offers
   // (joinPricePromise, same as About/Plans), shared-cached.
   !isMemberProp && !focus && activeTab !== "plans" ? sharedCached("join-price", async () =>
-    joinPricePromise(await listTiers(), await listOffers(true))).catch(() => "") : Promise.resolve(""),
+    joinPricePromise(await listTiers(), await listOffers(true)), undefined, { waitUntil: defer }).catch(() => "") : Promise.resolve(""),
   // Perf Stage C: bell items / referral / prefs are lazy — loaded
   // from /api/community/shell on first open, not on every render.
 ]);
@@ -741,6 +760,57 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     }, { rootMargin: "200px" });
     document.querySelectorAll("article.post[data-post-href], a[href*='/feed/']")
       .forEach((el) => io.observe(el));
+  })();
+  // Kontrak B tab prefetch: the 8 community tabs warm before the
+  // click (route cache for anon, shared caches + isolate for
+  // members). Hover/focus/touch intent always warms (explicit,
+  // like post prefetch); viewport/idle warming of every visible
+  // tab is gated on Save-Data/2G and capped at 2 concurrent.
+  (() => {
+    const warmed = new Set<string>();
+    const queue: string[] = [];
+    let active = 0;
+    const warm = (href: string) => {
+      if (warmed.has(href) || href === location.pathname) return;
+      warmed.add(href);
+      queue.push(href);
+      pump();
+    };
+    const pump = () => {
+      while (active < 2 && queue.length) {
+        const href = queue.shift()!;
+        active++;
+        void fetch(href, { credentials: "same-origin", priority: "low" } as RequestInit)
+          .then((r) => r.body?.cancel())
+          .catch(() => null)
+          .finally(() => { active--; pump(); });
+      }
+    };
+    const tabHref = (e: Event) => {
+      const a = (e.target as HTMLElement).closest?.("a.cm__tab") as HTMLAnchorElement | null;
+      if (!a) return null;
+      const url = new URL(a.href, location.href);
+      return url.origin === location.origin ? url.pathname : null;
+    };
+    const onIntent = (e: Event) => {
+      const href = tabHref(e);
+      if (href) warm(href);
+    };
+    document.addEventListener("pointerover", onIntent, { passive: true });
+    document.addEventListener("focusin", onIntent);
+    document.addEventListener("touchstart", onIntent, { passive: true });
+    const conn = (navigator as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (conn?.saveData || /(^|-)2g$/.test(conn?.effectiveType ?? "")) return;
+    const idle = (fn: () => void) => {
+      const ric = (window as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void })
+        .requestIdleCallback;
+      if (ric) ric(fn, { timeout: 3000 }); else setTimeout(fn, 500);
+    };
+    idle(() => {
+      if (document.hidden) return;
+      document.querySelectorAll<HTMLAnchorElement>("a.cm__tab")
+        .forEach((a) => warm(new URL(a.href, location.href).pathname));
+    });
   })();
   const closePost = () => { if (postModal?.open) postModal.close(); };
   let expectedPopstates = 0;

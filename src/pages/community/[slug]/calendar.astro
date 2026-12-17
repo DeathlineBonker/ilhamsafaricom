@@ -4,7 +4,7 @@
 // list view rail returns with event cards. Modal: cover, time, tz,
 // ADD TO CALENDAR, RSVP (our extra). Tier-gated at content level.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { listEvents } from "../../../../plugins/community/src/events";
@@ -48,10 +48,11 @@ const viewHref = (v: string) =>
   `${COMMUNITY_PATH}/calendar?month=${monthKey}${v === "list" ? "&cv=list" : ""}`;
 const todayKey = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Makassar",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
 
+const bundle = await viewerBundleFor(Astro.locals);
 const [memberCount, events, ctx] = await Promise.all([
   countMembers(community.id),
   listEvents(user?.id ?? null),
-  gateContext(user?.id ?? null),
+  gateContext(user?.id ?? null, { bundle }),
 ]);
 const gateOf = (e: (typeof events)[number]) => gateForResource(e);
 const unlocked = events.map((e) => {
@@ -84,7 +85,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   !isStaff && e.my_rsvp !== "going" && eventFull(e.capacity, e.going_count);
 ---
 
-<CommunityLayout title="Calendar" community={community} memberCount={memberCount}
+<CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={snapshot.isOwner || bundle?.is_owner === 1} title="Calendar" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="calendar" rail={view === "list"}>
   <div class="cal-card">
     <div class="cal-head">

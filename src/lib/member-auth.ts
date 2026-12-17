@@ -280,9 +280,12 @@ export function memberAuthOptions(
 			modelName: MEMBER_AUTH_TABLES.session,
 			expiresIn: SESSION_EXPIRES_IN_SECONDS,
 			updateAge: SESSION_UPDATE_AGE_SECONDS,
-			// Cookie cache OFF (contract §6): ban/revoke must bite
-			// immediately; D1 read cost is measured before any cache.
-			cookieCache: { enabled: false },
+			// Cookie cache 30s (Kontrak B, Henry approved): saves the
+			// session D1 read on every member page/API. Community ban
+			// still bites immediately -- membership status is checked
+			// from the snapshot on every surface; only session
+			// recognition itself can lag <=30s after revoke.
+			cookieCache: { enabled: true, maxAge: 30 },
 		},
 		account: {
 			modelName: MEMBER_AUTH_TABLES.account,

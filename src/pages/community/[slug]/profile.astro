@@ -1,15 +1,14 @@
 ---
 // Own profile: one identity card, nothing else competing (Skool pattern).
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { TIER_LABELS, avatarUrlFromIdentity, type TierSlot } from "../../../../plugins/community/src/rules";
-import { memberActivityCounts, memberLevel } from "../../../../plugins/community/src/gamification";
-import { memberTier } from "../../../../plugins/community/src/tiers";
-import { countMembers, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
+import { TIER_LABELS, avatarUrlFromIdentity, levelProgress, type TierSlot } from "../../../../plugins/community/src/rules";
+import { memberActivityCounts } from "../../../../plugins/community/src/gamification";
+import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { referralStats } from "../../../../plugins/community/src/referral";
 
 const { slug } = Astro.params;
@@ -23,20 +22,21 @@ const memberStatus = snapshot.status;
 const isActiveMember = snapshot.isActiveMember;
 const referral = isActiveMember ? await referralStats(user.id).catch(() => null) : null;
 const referralLink = referral?.code ? `${Astro.url.origin}${COMMUNITY_PATH}/join?ref=${referral.code}` : "";
-const [memberCount, level, tier, viewer, activity] = await Promise.all([
+const [memberCount, viewer, activity] = await Promise.all([
   countMembers(community.id),
-  memberLevel(user.id),
-  memberTier(user.id),
-  viewerMembership(user.id).catch(() => null),
+  viewerBundleFor(Astro.locals),
   memberActivityCounts(user.id).catch(() => ({ posts: 0, comments: 0 })),
 ]);
+// Level + tier from the bundle (layout gate materializes the plan).
+const level = levelProgress(viewer?.status === "active" ? viewer.points : 0);
+const tier = viewer?.tier ?? "standard";
 const name = user.name || user.email || "Member";
 const joinedLabel = viewer?.joined_at
   ? longDate(viewer.joined_at)
   : "";
 ---
 
-<CommunityLayout title="Profile" community={community} memberCount={memberCount}
+<CommunityLayout viewerBundle={viewer} viewerStatus={memberStatus} viewerIsOwner={snapshot.isOwner || viewer?.is_owner === 1} title="Profile" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false}>
   <section class="profile-card">
     <Avatar name={name} avatarUrl={avatarUrlFromIdentity(user)} size={112} level={level.level} />
