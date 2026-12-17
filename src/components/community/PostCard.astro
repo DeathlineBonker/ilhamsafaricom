@@ -42,7 +42,7 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
     {viewerId
       ? <button type="button" class="post__avatar" data-author={post.author_id} aria-label={`View ${post.author_name || "Member"} profile`}><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={38} level={levelForPoints(post.author_points ?? 0)} /></button>
       : <span class="post__avatar"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={38} level={levelForPoints(post.author_points ?? 0)} /></span>}
-    <span>
+    <span class="post__who">
       {viewerId
         ? <button type="button" class="post__author" data-author={post.author_id}>{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</button>
         : <span class="post__author">{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</span>}
@@ -139,7 +139,8 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
   .post--pinned .post__menu{right:6px}
   .post__head{padding-right:52px;min-width:0}
   .post--pinned .post__head{padding-right:132px}
-  .post__head>span{min-width:0;flex:1 1 auto}
+  .post__head>.post__who{min-width:0;flex:1 1 auto;text-align:left}
+  .post__head>.post__avatar{flex:none}
   .post__author{max-width:100%;overflow-wrap:anywhere}
   .post__meta{overflow-wrap:anywhere}
   button.post__avatar{width:44px;height:44px;min-width:44px;min-height:44px;display:grid;place-items:center;flex:none;box-sizing:border-box}

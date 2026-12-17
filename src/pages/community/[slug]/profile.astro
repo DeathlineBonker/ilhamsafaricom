@@ -15,7 +15,11 @@ const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
-const user = Astro.locals.user;
+const viewerIdentity = Astro.locals.viewer;
+const user = Astro.locals.user ?? (viewerIdentity ? {
+  id: viewerIdentity.personId, email: viewerIdentity.email, name: viewerIdentity.name,
+  role: viewerIdentity.effectiveRole, avatarUrl: viewerIdentity.avatarUrl,
+} : null);
 if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/profile`)}`);
 const gate = await membershipGate(community.id, user.id);
 await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
