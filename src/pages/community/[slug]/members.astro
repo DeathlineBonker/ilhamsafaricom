@@ -73,8 +73,7 @@ const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner: snapshot.i
   ) : (
     <div class="cm-card">
       {members.map((m) => {
-        // staff_role: display-only label mirror, never authority (Kontrak D).
-    const label = directoryRoleLabel(m.is_owner, m.staff_role);
+        const label = directoryRoleLabel(m.is_owner, m.live_role);
         return (
           <button type="button" class="row" data-member={m.user_id}>
             <Avatar name={m.display_name} avatarUrl={m.avatar_url} size={46} level={levelForPoints(m.points)} />
@@ -103,8 +102,7 @@ const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner: snapshot.i
     </nav>
   )}
   {members.map((m) => {
-    // staff_role: display-only label mirror, never authority (Kontrak D).
-    const label = directoryRoleLabel(m.is_owner, m.staff_role);
+    const label = directoryRoleLabel(m.is_owner, m.live_role);
     const level = levelForPoints(m.points);
     const toNext = pointsToNextLevel(m.points);
     return (

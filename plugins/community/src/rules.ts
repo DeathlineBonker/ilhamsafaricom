@@ -45,11 +45,10 @@ export interface MemberRow {
   tier_expires_at?: string | null;
   pending_tier?: string | null;
   pending_starts_at?: string | null;
-  /** Display-only label mirror (Kontrak D); never authority. */
-  staff_role?: number;
+  /** Live EmDash role for the Admin label; never authority here. */
+  live_role?: number;
   is_owner?: number;
-  /** Live admin (EmDash role 50+) or owner, computed server-side
-   *  from live role — never the staff_role mirror (Kontrak D). */
+  /** Live admin (EmDash role 50+) or owner, computed server-side. */
   is_admin?: number;
   trusted: number;
 }
@@ -1638,19 +1637,18 @@ export interface DirectoryMember {
   user_id: string; display_name: string; avatar_url?: string; bio: string; tier: string;
   joined_at: string; points: number; post_count: number;
   comment_count: number; lessons_done: number; is_owner: number;
-  /** Label only: live role substituted by gamification, else mirror. */
-  staff_role: number;
+  /** Label only: live EmDash role, set by gamification. */
+  live_role: number;
 }
-// Skool Members: owner first, then staff as Admin. DISPLAY-ONLY:
-// staffRole here is the label mirror (or a live role the caller
-// substituted); it grants nothing (Kontrak D).
-export function directoryRoleLabel(isOwner: number, staffRole: number): string | null {
+// Skool Members: owner first, then staff as Admin. Display only;
+// liveRole grants nothing by itself (Kontrak D).
+export function directoryRoleLabel(isOwner: number, liveRole: number): string | null {
   if (isOwner === 1) return "(Owner)";
-  if (canRoleNumber(staffRole, "gate.view")) return "(Admin)";
+  if (canRoleNumber(liveRole, "gate.view")) return "(Admin)";
   return null;
 }
-export function isDirectoryAdmin(isOwner: number, staffRole: number): boolean {
-  return isOwner === 1 || canRoleNumber(staffRole, "gate.view");
+export function isDirectoryAdmin(isOwner: number, liveRole: number): boolean {
+  return isOwner === 1 || canRoleNumber(liveRole, "gate.view");
 }
 
 export interface LeaderboardRow {

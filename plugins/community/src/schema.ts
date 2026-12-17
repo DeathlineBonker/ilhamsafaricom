@@ -451,9 +451,6 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // Feed Depth: post image + edited marker (guarded, idempotent).
     await addColumn("community_posts", "image_url", "image_url TEXT NOT NULL DEFAULT ''");
     await addColumn("community_posts", "edited_at", "edited_at TEXT");
-    // Skool parity B: staff role synced onto membership so the Members
-    // directory can truthfully label/filter Admins (no users-table access).
-    await addColumn("community_memberships", "staff_role", "staff_role INTEGER NOT NULL DEFAULT 0");
     // P2: points aggregate (directory reads it instead of SUM over all
     // point events) + upload registry for quota/orphan cleanup.
     await addColumn("community_memberships", "points_total", "points_total INTEGER NOT NULL DEFAULT 0");

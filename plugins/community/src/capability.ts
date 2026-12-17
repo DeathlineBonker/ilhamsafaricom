@@ -4,7 +4,7 @@
 // Contents are parity with behaviour before this table existed, except
 // where the contract names a correction; role-boundary changes are
 // Henry's decision and land as edits to this table only.
-import { isAdminRole, isEditorRole, isStaffRole, SUBSCRIBER_ROLE } from "./constants";
+import { ADMIN_ROLE, EDITOR_ROLE, STAFF_ROLE, SUBSCRIBER_ROLE } from "./constants";
 
 export type Role =
   | "owner" | "admin" | "editor" | "staff" | "moderator" | "member" | "visitor";
@@ -101,9 +101,9 @@ export function capabilityActorFromLegacy(a: {
 }): CapabilityActor {
   const categoryScopes = a.moderatorCategories ?? [];
   const role: Role = a.isOwner ? "owner"
-    : isAdminRole(a.role) ? "admin"
-    : isEditorRole(a.role) ? "editor"
-    : isStaffRole(a.role) ? "staff"
+    : a.role >= ADMIN_ROLE ? "admin"
+    : a.role >= EDITOR_ROLE ? "editor"
+    : a.role >= STAFF_ROLE ? "staff"
     : categoryScopes.length > 0 ? "moderator"
     : a.role >= SUBSCRIBER_ROLE ? "member"
     : "visitor";

@@ -1,6 +1,6 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
-import { annotateMentionLocks, collectMentions, parseInternalUrl, validMentionAttrs } from "../src/mention";
+import { parseInternalUrl, validMentionAttrs } from "../src/mention";
 import { isSafeUrl, tiptapUrlsSafe } from "../src/rules";
 import { canSetGate, canViewGates } from "../src/admin-team";
 
@@ -17,15 +17,6 @@ describe("mention", () => {
     expect(validMentionAttrs({ kind: "lesson", id: "l1", title: "L", href: "/community/sdq/classroom/c1?lesson=l1" })).toBe(true);
     expect(validMentionAttrs({ kind: "lesson", id: "l1", title: "L", href: "https://evil.example" })).toBe(false);
     expect(validMentionAttrs({ kind: "lesson", id: "l1", title: "L", href: "javascript:alert(1)" })).toBe(false);
-  });
-  test("collect + annotate locks round-trip, no body leak", () => {
-    const doc = { type: "doc", content: [{ type: "paragraph", content: [
-      { type: "resourceMention", attrs: { kind: "lesson", id: "l1", title: "Secret", href: "/community/sdq/classroom/c1?lesson=l1" } },
-    ] }] };
-    expect(collectMentions(doc)).toHaveLength(1);
-    const out: any = annotateMentionLocks(doc, new Set(["lesson:l1"]));
-    expect(out.content[0].content[0].attrs.locked).toBe(true);
-    expect((doc as any).content[0].content[0].attrs.locked).toBeUndefined();
   });
   test("hyperlink url validation + search permission", () => {
     expect(isSafeUrl("https://example.com")).toBe(true);

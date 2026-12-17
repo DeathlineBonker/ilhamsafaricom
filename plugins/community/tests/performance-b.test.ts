@@ -54,8 +54,8 @@ describe("viewer bundle: one statement, snapshot-agreeing fields", () => {
     const { raw, db } = await freshDb();
     raw.query("UPDATE community SET owner_user_id = 'person1' WHERE id = 'sdq'").run();
     raw.query(`INSERT INTO community_memberships
-      (id, community_id, user_id, email, status, joined_at, tier, tier_expires_at, points_total, staff_role)
-      VALUES ('sdq:person1', 'sdq', 'person1', 'p@example.com', 'active', ?, 'premium', ?, 42, 0)`)
+      (id, community_id, user_id, email, status, joined_at, tier, tier_expires_at, points_total)
+      VALUES ('sdq:person1', 'sdq', 'person1', 'p@example.com', 'active', ?, 'premium', ?, 42)`)
       .run(now(), iso(30));
     // Heal trigger recomputes points_total on INSERT; set it after.
     raw.query("UPDATE community_memberships SET points_total = 42 WHERE user_id = 'person1'").run();

@@ -50,11 +50,11 @@ async function freshDb() {
   raw.query(`CREATE TABLE users (
     id TEXT PRIMARY KEY, email TEXT, name TEXT,
     role INTEGER NOT NULL DEFAULT 10, disabled INTEGER)`).run();
-  const member = (userId: string, email: string, staffRole = 0, status = "active") =>
+  const member = (userId: string, email: string, _staffRole = 0, status = "active") =>
     raw.query(`INSERT INTO community_memberships
-      (id, community_id, user_id, email, status, joined_at, staff_role)
-      VALUES (?, 'sdq', ?, ?, ?, ?, ?)`)
-      .run(`sdq:${userId}`, userId, email, status, now(), staffRole);
+      (id, community_id, user_id, email, status, joined_at)
+      VALUES (?, 'sdq', ?, ?, ?, ?)`)
+      .run(`sdq:${userId}`, userId, email, status, now());
   const emdashUser = (id: string, email: string, role: number, disabled: number | null = null) =>
     raw.query("INSERT INTO users (id, email, name, role, disabled) VALUES (?, ?, ?, ?, ?)")
       .run(id, email, id, role, disabled);

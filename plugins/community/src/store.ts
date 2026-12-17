@@ -147,8 +147,6 @@ export interface MembershipSnapshot {
   join_mode: string;
   owner_user_id: string | null;
   status: string | null;
-  /** Display-only mirror, kept synced for labels; never authority. */
-  staff_role: number | null;
   ban_kind: string | null;
   profile_avatar: string | null;
   has_profile: number;
@@ -166,13 +164,13 @@ export interface MembershipGateResult {
 }
 
 /** One query for everything the steady-state path needs: membership,
- *  ban tombstone, owner claim state, staff_role, stored avatar. */
+ *  ban tombstone, owner claim state, stored avatar. */
 async function loadMembershipSnapshot(
   db: D1DatabaseLike, communityId: string, personId: string,
 ): Promise<MembershipSnapshot | null> {
   return db.prepare(
     `SELECT c.visibility, c.join_mode, c.owner_user_id, m.status AS status,
-            m.staff_role AS staff_role, b.kind AS ban_kind,
+            b.kind AS ban_kind,
             p.avatar_url AS profile_avatar, (p.user_id IS NOT NULL) AS has_profile
      FROM community c
      LEFT JOIN community_memberships m ON m.community_id = c.id AND m.user_id = ?
@@ -212,12 +210,9 @@ export async function membershipGate(
 /** Sync the Google/provider photo into community_profiles.avatar_url
  *  (insert for a new profile, update only on a non-empty, changed,
  *  https-validated URL — never blank a stored photo, never touch a
- *  member-edited display_name on conflict) and keep the legacy
- *  staff_role mirror truthful. The mirror is DISPLAY-ONLY (Kontrak
- *  D: every decision reads the live role via capability/identity);
- *  it is still written for label surfaces. Existing members only, and
- *  only when something actually differs — steady state zero writes.
- *  `gate` must come from membershipGate for the same community/person. */
+ *  member-edited display_name on conflict). Existing members only,
+ *  steady state zero writes. `gate` must come from membershipGate
+ *  for the same community/person. */
 export async function syncMemberProfile(
   communityId: string,
   user: MemberIdentity,
@@ -228,21 +223,9 @@ export async function syncMemberProfile(
   const row = g.snapshot;
   if (!row || g.blocked || !row.status) return;
   const avatarUrl = avatarUrlFromIdentity(user);
-  const syncStaffRole = user.role !== undefined && row.staff_role !== user.role;
-  const syncProfile = !row.has_profile
-    || (avatarUrl !== "" && row.profile_avatar !== avatarUrl);
-  if (!syncStaffRole && !syncProfile) return;
+  if (row.has_profile && (avatarUrl === "" || row.profile_avatar === avatarUrl)) return;
   const db = await getDb();
-  const writes: Promise<unknown>[] = [];
-  if (syncStaffRole) {
-    writes.push(db.prepare(
-      "UPDATE community_memberships SET staff_role = ? WHERE community_id = ? AND user_id = ? AND staff_role <> ?",
-    ).bind(user.role, communityId, user.id, user.role).run());
-  }
-  if (syncProfile) {
-    writes.push(profileUpsert(db, user, avatarUrl, new Date().toISOString()).run());
-  }
-  await Promise.all(writes);
+  await profileUpsert(db, user, avatarUrl, new Date().toISOString()).run();
 }
 
 function profileUpsert(
@@ -317,9 +300,9 @@ export async function joinCommunity(
   ).bind(communityId, user.id).first<{ id: string }>().catch(() => null);
   await Promise.all([
     db.prepare(
-      `INSERT OR IGNORE INTO community_memberships (id, community_id, user_id, email, status, joined_at, staff_role, evasion_review)
-       VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
-    ).bind(`${communityId}:${user.id}`, communityId, user.id, user.email ?? "", now, user.role ?? 0, flagged ? 1 : 0).run(),
+      `INSERT OR IGNORE INTO community_memberships (id, community_id, user_id, email, status, joined_at, evasion_review)
+       VALUES (?, ?, ?, ?, 'active', ?, ?)`,
+    ).bind(`${communityId}:${user.id}`, communityId, user.id, user.email ?? "", now, flagged ? 1 : 0).run(),
     profileUpsert(db, user, avatarUrlFromIdentity(user), now).run(),
   ]);
   // The row just created is active; claim against that fact, not the
@@ -479,8 +462,8 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
 
 export async function railData(knownMemberCount?: number) {
   const db = await getDb();
-  // Kontrak D: admins count by LIVE role (+ explicit owner), never
-  // the staff_role mirror. Dynamic import: identity imports store.
+  // Kontrak D: admins count by LIVE role (+ explicit owner).
+  // Dynamic import: identity imports store.
   const { liveStaffPersonIds } = await import("./identity");
   const adminIds = new Set(await liveStaffPersonIds(db).catch(() => [] as string[]));
   const ownerId = await currentOwnerId(db).catch(() => null);
@@ -638,7 +621,7 @@ export async function transferOwnership(
   ).bind(COMMUNITY_ID, newOwnerId).first<{ status: string }>();
   if (!target || target.status !== "active")
     return { ok: false, error: "New owner must be an active member" };
-  // Live admin check (Kontrak D), never the staff_role mirror.
+  // Live admin check (Kontrak D).
   // Dynamic import: identity imports store (cycle).
   const { liveEmDashRoleForPerson } = await import("./identity");
   if (!canRoleNumber(await liveEmDashRoleForPerson(newOwnerId, db), "member.exportPii"))
@@ -660,7 +643,6 @@ export async function transferOwnership(
   return { ok: true, owner_user_id: newOwnerId };
 }
 
-// staff_role returned here is display-only (Kontrak D).
 export async function viewerMembership(userId: string) {
   const db = await getDb();
   return db.prepare(
@@ -670,10 +652,10 @@ export async function viewerMembership(userId: string) {
        (CASE WHEN status = 'active'
          THEN ${effectiveTierExpirySql("community_memberships.community_id", "community_memberships.user_id")}
          ELSE NULL END) AS tier_expires_at,
-       joined_at, status, onboarded_at, staff_role,
+       joined_at, status, onboarded_at,
        (user_id = ${ownerUserIdSql("community_memberships.community_id")}) AS is_owner
      FROM community_memberships WHERE community_id = ? AND user_id = ?`,
-  ).bind(COMMUNITY_ID, userId).first<{ tier: string; tier_expires_at: string|null; joined_at: string; status: string; onboarded_at: string|null; staff_role: number; is_owner: number }>();
+  ).bind(COMMUNITY_ID, userId).first<{ tier: string; tier_expires_at: string|null; joined_at: string; status: string; onboarded_at: string|null; is_owner: number }>();
 }
 
 /** Kontrak B viewer bundle: membership + plan row + points + unread
@@ -689,8 +671,6 @@ export interface ViewerBundle {
   status: string | null;
   joined_at: string | null;
   onboarded_at: string | null;
-  /** Display-only label mirror (Kontrak D); never authority. */
-  staff_role: number | null;
   is_owner: number;
   tier: string;
   tier_expires_at: string | null;
@@ -713,7 +693,7 @@ export async function viewerBundle(
   const db = dbOverride ?? (await getDb());
   const row = await db.prepare(
     `SELECT m.status AS status, m.joined_at AS joined_at,
-            m.onboarded_at AS onboarded_at, m.staff_role AS staff_role,
+            m.onboarded_at AS onboarded_at,
             (m.user_id = ${ownerUserIdSql("m.community_id")}) AS is_owner,
             (CASE WHEN m.status = 'active'
                THEN ${effectiveTierSql("m.community_id", "m.user_id")}
@@ -748,7 +728,6 @@ export async function viewerBundle(
     status: (row?.status as string | null) ?? null,
     joined_at: (row?.joined_at as string | null) ?? null,
     onboarded_at: (row?.onboarded_at as string | null) ?? null,
-    staff_role: (row?.staff_role as number | null) ?? null,
     is_owner: Number(row?.is_owner ?? 0),
     tier: (row?.tier as string) ?? "standard",
     tier_expires_at: (row?.tier_expires_at as string | null) ?? null,

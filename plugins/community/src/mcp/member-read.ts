@@ -35,18 +35,17 @@ import {
   publicLesson, publicMember, publicPost, type Caller,
 } from "./guard";
 
-/** Directory row for MCP. staff_role is a mirrored record copy: it
- *  feeds ONLY the display role_label here, never an authority
- *  decision, and the raw mirror value does not leave through MCP. */
+/** Directory row for MCP: live_role feeds ONLY the display
+ *  role_label; the raw value does not leave through MCP. */
 function directoryMemberView<T extends {
-  is_owner: number; staff_role: number; points: number;
+  is_owner: number; live_role: number; points: number;
 }>(m: T) {
-  const { staff_role, ...rest } = m;
+  const { live_role, ...rest } = m;
   return {
     ...publicMember(rest),
     level: levelForPoints(m.points),
     is_owner: m.is_owner === 1,
-    role_label: directoryRoleLabel(m.is_owner, staff_role),
+    role_label: directoryRoleLabel(m.is_owner, live_role),
   };
 }
 

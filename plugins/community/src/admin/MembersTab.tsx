@@ -10,11 +10,10 @@ import type { CourseRow, MemberDetail, MemberListResult } from "../rules";
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 import { pushEscape } from "../escape-stack";
 
-/** Display label only: staff_role is a mirrored record copy, so this
- *  "(Admin)" badge may be stale and must never drive a decision.
+/** Display label from the live role; never drives a decision.
  *  Show/hide decisions come from summary.capabilities via props. */
-const adminLabel = (staffRole: number | undefined) =>
-  canRoleNumber(staffRole, "gate.view");
+const adminLabel = (liveRole: number | undefined) =>
+  canRoleNumber(liveRole, "gate.view");
 
 export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner = false, isAdmin = false, canExport = false, canBanPermanent = false }: {
   notify: (msg: string) => void;
@@ -402,7 +401,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                       });
                     }} />
                 </td>
-                <td data-label="Name">{m.display_name || "—"}{m.is_owner ? " 👑 Owner" : adminLabel(m.staff_role) ? " (Admin)" : ""}</td>
+                <td data-label="Name">{m.display_name || "—"}{m.is_owner ? " 👑 Owner" : adminLabel(m.live_role) ? " (Admin)" : ""}</td>
                 <td data-label="Email">{m.email || "—"}</td>
                 <td data-label="Status"><Badge variant={statusVariant(m.status)}>{m.status}</Badge></td>
                 <td data-label="Tier">
@@ -446,7 +445,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
               <Badge variant={statusVariant(detail.status)}>{detail.status}</Badge>
               <Badge variant={tierVariant(detail.tier)}>{TIER_LABELS[detail.tier as keyof typeof TIER_LABELS] ?? detail.tier}</Badge>
               {detail.trusted ? <Badge variant="sage">Trusted</Badge> : null}
-              {detail.is_owner ? <Badge variant="sage">Owner</Badge> : adminLabel(detail.staff_role) ? <Badge variant="muted">Admin</Badge> : null}
+              {detail.is_owner ? <Badge variant="sage">Owner</Badge> : adminLabel(detail.live_role) ? <Badge variant="muted">Admin</Badge> : null}
             </h3>
             <p className="cm-muted" style={{ marginTop: 4 }}>
               {detail.email} · joined {longDate(detail.joined_at)}{detail.tier!=='standard' ? detail.tier_expires_at ? ` · ${detail.tier} until ${longDate(detail.tier_expires_at)}` : ` · Lifetime ${detail.tier}` : ' · Standard'}{detail.pending_tier ? ` · then ${detail.pending_tier} from ${longDate(detail.pending_starts_at!)}` : ''}
