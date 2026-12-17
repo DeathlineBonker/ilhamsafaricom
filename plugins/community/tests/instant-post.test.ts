@@ -417,6 +417,32 @@ describe("mobile/tablet like+reply+bar (Henry 2026-12-17)", () => {
     expect(handler).toContain(
       "t === lightbox || t === lightboxStage || t === lightboxImg");
   });
+  test("lightbox player is full stage width on phone/tablet", () => {
+    // Henry screenshot 2026-12-17 20:44: video ~77% wide. Root
+    // cause: stage grid had no definite column, so the implicit
+    // auto track sized to the player and its percentage width
+    // collapsed to the iframe intrinsic ~300px. Guard the exact
+    // geometry in the <=1024 owner: definite 1fr column, player
+    // width:100% (full width portrait), height cap via max-width
+    // (16/9 landscape) — never width:min(100%,...) again.
+    const stage = layoutRules.filter((r) =>
+      r.media.join(" ").replace(/\s+/g, "") === "(max-width:1024px)"
+      && r.selectors.some((s) => s.trim() === "#cm-lightbox-media"));
+    expect(stage).toHaveLength(1);
+    const stageDecl = (p: string) =>
+      stage[0].decls.find((d) => d.prop === p)?.value;
+    expect(stageDecl("grid-template-columns")).toBe("minmax(0,1fr)");
+    expect(stageDecl("width")).toBe("100%");
+    const player = layoutRules.filter((r) =>
+      r.media.join(" ").replace(/\s+/g, "") === "(max-width:1024px)"
+      && r.selectors.some((s) => s.includes("#cm-lightbox-media iframe")));
+    expect(player).toHaveLength(1);
+    const playerDecl = (p: string) =>
+      player[0].decls.find((d) => d.prop === p)?.value;
+    expect(playerDecl("width")).toBe("100%");
+    expect(playerDecl("max-width")).toContain("*16/9");
+    expect(layout).not.toContain("width:min(100%,calc((var(--vvh");
+  });
   test("hung request cannot lock buttons; toast never eats taps", () => {
     expect(memberApi).toContain("AbortSignal.timeout");
     expect(toast).toContain("pointer-events:none");
