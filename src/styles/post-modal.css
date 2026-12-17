@@ -17,8 +17,13 @@
   .cm-postmodal-content .title-row .share { flex: none; margin-top: 2px; }
   .cm-postmodal-content .title { flex: 1; min-width: 0; margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
   .cm-postmodal-content .meta { margin: 8px 0 0; font-size: 13px; opacity: 0.6; }
-  .cm-postmodal-content .meta--author { display: flex; align-items: center; gap: 10px; opacity: 1; }
-  .cm-postmodal-content .meta--author span { opacity: 0.75; } .cm-postmodal-content .meta--author strong { opacity: 1; }
+  /* Author header (Henry 2026-12-17 phone screenshot): avatar left,
+     exactly two lines right of it — name on top, date/category
+     below. One long inline span wrapped under the avatar on phone. */
+  .cm-postmodal-content .meta--author { display: flex; align-items: center; gap: 10px; opacity: 1; flex-wrap: nowrap; }
+  .cm-postmodal-content .author-lines { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; line-height: 1.35; }
+  .cm-postmodal-content .author-name { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cm-postmodal-content .author-sub { font-size: 13px; opacity: 0.75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cm-postmodal-content .post-image { width: 100%; max-width: none; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 14px; margin-top: 18px; display: block; }
   .cm-postmodal-content .body a { word-break: break-word; }
   .cm-postmodal-content #edit-post { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
@@ -67,8 +72,7 @@
 .cm-postmodal-content .body pre{overflow-x:auto;max-width:100%}
 .cm-postmodal-content .body img,.cm-postmodal-content .body iframe,.cm-postmodal-content .body video,.cm-postmodal-content .body table{max-width:100%}
 .cm-postmodal-content .title-row{min-width:0}
-.cm-postmodal-content .meta--author{flex-wrap:wrap}
-.cm-postmodal-content .meta--author span{min-width:0;overflow-wrap:anywhere}
+.cm-postmodal-content .meta--author{flex-wrap:nowrap}
 @media(max-width:640px){
   /* N3: phone padding (was desktop 28px 36px 40px = 72px of a
      360px phone); right room keeps author meta clear of the
@@ -159,10 +163,18 @@
   .cm-postmodal-content .comment-replies {
     position: relative; margin: 10px 0 0 var(--comment-indent);
   }
-  .cm-postmodal-content .comment-replies::before {
-    content: ""; position: absolute; top: -6px; bottom: 12px;
-    left: calc(-1 * var(--comment-line-offset)); width: 2px;
-    border-radius: 2px; background: var(--comment-line);
+  /* Connector line, one owner: the root comment itself, from just
+     under the root avatar down through every reply tick. The old
+     line lived on .comment-replies and started below the root
+     action row, so it visibly disconnected from the avatar
+     (Henry 2026-12-17 phone screenshot). :has also covers the
+     client-built first reply (ol appended to the root li). */
+  .cm-postmodal-content .comment-list > .comment { position: relative; }
+  .cm-postmodal-content .comment-list > .comment:has(> .comment-replies)::before {
+    content: ""; position: absolute;
+    top: calc(var(--comment-avatar) + 4px); bottom: 12px;
+    left: calc(var(--comment-indent) - var(--comment-line-offset) - 1px);
+    width: 2px; border-radius: 2px; background: var(--comment-line);
   }
   .cm-postmodal-content .comment--reply { position: relative; min-width: 0; }
   .cm-postmodal-content .comment--reply + .comment--reply { margin-top: 10px; }

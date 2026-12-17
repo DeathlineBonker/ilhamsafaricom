@@ -40,7 +40,19 @@ describe("C1 hierarchy readable, indent bounded", () => {
     expect(thread).toContain("--comment-line-offset: 24px");
     expect(thread).toContain("--comment-reply-avatar: 24px");
     expect(thread).toContain("margin: 10px 0 0 var(--comment-indent)");
-    expect(thread).toContain(".comment-replies::before");
+    // Connector line owned by the root comment, starting under the
+    // root avatar — the old .comment-replies line began below the
+    // action row and read as disconnected (Henry phone screenshot).
+    expect(thread).toContain(".comment:has(> .comment-replies)::before");
+    expect(thread).toContain("top: calc(var(--comment-avatar) + 4px)");
+    expect(thread).not.toContain(".comment-replies::before");
+    // Post header: avatar left, name line + date/category line
+    // right of it, never one inline span wrapping under the avatar.
+    expect(postModal).toContain('class="author-lines"');
+    expect(postModal).toContain('class="author-name"');
+    expect(postModal).toContain('class="author-sub"');
+    expect(postModal).toContain("flex-direction: column");
+    expect(postModal).not.toContain(".meta--author{flex-wrap:wrap}");
     expect(thread).toContain("size={24}");
     expect(thread).toContain("opts.isReply ? 24 : 32");
     // Reply bubble subordinate to root bubble (Henry phone
