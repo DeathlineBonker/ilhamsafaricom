@@ -156,7 +156,9 @@ describe("C8 accessibility + typography", () => {
     expect(thread).toContain("aria-label={`Reply to ${nameOf(r)}`}");
     expect(thread).toContain('aria-live="polite"');
     expect(thread).toContain("text-overflow: ellipsis");
-    expect(thread).toContain("max-width: min(100%, 420px)");
+    // Bubble media uses the full bubble width (Skool structure pass
+    // 2026-12-17); the old 420px cap left empty space in the bubble.
+    expect(thread).toContain("max-width: 100%");
     // Meta colour is a token, not opacity.
     expect(thread).toContain("color: var(--color-text-secondary)");
     expect(thread).not.toMatch(/\.comment__time \{[^}]*opacity/);
@@ -168,5 +170,16 @@ describe("C8 accessibility + typography", () => {
     expect(postModal).toContain("highlightCommentId={commentId}");
     expect(thread).toContain("data-highlight-comment");
     expect(thread).toContain("highlightNode");
+  });
+});
+
+describe("comment persistence (Better Auth member, 2026-12-17)", () => {
+  test("posting gate governs posts only — untrusted member comments publish", () => {
+    expect(feed).toContain('if (kind === "comment") return { status: "published", hold_reason: "" };');
+  });
+  test("held comment stays visible to its author, marked pending, never silently removed", () => {
+    expect(thread).toContain('li.dataset.pending = "1"');
+    expect(thread).toContain('"Waiting for approval"');
+    expect(thread).not.toContain('note.textContent = res?.ok ? "Waiting for approval."');
   });
 });

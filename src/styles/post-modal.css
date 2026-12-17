@@ -21,14 +21,14 @@
   .cm-postmodal-content .meta--author span { opacity: 0.75; } .cm-postmodal-content .meta--author strong { opacity: 1; }
   .cm-postmodal-content .post-image { width: 100%; max-width: none; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 14px; margin-top: 18px; display: block; }
   .cm-postmodal-content .body a { word-break: break-word; }
-  .cm-postmodal-content #edit-post { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; max-width: 68ch; }
+  .cm-postmodal-content #edit-post { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
   .cm-postmodal-content #edit-post[hidden] { display: none; }
   .cm-postmodal-content #edit-post input, .cm-postmodal-content #edit-post textarea { padding: 11px 14px; border-radius: 10px; font: inherit; color: inherit; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; }
   .cm-postmodal-content .edit-post__row { display: flex; justify-content: flex-end; gap: 10px; }
   .cm-postmodal-content .edit-post__row button { padding: 8px 18px; border-radius: 8px; font: inherit; font-weight: 650; cursor: pointer; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; }
   .cm-postmodal-content .edit-post__row button[type="submit"] { background: #3f5244; color: #fbf9f5; border: 0; }
   .cm-postmodal-content .edit-post__note { font-size: 13px; color: #c0392b; }
-  .cm-postmodal-content .body { margin-top: 18px; font-size: 16px; line-height: 1.7; max-width: 68ch; }
+  .cm-postmodal-content .body { margin-top: 18px; font-size: 16px; line-height: 1.7; }
   .cm-postmodal-content .post-actions{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:14px}
   .cm-postmodal-content .post-actions button{display:inline-flex;gap:6px;align-items:center;min-height:44px;padding:4px 2px;border:0;background:none;color:inherit;opacity:.75;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
   .cm-postmodal-content .post-actions button:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
@@ -62,7 +62,7 @@
 .cm-postmodal-content .delete-dialog__row button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box}
 .cm-postmodal-content .post-actions button{flex:none;white-space:nowrap}
 .cm-postmodal-content .title,.cm-postmodal-content .body,.cm-postmodal-content .meta,.cm-postmodal-content .pending-bar{overflow-wrap:anywhere}
-.cm-postmodal-content .body{max-width:min(68ch,100%);min-width:0}
+.cm-postmodal-content .body{min-width:0}
 .cm-postmodal-content .body a{overflow-wrap:anywhere;word-break:break-word}
 .cm-postmodal-content .body pre{overflow-x:auto;max-width:100%}
 .cm-postmodal-content .body img,.cm-postmodal-content .body iframe,.cm-postmodal-content .body video,.cm-postmodal-content .body table{max-width:100%}
@@ -147,7 +147,7 @@
   .cm-postmodal-content .comment .comment__body a { overflow-wrap: anywhere; word-break: break-word; }
   .cm-postmodal-content .comment .comment__body img,
   .cm-postmodal-content .comment .comment__body iframe,
-  .cm-postmodal-content .comment .comment__body video { max-width: min(100%, 420px); }
+  .cm-postmodal-content .comment .comment__body video { max-width: 100%; }
   .cm-postmodal-content .comment .comment__body pre { overflow-x: auto; max-width: 100%; }
 
   /* C1 hierarchy: replies indent by token with a vertical line under
@@ -343,3 +343,50 @@
     }
   }
 
+
+  /* Skool structure pass (Henry 2026-12-17): modal is 800px and the
+     body/comments use the full column — no empty right space.
+     Comments are clean bubbles (avatar outside, name+time+body in a
+     sunken bubble, Like/Reply below it, replies indented under the
+     parent), the comment input is pinned to the modal bottom like
+     Skool (sticky-bottom never pinned before the thread end, so the
+     input was invisible while reading), and a Latest pill scrolls
+     to the newest comment. */
+  .cm-postmodal-content{padding-bottom:118px}
+  .cm-postmodal-content .comment__bubble{
+    background:color-mix(in srgb,currentColor 6%,transparent);
+    border-radius:16px;padding:10px 14px 12px;min-width:0;
+  }
+  .cm-postmodal-content .comment__bubble .comment__body{margin-top:2px}
+  .cm-postmodal-content .comment__actions{margin-top:0;padding-left:4px}
+  .cm-postmodal-content .comment-list > .comment + .comment{margin-top:18px}
+  .cm-postmodal-content .comment.is-highlight .comment__bubble{
+    background:color-mix(in srgb,var(--color-highlight,#f5c542) 26%,transparent)}
+  /* Pinned input: fixed to the dialog's bottom edge. Dialog geometry
+     is width min(800px,100vw-24px), height min(94dvh,1100px), centred
+     — the form mirrors that box exactly. */
+  .cm-postmodal-content #comment-form{
+    position:fixed;left:50%;transform:translateX(-50%);
+    width:min(800px,calc(100vw - 24px));box-sizing:border-box;
+    bottom:max(3dvh,calc((100dvh - 1100px)/2));z-index:6;
+    margin:0;border-radius:0 0 16px 16px;
+  }
+  .cm-postmodal-content .comments__latest{
+    position:fixed;left:50%;transform:translateX(-50%);
+    bottom:calc(max(3dvh,calc((100dvh - 1100px)/2)) + 86px);z-index:6;
+    display:inline-flex;align-items:center;gap:6px;min-height:44px;
+    padding:0 18px;border:0;border-radius:999px;cursor:pointer;
+    background:#1c1a18;color:#fbf9f5;font:inherit;font-size:13.5px;
+    font-weight:700;box-shadow:0 8px 24px rgb(0 0 0/.28);
+  }
+  .cm-postmodal-content .comments__latest[hidden]{display:none}
+  .cm-postmodal-content .comments__latest:hover{opacity:.92}
+  @media(max-width:640px),(orientation:landscape) and (max-height:500px){
+    /* Fullscreen work dialog: input + Latest hug the visible bottom,
+       above the keyboard inset. */
+    .cm-postmodal-content #comment-form{
+      width:100dvw;bottom:var(--kb-inset,0px);border-radius:0}
+    .cm-postmodal-content .comments__latest{
+      bottom:calc(var(--kb-inset,0px) + 86px)}
+    .cm-postmodal-content{padding-bottom:calc(118px + env(safe-area-inset-bottom,0px))}
+  }

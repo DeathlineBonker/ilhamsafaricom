@@ -67,6 +67,11 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
     <span data-comment-count>{totalComments}</span>{" "}
     <span data-comment-word>{totalComments === 1 ? "comment" : "comments"}</span>
   </h3>
+  {totalComments > 0 && (
+    <button type="button" class="comments__latest" data-latest-comments hidden>
+      ↓ Latest comment
+    </button>
+  )}
   <ol class="comment-list">
     {top.map((c) => {
       const replies = repliesOf(c.id);
@@ -77,6 +82,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
           <article class="comment__row" aria-label={`Comment by ${nameOf(c)}`} tabindex="-1">
             <Avatar name={c.author_name} avatarUrl={c.author_avatar_url} size={32} />
             <div class="comment__main">
+              <div class="comment__bubble">
               <p class="comment__head">
                 <strong class="comment__name">{nameOf(c)}</strong>
                 <time class="comment__time" datetime={c.created_at} title={fullDateTime(c.created_at)}>{displayDate(c.created_at)}</time>
@@ -85,6 +91,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
               {c.deleted_at
                 ? <p class="comment__deleted">This comment was deleted.</p>
                 : <RichBody class="comment__body" youtube="facade" body={c.body} pt={c.body_pt} raw={viewerId !== "" && viewerId === c.author_id ? c.body : undefined} rawPt={viewerId !== "" && viewerId === c.author_id ? c.body_pt : undefined} mentionNames={mentionNames} />}
+              </div>
               {!c.deleted_at && (
                 <div class="comment__actions">
                   <button type="button" class:list={["comment__action", "comment__like", { "is-liked": c.liked_by_me === 1 }]}
@@ -127,6 +134,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
                     <article class="comment__row" aria-label={`Reply by ${nameOf(r)}`} tabindex="-1">
                       <Avatar name={r.author_name} avatarUrl={r.author_avatar_url} size={28} />
                       <div class="comment__main">
+                        <div class="comment__bubble">
                         <p class="comment__head">
                           <strong class="comment__name">{nameOf(r)}</strong>
                           <time class="comment__time" datetime={r.created_at} title={fullDateTime(r.created_at)}>{displayDate(r.created_at)}</time>
@@ -134,6 +142,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
                         {r.deleted_at
                           ? <p class="comment__deleted">This comment was deleted.</p>
                           : <RichBody class="comment__body" youtube="facade" body={r.body} pt={r.body_pt} raw={viewerId !== "" && viewerId === r.author_id ? r.body : undefined} rawPt={viewerId !== "" && viewerId === r.author_id ? r.body_pt : undefined} mentionNames={mentionNames} />}
+                        </div>
                         {!r.deleted_at && (
                           <div class="comment__actions">
                             <button type="button" class:list={["comment__action", "comment__like", { "is-liked": r.liked_by_me === 1 }]}
@@ -337,9 +346,12 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       }
       menu.appendChild(summary); menu.appendChild(pop);
       actions.appendChild(like); actions.appendChild(reply); actions.appendChild(menu);
+      const bubble = document.createElement("div");
+      bubble.className = "comment__bubble";
+      bubble.appendChild(head); bubble.appendChild(body);
       const main = document.createElement("div");
       main.className = "comment__main";
-      main.appendChild(head); main.appendChild(body); main.appendChild(actions);
+      main.appendChild(bubble); main.appendChild(actions);
       const article = document.createElement("article");
       article.className = "comment__row"; article.tabIndex = -1;
       article.setAttribute("aria-label", `${opts.isReply ? "Reply" : "Comment"} by ${name}`);
@@ -480,9 +492,28 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
 
     // C8 deep link: ?comment=<id> scrolls + highlights, expanding a
     // collapsed thread and paging in more threads until found.
+    // Latest pill (Skool): visible while the reader is scrolled away
+    // from the thread end; click pages in every remaining thread,
+    // scrolls to the newest comment and highlights it. The input is
+    // pinned at the modal bottom, so it is already in view there.
+    const syncLatestPill = () => {
+      const scroller = document.getElementById("cm-post-content");
+      const pill = document.querySelector<HTMLButtonElement>(
+        ".cm-postmodal-content [data-latest-comments]");
+      if (!scroller || !pill) return;
+      const away = scroller.scrollHeight - scroller.scrollTop
+        - scroller.clientHeight > 600;
+      pill.hidden = !away;
+    };
     const initSection = (section: HTMLElement) => {
       if (section.dataset.cmInit) return;
       section.dataset.cmInit = "1";
+      const scroller = document.getElementById("cm-post-content");
+      if (scroller && !scroller.dataset.latestBound) {
+        scroller.dataset.latestBound = "1";
+        scroller.addEventListener("scroll", syncLatestPill, { passive: true });
+      }
+      requestAnimationFrame(syncLatestPill);
       const targetId = section.dataset.highlightComment;
       if (!targetId) return;
       void (async () => {
@@ -535,6 +566,29 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       }
       const moreComments = target.closest<HTMLButtonElement>("[data-more-comments]");
       if (moreComments && section) { void loadMoreComments(section); return; }
+
+      const latestBtn = target.closest<HTMLButtonElement>("[data-latest-comments]");
+      if (latestBtn && section) {
+        latestBtn.disabled = true;
+        void (async () => {
+          // Page in every remaining thread first — "latest" must be
+          // the real newest comment, not the last loaded one.
+          for (let page = 0; page < 24 && section.dataset.hasMore === "1"; page++)
+            if (!(await loadMoreComments(section))) break;
+          const items = section.querySelectorAll<HTMLElement>(
+            ".comment-list > li.comment");
+          const last = items[items.length - 1];
+          if (last) {
+            const replies = [...last.querySelectorAll<HTMLElement>(
+              ".comment-replies > li")];
+            if (replies.some((r) => r.hidden)) expandThread(last);
+            highlightNode(replies[replies.length - 1] ?? last);
+          }
+          latestBtn.disabled = false;
+          syncLatestPill();
+        })();
+        return;
+      }
 
       const replyBtn = target.closest<HTMLButtonElement>("[data-reply]");
       if (replyBtn && form) {
@@ -795,13 +849,25 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
         form.reset(); editor?.clear(); clearReply(form);
         if (note) note.hidden = true;
         invalidate();
+      } else if (res?.ok) {
+        // Saved but held (spam/AutoMod/raid): keep the author's own
+        // node visible, marked pending — removing it read as "not
+        // saved". It is not counted and not shown to anyone else
+        // until a moderator approves it.
+        if (out?.id) retargetNode(li, out.id, out.parent_id ?? rootId);
+        li.dataset.pending = "1";
+        const time = li.querySelector(".comment__time");
+        if (time) time.textContent = "Waiting for approval";
+        announce(section, "Comment saved, waiting for approval.");
+        form.reset(); editor?.clear(); clearReply(form);
+        if (note) note.hidden = true;
+        invalidate();
       } else {
         li.remove();
         if (note) {
           note.hidden = false;
-          note.textContent = res?.ok ? "Waiting for approval." : (out?.error ?? "Failed.");
+          note.textContent = out?.error ?? "Failed to save. Your text is still here — try again.";
         }
-        if (res?.ok) { form.reset(); editor?.clear(); clearReply(form); }
       }
       delete form.dataset.sending;
       if (submitBtn) submitBtn.disabled = false;
