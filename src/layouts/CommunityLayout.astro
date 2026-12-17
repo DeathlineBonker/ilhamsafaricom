@@ -1,5 +1,6 @@
 ---
 import { isStaffRole } from "../../plugins/community/src/constants";
+import { viewerUser } from "../lib/identity";
 // Community shell: one identity (top-left), one search, notifications,
 // account menu; member tabs only (staff tools live in the account menu);
 // quiet info rail with a single CTA. Progressive disclosure: the shell
@@ -48,12 +49,9 @@ const { title, community, memberCount, isMember: isMemberProp, role = 0, activeT
 // Without this a member-door sign-in rendered as a visitor:
 // Sign in persona, JOIN GROUP rail, no account menu.
 const identity = Astro.locals.viewer;
-const shellUser = Astro.locals.user ?? (identity ? {
-  id: identity.personId, email: identity.email, name: identity.name,
-  role: identity.effectiveRole, avatarUrl: identity.avatarUrl,
-} : null);
-const personId = identity?.personId ?? Astro.locals.user?.id ?? null;
-const effectiveRole = identity?.effectiveRole ?? Astro.locals.user?.role ?? role;
+const shellUser = viewerUser(Astro.locals);
+const personId = shellUser?.id ?? null;
+const effectiveRole = shellUser?.role ?? role;
 const isPrivate = community.visibility === "private";
 const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, railJoinPrice] = await Promise.all([
   // Rail + board are identical for every viewer: 60s shared KV cache
@@ -152,7 +150,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       {shellUser && (
         <details class="cm__me">
           <summary aria-label="Your account">
-            <Avatar name={shellUser.name || shellUser.email || "Member"} avatarUrl={identity?.avatarUrl ?? avatarUrlFromIdentity(Astro.locals.user)} size={38} />
+            <Avatar name={shellUser.name || shellUser.email || "Member"} avatarUrl={shellUser.avatarUrl ?? avatarUrlFromIdentity(Astro.locals.user)} size={38} />
           </summary>
           <div class="cm__me-menu">
             <a href={`${base}/profile`}>Profile</a>

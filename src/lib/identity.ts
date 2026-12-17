@@ -129,3 +129,43 @@ export async function resolveViewer(
 		return emdashUser ? legacyViewer(emdashUser) : null;
 	}
 }
+
+/** 5a: the ONE community-surface user shape. Every community page,
+ * layout and community API route derives its `user` here — never
+ * `locals.user` alone (that renders a Better Auth member-door
+ * sign-in as a visitor) and never a hand-rolled synthetic object
+ * per page (that drifts). The resolved viewer wins: personId is
+ * the canonical community identity and effectiveRole already
+ * carries staff rights through the identity link. The EmDash
+ * session is only the fallback while no viewer resolved. */
+export interface ViewerUser {
+	id: string;
+	email: string;
+	name: string;
+	role: number;
+	avatarUrl: string | null;
+}
+
+export function viewerUser(
+	locals: { user?: EmDashIdentity | null; viewer?: ResolvedPerson | null } | null | undefined,
+): ViewerUser | null {
+	const viewer = locals?.viewer;
+	if (viewer?.personId) {
+		return {
+			id: viewer.personId,
+			email: viewer.email ?? locals?.user?.email ?? "",
+			name: viewer.name ?? locals?.user?.name ?? "",
+			role: viewer.effectiveRole ?? 0,
+			avatarUrl: viewer.avatarUrl ?? locals?.user?.avatarUrl ?? null,
+		};
+	}
+	const user = locals?.user;
+	if (!user?.id) return null;
+	return {
+		id: user.id,
+		email: user.email ?? "",
+		name: user.name ?? "",
+		role: Number(user.role ?? 0) || 0,
+		avatarUrl: user.avatarUrl ?? null,
+	};
+}

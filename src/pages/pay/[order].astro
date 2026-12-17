@@ -7,10 +7,11 @@
 // Guests with a valid token pay without an account; signed-in buyers
 // use their session. No seller handler registration happens here.
 import Base from "../../layouts/Base.astro";
+import { viewerUser } from "../../lib/identity";
 import PayPage from "../../../plugins/payment/src/PayPage.astro";
 import { COMMUNITY_PATH } from "../../../plugins/community/src/constants";
 
-const user = Astro.locals.user ?? null;
+const user = viewerUser(Astro.locals);
 const guestToken = Astro.url.searchParams.get("t") ?? "";
 // Site sign-in door, shown by PayPage only when neither a session nor a
 // valid guest token authorizes the order.

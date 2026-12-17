@@ -1,6 +1,7 @@
 ---
 // Community root = feed (Skool pattern). Visitor reads; member writes.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { viewerUser } from "../../../lib/identity";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import PostCard from "../../../components/community/PostCard.astro";
@@ -25,7 +26,11 @@ if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
 
-const user = Astro.locals.user;
+// Cutover: Better Auth viewer is signed in on the feed too; personId
+// keys membership/composer/rail, effectiveRole is the staff truth.
+// Without this a member-door login rendered visitor: JOIN GROUP rail,
+// "?" composer avatar, join gate.
+const user = viewerUser(Astro.locals);
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 // P0 gate: login never auto-joins (joinCommunity creates only on the
 // explicit JOIN GROUP click, or for staff). A valid pending invite

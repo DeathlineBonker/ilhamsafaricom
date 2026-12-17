@@ -1,6 +1,7 @@
 ---
 // Own profile: one identity card, nothing else competing (Skool pattern).
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { viewerUser } from "../../../lib/identity";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
@@ -15,11 +16,7 @@ const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
-const viewerIdentity = Astro.locals.viewer;
-const user = Astro.locals.user ?? (viewerIdentity ? {
-  id: viewerIdentity.personId, email: viewerIdentity.email, name: viewerIdentity.name,
-  role: viewerIdentity.effectiveRole, avatarUrl: viewerIdentity.avatarUrl,
-} : null);
+const user = viewerUser(Astro.locals);
 if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/profile`)}`);
 const gate = await membershipGate(community.id, user.id);
 await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);

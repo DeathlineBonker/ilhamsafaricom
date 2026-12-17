@@ -3,6 +3,7 @@
 // divided rows, profile popup. No Online pill: there is no presence /
 // last-active data, and we do not fake it.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { viewerUser } from "../../../lib/identity";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
@@ -19,7 +20,7 @@ const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
-const user = Astro.locals.user;
+const user = viewerUser(Astro.locals);
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 let memberStatus: string | null = null;
 if (user) {

@@ -4,11 +4,12 @@
 // the community owner, so mail scanners prefetching the link — or any
 // other admin holding it — cannot trigger it. Token single-use, 30 min.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { viewerUser } from "../../../lib/identity";
 import { COMMUNITY_SLUG, isAdminRole } from "../../../../plugins/community/src/constants";
 import { currentOwnerId, getCommunityBySlug, peekSettingConfirmation, applySettingConfirmation } from "../../../../plugins/community/src/store";
 export const prerender = false;
 const community = await getCommunityBySlug(Astro.params.slug ?? COMMUNITY_SLUG);
-const user = Astro.locals.user;
+const user = viewerUser(Astro.locals);
 if (!community) return new Response("Not found", { status: 404 });
 // returnTo carries the confirmation token through sign-in, so the
 // emailed link does not have to be clicked twice.

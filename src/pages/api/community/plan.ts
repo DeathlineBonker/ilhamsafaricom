@@ -3,6 +3,7 @@
 // /pay/<id>), trial, scheduled downgrade, cancel pending. Payment
 // actions on an existing order live at /api/payment.
 import type { APIRoute } from "astro";
+import { viewerUser } from "../../../lib/identity";
 import { COMMUNITY_ID } from "../../../../plugins/community/src/constants";
 import { claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile } from "../../../../plugins/community/src/store";
 import { TIER_SLOTS, safeErrorMessage, type TierSlot } from "../../../../plugins/community/src/rules";
@@ -14,7 +15,7 @@ const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 
 export const POST: APIRoute = async ({ locals, request }) => {
-  const user = locals.user;
+  const user = viewerUser(locals);
   if (!user) return json({ error: "Sign in first" }, 401);
   if (request.headers.get("X-EmDash-Request") !== "1")
     return json({ error: "Missing required header" }, 403);

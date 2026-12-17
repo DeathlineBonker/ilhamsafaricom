@@ -1,6 +1,7 @@
 // Lazy shell data (perf Stage C): bell items and settings/invite data
 // load on first open instead of on every community page render.
 import type { APIRoute } from "astro";
+import { viewerUser } from "../../../lib/identity";
 import { listNotifications } from "../../../../plugins/community/src/notifications";
 import { referralStats } from "../../../../plugins/community/src/referral";
 import { getPrefs } from "../../../../plugins/community/src/email";
@@ -14,7 +15,7 @@ const json = (data: unknown, status = 200) =>
   });
 
 export const GET: APIRoute = async ({ locals, url }) => {
-  const user = locals.user;
+  const user = viewerUser(locals);
   if (!user) return json({ error: "Sign in first" }, 401);
   const part = url.searchParams.get("part");
   if (part === "bell") {

@@ -3,6 +3,7 @@
 // Community / Classroom / Members result tabs. Same gates as the feed:
 // private community search needs active membership, nothing leaks.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { viewerUser } from "../../../lib/identity";
 import PostCard from "../../../components/community/PostCard.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
@@ -23,7 +24,7 @@ const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
-const user = Astro.locals.user;
+const user = viewerUser(Astro.locals);
 // Anonymous public search is edge-cacheable full-answer (route rule);
 // signed-in/private stays private via cacheControlFor + middleware.
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));

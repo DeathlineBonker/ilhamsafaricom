@@ -2,6 +2,7 @@
 // write through this site route: session + membership + the same CSRF header
 // convention as EmDash API routes. No EmDash internals are touched.
 import type { APIRoute } from "astro";
+import { viewerUser } from "../../../lib/identity";
 import { COMMUNITY_ID, isStaffRole } from "../../../../plugins/community/src/constants";
 import {
   createComment,
@@ -51,7 +52,7 @@ const json = (data: unknown, status = 200) =>
   });
 
 export const POST: APIRoute = async ({ locals, request }) => {
-  const user = locals.user;
+  const user = viewerUser(locals);
   if (!user) return json({ error: "Sign in first" }, 401);
   if (request.headers.get("X-EmDash-Request") !== "1") {
     return json({ error: "Missing required header" }, 403);

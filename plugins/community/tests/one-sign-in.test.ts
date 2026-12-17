@@ -220,7 +220,7 @@ describe("cutover: Better Auth community door (flag on)", () => {
     expect(signIn).toContain("Astro.locals.viewer");
     expect(signIn).toContain("viewer?.personId");
     expect(signIn).toContain("`${COMMUNITY_PATH}/manage`");
-    expect(join).toContain("id: viewer.personId");
+    expect(join).toContain("viewerUser(Astro.locals)");
   });
 });
 
@@ -229,18 +229,80 @@ describe("cutover: community shell recognizes Better Auth viewer", () => {
   const card = src("src/components/community/PostCard.astro");
   test("shell identity = viewer personId, account menu not persona", () => {
     expect(layout).toContain("const identity = Astro.locals.viewer");
-    expect(layout).toContain("id: identity.personId");
+    expect(layout).toContain("viewerUser(Astro.locals)");
     expect(layout).toContain("{shellUser && (");
     expect(layout).toContain("{!shellUser && !hasLeft && !isBanned && (");
     expect(layout).toContain("viewerMembership(personId)");
     expect(layout).toContain('viewer?.status === "active"');
   });
   test("profile page accepts Better Auth viewer", () => {
-    expect(src("src/pages/community/[slug]/profile.astro")).toContain("id: viewerIdentity.personId");
+    expect(src("src/pages/community/[slug]/profile.astro")).toContain("viewerUser(Astro.locals)");
   });
   test("post header: only who-block flexes, avatar never stretches", () => {
     expect(card).toContain('class="post__who"');
     expect(card).toContain(".post__head>.post__who{");
     expect(card).not.toContain(".post__head>span{");
+  });
+});
+
+describe("cutover: feed recognizes Better Auth viewer", () => {
+  const feed = src("src/pages/community/[slug]/index.astro");
+  test("membership/composer/rail keyed by viewer personId", () => {
+    expect(feed).toContain("viewerUser(Astro.locals)");
+    expect(feed).not.toContain("const user = Astro.locals.user;\nAstro.response");
+  });
+});
+
+describe("5a: viewer sweep — one pattern, every community surface", () => {
+  const surfaces = [
+    "src/pages/community/[slug]/index.astro",
+    "src/pages/community/[slug]/join.astro",
+    "src/pages/community/[slug]/profile.astro",
+    "src/pages/community/[slug]/classroom/index.astro",
+    "src/pages/community/[slug]/classroom/[course].astro",
+    "src/pages/community/[slug]/calendar.astro",
+    "src/pages/community/[slug]/members.astro",
+    "src/pages/community/[slug]/quests.astro",
+    "src/pages/community/[slug]/leaderboard.astro",
+    "src/pages/community/[slug]/about.astro",
+    "src/pages/community/[slug]/plans.astro",
+    "src/pages/community/[slug]/checkout.astro",
+    "src/pages/community/[slug]/search.astro",
+    "src/pages/community/[slug]/notifications.astro",
+    "src/pages/community/[slug]/confirm-setting.astro",
+    "src/pages/pay/[order].astro",
+    "src/layouts/CommunityLayout.astro",
+  ];
+  const apis = [
+    "src/pages/api/community/feed.ts",
+    "src/pages/api/community/plan.ts",
+    "src/pages/api/community/shell.ts",
+    "src/pages/api/community/media/[...key].ts",
+  ];
+  test("pages/layout derive user via viewerUser, never locals.user alone", () => {
+    for (const f of surfaces) {
+      const body = src(f);
+      expect(body).toContain("viewerUser(Astro.locals)");
+      expect(body).not.toContain("const user = Astro.locals.user");
+      expect(body).not.toContain("const shellUser = Astro.locals.user");
+    }
+  });
+  test("community API routes derive user via viewerUser", () => {
+    for (const f of apis) {
+      const body = src(f);
+      expect(body).toContain("viewerUser(locals)");
+      expect(body).not.toContain("const user = locals.user");
+    }
+  });
+  test("helper: viewer wins, EmDash session is fallback only", () => {
+    const identity = src("src/lib/identity.ts");
+    expect(identity).toContain("export function viewerUser");
+    expect(identity).toContain("id: viewer.personId");
+    expect(identity).toContain("role: viewer.effectiveRole");
+  });
+  test("Base recognizes viewer for logged-in state", () => {
+    const base = src("src/layouts/Base.astro");
+    expect(base).toContain("Astro.locals.viewer?.effectiveRole");
+    expect(base).toContain("!!Astro.locals.viewer");
   });
 });
