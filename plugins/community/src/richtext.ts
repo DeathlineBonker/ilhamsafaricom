@@ -3,22 +3,9 @@
 // imports, so client scripts, Astro frontmatter and admin React all use
 // the exact same capture/render rules (rules.ts re-exports for compat).
 
-export const MEDIA_PATH_RE = /^\/api\/community\/media\/community\/[A-Za-z0-9-]+\.(?:png|jpg|webp|gif)$/;
+import { MEDIA_PATH_RE, recognizeEmbed, renderMediaHtml, kindFromSrc, youtubeIdFromUrl } from "./media/registry";
+export { MEDIA_PATH_RE, youtubeIdFromUrl };
 const IMAGE_URL_RE = /\.(?:png|jpe?g|webp|gif)(?:\?[^\s]*)?$/i;
-
-export function youtubeIdFromUrl(url: string): string | null {
-  let u: URL;
-  try { u = new URL(url); } catch { return null; }
-  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
-  const host = u.hostname.replace(/^www\.|^m\./, "");
-  let id: string | null = null;
-  if (host === "youtu.be") id = u.pathname.split("/")[1] ?? null;
-  else if (host === "youtube.com" || host === "youtube-nocookie.com") {
-    if (u.pathname === "/watch") id = u.searchParams.get("v");
-    else id = u.pathname.match(/^\/(?:shorts|live|embed|v)\/([^/?#]+)/)?.[1] ?? null;
-  }
-  return id && /^[\w-]{11}$/.test(id) ? id : null;
-}
 
 export function extractYouTubeIds(text: string, max = 3): string[] {
   const ids: string[] = [];
@@ -98,16 +85,16 @@ export function richExcerpt(text: string, max = 240): string {
 export function linkify(text: string, opts: { youtube?: boolean } = {}): string {
   const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
-  const withMedia = esc.replace(/\/api\/community\/media\/community\/[A-Za-z0-9-]+\.(?:png|jpg|webp|gif)/g,
-    (m) => `<img src="${m}" alt="" loading="lazy" style="display:block;max-width:100%;border-radius:10px;margin:8px 0" />`);
+  const withMedia = esc.replace(/\/api\/community\/media\/community\/[A-Za-z0-9-]+\.(?:png|jpg|webp|gif|mp4|webm|mp3|m4a|ogg|pdf)/g,
+    (m) => renderMediaHtml({ _type: "media", _key: "", kind: kindFromSrc(m) ?? "image", src: m }));
   const withLinks = withMedia.replace(/https?:\/\/[^\s<]+/g, (m) => {
     const trail = m.match(/[.,;:!?)]+$/)?.[0] ?? "";
     const url = trail ? m.slice(0, -trail.length) : m;
-    const yt = opts.youtube ? youtubeIdFromUrl(url.replace(/&amp;/g, "&")) : null;
-    if (yt)
-      return `<span style="display:block;aspect-ratio:16/9;margin:8px 0"><iframe src="https://www.youtube-nocookie.com/embed/${yt}" title="YouTube video" loading="lazy" allowfullscreen style="width:100%;height:100%;border:0;border-radius:10px"></iframe></span>${trail}`;
+    const ref = opts.youtube ? recognizeEmbed(url.replace(/&amp;/g, "&")) : null;
+    if (ref)
+      return renderMediaHtml({ _type: "media", _key: "", kind: "embed", provider: ref.provider, providerId: ref.providerId, ...(ref.vertical ? { width: 9, height: 16 } : {}) }) + trail;
     if (IMAGE_URL_RE.test(url))
-      return `<img src="${url}" alt="" loading="lazy" style="display:block;max-width:100%;border-radius:10px;margin:8px 0" />${trail}`;
+      return renderMediaHtml({ _type: "media", _key: "", kind: "image", src: url.replace(/&amp;/g, "&") }) + trail;
     return `<a href="${url}" target="_blank" rel="noopener noreferrer nofollow">${url}</a>${trail}`;
   });
   // Formatting last, on already-escaped text. Content excludes * and <

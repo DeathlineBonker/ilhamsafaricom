@@ -90,7 +90,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
               </p>
               {c.deleted_at
                 ? <p class="comment__deleted">This comment was deleted.</p>
-                : <RichBody class="comment__body" youtube="facade" body={c.body} pt={c.body_pt} raw={viewerId !== "" && viewerId === c.author_id ? c.body : undefined} rawPt={viewerId !== "" && viewerId === c.author_id ? c.body_pt : undefined} mentionNames={mentionNames} />}
+                : <RichBody class="comment__body" body={c.body} pt={c.body_pt} raw={viewerId !== "" && viewerId === c.author_id ? c.body : undefined} rawPt={viewerId !== "" && viewerId === c.author_id ? c.body_pt : undefined} mentionNames={mentionNames} />}
               </div>
               {!c.deleted_at && (
                 <div class="comment__actions">
@@ -141,7 +141,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
                         </p>
                         {r.deleted_at
                           ? <p class="comment__deleted">This comment was deleted.</p>
-                          : <RichBody class="comment__body" youtube="facade" body={r.body} pt={r.body_pt} raw={viewerId !== "" && viewerId === r.author_id ? r.body : undefined} rawPt={viewerId !== "" && viewerId === r.author_id ? r.body_pt : undefined} mentionNames={mentionNames} />}
+                          : <RichBody class="comment__body" body={r.body} pt={r.body_pt} raw={viewerId !== "" && viewerId === r.author_id ? r.body : undefined} rawPt={viewerId !== "" && viewerId === r.author_id ? r.body_pt : undefined} mentionNames={mentionNames} />}
                         </div>
                         {!r.deleted_at && (
                           <div class="comment__actions">

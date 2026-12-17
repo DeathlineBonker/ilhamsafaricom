@@ -56,9 +56,9 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
     expect(layout.match(/translate:-50% -50%/g)).toHaveLength(1);
   });
 
-  test("MR-12 image lightbox", () => {
-    expect(layout).toContain('id="cm-lightbox"');
-    expect(layout).toContain("cm__main .post-image");
+  test("media viewer replaces lightbox (R2)", () => {
+    expect(layout).toContain("<MediaViewer />");
+    expect(layout.toLowerCase()).not.toContain("lightbox");
   });
 
   test("search and plans stay pages (Skool), tabbed search results", () => {

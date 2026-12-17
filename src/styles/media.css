@@ -1,0 +1,27 @@
+/* One owner: all media + viewer geometry (media redesign R1/R2).
+   Viewer is a plain fixed full-screen element — no <dialog> centering,
+   no keyboard/safe-area/track-grid chain. Full-width portrait is a
+   consequence of max-width/max-height:100% + intrinsic ratio. */
+.media{margin:.75em 0}
+.media--image .media__img{display:block;max-width:100%;height:auto;border-radius:10px;cursor:zoom-in}
+.media__caption{font-size:.875em;opacity:.75;margin-top:.4em;text-align:center}
+.media--embed,.media--video{aspect-ratio:16/9}
+.media--embed.media--vertical{aspect-ratio:9/16;max-width:min(100%,360px);margin-inline:auto}
+.media__facade{position:relative;display:block;width:100%;height:100%;border-radius:10px;overflow:hidden;background:#000}
+.media__facade img{width:100%;height:100%;object-fit:cover;display:block}
+.media__facade-blank{display:block;width:100%;height:100%;background:#111}
+.media__play{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:44px;text-shadow:0 2px 14px rgb(0 0 0/.65)}
+.media__frame,.media__video{width:100%;height:100%;border:0;border-radius:10px;display:block;background:#000}
+.media__audio{width:100%}
+.media__file{display:flex;gap:.75em;align-items:center;padding:.75em 1em;border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:10px;text-decoration:none}
+.media__file-size{opacity:.65;font-size:.875em}
+.media-viewer{position:fixed;inset:0;z-index:90;background:#000;display:grid;place-items:center}
+.media-viewer[hidden]{display:none}
+.media-viewer__img{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;touch-action:none;user-select:none;-webkit-user-drag:none}
+.media-viewer__close,.media-viewer__prev,.media-viewer__next{position:absolute;z-index:2;width:48px;height:48px;border:0;border-radius:50%;background:rgb(255 255 255/.16);color:#fff;font-size:24px;display:grid;place-items:center;cursor:pointer}
+.media-viewer__close{top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right))}
+.media-viewer__prev{left:max(12px,env(safe-area-inset-left));top:50%;transform:translateY(-50%)}
+.media-viewer__next{right:max(12px,env(safe-area-inset-right));top:50%;transform:translateY(-50%)}
+.media-viewer__caption{position:absolute;left:0;right:0;bottom:max(16px,env(safe-area-inset-bottom));text-align:center;color:#fff;padding:0 64px}
+.media-viewer__counter{position:absolute;top:max(16px,env(safe-area-inset-top));left:16px;color:#fff;font-size:.875em}
+@media (prefers-reduced-motion:reduce){.media-viewer__img{transition:none}}

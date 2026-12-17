@@ -15,6 +15,7 @@ import {
   collectMemberMentions, mentionNameMap,
 } from "../../../plugins/community/src/member-mentions";
 import "../../styles/rich-body.css";
+import "../../styles/media.css";
 
 interface Props {
   body?: string;
@@ -26,13 +27,12 @@ interface Props {
   // data-raw plain text when PT is absent.
   raw?: string;
   rawPt?: string | null;
-  youtube?: "iframe" | "facade";
   // Contract A: pre-batched mention labels for a whole surface (feed
   // cards, modal post+comments) — one query per render instead of
   // one per card/comment that mentions someone.
   mentionNames?: Record<string, string | null>;
 }
-const { body = "", pt, class: cls, excerpt, raw, rawPt, youtube, mentionNames: batchedNames } = Astro.props;
+const { body = "", pt, class: cls, excerpt, raw, rawPt, mentionNames: batchedNames } = Astro.props;
 // ED-20: mention chips render live names; departed members plain text.
 const parsed = parsePortableText(pt);
 const mentionNames = batchedNames
@@ -42,7 +42,7 @@ const mentionNames = batchedNames
     : undefined;
 const html = excerpt
   ? renderExcerptHtml(body, pt, excerpt, { mentionNames })
-  : renderBodyHtml(body, pt, { mentionNames, youtube });
+  : renderBodyHtml(body, pt, { mentionNames });
 ---
 
 {html && (

@@ -327,13 +327,11 @@ describe("sign-out + post modal video/perf (Henry 2026-12-17)", () => {
       expect(body).toContain("res.status !== 401");
     }
   });
-  test("post modal + comments render video facade, layout swaps embed on play", () => {
-    expect(src("src/components/community/PostModal.astro")).toContain('youtube="facade"');
-    expect(src("src/components/community/CommentThread.astro")).toContain('youtube="facade"');
-    const layout = src("src/layouts/CommunityLayout.astro");
-    expect(layout).toContain("a.pt-youtube--facade");
-    expect(layout).toContain("autoplay=1");
-    expect(src("plugins/community/src/portable.ts")).toContain("encrypted-media");
+  test("video facade is registry markup, viewer swaps embed inline", () => {
+    const viewer = src("plugins/community/src/media/viewer.ts");
+    expect(viewer).toContain("[data-media-facade]");
+    expect(src("plugins/community/src/media/registry.ts")).toContain("data-media-facade");
+    expect(src("src/layouts/CommunityLayout.astro").toLowerCase()).not.toContain("lightbox");
   });
   test("post modal one system: instant paint deleted (contract A)", () => {
     const layout = src("src/layouts/CommunityLayout.astro");

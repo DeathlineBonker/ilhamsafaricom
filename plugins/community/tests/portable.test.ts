@@ -201,7 +201,13 @@ describe("validatePortableText allowlist", () => {
 describe("tiptap <-> portable round-trip", () => {
   test("member doc survives PT -> TipTap -> PT", () => {
     const back = tiptapJsonToPortable(portableToTiptapJson(memberDoc));
-    expect(stripKeys(back)).toEqual(stripKeys(memberDoc));
+    // Legacy image/youtube blocks round-trip as media (R1: new writes media only).
+    const expected = memberDoc.map((b: any) => b._type === "image"
+      ? { _type: "media", _key: b._key, kind: "image", src: b.src, ...(b.alt ? { alt: b.alt } : {}) }
+      : b._type === "youtube"
+        ? { _type: "media", _key: b._key, kind: "embed", provider: "youtube", providerId: b.videoId }
+        : b);
+    expect(stripKeys(back)).toEqual(stripKeys(expected as any));
     expect(validatePortableText(back, "member").ok).toBe(true);
   });
 
@@ -239,8 +245,8 @@ describe("tiptap <-> portable round-trip", () => {
     expect(para.children[1].marks).toEqual(["strong", "em"]);
     expect(para.markDefs).toHaveLength(1); // javascript: link dropped, text kept
     expect(pt[2]).toMatchObject({ listItem: "number", level: 1 });
-    expect(pt[3]).toMatchObject({ _type: "image", src: MEDIA });
-    expect(pt[4]).toMatchObject({ _type: "youtube", videoId: YT_ID });
+    expect(pt[3]).toMatchObject({ _type: "media", kind: "image", src: MEDIA });
+    expect(pt[4]).toMatchObject({ _type: "media", kind: "embed", provider: "youtube", providerId: YT_ID });
     expect(pt).toHaveLength(5); // trailing empty paragraph trimmed
   });
 
@@ -288,8 +294,8 @@ describe("legacy text", () => {
     expect(first.children[3].marks).toEqual(["em"]);
     expect(first.children[5]).toMatchObject(
       { _type: "mention", id: "henry", label: "henry", kind: "member" });
-    expect(pt[1]).toMatchObject({ _type: "image", src: MEDIA });
-    expect(pt[2]).toMatchObject({ _type: "youtube", videoId: YT_ID });
+    expect(pt[1]).toMatchObject({ _type: "media", kind: "image", src: MEDIA });
+    expect(pt[2]).toMatchObject({ _type: "media", kind: "embed", providerId: YT_ID });
     const last = pt[3] as any;
     expect(last.markDefs[0].href).toBe("https://example.com/page");
   });
@@ -297,9 +303,9 @@ describe("legacy text", () => {
   test("inline media/youtube split the paragraph; image URL line is image", () => {
     const pt = legacyTextToPortable(
       `before ${MEDIA} after\nhttps://cdn.example.com/pic.jpg`);
-    expect(pt.map((b) => b._type)).toEqual(["block", "image", "block", "image"]);
+    expect(pt.map((b) => b._type)).toEqual(["block", "media", "block", "media"]);
     const yt = legacyTextToPortable(`watch https://youtu.be/${YT_ID} now`);
-    expect(yt.map((b) => b._type)).toEqual(["block", "youtube", "block"]);
+    expect(yt.map((b) => b._type)).toEqual(["block", "media", "block"]);
   });
 
   test("headings, quote, lists, task, divider, code fence", () => {
@@ -327,7 +333,7 @@ describe("legacy text", () => {
     const back = legacyTextToPortable(plain);
     // Link label != href projects as "label (href)" -> text + bare link,
     // so compare the structural skeleton rather than exact spans.
-    expect(back.map((b) => b._type)).toEqual(memberDoc.map((b) => b._type));
+    expect(back.map((b) => b._type)).toEqual(memberDoc.map((b) => b._type === "image" || b._type === "youtube" ? "media" : b._type));
     expect(validatePortableText(back, "member").ok).toBe(true);
 
     const lessonPlain = portableToPlain(lessonDoc);
@@ -381,9 +387,9 @@ describe("renderPortableHtml XSS safety", () => {
       'data-mention-id="henry">@henry</span>');
     expect(html).toContain("<blockquote><p>quoted</p></blockquote>");
     expect(html).toContain("<ul><li>one<ul><li>nested</li></ul></li></ul>");
-    expect(html).toContain(`<img class="pt-image" src="${MEDIA}" alt="pic" loading="lazy" decoding="async">`);
+    expect(html).toContain(`data-media-kind="image"`); expect(html).toContain(`src="${MEDIA}"`);
     expect(html).toContain(
-      `https://www.youtube-nocookie.com/embed/${YT_ID}`);
+      "data-media-facade");
     expect(html).toContain("<h2>Title</h2>");
     expect(html).toContain('<ul class="pt-task-list">');
     expect(html).toContain('<input type="checkbox" disabled checked> done');

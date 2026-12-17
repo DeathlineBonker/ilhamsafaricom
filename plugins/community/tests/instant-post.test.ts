@@ -264,14 +264,9 @@ describe("skool modal structure (Henry 2026-12-17)", () => {
     // Reply brings the bottom input into view before focusing.
     expect(comment).toContain('form.scrollIntoView({ block: "end"');
   });
-  test("mobile/tablet media plays in fullscreen lightbox stage", () => {
-    expect(layout).toContain('matchMedia("(max-width: 1024px)")');
-    expect(layout).toContain("cm-lightbox-media");
-    // Geometry itself is cascade-checked in the M1.4 describe below
-    // (winning rule per viewport), not by string presence here.
-    // Closing the stage removes the player node (no background audio).
-    expect(layout).toContain('lightbox?.addEventListener("close"');
-    expect(layout).toContain("lightboxStage?.replaceChildren()");
+  test("media plays inline + native fullscreen; lightbox destroyed (R2)", () => {
+    expect(layout.toLowerCase()).not.toContain("lightbox");
+    expect(layout).toContain("<MediaViewer />");
   });
 });
 
@@ -350,98 +345,12 @@ describe("mobile/tablet like+reply+bar (Henry 2026-12-17)", () => {
     expect(modalCss).not.toContain("#comment-form:focus-within");
     expect(comment).toContain('form.scrollIntoView({ block: "end" });');
   });
-  test("lightbox cascade: black stage + translate none WIN ≤1024", () => {
-    // No rule anywhere may paint the stage with the page background
-    // under !important — that exact rule shipped the white stage
-    // while a black rule also existed in the file.
-    const bgPaints = layoutRules.flatMap((r) =>
-      r.selectors.filter(targetsLightbox).flatMap((sel) =>
-        r.decls.filter((d) => d.prop === "background-color")
-          .map((d) => ({ sel, ...d, media: r.media }))));
-    expect(bgPaints.filter((d) =>
-      d.important && d.value.includes("var(--color-bg"))).toEqual([]);
-    // Winning declaration per viewport (phone, tablet, tablet
-    // ceiling, short landscape): black, un-shifted, full-bleed.
-    for (const [w, h] of [[390, 844], [768, 1024], [1024, 768], [844, 390]]) {
-      const bg = winningDecl("background-color", w, h);
-      expect(bg?.value, `bg @${w}x${h} via ${bg?.sel}`).toMatch(
-        /^(#000|#000000|black|rgb\(0[\s,]+0[\s,]+0)/i);
-      const tr = winningDecl("translate", w, h);
-      expect(tr?.value, `translate @${w}x${h} via ${tr?.sel}`).toBe("none");
-      expect(winningDecl("width", w, h)?.value).toBe("100dvw");
-      expect(winningDecl("max-width", w, h)?.value).toBe("100dvw");
-    }
-    // The ≤1024 winner comes from the one owner block (below), and
-    // desktop keeps the transparent dialog (no black box >1024).
-    expect(winningDecl("background-color", 1280, 800)?.value)
-      .toBe("transparent");
-  });
-  test("one lightbox responsive owner; allowlist only shrinks", () => {
-    // Media blocks that style the lightbox itself: exactly the
-    // ≤1024 stage owner plus the generic phone work-class geometry.
-    // A third block (the old parallel lightbox layer) fails here.
-    const owners = new Map<number, string>();
-    for (const r of layoutRules)
-      if (r.mediaBlock >= 0 && r.selectors.some(targetsLightbox))
-        owners.set(r.mediaBlock, r.media.join(" and "));
-    const queries = [...owners.values()]
-      .map((q) => q.replace(/\s+/g, "")).sort();
-    expect(queries).toEqual([
-      "(max-width:1024px)",
-      "(max-width:640px),(orientation:landscape)and(max-height:500px)",
-    ]);
-    // Stage paint/position (background, translate) is owned by the
-    // ≤1024 block alone inside that range: the phone block may size
-    // the work dialog but never repaint or re-shift the stage.
-    const stageDecls = layoutRules.filter((r) => r.mediaBlock >= 0
-      && r.selectors.some(targetsLightbox)
-      && r.decls.some((d) => ["background-color", "translate"]
-        .includes(d.prop) && !(d.prop === "translate"
-          && r.selectors.every((s) => !s.includes("cm__lightbox")))));
-    for (const r of stageDecls)
-      expect(r.media.join(" ").replace(/\s+/g, ""))
-        .toBe("(max-width:1024px)");
-  });
-  test("lightbox opens from modal body images, tap letterbox closes", () => {
-    // Delegated document handler; body/comment images inside the
-    // post modal are in the selector (they opened nothing before).
-    const handler = layout.slice(
-      layout.indexOf("// Image lightbox"),
-      layout.indexOf('lightbox?.addEventListener("close"'));
-    expect(handler).toContain('document.addEventListener("click"');
-    expect(handler).toContain(".cm-postmodal-content .body img");
-    expect(handler).toContain(".cm-postmodal-content .comment__body img");
-    expect(handler).toContain("openLightboxImage(img.currentSrc || img.src");
-    // Tap on dialog, stage letterbox or the image itself closes —
-    // target===dialog alone trapped the reader (stage fills it).
-    expect(handler).toContain(
-      "t === lightbox || t === lightboxStage || t === lightboxImg");
-  });
-  test("lightbox player is full stage width on phone/tablet", () => {
-    // Henry screenshot 2026-12-17 20:44: video ~77% wide. Root
-    // cause: stage grid had no definite column, so the implicit
-    // auto track sized to the player and its percentage width
-    // collapsed to the iframe intrinsic ~300px. Guard the exact
-    // geometry in the <=1024 owner: definite 1fr column, player
-    // width:100% (full width portrait), height cap via max-width
-    // (16/9 landscape) — never width:min(100%,...) again.
-    const stage = layoutRules.filter((r) =>
-      r.media.join(" ").replace(/\s+/g, "") === "(max-width:1024px)"
-      && r.selectors.some((s) => s.trim() === "#cm-lightbox-media"));
-    expect(stage).toHaveLength(1);
-    const stageDecl = (p: string) =>
-      stage[0].decls.find((d) => d.prop === p)?.value;
-    expect(stageDecl("grid-template-columns")).toBe("minmax(0,1fr)");
-    expect(stageDecl("width")).toBe("100%");
-    const player = layoutRules.filter((r) =>
-      r.media.join(" ").replace(/\s+/g, "") === "(max-width:1024px)"
-      && r.selectors.some((s) => s.includes("#cm-lightbox-media iframe")));
-    expect(player).toHaveLength(1);
-    const playerDecl = (p: string) =>
-      player[0].decls.find((d) => d.prop === p)?.value;
-    expect(playerDecl("width")).toBe("100%");
-    expect(playerDecl("max-width")).toContain("*16/9");
-    expect(layout).not.toContain("width:min(100%,calc((var(--vvh");
+  test("viewer geometry has one owner in media.css, no lightbox cascade", () => {
+    expect(layout.toLowerCase()).not.toContain("lightbox");
+    const mediaCss = read("../../../src/styles/media.css");
+    expect(mediaCss).toContain(".media-viewer{position:fixed;inset:0");
+    expect(mediaCss).toContain("max-width:100%;max-height:100%");
+    expect(mediaCss).not.toContain("--kb-inset");
   });
   test("hung request cannot lock buttons; toast never eats taps", () => {
     expect(memberApi).toContain("AbortSignal.timeout");
