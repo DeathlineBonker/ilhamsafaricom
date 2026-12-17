@@ -18,13 +18,6 @@
 .rich-body code{font-size:.9em;padding:.1em .35em;border-radius:6px;background:color-mix(in srgb,currentColor 9%,transparent)}
 .rich-body pre{margin:.75em 0;padding:12px 14px;border-radius:10px;overflow-x:auto;max-width:100%;background:color-mix(in srgb,currentColor 8%,transparent)}
 .rich-body pre code{padding:0;background:none}
-.rich-body img.pt-image,.rich-body>img{display:block;max-width:100%;height:auto;border-radius:10px;margin:.75em 0}
-.rich-body .pt-youtube{display:block;aspect-ratio:16/9;margin:.75em 0}
-.rich-body .pt-youtube iframe{width:100%;height:100%;border:0;border-radius:10px;display:block}
-.rich-body a.pt-youtube--facade{position:relative;border-radius:10px;overflow:hidden;background:#000}
-.rich-body a.pt-youtube--facade img{width:100%;height:100%;object-fit:cover;display:block}
-.rich-body .pt-youtube__play{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:44px;text-shadow:0 2px 14px rgba(0,0,0,.65)}
-.rich-body iframe,.rich-body video{max-width:100%}
 .rich-body hr{border:0;border-top:1px solid color-mix(in srgb,currentColor 22%,transparent);margin:1em 0}
 .rich-body table{display:block;overflow-x:auto;max-width:100%;border-collapse:collapse;margin:.75em 0}
 .rich-body th,.rich-body td{border:1px solid color-mix(in srgb,currentColor 25%,transparent);padding:6px 10px;text-align:left}

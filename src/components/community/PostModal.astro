@@ -85,7 +85,7 @@ const date = displayDate(post.created_at);
     </section>
   )}
   {!postLocked && post.image_url && <img class="post-image" src={post.image_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
-  {!postLocked && <RichBody class="body" youtube="facade" body={display.body} pt={display.body === post.body ? post.body_pt : undefined} mentionNames={mentionNames} />}
+  {!postLocked && <RichBody class="body" body={display.body} pt={display.body === post.body ? post.body_pt : undefined} mentionNames={mentionNames} />}
   {user && user.id === post.author_id && (
     <form id="edit-post" hidden data-post-id={post.id}>
       <input name="title" value={display.title} maxlength="200" required aria-label="Post title" />

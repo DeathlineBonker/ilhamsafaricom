@@ -246,13 +246,13 @@ describe("ED-25/32/33 media facade, lesson preview, email PT", () => {
     { _type: "block", _key: "b2", style: "normal", markDefs: [],
       children: [{ _type: "span", _key: "s2", text: "Secret gated ending", marks: [] }] },
   ];
-  test("facade renders thumbnail link, no iframe; default keeps iframe", () => {
+  test("facade is the only render: thumbnail link, no iframe", () => {
     const facade = renderPortableHtml(media, { youtube: "facade" });
-    expect(facade).toContain("pt-youtube--facade");
+    expect(facade).toContain("data-media-facade");
     expect(facade).toContain("i.ytimg.com/vi/dQw4w9WgXcQ");
     expect(facade).not.toContain("<iframe");
-    expect(facade).toContain('loading="lazy" decoding="async"');
-    expect(renderPortableHtml(media)).toContain("youtube-nocookie.com/embed/");
+    expect(facade).toContain('loading="lazy"');
+    expect(renderPortableHtml(media)).not.toContain("<iframe");
   });
   test("gate preview truncatePortable does not leak the ending", () => {
     const budget = Math.floor(portableCharCount(media) * 0.3);

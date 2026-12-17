@@ -28,7 +28,10 @@
 // unknown field, unsafe href/src) is rejected by validatePortableText.
 // The converters/renderers below are additionally defensive: they sanitize
 // or drop unsafe pieces instead of trusting their input.
-import { MEDIA_PATH_RE, youtubeIdFromUrl } from "./richtext";
+import { MEDIA_PATH_RE } from "./richtext";
+import { legacyToMedia, MEDIA_KINDS, MEDIA_LIMITS, type MediaBlock } from "./media/model";
+import { recognizeEmbed, renderMediaHtml, renderMediaEmailHtml, mediaPreview, mediaPlain, isSafeMediaSrc, kindFromSrc } from "./media/registry";
+export type PortableMediaBlock = MediaBlock;
 
 export type PortableProfile = "member" | "admin" | "lesson";
 export type PortableStyle = "normal" | "h2" | "h3" | "blockquote";
@@ -71,7 +74,7 @@ export interface PortableTableBlock {
   _type: "table"; _key: string; rows: PortableTableRow[];
 }
 export type PortableBlock =
-  | PortableTextBlock | PortableImageBlock | PortableYoutubeBlock
+  | PortableTextBlock | PortableImageBlock | PortableYoutubeBlock | MediaBlock
   | PortableCodeBlock | PortableDividerBlock | PortableTableBlock;
 export type PortableText = PortableBlock[];
 
@@ -218,7 +221,7 @@ export function validatePortableText(
       if (!allowed.includes(f)) fail(path, `unknown field "${f}"`);
   };
 
-  let chars = 0, images = 0, youtubes = 0, mentions = 0, links = 0;
+  let chars = 0, mentions = 0, links = 0; const mediaCounts: Record<string, number> = {};
 
   const validateInline = (
     rawChildren: unknown, rawMarkDefs: unknown, path: string,
@@ -349,25 +352,31 @@ export function validatePortableText(
         });
         break;
       }
-      case "image": {
-        checkFields(b, ["_type", "_key", "src", "alt"], p);
-        if (!isValidPortableImageSrc(b.src))
+      case "image":
+      case "youtube":
+      case "media": {
+        const m = legacyToMedia(b);
+        if (!m || !MEDIA_KINDS.includes(m.kind)) return fail(p, "invalid media block");
+        checkFields(b, ["_type","_key","kind","src","provider","providerId","videoId","width","height","alt","caption","poster","name","size","mime","duration"], p);
+        if (m.kind === "embed") {
+          if (!m.provider || !["youtube","vimeo","loom"].includes(m.provider) ||
+              !m.providerId || !/^[\w-]{5,64}$/.test(m.providerId))
+            return fail(p, "invalid youtube videoId");
+        } else if (!isSafeMediaSrc(m.src)) {
           return fail(p, "image src must be an https URL or /api/community/media/ path");
-        if (b.alt !== undefined &&
-            (typeof b.alt !== "string" || b.alt.length > MAX_ALT || CONTROL_RE.test(b.alt)))
-          return fail(p, "invalid alt");
-        images++;
-        value.push({ _type: "image", _key: takeKey(b._key, p),
-          src: (b.src as string).trim(),
-          ...(typeof b.alt === "string" && b.alt ? { alt: b.alt } : {}) });
-        break;
-      }
-      case "youtube": {
-        checkFields(b, ["_type", "_key", "videoId"], p);
-        if (typeof b.videoId !== "string" || !VIDEO_ID_RE.test(b.videoId))
-          return fail(p, "invalid youtube videoId");
-        youtubes++;
-        value.push({ _type: "youtube", _key: takeKey(b._key, p), videoId: b.videoId });
+        }
+        for (const f of ["alt","caption","name","mime"] as const)
+          if (m[f] !== undefined && (typeof m[f] !== "string" || (m[f] as string).length > 300 || CONTROL_RE.test(m[f] as string)))
+            return fail(p, `invalid ${f}`);
+        for (const f of ["width","height","size","duration"] as const)
+          if (m[f] !== undefined && (typeof m[f] !== "number" || !Number.isFinite(m[f]) || (m[f] as number) < 0 || (m[f] as number) > 1e9))
+            return fail(p, `invalid ${f}`);
+        if (m.poster !== undefined && !isSafeMediaSrc(m.poster)) return fail(p, "invalid poster");
+        mediaCounts[m.kind] = (mediaCounts[m.kind] ?? 0) + 1;
+        const clean: MediaBlock = { _type: "media", _key: takeKey(b._key, p), kind: m.kind };
+        for (const f of ["src","provider","providerId","width","height","alt","caption","poster","name","size","mime","duration"] as const)
+          if ((m as any)[f] !== undefined && (m as any)[f] !== "") (clean as any)[f] = typeof (m as any)[f] === "string" ? (m as any)[f].trim() : (m as any)[f];
+        value.push(clean);
         break;
       }
       case "code": {
@@ -431,8 +440,13 @@ export function validatePortableText(
   });
 
   if (chars > limits.maxChars) fail("$", `too much text (${chars} > ${limits.maxChars} chars)`);
-  if (images > limits.maxImages) fail("$", `too many images (${images} > ${limits.maxImages})`);
-  if (youtubes > limits.maxYoutube) fail("$", `too many youtube embeds (${youtubes} > ${limits.maxYoutube})`);
+  for (const kind of MEDIA_KINDS) {
+    const cap = MEDIA_LIMITS[profile][kind];
+    if ((mediaCounts[kind] ?? 0) > cap)
+      fail("$", kind === "image" ? `too many images (${mediaCounts[kind]} > ${cap})`
+        : kind === "embed" ? `too many youtube embeds (${mediaCounts[kind]} > ${cap})`
+        : `too many ${kind} media (${mediaCounts[kind]} > ${cap})`);
+  }
   if (mentions > limits.maxMentions) fail("$", `too many mentions (${mentions} > ${limits.maxMentions})`);
   if (links > limits.maxLinks) fail("$", `too many links (${links} > ${limits.maxLinks})`);
 
@@ -611,14 +625,21 @@ export function tiptapJsonToPortable(doc: unknown): PortableText {
           if (isValidPortableImageSrc(src)) {
             const alt = typeof node.attrs?.alt === "string"
               ? node.attrs.alt.slice(0, MAX_ALT) : "";
-            blocks.push({ _type: "image", _key: key(), src: src.trim(),
+            blocks.push({ _type: "media", _key: key(), kind: "image", src: src.trim(),
               ...(alt ? { alt } : {}) });
           }
           break;
         }
-        case "youtube": {
-          const videoId = youtubeIdFromUrl(String(node.attrs?.src ?? ""));
-          if (videoId) blocks.push({ _type: "youtube", _key: key(), videoId });
+        case "youtube":
+        case "media": {
+          const ref = recognizeEmbed(String(node.attrs?.src ?? ""));
+          if (ref) blocks.push({ _type: "media", _key: key(), kind: "embed",
+            provider: ref.provider, providerId: ref.providerId,
+            ...(ref.vertical ? { width: 9, height: 16 } : {}) });
+          else if (node.type === "media" && isSafeMediaSrc(node.attrs?.src)) {
+            const kind = kindFromSrc(String(node.attrs.src));
+            if (kind) blocks.push({ _type: "media", _key: key(), kind, src: String(node.attrs.src).trim() });
+          }
           break;
         }
         case "table": {
@@ -749,15 +770,16 @@ export function portableToTiptapJson(pt: PortableText): TiptapNode {
         break;
       }
       case "image":
-        if (isValidPortableImageSrc(b.src))
-          content.push({ type: "image",
-            attrs: { src: b.src, ...(b.alt ? { alt: b.alt } : {}) } });
-        break;
       case "youtube":
-        if (VIDEO_ID_RE.test(b.videoId ?? ""))
-          content.push({ type: "youtube", attrs: {
-            src: `https://www.youtube.com/watch?v=${b.videoId}` } });
+      case "media": {
+        const m = legacyToMedia(b);
+        if (m?.kind === "image" && m.src && isValidPortableImageSrc(m.src))
+          content.push({ type: "image", attrs: { src: m.src, ...(m.alt ? { alt: m.alt } : {}) } });
+        else if (m?.kind === "embed" && m.provider === "youtube" && m.providerId)
+          content.push({ type: "youtube", attrs: { src: `https://www.youtube.com/watch?v=${m.providerId}` } });
+        else if (m) content.push({ type: "media", attrs: { ...m } });
         break;
+      }
       case "code":
         content.push({ type: "codeBlock",
           attrs: { language: b.language ?? null },
@@ -908,14 +930,13 @@ export function portableToPlain(pt: PortableText): string {
         break;
       }
       case "image":
-        numberSeq = 0;
-        if (isValidPortableImageSrc(b.src)) push(b.src.trim(), b);
-        break;
       case "youtube":
+      case "media": {
         numberSeq = 0;
-        if (VIDEO_ID_RE.test(b.videoId ?? ""))
-          push(`https://www.youtube.com/watch?v=${b.videoId}`, b);
+        const plain = mediaPlain(b);
+        if (plain) push(plain, b);
         break;
+      }
       case "code":
         numberSeq = 0;
         push("```" + (b.language ?? "") + "\n" + b.code + "\n```", b);
@@ -975,8 +996,8 @@ export function legacyTextToPortable(text: string): PortableText {
 
   const parseInline = (
     raw: string, markDefs: PortableLinkMarkDef[],
-  ): (PortableInline | PortableImageBlock | PortableYoutubeBlock)[] => {
-    const out: (PortableInline | PortableImageBlock | PortableYoutubeBlock)[] = [];
+  ): (PortableInline | MediaBlock)[] => {
+    const out: (PortableInline | MediaBlock)[] = [];
     const span = (t: string, marks: string[] = []) => {
       if (t) out.push({ _type: "span", _key: key(), text: t, marks });
     };
@@ -1007,13 +1028,13 @@ export function legacyTextToPortable(text: string): PortableText {
           id: label, label, kind: "member" });
         span(trail);
       } else if (MEDIA_PATH_RE.test(tok)) {
-        out.push({ _type: "image", _key: key(), src: tok });
+        out.push({ _type: "media", _key: key(), kind: kindFromSrc(tok) ?? "image", src: tok } as any);
       } else {
         // Bare URL: trailing sentence punctuation stays text.
         const trail = tok.match(/[.,;:!?)]+$/)?.[0] ?? "";
         const url = trail ? tok.slice(0, -trail.length) : tok;
-        const yt = youtubeIdFromUrl(url);
-        if (yt) out.push({ _type: "youtube", _key: key(), videoId: yt });
+        const ref = recognizeEmbed(url);
+        if (ref) out.push({ _type: "media", _key: key(), kind: "embed", provider: ref.provider, providerId: ref.providerId, ...(ref.vertical ? { width: 9, height: 16 } : {}) } as any);
         else {
           const href = sanitizePortableHref(url);
           if (href) {
@@ -1055,10 +1076,10 @@ export function legacyTextToPortable(text: string): PortableText {
           ...(list.listItem === "task" ? { checked: !!list.checked } : {}) } : {}) });
     };
     for (const piece of pieces) {
-      if (piece._type === "image" || piece._type === "youtube") {
+      if (piece._type === "media") {
         flush();
-        blocks.push(piece);
-      } else run.push(piece);
+        blocks.push(piece as MediaBlock);
+      } else run.push(piece as PortableInline);
     }
     flush(blocks.length === 0 && pieces.length === 0);
   };
@@ -1093,13 +1114,13 @@ export function legacyTextToPortable(text: string): PortableText {
     if (MEDIA_PATH_RE.test(trimmed) || IMAGE_URL_RE.test(trimmed)) {
       flushPara();
       if (isValidPortableImageSrc(trimmed))
-        blocks.push({ _type: "image", _key: key(), src: trimmed });
+        blocks.push({ _type: "media", _key: key(), kind: kindFromSrc(trimmed) ?? "image", src: trimmed });
       continue;
     }
-    const yt = youtubeIdFromUrl(trimmed);
-    if (yt) {
+    const ref = recognizeEmbed(trimmed);
+    if (ref) {
       flushPara();
-      blocks.push({ _type: "youtube", _key: key(), videoId: yt });
+      blocks.push({ _type: "media", _key: key(), kind: "embed", provider: ref.provider, providerId: ref.providerId, ...(ref.vertical ? { width: 9, height: 16 } : {}) });
       continue;
     }
     const heading = trimmed.match(/^(#{2,3})\s+(.*)$/);
@@ -1209,7 +1230,7 @@ function inlineToHtml(
  */
 export function renderPortableHtml(pt: PortableText, opts?: PortableRenderOptions): string {
   const blocks = Array.isArray(pt) ? pt : [];
-  let out = "";
+  let out = ""; let gallerySeq = 0;
   let i = 0;
   while (i < blocks.length) {
     const b = blocks[i];
@@ -1243,33 +1264,18 @@ export function renderPortableHtml(pt: PortableText, opts?: PortableRenderOption
         break;
       }
       case "image":
-        if (isValidPortableImageSrc(b.src))
-          out += `<img class="pt-image" src="${esc(b.src.trim())}" ` +
-            `alt="${esc(b.alt ?? "")}" loading="lazy" decoding="async">`;
-        break;
       case "youtube":
-        if (VIDEO_ID_RE.test(b.videoId ?? "")) {
-          if (opts?.youtube === "facade") {
-            // ED-25 facade: thumbnail + play affordance as a plain link
-            // (works without JS, loads no iframe/YouTube JS until click).
-            out += `<a class="pt-youtube pt-youtube--facade" ` +
-              `href="https://www.youtube.com/watch?v=${b.videoId}" ` +
-              `target="_blank" rel="noopener noreferrer" aria-label="Play YouTube video">` +
-              `<img src="https://i.ytimg.com/vi/${b.videoId}/hqdefault.jpg" ` +
-              `srcset="https://i.ytimg.com/vi/${b.videoId}/mqdefault.jpg 320w, ` +
-              `https://i.ytimg.com/vi/${b.videoId}/hqdefault.jpg 480w" ` +
-              `sizes="(max-width: 640px) 100vw, 600px" alt="" ` +
-              `loading="lazy" decoding="async" width="480" height="360">` +
-              `<span class="pt-youtube__play" aria-hidden="true">▶</span></a>`;
-          } else {
-            out += `<span class="pt-youtube"><iframe ` +
-              `src="https://www.youtube-nocookie.com/embed/${b.videoId}" ` +
-              `title="YouTube video" loading="lazy" allowfullscreen ` +
-              `allow="accelerometer; autoplay; encrypted-media; picture-in-picture" ` +
-              `referrerpolicy="strict-origin-when-cross-origin"></iframe></span>`;
-          }
+      case "media": {
+        const m = legacyToMedia(b);
+        let group: string | undefined;
+        if (m?.kind === "image") {
+          const prev = legacyToMedia(blocks[i - 2]); const next = legacyToMedia(blocks[i]);
+          if (prev?.kind === "image") group = `g${gallerySeq}`;
+          else if (next?.kind === "image") group = `g${++gallerySeq}`;
         }
+        out += renderMediaHtml(b, { group });
         break;
+      }
       case "code": {
         const lang = b.language && /^[\w+#.-]{1,30}$/.test(b.language)
           ? ` class="language-${esc(b.language)}"` : "";
@@ -1435,6 +1441,7 @@ export function truncatePortable(pt: PortableText, maxChars: number): PortableTe
       }
       case "image":
       case "youtube":
+      case "media":
       case "divider":
         out.push(b); // zero-char blocks ride along until budget is spent
         break;
@@ -1708,12 +1715,9 @@ export function renderPortableEmailHtml(pt: PortableText, origin: string): strin
         break;
       }
       case "image":
-        if (isValidPortableImageSrc(b.src))
-          out += `<p style="margin:0 0 14px"><img src="${esc(absolutize(b.src.trim(), origin))}" alt="${esc(b.alt ?? "")}" style="max-width:100%;height:auto;border-radius:8px"></p>`;
-        break;
       case "youtube":
-        if (VIDEO_ID_RE.test(b.videoId ?? ""))
-          out += `<p style="margin:0 0 14px"><a href="https://www.youtube.com/watch?v=${b.videoId}"><img src="https://i.ytimg.com/vi/${b.videoId}/hqdefault.jpg" alt="Watch on YouTube" width="480" height="360" style="max-width:100%;height:auto;border-radius:8px"></a></p>`;
+      case "media":
+        out += renderMediaEmailHtml(b, origin);
         break;
       case "code":
         out += `<pre style="background:#efe9dd;padding:12px;border-radius:8px;overflow-x:auto;font-size:14px;line-height:1.5">${esc(b.code ?? "")}</pre>`;
@@ -1859,14 +1863,7 @@ export function firstMediaPreview(
 ): { src: string; video: boolean } | null {
   const pt = parsePortableText(ptJson);
   if (pt) {
-    for (const b of pt) {
-      if (b._type === "youtube" && /^[A-Za-z0-9_-]{6,20}$/.test(b.videoId)) {
-        return { src: `https://i.ytimg.com/vi/${b.videoId}/mqdefault.jpg`, video: true };
-      }
-      if (b._type === "image" && isValidPortableImageSrc(b.src)) {
-        return { src: b.src, video: false };
-      }
-    }
+    for (const b of pt) { const prev = mediaPreview(b); if (prev) return prev; }
   }
   if (legacyBody) {
     // Code fences are quoted text, never embeds.
@@ -1876,8 +1873,8 @@ export function firstMediaPreview(
     )) {
       const tok = m[0].replace(/[.,;:!?)]+$/, "");
       if (MEDIA_PATH_RE.test(tok)) return { src: tok, video: false };
-      const yt = youtubeIdFromUrl(tok);
-      if (yt) return { src: `https://i.ytimg.com/vi/${yt}/mqdefault.jpg`, video: true };
+      const ref = recognizeEmbed(tok);
+      if (ref) { const prev = mediaPreview({ _type: "media", _key: "", kind: "embed", provider: ref.provider, providerId: ref.providerId }); if (prev) return prev; }
       if (IMAGE_URL_RE.test(tok) && isValidPortableImageSrc(tok))
         return { src: tok, video: false };
     }

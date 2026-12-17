@@ -23,14 +23,14 @@ describe("linkify (Feed Depth)", () => {
     expect(out).not.toContain("<script>");
     expect(out).not.toContain("<a ");
   });
-  test("paste embeds: image url inline, youtube iframe only when opted in", () => {
+  test("paste embeds: image inline, embed facade only when opted in", () => {
     expect(linkify("https://cdn.example.com/a.png")).toContain("<img ");
     // WYSIWYG inline upload: relative media URL renders as image too.
-    expect(linkify("/api/community/media/community/abc-123.png")).toContain('<img src="/api/community/media/community/abc-123.png"');
+    expect(linkify("/api/community/media/community/abc-123.png")).toContain('src="/api/community/media/community/abc-123.png"');
     expect(linkify("/api/community/media/community/../secret.png")).not.toContain("<img ");
     const yt = "watch https://www.youtube.com/watch?v=dQw4w9WgXcQ now";
     expect(linkify(yt)).not.toContain("<iframe");
-    expect(linkify(yt, { youtube: true })).toContain("youtube-nocookie.com/embed/dQw4w9WgXcQ");
+    expect(linkify(yt, { youtube: true })).toContain("data-media-facade"); expect(linkify(yt, { youtube: true })).not.toContain("<iframe");
     expect(linkify("https://evil-youtube.com/watch?v=dQw4w9WgXcQ", { youtube: true })).not.toContain("<iframe");
   });
   test("first line is the title (one-box composer)", () => {
@@ -52,7 +52,7 @@ describe("linkify (Feed Depth)", () => {
   test("legacy media-title posts display as image + real title", () => {
     const media = "/api/community/media/community/abc-123.png";
     expect(postDisplay(media, "test")).toEqual({ title: "test", body: media });
-    expect(linkify(postDisplay(media, "test").body)).toContain(`<img src="${media}"`);
+    expect(linkify(postDisplay(media, "test").body)).toContain(`src="${media}"`);
     expect(postDisplay(media, "")).toEqual({ title: "Photo post", body: media });
     expect(postDisplay("Normal", "body")).toEqual({ title: "Normal", body: "body" });
   });

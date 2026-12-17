@@ -48,7 +48,7 @@ describe("§3 modal two classes (community host)", () => {
     for (const cls of [
       "dialog.cm__post-modal", "dialog.composer-dialog",
       "dialog.cm__settings", "dialog.event-modal",
-      "dialog.event-editor", "dialog.cm-window", "dialog.cm__lightbox",
+      "dialog.event-editor", "dialog.cm-window",
     ]) {
       expect(owner).toContain(cls);
     }

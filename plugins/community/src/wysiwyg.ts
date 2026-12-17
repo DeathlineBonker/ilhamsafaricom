@@ -145,19 +145,8 @@ export const SHORTCUTS: [string, string][] = [
   ["Esc", "Close menu or form"],
 ];
 
-export function youtubeId(url: string): string | null {
-  let u: URL;
-  try { u = new URL(url); } catch { return null; }
-  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
-  const host = u.hostname.replace(/^www\.|^m\./, "");
-  let id: string | null = null;
-  if (host === "youtu.be") id = u.pathname.split("/")[1] ?? null;
-  else if (host === "youtube.com" || host === "youtube-nocookie.com") {
-    if (u.pathname === "/watch") id = u.searchParams.get("v");
-    else id = u.pathname.match(/^\/(?:shorts|live|embed|v)\/([^/?#]+)/)?.[1] ?? null;
-  }
-  return id && /^[\w-]{11}$/.test(id) ? id : null;
-}
+export { youtubeIdFromUrl as youtubeId } from "./media/registry";
+import { youtubeIdFromUrl as youtubeId } from "./media/registry";
 
 const isImageUrl = (url: string) =>
   /\.(png|jpe?g|webp|gif)(\?[^\s]*)?$/i.test(url) ||

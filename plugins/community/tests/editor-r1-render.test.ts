@@ -41,9 +41,9 @@ describe("ED-13/26/27 render PT unconditionally", () => {
 
   test("block order is exactly as written (image/youtube in place)", () => {
     const html = renderBodyHtml(plainProjection, linkPt);
-    expect(html.indexOf("E2E test")).toBeLessThan(html.indexOf("pt-image"));
-    expect(html.indexOf("pt-image")).toBeLessThan(html.indexOf("pt-youtube"));
-    expect(html).toContain("youtube-nocookie.com/embed/dQw4w9WgXcQ");
+    expect(html.indexOf("E2E test")).toBeLessThan(html.indexOf("data-media-kind=\"image\""));
+    expect(html.indexOf("data-media-kind=\"image\"")).toBeLessThan(html.indexOf("data-media-kind=\"embed\""));
+    expect(html).toContain("data-media-facade"); expect(html).not.toContain("<iframe");
   });
 
   test("plain-only post (no list/quote/heading) still renders PT", () => {
@@ -101,7 +101,7 @@ describe("ED-26/30 structured excerpt + optimistic render", () => {
     const html = renderExcerptHtml(plainProjection, linkPt, 280);
     expect(html).toContain(">link</a>");
     expect(html).toContain("mention-chip");
-    expect(html).not.toContain("pt-image");
+    expect(html).not.toContain("data-media-kind");
     expect(html).not.toContain("iframe");
     expect(html).not.toContain("(https://");
   });
@@ -119,8 +119,7 @@ describe("ED-31 shared rich-body CSS", () => {
     const RICH_BODY_CSS = readFileSync(
       new URL("../../../src/styles/rich-body.css", import.meta.url), "utf8");
     for (const sel of [".rich-body p", ".rich-body ul", ".rich-body blockquote",
-      ".rich-body h2", ".rich-body pre", ".rich-body img.pt-image",
-      ".rich-body .pt-youtube", ".rich-body table",
+      ".rich-body h2", ".rich-body pre", ".rich-body table",
       ".rich-body .mention-chip", ".rich-body .pt-task-list"])
       expect(RICH_BODY_CSS).toContain(sel);
   });

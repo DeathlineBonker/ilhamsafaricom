@@ -20,6 +20,7 @@ import { longDate } from "../../plugins/community/src/dates";
 import { TIER_LABELS } from "../../plugins/community/src/rules";
 import { sharedCached } from "../../plugins/community/src/shared-cache";
 import Avatar from "../components/community/Avatar.astro";
+import MediaViewer from "../components/community/MediaViewer.astro";
 import "../styles/post-modal.css";
 import "../styles/share-button.css";
 import { avatarUrlFromIdentity } from "../../plugins/community/src/rules";
@@ -284,11 +285,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       <button type="button" class="cm__dialog-x cm__dialog-x--outside" data-post-close aria-label="Close post">×</button>
       <div id="cm-post-content"><slot name="postmodal" /></div>
     </dialog>
-    <dialog id="cm-lightbox" class="cm__lightbox" aria-label="Media">
-      <button type="button" class="cm__dialog-x" data-lightbox-close aria-label="Close media">×</button>
-      <img id="cm-lightbox-img" alt="" />
-      <div id="cm-lightbox-media" hidden></div>
-    </dialog>
+    <MediaViewer />
   </section>
 </Base>
 <script>
@@ -387,7 +384,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   }
 
   // Tahap 2.5 shell (Skool pattern): bell dropdown, settings/invite
-  // modal, post hybrid modal, image lightbox. Pages stay pages for
   // search/plans; /pay stays a page (payment plugin boundary).
   const bell = document.querySelector<HTMLDetailsElement>(".cm__bell-wrap");
   // Perf Stage C: bell/settings data loads on first open only.
@@ -798,99 +794,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     directPost = true;
     if (slug) { currentPostHref = `${communityBase}/feed/${slug}`; history.replaceState({ cmPost: slug }, "", currentPostHref); }
   }
-  // Video facade (post modal + comments): no YouTube iframe/JS
-  // until the member presses play; the click swaps in the embed
-  // with autoplay under the same 16/9 geometry, so nothing shifts
-  // and playback starts from the user gesture.
-  document.addEventListener("click", (e) => {
-    const facade = (e.target as HTMLElement).closest?.("a.pt-youtube--facade") as HTMLAnchorElement | null;
-    if (!facade) return;
-    const id = new URL(facade.href).searchParams.get("v");
-    if (!id || !/^[A-Za-z0-9_-]{6,20}$/.test(id)) return;
-    e.preventDefault();
-    // Mobile/tablet (Henry 2026-12-17): video plays in the fullscreen
-    // lightbox stage, not squeezed inside the modal column. Desktop
-    // keeps the inline swap in the same 16/9 geometry.
-    if (matchMedia("(max-width: 1024px)").matches) {
-      const box = document.getElementById("cm-lightbox") as HTMLDialogElement | null;
-      const stage = document.getElementById("cm-lightbox-media");
-      const pic = document.getElementById("cm-lightbox-img") as HTMLImageElement | null;
-      if (box && stage) {
-        const frame = document.createElement("iframe");
-        frame.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0&playsinline=1`;
-        frame.title = "YouTube video";
-        frame.allow = "accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen";
-        frame.allowFullscreen = true;
-        frame.referrerPolicy = "strict-origin-when-cross-origin";
-        stage.replaceChildren(frame);
-        stage.hidden = false;
-        if (pic) pic.hidden = true;
-        if (!box.open) box.showModal();
-        return;
-      }
-    }
-    const frame = document.createElement("iframe");
-    frame.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0`;
-    frame.title = "YouTube video";
-    frame.allow = "accelerometer; autoplay; encrypted-media; picture-in-picture";
-    frame.allowFullscreen = true;
-    frame.referrerPolicy = "strict-origin-when-cross-origin";
-    frame.style.cssText = "width:100%;height:100%;border:0;border-radius:10px;display:block";
-    const wrap = document.createElement("span");
-    wrap.className = "pt-youtube";
-    wrap.appendChild(frame);
-    facade.replaceWith(wrap);
-  });
-  // Image lightbox (MR-12): body images open full-size; card thumbs
-  // keep opening the post.
-  const lightbox = document.getElementById("cm-lightbox") as HTMLDialogElement | null;
-  const lightboxImg = document.getElementById("cm-lightbox-img") as HTMLImageElement | null;
-  const lightboxStage = document.getElementById("cm-lightbox-media");
-  const openLightboxImage = (src: string, alt: string) => {
-    if (!lightbox || !lightboxImg) return;
-    if (lightboxStage) { lightboxStage.replaceChildren(); lightboxStage.hidden = true; }
-    lightboxImg.hidden = false;
-    lightboxImg.src = src;
-    lightboxImg.alt = alt;
-    if (!lightbox.open) lightbox.showModal();
-  };
-  document.addEventListener("click", (e) => {
-    const target = e.target as HTMLElement;
-    // Native <video> in post/comment body: same fullscreen stage on
-    // mobile/tablet (controls + autoplay from the tap gesture).
-    const vid = target.closest?.(".cm-postmodal-content video, .cm__main .rich-body video") as HTMLVideoElement | null;
-    if (vid && lightbox && lightboxStage && matchMedia("(max-width: 1024px)").matches) {
-      e.preventDefault();
-      const clone = document.createElement("video");
-      clone.src = vid.currentSrc || vid.src;
-      clone.controls = true; clone.autoplay = true; clone.playsInline = true;
-      if (vid.poster) clone.poster = vid.poster;
-      lightboxStage.replaceChildren(clone);
-      lightboxStage.hidden = false;
-      if (lightboxImg) lightboxImg.hidden = true;
-      if (!lightbox.open) lightbox.showModal();
-      void clone.play().catch(() => null);
-      return;
-    }
-    const img = target.closest?.(".cm__main .body img, .cm__main .post-image, .cm__main .rich-body img, .cm-postmodal-content .post-image, .cm-postmodal-content .body img, .cm-postmodal-content .comment__body img") as HTMLImageElement | null;
-    if (!img || img.closest("a")) return;
-    openLightboxImage(img.currentSrc || img.src, img.alt || "");
-  });
-  lightbox?.querySelector("[data-lightbox-close]")?.addEventListener("click", () => lightbox.close());
-  lightbox?.addEventListener("click", (e) => {
-    // Tap anywhere that is not the player itself closes (the stage
-    // fills the dialog on mobile/tablet, so target===dialog alone
-    // trapped the reader with an invisible X).
-    const t = e.target as HTMLElement;
-    if (t === lightbox || t === lightboxStage || t === lightboxImg) lightbox.close();
-  });
-  // Closing stops playback: the stage node (iframe/video) is removed,
-  // never left playing behind the modal.
-  lightbox?.addEventListener("close", () => {
-    lightboxStage?.replaceChildren();
-    if (lightboxStage) lightboxStage.hidden = true;
-    if (lightboxImg) { lightboxImg.hidden = false; lightboxImg.removeAttribute("src"); }
-  });
   // Rich-content tables scroll inside a wrapper instead of stretching
   // the page (Manage tables keep their own .cm-table-wrap).
   document.querySelectorAll<HTMLTableElement>(".cm table").forEach((table) => {
@@ -976,7 +879,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__card-desc { margin: 6px 0 0; font-size: 13.5px; opacity: 0.75; line-height: 1.45; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
   .cm__upgrade { display: block; margin-top: 12px; text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; letter-spacing: 0.04em; text-decoration: none; background: var(--color-highlight); color: #1c1a18; }
 
-  /* Tahap 2.5: bell dropdown, settings modal, post modal, lightbox */
   .cm__bell-wrap{position:relative}
   .cm__bell-wrap summary{list-style:none;cursor:pointer}
   .cm__bell-wrap summary::-webkit-details-marker{display:none}
@@ -993,7 +895,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__settings-btn{display:block;width:100%;margin-top:8px;padding:10px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:8px;background:none;color:inherit;font:inherit;font-size:13px;font-weight:750;letter-spacing:.04em;cursor:pointer}
   button.cm__upgrade{width:100%;border:0;font:inherit;cursor:pointer}
   .cm__settings{height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);width:min(680px,calc(100vw - 24px));padding:0;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:16px;background:var(--color-surface,#fff);color:inherit}
-  .cm__settings::backdrop,.cm__post-modal::backdrop,.cm__lightbox::backdrop{background:var(--scrim)}
+  .cm__settings::backdrop,.cm__post-modal::backdrop{background:var(--scrim)}
   .cm__dialog-x{position:absolute;top:10px;right:12px;z-index:2;width:40px;height:40px;border:0;border-radius:50%;background:color-mix(in srgb,currentColor 8%,transparent);color:inherit;font-size:22px;line-height:1;cursor:pointer}
   .cm__settings-nav{display:flex;gap:6px;padding:18px 56px 0 18px;flex-wrap:wrap}
   .cm__settings-nav button{padding:9px 16px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:999px;background:none;color:inherit;font:inherit;font-size:14px;font-weight:650;cursor:pointer;min-height:44px}
@@ -1032,15 +934,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   }
   .cm__dialog-x--outside{top:10px;right:22px;left:auto;z-index:3;background:var(--color-surface,#fff);box-shadow:0 2px 10px rgb(0 0 0/.18)}
   @media (max-width:1024px){.cm__dialog-x--outside{left:auto;right:10px;top:10px}}
-  .cm__lightbox{padding:0;border:0;background:transparent;width:min(96vw,1400px);max-width:96vw;max-height:96dvh;overflow:visible}
-  .cm__lightbox img{width:100%;height:auto;max-height:calc(100dvh - 48px);object-fit:contain;display:block;border-radius:10px;margin:auto}
-  .cm__lightbox .cm__dialog-x{position:fixed;top:16px;right:16px;z-index:3;background:rgb(0 0 0/.55);color:#fff;border-radius:50%;width:44px;height:44px}
-  .cm__lightbox img[hidden],#cm-lightbox-media[hidden]{display:none}
-  #cm-lightbox-media{width:min(1100px,calc(100vw - 24px));aspect-ratio:16/9}
-  #cm-lightbox-media iframe,#cm-lightbox-media video{width:100%;height:100%;border:0;border-radius:10px;display:block;background:#000}
-  /* Tablet + phone lightbox geometry lives in the ONE modal
      owner at the end of the next style block (M1) — no second
-     lightbox block here. */
 </style>
 
 <style>
@@ -1303,39 +1197,13 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm__me-menu{max-height:calc(100dvh - 64px)}
   }
 
-  /* M1 tablet+phone modal owner (<=1024): the post modal and the
-     lightbox are full-bleed and bottom-anchored to the visible
-     viewport (bottom:var(--kb-inset), height:var(--vvh)) — the
-     global center anchor left half the keyboard strip over the
-     comment form on tablet, and the old lightbox block never
-     reset the centering translate, shifting the stage half
-     off-screen at 641-1024. This is the ONLY <=1024 lightbox
-     owner: black stage (the old white --color-bg rule is gone),
-     X on-black in the safe area, stage safe-area padded, player
-     width capped by height so 16/9 survives landscape. Phone
-     work-class rules below still win where they use !important. */
   @media(max-width:1024px){
-    .cm__lightbox{inset:0;translate:none;top:auto;bottom:var(--kb-inset,0px);width:100dvw;max-width:100dvw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);margin:0;border-radius:0;overflow:hidden}
     :global(.cm dialog.cm__post-modal){left:0;right:0;top:auto;bottom:var(--kb-inset,0px);translate:none}
-    .cm__lightbox{background:#000 !important}
-    .cm__lightbox img{width:100%;height:100%;object-fit:contain;border-radius:0;max-height:none;box-sizing:border-box;padding:var(--safe-top,0px) var(--safe-right,0px) var(--safe-bottom,0px) var(--safe-left,0px)}
-    /* grid-template-columns is load-bearing: without a definite
-       column the implicit auto track sizes to the player, whose
-       percentage width then resolves against that auto track and
-       collapses to the iframe's intrinsic ~300px (Henry screenshot
-       2026-12-17 20:44: video ~77% wide, not full width). One
-       minmax(0,1fr) column = stage width is definite, player
-       width:100% is the full stage width in portrait; max-width
-       caps it by height so 16/9 survives landscape. */
-    #cm-lightbox-media{width:100%;height:100%;aspect-ratio:auto;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;box-sizing:border-box;padding:var(--safe-top,0px) var(--safe-right,0px) var(--safe-bottom,0px) var(--safe-left,0px)}
-    #cm-lightbox-media iframe,#cm-lightbox-media video{width:100%;max-width:calc((var(--vvh,100dvh) - var(--safe-top,0px) - var(--safe-bottom,0px))*16/9);height:auto;aspect-ratio:16/9;max-height:100%;border-radius:0}
-    .cm__lightbox .cm__dialog-x{top:max(10px,var(--safe-top,0px));right:max(12px,var(--safe-right,0px));background:rgb(255 255 255/.16);color:#fff;z-index:3}
   }
 
   /* Mobile modal two classes (contract refine §3, Henry 2026-12-16):
      ONE geometry owner for every community dialog on phone (and short
      landscape, same treatment). Work dialogs (post, composer,
-     settings/invite, event view+editor, Manage window, lightbox) are
      fullscreen 100dvw x var(--vvh), radius 0, no gap/background --
      safe-area becomes header/footer padding inside, close X sits in
      the header, never floating over a backdrop strip. Short decisions
@@ -1352,14 +1220,13 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       max-height:calc(var(--vvh,100dvh) - max(12px,var(--safe-top,0px))) !important;
       border-radius:16px 16px 0 0 !important;
     }
-    :global(.cm dialog:not(.gate-modal):not([aria-label="Report content"]):not(.cm__post-modal):not(.composer-dialog):not(.cm__settings):not(.event-modal):not(.event-editor):not(.cm-window):not(.cm__lightbox)){
+    :global(.cm dialog:not(.gate-modal):not([aria-label="Report content"]):not(.cm__post-modal):not(.composer-dialog):not(.cm__settings):not(.event-modal):not(.event-editor):not(.cm-window)){
       padding-bottom:max(24px,calc(12px + var(--safe-bottom,0px))) !important;
     }
     /* Work class: fullscreen, zero gap, opaque surface. */
     :global(.cm dialog.cm__post-modal),:global(.cm dialog.composer-dialog),
     :global(.cm dialog.cm__settings),:global(.cm dialog.event-modal),
     :global(.cm dialog.event-editor),:global(.cm dialog.cm-window),
-    :global(.cm dialog.cm__lightbox){
       width:100dvw !important;max-width:100dvw !important;
       height:var(--vvh,100dvh) !important;max-height:var(--vvh,100dvh) !important;
       border:0 !important;border-radius:0 !important;
@@ -1376,7 +1243,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     :global(.cm .event-modal__close){top:max(12px,var(--safe-top,0px)) !important}
     :global(.cm dialog.event-editor){padding-top:max(24px,var(--safe-top,0px)) !important;padding-bottom:max(24px,calc(12px + var(--safe-bottom,0px))) !important}
     :global(.cm .event-modal__foot){padding-bottom:max(24px,calc(12px + var(--safe-bottom,0px))) !important}
-    /* Lightbox stage: the <=1024 owner above (one owner). */
     /* Report picker sheet: cap ~85% of visible height, list scrolls
        inside, Cancel sticky at the sheet bottom. */
     :global(.cm dialog[aria-label="Report content"]){
