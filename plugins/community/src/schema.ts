@@ -25,11 +25,9 @@ export type D1DatabaseLike = { prepare(query: string): D1Prepared };
  * no way to say who the owner actually is.
  */
 export function ownerUserIdSql(communityIdExpr: string): string {
-  return `COALESCE(
-    (SELECT c.owner_user_id FROM community c WHERE c.id = ${communityIdExpr}),
-    (SELECT m2.user_id FROM community_memberships m2
-      WHERE m2.community_id = ${communityIdExpr} AND m2.status = 'active' AND ${adminRoleSql("m2.staff_role")}
-      ORDER BY m2.joined_at ASC, m2.user_id ASC LIMIT 1))`;
+  // ONE owner definition: explicit owner_user_id only. No earliest-admin
+  // fallback — unset means no owner yet, never a silent crown.
+  return `(SELECT c.owner_user_id FROM community c WHERE c.id = ${communityIdExpr})`;
 }
 
 const DDL = [

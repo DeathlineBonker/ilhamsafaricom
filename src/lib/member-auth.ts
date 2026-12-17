@@ -35,6 +35,7 @@
  */
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { captcha, magicLink } from "better-auth/plugins";
+import { hashedSessionDatabase } from "./member-auth-session-hash";
 
 export const MEMBER_AUTH_FLAG = "MEMBER_AUTH_ENABLED";
 export const SESSION_EXPIRES_IN_SECONDS = 60 * 60 * 24 * 14; // 14 days sliding
@@ -233,9 +234,12 @@ export function memberAuthOptions(
 		baseURL,
 		basePath: "/api/auth",
 		secret,
-		// D1 binding passed directly; Better Auth auto-detects D1
-		// (prepare/batch/exec) and uses batch() — no custom adapter.
-		database: env.DB as BetterAuthOptions["database"],
+		// D1 binding behind the session-token hashing wrapper (contract
+		// Tahap 2 §1.2 B): ba_session.token stores SHA-256(token), the
+		// cookie keeps the original signed token. The wrapper delegates
+		// to the same Kysely/D1 adapter Better Auth builds for a raw D1
+		// binding — see member-auth-session-hash.ts for the seam proof.
+		database: hashedSessionDatabase(env.DB),
 		// Canonical origin of this environment only. No wildcard, no
 		// localhost outside local dev (canonicalBaseUrl enforces https).
 		trustedOrigins: [origin],

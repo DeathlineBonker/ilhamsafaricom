@@ -356,6 +356,7 @@ export async function rejectCommunityProof(order: ConfirmedOrder): Promise<void>
  */
 export function registerCommunityPaymentHandler(): void {
   registerSeller(COMMUNITY_SOURCE_PLUGIN, {
+    resolveOwnerId: async () => (await import("./store")).currentOwnerId(),
     onPaid: fulfillCommunityOrder,
     onRefund: refundCommunityOrder,
     onProofRejected: rejectCommunityProof,

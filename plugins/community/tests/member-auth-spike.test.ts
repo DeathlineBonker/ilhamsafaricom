@@ -37,12 +37,11 @@ import {
  * from this route, account linking Google<->magic-link in both orders,
  * real D1 behaviour, Turnstile siteverify success path.
  *
- * SPIKE FINDING (security, contract §6): ba_session."token" stores the
- * session token in PLAINTEXT — the cookie is `<token>.<signature>`, so
- * a database leak alone does not yield a valid cookie without
- * BETTER_AUTH_SECRET, but this is NOT hashed-at-rest parity with the
- * EmDash D1 session driver. Locked by assertion below so it cannot be
- * forgotten; acceptance is Henry's call before B3 cutover.
+ * SPIKE FINDING (security, contract §6) — RESOLVED by the hash wrapper
+ * (contract Tahap 2 §1.2 B, Henry 2026-12-17): ba_session."token" now
+ * stores SHA-256(token), the cookie keeps `<token>.<signature>`.
+ * Full path proof (refresh/revoke/list/sign-out) lives in
+ * member-auth-hash.test.ts; the assertion below locks the basics here.
  */
 
 const ROOT = new URL("../../../", import.meta.url).pathname;
@@ -346,9 +345,11 @@ describe("B1 magic-link flow (D1-shaped shim)", () => {
 		expect(session.ipAddress).toBe("203.0.113.7");
 		const lifetimeMs = Date.parse(session.expiresAt) - Date.parse(session.createdAt);
 		expect(Math.abs(lifetimeMs - SESSION_EXPIRES_IN_SECONDS * 1000)).toBeLessThan(5000);
-		// SPIKE FINDING: session token at rest is plaintext (cookie carries
-		// `<token>.<signature>`). Not hashed parity — see file header.
-		expect(decodeURIComponent(cookie)).toContain(session.token);
+		// Hashed at rest (§1.2 B): stored value is SHA-256 of the cookie
+		// token, never the token itself — see member-auth-hash.test.ts.
+		const cookieToken = decodeURIComponent(cookie.split("=").slice(1).join("=")).split(".")[0];
+		expect(session.token).not.toBe(cookieToken);
+		expect(session.token).toMatch(/^[0-9a-f]{64}$/);
 
 		// Single use: second click lands with INVALID_TOKEN, no new session.
 		const again = await handleMemberAuthRequest(new Request(url), env, null, mailer);
