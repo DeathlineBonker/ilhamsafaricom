@@ -98,7 +98,9 @@ describe("P1 public contract primitives", () => {
     expect(canRefundPaymentOrder({ id: "o", role: 50, isOwner: true })).toBe(true);
     expect(canRefundPaymentOrder({ id: "a", role: 50 })).toBe(false);
     expect(canRefundPaymentOrder({ id: "a", role: 50, isOwner: false })).toBe(false);
-    expect(canRefundPaymentOrder({ id: "t", role: 20, isOwner: true })).toBe(false);
+    // Owner identity alone decides (Better Auth owner may carry no
+    // EmDash role number); admin role alone never does.
+    expect(canRefundPaymentOrder({ id: "t", role: 20, isOwner: true })).toBe(true);
   });
   test("missing refund/reject handler throws explicitly, never no-ops", async () => {
     const order = { sourcePlugin: "no-such-seller" } as ConfirmedOrder;

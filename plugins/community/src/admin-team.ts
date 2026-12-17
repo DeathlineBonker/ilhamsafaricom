@@ -3,7 +3,8 @@
 // (global or one category). Money/PII stays owner/admin; moderation
 // is scoped; a category moderator can only act inside their category
 // and can only issue a short, reasoned, reversible ban.
-import { COMMUNITY_ID, COMMUNITY_PATH, isAdminRole, isStaffRole } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH, isStaffRole } from "./constants";
+import { can, capabilityActorFromLegacy, isOwnerPerson } from "./capability";
 import { currentOwnerId, getDb, logAdmin } from "./store";
 import { notify } from "./notifications";
 
@@ -15,17 +16,25 @@ export interface ActorContext {
   moderatorCategories: string[];
 }
 
-export const isAdminActor = (a: ActorContext) => a.isOwner || isAdminRole(a.role);
-export const isStaffActor = (a: ActorContext) => isAdminActor(a) || isStaffRole(a.role);
+/** All predicates below delegate to the ONE capability table
+ *  (capability.ts); exported names/signatures stay for callers. */
+const capActor = (a: ActorContext) => capabilityActorFromLegacy(a);
+
+/** Owner/admin set — the same rows as member.exportPii in the table. */
+export const isAdminActor = (a: ActorContext) => can(capActor(a), "member.exportPii");
+/** Owner/admin/staff set — the same rows as gate.view in the table. */
+export const isStaffActor = (a: ActorContext) => can(capActor(a), "gate.view");
 
 /** Capability truth (C2): ONE table read by server handlers and sent
  *  to Manage UI via summary.capabilities, so a button can never promise
  *  what the server refuses. Setting an access gate is OWNER-only
- *  (gate = paid-value authority); staff may only view/search gates. */
-export const canSetGate = (a: ActorContext) => a.isOwner;
-export const canViewGates = isStaffActor;
+ *  (gate = paid-value authority; gate.free is owner-only too, parity
+ *  with the explicit gate.set routes); staff may only view/search. */
+export const canSetGate = (a: ActorContext) =>
+  can(capActor(a), "business.decide") && can(capActor(a), "gate.free");
+export const canViewGates = (a: ActorContext) => can(capActor(a), "gate.view");
 /** Export contains member emails (PII): owner/admin only. */
-export const canExportPii = isAdminActor;
+export const canExportPii = (a: ActorContext) => can(capActor(a), "member.exportPii");
 export function capabilitiesFor(a: ActorContext) {
   return {
     canSetGate: canSetGate(a),
@@ -80,14 +89,17 @@ export function businessSettingChanges(
 }
 
 export const isModeratorActor = (a: ActorContext) =>
-  isStaffActor(a) || a.moderatorCategories.length > 0;
+  can(capActor(a), "moderation.queue");
 
 /** Category scope: staff/admin/owner global; assigned moderator only
  *  global ('') or their category. Comments inherit the post category. */
 export function canModerateCategory(a: ActorContext, categoryId: string | null | undefined): boolean {
-  if (isStaffActor(a)) return true;
-  if (a.moderatorCategories.includes("")) return true;
-  return !!categoryId && a.moderatorCategories.includes(categoryId);
+  const actor = capActor(a);
+  if (!can(actor, "moderation.queue")) return false;
+  if (actor.role !== "moderator") return true; // staff+ are global
+  const scopes = actor.categoryScopes ?? [];
+  if (scopes.includes("")) return true;
+  return !!categoryId && scopes.includes(categoryId);
 }
 
 /** Limited moderator ban: max 7 days, reason required, never staff,
@@ -95,7 +107,7 @@ export function canModerateCategory(a: ActorContext, categoryId: string | null |
 export const MODERATOR_BAN_MAX_DAYS = 7;
 export function banLimitDays(a: ActorContext, requested?: number | null): number | null {
   if (isAdminActor(a)) return requested ?? null;
-  if (!isModeratorActor(a)) throw new Error("Only moderators can ban members.");
+  if (!can(capActor(a), "member.ban")) throw new Error("Only moderators can ban members.");
   const days = requested ?? MODERATOR_BAN_MAX_DAYS;
   if (!Number.isFinite(days) || days <= 0 || days > MODERATOR_BAN_MAX_DAYS)
     throw new Error(`Moderators can ban for at most ${MODERATOR_BAN_MAX_DAYS} days; ask an admin for longer.`);
@@ -123,7 +135,7 @@ export async function actorContext(
     // max(host, mirror) kept granting staff/admin after the host
     // role was downgraded. Every caller passes ctx.user.role.
     role,
-    isOwner: !!userId && userId === ownerId,
+    isOwner: isOwnerPerson(userId, ownerId),
     // '' is the global-moderator assignment, not a missing value:
     // a truthy filter silently dropped global moderators.
     moderatorCategories: (rows.results ?? []).map((r) => r.category_id),

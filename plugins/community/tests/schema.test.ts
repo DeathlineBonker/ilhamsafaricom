@@ -114,13 +114,12 @@ describe("schema_version gate", () => {
 });
 
 describe("explicit owner (v14)", () => {
-  test("ownerUserIdSql prefers owner_user_id, earliest only as fallback", async () => {
+  test("ownerUserIdSql is explicit owner_user_id only, no earliest fallback", async () => {
     const { ownerUserIdSql } = await import("../src/schema");
     const sql = ownerUserIdSql("m.community_id");
     expect(sql).toContain("SELECT c.owner_user_id FROM community c WHERE c.id = m.community_id");
-    expect(sql.indexOf("owner_user_id")).toBeLessThan(sql.indexOf("ORDER BY m2.joined_at"));
-    expect(sql).toContain("status = 'active'");
-    expect(sql).toContain("staff_role >= 50"); // fallback owner is EmDash Admin only
+    expect(sql).not.toContain("ORDER BY");
+    expect(sql).not.toContain("staff_role");
   });
 
   test("migration adds column and backfills earliest active member", async () => {

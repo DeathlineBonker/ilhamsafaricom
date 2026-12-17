@@ -1,7 +1,7 @@
 import { definePlugin } from "emdash";
 import { z } from "astro/zod";
 import { ADMIN_PAGES, ORDERS_ROUTE, PLUGIN_ID, PLUGIN_VERSION, SETTINGS_SCHEMA } from "./constants";
-import { canRefundPaymentOrder, isPaymentTeam, type PaymentActor } from "./api";
+import { canRefundPaymentOrder, isPaymentTeam, resolvePaymentOwnerId, type PaymentActor } from "./api";
 
 const orders = () => import("./orders");
 const input = z.object({
@@ -63,15 +63,14 @@ export function createPlugin() {
           const actorCtx: PaymentActor = {
             id: ctx.user?.id ?? null,
             role: typeof ctx.user?.role === "number" ? ctx.user.role : null,
-            // Owner = EmDash admin (role >= 50, first-signup owner model);
-            // an explicit host owner flag also counts. Team is role 20-49.
-            isOwner: ctx.user?.isOwner === true || ctx.user?.is_owner === true
-              || (typeof ctx.user?.role === "number" && ctx.user.role >= 50),
+            // Owner = explicit owner identity declared by the seller
+            // (community owner_user_id). Admin role >= 50 is NOT owner.
+            isOwner: !!ctx.user?.id && ctx.user.id === (await resolvePaymentOwnerId()),
             isAdmin: ctx.user?.isAdmin === true,
           };
           if (ctx.input?.action === "refund") {
             if (!canRefundPaymentOrder(actorCtx))
-              throw new Error("Only the owner (role >= 50 and owner) can refund orders.");
+              throw new Error("Only the owner can refund orders.");
           } else if (!isPaymentTeam(actorCtx)) {
             throw new Error("Only payment team (role >= 20) can manage payments/orders.");
           }

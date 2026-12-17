@@ -17,6 +17,7 @@
   "dependencies": {
     "@astrojs/cloudflare": "^14.3.1",
     "@astrojs/react": "^7.0.0",
+    "@better-auth/kysely-adapter": "1.7.30",
     "@emdash-cms/cloudflare": "^1.7.0",
     "@floating-ui/dom": "^1.8.0",
     "@iconify-json/ph": "^1.2.2",

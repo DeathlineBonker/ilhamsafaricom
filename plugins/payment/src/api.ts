@@ -340,8 +340,9 @@ export const canMarkPaid = isPaymentTeam;
 export const canRejectProof = isPaymentTeam;
 export const canCancelPaymentOrder = isPaymentTeam;
 export function canRefundPaymentOrder(actor: PaymentActor | null | undefined): boolean {
-  return !!actor?.id && actor.isOwner === true
-    && typeof actor.role === "number" && actor.role >= PAYMENT_ADMIN_MIN_ROLE;
+  // One owner definition: explicit owner identity only. Role >= 50 is
+  // admin, not owner (capability payment.refund = owner only).
+  return !!actor?.id && actor.isOwner === true;
 }
 
 // --- Stored-row helpers ------------------------------------------------------
@@ -482,6 +483,17 @@ export interface SellerHandlers {
    *  execute; rejection without it throws explicitly. Cashier email is
    *  sent by payment either way once rejection proceeds. */
   onProofRejected?: ConfirmationHandler;
+  /** Seller-declared true owner id (explicit, never role-derived).
+   *  Payment stays product-agnostic: it asks, the seller answers. */
+  resolveOwnerId?: () => Promise<string | null>;
+}
+const ownerResolvers = new Map<string, () => Promise<string | null>>();
+export async function resolvePaymentOwnerId(): Promise<string | null> {
+  for (const resolve of ownerResolvers.values()) {
+    const id = await resolve().catch(() => null);
+    if (id) return id;
+  }
+  return null;
 }
 
 /** THE one registration point: a selling plugin declares its handlers
@@ -494,6 +506,7 @@ export function registerSeller(seller: string, sellerHandlers: SellerHandlers): 
   handlers.set(id, sellerHandlers.onPaid);
   if (sellerHandlers.onRefund) refundHandlers.set(id, sellerHandlers.onRefund);
   if (sellerHandlers.onProofRejected) rejectHandlers.set(id, sellerHandlers.onProofRejected);
+  if (sellerHandlers.resolveOwnerId) ownerResolvers.set(id, sellerHandlers.resolveOwnerId);
 }
 export function hasSellerHandler(
   seller: string, kind: "onPaid" | "onRefund" | "onProofRejected",
