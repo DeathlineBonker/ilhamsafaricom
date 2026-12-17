@@ -19,13 +19,14 @@ interface Props {
   viewerName?: string; viewerAvatarUrl?: string | null; viewerId?: string;
   viewerRole?: number; postAuthorId?: string;
   commentLock?: { minLevel: number; level: number; points: number; pointsToGo: number } | null;
+  mentionNames?: Record<string, string | null>;
 }
 const {
   comments, canComment, postId, postSlug = postId,
   totalComments = comments.length, totalThreads = 0, shownThreads = 0,
   hasMore = false, commentLimit = 20, commentsPage = 20,
   highlightCommentId = null, viewerName = "", viewerAvatarUrl = null,
-  viewerId = "", viewerRole = 0, commentLock = null, postAuthorId = "",
+  viewerId = "", viewerRole = 0, commentLock = null, postAuthorId = "", mentionNames,
 } = Astro.props;
 const staff = isStaffRole(viewerRole);
 const canPin = viewerId !== "" && (viewerId === postAuthorId || staff);
@@ -83,7 +84,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
               </p>
               {c.deleted_at
                 ? <p class="comment__deleted">This comment was deleted.</p>
-                : <RichBody class="comment__body" youtube="facade" body={c.body} pt={c.body_pt} raw={c.body} rawPt={c.body_pt} />}
+                : <RichBody class="comment__body" youtube="facade" body={c.body} pt={c.body_pt} raw={viewerId !== "" && viewerId === c.author_id ? c.body : undefined} rawPt={viewerId !== "" && viewerId === c.author_id ? c.body_pt : undefined} mentionNames={mentionNames} />}
               {!c.deleted_at && (
                 <div class="comment__actions">
                   <button type="button" class:list={["comment__action", "comment__like", { "is-liked": c.liked_by_me === 1 }]}
@@ -132,7 +133,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
                         </p>
                         {r.deleted_at
                           ? <p class="comment__deleted">This comment was deleted.</p>
-                          : <RichBody class="comment__body" youtube="facade" body={r.body} pt={r.body_pt} raw={r.body} rawPt={r.body_pt} />}
+                          : <RichBody class="comment__body" youtube="facade" body={r.body} pt={r.body_pt} raw={viewerId !== "" && viewerId === r.author_id ? r.body : undefined} rawPt={viewerId !== "" && viewerId === r.author_id ? r.body_pt : undefined} mentionNames={mentionNames} />}
                         {!r.deleted_at && (
                           <div class="comment__actions">
                             <button type="button" class:list={["comment__action", "comment__like", { "is-liked": r.liked_by_me === 1 }]}
@@ -808,260 +809,4 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
   }
 </script>
 
-<style>
-  /* C1 tokens: one indent/avatar/control system for the thread. */
-  .comments {
-    --control-h: 48px;
-    --comment-indent: 42px;
-    --comment-avatar: 32px;
-    --comment-reply-avatar: 28px;
-    --comment-line-offset: 26px;
-    --comment-line: color-mix(in srgb, currentColor 18%, transparent);
-    margin-top: 28px; min-width: 0;
-  }
-  .comments__head { margin: 0 0 14px; font-size: 17px; }
-  .comments__head:focus { outline: none; }
-  .comments__live {
-    position: absolute; width: 1px; height: 1px; overflow: hidden;
-    clip: rect(0 0 0 0); white-space: nowrap;
-  }
-  .comment-list, .comment-replies { list-style: none; margin: 0; padding: 0; }
-  .comment-list > .comment + .comment { margin-top: 20px; }
-  /* C5: long threads skip off-screen rendering. The ⋯ menu handler
-     lifts this while open (paint containment would clip the fixed
-     menu popover to the comment box). */
-  .comment-list > .comment {
-    content-visibility: auto; contain-intrinsic-size: auto 96px;
-    border-radius: 12px; min-width: 0;
-  }
-  .comment.is-highlight { animation: comment-highlight 2.6s ease-out; }
-  @keyframes comment-highlight {
-    0%, 55% { background: color-mix(in srgb, var(--color-highlight, #f5c542) 22%, transparent); }
-    100% { background: transparent; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .comment.is-highlight { animation: none; background: color-mix(in srgb, var(--color-highlight, #f5c542) 22%, transparent); }
-  }
-  .comment__row { display: flex; gap: 10px; min-width: 0; }
-  .comment__row:focus { outline: none; }
-  .comment__main { flex: 1 1 auto; min-width: 0; }
-  .comment__head {
-    display: flex; align-items: baseline; gap: 8px; margin: 0; min-width: 0;
-  }
-  .comment__name {
-    font-size: 14px; min-width: 0; white-space: nowrap;
-    overflow: hidden; text-overflow: ellipsis;
-  }
-  .comment__time {
-    flex: none; font-size: 12.5px; color: var(--color-text-secondary);
-  }
-  .comment__pinned {
-    flex: none; font-size: 11.5px; font-weight: 700; padding: 2px 8px;
-    border-radius: 999px; color: var(--color-text);
-    background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface));
-  }
-  .comment .comment__body, .comment .comment__deleted {
-    margin: 2px 0 0; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere;
-  }
-  .comment__deleted { color: var(--color-text-secondary); font-style: italic; }
-  .comment .comment__body a { overflow-wrap: anywhere; word-break: break-word; }
-  .comment .comment__body :global(img),
-  .comment .comment__body :global(iframe),
-  .comment .comment__body :global(video) { max-width: min(100%, 420px); }
-  .comment .comment__body :global(pre) { overflow-x: auto; max-width: 100%; }
-
-  /* C1 hierarchy: replies indent by token with a vertical line under
-     the parent avatar; mobile keeps a readable 20px (never 0). */
-  .comment-replies {
-    position: relative; margin: 14px 0 0 var(--comment-indent);
-  }
-  .comment-replies::before {
-    content: ""; position: absolute; top: -8px; bottom: 16px;
-    left: calc(-1 * var(--comment-line-offset)); width: 2px;
-    border-radius: 2px; background: var(--comment-line);
-  }
-  .comment--reply { position: relative; min-width: 0; }
-  .comment--reply + .comment--reply { margin-top: 14px; }
-  .comment--reply::before {
-    content: ""; position: absolute; top: 14px;
-    left: calc(-1 * var(--comment-line-offset));
-    width: var(--comment-line-offset);
-    border-top: 2px solid var(--comment-line);
-  }
-  .comment--reply .comment__row { gap: 8px; }
-  .comment--reply[hidden] { display: none; }
-  .comment__more-replies {
-    display: inline-flex; align-items: center; min-height: 44px;
-    margin: 4px 0 0 calc(var(--comment-indent) - 8px); padding: 0 8px;
-    border: 0; background: none; font: inherit; font-size: 13.5px;
-    font-weight: 650; color: var(--color-text-secondary); cursor: pointer;
-  }
-  .comment__more-replies:hover { color: var(--color-text); text-decoration: underline; text-underline-offset: 3px; }
-
-  /* C2 action row: Like + Reply plain text (no pill), ⋯ at the edge.
-     44px targets, one row at 320px for every role. */
-  .comment__actions {
-    display: flex; align-items: center; gap: 2px; margin-top: 2px;
-  }
-  .comment__actions[hidden] { display: none; }
-  .comment__action {
-    display: inline-flex; align-items: center; gap: 5px;
-    min-height: 44px; padding: 0 10px; border: 0; background: none;
-    font: inherit; font-size: 13px; font-weight: 600;
-    color: var(--color-text-secondary); cursor: pointer; white-space: nowrap;
-  }
-  .comment__action:first-child { margin-left: -10px; }
-  .comment__action:hover { color: var(--color-text); text-decoration: underline; text-underline-offset: 3px; }
-  .comment__action:focus-visible, .comment-menu summary:focus-visible,
-  .comment-menu__pop button:focus-visible, .comment__more-replies:focus-visible,
-  .comments__more:focus-visible, .comment-form__send:focus-visible {
-    outline: 2px solid color-mix(in srgb, currentColor 55%, transparent);
-    outline-offset: 1px; border-radius: 8px;
-  }
-  .comment__like.is-liked { color: #3f5244; }
-  .comment__like.is-liked svg { fill: currentColor; }
-  .comment__like [data-like-count][hidden] { display: none; }
-  .comment-menu { position: relative; margin-left: auto; }
-  .comment-menu summary {
-    display: grid; place-items: center; width: 44px; height: 44px;
-    list-style: none; cursor: pointer; font-size: 18px; line-height: 1;
-    color: var(--color-text-secondary); border-radius: 999px;
-  }
-  .comment-menu summary::-webkit-details-marker { display: none; }
-  .comment-menu summary:hover { color: var(--color-text); background: color-mix(in srgb, currentColor 7%, transparent); }
-  .comment-menu__pop {
-    position: absolute; right: 0; top: calc(100% + 4px); z-index: 30;
-    min-width: 184px; max-width: calc(100vw - 24px); box-sizing: border-box;
-    padding: 6px; border-radius: 12px;
-    background: var(--color-surface, #fff); color: var(--color-text);
-    border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
-    box-shadow: 0 12px 32px rgba(20, 18, 16, 0.18);
-    display: flex; flex-direction: column;
-  }
-  .comment-menu__pop button {
-    display: flex; align-items: center; min-height: 44px;
-    padding: 8px 12px; border: 0; border-radius: 8px; background: none;
-    font: inherit; font-size: 14px; font-weight: 550; color: inherit;
-    text-align: left; cursor: pointer; white-space: nowrap;
-  }
-  .comment-menu__pop button:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
-  .comment-menu__pop button.is-danger { color: #c0392b; }
-  .comment-menu__pop button:disabled { opacity: 0.55; cursor: default; }
-
-  .comments__more {
-    display: flex; align-items: center; justify-content: center; gap: 8px;
-    width: 100%; min-height: var(--control-h); margin-top: 20px;
-    padding: 10px 16px; border-radius: 12px; box-sizing: border-box;
-    border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
-    background: none; font: inherit; font-size: 14px; font-weight: 650;
-    color: inherit; cursor: pointer;
-  }
-  .comments__more:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
-  .comments__more:disabled { opacity: 0.55; cursor: default; }
-  .comments__more-meta { font-weight: 500; color: var(--color-text-secondary); }
-
-  .level-cta {
-    border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
-    border-radius: 12px; padding: 16px 18px; margin-top: 20px;
-  }
-  .level-cta p { margin: 0; font-size: 14.5px; line-height: 1.55; }
-  .level-cta__actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px !important; }
-  .level-cta__actions a {
-    padding: 10px 16px; min-height: 44px; box-sizing: border-box;
-    display: inline-flex; align-items: center; border-radius: 8px;
-    background: #3f5244; color: #fbf9f5; font-weight: 650;
-    font-size: 14px; text-decoration: none;
-  }
-
-  .comment__edit-actions {
-    display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px;
-  }
-  .comment__edit-actions button {
-    display: inline-flex; align-items: center; justify-content: center;
-    min-height: 44px; padding: 8px 18px; border-radius: 8px; font: inherit;
-    font-weight: 650; cursor: pointer; color: inherit;
-    border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-    background: transparent;
-  }
-  .comment__edit-actions .comment__edit-save { background: #3f5244; color: #fbf9f5; border: 0; }
-  .comment__edit-actions button:disabled { opacity: 0.55; cursor: default; }
-
-  /* C4 composer: sticky bar, avatar 28 + editor + icon send 44 on one
-     stretched row; the editor box is exactly 48px idle (placeholder
-     and mounted agree), hint/bar/meta out of the alignment row.
-     At 320px: 320 - 32 padding - 28 avatar - 8 gap - 44 send - 8 gap
-     = 200px editor. */
-  #comment-form {
-    position: sticky; bottom: 0; z-index: 5;
-    display: grid; align-items: stretch; column-gap: 8px; row-gap: 0;
-    grid-template-columns: 28px minmax(0, 1fr) 44px;
-    grid-template-areas: "replying replying replying" "avatar editor send" "note note note";
-    margin: 24px -36px 0; padding: 12px 36px calc(12px + env(safe-area-inset-bottom, 0px));
-    background: var(--color-surface, #fff);
-    border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
-    box-sizing: border-box; width: auto;
-  }
-  #comment-form:focus-within { padding-bottom: calc(38px + env(safe-area-inset-bottom, 0px)); }
-  .comment-form__avatar {
-    grid-area: avatar; align-self: end; margin-bottom: 10px;
-    display: grid; place-items: center; width: 28px; height: 28px;
-  }
-  #comment-form [data-wys] { grid-area: editor; position: relative; min-width: 0; width: 100%; box-sizing: border-box; }
-  #comment-form [data-wys]:not(.wys) {
-    display: block; height: var(--control-h); min-height: var(--control-h);
-    padding: 11px 14px; line-height: 1.5; font-size: 16px;
-    border-radius: 12px; box-sizing: border-box; overflow: hidden;
-    white-space: nowrap; text-overflow: ellipsis;
-  }
-  #comment-form :global(.wys__mount) { min-height: var(--control-h); }
-  #comment-form :global(.wys__box) {
-    min-height: var(--control-h); padding: 11px 14px; line-height: 1.5;
-    box-sizing: border-box; max-height: min(calc(var(--vvh, 100dvh) * 0.3), 260px);
-  }
-  #comment-form :global(.wys__bar) { display: none; }
-  #comment-form :global(.wys__meta) {
-    position: absolute; left: 0; right: 0; top: calc(100% + 6px); margin: 0;
-  }
-  #comment-form :global(.wys__warning), #comment-form :global(.wys__alt) {
-    position: absolute; left: 0; right: 0; top: calc(100% + 26px);
-  }
-  .comment-form__send {
-    grid-area: send; align-self: end; margin-bottom: 2px;
-    width: 44px; height: 44px; min-height: 44px; padding: 0;
-    display: grid; place-items: center; border: 0; border-radius: 999px;
-    background: #3f5244; color: #fbf9f5; cursor: pointer;
-  }
-  .comment-form__send:disabled { opacity: 0.55; cursor: default; }
-  .replying {
-    grid-area: replying; justify-self: start;
-    display: inline-flex; align-items: center; gap: 6px;
-    margin-bottom: 8px; padding: 0 6px 0 14px; border-radius: 999px;
-    background: color-mix(in srgb, currentColor 8%, transparent);
-    font-size: 13px; color: var(--color-text-secondary); max-width: 100%;
-    box-sizing: border-box;
-  }
-  .replying[hidden]{display:none}
-  .replying__name {
-    color: var(--color-text); white-space: nowrap; overflow: hidden;
-    text-overflow: ellipsis; min-width: 0;
-  }
-  .replying button {
-    display: inline-flex; align-items: center; min-height: 44px;
-    padding: 0 10px; border: 0; background: none; font: inherit;
-    font-weight: 650; color: inherit; cursor: pointer;
-    text-decoration: underline; text-underline-offset: 3px;
-  }
-  .form-note {
-    grid-area: note; margin-top: 8px; font-size: 13px;
-    color: var(--color-text-secondary);
-  }
-  .form-note[hidden] { display: none; }
-
-  @media (max-width: 640px) {
-    .comments { --comment-indent: 20px; --comment-line-offset: 10px; }
-    #comment-form {
-      margin-inline: -16px;
-      padding-inline: 16px;
-    }
-  }
-</style>
+<!-- Styles: src/styles/post-modal.css (contract A, global so the fetched fragment is styled on every surface). -->

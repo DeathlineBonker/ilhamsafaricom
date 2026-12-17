@@ -1,4 +1,5 @@
 ---
+import "../../styles/share-button.css";
 // Share: Web Share API first, fallback menu (copy + social intents).
 // UTM-tagged so growth from shares is measurable.
 interface Props { url: string; title: string; medium: "community" | "course" | "lesson" | "post"; label?: string }
@@ -72,23 +73,4 @@ const intents = [
     window.addEventListener("resize", () => { if (!menu.hidden) close(); });
   });
 </script>
-<style>
-  .share { position: relative; display: inline-block; }
-  .share__btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 4px 2px; border: 0; background: none; color: inherit; opacity: .75; font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; } .share__btn:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
-  .share__overlay { display: none; }
-  .share__sheet-title { display: none; }
-  /* Fallback anchor: triggers sit at the left of their column, so the
-     menu opens rightward (left: 0). JS refines to fixed + clamped. */
-  .share__menu { position: absolute; left: 0; top: calc(100% + 6px); z-index: 60; display: flex; flex-direction: column; min-width: 190px; max-width: min(260px, calc(100vw - 24px)); max-height: min(420px, calc(100dvh - 24px)); overflow-y: auto; padding: 6px; border: 1px solid var(--border, #ddd); border-radius: 12px; background: var(--color-bg, #fbf9f5); color: inherit; box-shadow: 0 12px 32px rgba(0,0,0,.16); box-sizing: border-box; }
-  .share__menu[hidden], .share__overlay[hidden] { display: none !important; }
-  .share__menu a, .share__menu button { display: flex; align-items: center; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; font-size: 14px; text-align: left; text-decoration: none; cursor: pointer; }
-  .share__menu a:hover, .share__menu button:hover, .share__menu a:focus-visible, .share__menu button:focus-visible { background: rgba(127,127,127,.12); outline: none; }
-  /* Mobile: bottom sheet above the safe area, dimmed backdrop, big targets. */
-  @media (max-width: 640px) {
-    .share__overlay { display: block; position: fixed; inset: 0; z-index: 59; background: var(--scrim); }
-    .share__menu { position: fixed; left: 10px; right: 10px; top: auto; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 60; min-width: 0; max-width: none; max-height: calc(100dvh - 40px); padding: 8px 8px calc(8px + env(safe-area-inset-bottom) / 2); border-radius: 18px; }
-    .share__sheet-title { display: block; padding: 10px 12px 6px; font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; opacity: .55; }
-    .share__menu::before { content: ""; display: block; width: 40px; height: 4px; margin: 2px auto 4px; border-radius: 999px; background: rgba(127,127,127,.4); }
-    .share__menu a, .share__menu button { min-height: 52px; font-size: 15.5px; padding: 10px 14px; }
-  }
-</style>
+<!-- Styles: src/styles/share-button.css (contract A). -->

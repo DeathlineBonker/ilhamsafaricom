@@ -19,6 +19,8 @@ import { longDate } from "../../plugins/community/src/dates";
 import { TIER_LABELS } from "../../plugins/community/src/rules";
 import { sharedCached } from "../../plugins/community/src/shared-cache";
 import Avatar from "../components/community/Avatar.astro";
+import "../styles/post-modal.css";
+import "../styles/share-button.css";
 import { avatarUrlFromIdentity } from "../../plugins/community/src/rules";
 
 interface Props {
@@ -528,88 +530,51 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       document.body.appendChild(el);
     });
   };
-  // Instant open: the feed card already carries author/title/body/
-  // image/counts, so the modal paints from that data in the same
-  // frame as the click; the full fragment (comments, actions) loads
-  // behind it and swaps in. Partials are also prefetched on hover/
-  // focus intent and cached, so repeat opens are instant too.
-  const postCache = new Map<string, Promise<string>>();
+  // ONE render system (contract A): the fetched PostModal fragment
+  // is the only post UI. The old instant paint rebuilt the post from
+  // card data in a different element order (hero before body,
+  // excerpt instead of full body) — the swap always jumped, no CSS
+  // tuning could fix different content. Instead the fragment is
+  // prefetched early (viewport + idle, hover/focus/touch intent) so
+  // a warm click swaps the real fragment in the same frame; a cold
+  // click shows a fixed-height skeleton (no hero, no excerpt) and
+  // swaps exactly once.
+  const POST_CACHE_TTL = 60_000;
+  const postCache = new Map<string, { at: number; promise: Promise<string>; html?: string }>();
   const fetchPostPartial = (slug: string, extra = "") => {
     // C8: ?comment=<id> deep links (and ?comments=<n> page size) ride
     // into the fragment; the cache key includes them so a plain open
     // never replays a highlighted fragment or vice versa.
     const key = slug + extra;
-    let hit = postCache.get(key);
-    if (!hit) {
-      hit = fetch(`${communityBase}?post=${encodeURIComponent(slug)}&partial=1${extra}`,
+    const hit = postCache.get(key);
+    if (hit && Date.now() - hit.at < POST_CACHE_TTL) return hit.promise;
+    const entry: { at: number; promise: Promise<string>; html?: string } = {
+      at: Date.now(),
+      promise: fetch(`${communityBase}?post=${encodeURIComponent(slug)}&partial=1${extra}`,
         { headers: { "X-Partial": "post" } }).then((r) => {
           if (!r.ok) throw new Error("partial failed");
           return r.text();
-        });
-      hit.catch(() => postCache.delete(key));
-      postCache.set(key, hit);
-    }
-    return hit;
+        }).then((html) => { entry.html = html; return html; }),
+    };
+    entry.promise.catch(() => { if (postCache.get(key) === entry) postCache.delete(key); });
+    postCache.set(key, entry);
+    return entry.promise;
   };
-  const instantFromCard = (trigger: HTMLElement) => {
-    const card = trigger.closest("article.post, .pending__item");
-    if (!card || !postContent) return false;
-    const title = card.querySelector(".post__title, .pending__title")?.textContent?.trim();
-    if (!title) return false;
-    // Geometry must match the PostModal fragment exactly, or the swap
-    // flickers: fragment classes are Astro-scoped (cid), so JS-built
-    // nodes with those class names render UNSTYLED (no padding, default
-    // h2, full-bleed thumbnail) and everything jumps when the styled
-    // fragment lands. Instant nodes therefore use cm-instant__* classes
-    // styled globally below with the fragment's own measurements.
+  const warmPostHtml = (slug: string, extra = "") => {
+    const hit = postCache.get(slug + extra);
+    return hit && hit.html && Date.now() - hit.at < POST_CACHE_TTL ? hit.html : null;
+  };
+  const postSkeleton = () => {
     const wrap = document.createElement("div");
-    wrap.className = "cm-instant";
-    const author = card.querySelector(".post__author")?.textContent?.trim();
-    const meta = card.querySelector(".post__meta")?.textContent?.trim();
-    if (author) {
-      const head = document.createElement("p");
-      head.className = "cm-instant__meta";
-      const avatar = card.querySelector(".cavatar")?.cloneNode(true) as HTMLElement | undefined;
-      if (avatar) {
-        avatar.style.width = "32px"; avatar.style.height = "32px";
-        const img = avatar.querySelector("img");
-        if (img) { img.width = 32; img.height = 32; }
-        head.appendChild(avatar);
-      }
-      const span = document.createElement("span");
-      const strong = document.createElement("strong"); strong.textContent = author;
-      span.appendChild(strong);
-      if (meta) span.appendChild(document.createTextNode(` · ${meta}`));
-      head.appendChild(span);
-      wrap.appendChild(head);
-    }
-    const row = document.createElement("div");
-    row.className = "cm-instant__title-row";
-    const h = document.createElement("h2");
-    h.textContent = title;
-    h.className = "cm-instant__title";
-    row.appendChild(h);
-    wrap.appendChild(row);
-    const thumb = card.querySelector<HTMLImageElement>(".post__thumb img");
-    if (thumb) {
-      const img = document.createElement("img");
-      img.src = thumb.currentSrc || thumb.src; img.alt = "";
-      img.className = "cm-instant__hero";
-      wrap.appendChild(img);
-    }
-    const body = card.querySelector(".post__body, .pending__excerpt");
-    if (body) {
-      const div = document.createElement("div");
-      div.className = "rich-body cm-instant__body";
-      div.innerHTML = body.innerHTML;
-      wrap.appendChild(div);
-    }
-    const loading = document.createElement("p");
-    loading.textContent = "Loading comments…";
-    loading.className = "cm-instant__loading";
-    wrap.appendChild(loading);
-    postContent.replaceChildren(wrap);
-    return true;
+    wrap.className = "cm-post-skeleton";
+    wrap.setAttribute("aria-busy", "true");
+    wrap.innerHTML = '<span class="cm-post-skeleton__bar cm-post-skeleton__bar--meta"></span>'
+      + '<span class="cm-post-skeleton__bar cm-post-skeleton__bar--title"></span>'
+      + '<span class="cm-post-skeleton__bar"></span>'
+      + '<span class="cm-post-skeleton__bar"></span>'
+      + '<span class="cm-post-skeleton__bar cm-post-skeleton__bar--short"></span>'
+      + '<p class="cm-post-skeleton__label">Loading…</p>';
+    return wrap;
   };
   let openSeq = 0;
   let currentPostHref = "";
@@ -628,22 +593,31 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     currentPostHref = href; directPost = false;
     const seq = ++openSeq;
     postTrigger = trigger;
-    if (!instantFromCard(trigger))
-      postContent.innerHTML = '<p style="padding:28px 36px">Loading…</p>';
-    if (!postModal.open) postModal.showModal();
-    postContent.scrollTop = 0;
-    history.pushState({ cmPost: href, seq }, "", href);
-    postPushed = true;
-    try {
-      const doc = new DOMParser().parseFromString(await fetchPostPartial(slug, extra), "text/html");
-      if (seq !== openSeq || !postModal.open) return true;
+    const applyFragment = (html: string) => {
+      const doc = new DOMParser().parseFromString(html, "text/html");
       const frag = doc.querySelector(".cm-postmodal-content");
       if (!frag) throw new Error("no fragment");
-      const top = postContent.scrollTop;
       postContent.replaceChildren(frag);
       runFragmentScripts(doc);
-      postContent.scrollTop = top;
+      postContent.scrollTop = 0;
       if (edit) document.getElementById("edit-post-btn")?.click();
+    };
+    const warm = warmPostHtml(slug, extra);
+    if (warm) {
+      // Prefetched: real fragment in the same frame as the click —
+      // no skeleton, no swap, nothing moves.
+      try { applyFragment(warm); } catch { postContent.replaceChildren(postSkeleton()); }
+    } else {
+      postContent.replaceChildren(postSkeleton());
+    }
+    if (!postModal.open) postModal.showModal();
+    history.pushState({ cmPost: href, seq }, "", href);
+    postPushed = true;
+    if (warm) return true;
+    try {
+      const html = await fetchPostPartial(slug, extra);
+      if (seq !== openSeq || !postModal.open) return true;
+      applyFragment(html);
     } catch {
       if (seq === openSeq)
         postContent.innerHTML = '<p style="padding:28px 36px">Could not load this post. Close and try again.</p>';
@@ -652,17 +626,66 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   };
   // Prefetch on intent: hover/focus/touch-start on a post link warms
   // the partial before the click lands.
+  const postSlugFromHref = (href: string) => {
+    const url = new URL(href, location.href);
+    if (url.origin !== location.origin) return null;
+    if (!/^\/community\/[^/]+\/feed\/[^/]+$/.test(url.pathname)) return null;
+    return url.pathname.split("/").filter(Boolean).pop() ?? null;
+  };
   const prefetchPost = (e: Event) => {
     const a = (e.target as HTMLElement).closest?.("a[href]") as HTMLAnchorElement | null;
     if (!a) return;
-    const url = new URL(a.href, location.href);
-    if (url.origin !== location.origin) return;
-    if (!/^\/community\/[^/]+\/feed\/[^/]+$/.test(url.pathname)) return;
-    void fetchPostPartial(url.pathname.split("/").filter(Boolean).pop() ?? "").catch(() => null);
+    const slug = postSlugFromHref(a.href);
+    if (slug) void fetchPostPartial(slug).catch(() => null);
   };
   document.addEventListener("pointerover", prefetchPost, { passive: true });
   document.addEventListener("focusin", prefetchPost);
   document.addEventListener("touchstart", prefetchPost, { passive: true });
+  // Viewport prefetch (contract A): cards already on screen are the
+  // posts a member is about to open, so their fragments load at idle
+  // before any hover. Bounded: max 8 posts, 2 at a time, never on
+  // Save-Data / 2G. Hover intent above is unbounded (explicit).
+  (() => {
+    const conn = (navigator as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (conn?.saveData || /(^|-)2g$/.test(conn?.effectiveType ?? "")) return;
+    if (!("IntersectionObserver" in window)) return;
+    const queue: string[] = [];
+    const queued = new Set<string>();
+    let active = 0;
+    let budget = 8;
+    const pump = () => {
+      while (active < 2 && queue.length) {
+        const slug = queue.shift()!;
+        active++;
+        void fetchPostPartial(slug).catch(() => null)
+          .finally(() => { active--; pump(); });
+      }
+    };
+    const idle = (fn: () => void) => {
+      const ric = (window as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void })
+        .requestIdleCallback;
+      if (ric) ric(fn, { timeout: 2000 }); else setTimeout(fn, 200);
+    };
+    const io = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting || budget <= 0) continue;
+        const el = entry.target as HTMLElement;
+        io.unobserve(el);
+        const href = el.dataset.postHref
+          ?? (el as HTMLAnchorElement).href
+          ?? el.querySelector<HTMLAnchorElement>("a[href]")?.href;
+        const slug = href ? postSlugFromHref(href) : null;
+        if (!slug || queued.has(slug) || warmPostHtml(slug)) continue;
+        queued.add(slug);
+        budget--;
+        queue.push(slug);
+        idle(pump);
+      }
+      if (budget <= 0) io.disconnect();
+    }, { rootMargin: "200px" });
+    document.querySelectorAll("article.post[data-post-href], a[href*='/feed/']")
+      .forEach((el) => io.observe(el));
+  })();
   const closePost = () => { if (postModal?.open) postModal.close(); };
   let expectedPopstates = 0;
   postModal?.addEventListener("close", () => {
@@ -692,7 +715,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     if (postModal?.open) { postPushed = false; postModal.close(); }
   });
   // Card body clicks arrive here from postcard-actions: same modal,
-  // same instant paint, never a document navigation.
+  // same fragment, never a document navigation.
   document.addEventListener("cm:open-post", (e) => {
     const detail = (e as CustomEvent<{ href: string; trigger: HTMLElement }>).detail;
     if (detail?.href) void openPost(detail.href, detail.trigger);
@@ -868,23 +891,17 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__leave{border:0;background:none;color:#c0392b;font:inherit;font-weight:700;cursor:pointer;padding:8px 0}
   .cm__post-modal{width:min(1040px,calc(100vw - 24px));height:min(calc(var(--vvh,100dvh)*.94),1100px);padding:0;border:0;border-radius:16px;background:var(--color-surface,#fff);overflow:hidden;box-sizing:border-box}
   #cm-post-content{height:100%;overflow-y:auto;overscroll-behavior:contain}
-  /* Instant paint geometry = PostModal fragment geometry (see
-     instantFromCard): same padding, author row, title, hero, body. */
-  :global(#cm-post-content .cm-instant){padding:28px 36px 40px;box-sizing:border-box}
-  :global(#cm-post-content .cm-instant__meta){display:flex;align-items:center;gap:10px;margin:8px 0 0;font-size:13px}
-  :global(#cm-post-content .cm-instant__meta span){opacity:.75}
-  :global(#cm-post-content .cm-instant__meta strong){opacity:1}
-  :global(#cm-post-content .cm-instant__title-row){display:flex;gap:16px;align-items:flex-start;margin-top:14px}
-  :global(#cm-post-content .cm-instant__title){flex:1;min-width:0;margin:0;font-size:28px;font-weight:700;letter-spacing:-.02em;line-height:1.2;overflow-wrap:anywhere}
-  :global(#cm-post-content .cm-instant__hero){width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:14px;margin-top:18px;display:block}
-  :global(#cm-post-content .cm-instant__body){margin-top:18px;font-size:16px;line-height:1.7;max-width:min(68ch,100%)}
-  :global(#cm-post-content .cm-instant__loading){margin-top:28px;font-size:14px;opacity:.6}
+  /* Cold-click skeleton (contract A): fixed height, neutral bars,
+     no hero/excerpt — the fragment swaps in exactly once. Warm
+     (prefetched) clicks never see this. */
+  :global(#cm-post-content .cm-post-skeleton){padding:28px 36px 40px;box-sizing:border-box;min-height:min(560px,80dvh);display:flex;flex-direction:column;gap:14px}
+  :global(#cm-post-content .cm-post-skeleton__bar){display:block;height:16px;border-radius:6px;background:color-mix(in srgb,currentColor 10%,transparent);max-width:68ch}
+  :global(#cm-post-content .cm-post-skeleton__bar--meta){width:220px;height:14px;margin-top:8px}
+  :global(#cm-post-content .cm-post-skeleton__bar--title){width:min(520px,90%);height:30px;margin-top:6px}
+  :global(#cm-post-content .cm-post-skeleton__bar--short){width:45%}
+  :global(#cm-post-content .cm-post-skeleton__label){margin:10px 0 0;font-size:14px;opacity:.6}
   @media(max-width:640px){
-    :global(#cm-post-content .cm-instant){padding:20px 16px calc(24px + env(safe-area-inset-bottom,0px))}
-    :global(#cm-post-content .cm-instant__meta){padding-right:52px}
-    :global(#cm-post-content .cm-instant__title-row){padding-right:52px}
-    :global(#cm-post-content .cm-instant__title){font-size:23px}
-    :global(#cm-post-content .cm-instant__hero){border-radius:12px}
+    :global(#cm-post-content .cm-post-skeleton){padding:20px 16px calc(24px + env(safe-area-inset-bottom,0px))}
   }
   .cm__dialog-x--outside{top:10px;right:22px;left:auto;z-index:3;background:var(--color-surface,#fff);box-shadow:0 2px 10px rgb(0 0 0/.18)}
   @media (max-width:1024px){.cm__dialog-x--outside{left:auto;right:10px;top:10px}}

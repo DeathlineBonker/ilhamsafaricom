@@ -1255,7 +1255,10 @@ export function renderPortableHtml(pt: PortableText, opts?: PortableRenderOption
             out += `<a class="pt-youtube pt-youtube--facade" ` +
               `href="https://www.youtube.com/watch?v=${b.videoId}" ` +
               `target="_blank" rel="noopener noreferrer" aria-label="Play YouTube video">` +
-              `<img src="https://i.ytimg.com/vi/${b.videoId}/hqdefault.jpg" alt="" ` +
+              `<img src="https://i.ytimg.com/vi/${b.videoId}/hqdefault.jpg" ` +
+              `srcset="https://i.ytimg.com/vi/${b.videoId}/mqdefault.jpg 320w, ` +
+              `https://i.ytimg.com/vi/${b.videoId}/hqdefault.jpg 480w" ` +
+              `sizes="(max-width: 640px) 100vw, 600px" alt="" ` +
               `loading="lazy" decoding="async" width="480" height="360">` +
               `<span class="pt-youtube__play" aria-hidden="true">▶</span></a>`;
           } else {
@@ -1858,7 +1861,7 @@ export function firstMediaPreview(
   if (pt) {
     for (const b of pt) {
       if (b._type === "youtube" && /^[A-Za-z0-9_-]{6,20}$/.test(b.videoId)) {
-        return { src: `https://i.ytimg.com/vi/${b.videoId}/hqdefault.jpg`, video: true };
+        return { src: `https://i.ytimg.com/vi/${b.videoId}/mqdefault.jpg`, video: true };
       }
       if (b._type === "image" && isValidPortableImageSrc(b.src)) {
         return { src: b.src, video: false };
@@ -1874,7 +1877,7 @@ export function firstMediaPreview(
       const tok = m[0].replace(/[.,;:!?)]+$/, "");
       if (MEDIA_PATH_RE.test(tok)) return { src: tok, video: false };
       const yt = youtubeIdFromUrl(tok);
-      if (yt) return { src: `https://i.ytimg.com/vi/${yt}/hqdefault.jpg`, video: true };
+      if (yt) return { src: `https://i.ytimg.com/vi/${yt}/mqdefault.jpg`, video: true };
       if (IMAGE_URL_RE.test(tok) && isValidPortableImageSrc(tok))
         return { src: tok, video: false };
     }

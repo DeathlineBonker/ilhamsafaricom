@@ -109,7 +109,7 @@ export const memberReadHandlers = {
   async list_comments(c: Caller, input: any) {
     const post = await visiblePost(c, input.post_id);
     const limit = input.limit ?? 50;
-    const { comments, total, hasMore } = await listComments(post.id, limit);
+    const { comments, total, hasMore } = await listComments(post.id, limit, null, post.comment_count);
     return {
       ok: true,
       post_id: post.id,

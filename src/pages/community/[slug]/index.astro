@@ -20,6 +20,7 @@ import { cacheControlFor, feedJsonLd } from "../../../../plugins/community/src/s
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { gateContext } from "../../../../plugins/community/src/tiers";
 import { sharedCached } from "../../../../plugins/community/src/shared-cache";
+import { mentionNamesRecord } from "../../../../plugins/community/src/member-mentions";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
@@ -90,6 +91,10 @@ const [feed, pending] = await Promise.all([
         activeMember: ctx.activeMember, staff: isStaffRole(user?.role) }),
   isStaffRole(user?.role) && !privateGate && !postPartialEarly ? moderationQueue(1).catch(() => null) : Promise.resolve(null),
 ]);
+// Contract A: one mention-label query for the whole feed page
+// (was one per card that mentions someone).
+const feedMentionNames = postPartialEarly ? {}
+  : await mentionNamesRecord(feed.posts.map((p) => p.body_pt)).catch(() => ({}));
 const pages = page + (feed.hasMore ? 1 : 0); // hasMore pager, no exact COUNT
 const feedHref = (over: { page?: number; category?: string | null; sort?: FeedSort; q?: string | null }) => {
   const params = new URLSearchParams();
@@ -277,7 +282,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
       </nav>
     </details>
   </div>
-  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={isStaffRole(user?.role)} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />)}</div>
+  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={isStaffRole(user?.role)} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} mentionNames={feedMentionNames} />)}</div>
   {privateGate ? (
     <p class="cm-empty">This community is private. {user ? <a href={`${COMMUNITY_PATH}/join`}>Join</a> : <a href={`${COMMUNITY_PATH}/sign-in`}>Sign in</a>} to see inside.</p>
   ) : feed.posts.length === 0 && <p class="cm-empty">{q ? `No posts match “${q}”.` : "No posts yet — write the first one above."}</p>}
