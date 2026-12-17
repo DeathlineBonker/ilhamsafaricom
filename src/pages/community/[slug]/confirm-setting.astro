@@ -5,7 +5,8 @@
 // other admin holding it — cannot trigger it. Token single-use, 30 min.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { viewerUser } from "../../../lib/identity";
-import { COMMUNITY_SLUG, isAdminRole } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { currentOwnerId, getCommunityBySlug, peekSettingConfirmation, applySettingConfirmation } from "../../../../plugins/community/src/store";
 export const prerender = false;
 const community = await getCommunityBySlug(Astro.params.slug ?? COMMUNITY_SLUG);
@@ -26,7 +27,8 @@ if (pending && !isRequesterOwner) {
   pending = null;
 }
 if (Astro.request.method === "POST" && !message) {
-  if (!isAdminRole(user.role)) message = "Only the community owner (Admin) can confirm this change.";
+  // Critical business setting: owner-only (business.decide row).
+  if (!canRoleNumber(user.role, "business.decide", { isOwner: community.owner_user_id === user.id })) message = "Only the community owner (Admin) can confirm this change.";
   else {
     const applied = await applySettingConfirmation(token, user.id);
     message = applied

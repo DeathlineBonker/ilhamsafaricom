@@ -314,38 +314,46 @@ export function canRetryFulfillment(order: { status: OrderStatus; fulfillment_st
     && (order.fulfillment_status === "failed" || order.fulfillment_status === "pending");
 }
 
-/** Payment admin is an EmDash-admin surface, not a selling-plugin one. */
-export const PAYMENT_ADMIN_MIN_ROLE = 50;
-export function isPaymentAdmin(user: { id?: unknown; role?: unknown } | null | undefined): boolean {
-  return !!user?.id && typeof user.role === "number" && user.role >= PAYMENT_ADMIN_MIN_ROLE;
+/** Payment admin answer comes from the caller as an explicit flag —
+ *  payment is generic and never derives authority from a host role
+ *  number or a selling plugin's capability table (Kontrak D). */
+export function isPaymentAdmin(
+  user: { id?: unknown; isAdmin?: unknown } | null | undefined,
+): boolean {
+  return !!user?.id && user.isAdmin === true;
 }
 
-/** Who is acting on the cashier. Callers (plugin route / host) MUST pass
- *  isOwner explicitly — payment cannot know a seller's owner. Decisions
- *  (Henry, 2026-12-16): mark-paid / reject-proof / cancel / retry are
- *  team work (role >= 20 or admin); refund is owner-only (role >= 50
- *  AND isOwner === true). Missing owner flag = refund refused. */
+/** Who is acting on the cashier, with capability answers computed by
+ *  the caller (community: payment.markPaid / payment.refund rows).
+ *  Callers MUST pass flags explicitly — payment cannot know a
+ *  seller's owner or team. Decisions: mark-paid / reject-proof /
+ *  cancel / retry are team work (canMarkPaid, or owner/admin
+ *  identity); refund is owner identity only, and an explicit
+ *  canRefund === false from the caller still refuses. Missing flags
+ *  fail closed. `role` is accepted for caller compatibility and is
+ *  never read for a decision. */
 export interface PaymentActor {
   id?: string | null;
+  /** @deprecated Ignored: pass canMarkPaid/canRefund/isAdmin flags. */
   role?: number | null;
   isOwner?: boolean;
   isAdmin?: boolean;
+  canMarkPaid?: boolean;
+  canRefund?: boolean;
 }
-export const PAYMENT_TEAM_MIN_ROLE = 20;
 export function isPaymentTeam(actor: PaymentActor | null | undefined): boolean {
-  // Owner identity counts as team (capability payment.markPaid =
-  // owner/admin/editor/staff): a Better Auth-only owner may carry no
-  // EmDash role number yet still runs the cashier desk.
-  return !!actor?.id && (actor.isOwner === true || actor.isAdmin === true
-    || (typeof actor.role === "number" && actor.role >= PAYMENT_TEAM_MIN_ROLE));
+  // Owner/admin identity counts as team: a Better Auth-only owner may
+  // carry no EmDash role number yet still runs the cashier desk.
+  return !!actor?.id && (actor.canMarkPaid === true
+    || actor.isOwner === true || actor.isAdmin === true);
 }
 export const canMarkPaid = isPaymentTeam;
 export const canRejectProof = isPaymentTeam;
 export const canCancelPaymentOrder = isPaymentTeam;
 export function canRefundPaymentOrder(actor: PaymentActor | null | undefined): boolean {
-  // One owner definition: explicit owner identity only. Role >= 50 is
-  // admin, not owner (capability payment.refund = owner only).
-  return !!actor?.id && actor.isOwner === true;
+  // One owner definition: explicit owner identity only. Admin is not
+  // owner, and a caller-computed canRefund flag never widens this.
+  return !!actor?.id && actor.isOwner === true && actor.canRefund !== false;
 }
 
 // --- Stored-row helpers ------------------------------------------------------

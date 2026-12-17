@@ -42,7 +42,7 @@ import {
 	resolveMemberAuthEnv,
 	waitUntilFromLocals,
 } from "./member-auth";
-import { isStaffRole } from "../../plugins/community/src/constants";
+import { canRoleNumber } from "../../plugins/community/src/capability";
 
 interface ViewerLocals {
 	user?: EmDashIdentity | null;
@@ -96,7 +96,7 @@ function legacyViewer(user: EmDashIdentity): ResolvedPerson {
 		name: user.name ?? "",
 		avatarUrl: null,
 		member: null,
-		staff: isStaffRole(role) && !user.disabled
+		staff: canRoleNumber(role, "gate.view") && !user.disabled
 			? { emdashUserId: user.id, role }
 			: null,
 		effectiveRole: role,

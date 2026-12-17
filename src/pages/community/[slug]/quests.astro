@@ -4,7 +4,8 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { listQuests, listSubmissions } from "../../../../plugins/community/src/gamification";
 import { canReadInside, gateForResource, gateLabel, resolveGate } from "../../../../plugins/community/src/rules";
 import RichBody from "../../../components/community/RichBody.astro";
@@ -33,10 +34,10 @@ const unlocked = quests.map((q) => {
   const gate = gateOf(q);
   return resolveGate([{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
     { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
-      staff: isStaffRole(user?.role), override: ctx.overrides.has(`quest:${q.id}`) }).allowed;
+      staff: canRoleNumber(user?.role, "gate.view", { isOwner: snapshot.isOwner }), override: ctx.overrides.has(`quest:${q.id}`) }).allowed;
 });
 // Slice 4: mentor review queue right in the Quests tab (staff only).
-const reviewQueue = isStaffRole(user?.role)
+const reviewQueue = canRoleNumber(user?.role, "moderation.queue", { isOwner: snapshot.isOwner })
   ? await listSubmissions("pending").catch(() => []) : [];
 const statusLabel: Record<string, string> = {
   pending: "In review", approved: "Approved · points earned", rejected: "Needs work — resubmit",
@@ -45,7 +46,7 @@ const statusLabel: Record<string, string> = {
 
 <CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={snapshot.isOwner || bundle?.is_owner === 1} title="Quests" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="quests" rail={false}>
-  {isStaffRole(user?.role) && (
+  {canRoleNumber(user?.role, "gate.view", { isOwner: snapshot.isOwner }) && (
     <div class="staff-bar">
       <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#quests`}>Manage quests</a>
     </div>
@@ -68,7 +69,7 @@ const statusLabel: Record<string, string> = {
       ))}
     </section>
   )}
-  {quests.length === 0 && <p class="cm-empty">No quests yet.{isStaffRole(user?.role) ? <> <a href={`${COMMUNITY_PATH}/manage#quests`}>Create the first quest</a></> : " Check back soon — new challenges land here."}</p>}
+  {quests.length === 0 && <p class="cm-empty">No quests yet.{canRoleNumber(user?.role, "gate.view", { isOwner: snapshot.isOwner }) ? <> <a href={`${COMMUNITY_PATH}/manage#quests`}>Create the first quest</a></> : " Check back soon — new challenges land here."}</p>}
   <div class="list">
     {quests.map((q, i) => (
       <article class="quest cm-card">

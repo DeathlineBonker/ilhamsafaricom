@@ -115,7 +115,13 @@ describe("legacy actor conversion + admin-team predicate parity", () => {
     expect([owner, admin, staff, mod, member].map(canExportPii))
       .toEqual([true, true, false, false, false]);
     expect(capabilitiesFor(staff))
-      .toEqual({ canSetGate: false, canViewGates: true, canExportPii: false, canManageClassroom: false, canPaymentDesk: true, canPaymentRefund: false, canCashierSettings: false });
+      .toEqual({ canSetGate: false, canViewGates: true, canExportPii: false, canManageClassroom: false, canPaymentDesk: true, canPaymentRefund: false, canCashierSettings: false, canBroadcast: true, canBanPermanent: true });
+    // Kontrak D §9.2/§9.3 additions: broadcast + permanent ban are
+    // staff+ only; moderator/member get neither, owner gets both.
+    expect([owner, admin, staff, mod, member].map((a) => capabilitiesFor(a).canBroadcast))
+      .toEqual([true, true, true, false, false]);
+    expect([owner, admin, staff, mod, member].map((a) => capabilitiesFor(a).canBanPermanent))
+      .toEqual([true, true, true, false, false]);
     // Editor 40 manages classroom; Author 30 / Contributor 20 do not.
     expect(capabilitiesFor(actor({ role: 40 })).canManageClassroom).toBe(true);
     expect(capabilitiesFor(actor({ role: 30 })).canManageClassroom).toBe(false);
@@ -133,10 +139,11 @@ describe("legacy actor conversion + admin-team predicate parity", () => {
     expect(canModerateCategory(actor(), "cat1")).toBe(false);
   });
 
-  test("ban limits unchanged: admin/owner unlimited, staff/mod capped", () => {
+  test("ban limits §9.3: staff+ permanent, moderator capped at 7", () => {
     expect(banLimitDays(actor({ role: 50 }))).toBeNull();
     expect(banLimitDays(actor({ isOwner: true, role: 0 }), 30)).toBe(30);
-    expect(banLimitDays(actor({ role: 20 }))).toBe(7);
+    expect(banLimitDays(actor({ role: 20 }))).toBeNull();
+    expect(banLimitDays(actor({ role: 40 }))).toBeNull();
     expect(banLimitDays(actor({ moderatorCategories: ["c1"] }), 1)).toBe(1);
     expect(() => banLimitDays(actor({ moderatorCategories: ["c1"] }), 8)).toThrow();
     expect(() => banLimitDays(actor())).toThrow(/Only moderators/);

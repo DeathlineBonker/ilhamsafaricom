@@ -1,7 +1,8 @@
 // In-app notifications + member reports (P2). One table each, created in
 // schema v6. Notifications are best-effort: a failed insert never breaks
 // the action that triggered it.
-import { COMMUNITY_ID, COMMUNITY_PATH, isStaffRole } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
+import { canRoleNumber } from "./capability";
 import { getDb, assertActiveMember, logAdmin, type DeferFn } from "./store";
 
 const uid = () => crypto.randomUUID();
@@ -83,7 +84,7 @@ export const AUTO_HIDE_WEIGHT = 5;
 /** Pure: reporter weight. Staff report alone can auto-hide; trusted and
  *  established members count more; a fresh account counts least. */
 export function reportWeight(input: { role?: number; trusted?: boolean; points?: number }): number {
-  if (isStaffRole(input.role)) return AUTO_HIDE_WEIGHT;
+  if (canRoleNumber(input.role, "gate.view")) return AUTO_HIDE_WEIGHT;
   if (input.trusted) return 3;
   if ((input.points ?? 0) >= 100) return 2;
   return 1;
@@ -115,8 +116,8 @@ export async function reportContent(
        AND target_type = ? AND target_id = ? AND status = 'open'`,
   ).bind(COMMUNITY_ID, reporter.id, targetType, targetId).first<{ id: string }>();
   const meP = db.prepare(
-    "SELECT trusted, points_total, staff_role FROM community_memberships WHERE community_id = ? AND user_id = ?",
-  ).bind(COMMUNITY_ID, reporter.id).first<{ trusted: number; points_total: number; staff_role: number }>();
+    "SELECT trusted, points_total FROM community_memberships WHERE community_id = ? AND user_id = ?",
+  ).bind(COMMUNITY_ID, reporter.id).first<{ trusted: number; points_total: number }>();
   for (const p of [targetP, existingP, meP]) p.catch(() => {});
   await activeP;
   const target = await targetP;
@@ -124,8 +125,10 @@ export async function reportContent(
   if (target.author_id === reporter.id) throw new Error("You cannot report your own content");
   const [existing, me] = await Promise.all([existingP, meP]);
   if (existing) return { ok: true, already: true };
+  // Kontrak D: live reporter role only — never max() with the
+  // staff_role mirror (a downgraded staff kept auto-hide weight).
   const weight = reportWeight({
-    role: Math.max(reporter.role ?? 0, me?.staff_role ?? 0),
+    role: reporter.role ?? 0,
     trusted: me?.trusted === 1, points: me?.points_total ?? 0,
   });
   await db.prepare(

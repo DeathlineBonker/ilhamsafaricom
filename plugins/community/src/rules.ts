@@ -1,5 +1,6 @@
 import { longDate } from "./dates";
-import { TIER_SLOTS, tierRank, formatIdr, type TierSlot, isStaffRole } from "./constants";
+import { TIER_SLOTS, tierRank, formatIdr, type TierSlot } from "./constants";
+import { canRoleNumber } from "./capability";
 export { TIER_SLOTS, tierRank, formatIdr } from "./constants";
 export type { TierSlot } from "./constants";
 // Pure types and validation for the Community plugin. No I/O, no bindings.
@@ -44,8 +45,12 @@ export interface MemberRow {
   tier_expires_at?: string | null;
   pending_tier?: string | null;
   pending_starts_at?: string | null;
+  /** Display-only label mirror (Kontrak D); never authority. */
   staff_role?: number;
   is_owner?: number;
+  /** Live admin (EmDash role 50+) or owner, computed server-side
+   *  from live role — never the staff_role mirror (Kontrak D). */
+  is_admin?: number;
   trusted: number;
 }
 
@@ -110,7 +115,7 @@ export interface CommunitySummary {
   is_moderator?: boolean;
   moderator_categories?: string[];
   can_export?: boolean;
-  capabilities?: { canSetGate: boolean; canViewGates: boolean; canExportPii: boolean; canManageClassroom?: boolean; canPaymentDesk?: boolean; canPaymentRefund?: boolean; canCashierSettings?: boolean };
+  capabilities?: { canSetGate: boolean; canViewGates: boolean; canExportPii: boolean; canManageClassroom?: boolean; canPaymentDesk?: boolean; canPaymentRefund?: boolean; canCashierSettings?: boolean; canBroadcast?: boolean; canBanPermanent?: boolean };
 }
 
 export const summaryInputSchema = z.object({}).passthrough();
@@ -1379,7 +1384,7 @@ export const classroomInputSchema = z.object({
 // tab there must never create membership.
 export interface GateCommunity { visibility: string; join_mode: string }
 export type GateUser = { role?: number } | null | undefined;
-const isStaffGate = (user: GateUser) => isStaffRole(user?.role);
+const isStaffGate = (user: GateUser) => canRoleNumber(user?.role, "gate.view");
 export function autoJoinAllowed(c: GateCommunity): boolean {
   return c.visibility !== "private" && c.join_mode !== "invite";
 }
@@ -1402,7 +1407,7 @@ export function canReadInside(c: GateCommunity, user: GateUser, status: string |
 }
 /** Every member write requires an active membership (staff bypass). */
 export function writeAllowed(role: number, status: string | null): boolean {
-  return isStaffRole(role) || status === "active";
+  return canRoleNumber(role, "gate.view") || status === "active";
 }
 /** Invite redeem is never a ban/leave bypass: active members only (P1-8). */
 export function inviteRedeemAllowed(status: string | null | undefined): boolean {
@@ -1602,7 +1607,7 @@ export function normalizeMinLevel(value: unknown): number {
   return Number.isFinite(n) ? Math.min(9, Math.max(0, n)) : 0;
 }
 export function actionLevelAllowed(role: number, level: number, minLevel: number): boolean {
-  return isStaffRole(role) || normalizeMinLevel(minLevel) === 0 || level >= normalizeMinLevel(minLevel);
+  return canRoleNumber(role, "gate.view") || normalizeMinLevel(minLevel) === 0 || level >= normalizeMinLevel(minLevel);
 }
 /** Points still needed to reach a gate level (0 when already there). */
 export function pointsToLevel(points: number, targetLevel: number): number {
@@ -1632,16 +1637,20 @@ export function summarizeUnlocks(rows: UnlockRow[]): Record<number, string[]> {
 export interface DirectoryMember {
   user_id: string; display_name: string; avatar_url?: string; bio: string; tier: string;
   joined_at: string; points: number; post_count: number;
-  comment_count: number; lessons_done: number; is_owner: number; staff_role: number;
+  comment_count: number; lessons_done: number; is_owner: number;
+  /** Label only: live role substituted by gamification, else mirror. */
+  staff_role: number;
 }
-// Skool Members: owner first, then staff as Admin.
+// Skool Members: owner first, then staff as Admin. DISPLAY-ONLY:
+// staffRole here is the label mirror (or a live role the caller
+// substituted); it grants nothing (Kontrak D).
 export function directoryRoleLabel(isOwner: number, staffRole: number): string | null {
   if (isOwner === 1) return "(Owner)";
-  if (isStaffRole(staffRole)) return "(Admin)";
+  if (canRoleNumber(staffRole, "gate.view")) return "(Admin)";
   return null;
 }
 export function isDirectoryAdmin(isOwner: number, staffRole: number): boolean {
-  return isOwner === 1 || isStaffRole(staffRole);
+  return isOwner === 1 || canRoleNumber(staffRole, "gate.view");
 }
 
 export interface LeaderboardRow {
@@ -1799,7 +1808,7 @@ export function sandboxVerdict(input: {
   /** Validated Portable Text mention count (ED-21); replaces text regex. */
   mentions?: number;
 }): { hold: boolean; reason: string } {
-  if (isStaffRole(input.role) || input.trusted || input.level >= 2) return { hold: false, reason: "" };
+  if (canRoleNumber(input.role, "gate.view") || input.trusted || input.level >= 2) return { hold: false, reason: "" };
   if (input.links > SANDBOX_LINK_LIMIT)
     return { hold: true, reason: `sandbox: new member link limit (${SANDBOX_LINK_LIMIT})` };
   if ((input.mentions ?? countMentions(input.text)) > SANDBOX_MENTION_LIMIT)

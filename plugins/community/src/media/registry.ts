@@ -149,7 +149,7 @@ export function renderMediaEmailHtml(raw: unknown, origin: string): string {
 // Caps per Henry-approved recommendation: image 5/10 MB, video staff
 // 200 MB (member = embed), audio/PDF 25/50 MB, member daily envelope
 // 20 files / 50 MB across image+audio+file.
-import { isStaffRole } from "../constants";
+import { canRoleNumber } from "../capability";
 import type { UploadKind } from "./model";
 const MB = 1024 * 1024;
 export interface UploadSpec {
@@ -213,7 +213,8 @@ export function mediaAccessAllowed(
   visibility: string, status: string | null, role: number,
 ): boolean {
   if (visibility !== "private") return true;
-  return isStaffRole(role) || status === "active";
+  // Staff set = gate.view row (owner/admin/editor/staff).
+  return canRoleNumber(role, "gate.view") || status === "active";
 }
 export function sanitizeDownloadName(name: string): string {
   const clean = name.replace(/[\\/\u0000-\u001f\u007f"]/g, "_").trim().slice(0, 180);

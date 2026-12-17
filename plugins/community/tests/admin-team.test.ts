@@ -43,12 +43,14 @@ describe("Contract 3 admin team & audit", () => {
     expect(canModerateCategory(actor(), "cat1")).toBe(false);
   });
 
-  test("moderator ban is limited; admin ban may be permanent", () => {
+  test("moderator ban is limited to 7 days; staff+ ban may be permanent (§9.3)", () => {
     const mod = actor({ moderatorCategories: ["cat1"] });
     expect(banLimitDays(mod)).toBe(MODERATOR_BAN_MAX_DAYS);
     expect(banLimitDays(mod, 1)).toBe(1);
     expect(() => banLimitDays(mod, 8)).toThrow(/at most 7 days/);
     expect(() => banLimitDays(mod, 0)).toThrow();
+    expect(banLimitDays(actor({ role: 20 }))).toBeNull();
+    expect(banLimitDays(actor({ role: 40 }))).toBeNull();
     expect(banLimitDays(actor({ role: 50 }))).toBeNull();
     expect(banLimitDays(actor({ isOwner: true }), 30)).toBe(30);
     expect(() => banLimitDays(actor())).toThrow(/Only moderators/);

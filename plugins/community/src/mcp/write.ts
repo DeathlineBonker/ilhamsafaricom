@@ -7,6 +7,7 @@
 // (normalizeRichBody); body_pt may be supplied instead/as well.
 // Every write is audit-logged as mcp.<tool> with detail via=mcp.
 import { actorContext } from "../admin-team";
+import { canRoleNumber, isOwnerPerson } from "../capability";
 import {
   createCourse, createLesson, createModule, deleteCourse, deleteLesson,
   deleteModule, duplicateCourse, duplicateLesson, gateSetDetail,
@@ -29,6 +30,7 @@ import {
   assertActiveMemberCaller, assertClassroomManagerCaller,
   assertStaffCaller, assertWriteScope,
   claimClassroomConfirmation, fail, gateNeedsOwnerConfirm,
+  gateSetNeedsOwnerConfirm,
   isOwnerCaller, issueConfirmation, type Caller,
 } from "./guard";
 import {
@@ -55,21 +57,28 @@ const approvedExecutionCallers = new WeakSet<Caller>();
 
 /** Access-gate authority mirrors the Manage routes: staff create
  *  content, but deciding who may access it (paid tier / level gate /
- *  read-only category) is an owner decision. The owner proceeds;
- *  staff get an approval request for Manage instead of a rejection
- *  (approval.ts), and nothing executes until the owner approves the
- *  exact payload. Returns the pending result, or null to execute. */
+ *  read-only category / explicit free-public gate, gate.free) is an
+ *  owner decision (Henry 2026-12-18 §9.1). Omitting gate_tier keeps
+ *  the domain default and is not a gate decision. The owner
+ *  proceeds; staff get an approval request for Manage instead of a
+ *  rejection (approval.ts), and nothing executes until the owner
+ *  approves the exact payload. Returns the pending result, or null
+ *  to execute. */
 async function gateAuthorityStep(
   c: Caller, tool: string, input: any, summary: string,
 ): Promise<Record<string, unknown> | null> {
   const gate = input as {
     gate_tier?: string; gate_level?: number; gate_read_only?: boolean;
   };
+  const explicitFree = gate.gate_tier === "free";
   const tierGate = gate.gate_tier && gate.gate_tier !== "free" && gate.gate_tier !== "member" && gate.gate_tier !== "standard";
-  if (!tierGate && !(gate.gate_level ?? 0) && !gate.gate_read_only)
+  if (!tierGate && !explicitFree && !(gate.gate_level ?? 0) && !gate.gate_read_only)
     return null;
   if (approvedExecutionCallers.has(c)) return null;
-  if (c.userId === (await currentOwnerId())) return null;
+  const ownerId = await currentOwnerId();
+  if (canRoleNumber(c.role, explicitFree ? "gate.free" : "business.decide", {
+    isOwner: isOwnerPerson(c.userId, ownerId),
+  })) return null;
   const request = await createApprovalRequest({
     requestedBy: c.userId, action: tool, payload: input, summary,
     reason: reasonOf(input),
@@ -122,8 +131,8 @@ async function classroomGate(c: Caller, ctx: any): Promise<void> {
 export const memberWriteHandlers = {
   async create_post(c: Caller, input: any, ctx: any) {
     await memberGate(c, ctx);
-    // No email_members here: broadcasting to members is the Stage 3
-    // owner-confirmed action, never a side effect of a member post.
+    // No email_members here: broadcasting to members is the separate
+    // broadcast action, never a side effect of a member post.
     const out = await createPost(
       { id: c.userId, role: c.role },
       { title: input.title, body: input.body ?? "", body_pt: input.body_pt,
@@ -298,7 +307,8 @@ export const staffWriteHandlers = {
     if (!categories.some((cat) => cat.slug === "announcements"))
       fail("NOT_FOUND", "Announcements category not found. Create it first.");
     // Post lands in Announcements with NO email to anyone; sending it
-    // to members is broadcast_announcement (Stage 3, owner-confirmed).
+    // to members is broadcast_announcement (broadcast capability:
+    // staff+, moderator no; approval mechanism until Kontrak H).
     const out = await createPost(
       { id: c.userId, role: c.role },
       { title: input.title, body: input.body ?? "", body_pt: input.body_pt,
@@ -462,7 +472,7 @@ export const classroomWriteHandlers = {
     const existing = await requireCourse(input.course_id);
     const gate = gateChange(input, "course")!;
     const ownerOnly = gateNeedsOwnerConfirm(existing)
-      || gateNeedsOwnerConfirm(gate);
+      || gateSetNeedsOwnerConfirm(gate);
     if (ownerOnly) {
       const preview = await confirmStep(c, "set_course_gate", input,
         `course:${existing.id}`,
@@ -484,7 +494,7 @@ export const classroomWriteHandlers = {
     const gate = gateChange(input, "lesson")!;
     const current = lessonEffectiveGate(found);
     const ownerOnly = gateNeedsOwnerConfirm(current)
-      || gateNeedsOwnerConfirm(gate);
+      || gateSetNeedsOwnerConfirm(gate);
     if (ownerOnly) {
       const preview = await confirmStep(c, "set_lesson_gate", input,
         `lesson:${found.lesson.id}`,
@@ -549,7 +559,7 @@ export const classroomWriteHandlers = {
     // An explicit gate inside a paid-gated course can widen access
     // past the course gate (custom gate wins), so it is owner-class
     // whenever either side is paid/level.
-    if (gate && (gateNeedsOwnerConfirm(course) || gateNeedsOwnerConfirm(gate))) {
+    if (gate && (gateNeedsOwnerConfirm(course) || gateSetNeedsOwnerConfirm(gate))) {
       const preview = await confirmStep(c, "create_lesson", input,
         `course:${course.id}`,
         `Create lesson "${input.title}" in course "${course.title}" with gate ${gate.gate_mode === "inherit" ? "inherit" : `${gate.gate_tier} level ${gate.gate_level}`}.`,
@@ -583,7 +593,7 @@ export const classroomWriteHandlers = {
     assertLessonPtValid(input);
     const gate = gateChange(input, "lesson");
     if (gate && (gateNeedsOwnerConfirm(lessonEffectiveGate(found))
-      || gateNeedsOwnerConfirm(gate))) {
+      || gateSetNeedsOwnerConfirm(gate))) {
       const preview = await confirmStep(c, "update_lesson", input,
         `lesson:${found.lesson.id}`,
         `Update lesson "${found.lesson.title}" in course "${found.course.title}" and set its gate to ${gate.gate_mode === "inherit" ? "inherit (course/module gate)" : `${gate.gate_tier} level ${gate.gate_level}`}. All field changes in this call apply together on confirm.`,

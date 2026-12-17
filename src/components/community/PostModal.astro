@@ -3,7 +3,8 @@ import { displayDate, fullDateTime } from "../../../plugins/community/src/dates"
 import ShareButton from "./ShareButton.astro";
 import CommentThread from "./CommentThread.astro";
 import Avatar from "./Avatar.astro";
-import { COMMUNITY_PATH, isStaffRole } from "../../../plugins/community/src/constants";
+import { COMMUNITY_PATH } from "../../../plugins/community/src/constants";
+import { canRoleNumber } from "../../../plugins/community/src/capability";
 import { isActiveMember as isActiveMemberOf } from "../../../plugins/community/src/identity";
 import { COMMENTS_PAGE, getPostForModal, listComments } from "../../../plugins/community/src/feed";
 import { mentionNamesRecord } from "../../../plugins/community/src/member-mentions";
@@ -14,6 +15,9 @@ import { gateContext } from "../../../plugins/community/src/tiers";
 
 interface Props { postId: string; community: any; user: any; memberStatus: string | null; origin: string; edit?: boolean; commentLimit?: number; commentId?: string | null }
 const { postId, community, user, memberStatus, origin, edit, commentLimit: commentLimitProp, commentId = null } = Astro.props;
+// Staff set = gate.view row; owner flag so a Better-Auth-only owner counts.
+const viewerIsOwner = !!user && community.owner_user_id === user.id;
+const staff = canRoleNumber(user?.role, "gate.view", { isOwner: viewerIsOwner });
 const commentLimitEarly = Math.min(500, Math.max(COMMENTS_PAGE, commentLimitProp ?? COMMENTS_PAGE));
 // Parallel: post + gate together; comments need the post id, so they
 // follow. Viewer level/points come from gateContext — a separate
@@ -22,14 +26,14 @@ const [post, ctx] = await Promise.all([
   getPostForModal(postId, user?.id ?? null),
   gateContext(user?.id ?? null),
 ]);
-if (!post || (post.status !== "published" && !isStaffRole(user?.role))) return;
+if (!post || (post.status !== "published" && !staff)) return;
 const isActiveMember = isActiveMemberOf(memberStatus, user?.role);
 const viewerLevel = user ? { level: ctx.level, points: ctx.points } : null;
 const gate = postGate(post);
 const gateResult = resolveGate(
   [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
   { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
-    staff: isStaffRole(user?.role), override: ctx.overrides.has(`post:${post.id}`) });
+    staff, override: ctx.overrides.has(`post:${post.id}`) });
 const postLocked = !gateResult.allowed && user?.id !== post.author_id;
 // Gate before comments (contract A): a locked post never renders the
 // thread, so fetching it first was pure waste on every locked open.
@@ -65,7 +69,7 @@ const date = displayDate(post.created_at);
 ---
 
 <div class="cm-postmodal-content">
-  {post.status !== "published" && isStaffRole(user?.role) && (
+  {post.status !== "published" && staff && (
     <div class="pending-bar">
       <strong>Waiting for moderation</strong>
       <button type="button" class="pending-bar__approve" data-mod="approve" data-id={post.id}>Approve</button>
@@ -104,12 +108,12 @@ const date = displayDate(post.created_at);
     <button id="like" data-post={post.id} type="button" style="min-width:44px;min-height:44px;justify-content:center" aria-label="Like post — sign in first"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
     {!postLocked && <span class="meta">· <a href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`}>Sign in to join the discussion</a></span>}
   </>)}
-  {user && (user.id !== post.author_id || isStaffRole(user.role)) ? (
+  {user && (user.id !== post.author_id || staff) ? (
   <details class="post-menu"><summary aria-label="Post actions">⋯</summary><div class="post-menu__pop">
   {user?.id !== post.author_id && (
     <button id="report-post" data-post={post.id} type="button">Report</button>
   )}
-  {user && isStaffRole(user.role) && (
+  {user && staff && (
     <button id="pin-post" data-post={post.id} data-pinned={post.pinned === 1 ? "1" : "0"} type="button">
       {post.pinned === 1 ? "Unpin post" : "Pin post"}
     </button>
@@ -117,7 +121,7 @@ const date = displayDate(post.created_at);
   {user && user.id === post.author_id && (
     <button id="edit-post-btn" type="button">Edit post</button>
   )}
-  {user && (user.id === post.author_id || isStaffRole(user.role)) && (
+  {user && (user.id === post.author_id || staff) && (
     <button id="delete-post" data-post={post.id} type="button">Delete post</button>
   )}
   </div></details>) : null}
@@ -125,7 +129,7 @@ const date = displayDate(post.created_at);
   {commentReadOnlyNote && (
     <p class="meta" role="note">{commentReadOnlyNote.text}{commentReadOnlyNote.href && <> <a href={commentReadOnlyNote.href}>{commentReadOnlyNote.link}</a></>}</p>
   )}
-  {!postLocked && <CommentThread comments={comments} canComment={canComment} commentLock={commentLock} postId={post.id} postSlug={post.slug ?? post.id} totalComments={commentPage.totalComments} totalThreads={commentPage.total} shownThreads={comments.filter((c) => !c.parent_id).length} hasMore={commentPage.hasMore} commentLimit={commentLimit} commentsPage={COMMENTS_PAGE} highlightCommentId={commentId} viewerName={user?.name ?? ""} viewerAvatarUrl={(user as { avatarUrl?: string | null } | null)?.avatarUrl ?? null} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} postAuthorId={post.author_id} mentionNames={mentionNames} />}
+  {!postLocked && <CommentThread comments={comments} canComment={canComment} commentLock={commentLock} postId={post.id} postSlug={post.slug ?? post.id} totalComments={commentPage.totalComments} totalThreads={commentPage.total} shownThreads={comments.filter((c) => !c.parent_id).length} hasMore={commentPage.hasMore} commentLimit={commentLimit} commentsPage={COMMENTS_PAGE} highlightCommentId={commentId} viewerName={user?.name ?? ""} viewerAvatarUrl={(user as { avatarUrl?: string | null } | null)?.avatarUrl ?? null} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={viewerIsOwner} postAuthorId={post.author_id} mentionNames={mentionNames} />}
   <dialog id="delete-dialog" class="delete-dialog" aria-label="Delete this post?">
     <p><strong>Delete this post?</strong></p>
     <p class="meta">This cannot be undone.</p>

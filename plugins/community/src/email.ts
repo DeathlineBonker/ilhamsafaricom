@@ -3,8 +3,9 @@ import { longDate } from "./dates";
 // Mailketing sends ONE recipient per API call, so every email is enqueued
 // (one row per recipient) and drained in bounded batches by the EmDash
 // cron hook. Nothing here sends synchronously inside a member request.
-import { COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_PATH, staffRoleSql } from "./constants";
-import { getDb } from "./store";
+import { COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_PATH } from "./constants";
+import { currentOwnerId, getDb } from "./store";
+import { liveStaffPersonIds } from "./identity";
 import { effectiveTierSql } from "./schema";
 import { parsePortableText, renderPortableEmailHtml, truncatePortable } from "./portable";
 
@@ -247,15 +248,24 @@ async function activeMembers(excludeUserId?: string): Promise<Recipient[]> {
 
 async function staffMembers(excludeUserId?: string): Promise<Recipient[]> {
   const db = await getDb();
-  const rows = await db.prepare(
-    // Owner included explicitly: explicit owner may have staff_role 0,
-    // and admin alerts must reach them (E2E defect).
-    `SELECT m.user_id, m.email FROM community_memberships m
-     LEFT JOIN community c ON c.id = m.community_id
-     WHERE m.community_id = ? AND m.status = 'active' AND m.email <> ''
-       AND (${staffRoleSql("m.staff_role")} OR m.user_id = c.owner_user_id)`,
-  ).bind(COMMUNITY_ID).all<Recipient>();
-  return (rows.results ?? []).filter((r) => r.user_id !== excludeUserId);
+  // Kontrak D: recipients by LIVE EmDash role (+ explicit owner,
+  // who may hold no staff role), never the staff_role mirror — a
+  // downgraded staff stops receiving admin alerts at once.
+  const ids = new Set(await liveStaffPersonIds(db));
+  const ownerId = await currentOwnerId(db).catch(() => null);
+  if (ownerId) ids.add(ownerId);
+  const list = [...ids].filter((id) => id !== excludeUserId);
+  const out: Recipient[] = [];
+  for (let i = 0; i < list.length; i += 50) {
+    const part = list.slice(i, i + 50);
+    const rows = await db.prepare(
+      `SELECT user_id, email FROM community_memberships
+        WHERE community_id = ? AND status = 'active' AND email <> ''
+          AND user_id IN (${part.map(() => "?").join(",")})`,
+    ).bind(COMMUNITY_ID, ...part).all<Recipient>();
+    out.push(...(rows.results ?? []));
+  }
+  return out;
 }
 
 const TIER_RANK: Record<string, number> = { free: 0, standard: 0, premium: 1, vip: 2 };

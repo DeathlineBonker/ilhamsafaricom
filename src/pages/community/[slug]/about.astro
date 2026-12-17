@@ -5,7 +5,8 @@ import { shortDate, fullDateTime } from "../../../../plugins/community/src/dates
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { communityOwner, countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers } from "../../../../plugins/community/src/tiers";
 import { listReviews, type ReviewSort } from "../../../../plugins/community/src/reviews";
@@ -55,7 +56,7 @@ const priceLine = joinPricePromise(tiers, offers);
       {community.visibility === "private" ? "Private" : "Public"} · {memberCount} member{memberCount === 1 ? "" : "s"}{!privateGate && ` · ${priceLine}`}
     </p>
     {!privateGate && owner?.display_name && <p class="about-owner"><Avatar name={owner.display_name} avatarUrl={owner.avatar_url} size={24} /> By {owner.display_name} <span title="Owner">👑</span></p>}
-    {isStaffRole(user?.role) && (
+    {canRoleNumber(user?.role, "gate.view", { isOwner: snapshot.isOwner }) && (
       <p class="about-meta">Visibility is {community.visibility === "private" ? "Private" : "Public"} — <a href={`${COMMUNITY_PATH}/manage#settings`}>Manage settings</a></p>
     )}
     {!privateGate && <RichBody class="about" body={community.description} pt={community.description_pt} />}

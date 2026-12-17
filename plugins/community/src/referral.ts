@@ -5,7 +5,9 @@
 // reward never downgrades anyone), stacking from expiry. No payout,
 // no milestones. One referred person counts once, ever; self-referral
 // and owner/staff referrers are rejected by the system, not settings.
-import { COMMUNITY_ID, COMMUNITY_PATH, isStaffRole } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
+import { canRoleNumber } from "./capability";
+import { liveEmDashRoleForPerson } from "./identity";
 import { TIER_LABELS, tierRank, type TierSlot } from "./rules";
 import { getDb } from "./store";
 import { normalizeRefCode, REFERRAL_COOKIE_NAME } from "./intent";
@@ -75,11 +77,13 @@ export async function recordReferral(codeRaw: string, referredId: string): Promi
   const s = await settings(db);
   if (!s.enabled) return false;
   const referrer = await db.prepare(
-    `SELECT user_id, staff_role FROM community_memberships
+    `SELECT user_id FROM community_memberships
      WHERE community_id = ? AND referral_code = ? AND status = 'active'`,
-  ).bind(COMMUNITY_ID, code).first<{ user_id: string; staff_role: number }>().catch(() => null);
+  ).bind(COMMUNITY_ID, code).first<{ user_id: string }>().catch(() => null);
   if (!referrer || referrer.user_id === referredId) return false; // anti self-referral
-  if (referrer.user_id === s.ownerId || isStaffRole(referrer.staff_role)) return false;
+  // Staff exclusion by LIVE role (Kontrak D), never the mirror.
+  if (referrer.user_id === s.ownerId
+    || canRoleNumber(await liveEmDashRoleForPerson(referrer.user_id, db), "gate.view")) return false;
   const inserted = await db.prepare(
     `INSERT OR IGNORE INTO community_referrals
        (id, community_id, referrer_id, referred_id, status, created_at)

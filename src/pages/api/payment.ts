@@ -13,6 +13,7 @@ import type { APIRoute } from "astro";
 import { handlePaymentRequest } from "../../../plugins/payment/src/public";
 import { checkRateLimit, checkRateLimits, clientIp, getEnv } from "../../lib/ratelimit";
 import { viewerUser } from "../../lib/identity";
+import { canRoleNumber } from "../../../plugins/community/src/capability";
 
 export const prerender = false;
 
@@ -22,7 +23,9 @@ const adapt: APIRoute = async ({ locals, request }) => {
   const user = viewerUser(locals as never);
   return handlePaymentRequest(request, {
     user: user
-      ? { id: user.id, role: user.role, name: user.name, email: user.email }
+      ? { id: user.id, role: user.role, name: user.name, email: user.email,
+          isAdmin: canRoleNumber(user.role, "member.exportPii"),
+          canMarkPaid: canRoleNumber(user.role, "payment.markPaid") }
       : null,
     rateLimit: async (kind, req) => {
       const env = await getEnv();

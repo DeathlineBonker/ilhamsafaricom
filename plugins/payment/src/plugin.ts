@@ -59,26 +59,33 @@ export function createPlugin() {
     routes: {
       [ORDERS_ROUTE]: {
         input,
-        // Member floor at the route; handler enforces payment authority:
-        // team (role >= 20) for daily cashier work, owner-only refund.
-        permission: "content:read",
+        // Staff floor at the route (host RBAC content:create); the
+        // handler enforces payment authority from explicit flags:
+        // team for daily cashier work, owner-identity-only refund.
+        permission: "content:create",
         request: { body: "json" },
         handler: async (ctx: any) => {
           const o = await orders();
           const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
+          const isOwner = !!ctx.user?.id
+            && ctx.user.id === (await resolvePaymentOwnerId());
           const actorCtx: PaymentActor = {
             id: ctx.user?.id ?? null,
-            role: typeof ctx.user?.role === "number" ? ctx.user.role : null,
             // Owner = explicit owner identity declared by the seller
-            // (community owner_user_id). Admin role >= 50 is NOT owner.
-            isOwner: !!ctx.user?.id && ctx.user.id === (await resolvePaymentOwnerId()),
+            // (community owner_user_id). Admin is NOT owner.
+            isOwner,
             isAdmin: ctx.user?.isAdmin === true,
+            // Reaching this handler means the host staff floor
+            // (content:create route permission) already passed, or
+            // the caller is the seller-declared owner/admin.
+            canMarkPaid: !!ctx.user?.id,
+            canRefund: isOwner,
           };
           if (ctx.input?.action === "refund") {
             if (!canRefundPaymentOrder(actorCtx))
               throw new Error("Only the owner can refund orders.");
           } else if (!isPaymentTeam(actorCtx)) {
-            throw new Error("Only payment team (role >= 20) can manage payments/orders.");
+            throw new Error("Only payment team can manage payments/orders.");
           }
           if (ctx.email)
             o.setCashierEmailTransport((msg: any) => ctx.email.send(msg));

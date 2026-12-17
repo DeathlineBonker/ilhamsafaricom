@@ -19,25 +19,26 @@ export type Capability =
    *  Generic staff (Contributor 20 / Author 30) do NOT manage the
    *  classroom; editor keeps every other staff capability below. */
   | "classroom.manage"
-  /** Setting a free/public gate. Parity: the explicit gate.set /
-   *  resource-gate routes are owner-only today (canSetGate), so this
-   *  stays owner-only. Known divergence NOT fixed here: category
-   *  creation and the MCP gate step let staff set a free gate
-   *  directly. Loosening this row is Henry's §6 decision. */
+  /** Setting a free/public gate: owner only on every door
+   *  (Henry 2026-12-18, Kontrak D §9.1). Staff may view gates and
+   *  manage content; opening paid/member content to the public is
+   *  a business decision. */
   | "gate.free"
   /** Viewing/searching gates: staff work today (canViewGates). */
   | "gate.view"
   /** Moderator row is category-scoped; can() is the boolean gate,
    *  the caller still checks categoryScopes for the target. */
   | "moderation.queue"
-  /** Parity: staff+ and assigned moderators; non-admin ban is capped
-   *  at MODERATOR_BAN_MAX_DAYS by banLimitDays (admin-team.ts). */
+  /** Owner/admin/editor/staff ban members (permanent allowed);
+   *  assigned moderators ban members in their category, capped at
+   *  MODERATOR_BAN_MAX_DAYS. Nobody bans team except the owner;
+   *  the owner can never be banned (Henry 2026-12-18, §9.3). */
   | "member.ban"
   /** Parity: same actors as ban (warn/mute/timeout issue + lift). */
   | "member.mute"
-  /** Parity: web broadcast is staff+ (feed.ts email_members requires
-   *  staff role). Known divergence NOT fixed here: MCP broadcast is
-   *  owner-confirmed / staff approval-request today. */
+  /** Staff+ may broadcast on web and MCP under the same fixed
+   *  frequency brake; moderators may not (Henry 2026-12-18, §9.2).
+   *  The MCP approval mechanism itself is removed in Kontrak H. */
   | "broadcast"
   /** Parity: Manage members route is moderator-accessible (scoped,
    *  email-redacted for non-staff); finer actions keep their own
@@ -107,4 +108,20 @@ export function capabilityActorFromLegacy(a: {
     : a.role >= SUBSCRIBER_ROLE ? "member"
     : "visitor";
   return { role, categoryScopes };
+}
+
+/** Ask the table from a legacy numeric role (the common caller
+ *  shape). This is the ONLY numeric-role -> capability bridge
+ *  besides capabilityActorFromLegacy; surfaces must not compare
+ *  raw role numbers or call role predicates themselves. */
+export function canRoleNumber(
+  role: number | null | undefined,
+  capability: Capability,
+  opts: { isOwner?: boolean; moderatorCategories?: string[] } = {},
+): boolean {
+  return can(capabilityActorFromLegacy({
+    role: role ?? 0,
+    isOwner: opts.isOwner ?? false,
+    moderatorCategories: opts.moderatorCategories,
+  }), capability);
 }

@@ -19,7 +19,8 @@ const ALLOWLIST = new Set([
 const RAW_ROLE_CMP =
   /\b\w*[Rr]ole\w*\s*(?:\?\?\s*0\s*\)?\s*)?(?:>=|<=|>|<|===|!==)\s*(?:\d+|[A-Z][A-Z0-9_]*_ROLE\b)/g;
 
-// Baseline 2026-12-17: 21 hits in 10 files (comments mentioning
+// Baseline 2026-12-17: 21 hits in 10 files; Kontrak D src sweep
+// removed PostCard/Base raw checks -> 19. (comments mentioning
 // "role >= N" count too — deleting the stale comment shrinks it).
 const BASELINE_PER_FILE: Record<string, number> = {
   "plugins/community/src/rules.ts": 1,
@@ -27,13 +28,11 @@ const BASELINE_PER_FILE: Record<string, number> = {
   "plugins/payment/src/orders.ts": 4,
   "plugins/payment/src/plugin.ts": 5,
   "plugins/payment/src/proof.ts": 1,
-  "src/components/community/PostCard.astro": 1,
-  "src/layouts/Base.astro": 1,
   "src/middleware.ts": 1,
   "src/pages/api/connected-apps.ts": 1,
   "src/pages/api/mailketing-settings.ts": 1,
 };
-const BASELINE_TOTAL = 21;
+const BASELINE_TOTAL = 19;
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((e) => {

@@ -394,12 +394,14 @@ describe("A1 order state transitions", () => {
     expect(canRetryFulfillment({ status: "pending", fulfillment_status: "failed" })).toBe(false);
     expect(canRetryFulfillment({ status: "refunded", fulfillment_status: "failed" })).toBe(false);
   });
-  test("payment admin is EmDash role >= 50", () => {
-    expect(isPaymentAdmin({ id: "u", role: 50 })).toBe(true);
-    expect(isPaymentAdmin({ id: "u", role: 49 })).toBe(false);
+  test("payment admin is the explicit isAdmin flag, never a role number", () => {
+    // Kontrak D: payment never derives authority from a host role.
+    expect(isPaymentAdmin({ id: "u", isAdmin: true })).toBe(true);
+    expect(isPaymentAdmin({ id: "u", role: 50 } as any)).toBe(false);
+    expect(isPaymentAdmin({ id: "u", isAdmin: false })).toBe(false);
     expect(isPaymentAdmin({ id: "u" })).toBe(false);
     expect(isPaymentAdmin(null)).toBe(false);
-    expect(isPaymentAdmin({ role: 50 })).toBe(false);
+    expect(isPaymentAdmin({ isAdmin: true })).toBe(false);
   });
 });
 

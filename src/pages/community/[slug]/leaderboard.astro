@@ -7,7 +7,7 @@ import { fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { avatarUrlFromIdentity } from "../../../../plugins/community/src/rules";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { leaderboard, levelDistribution, levelUnlocks } from "../../../../plugins/community/src/gamification";
 import { LEVEL_THRESHOLDS, LEVEL_TITLES, actionLevelAllowed, canReadInside, levelProgress, pointsToLevel } from "../../../../plugins/community/src/rules";
 import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";

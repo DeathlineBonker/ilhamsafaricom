@@ -3,7 +3,8 @@
 // convention as EmDash API routes. No EmDash internals are touched.
 import type { APIRoute } from "astro";
 import { viewerUser } from "../../../lib/identity";
-import { COMMUNITY_ID, isStaffRole } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_ID } from "../../../../plugins/community/src/constants";
+import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import {
   createComment,
   createPost,
@@ -84,9 +85,10 @@ export const POST: APIRoute = async ({ locals, request }) => {
     // open community member before any composer action, so actions
     // whose handler
     // already assertActiveMember gain nothing from it but a serial
-    // round-trip + profile/staff_role sync (next page load re-syncs).
+    // round-trip + profile sync (staff_role mirror is display-only,
+    // never authority; next page load re-syncs the label).
     // Staff keep it: it creates their membership/profile on first use.
-    const assertCovered = !isStaffRole(author.role) && [
+    const assertCovered = !canRoleNumber(author.role, "gate.view") && [
       "create-post", "create-comment", "toggle-like", "edit-post",
       "edit-comment", "report-content", "member-search",
     ].includes(body.action);
@@ -191,7 +193,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       return json(await withdrawQuest(author, b.submission_id));
     }
     if (body.action === "submit-quest") {
-      if (!isStaffRole(user.role)) await assertNotSanctioned(user.id, "interact");
+      if (!canRoleNumber(user.role, "gate.view")) await assertNotSanctioned(user.id, "interact");
       const b = body as { quest_id?: string; body?: string; body_pt?: string; link_url?: string };
       if (!b.quest_id) return json({ error: "Missing quest_id" }, 400);
       return json(await submitQuest(author, b.quest_id, b.body ?? "", b.link_url ?? "", b.body_pt));
@@ -212,7 +214,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       return json({ ok: true });
     }
     if (body.action === "review-quest") {
-      if (!isStaffRole(user.role)) return json({ error: "Staff only" }, 403);
+      if (!canRoleNumber(user.role, "moderation.queue")) return json({ error: "Staff only" }, 403);
       const b = body as { submission_id?: string; decision?: string; note?: string };
       if (!b.submission_id || (b.decision !== "approved" && b.decision !== "rejected"))
         return json({ error: "Missing submission or decision" }, 400);

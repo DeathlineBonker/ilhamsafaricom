@@ -1,6 +1,5 @@
 // Settings tab (Admin Depth C): identity, visibility, cover, join rules,
 // moderation default, feed categories.
-import { isAdminRole } from "../constants";
 import { useEffect, useState } from "react";
 import { call } from "./api";
 import { MediaPicker } from "./MediaPicker";
@@ -14,7 +13,10 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   onDirtyChange: (dirty: boolean) => void;
   summary?: CommunitySummary | null;
 }) {
-  const [summary, setSummary] = useState<(CommunitySummary & { viewer_role?: number; is_owner?: boolean; viewer_id?: string; pending_confirmation?: Record<string,string> }) | null>(null);
+  const [summary, setSummary] = useState<(CommunitySummary & { pending_confirmation?: Record<string,string> }) | null>(null);
+  // Business settings are owner-only: read the server capability
+  // answer (canCashierSettings = business.decide row), not is_owner.
+  const isOwner = summary?.capabilities?.canCashierSettings === true;
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [descriptionPt, setDescriptionPt] = useState("");
@@ -47,8 +49,10 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [deletingCat, setDeletingCat] = useState("");
   const [catSearch, setCatSearch] = useState("");
   const [renaming, setRenaming] = useState("");
-  const [admins, setAdmins] = useState<{user_id:string;email:string;display_name:string;staff_role?:number;is_owner?:number}[]>([]);
-  useEffect(()=>{ void call<any>("members",{action:"list",page_size:100}).then(r=>setAdmins((r.members??[]).filter((m:any)=>isAdminRole(m.staff_role)))).catch(()=>{}); },[]);
+  const [admins, setAdmins] = useState<{user_id:string;email:string;display_name:string;is_admin?:number;is_owner?:number}[]>([]);
+  // Transfer candidates from the server's LIVE is_admin field
+  // (Kontrak D); the staff_role mirror never decides this list.
+  useEffect(()=>{ void call<any>("members",{action:"list",page_size:100}).then(r=>setAdmins((r.members??[]).filter((m:any)=>m.is_admin===1))).catch(()=>{}); },[]);
   const [renameLabel, setRenameLabel] = useState("");
   const [dialog, ask] = useConfirm();
   const dirty = !!summary && (
@@ -157,7 +161,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         )}
         {error && <p className="cm-error">{error}</p>}
         <label htmlFor="cm-name">Community name</label>
-        <input id="cm-name" disabled={!summary?.is_owner} value={name} maxLength={80}
+        <input id="cm-name" disabled={!isOwner} value={name} maxLength={80}
           onChange={(e) => setName(e.target.value)} />
         <label>Description</label>
         {summary && (
@@ -170,20 +174,20 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         <div className="cm-form-grid">
           <div className="cm-field">
             <label>Visibility</label>
-            <select value={visibility} disabled={!summary?.is_owner} onChange={(e) => setVisibility(e.target.value)}>
+            <select value={visibility} disabled={!isOwner} onChange={(e) => setVisibility(e.target.value)}>
               <option value="public">Public — anyone can read the feed</option>
               <option value="private">Private — only members see inside</option>
             </select>
           </div>
           <div className="cm-field">
             <label>Joining</label>
-            <select value={joinMode} disabled={!summary?.is_owner} onChange={(e) => setJoinMode(e.target.value)}>
+            <select value={joinMode} disabled={!isOwner} onChange={(e) => setJoinMode(e.target.value)}>
               <option value="open">Open — anyone can join free</option>
               <option value="invite">Invite only</option>
             </select>
           </div>
         </div>
-        {!summary?.is_owner
+        {!isOwner
           ? <p className="cm-muted">Business settings (name, description, cover, visibility, joining, gates, trial, quota, referral, broadcast) are owner-only. Staff can change operational settings: raid mode, watched words, and AutoMod.</p>
           : <p className="cm-muted">Changing visibility or joining sends a confirmation email; it applies only after you confirm.</p>}
         <div className="cm-actions">
@@ -196,18 +200,18 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       <div className="cm-card">
         <SectionHeader title="Trial, watched words & broadcast" />
         <label style={{display:"flex",gap:10,alignItems:"center",padding:"8px 0",cursor:"pointer"}}>
-          <input type="checkbox" checked={trialEnabled} disabled={!summary?.is_owner} onChange={(e)=>setTrialEnabled(e.target.checked)} />
+          <input type="checkbox" checked={trialEnabled} disabled={!isOwner} onChange={(e)=>setTrialEnabled(e.target.checked)} />
           <span><strong>Free trial</strong> <span className="cm-muted">Owner only. Once per member, no card.</span></span>
         </label>
         <div className="cm-form-grid">
           <div className="cm-field"><label>Trial tier</label>
-            <select value={trialTier} disabled={!summary?.is_owner||!trialEnabled} onChange={(e)=>setTrialTier(e.target.value)}>
+            <select value={trialTier} disabled={!isOwner||!trialEnabled} onChange={(e)=>setTrialTier(e.target.value)}>
               <option value="premium">Premium</option><option value="vip">VIP</option></select></div>
           <div className="cm-field"><label>Trial length</label>
-            <select value={trialDays} disabled={!summary?.is_owner||!trialEnabled} onChange={(e)=>setTrialDays(Number(e.target.value))}>
+            <select value={trialDays} disabled={!isOwner||!trialEnabled} onChange={(e)=>setTrialDays(Number(e.target.value))}>
               <option value={3}>3 days</option><option value={7}>7 days</option><option value={14}>14 days</option></select></div>
           <div className="cm-field"><label>Broadcast email interval</label>
-            <select value={broadcastHours} disabled={!summary?.is_owner} onChange={(e)=>setBroadcastHours(Number(e.target.value))}>
+            <select value={broadcastHours} disabled={!isOwner} onChange={(e)=>setBroadcastHours(Number(e.target.value))}>
               <option value={24}>At most daily</option><option value={72}>At most every 3 days</option><option value={168}>At most weekly</option></select></div>
         </div>
         <label>Watched words (one per line or comma — held for review)</label>
@@ -223,11 +227,11 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
           {([["standard", "Standard posts / day"], ["premium", "Premium posts / day"], ["vip", "VIP posts / day"]] as const).map(([key, label]) => (
             <div className="cm-field" key={key}><label>{label} (0 = unlimited)</label>
               <input type="number" min={0} max={1000} step={1} inputMode="numeric"
-                value={quotas[key]} disabled={!summary?.is_owner}
+                value={quotas[key]} disabled={!isOwner}
                 onChange={(e) => setQuotas((q) => ({ ...q, [key]: Math.max(0, Math.min(1000, Math.floor(Number(e.target.value) || 0))) }))} /></div>
           ))}
         </div>
-        {!summary?.is_owner && <p className="cm-muted">Only the community owner can change the daily post quota.</p>}
+        {!isOwner && <p className="cm-muted">Only the community owner can change the daily post quota.</p>}
         <div className="cm-actions"><button type="button" disabled={busy||!summary} onClick={()=>void save()}>Save quota</button></div>
       </div>
 
@@ -235,14 +239,14 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         <SectionHeader title="Referral reward" />
         <p className="cm-muted">Owner only. Members share their invite link; when a new member who joined through it first pays for Premium or VIP, the member who shared gets this many days of the same plan, added to their expiry. No payout. One person counts once; self-referral never counts.</p>
         <label style={{display:"flex",gap:10,alignItems:"center",padding:"8px 0",cursor:"pointer"}}>
-          <input type="checkbox" checked={referralEnabled} disabled={!summary?.is_owner} onChange={(e)=>setReferralEnabled(e.target.checked)} />
+          <input type="checkbox" checked={referralEnabled} disabled={!isOwner} onChange={(e)=>setReferralEnabled(e.target.checked)} />
           <span><strong>Referral rewards on</strong></span>
         </label>
         <div className="cm-field"><label>Reward days per paying referral</label>
           <input type="number" min={1} max={365} step={1} inputMode="numeric" value={referralDays}
-            disabled={!summary?.is_owner||!referralEnabled}
+            disabled={!isOwner||!referralEnabled}
             onChange={(e)=>setReferralDays(Math.max(1,Math.min(365,Math.floor(Number(e.target.value)||30))))} /></div>
-        {!summary?.is_owner && <p className="cm-muted">Only the community owner can change referral rewards.</p>}
+        {!isOwner && <p className="cm-muted">Only the community owner can change referral rewards.</p>}
         <div className="cm-actions"><button type="button" disabled={busy||!summary} onClick={()=>void save()}>Save referral</button></div>
       </div>
 
@@ -297,7 +301,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         {POSTING_GATES.map((g) => (
           <label key={g.key} style={{ display: "flex", gap: 10, justifyContent: "flex-start", alignItems: "flex-start", padding: "10px 0", cursor: "pointer" }}>
             <input type="radio" name="posting-gate" checked={postingGate === g.key}
-              disabled={!summary?.is_owner}
+              disabled={!isOwner}
               onChange={() => setPostingGate(g.key)} style={{ marginTop: 3 }} />
             <span><strong>{g.label}</strong><br /><span className="cm-muted">{g.tradeoff}</span></span>
           </label>
@@ -323,11 +327,11 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
           <div className="cm-level-gate" key={key}>
             <span className="cm-level-gate__label">{label}</span>
             <span className="cm-stepper" role="group" aria-label={label}>
-              <button type="button" disabled={!summary?.is_owner || gateBusy === key || levelGates[key] <= 0}
+              <button type="button" disabled={!isOwner || gateBusy === key || levelGates[key] <= 0}
                 aria-label={`Lower ${label} level`}
                 onClick={() => void saveLevelGate(key, levelGates[key] - 1)}>−</button>
               <span>{levelGates[key] === 0 ? "Off" : `Level ${levelGates[key]}`}</span>
-              <button type="button" disabled={!summary?.is_owner || gateBusy === key || levelGates[key] >= 9}
+              <button type="button" disabled={!isOwner || gateBusy === key || levelGates[key] >= 9}
                 aria-label={`Raise ${label} level`}
                 onClick={() => void saveLevelGate(key, levelGates[key] + 1)}>+</button>
             </span>
@@ -415,7 +419,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
             );
           })}
       </div>
-      {summary?.is_owner && (
+      {isOwner && (
       <div className="cm-card">
         <SectionHeader title="Ownership" />
         <p className="cm-muted">You are the community owner. Transfer only to an EmDash Admin (role 50); you stay an admin afterwards.</p>

@@ -11,7 +11,8 @@
 // community (store.joinCommunity). /join remains only as the
 // auto-processing door for invite/referral redemption and the
 // explicit screen for private/invite-only/raid/left/banned.
-import { COMMUNITY_PATH, isStaffRole, TIER_SLOTS, type TierSlot } from "./constants";
+import { COMMUNITY_PATH, TIER_SLOTS, type TierSlot } from "./constants";
+import { canRoleNumber } from "./capability";
 
 export const INTENT_COOKIE = "sdq_intent";
 /** 30 min: covers the 15-min email token plus inbox-opening buffer. */
@@ -190,7 +191,7 @@ export function decideLanding(input: {
   intent: SignInIntent;
 }): string | null {
   const { intent } = input;
-  const staff = isStaffRole(input.role);
+  const staff = canRoleNumber(input.role, "gate.view");
   if (input.status === "banned") return joinTarget(intent);
   if (input.status === "left") return joinTarget(intent);
   if (staff) {

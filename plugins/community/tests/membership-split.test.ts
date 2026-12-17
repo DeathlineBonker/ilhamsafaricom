@@ -76,7 +76,7 @@ describe("membership doors (Tahap 3 §3.4)", () => {
   test("sign-in IS joining: public+open auto-joins, private/invite explicit", () => {
     expect(store).toContain("Sign-in IS joining");
     expect(store).toContain(
-      "const mayCreate = opts.explicitJoin || isStaffRole(user.role) || autoJoinAllowed(row)");
+      'const mayCreate = opts.explicitJoin || canRoleNumber(user.role, "gate.view") || autoJoinAllowed(row)');
     // Only the join door passes explicitJoin; page/API callers do not.
     for (const f of CALLERS.filter((f) => !f.endsWith("join.astro")))
       expect(src(f), f).not.toContain("explicitJoin: true");

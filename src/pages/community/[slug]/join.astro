@@ -10,7 +10,8 @@
 import AuthCard from "../../../components/community/AuthCard.astro";
 import { viewerUser } from "../../../lib/identity";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { peekInvite, redeemInvite } from "../../../../plugins/community/src/invites";
 import { banRecord, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug, isMember, membershipStatus, reactivateIfLeft } from "../../../../plugins/community/src/store";
 import { TIER_LABELS } from "../../../../plugins/community/src/rules";
@@ -45,6 +46,7 @@ if (refCode && !intent.ref) intent.ref = refCode;
 // Cutover: Better Auth viewer is signed in here too; personId is the
 // canonical identity every membership call below is keyed by.
 const user = viewerUser(Astro.locals);
+const staff = canRoleNumber(user?.role, "gate.view", { isOwner: !!user && community.owner_user_id === user.id });
 if (!user) {
   // Old /join links never break: stash the whole intent, then 302 to
   // the one Sign in door carrying every param.
@@ -74,9 +76,9 @@ const preBanned = preBan?.kind === "ban" || preStatus === "banned";
 const autoProcess = Astro.request.method === "POST"
   || (!preBanned && preStatus !== "left"
     && !(community.join_mode === "invite" && !invite
-      && preStatus !== "active" && !isStaffRole(user.role))
+      && preStatus !== "active" && !staff)
     && !(community.raid_mode === 1 && turnstile
-      && preStatus !== "active" && !isStaffRole(user.role)));
+      && preStatus !== "active" && !staff));
 if (autoProcess) {
   // P0: open mode, staff, or a VALID invite. A bogus code never
   // creates membership in a private/invite-only community, and
@@ -96,7 +98,7 @@ if (autoProcess) {
   if (!already) await recordJoinSignal(user, clientIp(Astro.request));
   // Raid brake: paused unless Turnstile is configured AND verified.
   let raidVerified = false;
-  if (Astro.request.method === "POST" && community.raid_mode === 1 && !already && !isStaffRole(user.role) && turnstile) {
+  if (Astro.request.method === "POST" && community.raid_mode === 1 && !already && !staff && turnstile) {
     const form = await Astro.request.formData().catch(() => null);
     const token = form?.get("cf-turnstile-response");
     const verdict = await verifyTurnstile(turnstile,
@@ -109,8 +111,8 @@ if (autoProcess) {
     }
   }
   const raid = raidJoinDecision({ raidMode: community.raid_mode === 1,
-    staff: isStaffRole(user.role), configured: !!turnstile, verified: raidVerified });
-  const mayJoin = already || isStaffRole(user.role)
+    staff, configured: !!turnstile, verified: raidVerified });
+  const mayJoin = already || staff
     || (raid === "allow" && (community.join_mode !== "invite" || inviteOk));
   if (!mayJoin) return Astro.redirect(`${COMMUNITY_PATH}/about?notice=join-unavailable`);
   const gate = await membershipGate(community.id, user.id, { explicitJoin: true });
@@ -146,8 +148,8 @@ if (alreadyMember) {
   // checkout for that offer, not dropped on the feed.
   return Astro.redirect(paidTarget || returnTo || `${COMMUNITY_PATH}?notice=already-member`);
 }
-const inviteOnly = community.join_mode === "invite" && !invite && !isStaffRole(user.role);
-const raidPaused = community.raid_mode === 1 && !isStaffRole(user.role) && !turnstile;
+const inviteOnly = community.join_mode === "invite" && !invite && !staff;
+const raidPaused = community.raid_mode === 1 && !staff && !turnstile;
 const formParams = intentToParams(intent);
 formParams.delete("join");
 ---

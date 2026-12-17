@@ -1,6 +1,7 @@
 // The one door to community data (data layer B: plugin-owned D1 tables).
 // Astro pages and plugin routes both go through here; no SQL anywhere else.
-import { COMMUNITY_ID, isStaffRole, isAdminRole, staffRoleSql } from "./constants";
+import { COMMUNITY_ID } from "./constants";
+import { canRoleNumber } from "./capability";
 import { autoJoinAllowed, avatarUrlFromIdentity, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
 import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
 import { normalizeRichBody } from "./portable";
@@ -120,7 +121,7 @@ export async function assertActiveMember(user: { id: string; role?: number }): P
   ]);
   if (ban || status === "banned")
     throw new Error("Your membership is not active.");
-  if (isStaffRole(user.role)) return;
+  if (canRoleNumber(user.role, "gate.view")) return;
   if (!writeAllowed(user.role ?? 0, status))
     throw new Error("Your membership is not active.");
 }
@@ -146,6 +147,7 @@ export interface MembershipSnapshot {
   join_mode: string;
   owner_user_id: string | null;
   status: string | null;
+  /** Display-only mirror, kept synced for labels; never authority. */
   staff_role: number | null;
   ban_kind: string | null;
   profile_avatar: string | null;
@@ -211,9 +213,9 @@ export async function membershipGate(
  *  (insert for a new profile, update only on a non-empty, changed,
  *  https-validated URL — never blank a stored photo, never touch a
  *  member-edited display_name on conflict) and keep the legacy
- *  staff_role mirror truthful. The mirror is not authority (Tahap 2
- *  capability table reads the live role); it is still written because
- *  SQL surfaces (admin counts) read it. Existing members only, and
+ *  staff_role mirror truthful. The mirror is DISPLAY-ONLY (Kontrak
+ *  D: every decision reads the live role via capability/identity);
+ *  it is still written for label surfaces. Existing members only, and
  *  only when something actually differs — steady state zero writes.
  *  `gate` must come from membershipGate for the same community/person. */
 export async function syncMemberProfile(
@@ -268,7 +270,7 @@ export async function claimOwnerIfUnset(
   const g = gate ?? (await membershipGate(communityId, user.id));
   const row = g.snapshot;
   if (!row || g.blocked || row.status !== "active"
-    || !isAdminRole(user.role) || row.owner_user_id) return;
+    || !canRoleNumber(user.role, "member.exportPii") || row.owner_user_id) return;
   const db = await getDb();
   await db.prepare(
     "UPDATE community SET owner_user_id = ? WHERE id = ? AND owner_user_id IS NULL",
@@ -296,7 +298,7 @@ export async function joinCommunity(
   if (!row) return null;
   if (row.ban_kind === "ban") return "banned";
   if (row.ban_kind === "removed" && !opts.explicitJoin) return "removed";
-  const mayCreate = opts.explicitJoin || isStaffRole(user.role) || autoJoinAllowed(row); // sign-in = member (public+open); invite/private stay explicit
+  const mayCreate = opts.explicitJoin || canRoleNumber(user.role, "gate.view") || autoJoinAllowed(row); // sign-in = member (public+open); invite/private stay explicit
   if (!row.status && !mayCreate) return null;
   const db = await getDb();
   if (row.ban_kind === "removed" && opts.explicitJoin) {
@@ -304,7 +306,7 @@ export async function joinCommunity(
       .bind(communityId, user.id).run();
   }
   if (row.status) return row.status;
-  if (!isStaffRole(user.role) && !opts.raidVerified) {
+  if (!canRoleNumber(user.role, "gate.view") && !opts.raidVerified) {
     const raid = await db.prepare("SELECT raid_mode FROM community WHERE id = ?")
       .bind(communityId).first<{ raid_mode: number }>().catch(() => null);
     if (raid?.raid_mode === 1) return "raid-paused";
@@ -477,32 +479,47 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
 
 export async function railData(knownMemberCount?: number) {
   const db = await getDb();
-  // Kontrak B: three COUNT(*) statements collapse into one; avatars
-  // stay a row list. Same numbers, half the statements on a miss
-  // (the bundle itself is shared-cached by the layout).
-  const [counts, avatars] = await Promise.all([
+  // Kontrak D: admins count by LIVE role (+ explicit owner), never
+  // the staff_role mirror. Dynamic import: identity imports store.
+  const { liveStaffPersonIds } = await import("./identity");
+  const adminIds = new Set(await liveStaffPersonIds(db).catch(() => [] as string[]));
+  const ownerId = await currentOwnerId(db).catch(() => null);
+  if (ownerId) adminIds.add(ownerId);
+  const adminList = [...adminIds];
+  const adminsP = (async () => {
+    let n = 0;
+    for (let i = 0; i < adminList.length; i += 50) {
+      const part = adminList.slice(i, i + 50);
+      const r = await db.prepare(
+        `SELECT COUNT(*) AS n FROM community_memberships
+          WHERE community_id = ? AND status = 'active'
+            AND user_id IN (${part.map(() => "?").join(",")})`,
+      ).bind(COMMUNITY_ID, ...part).first<{ n: number }>();
+      n += r?.n ?? 0;
+    }
+    return n;
+  })();
+  const [counts, avatars, admins] = await Promise.all([
     db.prepare(
       `SELECT
          (SELECT COUNT(*) FROM community_courses
            WHERE community_id = ? AND status = 'published') AS courses,
-         (SELECT COUNT(*) FROM community_memberships m
-           WHERE m.community_id = ? AND m.status = 'active'
-             AND (${staffRoleSql("m.staff_role")} OR m.user_id = ${ownerUserIdSql("m.community_id")})) AS admins,
          (SELECT COUNT(*) FROM community_memberships
            WHERE community_id = ? AND status = 'active') AS members`,
-    ).bind(COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID)
-      .first<{ courses: number; admins: number; members: number }>(),
+    ).bind(COMMUNITY_ID, COMMUNITY_ID)
+      .first<{ courses: number; members: number }>(),
     db.prepare(
       `SELECT COALESCE(p.display_name, '') AS display_name,
               COALESCE(p.avatar_url, '') AS avatar_url
        FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
        WHERE m.community_id = ? AND m.status = 'active' ORDER BY m.joined_at DESC LIMIT 8`,
     ).bind(COMMUNITY_ID).all<{ display_name: string; avatar_url: string }>(),
+    adminsP,
   ]);
   return {
     members: knownMemberCount ?? counts?.members ?? 0,
     courses: counts?.courses ?? 0,
-    admins: counts?.admins ?? 0,
+    admins,
     avatars: avatars.results ?? [],
   };
 }
@@ -617,11 +634,14 @@ export async function transferOwnership(
   if (newOwnerId === ownerId) return { ok: true, owner_user_id: ownerId };
   const db = await getDb();
   const target = await db.prepare(
-    "SELECT status, staff_role FROM community_memberships WHERE community_id = ? AND user_id = ?",
-  ).bind(COMMUNITY_ID, newOwnerId).first<{ status: string; staff_role: number }>();
+    "SELECT status FROM community_memberships WHERE community_id = ? AND user_id = ?",
+  ).bind(COMMUNITY_ID, newOwnerId).first<{ status: string }>();
   if (!target || target.status !== "active")
     return { ok: false, error: "New owner must be an active member" };
-  if (!isAdminRole(target.staff_role))
+  // Live admin check (Kontrak D), never the staff_role mirror.
+  // Dynamic import: identity imports store (cycle).
+  const { liveEmDashRoleForPerson } = await import("./identity");
+  if (!canRoleNumber(await liveEmDashRoleForPerson(newOwnerId, db), "member.exportPii"))
     return { ok: false, error: "New owner must be an EmDash Admin (role 50)" };
   // Guard on the owner we checked, so a concurrent transfer cannot be
   // silently overwritten by a stale actor.
@@ -640,6 +660,7 @@ export async function transferOwnership(
   return { ok: true, owner_user_id: newOwnerId };
 }
 
+// staff_role returned here is display-only (Kontrak D).
 export async function viewerMembership(userId: string) {
   const db = await getDb();
   return db.prepare(
@@ -668,6 +689,7 @@ export interface ViewerBundle {
   status: string | null;
   joined_at: string | null;
   onboarded_at: string | null;
+  /** Display-only label mirror (Kontrak D); never authority. */
   staff_role: number | null;
   is_owner: number;
   tier: string;

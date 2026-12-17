@@ -3,8 +3,9 @@
 // (global or one category). Money/PII stays owner/admin; moderation
 // is scoped; a category moderator can only act inside their category
 // and can only issue a short, reasoned, reversible ban.
-import { COMMUNITY_ID, COMMUNITY_PATH, isStaffRole } from "./constants";
-import { can, capabilityActorFromLegacy, isOwnerPerson } from "./capability";
+import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
+import { can, canRoleNumber, capabilityActorFromLegacy, isOwnerPerson } from "./capability";
+import { liveEmDashRoleForPerson, liveStaffPersonIds } from "./identity";
 import { currentOwnerId, getDb, logAdmin } from "./store";
 import { notify } from "./notifications";
 
@@ -56,6 +57,10 @@ export function capabilitiesFor(a: ActorContext) {
     canPaymentDesk: canPaymentDesk(a),
     canPaymentRefund: canPaymentRefund(a),
     canCashierSettings: canCashierSettings(a),
+    // Kontrak D §9: staff+ broadcast + permanent member ban;
+    // moderators get neither (7-day category ban only).
+    canBroadcast: can(capActor(a), "broadcast"),
+    canBanPermanent: can(capActor(a), "gate.view"),
   };
 }
 
@@ -118,16 +123,67 @@ export function canModerateCategory(a: ActorContext, categoryId: string | null |
   return !!categoryId && scopes.includes(categoryId);
 }
 
-/** Limited moderator ban: max 7 days, reason required, never staff,
- *  owner, or self. Admin/owner bans may be permanent. */
+/** Ban duration (Henry 2026-12-18, Kontrak D §9.3): staff+ may ban
+ *  a member permanently; only assigned moderators are capped at
+ *  MODERATOR_BAN_MAX_DAYS. Reason/protection rules live in
+ *  assertMemberActionAllowed + the callers. */
 export const MODERATOR_BAN_MAX_DAYS = 7;
 export function banLimitDays(a: ActorContext, requested?: number | null): number | null {
-  if (isAdminActor(a)) return requested ?? null;
+  if (isStaffActor(a)) return requested ?? null;
   if (!can(capActor(a), "member.ban")) throw new Error("Only moderators can ban members.");
   const days = requested ?? MODERATOR_BAN_MAX_DAYS;
   if (!Number.isFinite(days) || days <= 0 || days > MODERATOR_BAN_MAX_DAYS)
     throw new Error(`Moderators can ban for at most ${MODERATOR_BAN_MAX_DAYS} days; ask an admin for longer.`);
   return days;
+}
+
+/** Who is protected from a ban/remove/sanction by this actor
+ *  (Kontrak D §9.3), by LIVE authority — never the staff_role
+ *  mirror: non-owner staff+ cannot touch live team (staff+);
+ *  moderators additionally cannot touch other moderators. The
+ *  owner may act on anyone except the owner themself (callers
+ *  already refuse owner/self targets). */
+export async function protectedMemberIds(
+  a: ActorContext, userIds: string[],
+): Promise<Set<string>> {
+  if (a.isOwner || !userIds.length) return new Set();
+  const db = await getDb();
+  const staff = new Set(await liveStaffPersonIds(db));
+  const out = new Set(userIds.filter((id) => staff.has(id)));
+  if (!isStaffActor(a)) {
+    for (let i = 0; i < userIds.length; i += 50) {
+      const part = userIds.slice(i, i + 50);
+      const rows = await db.prepare(
+        `SELECT DISTINCT user_id FROM community_moderators
+          WHERE community_id = ? AND user_id IN (${part.map(() => "?").join(",")})`,
+      ).bind(COMMUNITY_ID, ...part).all<{ user_id: string }>()
+        .catch(() => ({ results: [] as { user_id: string }[] }));
+      for (const r of rows.results ?? []) out.add(r.user_id);
+    }
+  }
+  return out;
+}
+
+export async function assertMemberActionAllowed(
+  a: ActorContext, userId: string, verb: "ban" | "remove" | "sanction" | "lift a sanction on",
+): Promise<void> {
+  if (a.isOwner) return;
+  const liveRole = await liveEmDashRoleForPerson(userId);
+  const targetIsTeam = canRoleNumber(liveRole, "gate.view");
+  if (isStaffActor(a)) {
+    if (targetIsTeam)
+      throw new Error(`Team members cannot ${verb} other team members; ask the owner.`);
+    return;
+  }
+  // Moderator: never staff, never another moderator.
+  if (targetIsTeam)
+    throw new Error(`Moderators cannot ${verb} staff; ask an admin.`);
+  const db = await getDb();
+  const mod = await db.prepare(
+    "SELECT 1 AS x FROM community_moderators WHERE community_id = ? AND user_id = ? LIMIT 1",
+  ).bind(COMMUNITY_ID, userId).first<{ x: number }>().catch(() => null);
+  if (mod)
+    throw new Error(`Moderators cannot ${verb} other moderators; ask an admin.`);
 }
 
 export async function actorContext(
@@ -147,9 +203,9 @@ export async function actorContext(
   return {
     userId,
     // Host role is the authority truth. The mirrored staff_role
-    // column is a display/record copy synced at login; taking
-    // max(host, mirror) kept granting staff/admin after the host
-    // role was downgraded. Every caller passes ctx.user.role.
+    // column is display-only (Kontrak D); taking max(host, mirror)
+    // kept granting staff/admin after a downgrade. Callers pass the
+    // live effective role.
     role,
     isOwner: isOwnerPerson(userId, ownerId),
     // '' is the global-moderator assignment, not a missing value:
@@ -269,11 +325,12 @@ export async function issueSanction(
   if (userId === actor.userId) throw new Error("You cannot sanction yourself.");
   const db = await getDb();
   const target = await db.prepare(
-    "SELECT status, staff_role FROM community_memberships WHERE community_id = ? AND user_id = ?",
-  ).bind(COMMUNITY_ID, userId).first<{ status: string; staff_role: number }>();
+    "SELECT status FROM community_memberships WHERE community_id = ? AND user_id = ?",
+  ).bind(COMMUNITY_ID, userId).first<{ status: string }>();
   if (!target) throw new Error("Member not found.");
-  if (isStaffRole(target.staff_role) && !isAdminActor(actor))
-    throw new Error("Moderators cannot sanction staff; ask an admin.");
+  // §9.3 protection by live role: non-owner staff cannot sanction
+  // team; moderators cannot sanction staff or other moderators.
+  await assertMemberActionAllowed(actor, userId, "sanction");
   const id = crypto.randomUUID();
   const expires = durationHours ? new Date(Date.now() + durationHours * 3600000).toISOString() : null;
   await db.prepare(
@@ -299,6 +356,10 @@ export async function revokeSanction(actor: ActorContext, sanctionId: string, re
     "SELECT user_id, kind FROM community_member_sanctions WHERE community_id = ? AND id = ? AND revoked_at IS NULL",
   ).bind(COMMUNITY_ID, sanctionId).first<{ user_id: string; kind: string }>();
   if (!row) throw new Error("Sanction not found or already lifted.");
+  // Lifting follows the same §9.3 protection as issuing: a moderator
+  // must not lift a sanction on staff/another moderator, nor staff
+  // one on team — only the owner crosses that line.
+  await assertMemberActionAllowed(actor, row.user_id, "lift a sanction on");
   await db.prepare(
     "UPDATE community_member_sanctions SET revoked_at = ?, revoked_by = ? WHERE id = ?",
   ).bind(new Date().toISOString(), actor.userId, sanctionId).run();

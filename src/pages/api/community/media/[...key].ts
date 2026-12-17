@@ -4,7 +4,8 @@
 // CSP sandbox on every response (staff SVG cannot run script here).
 import type { APIRoute } from "astro";
 import { viewerUser } from "../../../../lib/identity";
-import { COMMUNITY_SLUG, isStaffRole } from "../../../../../plugins/community/src/constants";
+import { COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
+import { canRoleNumber } from "../../../../../plugins/community/src/capability";
 import {
   mediaAccessAllowed, mediaHeaders, parseRange,
 } from "../../../../../plugins/community/src/media/registry";
@@ -65,7 +66,7 @@ const handle = (headOnly: boolean): APIRoute => async ({ params, locals, request
   if (key.startsWith("community/private/")) {
     const user = viewerUser(locals);
     if (!user) return notFound();
-    if (!isStaffRole(user.role)) {
+    if (!canRoleNumber(user.role, "payment.markPaid")) {
       const { getDb } = await import("../../../../../plugins/community/src/store");
       const db = await getDb();
       const row = await db.prepare("SELECT user_id FROM community_uploads WHERE key = ?")

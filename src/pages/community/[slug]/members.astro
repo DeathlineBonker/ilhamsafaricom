@@ -7,7 +7,8 @@ import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identi
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { directoryCounts, listDirectory, type DirectoryFilter } from "../../../../plugins/community/src/gamification";
 import {
   TIER_LABELS, directoryRoleLabel, levelForPoints, levelTitle, pointsToNextLevel,
@@ -45,7 +46,7 @@ const pillHref = (t: string, page = 1) => {
   return `${COMMUNITY_PATH}/members${s ? `?${s}` : ""}`;
 };
 const filterKey = filter === "admins" ? "admin" : "members";
-const isStaff = isStaffRole(user?.role);
+const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner: snapshot.isOwner });
 ---
 
 <CommunityLayout viewerBundle={bundle} viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Members" community={community} memberCount={counts.members}
@@ -72,7 +73,8 @@ const isStaff = isStaffRole(user?.role);
   ) : (
     <div class="cm-card">
       {members.map((m) => {
-        const label = directoryRoleLabel(m.is_owner, m.staff_role);
+        // staff_role: display-only label mirror, never authority (Kontrak D).
+    const label = directoryRoleLabel(m.is_owner, m.staff_role);
         return (
           <button type="button" class="row" data-member={m.user_id}>
             <Avatar name={m.display_name} avatarUrl={m.avatar_url} size={46} level={levelForPoints(m.points)} />
@@ -101,6 +103,7 @@ const isStaff = isStaffRole(user?.role);
     </nav>
   )}
   {members.map((m) => {
+    // staff_role: display-only label mirror, never authority (Kontrak D).
     const label = directoryRoleLabel(m.is_owner, m.staff_role);
     const level = levelForPoints(m.points);
     const toNext = pointsToNextLevel(m.points);

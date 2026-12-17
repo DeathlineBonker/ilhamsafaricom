@@ -4,8 +4,9 @@
 // confirm_token (stored hashed in community_mcp_confirmations,
 // schema v30, 10-min expiry, bound to actor + action + payload hash)
 // and confirm_sensitive_action re-checks owner authority, atomically
-// claims the token, and only then runs the domain function. Staff
-// (>=20, not owner) instead create an approval request
+// claims the token, and only then runs the domain function. Non-owner
+// staff (and assigned moderators for ban/mute within §9.3 limits)
+// instead create an approval request
 // (approval.ts, 72h) that the owner approves or rejects in Manage;
 // execution is bound to that approved payload and there is no MCP
 // approve tool. Confirm by staff is forbidden. A failed execution
@@ -13,8 +14,10 @@
 // createSettingConfirmation does not fit here (emailed
 // visibility/join-mode changes only, string-valued changes).
 import { z } from "astro/zod";
-import { actorContext, issueSanction } from "../admin-team";
+import { actorContext, issueSanction, MODERATOR_BAN_MAX_DAYS } from "../admin-team";
+import { can, canRoleNumber, capabilityActorFromLegacy } from "../capability";
 import { formatIdr } from "../constants";
+import { liveEmDashRoleForPerson } from "../identity";
 import { broadcastAnnouncement, broadcastBrakeWaitMs } from "../email";
 import { createPost, getPost } from "../feed";
 import { memberDetail, setStatus } from "../members";
@@ -22,7 +25,7 @@ import { postGate, postImageUrlSchema } from "../rules";
 import { currentOwnerId } from "../store";
 import { assignTier, revokeTier, upsertOffer } from "../tiers";
 import {
-  assertOwnerCaller, assertStaffCaller, assertWriteScope,
+  assertOwnerCaller, assertWriteScope, callerCan,
   claimConfirmation, fail, findConfirmation, isOwnerCaller,
   issueConfirmation, payloadHash, publicMember,
   type Caller,
@@ -246,14 +249,65 @@ async function executeSensitive(
   }
 }
 
+/** Per-action capability answer (ONE table) at preview time. This is
+ *  the requester's limit: an approved request later executes with
+ *  owner authority, so §9.3 requester limits (moderator ban cap,
+ *  staff never ban/mute team, owner never target) are enforced here,
+ *  not only in the domain. Broadcast = staff+ row, moderators denied
+ *  (Henry 2026-12-18 §9.2); the approval mechanism itself stays
+ *  until Kontrak H. */
+async function assertSensitiveCapability(
+  c: Caller, action: SensitiveAction, p: any, owner: boolean,
+): Promise<void> {
+  if (action === "broadcast_announcement") {
+    if (!callerCan(c, "broadcast"))
+      fail("FORBIDDEN",
+        "Broadcast is staff-only; moderators cannot email all members.");
+    return;
+  }
+  if (action === "ban_member" || action === "mute_member") {
+    const actor = await actorContext(c.userId, c.role);
+    const capability = action === "ban_member" ? "member.ban" : "member.mute";
+    if (!can(capabilityActorFromLegacy(actor), capability))
+      fail("FORBIDDEN", "Only staff or assigned moderators can do this.");
+    if (owner) return;
+    const target = await memberDetail(p.user_id);
+    if (!target) fail("NOT_FOUND", "Member not found.");
+    // Owner target is never bannable/mutable (Kontrak D §9.3),
+    // including a Better-Auth-only owner with no staff mirror.
+    if (p.user_id === (await currentOwnerId()))
+      fail("FORBIDDEN", "The community owner cannot be banned or muted.");
+    // Team target (LIVE staff role or moderator assignment) is
+    // owner-only; the staff_role mirror never decides (Kontrak D).
+    const liveRole = await liveEmDashRoleForPerson(p.user_id).catch(() => null);
+    if (canRoleNumber(liveRole, "gate.view")
+      || (target!.moderator_categories?.length ?? 0) > 0)
+      fail("FORBIDDEN",
+        "Team members can only be banned or muted by the owner.");
+    const moderatorOnly = !callerCan(c, "gate.view");
+    if (moderatorOnly && action === "ban_member"
+      && (p.ban_days == null || p.ban_days > MODERATOR_BAN_MAX_DAYS))
+      fail("FORBIDDEN",
+        `Moderators can ban for at most ${MODERATOR_BAN_MAX_DAYS} days; ask staff or the owner for longer.`);
+    // Mute duration is schema-capped at 168h (7 days) for everyone.
+    return;
+  }
+  // grant/revoke tier + plan offer: staff preview, owner decides.
+  if (!callerCan(c, "gate.view"))
+    fail("FORBIDDEN", "Staff only.");
+}
+
 export const sensitiveHandlers = {
   async preview_sensitive_action(c: Caller, input: any, ctx: any) {
-    assertStaffCaller(c);
     const owner = await isOwnerCaller(c);
-    assertWriteScope(ctx, owner ? "owner" : "staff");
-    await rateGate(c);
     const action = input.action as SensitiveAction;
+    if (!SENSITIVE_ACTIONS.includes(action))
+      fail("INVALID_INPUT", "Unknown sensitive action.");
     const payload = sensitivePayloadSchemas[action].parse(input.payload ?? {}) as any;
+    await assertSensitiveCapability(c, action, payload, owner);
+    assertWriteScope(ctx, owner ? "owner"
+      : callerCan(c, "gate.view") ? "staff" : "member");
+    await rateGate(c);
     const { summary, target } = await validateAndSummarize(c, action, payload);
     if (!owner) {
       // Staff preview -> owner decision in Manage (approval.ts).

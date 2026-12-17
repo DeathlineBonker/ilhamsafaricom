@@ -39,9 +39,11 @@ const FULL_SETTINGS = {
   apiBase: "http://127.0.0.1:9", alertEmails: "ops@example.com",
   siteOrigin: "https://shop.example", disabledMethods: "",
 };
-const staff = { id: "staff-1", role: 20 };
-const admin = { id: "admin-1", role: 50 };
-const owner = { id: "owner-1", role: 50, isOwner: true };
+// Kontrak D: explicit capability flags are the authority; a role
+// number alone grants nothing (member keeps role 10, no flags).
+const staff = { id: "staff-1", canMarkPaid: true };
+const admin = { id: "admin-1", isAdmin: true, canMarkPaid: true };
+const owner = { id: "owner-1", isOwner: true, canMarkPaid: true, canRefund: true };
 const member = { id: "member-1", role: 10 };
 let orderId = "";
 
@@ -67,6 +69,9 @@ beforeAll(async () => {
 describe("payment desk authorization", () => {
   test("member cannot list or act; staff lists with team permissions", async () => {
     await expect(deskListOrders(member)).rejects.toThrow(/Only payment team/);
+    // Even a high role number without flags is refused.
+    await expect(deskListOrders({ id: "role-only", role: 50 }))
+      .rejects.toThrow(/Only payment team/);
     await expect(deskOrderAction(member, "mark-paid", orderId))
       .rejects.toThrow(/Only payment team/);
     const { orders, permissions } = await deskListOrders(staff);

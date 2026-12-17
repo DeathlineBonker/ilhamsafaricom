@@ -4,11 +4,12 @@ import RichBody from "./RichBody.astro";
 import { displayDate, fullDateTime } from "../../../plugins/community/src/dates";
 import Avatar from "./Avatar.astro";
 import { firstMediaPreview } from "../../../plugins/community/src/portable";
+import { canRoleNumber } from "../../../plugins/community/src/capability";
 
-interface Props { post: PostRow; base: string; canPin?: boolean; viewerId?: string; viewerRole?: number; mentionNames?: Record<string, string | null> }
-const { post, base, canPin = false, viewerId = "", viewerRole = 0, mentionNames } = Astro.props;
+interface Props { post: PostRow; base: string; canPin?: boolean; viewerId?: string; viewerRole?: number; viewerIsOwner?: boolean; mentionNames?: Record<string, string | null> }
+const { post, base, canPin = false, viewerId = "", viewerRole = 0, viewerIsOwner = false, mentionNames } = Astro.props;
 const isAuthor = !!viewerId && viewerId === post.author_id;
-const canDelete = isAuthor || viewerRole >= 20;
+const canDelete = isAuthor || canRoleNumber(viewerRole, "gate.view", { isOwner: viewerIsOwner });
 const href = `${base}/feed/${post.slug ?? post.id}`;
 const rel = displayDate(post.created_at);
 const display = postDisplay(post.title, post.body);
