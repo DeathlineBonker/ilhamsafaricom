@@ -94,14 +94,14 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
               </div>
               {!c.deleted_at && (
                 <div class="comment__actions">
-                  <button type="button" class:list={["comment__action", "comment__like", { "is-liked": c.liked_by_me === 1 }]}
+                  <button type="button" style="min-width:44px" class:list={["comment__action", "comment__like", { "is-liked": c.liked_by_me === 1 }]}
                     data-like-comment={c.id} aria-pressed={c.liked_by_me === 1 ? "true" : "false"}
-                    aria-label={viewerId ? `Like ${nameOf(c)}'s comment` : `Like ${nameOf(c)}'s comment — sign in first`}>
+                    aria-label={viewerId ? `${c.liked_by_me === 1 ? "Unlike" : "Like"} ${nameOf(c)}'s comment` : `Like ${nameOf(c)}'s comment — sign in first`}>
                     <Fragment set:html={likeSvg} />
                     <span data-like-count hidden={c.like_count === 0}>{c.like_count}</span>
                   </button>
                   {canComment && (
-                    <button type="button" class="comment__action" data-reply={c.id}
+                    <button type="button" style="min-width:44px" class="comment__action" data-reply={c.id}
                       data-reply-to={c.id} data-reply-name={nameOf(c)}
                       data-reply-author-id={c.author_id} data-reply-level="top"
                       aria-label={`Reply to ${nameOf(c)}`}>Reply</button>
@@ -145,14 +145,14 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
                         </div>
                         {!r.deleted_at && (
                           <div class="comment__actions">
-                            <button type="button" class:list={["comment__action", "comment__like", { "is-liked": r.liked_by_me === 1 }]}
+                            <button type="button" style="min-width:44px" class:list={["comment__action", "comment__like", { "is-liked": r.liked_by_me === 1 }]}
                               data-like-comment={r.id} aria-pressed={r.liked_by_me === 1 ? "true" : "false"}
-                              aria-label={viewerId ? `Like ${nameOf(r)}'s reply` : `Like ${nameOf(r)}'s reply — sign in first`}>
+                              aria-label={viewerId ? `${r.liked_by_me === 1 ? "Unlike" : "Like"} ${nameOf(r)}'s reply` : `Like ${nameOf(r)}'s reply — sign in first`}>
                               <Fragment set:html={likeSvg} />
                               <span data-like-count hidden={r.like_count === 0}>{r.like_count}</span>
                             </button>
                             {canComment && (
-                              <button type="button" class="comment__action" data-reply={c.id}
+                              <button type="button" style="min-width:44px" class="comment__action" data-reply={c.id}
                                 data-reply-to={r.id} data-reply-name={nameOf(r)}
                                 data-reply-author-id={r.author_id} data-reply-level="reply"
                                 aria-label={`Reply to ${nameOf(r)}`}>Reply</button>
@@ -229,7 +229,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
   import type { Wysiwyg } from "../../../plugins/community/src/wysiwyg";
   import { actionFeedback, reportWithReason } from "../../../plugins/community/src/postcard-actions";
   import { renderBodyHtml } from "../../../plugins/community/src/portable";
-  import { feedApi } from "../../../plugins/community/src/member-api";
+  import { api as memberApi, feedApi } from "../../../plugins/community/src/member-api";
   import { clearMenuPosition, placeMenu } from "../../../plugins/community/src/menu-position";
   import { pushEscape } from "../../../plugins/community/src/escape-stack";
 
@@ -314,12 +314,14 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       actions.className = "comment__actions";
       const like = document.createElement("button");
       like.type = "button"; like.className = "comment__action comment__like";
+      like.style.minWidth = "44px";
       like.dataset.likeComment = opts.id;
       like.setAttribute("aria-pressed", "false");
       like.setAttribute("aria-label", `Like ${name}'s ${opts.isReply ? "reply" : "comment"}`);
       like.innerHTML = `${LIKE_SVG}<span data-like-count hidden>0</span>`;
       const reply = document.createElement("button");
       reply.type = "button"; reply.className = "comment__action";
+      reply.style.minWidth = "44px";
       reply.dataset.reply = opts.isReply ? opts.rootId : opts.id;
       reply.dataset.replyTo = opts.id;
       reply.dataset.replyName = name;
@@ -494,8 +496,10 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
     // collapsed thread and paging in more threads until found.
     // Latest pill (Skool): visible while the reader is scrolled away
     // from the thread end; click pages in every remaining thread,
-    // scrolls to the newest comment and highlights it. The input is
-    // pinned at the modal bottom, so it is already in view there.
+    // scrolls to the newest comment and highlights it. The input
+    // sits in flow below that comment (Henry 2026-12-17: no
+    // floating bar), so landing on the latest comment puts the
+    // input right under it.
     const syncLatestPill = () => {
       const scroller = document.getElementById("cm-post-content");
       const pill = document.querySelector<HTMLButtonElement>(
@@ -604,7 +608,24 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
           clearReply(form);
           replyBtn.focus();
         });
+        // Immediate visual response BEFORE the editor chunk loads:
+        // scroll the input into view in the tap frame (waiting on
+        // TipTap first read as "Reply does nothing" on mobile).
+        form.scrollIntoView({ block: "end", behavior: "smooth" });
+        // Focus synchronously in the tap frame (placeholder textbox
+        // or the live contenteditable): focus only after the TipTap
+        // download often fails to open the iOS keyboard.
+        const wysEl = form.querySelector<HTMLElement>("[data-wys]");
+        (wysEl?.querySelector<HTMLElement>("[contenteditable]") ?? wysEl)
+          ?.focus({ preventScroll: true });
         const editor = await ensureEditor(form);
+        if (!editor) {
+          // Rejected editor chunk is not cached (editor-loader), so
+          // tapping Reply again retries — say so instead of silence.
+          const note = form.querySelector<HTMLElement>(".form-note");
+          if (note) { note.hidden = false; note.textContent = "Editor couldn't load. Tap Reply again to retry."; }
+          return;
+        }
         // C3: replying to a reply prefills an @mention chip (empty
         // editor only — a draft is never clobbered).
         if (editor && replyBtn.dataset.replyLevel === "reply")
@@ -612,6 +633,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
             id: replyBtn.dataset.replyAuthorId ?? "",
             name: replyBtn.dataset.replyName ?? "",
           });
+        form.scrollIntoView({ block: "end" });
         editor?.focus();
         return;
       }
@@ -626,14 +648,22 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
           if (span) { span.textContent = String(count); span.hidden = count === 0; }
           likeBtn.setAttribute("aria-pressed", pressed ? "true" : "false");
           likeBtn.classList.toggle("is-liked", pressed);
+          const label = likeBtn.getAttribute("aria-label") ?? "";
+          likeBtn.setAttribute("aria-label",
+            label.replace(/^(Like|Unlike)/, pressed ? "Unlike" : "Like"));
         };
         paint(prev + (wasPressed ? -1 : 1), !wasPressed);
         likeBtn.disabled = true;
-        const res = await api({ action: "toggle-like", target_type: "comment", target_id: likeBtn.dataset.likeComment });
-        const out = (await res?.clone().json().catch(() => null)) as { like_count?: number; liked?: boolean; error?: string } | null;
-        if (res?.ok && out?.like_count !== undefined) paint(out.like_count, !!out.liked);
-        else if (!res?.ok) { paint(prev, wasPressed); actionFeedback(res, out?.error || "Like failed. Try again."); }
-        likeBtn.disabled = false;
+        try {
+          // Explicit timeout: settles into try/finally below, never
+          // a permanently disabled like button on a hung request.
+          const res = await memberApi("/api/community/feed", { method: "POST",
+            body: JSON.stringify({ action: "toggle-like", target_type: "comment", target_id: likeBtn.dataset.likeComment }),
+            signal: AbortSignal.timeout(15_000) }).catch(() => null);
+          const out = (await res?.clone().json().catch(() => null)) as { like_count?: number; liked?: boolean; error?: string } | null;
+          if (res?.ok && out?.like_count !== undefined) paint(out.like_count, !!out.liked);
+          else if (!res?.ok) { paint(prev, wasPressed); actionFeedback(res, out?.error || "Like failed. Try again."); }
+        } finally { likeBtn.disabled = false; }
         return;
       }
 
@@ -830,7 +860,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
           expandThread(root);
         } else section.querySelector(".comment-list")?.appendChild(li);
       } else section.querySelector(".comment-list")?.appendChild(li);
-      highlightNode(li);
+      li.scrollIntoView({ block: "nearest" });
       const res = await api({ action: "create-comment", post_id: form.dataset.post,
         parent_id: rootId || undefined, reply_to_id: replyToId || undefined,
         body: bodyText, body_pt: bodyPt });
@@ -871,6 +901,9 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       }
       delete form.dataset.sending;
       if (submitBtn) submitBtn.disabled = false;
+      // Land at the thread end: latest comment + input bar at the
+      // modal bottom, no empty space below the bar.
+      if (res?.ok) form.scrollIntoView({ block: "end" });
     });
   }
 </script>

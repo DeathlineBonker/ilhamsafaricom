@@ -320,6 +320,16 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     vv.addEventListener("resize", syncViewport);
     vv.addEventListener("scroll", syncViewport);
     syncViewport();
+    // Keyboard open/close shrinks --vvh (and the post dialog with
+    // it): if the comment editor holds focus, re-pin the in-flow
+    // form to the new visible bottom instead of leaving it below
+    // the shrunken scrollport, behind the keyboard (tablet P1).
+    vv.addEventListener("resize", () => {
+      const form = document.getElementById("comment-form");
+      if (!form || !form.contains(document.activeElement)) return;
+      if (!(document.getElementById("cm-post-modal") as HTMLDialogElement | null)?.open) return;
+      requestAnimationFrame(() => form.scrollIntoView({ block: "end" }));
+    });
   }
   document.getElementById("cm-signout")?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -509,6 +519,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   const postContent = document.getElementById("cm-post-content") as HTMLElement | null;
   let postPushed = false;
   const loadedFragmentScripts = new Set<string>();
+  const pendingFragmentScripts = new Map<string, Promise<boolean>>();
   let postTrigger: HTMLElement | null = null;
   const runFragmentScripts = (doc: Document) => {
     doc.querySelectorAll('link[rel="stylesheet"]').forEach((l) => {
@@ -521,16 +532,46 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     // Fragment behaviour is delegated once (PostModal/CommentThread
     // register document listeners behind a guard), so scripts load
     // exactly once — no cache-bust re-execution, no listener pile-up.
+    // Mark loaded ONLY on success, retry a failed chunk once
+    // (cache-busted): one failed chunk used to kill like/reply
+    // handlers until reload (mobile tap race). Resolves false
+    // when the retry also fails so the caller never swaps in
+    // dead buttons; the src stays unmarked, so reopening retries.
+    const loadFragmentScript = (src: string, attempt = 0): Promise<boolean> =>
+      new Promise<boolean>((resolve) => {
+        const el = document.createElement("script");
+        el.type = "module";
+        el.src = attempt ? `${src}${src.includes("?") ? "&" : "?"}retry=${attempt}` : src;
+        el.addEventListener("load", () => {
+          loadedFragmentScripts.add(src);
+          pendingFragmentScripts.delete(src);
+          resolve(true);
+        });
+        el.addEventListener("error", () => {
+          el.remove();
+          if (attempt < 1) setTimeout(() => resolve(loadFragmentScript(src, attempt + 1)), 300);
+          else { pendingFragmentScripts.delete(src); resolve(false); }
+        });
+        document.body.appendChild(el);
+      });
+    const jobs: Promise<boolean>[] = [];
     doc.querySelectorAll("script[src]").forEach((sc) => {
       const src = (sc as HTMLScriptElement).getAttribute("src");
       if (!src || loadedFragmentScripts.has(src)) return;
-      loadedFragmentScripts.add(src);
-      const el = document.createElement("script");
-      el.type = "module";
-      el.src = src;
-      document.body.appendChild(el);
+      let job = pendingFragmentScripts.get(src);
+      if (!job) {
+        job = loadFragmentScript(src);
+        pendingFragmentScripts.set(src, job);
+      }
+      jobs.push(job);
     });
+    return Promise.all(jobs).then((results) => results.every(Boolean));
   };
+  const fragmentScriptsReady = (doc: Document) =>
+    [...doc.querySelectorAll("script[src]")].every((sc) => {
+      const src = (sc as HTMLScriptElement).getAttribute("src");
+      return !src || loadedFragmentScripts.has(src);
+    });
   // ONE render system (contract A): the fetched PostModal fragment
   // is the only post UI. The old instant paint rebuilt the post from
   // card data in a different element order (hero before body,
@@ -555,7 +596,13 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
         { headers: { "X-Partial": "post" } }).then((r) => {
           if (!r.ok) throw new Error("partial failed");
           return r.text();
-        }).then((html) => { entry.html = html; return html; }),
+        }).then((html) => {
+          entry.html = html;
+          // Warm the delegated like/reply handlers with the
+          // fragment, so the first tap is never on a dead button.
+          void runFragmentScripts(new DOMParser().parseFromString(html, "text/html"));
+          return html;
+        }),
     };
     entry.promise.catch(() => { if (postCache.get(key) === entry) postCache.delete(key); });
     postCache.set(key, entry);
@@ -594,12 +641,20 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     currentPostHref = href; directPost = false;
     const seq = ++openSeq;
     postTrigger = trigger;
-    const applyFragment = (html: string) => {
+    const applyFragment = async (html: string) => {
       const doc = new DOMParser().parseFromString(html, "text/html");
       const frag = doc.querySelector(".cm-postmodal-content");
       if (!frag) throw new Error("no fragment");
+      // Handlers before paint: swapping first and loading scripts
+      // async left like/reply dead for the first tap (worst on
+      // mobile). Warm opens are already loaded, so this is sync
+      // in practice; cold opens keep the skeleton until ready.
+      if (!fragmentScriptsReady(doc)) await runFragmentScripts(doc);
+      if (seq !== openSeq) return;
+      // Still not ready after the retry: fail honestly instead of
+      // swapping in like/reply buttons with no handlers.
+      if (!fragmentScriptsReady(doc)) throw new Error("fragment scripts failed");
       postContent.replaceChildren(frag);
-      runFragmentScripts(doc);
       postContent.scrollTop = 0;
       if (edit) document.getElementById("edit-post-btn")?.click();
     };
@@ -607,7 +662,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     if (warm) {
       // Prefetched: real fragment in the same frame as the click —
       // no skeleton, no swap, nothing moves.
-      try { applyFragment(warm); } catch { postContent.replaceChildren(postSkeleton()); }
+      applyFragment(warm).catch(() => {
+        if (seq === openSeq)
+          postContent.innerHTML = '<p style="padding:28px 36px">Could not load this post. Close and try again.</p>';
+      });
     } else {
       postContent.replaceChildren(postSkeleton());
     }
@@ -618,7 +676,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     try {
       const html = await fetchPostPartial(slug, extra);
       if (seq !== openSeq || !postModal.open) return true;
-      applyFragment(html);
+      await applyFragment(html);
     } catch {
       if (seq === openSeq)
         postContent.innerHTML = '<p style="padding:28px 36px">Could not load this post. Close and try again.</p>';
@@ -813,12 +871,18 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       void clone.play().catch(() => null);
       return;
     }
-    const img = target.closest?.(".cm__main .body img, .cm__main .post-image, .cm__main .rich-body img, .cm-postmodal-content .post-image, .cm-postmodal-content .comment__body img") as HTMLImageElement | null;
+    const img = target.closest?.(".cm__main .body img, .cm__main .post-image, .cm__main .rich-body img, .cm-postmodal-content .post-image, .cm-postmodal-content .body img, .cm-postmodal-content .comment__body img") as HTMLImageElement | null;
     if (!img || img.closest("a")) return;
     openLightboxImage(img.currentSrc || img.src, img.alt || "");
   });
   lightbox?.querySelector("[data-lightbox-close]")?.addEventListener("click", () => lightbox.close());
-  lightbox?.addEventListener("click", (e) => { if (e.target === lightbox) lightbox.close(); });
+  lightbox?.addEventListener("click", (e) => {
+    // Tap anywhere that is not the player itself closes (the stage
+    // fills the dialog on mobile/tablet, so target===dialog alone
+    // trapped the reader with an invisible X).
+    const t = e.target as HTMLElement;
+    if (t === lightbox || t === lightboxStage || t === lightboxImg) lightbox.close();
+  });
   // Closing stops playback: the stage node (iframe/video) is removed,
   // never left playing behind the modal.
   lightbox?.addEventListener("close", () => {
@@ -942,7 +1006,11 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__pref{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:48px;border-top:1px solid color-mix(in srgb,currentColor 10%,transparent);font-size:14.5px;cursor:pointer}
   .cm__pref input{width:20px;height:20px;flex:none}
   .cm__leave{border:0;background:none;color:#c0392b;font:inherit;font-weight:700;cursor:pointer;padding:8px 0}
-  .cm__post-modal{width:min(800px,calc(100vw - 24px));height:min(calc(var(--vvh,100dvh)*.94),1100px);padding:0;border:0;border-radius:16px;background:var(--color-surface,#fff);overflow:hidden;box-sizing:border-box}
+  /* Post modal (Henry 2026-12-17): bigger + full height, Skool
+     column — 1120px wide, viewport-tall, square corners, backdrop
+     only on the sides. Phone/short-landscape fullscreen rule below
+     still owns those viewports. */
+  .cm__post-modal{width:min(1120px,100vw);max-width:100vw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);padding:0;border:0;border-radius:0;background:var(--color-surface,#fff);overflow:hidden;box-sizing:border-box}
   #cm-post-content{height:100%;overflow-y:auto;overscroll-behavior:contain}
   /* Cold-click skeleton (contract A): fixed height, neutral bars,
      no hero/excerpt — the fragment swaps in exactly once. Warm
@@ -953,6 +1021,11 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   :global(#cm-post-content .cm-post-skeleton__bar--title){width:min(520px,90%);height:30px;margin-top:6px}
   :global(#cm-post-content .cm-post-skeleton__bar--short){width:45%}
   :global(#cm-post-content .cm-post-skeleton__label){margin:10px 0 0;font-size:14px;opacity:.6}
+  @media(min-width:641px) and (max-width:1024px){
+    /* Match the tablet content padding (post-modal.css) so the
+       skeleton-to-fragment swap does not shift. */
+    :global(#cm-post-content .cm-post-skeleton){padding:24px 24px 32px}
+  }
   @media(max-width:640px){
     :global(#cm-post-content .cm-post-skeleton){padding:20px 16px calc(24px + env(safe-area-inset-bottom,0px))}
   }
@@ -963,15 +1036,9 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__lightbox img[hidden],#cm-lightbox-media[hidden]{display:none}
   #cm-lightbox-media{width:min(1100px,calc(100vw - 24px));aspect-ratio:16/9}
   #cm-lightbox-media iframe,#cm-lightbox-media video{width:100%;height:100%;border:0;border-radius:10px;display:block;background:#000}
-  /* Tablet + phone: media stage is fullscreen (Henry 2026-12-17),
-     contained, close X in the safe area. */
-  @media(max-width:1024px){
-    .cm__lightbox{inset:0;width:100dvw;max-width:100dvw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);margin:0;border-radius:0;background:#000}
-    .cm__lightbox img{width:100%;height:100%;object-fit:contain;border-radius:0;max-height:none}
-    #cm-lightbox-media{width:100%;height:100%;aspect-ratio:auto;display:grid;place-items:center}
-    #cm-lightbox-media iframe,#cm-lightbox-media video{width:100%;height:auto;aspect-ratio:16/9;max-height:100%;border-radius:0}
-    .cm__lightbox .cm__dialog-x{top:max(10px,var(--safe-top,0px));right:max(12px,var(--safe-right,0px));background:rgb(255 255 255/.16);color:#fff;z-index:3}
-  }
+  /* Tablet + phone lightbox geometry lives in the ONE modal
+     owner at the end of the next style block (M1) — no second
+     lightbox block here. */
 </style>
 
 <style>
@@ -1163,7 +1230,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm{padding-top:max(18px,var(--safe-top,0px));padding-left:max(var(--gutter,20px),var(--safe-left,0px));padding-right:max(var(--gutter,20px),var(--safe-right,0px));padding-bottom:calc(96px + var(--safe-bottom,0px))}
   @media (max-width:640px){
     .cm{padding-top:max(20px,var(--safe-top,0px));padding-left:max(var(--gutter,16px),var(--safe-left,0px));padding-right:max(var(--gutter,16px),var(--safe-right,0px));padding-bottom:calc(64px + var(--safe-bottom,0px))}
-    #cm-post-content{padding-bottom:var(--safe-bottom,0px)}
+    /* No safe-bottom padding on #cm-post-content: the comment
+       form (and the locked-post content padding) already carry
+       it once — here it double-counted as an empty strip below
+       the flush form. */
     .cm__settings-body{padding-bottom:calc(24px + var(--safe-bottom,0px))}
   }
   @media (max-width:360px){
@@ -1231,6 +1301,27 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm__me-menu{max-height:calc(100dvh - 64px)}
   }
 
+  /* M1 tablet+phone modal owner (<=1024): the post modal and the
+     lightbox are full-bleed and bottom-anchored to the visible
+     viewport (bottom:var(--kb-inset), height:var(--vvh)) — the
+     global center anchor left half the keyboard strip over the
+     comment form on tablet, and the old lightbox block never
+     reset the centering translate, shifting the stage half
+     off-screen at 641-1024. This is the ONLY <=1024 lightbox
+     owner: black stage (the old white --color-bg rule is gone),
+     X on-black in the safe area, stage safe-area padded, player
+     width capped by height so 16/9 survives landscape. Phone
+     work-class rules below still win where they use !important. */
+  @media(max-width:1024px){
+    .cm__lightbox{inset:0;translate:none;top:auto;bottom:var(--kb-inset,0px);width:100dvw;max-width:100dvw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);margin:0;border-radius:0;overflow:hidden}
+    :global(.cm dialog.cm__post-modal){left:0;right:0;top:auto;bottom:var(--kb-inset,0px);translate:none}
+    .cm__lightbox{background:#000 !important}
+    .cm__lightbox img{width:100%;height:100%;object-fit:contain;border-radius:0;max-height:none;box-sizing:border-box;padding:var(--safe-top,0px) var(--safe-right,0px) var(--safe-bottom,0px) var(--safe-left,0px)}
+    #cm-lightbox-media{width:100%;height:100%;aspect-ratio:auto;display:grid;place-items:center;box-sizing:border-box;padding:var(--safe-top,0px) var(--safe-right,0px) var(--safe-bottom,0px) var(--safe-left,0px)}
+    #cm-lightbox-media iframe,#cm-lightbox-media video{width:min(100%,calc((var(--vvh,100dvh) - var(--safe-top,0px) - var(--safe-bottom,0px))*16/9));height:auto;aspect-ratio:16/9;max-height:100%;border-radius:0}
+    .cm__lightbox .cm__dialog-x{top:max(10px,var(--safe-top,0px));right:max(12px,var(--safe-right,0px));background:rgb(255 255 255/.16);color:#fff;z-index:3}
+  }
+
   /* Mobile modal two classes (contract refine §3, Henry 2026-12-16):
      ONE geometry owner for every community dialog on phone (and short
      landscape, same treatment). Work dialogs (post, composer,
@@ -1275,9 +1366,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     :global(.cm .event-modal__close){top:max(12px,var(--safe-top,0px)) !important}
     :global(.cm dialog.event-editor){padding-top:max(24px,var(--safe-top,0px)) !important;padding-bottom:max(24px,calc(12px + var(--safe-bottom,0px))) !important}
     :global(.cm .event-modal__foot){padding-bottom:max(24px,calc(12px + var(--safe-bottom,0px))) !important}
-    /* Lightbox: opaque fullscreen stage, image contained. */
-    .cm__lightbox{background:var(--color-bg,#111) !important}
-    .cm__lightbox img{width:100%;height:100%;object-fit:contain;border-radius:0;max-height:none}
+    /* Lightbox stage: the <=1024 owner above (one owner). */
     /* Report picker sheet: cap ~85% of visible height, list scrolls
        inside, Cancel sticky at the sheet bottom. */
     :global(.cm dialog[aria-label="Report content"]){

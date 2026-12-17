@@ -410,16 +410,44 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
     accountId: document.querySelector<HTMLElement>("[data-editor-account]")?.dataset.editorAccount ?? "anon",
     surface: "composer", contentId: "new", field: "title",
   });
+  // Category rides with the draft too: title/body restored without
+  // it made publishing a restored draft fail on a category the
+  // member had already chosen. Same account-bound envelope.
+  const categoryDraftKey = draftKey({
+    accountId: document.querySelector<HTMLElement>("[data-editor-account]")?.dataset.editorAccount ?? "anon",
+    surface: "composer", contentId: "new", field: "category",
+  });
+  const categorySelect = form?.querySelector("select[name=category_slug]") as HTMLSelectElement | null;
+  const clearFormNote = () => {
+    const note = form?.querySelector(".form-note") as HTMLElement | null;
+    if (note) { note.hidden = true; note.textContent = ""; }
+  };
   try {
     pruneDrafts(localStorage);
     const savedTitle = loadTextDraft(localStorage, titleDraftKey);
     if (savedTitle && titleInput && !titleInput.value) titleInput.value = savedTitle;
+    const savedCategory = loadTextDraft(localStorage, categoryDraftKey);
+    if (savedCategory && categorySelect && !categorySelect.value) {
+      const opt = [...categorySelect.options].find((o) => o.value === savedCategory);
+      // Stale draft category (renamed/deleted/locked since): drop it
+      // instead of submitting a slug the server must reject.
+      if (opt && !opt.disabled) categorySelect.value = savedCategory;
+      else clearDraft(localStorage, categoryDraftKey);
+    }
   } catch { /* storage blocked */ }
+  categorySelect?.addEventListener("change", () => {
+    try {
+      if (categorySelect.value) saveTextDraft(localStorage, categoryDraftKey, categorySelect.value);
+      else clearDraft(localStorage, categoryDraftKey);
+    } catch { /* storage blocked */ }
+    categorySelect.removeAttribute("aria-invalid");
+    clearFormNote();
+  });
   const draftNote = document.getElementById("composer-draft");
   const syncDraftNote = () => {
     if (draftNote) draftNote.hidden = !(editor?.getText() || titleInput?.value.trim());
   };
-  editorEl?.addEventListener("wys:input", syncDraftNote);
+  editorEl?.addEventListener("wys:input", () => { syncDraftNote(); clearFormNote(); });
   titleInput?.addEventListener("input", () => {
     try {
       saveTextDraft(localStorage, titleDraftKey, titleInput.value);
@@ -432,8 +460,10 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
       count.textContent = `${len}/200`;
     }
     titleInput.removeAttribute("aria-invalid");
+    clearFormNote();
   });
   openBtn?.addEventListener("click", async () => {
+    clearFormNote();
     dialog?.showModal();
     await ensureEditor();
     syncDraftNote();
@@ -465,16 +495,23 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
     e.preventDefault();
     closeComposer();
   });
+  const clearComposer = () => {
+    form?.reset();
+    editor?.clear();
+    try {
+      clearDraft(localStorage, titleDraftKey);
+      clearDraft(localStorage, categoryDraftKey);
+    } catch { /* ignore */ }
+    clearFormNote();
+    syncDraftNote();
+    closeComposer();
+  };
   const collapseComposer = async () => {
     if (editor?.getText()?.trim() || titleInput?.value.trim()) {
       const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
       if (!(await confirmDialog({ title: "Discard this draft?", body: "Your title and post text will be cleared.", confirmLabel: "Discard draft", danger: true }))) return;
     }
-    form?.reset();
-    editor?.clear();
-    try { clearDraft(localStorage, titleDraftKey); } catch { /* ignore */ }
-    syncDraftNote();
-    closeComposer();
+    clearComposer();
   };
   document.getElementById("composer-cancel")?.addEventListener("click", collapseComposer);
   let sending = false;
@@ -526,7 +563,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
       // toast instead of reloading into a list it does not belong to.
       const select = form.querySelector("select[name=category_slug]") as HTMLSelectElement | null;
       const label = select?.selectedOptions[0]?.textContent?.replace(/\s*🔒\s*$/, "").trim();
-      collapseComposer();
+      clearComposer();
       actionFeedback(res, label ? `Posted in ${label} — switch category to see it.` : "Posted — switch category to see it.");
     } else if (res.ok && out.status === "published" && out.id) {
       document.querySelector(".cm-empty")?.remove();
@@ -547,15 +584,21 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
         card.appendChild(p);
       }
       const list = document.getElementById("feed-list"); if (list) list.insertBefore(card, list.firstChild);
-      collapseComposer();
+      clearComposer();
     } else if (res.ok) {
       // Held for moderation: the note lives inside the dialog that is
       // about to close, so confirm with a toast the member can see.
-      collapseComposer();
+      clearComposer();
       actionFeedback(res, "Post submitted — waiting for moderator approval.");
     } else {
       note.hidden = false;
       note.textContent = out.error ?? "Failed.";
+      if (out.error === "Choose a category." && categorySelect) {
+        categorySelect.value = "";
+        try { clearDraft(localStorage, categoryDraftKey); } catch { /* ignore */ }
+        categorySelect.setAttribute("aria-invalid", "true");
+        categorySelect.focus();
+      }
     }
     sending = false;
     submitBtn.disabled = false;

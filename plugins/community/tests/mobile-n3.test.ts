@@ -1,5 +1,5 @@
 // Mobile N3 contract (sdq-mobile-extra-locked-banner-audit-contract):
-// keyboard --vvh owner, sticky compact comment bar, PostModal phone
+// keyboard --vvh owner, compact in-flow comment bar, PostModal phone
 // padding, visitor sticky join bar <=640, pay copy buttons.
 // Grep contracts only; keyboard/sheet geometry still needs Henry's
 // device screenshots (iOS + Android) before the contract closes.
@@ -39,7 +39,7 @@ describe("N3 keyboard: one visualViewport owner", () => {
       "max-height:calc(var(--vvh,100dvh) - max(12px,var(--safe-top,0px))) !important",
     );
     expect(layout).toContain("bottom:var(--kb-inset,0px) !important");
-    expect(layout).toContain("height:min(calc(var(--vvh,100dvh)*.94),1100px)"); // post modal
+    expect(layout).toContain("height:var(--vvh,100dvh)"); // post modal, full height (Henry 2026-12-17)
     expect(feed).toContain(
       "height:calc(var(--vvh,100dvh) - max(12px,env(safe-area-inset-top,0px)))",
     ); // composer sheet
@@ -52,9 +52,12 @@ describe("N3 keyboard: one visualViewport owner", () => {
   });
 });
 
-describe("N3 comment bar sticky compact + PostModal phone padding", () => {
-  test("comment form sticks to the sheet bottom, one compact row", () => {
-    expect(comments).toContain("position: sticky; bottom: 0");
+describe("N3 comment bar compact + PostModal phone padding", () => {
+  test("comment form in flow at thread end, one compact row", () => {
+    // Henry 2026-12-17 evening: below the latest comment, never a
+    // floating/sticky bar. (The delete-dialog row keeps its own
+    // sticky rule; the form itself is static.)
+    expect(comments).toContain("#comment-form {\n    position: static;");
     // C4: avatar 28 + editor + icon send 44 on one stretched row.
     expect(comments).toContain("grid-template-columns: 28px minmax(0, 1fr) 44px");
     expect(comments).toContain("grid-template-areas:");
@@ -63,7 +66,7 @@ describe("N3 comment bar sticky compact + PostModal phone padding", () => {
     expect(comments).toContain("#comment-form .wys__bar { display: none; }"); // :global unwrapped in post-modal.css
     expect(comments).toContain("max-height: min(calc(var(--vvh, 100dvh) * 0.3), 260px)");
     // Spans the modal padding at both widths.
-    expect(comments).toContain("margin: 24px -36px 0");
+    expect(comments).toContain("margin: auto -36px -40px"); // auto top pins bar to modal bottom, no space below
     expect(comments).toContain("margin-inline: -16px");
   });
 

@@ -1475,6 +1475,8 @@ const USER_FACING_ERRORS = new Set([
   "This category is for a higher tier",
   "That downgrade is already scheduled. Cancel it on Plans first if you want to change it.",
   "Trial is for Standard members",
+  "Choose a category.", "Write a comment first.",
+  "Comment is too long — max 5,000 characters.",
 ]);
 export function safeErrorMessage(e: unknown, fallback: string): string {
   if (e instanceof Error && e.name === "ZodError")
@@ -1483,6 +1485,10 @@ export function safeErrorMessage(e: unknown, fallback: string): string {
   if (e instanceof Error && /^You have lifetime (Premium|VIP) — only a lifetime (Premium|VIP) keeps that\.$/.test(e.message))
     return e.message;
   if (e instanceof Error && /^Reach Level [1-9] to (post|comment) — \d+ points? to go\.$/.test(e.message))
+    return e.message;
+  if (e instanceof Error && /^Slowmode: wait \d+s before posting in this category again\.$/.test(e.message))
+    return e.message;
+  if (e instanceof Error && /^Daily post limit reached: your (Standard|Premium|VIP) plan allows \d+ posts? per day\. Try again tomorrow \(Asia\/Makassar\)(, or upgrade your plan for a higher limit\.|\.)$/.test(e.message))
     return e.message;
   return fallback;
 }

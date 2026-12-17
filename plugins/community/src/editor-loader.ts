@@ -13,7 +13,10 @@ let modulePromise: Promise<EditorModule> | null = null;
 
 /** Load (once) the editor core chunk. */
 export function loadEditor(): Promise<EditorModule> {
-  modulePromise ??= import("./wysiwyg");
+  modulePromise ??= import("./wysiwyg").catch((err) => {
+    modulePromise = null;
+    throw err;
+  });
   return modulePromise;
 }
 
@@ -30,7 +33,8 @@ export function initEditor(el: HTMLElement): Promise<Wysiwyg> {
   if (existing) return Promise.resolve(existing);
   let promise = pending.get(el);
   if (!promise) {
-    promise = loadEditor().then((m) => m.initWysiwyg(el));
+    promise = loadEditor().then((m) => m.initWysiwyg(el))
+      .catch((err) => { pending.delete(el); throw err; });
     pending.set(el, promise);
   }
   return promise;
@@ -44,6 +48,7 @@ const TRIGGER_SELECTOR = [
   "[data-edit-event]",
   "[data-media]",
   "[data-editor-trigger]",
+  "[data-reply]",
 ].join(",");
 
 /**
@@ -82,7 +87,9 @@ export function installLazyEditors(root: Document = document): () => void {
       preloadEditor();
     }
   };
-  const events = ["pointerover", "focusin", "click"] as const;
+  // pointerdown/touchstart = press intent, before the click lands:
+  // Reply preloads TipTap on first touch, not after the tap.
+  const events = ["pointerover", "pointerdown", "focusin", "click", "touchstart"] as const;
   for (const type of events)
     root.addEventListener(type, onIntent, { passive: true });
 

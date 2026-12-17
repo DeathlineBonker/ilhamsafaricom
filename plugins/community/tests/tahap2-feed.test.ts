@@ -71,3 +71,24 @@ describe("tahap2 E2E feedback fixes", () => {
     expect(actions).toContain("querySelector(\".cm\")");
   });
 });
+
+describe("publishing draft/category/stale-error (BA member)", () => {
+  test("category rides with the draft; stale category dropped", () => {
+    const feed = src("src/pages/community/[slug]/index.astro");
+    expect(feed).toContain('field: "category"');
+    expect(feed).toContain("savedCategory");
+    expect(feed).toContain("opt && !opt.disabled");
+    expect(feed).toContain('out.error === "Choose a category."');
+  });
+  test("stale error cleared; success never prompts discard", () => {
+    const feed = src("src/pages/community/[slug]/index.astro");
+    expect(feed).toContain("clearFormNote");
+    expect(feed).toContain("const clearComposer");
+    // Only the Cancel path may prompt; publish paths clear directly.
+    expect(feed.match(/clearComposer\(\);/g)?.length).toBeGreaterThanOrEqual(3);
+  });
+  test("BA first-write auto-joins; bubble hides when editor unfocused", () => {
+    expect(src("src/pages/api/community/feed.ts")).toContain("Better Auth first-write");
+    expect(src("plugins/community/src/wysiwyg.ts")).toContain("ed.isFocused");
+  });
+});
