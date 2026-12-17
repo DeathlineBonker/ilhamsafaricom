@@ -12,24 +12,18 @@
 import type { APIRoute } from "astro";
 import { handlePaymentRequest } from "../../../plugins/payment/src/public";
 import { checkRateLimit, checkRateLimits, clientIp, getEnv } from "../../lib/ratelimit";
+import { viewerUser } from "../../lib/identity";
 
 export const prerender = false;
 
 const adapt: APIRoute = async ({ locals, request }) => {
-  const user = locals.user ?? null;
-  // Tahap 4 §3.3: Better Auth-only staff (Manage payment desk) have
-  // no EmDash session; locals.viewer carries personId + effectiveRole
-  // so proof serving can authorize team by role. Legacy EmDash user
-  // stays the fallback (flag-dark behaviour unchanged).
-  const viewer = locals.viewer;
+  // Stage 2: one canonical viewer; no synthetic isOwner object
+  // (owner identity is answered by the seller seam, Tahap 2).
+  const user = viewerUser(locals as never);
   return handlePaymentRequest(request, {
-    user: viewer?.personId
-      ? { id: viewer.personId, role: viewer.effectiveRole ?? 0,
-          name: viewer.name, email: viewer.email }
-      : user
-        ? { id: user.id, role: user.role, name: user.name, email: user.email,
-            isOwner: (user as any).isOwner }
-        : null,
+    user: user
+      ? { id: user.id, role: user.role, name: user.name, email: user.email }
+      : null,
     rateLimit: async (kind, req) => {
       const env = await getEnv();
       return kind === "webhook"

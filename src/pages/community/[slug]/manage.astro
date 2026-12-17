@@ -19,7 +19,8 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { CommunityAdmin } from "../../../../plugins/community/src/admin";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { memberSnapshot, viewerUser } from "../../../lib/identity";
 import { actorContext, isModeratorActor, isStaffActor } from "../../../../plugins/community/src/admin-team";
 import { listCategories, moderationQueue, pendingCounts } from "../../../../plugins/community/src/feed";
 import { manageRoleLabel } from "../../../../plugins/community/src/manage-nav";
@@ -28,30 +29,11 @@ const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
-const viewer = Astro.locals.viewer;
-const legacy = Astro.locals.user;
-// One identity object for the membership doors below: viewer person +
-// effectiveRole when the bridge resolved someone, else the legacy EmDash
-// user untouched. Spreading legacy first keeps its provider avatar fields
-// (the flag-dark legacy viewer carries avatarUrl: null, and
-// syncMemberProfile must keep syncing the Google photo exactly as today);
-// viewer email/name win when present, legacy fills blanks.
-const user = viewer?.personId
-  ? {
-      ...legacy,
-      id: viewer.personId,
-      email: viewer.email || legacy?.email,
-      name: viewer.name || legacy?.name,
-      role: viewer.effectiveRole ?? 0,
-      avatarUrl: viewer.avatarUrl ?? legacy?.avatarUrl,
-    }
-  : legacy;
+const user = viewerUser(Astro.locals);
 if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/manage`)}`);
 const actor = await actorContext(user.id, user.role ?? 0).catch(() => null);
 if (!actor || !isModeratorActor(actor)) return Astro.redirect(`${COMMUNITY_PATH}?notice=manage-staff`);
-const gate = await membershipGate(community.id, user.id);
-await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
-await joinCommunity(community.id, user, {}, gate);
+await memberSnapshot(Astro.locals, community);
 
 // Header identity + sidebar queue badges, computed server-side so the
 // shell is truthful on first paint. Staff get global counts; an assigned

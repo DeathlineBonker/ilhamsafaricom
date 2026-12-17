@@ -245,7 +245,7 @@ describe("cutover: community shell recognizes Better Auth viewer", () => {
     expect(layout).toContain("{shellUser && (");
     expect(layout).toContain("{!shellUser && !hasLeft && !isBanned && (");
     expect(layout).toContain("viewerMembership(personId)");
-    expect(layout).toContain('viewer?.status === "active"');
+    expect(layout).toContain("isActiveMemberOf(viewer?.status, effectiveRole)");
   });
   test("profile page accepts Better Auth viewer", () => {
     expect(src("src/pages/community/[slug]/profile.astro")).toContain("viewerUser(Astro.locals)");

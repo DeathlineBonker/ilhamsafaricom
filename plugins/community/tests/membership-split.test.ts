@@ -85,12 +85,15 @@ describe("membership doors (Tahap 3 §3.4)", () => {
   });
 
   test("callers compose gate before join, passing the gate through", () => {
-    for (const f of CALLERS.filter((f) => !f.endsWith("schema.ts"))) {
-      const s = src(f);
-      expect(s.indexOf("membershipGate("), f)
-        .toBeLessThan(s.indexOf("joinCommunity("));
-      expect(s, f).toContain("syncMemberProfile(");
-      expect(s, f).toContain("claimOwnerIfUnset(");
-    }
+    // Stage 2: pages consume memberSnapshot (the one composition in
+    // src/lib/identity.ts); only API/auth doors compose doors direct.
+    const identity = src("src/lib/identity.ts");
+    expect(identity.indexOf("membershipGate("))
+      .toBeLessThan(identity.indexOf("joinCommunity("));
+    expect(identity).toContain("syncMemberProfile(");
+    expect(identity).toContain("claimOwnerIfUnset(");
+    for (const f of CALLERS.filter((f) => f.endsWith(".astro")
+      && !f.endsWith("sign-in.astro") && !f.endsWith("join.astro")))
+      expect(src(f), f).toContain("memberSnapshot(Astro.locals, community");
   });
 });

@@ -4,6 +4,7 @@ import ShareButton from "./ShareButton.astro";
 import CommentThread from "./CommentThread.astro";
 import Avatar from "./Avatar.astro";
 import { COMMUNITY_PATH, isStaffRole } from "../../../plugins/community/src/constants";
+import { isActiveMember as isActiveMemberOf } from "../../../plugins/community/src/identity";
 import { COMMENTS_PAGE, getPostForModal, listComments } from "../../../plugins/community/src/feed";
 import { mentionNamesRecord } from "../../../plugins/community/src/member-mentions";
 import "../../styles/post-modal.css";
@@ -22,7 +23,7 @@ const [post, ctx] = await Promise.all([
   gateContext(user?.id ?? null),
 ]);
 if (!post || (post.status !== "published" && !isStaffRole(user?.role))) return;
-const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
+const isActiveMember = isActiveMemberOf(memberStatus, user?.role);
 const viewerLevel = user ? { level: ctx.level, points: ctx.points } : null;
 const gate = postGate(post);
 const gateResult = resolveGate(

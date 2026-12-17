@@ -2,7 +2,7 @@
 // Leaderboards, Skool 1:1: no rail, self card + level ladder, three
 // period cards side by side (top 10, medals), points explainer modal.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { viewerUser } from "../../../lib/identity";
+import { memberSnapshot, viewerUser } from "../../../lib/identity";
 import { fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { avatarUrlFromIdentity } from "../../../../plugins/community/src/rules";
@@ -10,7 +10,7 @@ import { communityNotFound, communityUnavailable } from "../../../../plugins/com
 import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { leaderboard, levelDistribution, levelUnlocks, memberLevel } from "../../../../plugins/community/src/gamification";
 import { LEVEL_THRESHOLDS, LEVEL_TITLES, actionLevelAllowed, canReadInside, pointsToLevel } from "../../../../plugins/community/src/rules";
-import { countMembers, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
 
 import { cacheControlFor } from "../../../../plugins/community/src/seo";
 const { slug } = Astro.params;
@@ -19,14 +19,10 @@ const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
 const user = viewerUser(Astro.locals);
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
-let memberStatus: string | null = null;
-if (user) {
-  const gate = await membershipGate(community.id, user.id);
-  await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
-  memberStatus = await joinCommunity(community.id, user, {}, gate);
-}
+const snapshot = await memberSnapshot(Astro.locals, community);
+const memberStatus = snapshot.status;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
+const isActiveMember = snapshot.isActiveMember;
 // One wave: boards load with the rest; the level gate still decides
 // whether they render (below-gate viewers never see rankings).
 const [memberCount, dist, unlocks, me, week, month, all] = await Promise.all([

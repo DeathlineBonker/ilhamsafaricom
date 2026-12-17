@@ -29,12 +29,12 @@ const intent = mergeIntent(
   decodeIntent(Astro.cookies.get(INTENT_COOKIE)?.value),
   intentFromParams(Astro.url.searchParams),
 );
-const user = Astro.locals.user;
+const emdashUser = Astro.locals.user; // EmDash door presence only (admin landing)
 // Cutover: a Better Auth session (locals.viewer, filled by middleware
 // when MEMBER_AUTH_ENABLED=1) is signed in at THIS door even without
 // an EmDash session. personId is the canonical community identity.
 const viewer = Astro.locals.viewer;
-const personId = user?.id ?? viewer?.personId;
+const personId = viewer?.personId ?? emdashUser?.id;
 if (personId) {
   // Signed-in: no auth form. Sign-in IS joining: create the active
   // membership right here for a public, open community (private/
@@ -57,12 +57,12 @@ if (personId) {
       .catch(() => status);
   }
   let landing = decideLanding({
-    role: user?.role ?? viewer?.effectiveRole,
+    role: viewer?.effectiveRole ?? emdashUser?.role,
     status: ban?.kind === "ban" || status === "banned" ? "banned"
       : status === "active" || status === "left" ? status : null,
     intent,
   });
-  if (landing === "/_emdash/admin" && !user)
+  if (landing === "/_emdash/admin" && !emdashUser)
     landing = `${COMMUNITY_PATH}/manage`;
   Astro.cookies.delete(INTENT_COOKIE, { path: "/" });
   return Astro.redirect(landing ?? COMMUNITY_PATH);

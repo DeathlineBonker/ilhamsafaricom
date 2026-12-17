@@ -1,7 +1,7 @@
 ---
 // Community root = feed (Skool pattern). Visitor reads; member writes.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { viewerUser } from "../../../lib/identity";
+import { memberSnapshot, viewerUser } from "../../../lib/identity";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import PostCard from "../../../components/community/PostCard.astro";
@@ -13,7 +13,7 @@ import { listCategories, listPosts, moderationQueue, type FeedSort } from "../..
 import { TIER_LABELS, actionLevelAllowed, audienceRank, paidBypassesPostingLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, postDisplay } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../plugins/community/src/portable";
 import RichBody from "../../../components/community/RichBody.astro";
-import { countMembers, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { countMembers, joinCommunity, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { peekInvite } from "../../../../plugins/community/src/invites";
 import { nextEvent } from "../../../../plugins/community/src/events";
 import { cacheControlFor, feedJsonLd } from "../../../../plugins/community/src/seo";
@@ -41,19 +41,20 @@ Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility
 const openPostSlugEarly = Astro.url.searchParams.get("post");
 const postPartialEarly = Astro.url.searchParams.get("partial") === "1" && !!openPostSlugEarly;
 let memberStatus: string | null = null;
+let snapshotIsActive = false;
 if (user && postPartialEarly) {
   // Partial fragment: read-only. Opening a post must not pay for
   // profile sync / owner claim / auto-join writes or invite peeks —
   // the feed load that preceded the click already did them, and
   // PostModal only needs the member status. This was ~half the
   // server time of every modal open.
-  memberStatus = (await membershipGate(community.id, user.id)).status;
+  const snap = await memberSnapshot(Astro.locals, community, { readOnly: true });
+  memberStatus = snap.status; snapshotIsActive = snap.isActiveMember;
 } else if (user) {
   const pendingInvite = Astro.cookies.get("sdq_invite")?.value;
   const inviteOk = pendingInvite ? await peekInvite(pendingInvite, user.email ?? "") : false;
-  const gate = await membershipGate(community.id, user.id);
-  await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
-  memberStatus = await joinCommunity(community.id, user, {}, gate);
+  const snap = await memberSnapshot(Astro.locals, community);
+  memberStatus = snap.status; snapshotIsActive = snap.isActiveMember;
   if (pendingInvite && inviteOk)
     return Astro.redirect(`${COMMUNITY_PATH}/join?invite=${encodeURIComponent(pendingInvite)}`);
   // Only a bogus/expired invite cookie is dropped; a valid one stays
@@ -61,7 +62,7 @@ if (user && postPartialEarly) {
   if (pendingInvite && !inviteOk) Astro.cookies.delete("sdq_invite", { path: "/" });
 }
 const privateGate = !canReadPublic(community, user, memberStatus);
-const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
+const isActiveMember = snapshotIsActive;
 const category = Astro.url.searchParams.get("category");
 const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
 if (q) {

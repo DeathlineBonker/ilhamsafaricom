@@ -3,7 +3,7 @@
 // Community / Classroom / Members result tabs. Same gates as the feed:
 // private community search needs active membership, nothing leaks.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { viewerUser } from "../../../lib/identity";
+import { memberSnapshot, viewerUser } from "../../../lib/identity";
 import PostCard from "../../../components/community/PostCard.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
@@ -14,7 +14,7 @@ import { readSearchCache, searchCacheKey, searchKvFromEnv, writeSearchCache } fr
 import { cacheControlFor } from "../../../../plugins/community/src/seo";
 import { canReadPublic, gateLabel, resolveGate } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../plugins/community/src/portable";
-import { claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { gateContext } from "../../../../plugins/community/src/tiers";
 
@@ -28,14 +28,10 @@ const user = viewerUser(Astro.locals);
 // Anonymous public search is edge-cacheable full-answer (route rule);
 // signed-in/private stays private via cacheControlFor + middleware.
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
-let memberStatus: string | null = null;
-if (user) {
-  const gate = await membershipGate(community.id, user.id);
-  await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
-  memberStatus = await joinCommunity(community.id, user, {}, gate);
-}
+const snapshot = await memberSnapshot(Astro.locals, community);
+const memberStatus = snapshot.status;
 if (!canReadPublic(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
+const isActiveMember = snapshot.isActiveMember;
 const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
 const tabParam = Astro.url.searchParams.get("t");
 const tab = tabParam === "classroom" || tabParam === "members" ? tabParam : "community";

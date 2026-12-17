@@ -97,7 +97,7 @@ const navButtons = menuItems.filter(isButtonItem);
 const supportLinks = (footerSupportResult.data?.items ?? []).filter(
 	(item) => !item.url.includes("/_emdash/"),
 );
-const userRole = Astro.locals.viewer?.effectiveRole ?? (Astro.locals.user as { role?: number } | undefined)?.role ?? 0;
+const userRole = Astro.locals.viewer?.effectiveRole ?? 0;
 // External links from the Site footer column are the site's tools.
 const toolsLinks = (footerCompanyResult.data?.items ?? []).filter((item) =>
 	item.url.startsWith("http"),
@@ -127,7 +127,7 @@ const pageCtx = createPublicPageContext({
 	siteName: siteTitle,
 });
 
-const isLoggedIn = !!Astro.locals.user || !!Astro.locals.viewer;
+const isLoggedIn = !!Astro.locals.viewer;
 const hasMenuPanel =
 	siteLinks.length > 0 ||
 	navButtons.length > 0 ||

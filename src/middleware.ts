@@ -132,7 +132,9 @@ export const onRequest = defineMiddleware(async (context, next) => {
   // landing from auth (community root, sign-in, admin) with a stored
   // intent is routed by the shared landing table, and the cookie is
   // cleared either way. Legacy returnTo/invite cookies fold in once.
-  if (user && isSsoLandingPage(pathname)) {
+  const viewer = (context.locals as { viewer?: { effectiveRole?: number } }).viewer;
+  const signedIn = !!user || !!viewer;
+  if (signedIn && isSsoLandingPage(pathname)) {
     const legacy: SignInIntent = {};
     const legacyReturn = validateReturnTo(context.cookies.get(LEGACY_RETURN_TO_COOKIE)?.value);
     if (legacyReturn) legacy.returnTo = legacyReturn;
@@ -141,7 +143,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
     const intent = mergeIntent(legacy,
       decodeIntent(context.cookies.get(INTENT_COOKIE)?.value));
     if (hasIntent(intent)) {
-      const target = decideLanding({ role: user.role, status: "unknown", intent });
+      const target = decideLanding({ role: viewer?.effectiveRole ?? user?.role, status: "unknown", intent });
       const headers = new Headers();
       for (const name of [INTENT_COOKIE, LEGACY_RETURN_TO_COOKIE, LEGACY_INVITE_COOKIE])
         headers.append("Set-Cookie", clearCookieHeader(name, secure));
@@ -180,7 +182,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
     // forgot and emitted a shared header.
     const decided = cacheHeadersFor({
       visibility: cc.includes("private") ? "private" : "public",
-      loggedIn: !!user, pathname,
+      loggedIn: signedIn, pathname,
       searchParams: context.url.searchParams,
       setCookie: response.headers.has("Set-Cookie"),
     });

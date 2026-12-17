@@ -1,15 +1,15 @@
 ---
 // Own profile: one identity card, nothing else competing (Skool pattern).
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { viewerUser } from "../../../lib/identity";
+import { memberSnapshot, viewerUser } from "../../../lib/identity";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, avatarUrlFromIdentity, type TierSlot } from "../../../../plugins/community/src/rules";
 import { memberActivityCounts, memberLevel } from "../../../../plugins/community/src/gamification";
 import { memberTier } from "../../../../plugins/community/src/tiers";
-import { countMembers, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
+import { countMembers, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
 import { referralStats } from "../../../../plugins/community/src/referral";
 
 const { slug } = Astro.params;
@@ -18,10 +18,9 @@ const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
 const user = viewerUser(Astro.locals);
 if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/profile`)}`);
-const gate = await membershipGate(community.id, user.id);
-await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
-const memberStatus = await joinCommunity(community.id, user, {}, gate);
-const isActiveMember = memberStatus === "active" || isStaffRole(user.role);
+const snapshot = await memberSnapshot(Astro.locals, community);
+const memberStatus = snapshot.status;
+const isActiveMember = snapshot.isActiveMember;
 const referral = isActiveMember ? await referralStats(user.id).catch(() => null) : null;
 const referralLink = referral?.code ? `${Astro.url.origin}${COMMUNITY_PATH}/join?ref=${referral.code}` : "";
 const [memberCount, level, tier, viewer, activity] = await Promise.all([

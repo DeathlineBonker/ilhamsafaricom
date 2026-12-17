@@ -170,3 +170,51 @@ export function viewerUser(
 		avatarUrl: user.avatarUrl ?? null,
 	};
 }
+
+/** Stage 2: the ONE membership snapshot every community surface
+ *  consumes. Composes the store doors (gate -> sync/claim -> join)
+ *  exactly once here; pages/layout/API never re-derive status or
+ *  re-run the sequence. A placeholder person (provisioning failed
+ *  this request) reads as signed-in non-member and writes nothing;
+ *  the next request retries provisioning. */
+export interface MemberSnapshot {
+	user: ViewerUser | null;
+	status: string | null;
+	isActiveMember: boolean;
+	isOwner: boolean;
+	provisioned: boolean;
+}
+
+export async function memberSnapshot(
+	locals: { user?: EmDashIdentity | null; viewer?: ResolvedPerson | null } | null | undefined,
+	community: { id: string; owner_user_id?: string | null },
+	opts: { readOnly?: boolean } = {},
+): Promise<MemberSnapshot> {
+	const user = viewerUser(locals);
+	const { isActiveMember, isPlaceholderPersonId } =
+		await import("../../plugins/community/src/identity");
+	if (!user)
+		return { user: null, status: null, isActiveMember: false, isOwner: false, provisioned: true };
+	const provisioned = !isPlaceholderPersonId(user.id);
+	if (!provisioned)
+		return { user, status: null, isActiveMember: false, isOwner: false, provisioned };
+	const store = await import("../../plugins/community/src/store");
+	const gate = await store.membershipGate(community.id, user.id);
+	let status: string | null;
+	if (opts.readOnly) {
+		status = gate.status;
+	} else {
+		await Promise.all([
+			store.syncMemberProfile(community.id, user, gate),
+			store.claimOwnerIfUnset(community.id, user, gate),
+		]);
+		status = await store.joinCommunity(community.id, user, {}, gate);
+	}
+	return {
+		user,
+		status,
+		isActiveMember: isActiveMember(status, user.role),
+		isOwner: !!community.owner_user_id && community.owner_user_id === user.id,
+		provisioned,
+	};
+}

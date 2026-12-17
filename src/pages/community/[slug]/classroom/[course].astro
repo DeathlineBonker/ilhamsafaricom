@@ -1,6 +1,6 @@
 ---
 import BackButton from "../../../../components/community/BackButton.astro";
-import { viewerUser } from "../../../../lib/identity";
+import { memberSnapshot, viewerUser } from "../../../../lib/identity";
 import { communityNotFound, communityUnavailable } from "../../../../../plugins/community/src/notfound";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, coursePath, lessonPath, isStaffRole } from "../../../../../plugins/community/src/constants";
@@ -11,21 +11,17 @@ import {
   renderPortableHtml, truncatePortable,
 } from "../../../../../plugins/community/src/portable";
 import CourseBanner from "../../../../components/community/CourseBanner.astro";
-import { countMembers, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug } from "../../../../../plugins/community/src/store";
+import { countMembers, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { gateContext } from "../../../../../plugins/community/src/tiers";
 
 const { slug, course: courseId } = Astro.params;
 if (slug !== COMMUNITY_SLUG || !courseId) return communityNotFound();
 const community = await getCommunityBySlug(slug);
 const user = viewerUser(Astro.locals);
-let memberStatus: string | null = null;
-if (user && community) {
-  const gate = await membershipGate(community.id, user.id);
-  await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
-  memberStatus = await joinCommunity(community.id, user, {}, gate);
-}
+const snapshot = community ? await memberSnapshot(Astro.locals, community) : null;
+const memberStatus = snapshot?.status ?? null;
 if (community && !canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
+const isActiveMember = snapshot?.isActiveMember ?? false;
 // Draft courses are invisible to members; staff preview them (Admin Depth B).
 const course = (await getCourse(courseId, user?.id ?? null))
   ?? (isStaffRole(user?.role) ? await getCourseAdmin(courseId) : null);
