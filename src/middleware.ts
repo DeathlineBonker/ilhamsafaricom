@@ -41,9 +41,30 @@ function isSsoLandingPage(pathname: string): boolean {
 // is Astro route caching / Workers Cache in FRONT of the Worker
 // (astro.config.mjs routeRules); this middleware only marks which
 // origin renders may be stored.
+// B0 temporary auth-bounce diagnostics (contract B0, remove in B5).
+// Categories only: cookie presence, user presence, role, disabled,
+// response status + redirect pathname. NEVER cookie/token values.
+// Note: EmDash auth middleware runs before this one, so a bounced
+// admin request never reaches here; its absence next to a login-page
+// line with session_cookie=present is itself the signal, paired with
+// the driver outcome log in src/lib/d1-session-driver.ts.
+const B0_AUTH_PATH = /^\/_emdash\/(admin|api\/auth)(\/|$)/;
+function b0Log(stage: string, fields: Record<string, unknown>): void {
+  console.log(`[b0-auth] ${stage} ${JSON.stringify(fields)}`);
+}
+
 export const onRequest = defineMiddleware(async (context, next) => {
   const { pathname } = context.url;
-  const user = (context.locals as { user?: { role?: number } }).user;
+  const user = (context.locals as { user?: { role?: number; disabled?: boolean } }).user;
+  const b0 = B0_AUTH_PATH.test(pathname);
+  if (b0) {
+    b0Log("middleware-in", {
+      path: pathname, method: context.request.method,
+      session_cookie: context.cookies.get("astro-session") ? "present" : "absent",
+      user: user ? "present" : "absent",
+      role: user?.role ?? null, disabled: user?.disabled ?? null,
+    });
+  }
   const secure = context.url.protocol === "https:";
   // Logout clears every intent cookie server-side (they are httpOnly,
   // so client JS cannot): the next person on a shared device must not
@@ -97,6 +118,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
     }
   }
   if (user?.role === SUBSCRIBER_ROLE && ADMIN_HTML.test(pathname) && !AUTH_PAGES.test(pathname)) {
+    if (b0) b0Log("middleware-out", { path: pathname, status: 302, reason: "subscriber-admin-bounce" });
     return context.redirect(COMMUNITY_PATH, 302);
   }
   const response = await next();
@@ -147,6 +169,17 @@ export const onRequest = defineMiddleware(async (context, next) => {
     response.headers.set("X-Content-Type-Options", "nosniff");
     response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
     response.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  }
+  if (b0) {
+    const location = response.headers.get("Location");
+    let redirectPath: string | null = null;
+    if (location) {
+      try { redirectPath = new URL(location, context.url).pathname; } catch { redirectPath = "unparseable"; }
+    }
+    b0Log("middleware-out", {
+      path: pathname, status: response.status, redirect_path: redirectPath,
+      set_cookie: response.headers.has("Set-Cookie") ? "present" : "absent",
+    });
   }
   return response;
 });

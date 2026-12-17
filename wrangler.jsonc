@@ -4,6 +4,16 @@
 	"main": "./src/worker.ts",
 	"compatibility_date": "2026-02-24",
 	"compatibility_flags": ["nodejs_compat"],
+	// Member auth (Better Auth) B1 dark spike: flag OFF ("0") until the
+	// ba_* migration is applied and secrets are set per environment.
+	// Secrets are Worker secrets, names only here (never values):
+	// BETTER_AUTH_SECRET, MEMBER_GOOGLE_CLIENT_ID,
+	// MEMBER_GOOGLE_CLIENT_SECRET, TURNSTILE_SECRET_KEY
+	// (or the already-provisioned EMDASH_TURNSTILE_SECRET_KEY).
+	"vars": {
+		"MEMBER_AUTH_ENABLED": "0",
+		"BETTER_AUTH_URL": "https://dev.ilhamsafari.com",
+	},
 	// Workers Cache in front of the Worker (Astro route cache provider
 	// also writes this into generated config; explicit here because
 	// deploys use this file + custom src/worker.ts entrypoint).
@@ -66,6 +76,11 @@
 	"env": {
 		"staging": {
 			"name": "ilhamsafaricom-staging",
+			// Member auth dark (B1): see top-level vars note for secret names.
+			"vars": {
+				"MEMBER_AUTH_ENABLED": "0",
+				"BETTER_AUTH_URL": "https://dev.ilhamsafari.com",
+			},
 			"cache": { "enabled": true },
 			"observability": {
 				"enabled": true,
@@ -108,6 +123,12 @@
 			// zone Redirect Rule; workers.dev stays off so the host-only
 			// session cookie can never be minted on a second hostname.
 			"workers_dev": false,
+			// Member auth dark (B1): flag stays "0" in production until the
+			// production deploy contract turns it on; secret names at top.
+			"vars": {
+				"MEMBER_AUTH_ENABLED": "0",
+				"BETTER_AUTH_URL": "https://ilhamsafari.com",
+			},
 			"cache": { "enabled": true },
 			"observability": {
 				"enabled": true,
