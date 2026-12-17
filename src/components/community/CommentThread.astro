@@ -83,7 +83,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
               </p>
               {c.deleted_at
                 ? <p class="comment__deleted">This comment was deleted.</p>
-                : <RichBody class="comment__body" body={c.body} pt={c.body_pt} raw={c.body} rawPt={c.body_pt} />}
+                : <RichBody class="comment__body" youtube="facade" body={c.body} pt={c.body_pt} raw={c.body} rawPt={c.body_pt} />}
               {!c.deleted_at && (
                 <div class="comment__actions">
                   <button type="button" class:list={["comment__action", "comment__like", { "is-liked": c.liked_by_me === 1 }]}
@@ -132,7 +132,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
                         </p>
                         {r.deleted_at
                           ? <p class="comment__deleted">This comment was deleted.</p>
-                          : <RichBody class="comment__body" body={r.body} pt={r.body_pt} raw={r.body} rawPt={r.body_pt} />}
+                          : <RichBody class="comment__body" youtube="facade" body={r.body} pt={r.body_pt} raw={r.body} rawPt={r.body_pt} />}
                         {!r.deleted_at && (
                           <div class="comment__actions">
                             <button type="button" class:list={["comment__action", "comment__like", { "is-liked": r.liked_by_me === 1 }]}

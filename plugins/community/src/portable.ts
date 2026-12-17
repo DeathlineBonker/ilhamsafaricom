@@ -1262,6 +1262,7 @@ export function renderPortableHtml(pt: PortableText, opts?: PortableRenderOption
             out += `<span class="pt-youtube"><iframe ` +
               `src="https://www.youtube-nocookie.com/embed/${b.videoId}" ` +
               `title="YouTube video" loading="lazy" allowfullscreen ` +
+              `allow="accelerometer; autoplay; encrypted-media; picture-in-picture" ` +
               `referrerpolicy="strict-origin-when-cross-origin"></iframe></span>`;
           }
         }
