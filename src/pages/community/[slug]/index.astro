@@ -248,6 +248,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
                 <input type="checkbox" name="email_members" /> Email members (announcement)
               </label>
             )}
+            <button type="button" id="composer-image" class="composer__image" aria-label="Add image">▣ Image</button>
             <span class="composer__actions">
               <button type="button" id="composer-cancel" class="composer__cancel">Cancel</button>
               <button type="submit">Post</button>
@@ -515,6 +516,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
     clearComposer();
   };
   document.getElementById("composer-cancel")?.addEventListener("click", collapseComposer);
+  document.getElementById("composer-image")?.addEventListener("click", async () => { (await ensureEditor())?.command("image"); });
   let sending = false;
   form?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -647,7 +649,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   .composer__cat button { min-height: 44px; background: none; border: 0; color: #2563eb; font: inherit; font-weight: 650; cursor: pointer; }
   .form-note { font-size: 13px; opacity: 0.75; }
   .pills-row { display: flex; flex-wrap: nowrap; gap: 10px; align-items: center; margin-bottom: 18px; }
-  .sort-menu{position:relative;margin-left:auto} .sort-menu summary{list-style:none;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:50%} .sort-menu summary::-webkit-details-marker{display:none} .sort-menu summary:hover{background:color-mix(in srgb,currentColor 8%,transparent)} .sort-menu .sort{position:absolute;right:0;top:44px;z-index:30;flex-direction:column;min-width:150px;padding:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:12px;background:var(--color-surface,#fff);box-shadow:0 12px 32px rgb(0 0 0/.14)} .pills { display: flex; flex-wrap: nowrap; gap: 8px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; } .pills::-webkit-scrollbar{display:none} .pills .cm-pill{flex:none} .sort{flex:none;margin-left:auto}
+  .sort-menu{position:relative;margin-left:auto} .sort-menu summary{list-style:none;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:50%} .sort-menu summary::-webkit-details-marker{display:none} .sort-menu summary:hover{background:color-mix(in srgb,currentColor 8%,transparent)} .sort-menu .sort{position:absolute;right:0;top:44px;z-index:30;flex-direction:column;min-width:150px;padding:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:12px;background:var(--color-surface,#fff);box-shadow:0 12px 32px rgb(0 0 0/.14)} .pills { display: flex; flex-wrap: nowrap; gap: 8px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding: 2px 28px 2px 2px; scroll-padding-right: 28px; mask-image: linear-gradient(to right, black calc(100% - 28px), transparent); -webkit-mask-image: linear-gradient(to right, black calc(100% - 28px), transparent); } .pills::-webkit-scrollbar{display:none} .pills .cm-pill{flex:none} .sort{flex:none;margin-left:auto}
   .sort { display: flex; gap: 4px; }
   .sort a { padding: 6px 12px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: inherit; text-decoration: none; opacity: 0.65; }
   .sort a.is-active { background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface)); color: var(--color-text); opacity: 1; }
