@@ -15,7 +15,7 @@ const community = (visibility = "public", join_mode = "open") => ({
 });
 
 const caller = (over: Partial<Caller> = {}): Caller => ({
-  userId: "u1",
+  userId: "u1", personId: "u1", emdashUserId: "u1",
   role: 10,
   staff: false,
   community: community(),

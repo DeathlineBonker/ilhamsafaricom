@@ -34,6 +34,9 @@ const STAGE2 = [
   "create_quest", "create_category", "create_announcement_draft",
 ];
 const STAGE3 = ["preview_sensitive_action", "confirm_sensitive_action"];
+// Approval polling (staff read own, owner reads all; decide is
+// Manage-only, no MCP approve tool).
+const APPROVAL = ["list_approval_requests", "get_approval_request"];
 // P0-C classroom staff tools (contract production deploy §P0-C).
 const CLASSROOM_READ = ["list_courses_admin", "get_course_admin"];
 const CLASSROOM_WRITE = [
@@ -46,14 +49,14 @@ const CLASSROOM_WRITE = [
 const CLASSROOM = [...CLASSROOM_READ, ...CLASSROOM_WRITE];
 
 describe("mcp write tool declarations (Stages 1-3)", () => {
-  test("exactly 7 member + 7 staff + 16 classroom + 2 sensitive tools, merged with reads", () => {
+  test("exactly 7 member + 7 staff + 16 classroom + 2 sensitive + 2 approval tools, merged with reads", () => {
     expect(Object.keys(memberWriteHandlers).sort()).toEqual([...STAGE1].sort());
     expect(Object.keys(staffWriteHandlers).sort()).toEqual([...STAGE2].sort());
     expect(Object.keys(staffReadHandlers).sort()).toEqual([...CLASSROOM_READ].sort());
     expect(Object.keys(classroomWriteHandlers).sort()).toEqual([...CLASSROOM_WRITE].sort());
     expect(Object.keys(sensitiveHandlers).sort()).toEqual([...STAGE3].sort());
     const tools = writeTools() as Record<string, any>;
-    expect(Object.keys(tools)).toHaveLength(32);
+    expect(Object.keys(tools)).toHaveLength(34);
     expect(Object.keys(memberReadTools())).toHaveLength(22);
     for (const [name, tool] of Object.entries(tools)) {
       expect(tool.route).toBe(`mcp/${name}`);
@@ -73,14 +76,15 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     for (const t of STAGE1)
       expect(writePermissions[t as keyof typeof writePermissions])
         .toBe("content:read");
-    for (const t of [...STAGE2, ...CLASSROOM])
+    for (const t of [...STAGE2, ...CLASSROOM, ...APPROVAL])
       expect(writePermissions[t as keyof typeof writePermissions])
         .toBe("content:create");
-    for (const t of STAGE3)
-      expect(writePermissions[t as keyof typeof writePermissions])
-        .toBe("plugins:manage");
+    // Staff preview creates an owner-approval request, so preview is
+    // staff-callable; confirm (owner token) stays Admin.
+    expect(writePermissions.preview_sensitive_action).toBe("content:create");
+    expect(writePermissions.confirm_sensitive_action).toBe("plugins:manage");
     const routes = writeRoutes() as Record<string, any>;
-    expect(Object.keys(routes)).toHaveLength(32);
+    expect(Object.keys(routes)).toHaveLength(34);
     for (const [route, def] of Object.entries(routes)) {
       const tool = route.replace("mcp/", "");
       expect(def.permission).toBe(
@@ -114,6 +118,8 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     // Preview executes nothing; confirm runs the sensitive action.
     expect(writeDestructive.preview_sensitive_action).toBe(false);
     expect(writeDestructive.confirm_sensitive_action).toBe(true);
+    for (const t of APPROVAL)
+      expect(writeDestructive[t as keyof typeof writeDestructive]).toBe(false);
   });
 
   test("no schema accepts an actor identity input", () => {
@@ -150,6 +156,8 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       duplicate_lesson: { lesson_id: "l1" },
       preview_sensitive_action: { action: "revoke_tier", payload: { user_id: "u2" } },
       confirm_sensitive_action: { confirm_token: "a".repeat(64) },
+      list_approval_requests: { status: "pending" },
+      get_approval_request: { approval_request_id: "a1" },
     };
     for (const [tool, input] of Object.entries(valid)) {
       const schema = writeSchemas[tool as keyof typeof writeSchemas];
@@ -184,12 +192,16 @@ describe("mcp write gates and audit", () => {
     expect(g).toContain("!isStaffRole(c.role)");
     expect(g).toContain("export async function assertOwnerCaller");
     expect(g).toContain("!isAdminRole(c.role)");
-    expect(g).toContain("currentOwnerId()");
+    expect(g).toContain("currentOwnerId(");
     const w = writeSrc();
     expect(w).toContain("assertActiveMemberCaller(c)");
     expect(w).toContain("assertStaffCaller(c)");
-    // Both sensitive steps re-check owner authority.
-    expect(sensitiveSrc().match(/assertOwnerCaller\(c\)/g)).toHaveLength(2);
+    // Confirm re-checks owner authority (staff confirm forbidden);
+    // preview is staff-gated and branches owner-token vs staff
+    // approval request.
+    expect(sensitiveSrc().match(/assertOwnerCaller\(c\)/g)).toHaveLength(1);
+    expect(sensitiveSrc()).toContain("assertStaffCaller(c)");
+    expect(sensitiveSrc()).toContain("createApprovalRequest({");
   });
 
   test("every write audit-logs mcp.<tool> with via=mcp", () => {
@@ -197,11 +209,15 @@ describe("mcp write gates and audit", () => {
     expect(w).toContain('detail = "via=mcp"');
     expect(w).toContain("logAdmin(c.userId, `mcp.${tool}`, target, detail, reason)");
     // 14 stage 1+2 + 14 classroom handlers each audit executed
-    // writes; confirm previews audit via confirmStep; 2 sensitive
-    // handlers audit.
+    // writes; confirm previews audit via confirmStep; approval
+    // requests audit from confirmStep + gateAuthorityStep.
     expect(w.match(/auditMcp\(c, "/g)).toHaveLength(28);
     expect(w).toContain('"via=mcp preview"');
-    expect(sensitiveSrc().match(/auditMcp\(c, "/g)).toHaveLength(2);
+    expect(w).toContain('"via=mcp approval_requested"');
+    // Sensitive: staff preview, owner preview, confirm, and the
+    // approval executor each audit.
+    expect(sensitiveSrc().match(/auditMcp\(c, "/g)).toHaveLength(3);
+    expect(sensitiveSrc().match(/auditMcp\(caller, "/g)).toHaveLength(1);
     expect(sensitiveSrc()).toContain('"preview_sensitive_action"');
     expect(sensitiveSrc()).toContain('"confirm_sensitive_action"');
   });
@@ -231,7 +247,7 @@ describe("mcp write gates and audit", () => {
 describe("mcp sensitive two-step confirmation", () => {
   test("schema v30 table: hashed token, expiry, single-use claim", () => {
     const schema = src("plugins/community/src/schema.ts");
-    expect(schema).toContain("SCHEMA_VERSION = 36");
+    expect(schema).toContain("SCHEMA_VERSION = 37");
     expect(schema).toContain("CREATE TABLE IF NOT EXISTS community_mcp_confirmations");
     expect(schema).toContain("token_hash TEXT NOT NULL");
     expect(schema).toContain("payload_hash TEXT NOT NULL");
@@ -343,15 +359,19 @@ describe("mcp classroom staff tools (P0-C)", () => {
       { gate_tier: null, gate_level: 0, gate_mode: "inherit" })).toBe(false);
   });
 
-  test("staff are rejected for owner-class confirm before any token exists", () => {
+  test("staff get an approval request for owner-class, before any token exists", () => {
     const w = writeSrc();
     const step = w.slice(w.indexOf("async function confirmStep"));
-    // Authority check precedes token issue and token claim.
+    // Authority check + approval request precede token issue/claim:
+    // staff never receive a confirm token for owner-class actions.
     expect(step.indexOf("isOwnerCaller(c)"))
       .toBeLessThan(step.indexOf("issueConfirmation("));
     expect(step.indexOf("isOwnerCaller(c)"))
       .toBeLessThan(step.indexOf("claimClassroomConfirmation("));
-    expect(step).toContain("Only the community owner can do this");
+    expect(step.indexOf("createApprovalRequest({"))
+      .toBeLessThan(step.indexOf("issueConfirmation("));
+    expect(step).toContain("requires_owner_approval: true");
+    expect(step).toContain("Owner must approve in Manage");
     // Current OR new paid/level gate triggers owner class on both
     // gate tools (removing a paid gate is also a business decision).
     expect(w).toContain("gateNeedsOwnerConfirm(existing)");

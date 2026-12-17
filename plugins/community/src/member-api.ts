@@ -11,8 +11,8 @@ export type CommunityApiPath =
   | "/api/community/shell?part=bell"
   | "/api/community/shell?part=settings"
   | "/api/community/upload"
-  | "/_emdash/api/plugins/community/tiers"
-  | "/_emdash/api/plugins/community/events";
+  | "/api/community/manage/tiers"
+  | "/api/community/manage/events";
 
 export function api(path: CommunityApiPath, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);

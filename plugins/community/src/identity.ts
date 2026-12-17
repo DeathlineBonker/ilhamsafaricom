@@ -1,0 +1,542 @@
+// Identity link + resolver (Better Auth contract B2, §3–§5; audit
+// amendment §4 "wajib sebelum B2"). One person, two auth doors:
+// Better Auth (member, all tiers) and EmDash (internal team). Each
+// door's user id is an alias in community_identity_links pointing at
+// the canonical person_id the community domain already keys on
+// (memberships, tiers, gates, payment buyer). Existing people keep
+// person_id = their EmDash user id, so no domain row ever moves.
+//
+// Linking rules are contract §4, not improvisation:
+// - verified-email auto-link only on an exact case-insensitive match
+//   against the membership email with exactly ONE candidate person;
+// - staff elevation NEVER from email alone: a person who is staff
+//   (a staff membership role or the explicit owner) can only gain
+//   a Better Auth link through the both-sessions ceremony or owner
+//   approval, otherwise a Better Auth signup with a staff email would
+//   inherit staff rights through the provisioned EmDash link;
+// - links are written only from server-side authenticated sessions,
+//   never from client input; a client-supplied person_id is ignored
+//   by construction (no function here accepts one from a request).
+import { COMMUNITY_ID, SUBSCRIBER_ROLE, isStaffRole } from "./constants";
+import { avatarUrlFromIdentity } from "./rules";
+import type { D1DatabaseLike } from "./schema";
+import { currentOwnerId, getDb } from "./store";
+
+export type IdentityProvider = "better-auth" | "emdash";
+export type LinkMethod =
+  | "verified-email" | "both-sessions" | "owner-approved" | "created";
+
+export interface IdentityLink {
+  person_id: string;
+  provider: IdentityProvider;
+  provider_user_id: string;
+  email_at_link: string;
+  link_method: LinkMethod;
+  created_at: string;
+}
+
+/** EmDash session user (locals.user / ctx.user shape). */
+export interface EmDashIdentity {
+  id: string;
+  email?: string | null;
+  name?: string | null;
+  role?: number | null;
+  disabled?: boolean | number | null;
+  avatarUrl?: string | null;
+  image?: unknown;
+}
+
+/** Better Auth session user (auth.api.getSession().user shape). */
+export interface BetterAuthIdentity {
+  id: string;
+  email?: string | null;
+  name?: string | null;
+  image?: string | null;
+  emailVerified?: boolean | number | null;
+}
+
+/** The one viewer shape (contract §3, mirrors src/env.d.ts). */
+export interface ResolvedPerson {
+  personId: string;
+  email: string;
+  name: string;
+  avatarUrl: string | null;
+  /** Better Auth session present (member door). */
+  member: { baUserId: string } | null;
+  /** Staff identity: live EmDash staff session, or a verified EmDash
+   *  link whose EmDash user row still carries a staff role. */
+  staff: { emdashUserId: string; role: number } | null;
+  /** Existing role semantics (constants predicates): admin / staff / member / anon. */
+  effectiveRole: number;
+}
+
+export class IdentityLinkError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const nowIso = () => new Date().toISOString();
+export const normalizeEmail = (email: string | null | undefined): string =>
+  (email ?? "").trim().toLowerCase();
+
+async function dbOr(db?: D1DatabaseLike): Promise<D1DatabaseLike> {
+  return db ?? (await getDb());
+}
+
+const isMissingTable = (e: unknown): boolean =>
+  e instanceof Error && /no such table/i.test(e.message);
+
+// ---------- Audit (community_auth_audit, starts at B2) ----------
+
+/** Append one auth audit event. Best-effort by design: an audit write
+ *  failure (e.g. table not yet migrated on a parallel deploy) must
+ *  never break sign-in or linking, but it is logged by category so a
+ *  silently dead audit trail is visible in Worker logs. Detail must
+ *  never carry emails, tokens, or cookie values — reasons only. */
+export async function auditAuthEvent(
+  event: {
+    event: string;
+    personId?: string | null;
+    actorPersonId?: string | null;
+    detail?: string;
+  },
+  db?: D1DatabaseLike,
+): Promise<boolean> {
+  try {
+    const database = await dbOr(db);
+    await database.prepare(
+      `INSERT INTO community_auth_audit
+         (id, person_id, actor_person_id, event, detail, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).bind(
+      crypto.randomUUID(), event.personId ?? null,
+      event.actorPersonId ?? null, event.event,
+      (event.detail ?? "").slice(0, 500), nowIso(),
+    ).run();
+    return true;
+  } catch (e) {
+    console.error(
+      `[identity] auth audit write failed: ${e instanceof Error ? e.name : "unknown"}`,
+    );
+    return false;
+  }
+}
+
+// ---------- Link lookup ----------
+
+/** One link by door + door user id. A missing table (pre-v37 database
+ *  during a parallel deploy) reads as "no link", never a crash: the
+ *  legacy EmDash path must keep working exactly as before B2. */
+export async function findIdentityLink(
+  provider: IdentityProvider, providerUserId: string, db?: D1DatabaseLike,
+): Promise<IdentityLink | null> {
+  if (!providerUserId) return null;
+  try {
+    const database = await dbOr(db);
+    const row = await database.prepare(
+      `SELECT person_id, provider, provider_user_id, email_at_link,
+              link_method, created_at
+         FROM community_identity_links
+        WHERE provider = ? AND provider_user_id = ?`,
+    ).bind(provider, providerUserId).first<IdentityLink>();
+    return row ?? null;
+  } catch (e) {
+    if (isMissingTable(e)) return null;
+    throw e;
+  }
+}
+
+export async function linksForPerson(
+  personId: string, db?: D1DatabaseLike,
+): Promise<IdentityLink[]> {
+  if (!personId) return [];
+  try {
+    const database = await dbOr(db);
+    const rows = await database.prepare(
+      `SELECT person_id, provider, provider_user_id, email_at_link,
+              link_method, created_at
+         FROM community_identity_links WHERE person_id = ?`,
+    ).bind(personId).all<IdentityLink>();
+    return rows.results ?? [];
+  } catch (e) {
+    if (isMissingTable(e)) return [];
+    throw e;
+  }
+}
+
+export const personIdForProvider = async (
+  provider: IdentityProvider, providerUserId: string, db?: D1DatabaseLike,
+): Promise<string | null> =>
+  (await findIdentityLink(provider, providerUserId, db))?.person_id ?? null;
+
+export const personIdForEmDash = (
+  emdashUserId: string, db?: D1DatabaseLike,
+): Promise<string | null> => personIdForProvider("emdash", emdashUserId, db);
+
+export const personIdForBetterAuth = (
+  baUserId: string, db?: D1DatabaseLike,
+): Promise<string | null> => personIdForProvider("better-auth", baUserId, db);
+
+/** Insert one link, idempotently. Returns the resulting link, or null
+ *  when a conflicting link already exists (this door id belongs to a
+ *  different person, or the person already has a different id on this
+ *  door) — conflicts are never overwritten, they are merge-manual
+ *  territory (contract §8). */
+async function insertLink(
+  link: {
+    personId: string; provider: IdentityProvider; providerUserId: string;
+    email: string; method: LinkMethod;
+  },
+  db: D1DatabaseLike,
+): Promise<IdentityLink | null> {
+  await db.prepare(
+    `INSERT OR IGNORE INTO community_identity_links
+       (person_id, provider, provider_user_id, email_at_link, link_method, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).bind(
+    link.personId, link.provider, link.providerUserId,
+    normalizeEmail(link.email), link.method, nowIso(),
+  ).run();
+  const row = await findIdentityLink(link.provider, link.providerUserId, db);
+  return row && row.person_id === link.personId ? row : null;
+}
+
+// ---------- Provisioning existing people ----------
+
+/** Provision EmDash links for everyone who already exists: every
+ *  membership (any status — identity exists even when banned/left;
+ *  the membership gate still decides access) plus the explicit owner,
+ *  with person_id = EmDash user id. This is what gives the Muse MCP
+ *  staff account its identity mapping before cutover (audit §0.3):
+ *  its membership row provisions it, no mailbox or BA login needed.
+ *  Idempotent (INSERT OR IGNORE); returns how many links were new. */
+export async function provisionExistingEmDashLinks(
+  db?: D1DatabaseLike,
+): Promise<number> {
+  const database = await dbOr(db);
+  const now = nowIso();
+  const fromMemberships = await database.prepare(
+    `INSERT OR IGNORE INTO community_identity_links
+       (person_id, provider, provider_user_id, email_at_link, link_method, created_at)
+     SELECT user_id, 'emdash', user_id, lower(email), 'created', ?
+       FROM community_memberships WHERE community_id = ?`,
+  ).bind(now, COMMUNITY_ID).run() as { meta?: { changes?: number } };
+  const ownerId = await currentOwnerId(database);
+  let ownerInserted = 0;
+  if (ownerId) {
+    const res = await database.prepare(
+      `INSERT OR IGNORE INTO community_identity_links
+         (person_id, provider, provider_user_id, email_at_link, link_method, created_at)
+       VALUES (?, 'emdash', ?, COALESCE(
+         (SELECT lower(email) FROM community_memberships
+           WHERE community_id = ? AND user_id = ?), ''), 'created', ?)`,
+    ).bind(ownerId, ownerId, COMMUNITY_ID, ownerId, now).run() as
+      { meta?: { changes?: number } };
+    ownerInserted = res.meta?.changes ?? 0;
+  }
+  const inserted = (fromMemberships.meta?.changes ?? 0) + ownerInserted;
+  if (inserted > 0)
+    await auditAuthEvent({
+      event: "identity.provision-existing",
+      detail: `links=${inserted}`,
+    }, database);
+  return inserted;
+}
+
+// ---------- Verified-email auto-link (existing member, §4.2) ----------
+
+export type VerifiedEmailLinkResult =
+  | { linked: true; personId: string; alreadyLinked: boolean }
+  | {
+      linked: false;
+      reason:
+        | "unverified-email" | "no-candidate" | "ambiguous"
+        | "staff-requires-ceremony" | "conflict";
+    };
+
+/** Link a Better Auth user to an existing person when the BA email is
+ *  verified (Google verified / magic link proved mailbox ownership)
+ *  and matches exactly one membership email, case-insensitively.
+ *  Anything else — unverified, no match, more than one candidate, or
+ *  a staff/owner person — creates NO link (contract §4.3/§4.4); the
+ *  person enters as a new person and merging is owner-manual. */
+export async function linkBetterAuthVerifiedEmail(
+  baUser: BetterAuthIdentity, db?: D1DatabaseLike,
+): Promise<VerifiedEmailLinkResult> {
+  const database = await dbOr(db);
+  const existing = await findIdentityLink("better-auth", baUser.id, database);
+  if (existing)
+    return { linked: true, personId: existing.person_id, alreadyLinked: true };
+  const email = normalizeEmail(baUser.email);
+  if (!email || !(baUser.emailVerified === true || baUser.emailVerified === 1)) {
+    await auditAuthEvent({
+      event: "identity.link-refused", detail: "verified-email:unverified-email",
+    }, database);
+    return { linked: false, reason: "unverified-email" };
+  }
+  const candidates = await database.prepare(
+    `SELECT user_id, staff_role FROM community_memberships
+      WHERE community_id = ? AND email <> '' AND lower(email) = ?`,
+  ).bind(COMMUNITY_ID, email).all<{ user_id: string; staff_role: number }>();
+  const rows = candidates.results ?? [];
+  const personIds = [...new Set(rows.map((r) => r.user_id))];
+  if (personIds.length === 0) {
+    await auditAuthEvent({
+      event: "identity.link-refused", detail: "verified-email:no-candidate",
+    }, database);
+    return { linked: false, reason: "no-candidate" };
+  }
+  if (personIds.length > 1) {
+    await auditAuthEvent({
+      event: "identity.link-refused", detail: "verified-email:ambiguous",
+    }, database);
+    return { linked: false, reason: "ambiguous" };
+  }
+  const personId = personIds[0];
+  // Staff elevation never from email alone (§4.4): the provisioned
+  // EmDash link would let this BA session resolve staff rights.
+  const isStaffPerson = rows.some((r) => isStaffRole(r.staff_role))
+    || personId === (await currentOwnerId(database));
+  if (isStaffPerson) {
+    await auditAuthEvent({
+      event: "identity.link-refused", personId,
+      detail: "verified-email:staff-requires-ceremony",
+    }, database);
+    return { linked: false, reason: "staff-requires-ceremony" };
+  }
+  const link = await insertLink({
+    personId, provider: "better-auth", providerUserId: baUser.id,
+    email, method: "verified-email",
+  }, database);
+  if (!link) {
+    await auditAuthEvent({
+      event: "identity.link-refused", personId,
+      detail: "verified-email:conflict",
+    }, database);
+    return { linked: false, reason: "conflict" };
+  }
+  await auditAuthEvent({
+    event: "identity.linked", personId, actorPersonId: personId,
+    detail: "better-auth:verified-email",
+  }, database);
+  return { linked: true, personId, alreadyLinked: false };
+}
+
+/** Ensure a Better Auth user has a person (contract §4.1/§4.2): the
+ *  existing link if any, else the verified-email link to an existing
+ *  member, else a brand-new person_id with link_method='created'.
+ *  Membership itself is NOT created here — joining stays the explicit
+ *  JOIN GROUP click. A staff-email signup lands here as a new member
+ *  person (no staff rights), exactly as §4.4 requires. */
+export async function ensureBetterAuthPerson(
+  baUser: BetterAuthIdentity, db?: D1DatabaseLike,
+): Promise<{ personId: string; created: boolean }> {
+  const database = await dbOr(db);
+  const existing = await personIdForBetterAuth(baUser.id, database);
+  if (existing) return { personId: existing, created: false };
+  const verified = await linkBetterAuthVerifiedEmail(baUser, database);
+  if (verified.linked) return { personId: verified.personId, created: false };
+  const personId = crypto.randomUUID();
+  const link = await insertLink({
+    personId, provider: "better-auth", providerUserId: baUser.id,
+    email: baUser.email ?? "", method: "created",
+  }, database);
+  if (!link) {
+    // Lost a race with a concurrent first sign-in: use the winner.
+    const winner = await personIdForBetterAuth(baUser.id, database);
+    if (winner) return { personId: winner, created: false };
+    throw new IdentityLinkError(
+      "IDENTITY_LINK_CONFLICT",
+      "This account could not be linked. Contact the community owner.",
+    );
+  }
+  await auditAuthEvent({
+    event: "identity.person-created", personId, actorPersonId: personId,
+    detail: "better-auth:created",
+  }, database);
+  return { personId, created: true };
+}
+
+// ---------- Staff ceremony + owner approval (§5) ----------
+
+/** Both-sessions ceremony: the same browser holds an EmDash staff
+ *  session AND a Better Auth session, and the server verifies both
+ *  emails are the same. Writes whichever link is missing with
+ *  link_method='both-sessions'. Different emails are refused (the
+ *  owner-approved path exists for that), and two links already
+ *  pointing at different people are a manual merge, never an
+ *  overwrite. Returns the canonical person_id. */
+export async function linkBothSessions(
+  input: { emdashUser: EmDashIdentity; baUser: BetterAuthIdentity },
+  db?: D1DatabaseLike,
+): Promise<{ personId: string }> {
+  const database = await dbOr(db);
+  const emdashEmail = normalizeEmail(input.emdashUser.email);
+  const baEmail = normalizeEmail(input.baUser.email);
+  if (!emdashEmail || !baEmail || emdashEmail !== baEmail)
+    throw new IdentityLinkError(
+      "IDENTITY_EMAIL_MISMATCH",
+      "Both sessions must use the same email to link team access.",
+    );
+  const [emdashLink, baLink] = await Promise.all([
+    findIdentityLink("emdash", input.emdashUser.id, database),
+    findIdentityLink("better-auth", input.baUser.id, database),
+  ]);
+  if (emdashLink && baLink && emdashLink.person_id !== baLink.person_id)
+    throw new IdentityLinkError(
+      "IDENTITY_PERSON_CONFLICT",
+      "These accounts belong to different people. Ask the owner to merge them.",
+    );
+  const personId = emdashLink?.person_id ?? baLink?.person_id
+    ?? input.emdashUser.id;
+  const writes: Array<Parameters<typeof insertLink>[0]> = [];
+  if (!emdashLink) writes.push({
+    personId, provider: "emdash", providerUserId: input.emdashUser.id,
+    email: emdashEmail, method: "both-sessions",
+  });
+  if (!baLink) writes.push({
+    personId, provider: "better-auth", providerUserId: input.baUser.id,
+    email: baEmail, method: "both-sessions",
+  });
+  for (const write of writes) {
+    if (!(await insertLink(write, database)))
+      throw new IdentityLinkError(
+        "IDENTITY_LINK_CONFLICT",
+        "These accounts could not be linked. Ask the owner to merge them.",
+      );
+  }
+  if (writes.length)
+    await auditAuthEvent({
+      event: "identity.linked", personId, actorPersonId: personId,
+      detail: `both-sessions:${writes.map((w) => w.provider).join(",")}`,
+    }, database);
+  return { personId };
+}
+
+/** Owner-approved link: the explicit community owner attaches a door
+ *  id to a person by hand. This is the provisioning path for service
+ *  accounts that cannot run the ceremony (e.g. the Muse MCP staff
+ *  account if it ever lacks a membership) and for staff whose two
+ *  doors use different emails. Actor must BE the explicit owner
+ *  (community.owner_user_id) — admin role alone is not enough. */
+export async function ownerApprovedLink(
+  input: {
+    actorPersonId: string; personId: string; provider: IdentityProvider;
+    providerUserId: string; email?: string;
+  },
+  db?: D1DatabaseLike,
+): Promise<{ personId: string }> {
+  const database = await dbOr(db);
+  const ownerId = await currentOwnerId(database);
+  if (!ownerId || input.actorPersonId !== ownerId)
+    throw new IdentityLinkError(
+      "IDENTITY_NOT_OWNER",
+      "Only the community owner can approve an identity link.",
+    );
+  const link = await insertLink({
+    personId: input.personId, provider: input.provider,
+    providerUserId: input.providerUserId, email: input.email ?? "",
+    method: "owner-approved",
+  }, database);
+  if (!link)
+    throw new IdentityLinkError(
+      "IDENTITY_LINK_CONFLICT",
+      "That account is already linked to a different person.",
+    );
+  await auditAuthEvent({
+    event: "identity.linked", personId: input.personId,
+    actorPersonId: input.actorPersonId,
+    detail: `${input.provider}:owner-approved`,
+  }, database);
+  return { personId: input.personId };
+}
+
+// ---------- Resolver (§3) ----------
+
+/** Read the linked EmDash user row (role + disabled) read-only, so a
+ *  role change or disable in EmDash applies to the community at once
+ *  without an EmDash session (§5.4). Any failure — table absent in a
+ *  test/parallel database, row deleted, column shape drift — fails
+ *  CLOSED for staff elevation (null) while the member session itself
+ *  keeps working. Writing EmDash core tables stays forbidden. */
+async function emdashStaffRole(
+  emdashUserId: string, db: D1DatabaseLike,
+): Promise<number | null> {
+  try {
+    const row = await db.prepare(
+      "SELECT role, disabled FROM users WHERE id = ?",
+    ).bind(emdashUserId).first<{ role: number; disabled: number | null }>();
+    if (!row || row.disabled) return null;
+    const role = Number(row.role ?? 0) || 0;
+    return isStaffRole(role) ? role : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Resolve whichever sessions exist into one person. Read-only: it
+ *  never writes links (ensureBetterAuthPerson / linkBothSessions own
+ *  writes), so middleware can call it on every request.
+ *
+ *  Person precedence: a live EmDash session wins (legacy behavior is
+ *  byte-identical in B2 parallel mode — person_id = EmDash id when
+ *  unlinked); otherwise the Better Auth link's person. An unlinked
+ *  Better Auth user resolves to a namespaced `better-auth:<id>`
+ *  person that cannot collide with a membership user_id: B3 must run
+ *  ensureBetterAuthPerson at sign-in before any domain use, and until
+ *  then such a viewer simply has no membership. Returns null for a
+ *  fully anonymous request. */
+export async function resolvePerson(
+  input: {
+    emdashUser?: EmDashIdentity | null;
+    baUser?: BetterAuthIdentity | null;
+  },
+  db?: D1DatabaseLike,
+): Promise<ResolvedPerson | null> {
+  const { emdashUser, baUser } = input;
+  if (!emdashUser?.id && !baUser?.id) return null;
+  const database = await dbOr(db);
+
+  let personId: string;
+  let staff: ResolvedPerson["staff"] = null;
+  if (emdashUser?.id) {
+    personId = (await personIdForEmDash(emdashUser.id, database))
+      ?? emdashUser.id;
+    const role = Number(emdashUser.role ?? 0) || 0;
+    if (isStaffRole(role) && !emdashUser.disabled)
+      staff = { emdashUserId: emdashUser.id, role };
+  } else {
+    personId = (await personIdForBetterAuth(baUser!.id, database))
+      ?? `better-auth:${baUser!.id}`;
+    // BA-only session: staff rights only through a verified EmDash
+    // link on this person, with the role read live from EmDash.
+    const emdashLink = (await linksForPerson(personId, database))
+      .find((l) => l.provider === "emdash");
+    if (emdashLink) {
+      const role = await emdashStaffRole(emdashLink.provider_user_id, database);
+      if (role !== null)
+        staff = { emdashUserId: emdashLink.provider_user_id, role };
+    }
+  }
+
+  const email = baUser?.email ?? emdashUser?.email ?? "";
+  const name = baUser?.name ?? emdashUser?.name ?? "";
+  const avatar = avatarUrlFromIdentity(baUser ?? emdashUser)
+    || avatarUrlFromIdentity(emdashUser);
+  return {
+    personId,
+    email,
+    name,
+    avatarUrl: avatar || null,
+    member: baUser?.id ? { baUserId: baUser.id } : null,
+    staff,
+    effectiveRole: staff
+      ? staff.role
+      : emdashUser?.id
+        ? Math.max(Number(emdashUser.role ?? 0) || 0, baUser?.id ? SUBSCRIBER_ROLE : 0)
+        : SUBSCRIBER_ROLE,
+  };
+}

@@ -1,0 +1,167 @@
+// Manage site door (BA B2): /api/community/manage/<route> dispatch
+// authz + caller switch guards. The EmDash plugin routes stay as the
+// admin-host door; Manage UI + members/calendar callers use the site
+// door so BA-only staff/moderators can work without an EmDash session.
+// @ts-ignore - bun:test types are supplied by Bun.
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import {
+  MANAGE_ROUTE_ACCESS,
+  MANAGE_ROUTES,
+  ManageRouteError,
+  canAccessManageRoute,
+  handleManageRoute,
+  manageErrorMessage,
+} from "../src/manage-routes";
+import type { ActorContext } from "../src/admin-team";
+
+const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
+
+const actor = (over: Partial<ActorContext> = {}): ActorContext => ({
+  userId: "u1", role: 10, isOwner: false, moderatorCategories: [], ...over,
+});
+const member = actor();
+const assignedModerator = actor({ moderatorCategories: ["cat1"] });
+const globalModerator = actor({ moderatorCategories: [""] });
+const staff = actor({ role: 20 });
+const admin = actor({ role: 50 });
+const owner = actor({ role: 10, isOwner: true });
+
+const MODERATOR_ROUTES = ["summary", "moderation", "moderate", "members"];
+const STAFF_ROUTES = [
+  "overview", "update", "categories", "tiers", "invites",
+  "classroom", "events", "quests", "resources", "approvals",
+];
+
+describe("manage site routes: access table", () => {
+  test("all 13 plugin Manage routes + approvals inbox have a site-door base gate", () => {
+    expect([...MANAGE_ROUTES].sort()).toEqual(
+      [...MODERATOR_ROUTES, ...STAFF_ROUTES].sort());
+    for (const r of MODERATOR_ROUTES)
+      expect(MANAGE_ROUTE_ACCESS[r as keyof typeof MANAGE_ROUTE_ACCESS]).toBe("moderator");
+    for (const r of STAFF_ROUTES)
+      expect(MANAGE_ROUTE_ACCESS[r as keyof typeof MANAGE_ROUTE_ACCESS]).toBe("staff");
+  });
+
+  test("overview is staff+ (plugins:manage host gate replaced), never assigned moderator", () => {
+    expect(canAccessManageRoute("overview", assignedModerator)).toBe(false);
+    expect(canAccessManageRoute("overview", globalModerator)).toBe(false);
+    expect(canAccessManageRoute("overview", member)).toBe(false);
+    expect(canAccessManageRoute("overview", staff)).toBe(true);
+    expect(canAccessManageRoute("overview", admin)).toBe(true);
+    expect(canAccessManageRoute("overview", owner)).toBe(true);
+  });
+
+  test("assigned moderator reaches moderation surfaces only", () => {
+    for (const r of MODERATOR_ROUTES)
+      expect(canAccessManageRoute(r, assignedModerator)).toBe(true);
+    for (const r of STAFF_ROUTES)
+      expect(canAccessManageRoute(r, assignedModerator)).toBe(false);
+  });
+
+  test("plain member reaches nothing; staff/admin/owner reach everything", () => {
+    for (const r of MANAGE_ROUTES) {
+      expect(canAccessManageRoute(r, member)).toBe(false);
+      expect(canAccessManageRoute(r, staff)).toBe(true);
+      expect(canAccessManageRoute(r, admin)).toBe(true);
+      expect(canAccessManageRoute(r, owner)).toBe(true);
+    }
+    expect(canAccessManageRoute("nope", owner)).toBe(false);
+  });
+});
+
+describe("manage site routes: dispatch authz (fake actor, no DB)", () => {
+  const resolve = (ctx: ActorContext) => async () => ctx;
+  const user = { id: "u1", role: 10, email: "u1@example.com" };
+
+  test("anon is 401, unknown route is 404", async () => {
+    await expect(handleManageRoute("summary", {}, null))
+      .rejects.toMatchObject({ status: 401 });
+    await expect(handleManageRoute("summary", {}, { id: "", role: 50 }))
+      .rejects.toMatchObject({ status: 401 });
+    await expect(handleManageRoute("nope", {}, user, { resolveActor: resolve(owner) }))
+      .rejects.toMatchObject({ status: 404 });
+  });
+
+  test("member is 403 on moderator and staff routes alike", async () => {
+    for (const r of ["summary", "overview", "tiers", "classroom", "members"]) {
+      const err = (await handleManageRoute(r, {}, user, { resolveActor: resolve(member) })
+        .catch((e) => e)) as ManageRouteError;
+      expect(err).toBeInstanceOf(ManageRouteError);
+      expect(err.status).toBe(403);
+    }
+  });
+
+  test("assigned moderator is 403 on overview/classroom/tiers/update", async () => {
+    for (const r of ["overview", "classroom", "tiers", "update", "invites", "events"]) {
+      const err = (await handleManageRoute(r, {}, user, { resolveActor: resolve(assignedModerator) })
+        .catch((e) => e)) as ManageRouteError;
+      expect(err).toBeInstanceOf(ManageRouteError);
+      expect(err.status).toBe(403);
+    }
+  });
+
+  test("moderator moderate with no target is a no-op success (allowed path)", async () => {
+    await expect(handleManageRoute("moderate", { action: "approve" }, user,
+      { resolveActor: resolve(assignedModerator) })).resolves.toEqual({ count: 0 });
+  });
+
+  test("staff classroom fallthrough succeeds; staff tiers money action stays owner-only", async () => {
+    await expect(handleManageRoute("classroom", { action: "list" }, { ...user, role: 20 },
+      { resolveActor: resolve(staff) })).resolves.toEqual({ ok: false });
+    await expect(handleManageRoute("tiers",
+      { action: "assign", user_id: "u2", slot: "premium", duration_days: 30 },
+      { ...user, role: 20 }, { resolveActor: resolve(staff) }))
+      .rejects.toThrow("Only the community owner can change billing/plans");
+    await expect(handleManageRoute("classroom",
+      { action: "gate.set", target: "course", target_id: "c1", gate_tier: "premium" },
+      { ...user, role: 20 }, { resolveActor: resolve(staff) }))
+      .rejects.toThrow("Only the community owner can set access gates.");
+  });
+
+  test("error surface: staff explanations pass, internals collapse", () => {
+    expect(manageErrorMessage(new Error("Only the community owner can set access gates.")))
+      .toEqual({ status: 403, message: "Only the community owner can set access gates." });
+    expect(manageErrorMessage(new Error("Email is not configured yet. Set up Mailketing first.")))
+      .toEqual({ status: 400, message: "Email is not configured yet. Set up Mailketing first." });
+    expect(manageErrorMessage(new Error("D1_ERROR: no such table: secret")))
+      .toEqual({ status: 500, message: "Request failed. Try again shortly." });
+  });
+});
+
+describe("manage site routes: callers switched, plugin door stays", () => {
+  test("admin api BASE is the site door, no plugin BASE", () => {
+    const api = src("plugins/community/src/admin/api.ts");
+    expect(api).toContain('const BASE = "/api/community/manage"');
+    expect(api).not.toContain("/_emdash/api/plugins/community");
+  });
+
+  test("member-api allowlist + members/calendar callers use site door", () => {
+    const memberApi = src("plugins/community/src/member-api.ts");
+    expect(memberApi).toContain('"/api/community/manage/tiers"');
+    expect(memberApi).toContain('"/api/community/manage/events"');
+    expect(memberApi).not.toContain("/_emdash/api/plugins/community");
+    expect(src("src/pages/community/[slug]/members.astro"))
+      .toContain('api("/api/community/manage/tiers"');
+    expect(src("src/pages/community/[slug]/calendar.astro"))
+      .toContain('api("/api/community/manage/events"');
+  });
+
+  test("site route: origin + header + viewer/legacy identity + envelope", () => {
+    const route = src("src/pages/api/community/manage/[route].ts");
+    expect(route).toContain('request.headers.get("Origin")');
+    expect(route).toContain('request.headers.get("X-EmDash-Request") !== "1"');
+    expect(route).toContain("viewer.personId");
+    expect(route).toContain("viewer.effectiveRole");
+    expect(route).toContain("fail(401");
+    expect(route).toContain("{ success: true, data }");
+    expect(route).toContain("sendViaMailketing");
+  });
+
+  test("plugin routes remain for the EmDash admin host (parallel door)", () => {
+    const plugin = src("plugins/community/src/plugin.ts");
+    expect(plugin).toContain("[SUMMARY_ROUTE]");
+    expect(plugin).toContain("[OVERVIEW_ROUTE]");
+    expect(plugin).toContain('permission: "plugins:manage"');
+  });
+});

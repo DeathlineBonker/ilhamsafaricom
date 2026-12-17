@@ -30,6 +30,9 @@ import {
   claimClassroomConfirmation, fail, gateNeedsOwnerConfirm,
   isOwnerCaller, issueConfirmation, type Caller,
 } from "./guard";
+import {
+  approvalOwnerCaller, createApprovalRequest, registerApprovalExecutor,
+} from "./approval";
 import { adminCourse } from "./member-read";
 import { checkRateLimit, getEnv, type RateLimitKind } from "../ratelimit";
 
@@ -42,17 +45,42 @@ export async function auditMcp(
 
 const reasonOf = (input: any) => String(input?.reason ?? "");
 
+/** Caller objects minted by an approval executor (owner authority,
+ *  bound to an owner-approved request in approval.ts). Object
+ *  identity cannot be forged through JSON tool input, so confirmStep
+ *  and staffGate can trust the mark: no second confirm token and no
+ *  MCP write rate limit on the owner's Manage decision. */
+const approvedExecutionCallers = new WeakSet<Caller>();
+
 /** Access-gate authority mirrors the Manage routes: staff create
  *  content, but deciding who may access it (paid tier / level gate /
- *  read-only category) is owner-only. MCP must not bypass that. */
-async function assertGateAuthority(
-  c: Caller,
-  gate: { gate_tier?: string; gate_level?: number; gate_read_only?: boolean },
-): Promise<void> {
+ *  read-only category) is an owner decision. The owner proceeds;
+ *  staff get an approval request for Manage instead of a rejection
+ *  (approval.ts), and nothing executes until the owner approves the
+ *  exact payload. Returns the pending result, or null to execute. */
+async function gateAuthorityStep(
+  c: Caller, tool: string, input: any, summary: string,
+): Promise<Record<string, unknown> | null> {
+  const gate = input as {
+    gate_tier?: string; gate_level?: number; gate_read_only?: boolean;
+  };
   const tierGate = gate.gate_tier && gate.gate_tier !== "free" && gate.gate_tier !== "member" && gate.gate_tier !== "standard";
-  if (!tierGate && !(gate.gate_level ?? 0) && !gate.gate_read_only) return;
-  if (c.userId !== (await currentOwnerId()))
-    fail("FORBIDDEN", "Only the community owner can set access gates.");
+  if (!tierGate && !(gate.gate_level ?? 0) && !gate.gate_read_only)
+    return null;
+  if (approvedExecutionCallers.has(c)) return null;
+  if (c.userId === (await currentOwnerId())) return null;
+  const request = await createApprovalRequest({
+    requestedBy: c.userId, action: tool, payload: input, summary,
+    reason: reasonOf(input),
+  });
+  await auditMcp(c, tool, `approval:${request.id}`, reasonOf(input),
+    "via=mcp approval_requested");
+  return {
+    ok: true, executed: false, requires_owner_approval: true,
+    approval_request_id: request.id, status: "pending",
+    summary, expires_at: request.expires_at,
+    next: "Owner must approve in Manage. Nothing has run yet; poll list_approval_requests for the outcome.",
+  };
 }
 
 // Same burst brake as the web API (feed.ts route): write 30/min,
@@ -72,8 +100,10 @@ async function memberGate(c: Caller, ctx: any, kind: RateLimitKind = "write"): P
 }
 
 async function staffGate(c: Caller, ctx: any): Promise<void> {
-  assertWriteScope(ctx, "staff");
   assertStaffCaller(c);
+  // Owner-approved execution from Manage is not an MCP write burst.
+  if (approvedExecutionCallers.has(c)) return;
+  assertWriteScope(ctx, "staff");
   await rateGate(c);
 }
 
@@ -201,7 +231,9 @@ export const staffWriteHandlers = {
 
   async create_event(c: Caller, input: any, ctx: any) {
     await staffGate(c, ctx);
-    await assertGateAuthority(c, input);
+    const preview = await gateAuthorityStep(c, "create_event", input,
+      `Create event "${input.title}" (${input.status ?? "draft"}) with gate ${input.gate_tier ?? "member"} level ${input.gate_level ?? 0}.`);
+    if (preview) return preview;
     const { reason: _reason, ...fields } = input;
     const out = await createEvent({ status: "draft", ...fields } as never);
     await auditMcp(c, "create_event", `event:${out.id}`, reasonOf(input));
@@ -210,7 +242,9 @@ export const staffWriteHandlers = {
 
   async create_course(c: Caller, input: any, ctx: any) {
     await staffGate(c, ctx);
-    await assertGateAuthority(c, input);
+    const preview = await gateAuthorityStep(c, "create_course", input,
+      `Create course "${input.title}" (${input.status ?? "draft"}) with gate ${input.gate_tier ?? "member"}.`);
+    if (preview) return preview;
     const out = await createCourse({
       title: input.title,
       description: input.description ?? "",
@@ -225,7 +259,9 @@ export const staffWriteHandlers = {
 
   async create_quest(c: Caller, input: any, ctx: any) {
     await staffGate(c, ctx);
-    await assertGateAuthority(c, input);
+    const preview = await gateAuthorityStep(c, "create_quest", input,
+      `Create quest "${input.title}" (${input.status ?? "draft"}) with gate ${input.gate_tier ?? "member"} level ${input.gate_level ?? 0}.`);
+    if (preview) return preview;
     const { reason: _reason, ...fields } = input;
     const out = await createQuest({ status: "draft", ...fields } as never);
     await auditMcp(c, "create_quest", `quest:${out.id}`, reasonOf(input));
@@ -234,7 +270,9 @@ export const staffWriteHandlers = {
 
   async create_category(c: Caller, input: any, ctx: any) {
     await staffGate(c, ctx);
-    await assertGateAuthority(c, input);
+    const preview = await gateAuthorityStep(c, "create_category", input,
+      `Create category "${input.label}" with gate ${input.gate_tier ?? "free"} level ${input.gate_level ?? 0}${input.gate_read_only ? ", read-only" : ""}.`);
+    if (preview) return preview;
     const categories = await createCategory(
       input.label,
       { gate_tier: input.gate_tier, gate_level: input.gate_level,
@@ -267,12 +305,15 @@ export type StaffWriteTool = keyof typeof staffWriteHandlers;
 // ---------- P0-C: staff classroom writes (permission content:create) ----------
 // Staff >=20 manage course/module/lesson content. Paid/level gate
 // decisions, status transitions on a paid-gated course, and deletes
-// of paid-gated content are owner-only behind the two-step confirm
-// (guard.ts): first call validates + returns summary + confirm_token
-// and executes NOTHING; second call repeats identical fields plus
-// confirm_token. Plain deletes (free/member content) are staff
-// two-step confirm. Every executed write audits via=mcp; previews
-// audit via=mcp preview. Same write rate limit as every MCP write.
+// of paid-gated content are owner-class: the owner runs them behind
+// the two-step confirm (guard.ts; first call validates + returns
+// summary + confirm_token and executes NOTHING, second call repeats
+// identical fields plus confirm_token), while staff create an
+// approval request the owner decides in Manage (approval.ts) and
+// execution is bound to that approved payload. Plain deletes
+// (free/member content) are staff two-step confirm. Every executed
+// write audits via=mcp; previews audit via=mcp preview. Same write
+// rate limit as every MCP write.
 
 async function requireCourse(courseId: string) {
   const course = await getCourseAdmin(courseId);
@@ -335,16 +376,30 @@ function assertCoursePtValid(input: any): void {
 }
 
 /** Two-step confirm step. Returns a preview result when nothing has
- *  executed yet, or null when the token was claimed and the caller
- *  should execute now. Owner-class actions reject staff before any
- *  token is issued or claimed. */
+ *  executed yet, or null when the caller should execute now (token
+ *  claimed, or owner-approved execution). Owner-class actions never
+ *  issue staff a token: staff create an approval request for the
+ *  owner to decide in Manage, before any token exists. */
 async function confirmStep(
   c: Caller, tool: string, input: any, target: string,
   summary: string, ownerOnly: boolean,
 ): Promise<Record<string, unknown> | null> {
-  if (ownerOnly && !(await isOwnerCaller(c)))
-    fail("FORBIDDEN",
-      "Only the community owner can do this (paid/level gate or paid-gated content). Staff can prepare the content; the owner confirms this step.");
+  if (approvedExecutionCallers.has(c)) return null;
+  if (ownerOnly && !(await isOwnerCaller(c))) {
+    const { confirm_token: _token, ...payload } = input;
+    const request = await createApprovalRequest({
+      requestedBy: c.userId, action: tool, payload, summary,
+      reason: reasonOf(input),
+    });
+    await auditMcp(c, tool, target, reasonOf(input),
+      "via=mcp approval_requested");
+    return {
+      ok: true, executed: false, requires_owner_approval: true,
+      approval_request_id: request.id, status: "pending",
+      summary, target, expires_at: request.expires_at,
+      next: "Owner must approve in Manage. Nothing has run yet; poll list_approval_requests for the outcome.",
+    };
+  }
   const { confirm_token: token, ...payload } = input;
   if (!token) {
     const issued = await issueConfirmation(c.userId, tool, payload, summary);
@@ -678,3 +733,31 @@ export const classroomWriteHandlers = {
 };
 
 export type ClassroomWriteTool = keyof typeof classroomWriteHandlers;
+
+// ---------- Approval executors (owner authority, Manage decision) ----------
+// Registered for every owner-class tool above: the four gated
+// create_* tools and the classroom gate/publish/delete tools. The
+// executor re-runs the same handler with a caller minted for the
+// approving owner (role 50; executeApproved already verified the id
+// is currentOwnerId()) and the exact approved payload, so domain
+// validation and audit are identical to the owner calling the tool.
+// The WeakSet mark skips the confirm-token step and MCP rate limit:
+// the owner's Manage approval IS the confirmation.
+const APPROVAL_EXECUTABLE_TOOLS = [
+  "create_event", "create_course", "create_quest", "create_category",
+  "update_course", "set_course_gate", "set_lesson_gate",
+  "delete_module", "create_lesson", "update_lesson", "delete_lesson",
+  "delete_course",
+] as const;
+
+for (const tool of APPROVAL_EXECUTABLE_TOOLS) {
+  registerApprovalExecutor(tool, async ({ actor, payload }) => {
+    const caller = await approvalOwnerCaller(actor);
+    approvedExecutionCallers.add(caller);
+    const { confirm_token: _token, ...input } = payload ?? {};
+    const handlers: Record<string, any> = {
+      ...staffWriteHandlers, ...classroomWriteHandlers,
+    };
+    return handlers[tool](caller, input, {});
+  });
+}

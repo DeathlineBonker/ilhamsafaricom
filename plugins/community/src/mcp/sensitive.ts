@@ -1,13 +1,17 @@
-// MCP Stage 3: owner-only sensitive actions behind a two-step
-// preview -> confirm flow. preview_sensitive_action validates the
-// payload, returns a human summary plus a single-use confirm_token
-// (stored hashed in community_mcp_confirmations, schema v30, 10-min
-// expiry, bound to actor + action + payload hash). Nothing executes
-// at preview. confirm_sensitive_action re-checks owner authority,
-// atomically claims the token, and only then runs the domain
-// function. A failed execution still consumes the token: preview
-// again for a fresh one. createSettingConfirmation does not fit here
-// (emailed visibility/join-mode changes only, string-valued changes).
+// MCP Stage 3: sensitive actions behind preview -> decision.
+// preview_sensitive_action validates the payload and returns a human
+// summary; nothing executes at preview. The owner gets a single-use
+// confirm_token (stored hashed in community_mcp_confirmations,
+// schema v30, 10-min expiry, bound to actor + action + payload hash)
+// and confirm_sensitive_action re-checks owner authority, atomically
+// claims the token, and only then runs the domain function. Staff
+// (>=20, not owner) instead create an approval request
+// (approval.ts, 72h) that the owner approves or rejects in Manage;
+// execution is bound to that approved payload and there is no MCP
+// approve tool. Confirm by staff is forbidden. A failed execution
+// still consumes the token/approval: preview again for a fresh one.
+// createSettingConfirmation does not fit here (emailed
+// visibility/join-mode changes only, string-valued changes).
 import { z } from "astro/zod";
 import { actorContext, issueSanction } from "../admin-team";
 import { formatIdr } from "../constants";
@@ -18,10 +22,14 @@ import { postGate, postImageUrlSchema } from "../rules";
 import { currentOwnerId } from "../store";
 import { assignTier, revokeTier, upsertOffer } from "../tiers";
 import {
-  assertOwnerCaller, assertWriteScope, claimConfirmation, fail,
-  findConfirmation, issueConfirmation, payloadHash, publicMember,
+  assertOwnerCaller, assertStaffCaller, assertWriteScope,
+  claimConfirmation, fail, findConfirmation, isOwnerCaller,
+  issueConfirmation, payloadHash, publicMember,
   type Caller,
 } from "./guard";
+import {
+  approvalOwnerCaller, createApprovalRequest, registerApprovalExecutor,
+} from "./approval";
 
 // One confirmation store for sensitive + classroom confirm tools
 // (guard.ts); re-exported so existing imports/tests keep working.
@@ -240,12 +248,31 @@ async function executeSensitive(
 
 export const sensitiveHandlers = {
   async preview_sensitive_action(c: Caller, input: any, ctx: any) {
-    assertWriteScope(ctx, "owner");
-    await assertOwnerCaller(c);
+    assertStaffCaller(c);
+    const owner = await isOwnerCaller(c);
+    assertWriteScope(ctx, owner ? "owner" : "staff");
     await rateGate(c);
     const action = input.action as SensitiveAction;
     const payload = sensitivePayloadSchemas[action].parse(input.payload ?? {}) as any;
     const { summary, target } = await validateAndSummarize(c, action, payload);
+    if (!owner) {
+      // Staff preview -> owner decision in Manage (approval.ts).
+      // No confirm token is issued to staff, ever.
+      const request = await createApprovalRequest({
+        requestedBy: c.userId, action: `sensitive:${action}`,
+        payload, summary, reason: String(payload.reason ?? ""),
+      });
+      await auditMcp(c, "preview_sensitive_action",
+        `${action}:${target}`, String(payload.reason ?? ""),
+        "via=mcp approval_requested");
+      return {
+        ok: true, action, summary, target, executed: false,
+        requires_owner_approval: true,
+        approval_request_id: request.id, status: "pending",
+        expires_at: request.expires_at,
+        next: "Owner must approve in Manage. Nothing has run yet; poll list_approval_requests for the outcome.",
+      };
+    }
     const { confirm_token: token, expires_at: expiresAt } =
       await issueConfirmation(c.userId, action, payload, summary);
     await auditMcp(c, "preview_sensitive_action",
@@ -291,3 +318,24 @@ export const sensitiveHandlers = {
 };
 
 export type SensitiveTool = keyof typeof sensitiveHandlers;
+
+// ---------- Approval executors (owner authority, Manage decision) ----------
+// One executor per sensitive action, keyed `sensitive:<action>`.
+// The payload is re-parsed and re-validated against live state with
+// the approving owner as caller (member state, broadcast brake, and
+// owner target checks can all change during the 72h window), then
+// the same domain function the owner confirm path runs executes.
+for (const action of SENSITIVE_ACTIONS) {
+  registerApprovalExecutor(`sensitive:${action}`,
+    async ({ actor, payload, ctx }) => {
+      const caller = await approvalOwnerCaller(actor);
+      const parsed = sensitivePayloadSchemas[action]
+        .parse(payload ?? {}) as any;
+      await validateAndSummarize(caller, action, parsed);
+      const result = await executeSensitive(caller, action, parsed, ctx);
+      await auditMcp(caller, "confirm_sensitive_action",
+        `${action}:${parsed.user_id ?? parsed.post_id ?? parsed.tier ?? ""}`,
+        String(parsed.reason ?? ""), "via=mcp approval_executed");
+      return { ok: true, action, result };
+    });
+}

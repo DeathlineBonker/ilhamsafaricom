@@ -9,6 +9,8 @@ import {
   type LessonRow, type ModuleRow, type PostRow, type CommentRow,
 } from "../rules";
 import { currentOwnerId, getCommunityBySlug, getDb, membershipStatus } from "../store";
+import { personIdForEmDash, provisionExistingEmDashLinks } from "../identity";
+import type { D1DatabaseLike } from "../schema";
 import { parsePortableText, type PortableText } from "../portable";
 import { gateContext, type GateContext } from "../tiers";
 
@@ -38,7 +40,14 @@ export function errorResult(e: unknown) {
 }
 
 export interface Caller {
+  /** Canonical person_id. Kept as `userId` for every existing domain
+   *  touch (membership, gate, confirmations, author checks): the
+   *  domain keys on person_id, and existing people have
+   *  person_id = EmDash id, so values are unchanged for them. */
   userId: string;
+  personId: string;
+  /** The EmDash door id the host authenticated (ctx.user.id). */
+  emdashUserId: string;
   role: number;
   staff: boolean;
   community: Community;
@@ -48,29 +57,67 @@ export interface Caller {
   gate: GateContext;
 }
 
-/** Resolve the caller from ctx.user only. Host role is the authority
- *  truth; the mirrored staff_role column never raises it (a downgraded
- *  host role must lose staff/admin immediately, mirror or not). */
-export async function resolveCaller(ctx: any): Promise<Caller> {
-  const user = ctx?.user;
-  if (!user?.id) fail("UNAUTHENTICATED", `Sign in required: ${COMMUNITY_PATH}/sign-in`);
-  const userId = String(user.id);
-  const community = await getCommunityBySlug(COMMUNITY_SLUG);
-  if (!community) fail("NOT_FOUND", "Community not found.");
+/** Identity half of resolveCaller, split out so tests can drive it
+ *  against a fixture database (person != emdash != ba). Maps the
+ *  EmDash door id to person_id through community_identity_links,
+ *  provisioning existing memberships/owner on first call (this is
+ *  what maps the Muse staff account). An unlinked STAFF caller with
+ *  no membership fails closed with a named error — never a silent
+ *  fallback identity (audit §0.3). An unlinked member keeps the
+ *  legacy person_id = EmDash id. */
+export async function resolveCallerIdentity(input: {
+  emdashUserId: string;
+  role: number;
+  community: Community;
+  db: D1DatabaseLike;
+  membershipStatusFn?: typeof membershipStatus;
+  gateContextFn?: typeof gateContext;
+}): Promise<Caller> {
+  const { emdashUserId, role, community, db } = input;
+  let personId = await personIdForEmDash(emdashUserId, db);
+  if (!personId) {
+    await provisionExistingEmDashLinks(db);
+    personId = await personIdForEmDash(emdashUserId, db);
+  }
+  if (!personId) {
+    if (isStaffRole(role))
+      fail("IDENTITY_NOT_LINKED",
+        "This staff account has no linked community identity. " +
+        "Ask the community owner to link it before using MCP tools.");
+    personId = emdashUserId;
+  }
   const [status, gate] = await Promise.all([
-    membershipStatus(community!.id, userId),
-    gateContext(userId),
+    (input.membershipStatusFn ?? membershipStatus)(community.id, personId!, db),
+    (input.gateContextFn ?? gateContext)(personId!),
   ]);
-  const role = Number(user.role ?? 0) || 0;
   return {
-    userId,
+    userId: personId!,
+    personId: personId!,
+    emdashUserId,
     role,
     staff: isStaffRole(role),
-    community: community!,
+    community,
     status,
     activeMember: status === "active" || isStaffRole(role),
     gate,
   };
+}
+
+/** Resolve the caller from ctx.user only. Host role is the authority
+ *  truth; the mirrored staff_role column never raises it (a downgraded
+ *  host role must lose staff/admin immediately, mirror or not).
+ *  Identity comes only from the host; never from tool input. */
+export async function resolveCaller(ctx: any): Promise<Caller> {
+  const user = ctx?.user;
+  if (!user?.id) fail("UNAUTHENTICATED", `Sign in required: ${COMMUNITY_PATH}/sign-in`);
+  const community = await getCommunityBySlug(COMMUNITY_SLUG);
+  if (!community) fail("NOT_FOUND", "Community not found.");
+  return resolveCallerIdentity({
+    emdashUserId: String(user.id),
+    role: Number(user.role ?? 0) || 0,
+    community: community!,
+    db: await getDb(),
+  });
 }
 
 /** Feed/search read gate (canReadPublic): banned/left read nothing. */
@@ -104,12 +151,13 @@ export function assertStaffCaller(c: Caller): void {
 }
 
 /** Owner truth: EmDash Admin role AND the explicit community owner
- *  (currentOwnerId). Role alone is not enough — same rule as
+ *  (community.owner_user_id via currentOwnerId, no fallback), compared
+ *  as person_id. Role alone is not enough — same rule as
  *  tier/billing authority in the plugin routes. */
-export async function isOwnerCaller(c: Caller): Promise<boolean> {
+export async function isOwnerCaller(c: Caller, db?: D1DatabaseLike): Promise<boolean> {
   if (!isAdminRole(c.role)) return false;
-  const ownerId = await currentOwnerId();
-  return !!ownerId && c.userId === ownerId;
+  const ownerId = await currentOwnerId(db);
+  return !!ownerId && c.personId === ownerId;
 }
 
 /** Owner gate for Stage 3 sensitive tools. */
@@ -123,8 +171,10 @@ export async function assertOwnerCaller(c: Caller): Promise<string> {
 // Staff (>=20) manage classroom content. Deciding paid access is a
 // business decision: a premium/vip audience OR a level gate, whether
 // it is the current gate being removed or the new gate being set,
-// is owner-only behind the two-step confirm below. Staff are
-// rejected outright; they never receive a confirm token for it.
+// is owner-class. The owner runs it behind the two-step confirm
+// below; staff never receive a confirm token for it and instead
+// create an approval request the owner decides in Manage
+// (approval.ts).
 export interface GateLike {
   gate_tier?: string | null;
   gate_level?: number | null;

@@ -412,7 +412,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
         openEditor(all.find((e: any) => e.id === (b as HTMLElement).dataset.editEvent))));
     editor.querySelector("[data-editor-cancel]")?.addEventListener("click", () => editor.close());
     const callEvents = async (body: unknown) => {
-      const res = await api("/_emdash/api/plugins/community/events", {
+      const res = await api("/api/community/manage/events", {
         method: "POST", credentials: "same-origin",
                 body: JSON.stringify(body),
       });

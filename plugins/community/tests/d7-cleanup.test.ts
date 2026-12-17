@@ -38,7 +38,7 @@ describe("D7 blog comments off, discussion in community", () => {
 
 describe("D7 community description RichBody", () => {
   test("schema v34 adds + backfills community.description_pt", () => {
-    expect(SCHEMA_VERSION).toBe(36);
+    expect(SCHEMA_VERSION).toBe(37);
     const schema = read("plugins/community/src/schema.ts");
     expect(schema).toContain('["community","description_pt"]');
     expect(schema).toContain('["community", "description", "description_pt", "admin"]');

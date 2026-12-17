@@ -17,6 +17,7 @@ import {
   decideLanding, decodeIntent, hasIntent, mergeIntent,
   validateInviteCode, validateReturnTo, type SignInIntent,
 } from "../plugins/community/src/intent";
+import { resolveViewer } from "./lib/identity";
 
 const ADMIN_HTML = /^\/_emdash\/admin(\/|$)/;
 const AUTH_PAGES = /^\/_emdash\/admin\/(login|signup)(\/|$)/;
@@ -56,6 +57,24 @@ function b0Log(stage: string, fields: Record<string, unknown>): void {
 export const onRequest = defineMiddleware(async (context, next) => {
   const { pathname } = context.url;
   const user = (context.locals as { user?: { role?: number; disabled?: boolean } }).user;
+  // B2 parallel identity (contract §3): fill locals.viewer beside the
+  // legacy locals.user; no page depends on it yet and behavior is
+  // unchanged. Only when a session could exist (EmDash user or a
+  // Better Auth cookie) and never on the auth doors themselves.
+  // resolveViewer skips the Better Auth lookup while
+  // MEMBER_AUTH_ENABLED is off and fails open to the legacy identity.
+  if (
+    (user || context.request.headers.get("cookie")?.includes("better-auth."))
+    && !pathname.startsWith("/_emdash/")
+    && !pathname.startsWith("/api/auth/")
+  ) {
+    try {
+      const viewer = await resolveViewer(
+        context.request, context.locals as unknown as Record<string, unknown>);
+      if (viewer)
+        (context.locals as { viewer?: unknown }).viewer = viewer;
+    } catch { /* fail open: legacy locals.user path untouched */ }
+  }
   const b0 = B0_AUTH_PATH.test(pathname);
   if (b0) {
     b0Log("middleware-in", {
