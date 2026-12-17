@@ -19,10 +19,15 @@ describe("media viewer R2 (old lightbox destroyed)", () => {
     expect(css).toContain("env(safe-area-inset-top)");
     expect(css).toContain("width:48px;height:48px");
   });
-  test("one handler on data-media-*, video inline + native fullscreen, zoom/swipe/keyboard", () => {
+  test("one handler on data-media-*, video inline no forced fullscreen/landscape, zoom/swipe/keyboard", () => {
     expect(viewer).toContain("[data-media-open]");
     expect(viewer).toContain("[data-media-facade]");
-    expect(viewer).toContain("requestFullscreen");
+    expect(viewer).not.toContain("requestFullscreen");
+    expect(viewer).not.toContain("orientation");
+    // Post modal mobile: work-class rule must be a valid rule
+    // (missing "{" once dropped it -> sheet geometry, top gap).
+    expect(layout).toContain(":global(.cm dialog.cm-window){\n      top:0 !important;bottom:0 !important;");
+    expect(layout).toContain(":global(.cm dialog.cm__post-modal){overflow:hidden !important}");
     expect(viewer).not.toContain("cm-lightbox");
     expect(viewer).toContain("ArrowLeft"); expect(viewer).toContain("Escape");
     expect(viewer).toContain("pinchDist");

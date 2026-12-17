@@ -1,6 +1,6 @@
 // Media viewer client (R2): ONE handler reading data-media-* markup.
 // Images open the viewer (zoom/pan/swipe gallery); video/embed play
-// INLINE everywhere with native fullscreen — no lightbox stage hijack.
+// INLINE everywhere with player controls — no forced fullscreen/landscape.
 import { embedSrc } from "./registry";
 import type { EmbedProvider } from "./model";
 
@@ -50,10 +50,9 @@ export function installMediaViewer(root: Document = document) {
       frame.referrerPolicy = "strict-origin-when-cross-origin";
       frame.className = "media__frame";
       facade.replaceWith(frame);
-      // Native fullscreen from the play gesture (orientation lock best-effort).
-      if (matchMedia("(max-width: 1024px)").matches)
-      void (frame.requestFullscreen?.() as Promise<void> | undefined)?.then(() =>
-        (screen.orientation as any)?.lock?.("landscape").catch(() => null)).catch(() => null);
+      // Play INLINE with the player's own controls (Henry
+      // 2026-12-17): never force fullscreen or landscape — the
+      // member chooses fullscreen from the player if they want it.
       return;
     }
     const opener = t.closest?.("[data-media-open]") as HTMLImageElement | null;
