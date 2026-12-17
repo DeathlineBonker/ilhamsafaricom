@@ -120,8 +120,17 @@ export function CommunityAdmin(props: {
 
   const slug = summary?.community.slug ?? "sdq";
   const tabProps = { notify, onDirtyChange };
+  // Classroom manager = Editor (40)+: hide the tab when the server
+  // capability says no (summary loaded); the route also 403s.
+  const canClassroom = summary?.capabilities?.canManageClassroom;
+  useEffect(() => {
+    if (summary && canClassroom === false && routeRef.current.tab === "classroom")
+      navigate("overview");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [summary, canClassroom]);
   const groups = visibleManageGroups((id) =>
-    assignedModerator ? (id === "overview" || id === "members") : !moderatorOnly || id === "overview");
+    id === "classroom" && canClassroom === false ? false
+    : assignedModerator ? (id === "overview" || id === "members") : !moderatorOnly || id === "overview");
   const badgeFor = (id: string) =>
     id === "overview" ? (props.pendingModeration ?? 0)
     : id === "quests" ? (props.pendingQuests ?? 0) : 0;
@@ -175,7 +184,7 @@ export function CommunityAdmin(props: {
             selection={tabState.current.members?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
-      {visited.has("classroom") && (
+      {visited.has("classroom") && canClassroom !== false && (
         <div hidden={route.tab !== "classroom"}>
           <ClassroomTab {...tabProps} isOwner={isOwner}
             selection={tabState.current.classroom?.selection ?? ""} onSelect={onSelect} />

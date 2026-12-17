@@ -33,6 +33,9 @@ export const isStaffActor = (a: ActorContext) => can(capActor(a), "gate.view");
 export const canSetGate = (a: ActorContext) =>
   can(capActor(a), "business.decide") && can(capActor(a), "gate.free");
 export const canViewGates = (a: ActorContext) => can(capActor(a), "gate.view");
+/** Classroom manager: owner/admin/Editor-40 (capability table). */
+export const canManageClassroom = (a: ActorContext) =>
+  can(capActor(a), "classroom.manage");
 /** Export contains member emails (PII): owner/admin only. */
 export const canExportPii = (a: ActorContext) => can(capActor(a), "member.exportPii");
 export function capabilitiesFor(a: ActorContext) {
@@ -40,6 +43,7 @@ export function capabilitiesFor(a: ActorContext) {
     canSetGate: canSetGate(a),
     canViewGates: canViewGates(a),
     canExportPii: canExportPii(a),
+    canManageClassroom: canManageClassroom(a),
   };
 }
 

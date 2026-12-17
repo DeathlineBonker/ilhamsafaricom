@@ -30,17 +30,20 @@ const owner = actor({ role: 10, isOwner: true });
 const MODERATOR_ROUTES = ["summary", "moderation", "moderate", "members"];
 const STAFF_ROUTES = [
   "overview", "update", "categories", "tiers", "invites",
-  "classroom", "events", "quests", "resources", "approvals", "identity",
+  "events", "quests", "resources", "approvals", "identity",
 ];
+// Classroom manager = Editor (40)+ (Henry 2026-12-17), not generic staff.
+const CLASSROOM_ROUTES = ["classroom"];
 
 describe("manage site routes: access table", () => {
   test("all 13 plugin Manage routes + approvals inbox + identity bridge have a site-door base gate", () => {
     expect([...MANAGE_ROUTES].sort()).toEqual(
-      [...MODERATOR_ROUTES, ...STAFF_ROUTES].sort());
+      [...MODERATOR_ROUTES, ...STAFF_ROUTES, ...CLASSROOM_ROUTES].sort());
     for (const r of MODERATOR_ROUTES)
       expect(MANAGE_ROUTE_ACCESS[r as keyof typeof MANAGE_ROUTE_ACCESS]).toBe("moderator");
     for (const r of STAFF_ROUTES)
       expect(MANAGE_ROUTE_ACCESS[r as keyof typeof MANAGE_ROUTE_ACCESS]).toBe("staff");
+    expect(MANAGE_ROUTE_ACCESS.classroom).toBe("classroom");
   });
 
   test("overview is staff+ (plugins:manage host gate replaced), never assigned moderator", () => {
@@ -55,16 +58,21 @@ describe("manage site routes: access table", () => {
   test("assigned moderator reaches moderation surfaces only", () => {
     for (const r of MODERATOR_ROUTES)
       expect(canAccessManageRoute(r, assignedModerator)).toBe(true);
-    for (const r of STAFF_ROUTES)
+    for (const r of [...STAFF_ROUTES, ...CLASSROOM_ROUTES])
       expect(canAccessManageRoute(r, assignedModerator)).toBe(false);
   });
 
-  test("plain member reaches nothing; staff/admin/owner reach everything", () => {
+  test("plain member reaches nothing; Editor/admin/owner reach classroom, staff does not", () => {
+    const editor = actor({ role: 40 });
+    const author = actor({ role: 30 });
     for (const r of MANAGE_ROUTES) {
       expect(canAccessManageRoute(r, member)).toBe(false);
-      expect(canAccessManageRoute(r, staff)).toBe(true);
       expect(canAccessManageRoute(r, admin)).toBe(true);
       expect(canAccessManageRoute(r, owner)).toBe(true);
+      expect(canAccessManageRoute(r, editor)).toBe(true);
+      // Generic staff (20) and Author (30) keep staff routes only.
+      expect(canAccessManageRoute(r, staff)).toBe(r !== "classroom");
+      expect(canAccessManageRoute(r, author)).toBe(r !== "classroom");
     }
     expect(canAccessManageRoute("nope", owner)).toBe(false);
   });
@@ -106,16 +114,22 @@ describe("manage site routes: dispatch authz (fake actor, no DB)", () => {
       { resolveActor: resolve(assignedModerator) })).resolves.toEqual({ count: 0 });
   });
 
-  test("staff classroom fallthrough succeeds; staff tiers money action stays owner-only", async () => {
-    await expect(handleManageRoute("classroom", { action: "list" }, { ...user, role: 20 },
-      { resolveActor: resolve(staff) })).resolves.toEqual({ ok: false });
+  test("Editor classroom fallthrough succeeds; staff/Author classroom is 403; tiers money stays owner-only", async () => {
+    const editor = actor({ role: 40 });
+    await expect(handleManageRoute("classroom", { action: "list" }, { ...user, role: 40 },
+      { resolveActor: resolve(editor) })).resolves.toEqual({ ok: false });
+    for (const [role, a] of [[20, staff], [30, actor({ role: 30 })]] as const) {
+      const err = (await handleManageRoute("classroom", { action: "list" },
+        { ...user, role }, { resolveActor: resolve(a) }).catch((e) => e)) as ManageRouteError;
+      expect(err.status).toBe(403);
+    }
     await expect(handleManageRoute("tiers",
       { action: "assign", user_id: "u2", slot: "premium", duration_days: 30 },
       { ...user, role: 20 }, { resolveActor: resolve(staff) }))
       .rejects.toThrow("Only the community owner can change billing/plans");
     await expect(handleManageRoute("classroom",
       { action: "gate.set", target: "course", target_id: "c1", gate_tier: "premium" },
-      { ...user, role: 20 }, { resolveActor: resolve(staff) }))
+      { ...user, role: 40 }, { resolveActor: resolve(editor) }))
       .rejects.toThrow("Only the community owner can set access gates.");
   });
 

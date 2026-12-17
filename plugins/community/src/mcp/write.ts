@@ -26,7 +26,8 @@ import {
 import { createQuest, submitQuest } from "../gamification";
 import { currentOwnerId, logAdmin } from "../store";
 import {
-  assertActiveMemberCaller, assertStaffCaller, assertWriteScope,
+  assertActiveMemberCaller, assertClassroomManagerCaller,
+  assertStaffCaller, assertWriteScope,
   claimClassroomConfirmation, fail, gateNeedsOwnerConfirm,
   isOwnerCaller, issueConfirmation, type Caller,
 } from "./guard";
@@ -102,6 +103,15 @@ async function memberGate(c: Caller, ctx: any, kind: RateLimitKind = "write"): P
 async function staffGate(c: Caller, ctx: any): Promise<void> {
   assertStaffCaller(c);
   // Owner-approved execution from Manage is not an MCP write burst.
+  if (approvedExecutionCallers.has(c)) return;
+  assertWriteScope(ctx, "staff");
+  await rateGate(c);
+}
+
+/** Classroom writes: Editor (40)+ / owner (classroom.manage), same
+ *  capability as Manage; generic staff keep the other staff tools. */
+async function classroomGate(c: Caller, ctx: any): Promise<void> {
+  await assertClassroomManagerCaller(c);
   if (approvedExecutionCallers.has(c)) return;
   assertWriteScope(ctx, "staff");
   await rateGate(c);
@@ -241,7 +251,7 @@ export const staffWriteHandlers = {
   },
 
   async create_course(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    await classroomGate(c, ctx);
     const preview = await gateAuthorityStep(c, "create_course", input,
       `Create course "${input.title}" (${input.status ?? "draft"}) with gate ${input.gate_tier ?? "member"}.`);
     if (preview) return preview;
@@ -302,8 +312,8 @@ export const staffWriteHandlers = {
 
 export type StaffWriteTool = keyof typeof staffWriteHandlers;
 
-// ---------- P0-C: staff classroom writes (permission content:create) ----------
-// Staff >=20 manage course/module/lesson content. Paid/level gate
+// ---------- P0-C: classroom writes (permission content:edit_any) ----------
+// Classroom managers (Editor >=40 / owner) manage course/module/lesson content. Paid/level gate
 // decisions, status transitions on a paid-gated course, and deletes
 // of paid-gated content are owner-class: the owner runs them behind
 // the two-step confirm (guard.ts; first call validates + returns
@@ -416,7 +426,7 @@ async function confirmStep(
 
 export const classroomWriteHandlers = {
   async update_course(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    await classroomGate(c, ctx);
     const existing = await requireCourse(input.course_id);
     assertCoursePtValid(input);
     const statusChange = input.status !== undefined
@@ -448,7 +458,7 @@ export const classroomWriteHandlers = {
   },
 
   async set_course_gate(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    await classroomGate(c, ctx);
     const existing = await requireCourse(input.course_id);
     const gate = gateChange(input, "course")!;
     const ownerOnly = gateNeedsOwnerConfirm(existing)
@@ -469,7 +479,7 @@ export const classroomWriteHandlers = {
   },
 
   async set_lesson_gate(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    await classroomGate(c, ctx);
     const found = await requireLesson(input.lesson_id);
     const gate = gateChange(input, "lesson")!;
     const current = lessonEffectiveGate(found);
@@ -492,7 +502,7 @@ export const classroomWriteHandlers = {
   },
 
   async create_module(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    await classroomGate(c, ctx);
     const course = await requireCourse(input.course_id);
     const out = await createModule(course.id, input.title);
     await auditMcp(c, "create_module", `module:${out.id}`, reasonOf(input));
@@ -501,7 +511,7 @@ export const classroomWriteHandlers = {
   },
 
   async rename_module(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    await classroomGate(c, ctx);
     const mod = await requireModule(input.course_id, input.module_id);
     await renameModule(mod.id, input.title);
     await auditMcp(c, "rename_module", `module:${mod.id}`, reasonOf(input));
@@ -510,7 +520,7 @@ export const classroomWriteHandlers = {
   },
 
   async delete_module(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    await classroomGate(c, ctx);
     const course = await requireCourse(input.course_id);
     const mod = await requireModule(course.id, input.module_id);
     const lessons = (await listLessonsAdmin(course.id))
@@ -531,7 +541,7 @@ export const classroomWriteHandlers = {
   },
 
   async create_lesson(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    await classroomGate(c, ctx);
     const course = await requireCourse(input.course_id);
     if (input.module_id) await requireModule(course.id, input.module_id);
     assertLessonPtValid(input);
@@ -566,7 +576,7 @@ export const classroomWriteHandlers = {
   },
 
   async update_lesson(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    await classroomGate(c, ctx);
     const found = await requireLesson(input.lesson_id);
     if (input.module_id)
       await requireModule(found.course.id, input.module_id);
@@ -616,7 +626,7 @@ export const classroomWriteHandlers = {
   },
 
   async delete_lesson(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    await classroomGate(c, ctx);
     const found = await requireLesson(input.lesson_id);
     const ownerOnly = gateNeedsOwnerConfirm(lessonEffectiveGate(found));
     const preview = await confirmStep(c, "delete_lesson", input,
@@ -632,7 +642,7 @@ export const classroomWriteHandlers = {
   },
 
   async delete_course(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    await classroomGate(c, ctx);
     const course = await requireCourse(input.course_id);
     const [modules, lessons] = await Promise.all([
       listModules(course.id), listLessonsAdmin(course.id),
@@ -649,7 +659,7 @@ export const classroomWriteHandlers = {
   },
 
   async reorder_lessons(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    await classroomGate(c, ctx);
     const course = await requireCourse(input.course_id);
     const lessons = await listLessonsAdmin(course.id);
     const current = new Set(lessons.map((l) => l.id));
@@ -674,7 +684,7 @@ export const classroomWriteHandlers = {
   },
 
   async move_lesson(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    await classroomGate(c, ctx);
     const found = await requireLesson(input.lesson_id);
     const destination = input.module_id !== undefined
       ? input.module_id : found.lesson.module_id;
@@ -703,7 +713,7 @@ export const classroomWriteHandlers = {
   },
 
   async duplicate_course(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    await classroomGate(c, ctx);
     const course = await requireCourse(input.course_id);
     const out = await duplicateCourse(course.id);
     if (!out) fail("NOT_FOUND", "Course not found.");
@@ -716,7 +726,7 @@ export const classroomWriteHandlers = {
   },
 
   async duplicate_lesson(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    await classroomGate(c, ctx);
     const found = await requireLesson(input.lesson_id);
     const out = await duplicateLesson(found.lesson.id);
     if (!out) fail("NOT_FOUND", "Lesson not found.");

@@ -30,7 +30,7 @@ import { checkRateLimit, getEnv } from "../ratelimit";
 import { viewerMembership } from "../store";
 import {
   assertActiveMemberCaller, assertCanReadInside, assertCanReadPublic,
-  assertStaffCaller,
+  assertClassroomManagerCaller,
   fail, gateActor, portableOrNull, postAllowed, publicComment, publicCourse, publicEvent, publicEvents,
   publicLesson, publicMember, publicPost, type Caller,
 } from "./guard";
@@ -442,10 +442,11 @@ export const memberReadHandlers = {
 
 export type MemberReadTool = keyof typeof memberReadHandlers;
 
-// ---------- P0-C: staff classroom admin reads ----------
-// Registered with the write tools (content:create route permission)
-// because drafts + lesson bodies/video are staff-only; the handler
-// re-checks staff >=20. Identity is only ctx.user (resolveCaller).
+// ---------- P0-C: classroom admin reads ----------
+// Registered with the write tools (content:edit_any route permission)
+// because drafts + lesson bodies/video are classroom-manager-only
+// (Editor >=40 / owner); the handler re-checks classroom.manage.
+// Identity is only ctx.user (resolveCaller).
 
 /** Admin course shape: gate + status explicit, PT parsed. */
 export function adminCourse(course: Awaited<ReturnType<typeof getCourseAdmin>>) {
@@ -469,7 +470,7 @@ export function adminCourse(course: Awaited<ReturnType<typeof getCourseAdmin>>) 
 
 export const staffReadHandlers = {
   async list_courses_admin(c: Caller, input: any) {
-    assertStaffCaller(c);
+    await assertClassroomManagerCaller(c);
     const result = await listCoursesAdminPage({
       search: input.search ?? input.q,
       status: input.status,
@@ -489,7 +490,7 @@ export const staffReadHandlers = {
   },
 
   async get_course_admin(c: Caller, input: any) {
-    assertStaffCaller(c);
+    await assertClassroomManagerCaller(c);
     const course = await getCourseAdmin(input.course_id);
     if (!course) fail("NOT_FOUND", "Course not found.");
     const [modules, lessons] = await Promise.all([

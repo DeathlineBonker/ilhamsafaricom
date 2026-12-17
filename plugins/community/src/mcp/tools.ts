@@ -361,8 +361,9 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     reason,
   }).strict(),
 
-  // P0-C: staff classroom admin reads (content:create; drafts and
-  // lesson bodies are staff-only, handler re-checks staff >=20).
+  // P0-C: classroom admin reads (content:edit_any = Editor 40;
+  // drafts and lesson bodies are classroom-manager-only, handler
+  // re-checks classroom.manage).
   list_courses_admin: z.object({
     search: z.string().trim().max(120).optional(),
     q: z.string().trim().max(120).optional(),
@@ -373,7 +374,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     page_size: z.number().int().min(1).max(100).optional(),
   }).strict(),
   get_course_admin: z.object({ course_id: id }).strict(),
-  // P0-C: staff classroom writes. Paid/level gate, paid-course
+  // P0-C: classroom writes (Editor 40+). Paid/level gate, paid-course
   // status change, and paid-content deletes are owner-confirm;
   // plain deletes are staff confirm (two-step, same tool).
   update_course: z.object({
@@ -504,10 +505,13 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
 /** Route permission per write tool, matched to the handler promise.
  *  Host RBAC (verified @emdash-cms/auth rbac.ts): content:read =
  *  Subscriber (10, the ordinary member role), content:create =
- *  Contributor (20 = community staff threshold), plugins:manage =
- *  Admin (50). Member writes therefore use content:read and the
+ *  Contributor (20 = community staff threshold), content:edit_any =
+ *  Editor (40 = classroom manager, Henry 2026-12-17), plugins:manage
+ *  = Admin (50). Member writes therefore use content:read and the
  *  handler enforces active membership (same gate as the web);
  *  staff writes use content:create and the handler enforces staff;
+ *  classroom tools use content:edit_any and the handler enforces
+ *  classroom.manage (Editor+ or the owner person);
  *  preview_sensitive_action is content:create because staff preview
  *  creates an owner-approval request (handler enforces staff, owner
  *  gets the confirm token instead), while confirm_sensitive_action
@@ -526,27 +530,27 @@ export const writePermissions: Record<WriteTool, string> = {
   moderate: "content:create",
   pin_post: "content:create",
   create_event: "content:create",
-  create_course: "content:create",
+  create_course: "content:edit_any",
   create_quest: "content:create",
   create_category: "content:create",
   create_announcement_draft: "content:create",
 
-  list_courses_admin: "content:create",
-  get_course_admin: "content:create",
-  update_course: "content:create",
-  set_course_gate: "content:create",
-  set_lesson_gate: "content:create",
-  create_module: "content:create",
-  rename_module: "content:create",
-  delete_module: "content:create",
-  create_lesson: "content:create",
-  update_lesson: "content:create",
-  delete_lesson: "content:create",
-  delete_course: "content:create",
-  reorder_lessons: "content:create",
-  move_lesson: "content:create",
-  duplicate_course: "content:create",
-  duplicate_lesson: "content:create",
+  list_courses_admin: "content:edit_any",
+  get_course_admin: "content:edit_any",
+  update_course: "content:edit_any",
+  set_course_gate: "content:edit_any",
+  set_lesson_gate: "content:edit_any",
+  create_module: "content:edit_any",
+  rename_module: "content:edit_any",
+  delete_module: "content:edit_any",
+  create_lesson: "content:edit_any",
+  update_lesson: "content:edit_any",
+  delete_lesson: "content:edit_any",
+  delete_course: "content:edit_any",
+  reorder_lessons: "content:edit_any",
+  move_lesson: "content:edit_any",
+  duplicate_course: "content:edit_any",
+  duplicate_lesson: "content:edit_any",
   preview_sensitive_action: "content:create",
   confirm_sensitive_action: "plugins:manage",
   list_approval_requests: "content:create",

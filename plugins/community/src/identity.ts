@@ -209,9 +209,11 @@ async function insertLink(
 /** Provision EmDash links for everyone who already exists: every
  *  membership (any status — identity exists even when banned/left;
  *  the membership gate still decides access) plus the explicit owner,
- *  with person_id = EmDash user id. This is what gives the Muse MCP
- *  staff account its identity mapping before cutover (audit §0.3):
- *  its membership row provisions it, no mailbox or BA login needed.
+ *  with person_id = EmDash user id. Any existing staff account gets
+ *  its identity mapping this way before cutover: its membership row
+ *  provisions it, no mailbox or Better Auth login needed. MCP is
+ *  agent-agnostic and EmDash-first; it never depends on an email
+ *  account for a specific AI agent.
  *  Idempotent (INSERT OR IGNORE); returns how many links were new. */
 export async function provisionExistingEmDashLinks(
   db?: D1DatabaseLike,
@@ -418,8 +420,8 @@ export async function linkBothSessions(
 
 /** Owner-approved link: the explicit community owner attaches a door
  *  id to a person by hand. This is the provisioning path for service
- *  accounts that cannot run the ceremony (e.g. the Muse MCP staff
- *  account if it ever lacks a membership) and for staff whose two
+ *  accounts that cannot run the ceremony (e.g. a staff account
+ *  without a membership) and for staff whose two
  *  doors use different emails. Actor must BE the explicit owner
  *  (community.owner_user_id) — admin role alone is not enough. */
 export async function ownerApprovedLink(
