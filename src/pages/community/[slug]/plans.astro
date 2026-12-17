@@ -19,6 +19,9 @@ Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility
 const memberStatus = user ? await ensureMember(community.id, user) : null;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
+// One door: anon carries plan/offer intent into Sign in; a signed-in
+// non-member carries it into the explicit JOIN GROUP confirmation.
+const planDoor = user ? "join" : "sign-in";
 const [memberCount, tiers, plan, viewer, offers, trialUsed, benefits] = await Promise.all([
   countMembers(community.id),
   listTiers(),
@@ -133,10 +136,10 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
           <span class="plan__current" title="This plan is not on sale yet">Coming soon</span>
         ) : (
           <a class="plan__join" data-join-cta={tier.slot}
-             data-join-monthly={offerFor(tier.slot, "monthly") ? `${COMMUNITY_PATH}/join?plan=${tier.slot}&offer=${offerFor(tier.slot, "monthly")!.id}` : ""}
-             data-join-annual={offerFor(tier.slot, "annual") ? `${COMMUNITY_PATH}/join?plan=${tier.slot}&offer=${offerFor(tier.slot, "annual")!.id}` : ""}
-             data-join-lifetime={offerFor(tier.slot, "lifetime") ? `${COMMUNITY_PATH}/join?plan=${tier.slot}&offer=${offerFor(tier.slot, "lifetime")!.id}` : ""}
-             href={tier.slot === "standard" ? `${COMMUNITY_PATH}/join?plan=standard` : offerFor(tier.slot, defaultPeriod) ? `${COMMUNITY_PATH}/join?plan=${tier.slot}&offer=${offerFor(tier.slot, defaultPeriod)!.id}` : `${COMMUNITY_PATH}/join?plan=${tier.slot}`}
+             data-join-monthly={offerFor(tier.slot, "monthly") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "monthly")!.id}` : ""}
+             data-join-annual={offerFor(tier.slot, "annual") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "annual")!.id}` : ""}
+             data-join-lifetime={offerFor(tier.slot, "lifetime") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "lifetime")!.id}` : ""}
+             href={tier.slot === "standard" ? `${COMMUNITY_PATH}/${planDoor}?plan=standard` : offerFor(tier.slot, defaultPeriod) ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, defaultPeriod)!.id}` : `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}`}
              aria-disabled={tier.slot !== "standard" && !offerFor(tier.slot, defaultPeriod) ? "true" : undefined}>
             {tier.slot === "standard" || offerFor(tier.slot, defaultPeriod) ? "Join" : "Unavailable"}
           </a>

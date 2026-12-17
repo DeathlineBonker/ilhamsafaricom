@@ -51,7 +51,10 @@ export default defineConfig({
 	session: {
 		driver: {
 			entrypoint: new URL("./src/lib/d1-session-driver.ts", import.meta.url),
-			config: { binding: "DB", idleTtl: 1209600, hardCapTtl: 7776000 },
+			// d1Binding, bukan binding: adapter Cloudflare menimpa opsi
+			// `binding` dengan objek KV SESSION tiap request (untuk driver
+			// KV bawaannya), yang membuat login segar gagal total.
+			config: { d1Binding: "DB", idleTtl: 1209600, hardCapTtl: 7776000 },
 		},
 		ttl: 7776000, // 90 * 24 * 60 * 60, batas keras
 		cookie: { maxAge: 7776000 },

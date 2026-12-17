@@ -10,7 +10,9 @@ export const prerender = false;
 const community = await getCommunityBySlug(Astro.params.slug ?? COMMUNITY_SLUG);
 const user = Astro.locals.user;
 if (!community) return new Response("Not found", { status: 404 });
-if (!user) return Astro.redirect(`/community/${community.slug}/sign-in`);
+// returnTo carries the confirmation token through sign-in, so the
+// emailed link does not have to be clicked twice.
+if (!user) return Astro.redirect(`/community/${community.slug}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`);
 const token = Astro.url.searchParams.get("token") ?? "";
 let message = "";
 let pending = token ? await peekSettingConfirmation(token) : null;

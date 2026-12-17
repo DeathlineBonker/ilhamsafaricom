@@ -86,7 +86,7 @@ const statusLabel: Record<string, string> = {
         {q.my_status === "rejected" && q.my_note && <p class="quest__note">Mentor: {q.my_note}</p>}
         {q.my_status === "approved" && q.my_note && <p class="quest__note">Mentor: {q.my_note}</p>}
         {!user ? (
-          <a class="quest__cta" href={`${COMMUNITY_PATH}/join`}>Join to start</a>
+          <a class="quest__cta" href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/quests`)}`}>Join to start</a>
         ) : !unlocked[i] ? (
           <a class="quest__cta quest__cta--locked" href={`${COMMUNITY_PATH}/plans`}>
             Unlock with {gateLabel(gateOf(q))}

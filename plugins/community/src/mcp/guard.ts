@@ -2,7 +2,7 @@
 // sensitive-field filtering for MCP tools live. Identity comes only from
 // ctx.user (resolved by the EmDash host); never from tool input.
 // No auto-join: calling a read tool never creates a membership.
-import { COMMUNITY_ID, COMMUNITY_SLUG, isStaffRole, isAdminRole } from "../constants";
+import { COMMUNITY_ID, COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole, isAdminRole } from "../constants";
 import {
   canReadInside, canReadPublic, gateForResource, postGate, resolveGate, safeErrorMessage,
   type Community, type CourseRow, type EventRow, type GateActor,
@@ -53,7 +53,7 @@ export interface Caller {
  *  host role must lose staff/admin immediately, mirror or not). */
 export async function resolveCaller(ctx: any): Promise<Caller> {
   const user = ctx?.user;
-  if (!user?.id) fail("UNAUTHENTICATED", "Sign in required.");
+  if (!user?.id) fail("UNAUTHENTICATED", `Sign in required: ${COMMUNITY_PATH}/sign-in`);
   const userId = String(user.id);
   const community = await getCommunityBySlug(COMMUNITY_SLUG);
   if (!community) fail("NOT_FOUND", "Community not found.");
@@ -83,7 +83,11 @@ export function assertCanReadPublic(c: Caller): void {
  *  active membership; banned/left are blocked everywhere. */
 export function assertCanReadInside(c: Caller): void {
   if (!canReadInside(c.community, { role: c.role }, c.status))
-    fail("FORBIDDEN", "Join the community to read this.");
+    fail("FORBIDDEN", c.status === "banned"
+      ? "Your membership is suspended. Contact the admin if you think this is a mistake."
+      : c.status === "left"
+        ? `Rejoin the community to read this: ${COMMUNITY_PATH}/join`
+        : `Join the community to read this: ${COMMUNITY_PATH}/join`);
 }
 
 /** Active-member gate for member-only reads (notifications, quests...). */

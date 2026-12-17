@@ -124,6 +124,21 @@ export async function peekInvite(inviteCode: string, userEmail: string): Promise
   return !!invite && inviteUsable(invite, userEmail);
 }
 
+// Anonymous peek (S1): is this code real and still usable, ignoring
+// any email binding (the visitor has not signed in yet, so we cannot
+// know their email)? Lets the sign-in door reject a bogus invite
+// before showing the auth form, without leaking the bound email.
+export async function peekInviteCode(inviteCode: string): Promise<boolean> {
+  const db = await getDb();
+  const invite = await db
+    .prepare(
+      "SELECT id, code, tier, email, max_uses, uses, status, created_at, expires_at, duration_days FROM community_invites WHERE code = ?",
+    )
+    .bind(inviteCode)
+    .first<InviteRow>();
+  return !!invite && inviteUsable({ ...invite, email: null }, "");
+}
+
 // Redeem for a signed-in member: grants the invite tier, counts the use.
 export async function redeemInvite(
   inviteCode: string,

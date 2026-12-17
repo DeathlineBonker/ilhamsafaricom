@@ -46,14 +46,31 @@ export interface D1SessionDb {
 }
 
 export interface D1SessionDriverOptions {
-	/** D1 binding name in wrangler.jsonc. Default "DB". */
-	binding?: string;
+	/**
+	 * D1 binding name in wrangler.jsonc. Default "DB".
+	 *
+	 * Deliberately NOT named `binding`: the Cloudflare adapter injects
+	 * the SESSION KV namespace object into a `binding` option on every
+	 * request (meant for its own KV session driver), which overwrote
+	 * our "DB" string and made every fresh login fail resolving
+	 * env["[object KvNamespace]"] (2026-12-17). This driver never reads
+	 * a `binding` option, string or otherwise; `d1Binding` cannot
+	 * collide with the adapter.
+	 */
+	d1Binding?: string;
 	/** Idle window in seconds; activity slides expiry within the hard cap. */
 	idleTtl?: number;
 	/** Absolute cap in seconds from creation; activity never extends past it. */
 	hardCapTtl?: number;
 	/** Clock override for tests. */
 	now?: () => number;
+}
+
+/** Resolve the D1 binding name; anything non-string falls back to "DB". */
+function resolveD1Binding(options: D1SessionDriverOptions): string {
+	return typeof options.d1Binding === "string" && options.d1Binding
+		? options.d1Binding
+		: "DB";
 }
 
 const TABLE = "astro_sessions";
@@ -69,6 +86,15 @@ export function createD1SessionDriver(
 	getDb: () => Promise<D1SessionDb>,
 	options: D1SessionDriverOptions = {},
 ) {
+	const d1Binding = resolveD1Binding(options);
+	// Normalized copy: drops anything the adapter injected (its SESSION
+	// KV object under a `binding` key) so it is never read or carried.
+	const driverOptions: D1SessionDriverOptions = {
+		d1Binding,
+		idleTtl: options.idleTtl,
+		hardCapTtl: options.hardCapTtl,
+		now: options.now,
+	};
 	const idleMs = (options.idleTtl ?? DEFAULT_IDLE_TTL_SECONDS) * 1000;
 	const hardCapMs = (options.hardCapTtl ?? DEFAULT_HARD_CAP_TTL_SECONDS) * 1000;
 	const now = options.now ?? Date.now;
@@ -78,7 +104,7 @@ export function createD1SessionDriver(
 		const database = await getDb();
 		if (!database) {
 			throw new Error(
-				`D1 session driver: binding "${options.binding ?? "DB"}" is not available`,
+				`D1 session driver: d1Binding "${d1Binding}" is not available`,
 			);
 		}
 		tableReady ??= (async () => {
@@ -113,7 +139,7 @@ export function createD1SessionDriver(
 
 	return {
 		name: "d1-session",
-		options,
+		options: driverOptions,
 		async hasItem(key: string): Promise<boolean> {
 			return (await this.getItem(key)) != null;
 		},
@@ -194,13 +220,22 @@ export function createD1SessionDriver(
 
 /**
  * Astro session driver factory (session.driver.entrypoint default export).
- * The binding is resolved lazily per operation: a top-level
+ * The D1 binding is resolved lazily per operation: a top-level
  * `cloudflare:workers` import breaks Astro's prerender environment.
+ * `getEnv` is a test seam (like the `now` clock override); Astro calls
+ * this with options only. Any `binding` key the Cloudflare adapter
+ * injected into options (the SESSION KV object) is ignored entirely.
  */
-export default function d1SessionDriver(options: D1SessionDriverOptions = {}) {
-	const binding = options.binding ?? "DB";
-	return createD1SessionDriver(async () => {
+export default function d1SessionDriver(
+	options: D1SessionDriverOptions = {},
+	getEnv: () => Promise<Record<string, unknown>> = async () => {
 		const { env } = await import("cloudflare:workers");
-		return (env as unknown as Record<string, unknown>)[binding] as D1SessionDb;
+		return env as unknown as Record<string, unknown>;
+	},
+) {
+	const d1Binding = resolveD1Binding(options);
+	return createD1SessionDriver(async () => {
+		const env = await getEnv();
+		return env[d1Binding] as D1SessionDb;
 	}, options);
 }

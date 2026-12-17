@@ -1,7 +1,10 @@
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { createD1SessionDriver, type D1SessionDb } from "../../../src/lib/d1-session-driver";
+import d1SessionDriver, {
+	createD1SessionDriver,
+	type D1SessionDb,
+} from "../../../src/lib/d1-session-driver";
 
 /**
  * Login loop 2026-12-16: Astro sessions lived in Workers KV (eventually
@@ -11,7 +14,10 @@ import { createD1SessionDriver, type D1SessionDb } from "../../../src/lib/d1-ses
  * (strongly consistent), keyed by SHA-256(session ID), idle 14 days
  * sliding with a 90-day hard cap (Henry 2026-12-16). These tests lock
  * the driver behaviour and the config that wires it, plus the pinned
- * SESSION binding + staging logs.
+ * SESSION binding + staging logs. S0 (2026-12-17): the driver option
+ * is `d1Binding`, never `binding` -- the Cloudflare adapter injects
+ * the SESSION KV object into a `binding` option per request, which
+ * broke every fresh login; the injection is simulated below.
  */
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -182,7 +188,47 @@ describe("D1 session driver", () => {
 
 	test("missing binding fails loudly, never silently unauthenticated", async () => {
 		const driver = createD1SessionDriver(async () => undefined as never);
-		await expect(driver.getItem("sess-1")).rejects.toThrow(/binding "DB"/);
+		await expect(driver.getItem("sess-1")).rejects.toThrow(/d1Binding "DB"/);
+	});
+
+	test("adapter injection: non-string binding (SESSION KV) ignored, d1Binding resolves D1", async () => {
+		// 2026-12-17 root cause: the Cloudflare adapter does
+		// Object.assign(sessionConfig.options, { binding: env.SESSION })
+		// on every request, meant for its own KV driver. When our option
+		// was also named `binding`, the factory resolved
+		// env["[object KvNamespace]"] and every fresh login 404'd.
+		// Simulate exactly that injected options shape through the
+		// default-export factory Astro calls.
+		const { db, rows } = fakeD1();
+		const sessionKv = {
+			get: async () => null,
+			put: async () => undefined,
+			[Symbol.toStringTag]: "KvNamespace",
+		};
+		const injected = {
+			binding: sessionKv,
+			d1Binding: "DB",
+			idleTtl: 1209600,
+			hardCapTtl: 7776000,
+		};
+		const driver = d1SessionDriver(
+			injected as never,
+			async () => ({ DB: db, SESSION: sessionKv }),
+		);
+		await driver.setItem("sess-1", '[{"user":1}]');
+		expect(await driver.getItem("sess-1")).toBe('[{"user":1}]');
+		expect(rows.size).toBe(1);
+		// The injected KV object is dropped, never read or carried.
+		expect(driver.options.d1Binding).toBe("DB");
+		expect("binding" in driver.options).toBe(false);
+
+		// A string `binding` is ignored too: the driver reads d1Binding
+		// only, so nothing can redirect it at the SESSION KV namespace.
+		const redirected = d1SessionDriver(
+			{ binding: "SESSION", d1Binding: "DB" } as never,
+			async () => ({ DB: db, SESSION: sessionKv }),
+		);
+		expect(await redirected.getItem("sess-1")).toBe('[{"user":1}]');
 	});
 });
 
@@ -193,8 +239,20 @@ describe("login-loop config guards", () => {
 	test("astro session uses the D1 driver, idle 14d sliding, hard cap 90d", () => {
 		expect(astro).toContain("d1-session-driver.ts");
 		expect(astro).toContain(
-			'config: { binding: "DB", idleTtl: 1209600, hardCapTtl: 7776000 }',
+			'config: { d1Binding: "DB", idleTtl: 1209600, hardCapTtl: 7776000 }',
 		);
+		// Session-driver config only: a `binding` option there is what the
+		// adapter overwrites with the SESSION KV object. The EmDash
+		// database config below legitimately keeps its own binding: "DB".
+		expect(astro).not.toContain('config: { binding: "DB"');
+		expect(astro).toContain('database: d1({ binding: "DB"');
+		// The driver must never read the adapter-injected option.
+		const driverSource = readFileSync(
+			new URL("../../../src/lib/d1-session-driver.ts", import.meta.url),
+			"utf8",
+		);
+		expect(driverSource).not.toContain("options.binding");
+		expect(driverSource).toContain("options.d1Binding");
 		expect(astro.match(/ttl: 7776000/g)).toHaveLength(1);
 		expect(astro.match(/cookie: \{ maxAge: 7776000 \}/g)).toHaveLength(1);
 		// No cookie domain/name override: __Host- host-only guarantee stands.

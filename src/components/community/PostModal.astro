@@ -58,7 +58,7 @@ const date = displayDate(post.created_at);
   {postLocked && (
     <section class="pending-bar" aria-label="Locked post">
       <p><strong>🔒 {gateLabel(gate)} only.</strong></p>
-      <a href={user ? `${COMMUNITY_PATH}/plans` : `${COMMUNITY_PATH}/join?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`}>{user ? "Upgrade" : "Join free"}</a>
+      <a href={user ? `${COMMUNITY_PATH}/plans` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`}>{user ? "Upgrade" : "Join free"}</a>
     </section>
   )}
   {!postLocked && post.image_url && <img class="post-image" src={post.image_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
@@ -77,10 +77,10 @@ const date = displayDate(post.created_at);
   <div class="post-actions">
   {user ? (
     <button id="like" data-post={post.id} type="button"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
-  ) : (
+  ) : (<>
     <button id="like" data-post={post.id} type="button" aria-label="Like post — sign in first"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
-    <span class="meta">· <a href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`}>Sign in to join the discussion</a></span>
-  )}
+    {!postLocked && <span class="meta">· <a href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`}>Sign in to join the discussion</a></span>}
+  </>)}
   {user && (user.id !== post.author_id || isStaffRole(user.role)) ? (
   <details class="post-menu"><summary aria-label="Post actions">⋯</summary><div class="post-menu__pop">
   {user?.id !== post.author_id && (

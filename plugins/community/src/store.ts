@@ -119,11 +119,13 @@ export async function assertActiveMember(user: { id: string; role?: number }): P
     throw new Error("Your membership is not active.");
 }
 
-// Idempotent membership creation, gated (P0): opening a tab auto-joins
-// ONLY a public+open community. Private/invite-only requires explicitJoin
-// (the /join flow after invite validation); staff always ensure.
-// Returns the membership status, or null when no membership was created.
-// Never reactivates an existing banned/left row.
+// Idempotent membership creation, gated (P0): login/opening a tab
+// NEVER auto-joins, public or private. A membership row is created
+// only on the explicit JOIN GROUP click (explicitJoin, the /join flow
+// after invite/raid validation) — plus one declared exception: staff
+// roles are ensured so Manage/admin surfaces work without a
+// join click. Returns the membership status, or null when no
+// membership was created. Never reactivates a banned/left row.
 export async function ensureMember(
   communityId: string,
   user: MemberIdentity,

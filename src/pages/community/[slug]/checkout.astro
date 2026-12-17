@@ -14,6 +14,7 @@ import { listOffers, listTiers, memberEntitlement } from "../../../../plugins/co
 import { previewCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
 import { payPath } from "../../../../plugins/payment/src/public";
 import { planBenefits } from "../../../../plugins/community/src/resources";
+import { validateOffer, validatePlan } from "../../../../plugins/community/src/intent";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
@@ -22,7 +23,12 @@ if (orderId) return Astro.redirect(payPath(orderId));
 const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
 const user = Astro.locals.user;
-if (!user) return Astro.redirect(`${COMMUNITY_PATH}/join?plan=${Astro.url.searchParams.get("tier") ?? "premium"}`);
+if (!user) {
+  // Anonymous checkout keeps BOTH plan and offer through sign-in.
+  const anonPlan = validatePlan(Astro.url.searchParams.get("tier")) ?? "premium";
+  const anonOffer = validateOffer(Astro.url.searchParams.get("offer"));
+  return Astro.redirect(`${COMMUNITY_PATH}/sign-in?plan=${anonPlan}${anonOffer ? `&offer=${encodeURIComponent(anonOffer)}` : ""}`);
+}
 const memberStatus = await ensureMember(community.id, user);
 const isActiveMember = memberStatus === "active" || isStaffRole(user.role);
 const tierParam = Astro.url.searchParams.get("tier");

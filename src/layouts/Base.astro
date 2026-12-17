@@ -104,7 +104,7 @@ const toolsLinks = (footerCompanyResult.data?.items ?? []).filter((item) =>
 );
 
 const isId=currentLocale==="id";
-const ui=isId?{site:"Situs",community:"Komunitas",door:"Self Dev Quest",account:"Akun",tools:"Alat",social:"Media sosial",search:"Cari...",searchBtn:"Cari",searchLabel:"Cari di situs",signout:"Keluar",terms:"Ketentuan",privacy:"Privasi"}:{site:"Site",community:"Community",door:"Self Dev Quest",account:"Account",tools:"Tools",social:"Social media",search:"Search...",searchBtn:"Search",searchLabel:"Search the site",signout:"Sign out",terms:"Terms",privacy:"Privacy"};
+const ui=isId?{site:"Situs",community:"Komunitas",door:"Self Dev Quest",account:"Akun",tools:"Alat",social:"Media sosial",search:"Cari...",searchBtn:"Cari",searchLabel:"Cari di situs",signout:"Keluar",signoutFail:"Keluar gagal — kamu masih masuk. Coba lagi.",terms:"Ketentuan",privacy:"Privasi"}:{site:"Site",community:"Community",door:"Self Dev Quest",account:"Account",tools:"Tools",social:"Social media",search:"Search...",searchBtn:"Search",searchLabel:"Search the site",signout:"Sign out",signoutFail:"Sign out failed — you are still signed in. Try again.",terms:"Terms",privacy:"Privacy"};
 // Footer order: Site first, then Services/Support, Community last (below).
 const footerColumns = [footerCompanyResult, footerProductResult, footerSupportResult]
 	.map((result) => ({
@@ -256,7 +256,7 @@ const wordmarkLength = [...siteTitle].length;
 											<li class="panel__item">
 												<a
 													class="panel__link"
-													href={isLoggedIn ? COMMUNITY_PATH : `${COMMUNITY_PATH}/join?source=nav`}
+													href={isLoggedIn ? COMMUNITY_PATH : `${COMMUNITY_PATH}/sign-in`}
 												>
 													{ui.door}
 												</a>
@@ -277,6 +277,7 @@ const wordmarkLength = [...siteTitle].length;
 													<button type="submit" class="panel__link panel__link--muted panel__signout">
 														{ui.signout}
 													</button>
+													<p id="panel-signout-note" role="alert" hidden>{ui.signoutFail}</p>
 												</form>
 											</li>
 										)}
@@ -360,7 +361,7 @@ const wordmarkLength = [...siteTitle].length;
 					}
 					<div class="footer__column">
 						<h2 class="footer__heading">{ui.community}</h2>
-						<ul class="footer__links"><li><a href={isLoggedIn ? COMMUNITY_PATH : `${COMMUNITY_PATH}/join?source=footer`} class="footer__link">{ui.door}</a></li></ul>
+						<ul class="footer__links"><li><a href={isLoggedIn ? COMMUNITY_PATH : `${COMMUNITY_PATH}/sign-in`} class="footer__link">{ui.door}</a></li></ul>
 					</div>
 				</div>
 				<div class="footer__legal">
@@ -1623,13 +1624,25 @@ const wordmarkLength = [...siteTitle].length;
 		</style>
 	
 <script>
+  import { clearIntentCookiesClient } from "../../plugins/community/src/intent";
+  // One honest logout behavior everywhere (same as CommunityLayout):
+  // only leave the page when the server confirms; on failure say so
+  // instead of pretending. Intent cookies are cleared server-side on
+  // the logout response (middleware) + swept here best-effort.
   document.getElementById("panel-signout")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    await fetch("/_emdash/api/auth/logout?redirect=/", {
-      method: "POST",
-      headers: { "X-EmDash-Request": "1" },
-    }).catch(() => null);
-    location.href = "/";
+    try {
+      const res = await fetch("/_emdash/api/auth/logout?redirect=/", {
+        method: "POST",
+        headers: { "X-EmDash-Request": "1" },
+      });
+      if (!res.ok) throw new Error("logout failed");
+      clearIntentCookiesClient();
+      location.href = "/";
+    } catch {
+      const note = document.getElementById("panel-signout-note");
+      if (note) note.hidden = false;
+    }
   });
 </script>
 </body>
