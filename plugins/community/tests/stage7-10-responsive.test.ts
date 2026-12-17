@@ -34,7 +34,7 @@ describe("stage 7 canonical scale + tablet + safe-area", () => {
     expect(base).toContain("padding-bottom: var(--safe-bottom)");
     expect(base).toContain("padding-block-start: max(12px, var(--safe-top))");
     expect(layout).toContain("padding-bottom:calc(64px + var(--safe-bottom,0px))");
-    expect(layout).toContain("#cm-post-content{padding-bottom:var(--safe-bottom,0px)}");
+    expect(layout).not.toContain("#cm-post-content{padding-bottom:var(--safe-bottom,0px)}");
   });
 
   test("44px targets + 16px inputs reach the 1024 tablet ceiling", () => {
