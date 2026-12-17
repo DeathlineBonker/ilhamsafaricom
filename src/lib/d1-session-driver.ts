@@ -146,105 +146,118 @@ export function createD1SessionDriver(
 		await database.prepare(`DELETE FROM ${TABLE} WHERE id = ?`).bind(id).run();
 	}
 
+	// Closure functions, never `this`: unstorage (Astro session storage)
+	// calls driver methods unbound -- asyncCall(driver.setItem, ...) --
+	// so any this-method call inside a driver method is undefined at
+	// runtime and every fresh login 404s in persist (2026-12-17,
+	// hello@: "Cannot read properties of undefined (reading
+	// 'setItemInner')"). Direct driver.setItem() calls in tests kept
+	// the receiver bound and hid it; login-loop.test.ts now simulates
+	// the unbound unstorage call.
+	async function getItem(key: string): Promise<string | null> {
+		const started = Date.now();
+		try {
+			return await getItemInner(key, started);
+		} catch (err) {
+			b0Log("driver-get", {
+				result: "error", ms: Date.now() - started,
+				error: err instanceof Error ? err.name : "unknown",
+			});
+			throw err;
+		}
+	}
+
+	async function getItemInner(key: string, started: number): Promise<string | null> {
+		const database = await db();
+		const id = await hashKey(key);
+		const row = await database
+			.prepare(`SELECT data, expires_at, hard_expires_at FROM ${TABLE} WHERE id = ?`)
+			.bind(id)
+			.first<{ data: string; expires_at: number; hard_expires_at: number }>();
+		if (!row) {
+			b0Log("driver-get", { result: "miss", ms: Date.now() - started });
+			return null;
+		}
+		const at = now();
+		if (row.expires_at <= at || row.hard_expires_at <= at) {
+			b0Log("driver-get", {
+				result: row.hard_expires_at <= at ? "expired-hard" : "expired-idle",
+				ms: Date.now() - started,
+			});
+			await removeByHash(database, id).catch(() => undefined);
+			return null;
+		}
+		// Sliding refresh, throttled to when less than half the idle
+		// window remains; never past the hard cap.
+		if (row.expires_at - at < idleMs / 2) {
+			const refreshed = Math.min(at + idleMs, row.hard_expires_at);
+			if (refreshed > row.expires_at) {
+				await database
+					.prepare(`UPDATE ${TABLE} SET expires_at = ? WHERE id = ?`)
+					.bind(refreshed, id)
+					.run()
+					.catch(() => undefined);
+			}
+		}
+		b0Log("driver-get", {
+			result: "hit", ms: Date.now() - started, data_len: row.data.length,
+		});
+		return row.data;
+	}
+
+	async function setItem(key: string, value: string): Promise<void> {
+		const started = Date.now();
+		try {
+			await setItemInner(key, value);
+			b0Log("driver-set", { result: "ok", ms: Date.now() - started, data_len: value.length });
+		} catch (err) {
+			b0Log("driver-set", {
+				result: "error", ms: Date.now() - started,
+				error: err instanceof Error ? err.name : "unknown",
+			});
+			throw err;
+		}
+	}
+
+	async function setItemInner(key: string, value: string): Promise<void> {
+		const database = await db();
+		const id = await hashKey(key);
+		const at = now();
+		const hardExpires = at + hardCapMs;
+		const expires = Math.min(at + idleMs, hardExpires);
+		// Overwrite keeps the original creation/hard cap (a write is not
+		// a new login); only an already hard-expired row starts a new
+		// window, which in practice means a fresh regenerate/login ID.
+		await database
+			.prepare(
+				`INSERT INTO ${TABLE} (id, data, created_at, expires_at, hard_expires_at) VALUES (?, ?, ?, ?, ?)
+				 ON CONFLICT(id) DO UPDATE SET
+					data = excluded.data,
+					created_at = CASE WHEN ${TABLE}.hard_expires_at <= ? THEN excluded.created_at ELSE ${TABLE}.created_at END,
+					hard_expires_at = CASE WHEN ${TABLE}.hard_expires_at <= ? THEN excluded.hard_expires_at ELSE ${TABLE}.hard_expires_at END,
+					expires_at = CASE WHEN ${TABLE}.hard_expires_at <= ? THEN excluded.expires_at ELSE MIN(excluded.expires_at, ${TABLE}.hard_expires_at) END`,
+			)
+			.bind(id, value, at, expires, hardExpires, at, at, at)
+			.run();
+		// Bounded, indexed cleanup on writes only, so expired rows never
+		// accumulate the way the old KV namespace did (148 keys, no
+		// expiration) and login never scans the table.
+		await database
+			.prepare(
+				`DELETE FROM ${TABLE} WHERE id IN (SELECT id FROM ${TABLE} WHERE expires_at <= ? LIMIT 100)`,
+			)
+			.bind(at)
+			.run()
+			.catch(() => undefined);
+	}
 	return {
 		name: "d1-session",
 		options: driverOptions,
 		async hasItem(key: string): Promise<boolean> {
-			return (await this.getItem(key)) != null;
+			return (await getItem(key)) != null;
 		},
-		async getItem(key: string): Promise<string | null> {
-			const started = Date.now();
-			try {
-				return await this.getItemInner(key, started);
-			} catch (err) {
-				b0Log("driver-get", {
-					result: "error", ms: Date.now() - started,
-					error: err instanceof Error ? err.name : "unknown",
-				});
-				throw err;
-			}
-		},
-		async getItemInner(key: string, started: number): Promise<string | null> {
-			const database = await db();
-			const id = await hashKey(key);
-			const row = await database
-				.prepare(`SELECT data, expires_at, hard_expires_at FROM ${TABLE} WHERE id = ?`)
-				.bind(id)
-				.first<{ data: string; expires_at: number; hard_expires_at: number }>();
-			if (!row) {
-				b0Log("driver-get", { result: "miss", ms: Date.now() - started });
-				return null;
-			}
-			const at = now();
-			if (row.expires_at <= at || row.hard_expires_at <= at) {
-				b0Log("driver-get", {
-					result: row.hard_expires_at <= at ? "expired-hard" : "expired-idle",
-					ms: Date.now() - started,
-				});
-				await removeByHash(database, id).catch(() => undefined);
-				return null;
-			}
-			// Sliding refresh, throttled to when less than half the idle
-			// window remains; never past the hard cap.
-			if (row.expires_at - at < idleMs / 2) {
-				const refreshed = Math.min(at + idleMs, row.hard_expires_at);
-				if (refreshed > row.expires_at) {
-					await database
-						.prepare(`UPDATE ${TABLE} SET expires_at = ? WHERE id = ?`)
-						.bind(refreshed, id)
-						.run()
-						.catch(() => undefined);
-				}
-			}
-			b0Log("driver-get", {
-				result: "hit", ms: Date.now() - started, data_len: row.data.length,
-			});
-			return row.data;
-		},
-		async setItem(key: string, value: string): Promise<void> {
-			const started = Date.now();
-			try {
-				await this.setItemInner(key, value);
-				b0Log("driver-set", { result: "ok", ms: Date.now() - started, data_len: value.length });
-			} catch (err) {
-				b0Log("driver-set", {
-					result: "error", ms: Date.now() - started,
-					error: err instanceof Error ? err.name : "unknown",
-				});
-				throw err;
-			}
-		},
-		async setItemInner(key: string, value: string): Promise<void> {
-			const database = await db();
-			const id = await hashKey(key);
-			const at = now();
-			const hardExpires = at + hardCapMs;
-			const expires = Math.min(at + idleMs, hardExpires);
-			// Overwrite keeps the original creation/hard cap (a write is not
-			// a new login); only an already hard-expired row starts a new
-			// window, which in practice means a fresh regenerate/login ID.
-			await database
-				.prepare(
-					`INSERT INTO ${TABLE} (id, data, created_at, expires_at, hard_expires_at) VALUES (?, ?, ?, ?, ?)
-					 ON CONFLICT(id) DO UPDATE SET
-						data = excluded.data,
-						created_at = CASE WHEN ${TABLE}.hard_expires_at <= ? THEN excluded.created_at ELSE ${TABLE}.created_at END,
-						hard_expires_at = CASE WHEN ${TABLE}.hard_expires_at <= ? THEN excluded.hard_expires_at ELSE ${TABLE}.hard_expires_at END,
-						expires_at = CASE WHEN ${TABLE}.hard_expires_at <= ? THEN excluded.expires_at ELSE MIN(excluded.expires_at, ${TABLE}.hard_expires_at) END`,
-				)
-				.bind(id, value, at, expires, hardExpires, at, at, at)
-				.run();
-			// Bounded, indexed cleanup on writes only, so expired rows never
-			// accumulate the way the old KV namespace did (148 keys, no
-			// expiration) and login never scans the table.
-			await database
-				.prepare(
-					`DELETE FROM ${TABLE} WHERE id IN (SELECT id FROM ${TABLE} WHERE expires_at <= ? LIMIT 100)`,
-				)
-				.bind(at)
-				.run()
-				.catch(() => undefined);
-		},
+		getItem,
+		setItem,
 		async removeItem(key: string): Promise<void> {
 			const database = await db();
 			await removeByHash(database, await hashKey(key));
