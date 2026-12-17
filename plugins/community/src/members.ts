@@ -7,7 +7,7 @@ import { requireExplicitDuration, type MemberDetail, type MemberListResult, type
 import { grantEntitlement, revokeTier } from "./tiers";
 import { activeSanctions, assertMemberActionAllowed, banLimitDays, isModeratorActor, isStaffActor, protectedMemberIds, type ActorContext } from "./admin-team";
 import { liveStaffRoles, revokeBetterAuthSessionsForPerson, revokeBetterAuthSessionsForPersons } from "./identity";
-import { ADMIN_ROLE } from "./constants";
+import { canRoleNumber } from "./capability";
 
 // Re-exported for existing importers; implementation lives in store.ts
 // (tiers.ts logs grants through it without an import cycle).
@@ -54,15 +54,22 @@ export function memberWhere(q: MemberQuery): { where: string; binds: unknown[] }
   return { where: clauses.join(" AND "), binds };
 }
 
-// staff_role in this SELECT is a display-only label mirror (Kontrak
-// D); no decision in this file reads it — authority is live role.
 const SELECT = `SELECT m.user_id, m.email, COALESCE(p.display_name, '') AS display_name,
   COALESCE(p.avatar_url, '') AS avatar_url,
   m.status, m.joined_at, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier,
   ${effectiveTierExpirySql("m.community_id", "m.user_id")} AS tier_expires_at,
-  m.pending_tier, m.pending_starts_at, m.staff_role, (m.user_id = ${ownerUserIdSql("m.community_id")}) AS is_owner, m.trusted
+  m.pending_tier, m.pending_starts_at, (m.user_id = ${ownerUserIdSql("m.community_id")}) AS is_owner, m.trusted
   FROM community_memberships m
   LEFT JOIN community_profiles p ON p.user_id = m.user_id`;
+
+/** Label + is_admin from the LIVE EmDash role (Kontrak D). */
+async function annotateLiveRoles(db: Awaited<ReturnType<typeof getDb>>, rows: MemberRow[]) {
+  const roles = await liveStaffRoles(db).catch(() => new Map<string, number>());
+  for (const m of rows) {
+    m.live_role = roles.get(m.user_id) ?? 0;
+    m.is_admin = m.is_owner || canRoleNumber(m.live_role, "member.exportPii") ? 1 : 0;
+  }
+}
 
 export async function listMembers(q: MemberQuery & { countOnly?: boolean }): Promise<MemberListResult> {
   const db = await getDb();
@@ -80,10 +87,7 @@ export async function listMembers(q: MemberQuery & { countOnly?: boolean }): Pro
     .bind(...binds, pageSize, (page - 1) * pageSize)
     .all<MemberRow>();
   const members = rows.results ?? [];
-  // is_admin from LIVE EmDash role (Kontrak D): the transfer-owner
-  // shortlist and any UI decision read this, never staff_role.
-  const liveAdmins = await liveStaffRoles(db, ADMIN_ROLE).catch(() => new Map());
-  for (const m of members) m.is_admin = m.is_owner || liveAdmins.has(m.user_id) ? 1 : 0;
+  await annotateLiveRoles(db, members);
   return { members, total: totalRow?.n ?? 0, page, page_size: pageSize };
 }
 
@@ -96,7 +100,9 @@ export async function hydrateSearchMembers(userIds: string[]): Promise<MemberRow
     `${SELECT} WHERE m.community_id = ? AND m.status = 'active'
        AND m.user_id IN (${userIds.map(() => "?").join(",")})`,
   ).bind(COMMUNITY_ID, ...userIds).all<MemberRow>();
-  const byId = new Map((rows.results ?? []).map((r) => [r.user_id, r]));
+  const found = rows.results ?? [];
+  await annotateLiveRoles(db, found);
+  const byId = new Map(found.map((r) => [r.user_id, r]));
   return userIds.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
 }
 
@@ -107,6 +113,7 @@ export async function memberDetail(userId: string): Promise<MemberDetail | null>
     .bind(COMMUNITY_ID, userId)
     .first<MemberRow>();
   if (!member) return null;
+  await annotateLiveRoles(db, [member]);
   const counts = await db
     .prepare(
       `SELECT
@@ -225,7 +232,7 @@ export async function setStatus(actor: string, userId: string, status: string, o
   if (status !== "active" && userId === (await currentOwnerId()))
     throw new Error("The community owner cannot be banned or removed; transfer ownership first");
   if (status !== "active" && opts.actorContext) {
-    // Kontrak D §9.3, by live role (never the staff_role mirror):
+    // Kontrak D §9.3, by live role:
     // staff+ ban/remove members (permanent allowed) but never team;
     // moderators only short-ban members — never remove, never staff
     // or other moderators, reason required. Owner may act on team.

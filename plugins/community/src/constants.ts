@@ -42,19 +42,8 @@ export const STAFF_ROLE = 20;
  *  staff capabilities but cannot manage the classroom). */
 export const EDITOR_ROLE = 40;
 export const ADMIN_ROLE = 50;
-// Role predicates: ONE owner, and since Kontrak D they are ONLY the
-// threshold definitions capability.ts translates from — surfaces ask
-// can()/canRoleNumber(), never these directly.
-export const isStaffRole = (role: number | null | undefined): boolean =>
-  (role ?? 0) >= STAFF_ROLE;
-export const isEditorRole = (role: number | null | undefined): boolean =>
-  (role ?? 0) >= EDITOR_ROLE;
-export const isAdminRole = (role: number | null | undefined): boolean =>
-  (role ?? 0) >= ADMIN_ROLE;
-/** SQL fragments at the same thresholds, ONLY for the live EmDash
- *  users.role column (or an explicit display label) — never for the
- *  mirrored staff_role column as authority (Kontrak D: the mirror is
- *  display-only; decisions read the live role). */
+/** SQL fragments at the staff/admin thresholds, ONLY for the live
+ *  EmDash users.role column. Surfaces ask can()/canRoleNumber(). */
 export const staffRoleSql = (expr: string): string => `${expr} >= ${STAFF_ROLE}`;
 export const adminRoleSql = (expr: string): string => `${expr} >= ${ADMIN_ROLE}`;
 // Tier slots + rank: ONE source (C2/C3). rules.ts re-exports these so

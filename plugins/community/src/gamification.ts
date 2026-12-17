@@ -97,8 +97,7 @@ const OWNER = ownerUserIdSql("m.community_id");
 export type DirectoryFilter = "members" | "admins";
 
 /** Live admin roster (Kontrak D): personId -> live role, plus the
- *  explicit owner. The staff_role mirror never decides who counts
- *  as admin; returned rows carry the live role as their label. */
+ *  explicit owner; returned rows carry the live role as label. */
 async function liveAdminRoles(db: Awaited<ReturnType<typeof getDb>>) {
   const roles = await liveStaffRoles(db).catch(() => new Map<string, number>());
   const ownerId = await currentOwnerId(db).catch(() => null);
@@ -156,7 +155,7 @@ export async function listDirectory(
   const current = Math.max(1, page);
   const rows = await db.prepare(
     `SELECT page.user_id, page.display_name, page.avatar_url, page.bio, page.tier, page.joined_at,
-            page.points, page.is_owner, page.staff_role,
+            page.points, page.is_owner,
             page.post_count AS post_count,
             page.comment_count AS comment_count,
             (SELECT COUNT(*) FROM community_progress pg WHERE pg.user_id = page.user_id) AS lessons_done
@@ -165,7 +164,7 @@ export async function listDirectory(
               COALESCE(pr.avatar_url, '') AS avatar_url,
               COALESCE(pr.bio, '') AS bio, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier, m.joined_at,
               m.points_total AS points, m.post_count, m.comment_count,
-              (m.user_id = ${OWNER}) AS is_owner, m.staff_role
+              (m.user_id = ${OWNER}) AS is_owner
        FROM community_memberships m
        LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
        WHERE ${where}
@@ -173,8 +172,7 @@ export async function listDirectory(
      ) page`,
   ).bind(...binds, size + 1, (current - 1) * size).all<DirectoryMember>();
   const all = rows.results ?? [];
-  // Label from live role; a stale mirror must not badge a member.
-  for (const m of all) m.staff_role = roles.get(m.user_id) ?? 0;
+  for (const m of all) m.live_role = roles.get(m.user_id) ?? 0;
   const hasMore = all.length > size;
   const members = hasMore ? all.slice(0, size) : all;
   const total = (current - 1) * size + members.length + (hasMore ? 1 : 0);
@@ -514,7 +512,7 @@ export async function directoryMember(userId: string): Promise<DirectoryMember |
             COALESCE(pr.avatar_url, '') AS avatar_url,
             COALESCE(pr.bio, '') AS bio, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier, m.joined_at,
             m.points_total AS points,
-            (m.user_id = ${OWNER}) AS is_owner, m.staff_role,
+            (m.user_id = ${OWNER}) AS is_owner,
             m.post_count AS post_count,
             m.comment_count AS comment_count,
             (SELECT COUNT(*) FROM community_progress pg WHERE pg.user_id = m.user_id) AS lessons_done
@@ -522,7 +520,7 @@ export async function directoryMember(userId: string): Promise<DirectoryMember |
      LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
      WHERE m.community_id = ? AND m.status = 'active' AND m.user_id = ?`,
   ).bind(COMMUNITY_ID, userId).first<DirectoryMember>();
-  if (row) row.staff_role = (await liveAdminRoles(db)).get(userId) ?? 0;
+  if (row) row.live_role = (await liveAdminRoles(db)).get(userId) ?? 0;
   return row;
 }
 

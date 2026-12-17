@@ -50,11 +50,11 @@ async function freshDb(withBaTables = true) {
   await ensureSchema(db);
   if (withBaTables)
     raw.exec(readFileSync(`${ROOT}migrations/0001_member_auth_ba_tables.sql`, "utf8"));
-  const member = (userId: string, email: string, staffRole = 0) =>
+  const member = (userId: string, email: string, _staffRole = 0) =>
     raw.query(`INSERT INTO community_memberships
-      (id, community_id, user_id, email, status, joined_at, staff_role)
-      VALUES (?, 'sdq', ?, ?, 'active', ?, ?)`)
-      .run(`sdq:${userId}`, userId, email, now(), staffRole);
+      (id, community_id, user_id, email, status, joined_at)
+      VALUES (?, 'sdq', ?, ?, 'active', ?)`)
+      .run(`sdq:${userId}`, userId, email, now());
   const setOwner = (personId: string) =>
     raw.query("UPDATE community SET owner_user_id = ? WHERE id = 'sdq'").run(personId);
   const baSession = (id: string, baUserId: string) => {

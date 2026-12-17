@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { canModerateCategory, canSetGate, canViewGates, capabilitiesFor, isAdminActor, isModeratorActor, isStaffActor } from "../src/admin-team";
-import { adminRoleSql, formatIdr, isAdminRole, isStaffRole, staffRoleSql, tierRank } from "../src/constants";
+import { adminRoleSql, formatIdr, staffRoleSql, tierRank } from "../src/constants";
 import { eventInputSchema, isSafeUrl } from "../src/rules";
 
 const SRC = new URL("../src/", import.meta.url).pathname;
@@ -55,7 +55,7 @@ describe("inconsistency contract (C2/C3)", () => {
   });
 
   test("zero raw role comparisons outside constants predicates (D2)", () => {
-    // isStaffRole/isAdminRole (constants) + ActorContext predicates
+    // Capability table (capability.ts) + ActorContext predicates
     // (admin-team) + staffRoleSql/adminRoleSql are the only owners.
     // Two site API routes keep a local EmDash-admin constant (not a
     // community role): connected-apps/mailketing-settings.
@@ -67,10 +67,8 @@ describe("inconsistency contract (C2/C3)", () => {
         .filter((f) => pat.test(f.text)).map((f) => `src/${f.rel}`),
     ];
     expect(offenders).toEqual([]);
-    expect([isStaffRole(10), isStaffRole(20), isStaffRole(null), isAdminRole(20), isAdminRole(50)])
-      .toEqual([false, true, false, false, true]);
-    expect(staffRoleSql("m.staff_role")).toBe("m.staff_role >= 20");
-    expect(adminRoleSql("m.staff_role")).toBe("m.staff_role >= 50");
+    expect(staffRoleSql("u.role")).toBe("u.role >= 20");
+    expect(adminRoleSql("u.role")).toBe("u.role >= 50");
   });
 
   test("permission matrix: owner/admin/staff/moderator/member/visitor", () => {

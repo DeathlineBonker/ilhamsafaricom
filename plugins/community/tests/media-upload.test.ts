@@ -111,11 +111,13 @@ describe("R3 orphan scan catches new kinds", () => {
   });
 });
 
-describe("R3 old uploaders stay dead", () => {
+describe("deleted duplicate systems stay dead", () => {
   test("files gone, no import of them anywhere", () => {
     const src = (p: string) => new URL(p, import.meta.url);
     expect(existsSync(src("../src/editor-upload.ts"))).toBe(false);
     expect(existsSync(src("../src/admin/upload.ts"))).toBe(false);
+    expect(existsSync(src("../src/editor.ts"))).toBe(false);
+    expect(existsSync(src("../src/instrument.ts"))).toBe(false);
     const route = readFileSync(src("../../../src/pages/api/community/upload.ts"), "utf8");
     expect(route).toContain("uploadSpecForMime");
     expect(route).toContain("file.stream()");

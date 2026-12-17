@@ -41,31 +41,6 @@ export function validMentionAttrs(a: Partial<MentionAttrs>): a is MentionAttrs {
     && !a.href.startsWith("//");
 }
 
-/** Pure: collect mention nodes from a Tiptap doc (for lock annotation). */
-export function collectMentions(doc: unknown): MentionAttrs[] {
-  const out: MentionAttrs[] = [];
-  const walk = (n: any) => {
-    if (!n || typeof n !== "object") return;
-    if (n.type === "resourceMention" && validMentionAttrs(n.attrs ?? {})) out.push(n.attrs);
-    for (const c of n.content ?? []) walk(c);
-  };
-  walk(doc);
-  return out;
-}
-
-/** Pure: set locked flag on mention nodes by kind:id key. Returns new doc. */
-export function annotateMentionLocks<T>(doc: T, locked: Set<string>): T {
-  const clone = JSON.parse(JSON.stringify(doc ?? {}));
-  const walk = (n: any) => {
-    if (!n || typeof n !== "object") return;
-    if (n.type === "resourceMention" && n.attrs)
-      n.attrs.locked = locked.has(`${n.attrs.kind}:${n.attrs.id}`);
-    for (const c of n.content ?? []) walk(c);
-  };
-  walk(clone);
-  return clone;
-}
-
 export const ResourceMention = Node.create({
   name: "resourceMention",
   group: "inline",
