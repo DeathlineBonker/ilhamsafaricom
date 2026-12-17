@@ -7,9 +7,11 @@
 	// Member auth (Better Auth) B1 dark spike: flag OFF ("0") until the
 	// ba_* migration is applied and secrets are set per environment.
 	// Secrets are Worker secrets, names only here (never values):
-	// BETTER_AUTH_SECRET, MEMBER_GOOGLE_CLIENT_ID,
-	// MEMBER_GOOGLE_CLIENT_SECRET, TURNSTILE_SECRET_KEY
+	// BETTER_AUTH_SECRET, TURNSTILE_SECRET_KEY
 	// (or the already-provisioned EMDASH_TURNSTILE_SECRET_KEY).
+	// Google: MEMBER_GOOGLE_CLIENT_ID/SECRET optional — unset falls
+	// back to EMDASH_OAUTH_GOOGLE_CLIENT_ID/SECRET (same GCP client;
+	// register <BETTER_AUTH_URL>/api/auth/callback/google on it).
 	"vars": {
 		"MEMBER_AUTH_ENABLED": "1",
 		"BETTER_AUTH_URL": "https://dev.ilhamsafari.com",
