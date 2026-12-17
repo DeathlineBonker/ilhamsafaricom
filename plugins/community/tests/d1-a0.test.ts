@@ -27,13 +27,14 @@ describe("A0 seam: two getDb doors only", () => {
   test("no JOIN/FROM into EmDash core tables", () => {
     for (const f of [...tsFiles("plugins/community/src"), ...tsFiles("plugins/payment/src")]) {
       const src = read(f);
-      // One contract-backed exception (Better Auth §5.4): the identity
-      // resolver reads the linked EmDash user row (role + disabled)
-      // read-only so staff elevation tracks EmDash live. Exactly one
-      // SELECT of those two columns in identity.ts; no JOIN, no write,
-      // no other core table, nowhere else.
+      // Contract-backed exception (Better Auth §5.4): identity.ts
+      // reads EmDash users read-only in exactly two named places —
+      // live role/disabled by id for the linked staff row, and
+      // staff provisioning. Verified email never looks up EmDash
+      // users (Henry 2026-12-17: two user systems, not mixed).
+      // No JOIN, no write, no other core table, nowhere else.
       if (f === "plugins/community/src/identity.ts") {
-        expect(src.match(/\bFROM\s+users\b/gi) ?? []).toHaveLength(1);
+        expect(src.match(/\bFROM\s+users\b/gi) ?? []).toHaveLength(2);
         expect(src).toContain("SELECT role, disabled FROM users WHERE id = ?");
         expect(src).not.toMatch(/\bJOIN\s+(users|content_entries|_plugin_storage|_emdash\w*)\b/i);
         expect(src).not.toMatch(/\b(FROM|JOIN)\s+(content_entries|_plugin_storage|_emdash\w*)\b/i);

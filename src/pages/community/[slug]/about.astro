@@ -6,7 +6,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import Avatar from "../../../components/community/Avatar.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
-import { communityOwner, countMembers, getCommunityBySlug, membershipStatus } from "../../../../plugins/community/src/store";
+import { claimOwnerIfUnset, communityOwner, countMembers, getCommunityBySlug, joinCommunity, membershipGate, syncMemberProfile } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers } from "../../../../plugins/community/src/tiers";
 import { listReviews, type ReviewSort } from "../../../../plugins/community/src/reviews";
 import { cacheControlFor, communityJsonLd } from "../../../../plugins/community/src/seo";
@@ -20,7 +20,15 @@ if (!community) return communityUnavailable();
 const user = viewerUser(Astro.locals);
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const reviewSort: ReviewSort = Astro.url.searchParams.get("sort") === "recent" ? "recent" : "top";
-const memberStatus = user ? await membershipStatus(community.id, user.id) : null;
+// Sign-in IS joining: same membership doors as every surface, so
+// landing on About first still auto-joins a public, open community.
+let memberStatus: string | null = null;
+if (user) {
+  const gate = await membershipGate(community.id, user.id);
+  await Promise.all([syncMemberProfile(community.id, user, gate),
+    claimOwnerIfUnset(community.id, user, gate)]);
+  memberStatus = await joinCommunity(community.id, user, {}, gate);
+}
 const privateGate = !canReadPublic(community, user, memberStatus);
 const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
 const [memberCount, tiers, reviewData, owner, offers] = await Promise.all([countMembers(community.id), listTiers(), privateGate ? Promise.resolve({ reviews: [], average: 0, count: 0 }) : listReviews(false, reviewSort).catch(() => ({ reviews: [], average: 0, count: 0 })), privateGate ? Promise.resolve(null) : communityOwner().catch(() => null), listOffers(true).catch(() => [])]);

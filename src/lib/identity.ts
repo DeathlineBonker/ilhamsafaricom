@@ -8,8 +8,9 @@
 // Tahap 3 closes the dead end where ensureBetterAuthPerson had no
 // production caller: with the flag on and a Better Auth session,
 // resolveViewer ensures the person (verified-email link to an
-// existing member, else a fresh person with NO membership — joining
-// stays the explicit JOIN GROUP click) BEFORE resolvePerson, so a
+// existing member, else a fresh person; membership itself is
+// auto-created at sign-in/surface arrival for a public, open
+// community — no JOIN GROUP confirm) BEFORE resolvePerson, so a
 // member-door sign-in never resolves to the namespaced
 // `better-auth:<id>` placeholder. This is the one provisioning
 // caller; no page/route provisions on its own (guard test).

@@ -5,9 +5,12 @@
 // the rules can never drift apart again. Pure module (no DB, no
 // Astro): safe in middleware and in the browser bundle.
 //
-// Account != membership: intent never joins anyone. It only routes a
-// signed-in person to the right screen; JOIN GROUP stays an explicit
-// click on /join.
+// Sign-in IS joining (Henry, 2026-12-17): no JOIN GROUP confirmation
+// screen. Intent only routes a signed-in person to what they meant
+// to do; membership is created automatically for a public, open
+// community (store.joinCommunity). /join remains only as the
+// auto-processing door for invite/referral redemption and the
+// explicit screen for private/invite-only/raid/left/banned.
 import { COMMUNITY_PATH, isStaffRole, TIER_SLOTS, type TierSlot } from "./constants";
 
 export const INTENT_COOKIE = "sdq_intent";
@@ -31,7 +34,7 @@ export interface SignInIntent {
   offer?: string;
   invite?: string;
   ref?: string;
-  /** Came through /join: wants the JOIN GROUP screen after auth. */
+  /** Came through /join: wants the community after auth (auto-join). */
   join?: boolean;
 }
 
@@ -195,7 +198,7 @@ export function decideLanding(input: {
     if (paidPlan(intent) && intent.offer) return checkoutTarget(intent);
     if (paidPlan(intent)) return `${COMMUNITY_PATH}/plans`;
     if (intent.returnTo) return intent.returnTo;
-    if (intent.join) return joinTarget(intent);
+    if (intent.join) return COMMUNITY_PATH;
     return "/_emdash/admin";
   }
   if (input.status === "active") {
@@ -205,12 +208,15 @@ export function decideLanding(input: {
     if (intent.returnTo) return intent.returnTo;
     return COMMUNITY_PATH;
   }
-  // Non-member, or status unknown (middleware): anything that needs a
-  // membership decision goes to the explicit JOIN GROUP screen with
-  // the intent carried in the URL. A bare returnTo goes straight there
-  // (that page gates itself). No intent: feed, never auto-join.
-  if (intent.invite || intent.plan || intent.ref || intent.join)
-    return joinTarget(intent);
+  // Non-member, or status unknown (middleware): sign-in auto-joins a
+  // public, open community, so land on the intent itself — paid plan
+  // to checkout/plans, returnTo straight there. Only invite/referral
+  // redemption routes through /join, which now auto-processes and
+  // redirects without a confirmation click. No intent: feed (the
+  // feed's membership doors create the row on arrival).
+  if (intent.invite || intent.ref) return joinTarget(intent);
+  if (paidPlan(intent) && intent.offer) return checkoutTarget(intent);
+  if (paidPlan(intent)) return `${COMMUNITY_PATH}/plans`;
   if (intent.returnTo) return intent.returnTo;
-  return input.status === "unknown" ? null : COMMUNITY_PATH;
+  return input.status === "unknown" && !intent.join ? null : COMMUNITY_PATH;
 }

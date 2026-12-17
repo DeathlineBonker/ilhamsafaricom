@@ -1,7 +1,7 @@
 // The one door to community data (data layer B: plugin-owned D1 tables).
 // Astro pages and plugin routes both go through here; no SQL anywhere else.
 import { COMMUNITY_ID, isStaffRole, isAdminRole, staffRoleSql } from "./constants";
-import { avatarUrlFromIdentity, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
+import { autoJoinAllowed, avatarUrlFromIdentity, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
 import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
 import { normalizeRichBody } from "./portable";
 
@@ -120,11 +120,14 @@ export async function assertActiveMember(user: { id: string; role?: number }): P
 }
 
 // Membership lifecycle, split into four named doors (Tahap 3 §3.4).
-// Login/opening a tab NEVER auto-joins, public or private. A
-// membership row is created only on the explicit JOIN GROUP click
-// (explicitJoin, the /join flow after invite/raid validation) — plus
-// one declared exception: staff roles are ensured so Manage/admin
-// surfaces work without a join click. Callers compose the doors in
+// Sign-in IS joining (Henry, 2026-12-17): no second JOIN GROUP
+// confirmation. A signed-in person arriving at a public, open
+// community becomes an active member automatically — the first
+// surface that composes these doors creates the row. Private or
+// invite-only communities never auto-join (explicitJoin, the /join
+// flow after invite/raid validation, is their only door); staff
+// roles are always ensured so Manage/admin surfaces work. Callers
+// compose the doors in
 // order — membershipGate, syncMemberProfile + claimOwnerIfUnset,
 // joinCommunity — passing the gate result through, so the
 // steady-state path stays ONE query and zero writes (the old single
@@ -265,8 +268,9 @@ export async function claimOwnerIfUnset(
   ).bind(user.id, communityId).run();
 }
 
-/** The only membership creator: explicit JOIN click, or the staff
- *  ensure exception. Idempotent — an existing row returns its status
+/** The only membership creator: sign-in auto-join for a public,
+ *  open community, the explicit /join door (invite/private/raid),
+ *  or the staff ensure. Idempotent — an existing row returns its status
  *  untouched (sync/claim are their own doors), banned/removed return
  *  their tombstone status, a non-member who may not create returns
  *  null. Raid mode pauses NEW joins (existing members/staff
@@ -283,7 +287,7 @@ export async function joinCommunity(
   if (!row) return null;
   if (row.ban_kind === "ban") return "banned";
   if (row.ban_kind === "removed" && !opts.explicitJoin) return "removed";
-  const mayCreate = opts.explicitJoin || isStaffRole(user.role); // no silent auto-join: explicit JOIN click (staff ensure for Manage)
+  const mayCreate = opts.explicitJoin || isStaffRole(user.role) || autoJoinAllowed(row); // sign-in = member (public+open); invite/private stay explicit
   if (!row.status && !mayCreate) return null;
   const db = await getDb();
   if (row.ban_kind === "removed" && opts.explicitJoin) {

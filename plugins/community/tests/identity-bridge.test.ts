@@ -137,7 +137,7 @@ describe("ban revoke ba_session (§3.5)", () => {
 });
 
 describe("owner conflict surface (§3.2)", () => {
-  test("ambiguous/staff/conflict refusals listed, routine noise excluded", async () => {
+  test("ambiguous refusals listed, routine noise excluded", async () => {
     const { db, member } = await freshDb();
     member("emdash-a", "dup@example.com");
     member("emdash-b", "dup@example.com");
@@ -149,6 +149,8 @@ describe("owner conflict surface (§3.2)", () => {
     await ensureBetterAuthPerson(
       { id: "ba-new", email: "new@example.com", emailVerified: true }, db);
     const conflicts = await listIdentityConflicts(50, db);
+    // Staff verified-email is refused (email never lifts team
+    // rights); ambiguous + staff-requires-ceremony both surface.
     expect(conflicts.map((c) => c.detail).sort()).toEqual([
       "verified-email:ambiguous",
       "verified-email:staff-requires-ceremony",

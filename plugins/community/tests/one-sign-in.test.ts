@@ -1,7 +1,7 @@
 // S1 one sign-in door guards: one AuthCard (no mode/switch, email
 // asks BOTH EmDash endpoints), intent captured in sdq_intent and
 // consumed in one place, /join anon shim keeps old links alive,
-// JOIN GROUP stays explicit, banned/left/member-invite states honest.
+// sign-in IS joining (no JOIN GROUP confirm), banned/left honest.
 // @ts-ignore bun:test types are not installed in this repo
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -69,19 +69,30 @@ describe("landing table", () => {
     expect(decideLanding({ role: 10, status: "active", intent: { invite: "inv123" } }))
       .toBe("/community/sdq/join?invite=inv123");
   });
-  test("non-member: intent -> JOIN GROUP screen, none -> feed, never auto-join", () => {
+  test("non-member: sign-in auto-joins, land on intent, no JOIN screen", () => {
     expect(decideLanding({ role: 10, status: null, intent: paid }))
-      .toBe("/community/sdq/join?plan=premium&offer=o1");
+      .toBe("/community/sdq/checkout?tier=premium&offer=o1");
+    expect(decideLanding({ role: 10, status: null, intent: { plan: "premium" } }))
+      .toBe("/community/sdq/plans");
+    // Invite/referral redemption still routes via /join, which
+    // auto-processes without a confirmation click.
     expect(decideLanding({ role: 10, status: null, intent: { invite: "inv123" } }))
       .toContain("/join?invite=inv123");
+    expect(decideLanding({ role: 10, status: null, intent: { ref: "CODE42" } }))
+      .toContain("/join?ref=CODE42");
+    expect(decideLanding({ role: 10, status: null, intent: { join: true } }))
+      .toBe("/community/sdq");
     expect(decideLanding({ role: 10, status: null, intent: {} })).toBe("/community/sdq");
   });
   test("left -> Rejoin screen, banned -> suspended screen, whatever the intent", () => {
     expect(decideLanding({ role: 10, status: "left", intent: {} })).toContain("/join");
     expect(decideLanding({ role: 10, status: "banned", intent: paid })).toContain("/join");
   });
-  test("middleware (status unknown): membership decisions route to /join", () => {
-    expect(decideLanding({ role: 10, status: "unknown", intent: paid })).toContain("/join?");
+  test("middleware (status unknown): same table, no JOIN screen", () => {
+    expect(decideLanding({ role: 10, status: "unknown", intent: paid }))
+      .toBe("/community/sdq/checkout?tier=premium&offer=o1");
+    expect(decideLanding({ role: 10, status: "unknown", intent: { invite: "inv123" } }))
+      .toContain("/join?invite=inv123");
     expect(decideLanding({ role: 10, status: "unknown", intent: { returnTo: "/community/sdq/profile" } }))
       .toBe("/community/sdq/profile");
     expect(decideLanding({ role: 10, status: "unknown", intent: {} })).toBeNull();
@@ -128,22 +139,23 @@ describe("sign-in door + join shim", () => {
     expect(join).not.toContain('mode="sign-up"');
     expect(join).not.toContain("switchLabel");
   });
-  test("join signed-in: explicit JOIN/REJOIN, banned has no form, member invite redeems", () => {
-    expect(join).toContain("JOIN GROUP");
+  test("join signed-in: auto-processes, form only left/raid, banned none", () => {
+    expect(join).toContain("const autoProcess");
+    expect(join).toContain('preStatus !== "left"');
     expect(join).toContain("REJOIN GROUP");
     expect(join).toContain("Membership suspended");
     expect(join).toContain("explicitJoin: true");
+    expect(signIn).toContain("joinCommunity(community.id, signedInUser");
     // existing-member branch redeems before redirecting away
     const memberBranch = join.slice(join.indexOf("if (alreadyMember)"));
     expect(memberBranch).toContain("redeemInvite(invite, user)");
   });
-  test("login never auto-joins: stale ensureMember comments fixed", () => {
+  test("sign-in IS joining: auto-join public+open only, pinned in store", () => {
     const store = src("plugins/community/src/store.ts");
-    expect(store).not.toContain("opening a tab auto-joins");
-    expect(store).toContain("NEVER auto-joins");
-    expect(store).toContain("declared exception: staff");
-    expect(src("src/pages/community/[slug]/index.astro"))
-      .not.toContain("auto-join only public+open");
+    expect(store).toContain("Sign-in IS joining");
+    expect(store).toContain(
+      "const mayCreate = opts.explicitJoin || isStaffRole(user.role) || autoJoinAllowed(row)");
+    expect(store).not.toContain("NEVER auto-joins");
   });
 });
 
