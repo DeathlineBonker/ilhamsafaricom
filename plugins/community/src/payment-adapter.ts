@@ -364,3 +364,59 @@ export function registerCommunityPaymentHandler(): void {
     onProofRejected: rejectCommunityProof,
   });
 }
+
+// --- Payment desk in Manage (Tahap 4 §3.3) ----------------------------------
+// Community Manage reaches the cashier ONLY through payment's public
+// desk door with an explicit actor; authorization (team vs owner
+// identity, settings owner-only) is enforced inside payment, never
+// re-derived here. This adapter only maps Manage body -> desk call
+// and sanitizes errors for the Manage door.
+export interface PaymentDeskManageActor {
+  id: string;
+  role: number;
+  isOwner: boolean;
+  isAdmin: boolean;
+}
+export async function handlePaymentDesk(
+  actor: PaymentDeskManageActor,
+  body: Record<string, any>,
+  deps: {
+    sendEmail?: (msg: { to: string; subject: string; text: string; html: string }) => Promise<unknown>;
+  } = {},
+): Promise<unknown> {
+  const desk = await import("../../payment/src/public");
+  const deskActor = {
+    id: actor.id, role: actor.role,
+    isOwner: actor.isOwner, isAdmin: actor.isAdmin,
+  };
+  try {
+    const action = String(body.action ?? "list");
+    if (action === "list")
+      return await desk.deskListOrders(deskActor, {
+        status: ["pending", "paid", "expired", "cancelled", "refunded"]
+          .includes(body.status) ? body.status : undefined,
+        search: typeof body.search === "string" ? body.search.slice(0, 120) : undefined,
+      });
+    if (["mark-paid", "reject-proof", "cancel", "retry-fulfillment", "refund"]
+        .includes(action))
+      return await desk.deskOrderAction(
+        deskActor, action as never, String(body.id ?? "").slice(0, 80),
+        { emailTransport: deps.sendEmail
+          ? async (msg) => { await deps.sendEmail!(msg); } : undefined });
+    if (action === "check") return await desk.deskCheckPayments(deskActor);
+    if (action === "test-connection") return await desk.deskTestConnection(deskActor);
+    if (action === "settings-get")
+      return { settings: await desk.getCashierSettings(deskActor) };
+    if (action === "settings-update")
+      return {
+        settings: await desk.updateCashierSettings(
+          deskActor, (body.settings ?? {}) as Record<string, unknown>),
+        message: "Cashier settings saved.",
+      };
+    throw new Error("Unknown payment desk action.");
+  } catch (e) {
+    // Desk messages are staff-facing by design; safePaymentError
+    // collapses anything internal (SQL/driver) to a generic failure.
+    throw new Error(desk.safePaymentError(e, "Payment desk request failed. Try again shortly."));
+  }
+}

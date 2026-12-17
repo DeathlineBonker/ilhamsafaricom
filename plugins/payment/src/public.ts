@@ -11,19 +11,21 @@
 // Sellers never deep-import orders.ts/api.ts and never read payment
 // tables. Provider secrets are never exported from this door.
 import {
-  isPaymentTeam, normalizeMethodInput, normalizeStoredMethodProvider,
-  parseMetadata, parseSnapshot, publicOrderView,
-  registerSeller, safePaymentError,
+  canRefundPaymentOrder, isPaymentTeam, normalizeMethodInput,
+  normalizeStoredMethodProvider, parseMetadata, parseSnapshot,
+  publicOrderView, registerSeller, safePaymentError,
   type ConfirmedOrder, type OrderMethod, type OrderStatus, type PaymentActor,
   type PaymentMethodInput, type ProductSnapshot, type SellerHandlers,
 } from "./api";
 import {
-  applyMayarWebhook, applyMutations, applySingaPayWebhook,
-  applyStripeEvent, applyXenditCallback, checkPayments,
-  configurePaymentCore, createOrderForProduct,
-  getOrder, getOrderForBuyer, getSellerOrderRow,
-  listSellerOrderRows, paymentSettings, selectOrderMethod,
-  submitPaymentProof, uploadProofForOrder, verifyGuestToken,
+  adminCancelOrder, adminMarkPaid, adminRefundOrder, adminRejectProof,
+  adminRetryFulfillment, applyMayarWebhook, applyMutations,
+  applySingaPayWebhook, applyStripeEvent, applyXenditCallback,
+  checkPayments, configurePaymentCore, createOrderForProduct,
+  drainCashierEmailQueue, getOrder, getOrderForBuyer, getSellerOrderRow,
+  listOrders, listSellerOrderRows, paymentSettings, selectOrderMethod,
+  setCashierEmailTransport, submitPaymentProof, testConnection,
+  uploadProofForOrder, verifyGuestToken, writeCashierSettings,
   type BuyerAuth, type Order, type PaymentCoreDeps,
 } from "./orders";
 import { parseMutations, verifyWebhookSignature } from "./moota";
@@ -55,10 +57,13 @@ export {
   listOrderCashierEmails, setCashierEmailTransport,
 } from "./orders";
 // Backward-compat exports for existing callers migrating to this door.
+// Tahap 4 §3.3: admin/desk actions (adminMarkPaid, adminRefundOrder,
+// listOrders, …) no longer leak from this surface — hosts use the
+// explicit-actor desk door below (deskListOrders / deskOrderAction /
+// cashier settings), which enforces team vs owner itself.
 export {
-  adminCancelOrder, adminMarkPaid, adminRefundOrder, adminRejectProof,
-  adminRetryFulfillment, checkPayments, createOrderForProduct, getOrder,
-  getOrderForBuyer, listOrders, selectOrderMethod, submitPaymentProof,
+  checkPayments, createOrderForProduct, getOrder,
+  getOrderForBuyer, selectOrderMethod, submitPaymentProof,
   uploadProofForOrder,
 } from "./orders";
 export { formatIdr, longDate, dateTime, fullDateTime, shortDate } from "./format";
@@ -227,6 +232,210 @@ export async function listSellerOrders(
   opts: { buyerUserId?: string; buyerEmail?: string; status?: OrderStatus; limit?: number } = {},
 ): Promise<SellerOrderView[]> {
   return (await listSellerOrderRows(seller, opts)).map(sellerOrderView);
+}
+
+// --- Payment desk (Tahap 4 §3.3) ---------------------------------------------
+// The cashier desk for host surfaces (community Manage, EmDash plugin
+// admin): ONE implementation, explicit actor on every call. Team
+// (staff, admin, or owner identity) runs daily work —
+// list, proof view, mark-paid, reject-proof, cancel, retry, check,
+// test connection. Refund and cashier-settings edit are owner
+// identity only (isOwner === true; admin role alone is not owner).
+// Settings credentials are write-only: reads return secretsSet flags,
+// never values.
+export interface PaymentDeskActor extends PaymentActor { id: string }
+export interface PaymentDeskOrderView {
+  id: string; email: string; buyer_name: string; user_id: string | null;
+  total: number; amount_idr: number; currency: string;
+  status: OrderStatus; method: OrderMethod; provider: string;
+  source_plugin: string; product_ref: string; product_title: string;
+  fulfillment_status: string; fulfillment_error: string | null;
+  proof_url: string | null; claimed_at: string | null;
+  created_at: string; expires_at: string; paid_at: string | null;
+}
+export function paymentDeskOrderView(order: Order): PaymentDeskOrderView {
+  return {
+    id: order.id, email: order.email, buyer_name: order.buyer_name,
+    user_id: order.user_id, total: order.total,
+    amount_idr: order.amount_idr, currency: order.currency,
+    status: order.status, method: order.method, provider: order.provider,
+    source_plugin: order.source_plugin, product_ref: order.product_ref,
+    product_title: order.product_title,
+    fulfillment_status: order.fulfillment_status,
+    fulfillment_error: order.fulfillment_error,
+    // Proof bytes stay behind handlePaymentRequest GET (team/buyer/
+    // guest-token authorized there); the desk only links to it.
+    proof_url: order.proof_url
+      ? `${order.proof_url}${order.proof_url.includes("?") ? "&" : "?"}order_id=${encodeURIComponent(order.id)}`
+      : null,
+    claimed_at: order.claimed_at ?? null,
+    created_at: order.created_at, expires_at: order.expires_at,
+    paid_at: order.paid_at,
+  };
+}
+export interface PaymentDeskPermissions {
+  canMarkPaid: boolean; canRefund: boolean; isOwner: boolean;
+  canEditSettings: boolean;
+}
+export function paymentDeskPermissions(
+  actor: PaymentDeskActor,
+): PaymentDeskPermissions {
+  return {
+    canMarkPaid: isPaymentTeam(actor),
+    canRefund: canRefundPaymentOrder(actor),
+    isOwner: actor.isOwner === true,
+    canEditSettings: canRefundPaymentOrder(actor),
+  };
+}
+function assertDeskTeam(actor: PaymentDeskActor): void {
+  if (!isPaymentTeam(actor))
+    throw new Error("Only payment team (staff or above) can manage payments/orders.");
+}
+function assertDeskOwner(actor: PaymentDeskActor, what: string): void {
+  if (!canRefundPaymentOrder(actor))
+    throw new Error(`Only the owner can ${what}.`);
+}
+
+export async function deskListOrders(
+  actor: PaymentDeskActor,
+  opts: { sourcePlugin?: string; status?: OrderStatus; search?: string; limit?: number } = {},
+): Promise<{ orders: PaymentDeskOrderView[]; permissions: PaymentDeskPermissions }> {
+  assertDeskTeam(actor);
+  const orders = await listOrders(opts);
+  return { orders: orders.map(paymentDeskOrderView), permissions: paymentDeskPermissions(actor) };
+}
+
+export type PaymentDeskAction =
+  | "mark-paid" | "reject-proof" | "cancel" | "retry-fulfillment" | "refund";
+export async function deskOrderAction(
+  actor: PaymentDeskActor,
+  action: PaymentDeskAction,
+  orderId: string,
+  deps: { emailTransport?: EmailTransport | null } = {},
+): Promise<{ order: PaymentDeskOrderView | null; message: string }> {
+  if (action === "refund") assertDeskOwner(actor, "refund orders");
+  else assertDeskTeam(actor);
+  if (!orderId) throw new Error("An order id is required.");
+  if (deps.emailTransport) setCashierEmailTransport(deps.emailTransport);
+  const run = {
+    "mark-paid": adminMarkPaid, "reject-proof": adminRejectProof,
+    "cancel": adminCancelOrder, "retry-fulfillment": adminRetryFulfillment,
+    "refund": adminRefundOrder,
+  }[action];
+  if (!run) throw new Error("Unknown payment desk action.");
+  const order = await run(orderId, actor.id, actor);
+  // Cashier email queued by the transition drains now when the host
+  // gave a transport; otherwise the payment cron drains it.
+  if (deps.emailTransport)
+    await drainCashierEmailQueue(deps.emailTransport).catch(() => null);
+  const message = action === "mark-paid"
+    ? order?.fulfillment_status === "failed"
+      ? `Marked paid, but fulfillment failed: ${order.fulfillment_error ?? "unknown error"}`
+      : "Marked paid and fulfilled."
+    : action === "retry-fulfillment"
+      ? order?.fulfillment_status === "done"
+        ? "Fulfillment completed."
+        : `Fulfillment still failing: ${order?.fulfillment_error ?? "unknown error"}`
+      : action === "cancel" ? "Order cancelled. Buyer emailed."
+      : action === "reject-proof"
+        ? "Proof rejected. Buyer emailed and can upload a new proof."
+        : "Refunded and access revoked. Manual refund: no provider refund was sent — send the money back to the buyer manually. Buyer emailed.";
+  return { order: order ? paymentDeskOrderView(order) : null, message };
+}
+
+export async function deskCheckPayments(actor: PaymentDeskActor) {
+  assertDeskTeam(actor);
+  return checkPayments();
+}
+export async function deskTestConnection(actor: PaymentDeskActor) {
+  assertDeskTeam(actor);
+  return testConnection();
+}
+
+// Cashier settings: bank account + Moota + alertEmails + siteOrigin.
+// Edit is owner-only (contract §6 recommendation, adopted Tahap 4:
+// business decision; mark-paid stays team). Reads are owner-only too,
+// so the settings section never renders for staff.
+export interface CashierSettingsView {
+  bankName: string; bankAccountNumber: string; bankAccountName: string;
+  apiBase: string; alertEmails: string; siteOrigin: string;
+  bankTransferEnabled: boolean; bankConfigured: boolean;
+  mootaConfigured: boolean;
+  secretsSet: { apiToken: boolean; webhookSecret: boolean };
+}
+export interface CashierSettingsPatch {
+  bankName?: string; bankAccountNumber?: string; bankAccountName?: string;
+  apiBase?: string; alertEmails?: string; siteOrigin?: string;
+  bankTransferEnabled?: boolean;
+  /** Write-only: blank/omitted keeps the saved credential. */
+  apiToken?: string; webhookSecret?: string;
+}
+async function cashierSettingsView(): Promise<CashierSettingsView> {
+  const s = await paymentSettings();
+  const disabled = s.disabledMethods.split(",").map((x) => x.trim())
+    .some((x) => ["bank-transfer", "manual-bank", "moota"].includes(x));
+  return {
+    bankName: s.bankName, bankAccountNumber: s.bankAccountNumber,
+    bankAccountName: s.bankAccountName, apiBase: s.apiBase,
+    alertEmails: s.alertEmails, siteOrigin: s.siteOrigin,
+    bankTransferEnabled: !disabled, bankConfigured: s.bankConfigured,
+    mootaConfigured: s.configured && !!s.webhookSecret,
+    secretsSet: { apiToken: !!s.apiToken, webhookSecret: !!s.webhookSecret },
+  };
+}
+export async function getCashierSettings(
+  actor: PaymentDeskActor,
+): Promise<CashierSettingsView> {
+  assertDeskOwner(actor, "view cashier settings");
+  return cashierSettingsView();
+}
+const SETTINGS_TEXT_LIMITS: Record<string, number> = {
+  bankName: 80, bankAccountNumber: 40, bankAccountName: 120,
+  apiBase: 300, alertEmails: 1000, siteOrigin: 300,
+  apiToken: 500, webhookSecret: 500,
+};
+export async function updateCashierSettings(
+  actor: PaymentDeskActor,
+  patch: CashierSettingsPatch,
+): Promise<CashierSettingsView> {
+  assertDeskOwner(actor, "edit cashier settings");
+  const values: Record<string, string> = {};
+  for (const key of ["bankName", "bankAccountNumber", "bankAccountName",
+    "apiBase", "alertEmails", "siteOrigin"] as const) {
+    if (patch[key] === undefined) continue;
+    const value = String(patch[key]).trim();
+    if (value.length > SETTINGS_TEXT_LIMITS[key])
+      throw new Error(`${key} is too long.`);
+    values[key] = value;
+  }
+  if (values.alertEmails) {
+    const emails = values.alertEmails.split(",").map((x) => x.trim()).filter(Boolean);
+    if (emails.some((e) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)))
+      throw new Error("Alert emails must be valid email addresses, comma separated.");
+    values.alertEmails = emails.join(", ");
+  }
+  for (const key of ["siteOrigin", "apiBase"] as const) {
+    if (!values[key]) continue;
+    let url: URL;
+    try { url = new URL(values[key]); } catch {
+      throw new Error(`${key} must be a valid URL (e.g. https://example.com).`);
+    }
+    if (url.protocol !== "https:" && url.protocol !== "http:")
+      throw new Error(`${key} must start with https:// or http://.`);
+    values[key] = key === "siteOrigin" ? url.origin : values[key].replace(/\/$/, "");
+  }
+  if (patch.bankTransferEnabled !== undefined)
+    values.disabledMethods = patch.bankTransferEnabled ? "" : "bank-transfer";
+  // Secrets are write-only: a non-blank value replaces, blank keeps.
+  for (const key of ["apiToken", "webhookSecret"] as const) {
+    const value = String(patch[key] ?? "").trim();
+    if (!value) continue;
+    if (value.length > SETTINGS_TEXT_LIMITS[key])
+      throw new Error(`${key} is too long.`);
+    values[key] = value;
+  }
+  await writeCashierSettings(values);
+  return cashierSettingsView();
 }
 
 // --- handlePaymentRequest -----------------------------------------------------

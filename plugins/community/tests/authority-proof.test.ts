@@ -6,7 +6,8 @@ const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url
 
 describe("stage1 authority + private proof", () => {
   test("gate and override changes are owner-only in API", () => {
-    const plugin = src("plugins/community/src/plugin.ts");
+    // One Manage dispatch (Tahap 4 §3.1): authority strings live there.
+    const plugin = src("plugins/community/src/manage-routes.ts");
     expect(plugin).toContain('i.action === "override" || i.action === "revoke") && !isOwner');
     expect(plugin.match(/Only the community owner can set access gates/g)?.length).toBeGreaterThanOrEqual(5);
   });

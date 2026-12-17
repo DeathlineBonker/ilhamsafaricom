@@ -10,6 +10,7 @@ export const MANAGE_TABS = [
   ["events", "Events"],
   ["quests", "Quests"],
   ["plans", "Plans & Invites"],
+  ["payment", "Payment"],
   ["access", "Access"],
   ["settings", "Settings"],
 ] as const;
@@ -21,7 +22,7 @@ export const MANAGE_GROUPS: { label: string; tabs: ManageTabId[] }[] = [
   { label: "Today", tabs: ["overview"] },
   { label: "People", tabs: ["members"] },
   { label: "Feed", tabs: ["classroom", "events", "quests"] },
-  { label: "Money & access", tabs: ["plans", "access"] },
+  { label: "Money & access", tabs: ["plans", "payment", "access"] },
   { label: "System", tabs: ["settings"] },
 ];
 

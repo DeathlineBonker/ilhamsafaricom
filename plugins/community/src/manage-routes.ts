@@ -1,15 +1,13 @@
-// Manage site-route dispatch (Better Auth B2): the SAME 13 Manage
-// handlers as the EmDash plugin routes in plugin.ts, reachable through
-// the site door POST /api/community/manage/<route> so BA-only staff /
-// assigned moderators (no EmDash session) can use Manage.
+// THE one Manage dispatch (Tahap 4 §3.1): both doors delegate here —
+// the EmDash plugin routes in plugin.ts (host schema + permission
+// only) and the site door POST /api/community/manage/<route> so
+// BA-only staff / assigned moderators (no EmDash session) can use
+// Manage. Handler logic exists in this file only; there is no second
+// copy to drift.
 //
-// Why a parallel dispatch instead of extracting plugin.ts handlers:
-// plugin.ts is the EmDash-admin host door and stays untouched in this
-// slice (non-breaking; source-grep contract tests pin its handler
-// strings, and sibling slices are editing the tree concurrently).
-// The bodies below are faithful copies calling the same domain
-// modules with the same authorization; the ONLY additions are the
-// base gates the plugin host used to provide via route `permission`:
+// Base gates below are what the plugin host used to provide via
+// route `permission` (kept on the plugin door, so it can only
+// narrow):
 //   - summary/moderation/moderate/members: content:read host floor,
 //     handler already enforced moderator+ -> base "moderator".
 //   - update: handler already enforced staff+ -> base "staff".
@@ -22,16 +20,12 @@
 //     generic staff. Owner-only sub-checks (money, gates, business
 //     settings, paid invites) and PII-export admin check are copied
 //     unchanged from the handlers.
-// DRIFT WARNING: until plugin.ts delegates here, a handler change
-// must land in BOTH files. Extraction is the follow-up once the
-// concurrent slices land.
-//
 // Actor identity: `actorUser.id` is the canonical personId (site
-// route resolves locals.viewer.personId / legacy locals.user.id);
-// `role` is effectiveRole. actorContext() then adds owner +
-// assigned-moderator categories from the DB, exactly as plugin.ts
-// did with ctx.user.id/role. The plugin handlers' email-as-id
-// fallback is not replicated: the site door always has a personId.
+// route resolves locals.viewer.personId / legacy locals.user.id;
+// plugin door passes ctx.user.id); `role` is effectiveRole /
+// ctx.user.role. actorContext() then adds owner + assigned-moderator
+// categories from the DB. No email-as-id or "admin" fallback: a door
+// without a person id is 401, never a synthetic actor.
 import {
   CATEGORIES_ROUTE,
   CLASSROOM_ROUTE,
@@ -163,6 +157,10 @@ export const MANAGE_ROUTE_ACCESS = {
   // access; owner-approved link / conflicts / other people's links
   // are owner-only inside the handler.
   identity: "staff",
+  // Payment desk (Tahap 4 §3.3): staff base gate here; team vs
+  // owner-identity (refund, cashier settings) enforced inside
+  // payment's public desk door via payment-adapter.
+  "payment-desk": "staff",
 } as const satisfies Record<string, "moderator" | "staff" | "classroom">;
 
 export type ManageRoute = keyof typeof MANAGE_ROUTE_ACCESS;
@@ -211,6 +209,19 @@ export async function handleManageRoute(
   const sendEmail = deps.sendEmail;
 
   switch (route as ManageRoute) {
+    // --- Payment desk (Tahap 4 §3.3), delimited slice: one case
+    // delegating to payment-adapter -> payment public desk door.
+    case "payment-desk": {
+      const { handlePaymentDesk } = await import("./payment-adapter");
+      try {
+        return await handlePaymentDesk(
+          { id: user.id, role: user.role, isOwner: actor.isOwner, isAdmin: isAdminActor(actor) },
+          body, { sendEmail });
+      } catch (e) {
+        const message = e instanceof Error ? e.message : "Payment desk request failed.";
+        throw new ManageRouteError(message.startsWith("Only ") ? 403 : 400, message);
+      }
+    }
     case "approvals": {
       const { handleApprovalAction } = await import("./mcp/approval");
       return handleApprovalAction({ id: user.id, role: user.role }, body, { ctx: { url } });
@@ -320,8 +331,8 @@ export async function handleManageRoute(
         can_export: canExportPii(actor), capabilities: capabilitiesFor(actor) };
     }
     case OVERVIEW_ROUTE: {
-      // Base "staff" above replaces the plugins:manage host gate;
-      // the plugin handler itself had no authorization check.
+      // Base "staff" above is the dispatch gate; the plugin door
+      // additionally keeps its plugins:manage host permission.
       const actorId = user.id;
       const reason = String(body.reason ?? "");
       if (body.action === "cleanup-orphans") {

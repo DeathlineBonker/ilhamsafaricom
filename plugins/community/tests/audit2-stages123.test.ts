@@ -214,8 +214,9 @@ describe("Henry decisions", () => {
     expect(businessSettingChanges(current, { ...current, trial_enabled: true, referral_enabled: true, name: "New" })).toEqual(["name"]);
     expect(businessSettingChanges(current, { posting_gate: "off" })).toEqual(["posting_gate"]);
     expect(businessSettingChanges(current, { trial_days: 14 })).toEqual(["trial_days"]);
-    const plugin = src("plugins/community/src/plugin.ts");
-    expect(plugin).toContain("businessSettingChanges(");
-    expect(plugin).toContain("Operational settings are team work");
+    // Handler logic: one dispatch (manage-routes.ts, Tahap 4 §3.1);
+    // plugin.ts keeps only the host-door permission rationale.
+    expect(src("plugins/community/src/manage-routes.ts")).toContain("businessSettingChanges(");
+    expect(src("plugins/community/src/plugin.ts")).toContain("Operational settings are team work");
   });
 });

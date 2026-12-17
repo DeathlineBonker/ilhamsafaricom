@@ -4,14 +4,18 @@ import { describe, expect, test, beforeAll } from "bun:test";
 import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import {
-  adminMarkPaid, adminRefundOrder, adminRejectProof, canMarkPaid,
-  canRefundPaymentOrder, configurePaymentCore, createOrder,
+  canMarkPaid, canRefundPaymentOrder, configurePaymentCore, createOrder,
   drainCashierEmailQueue, formatIdr, getSellerOrder, handlePaymentRequest,
   listOrderCashierEmails, listSellerOrders, namespacedDedupeKey, payPath,
   proofKeyFromUrl, registerSeller, retryFulfillmentQueue, validateProofUpload,
   verifyGuestToken, getOrder, type ConfirmedOrder,
 } from "../src/public";
-import { applyMutations, xenditInvoiceForOrder } from "../src/orders";
+// Admin transitions are internal since Tahap 4 §3.3 (desk door is the
+// public surface); these unit tests exercise the internals directly.
+import {
+  adminMarkPaid, adminRefundOrder, adminRejectProof,
+  applyMutations, xenditInvoiceForOrder,
+} from "../src/orders";
 import { dispatchProofReject, dispatchRefund } from "../src/api";
 import { hmacSha256Hex, matchMutations } from "../src/moota";
 import { canServeProof } from "../src/proof";

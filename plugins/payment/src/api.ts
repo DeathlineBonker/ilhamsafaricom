@@ -333,7 +333,10 @@ export interface PaymentActor {
 }
 export const PAYMENT_TEAM_MIN_ROLE = 20;
 export function isPaymentTeam(actor: PaymentActor | null | undefined): boolean {
-  return !!actor?.id && (actor.isAdmin === true
+  // Owner identity counts as team (capability payment.markPaid =
+  // owner/admin/editor/staff): a Better Auth-only owner may carry no
+  // EmDash role number yet still runs the cashier desk.
+  return !!actor?.id && (actor.isOwner === true || actor.isAdmin === true
     || (typeof actor.role === "number" && actor.role >= PAYMENT_TEAM_MIN_ROLE));
 }
 export const canMarkPaid = isPaymentTeam;
