@@ -24,6 +24,8 @@ describe("manage role label", () => {
   test("owner > admin > staff > moderator", () => {
     expect(manageRoleLabel({ isOwner: true, role: 50, moderatorCategories: [] })).toBe("Owner");
     expect(manageRoleLabel({ isOwner: false, role: 50, moderatorCategories: [] })).toBe("Admin");
+    expect(manageRoleLabel({ isOwner: false, role: 40, moderatorCategories: [] })).toBe("Editor");
+    expect(manageRoleLabel({ isOwner: false, role: 30, moderatorCategories: [] })).toBe("Staff");
     expect(manageRoleLabel({ isOwner: false, role: 20, moderatorCategories: [] })).toBe("Staff");
   });
 

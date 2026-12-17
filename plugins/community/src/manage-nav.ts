@@ -1,4 +1,4 @@
-import { isStaffRole, isAdminRole } from "./constants";
+import { isStaffRole, isAdminRole, isEditorRole } from "./constants";
 // Manage mode navigation (Stage A+B refactor): grouped sidebar instead of
 // a second tab row stacked under the member tabs. Pure data + helpers so
 // grouping/visibility/role labelling are unit-tested without React.
@@ -49,6 +49,7 @@ export function manageRoleLabel(opts: {
 }): string {
   if (opts.isOwner) return "Owner";
   if (isAdminRole(opts.role)) return "Admin";
+  if (isEditorRole(opts.role)) return "Editor";
   if (isStaffRole(opts.role)) return "Staff";
   const labels = (opts.categoryLabels ?? []).filter(Boolean);
   if (labels.length > 0) return `Moderator — ${labels.join(", ")}`;

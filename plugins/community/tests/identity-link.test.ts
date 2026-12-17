@@ -305,7 +305,7 @@ describe("MCP caller identity (guard)", () => {
     expect(caller.staff).toBe(true);
   });
 
-  test("first call provisions existing staff membership (Muse account)", async () => {
+  test("first call provisions existing staff membership (any staff account)", async () => {
     const { db, member } = await freshDb();
     member("emdash-claude", "claude@example.com", 20);
     const caller = await resolveCallerIdentity({

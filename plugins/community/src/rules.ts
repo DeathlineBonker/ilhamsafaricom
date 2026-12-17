@@ -110,7 +110,7 @@ export interface CommunitySummary {
   is_moderator?: boolean;
   moderator_categories?: string[];
   can_export?: boolean;
-  capabilities?: { canSetGate: boolean; canViewGates: boolean; canExportPii: boolean };
+  capabilities?: { canSetGate: boolean; canViewGates: boolean; canExportPii: boolean; canManageClassroom?: boolean };
 }
 
 export const summaryInputSchema = z.object({}).passthrough();

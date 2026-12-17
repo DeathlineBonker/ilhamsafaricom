@@ -13,12 +13,13 @@
 //   - summary/moderation/moderate/members: content:read host floor,
 //     handler already enforced moderator+ -> base "moderator".
 //   - update: handler already enforced staff+ -> base "staff".
-//   - overview/tiers/invites/classroom/events/quests/resources/
-//     categories: plugins:manage host gate, handlers had NO base
-//     check -> base "staff" here (owner/admin/staff-20; assigned
-//     moderators excluded, matching Manage UI: OverviewTab omits
-//     stats/log/reviews for moderatorOnly, classroom/events/etc are
-//     staff tabs). Owner-only sub-checks (money, gates, business
+//   - overview/tiers/invites/events/quests/resources/categories:
+//     plugins:manage host gate, handlers had NO base check -> base
+//     "staff" here (owner/admin/staff-20; assigned moderators
+//     excluded). Classroom is the exception (Henry 2026-12-17):
+//     classroom manager = EmDash Editor (40)+, so its base gate is
+//     the classroom.manage capability (owner/admin/editor), NOT
+//     generic staff. Owner-only sub-checks (money, gates, business
 //     settings, paid invites) and PII-export admin check are copied
 //     unchanged from the handlers.
 // DRIFT WARNING: until plugin.ts delegates here, a handler change
@@ -65,6 +66,7 @@ import {
   actorContext,
   businessSettingChanges,
   canExportPii,
+  canManageClassroom,
   canSetGate,
   canViewGates,
   capabilitiesFor,
@@ -138,7 +140,8 @@ export class ManageRouteError extends Error {
 }
 
 /** Base gate per route (see header). "moderator" = staff/admin/owner
- *  or assigned moderator; "staff" = owner/admin/staff-20 only. */
+ *  or assigned moderator; "staff" = owner/admin/staff-20 only;
+ *  "classroom" = classroom.manage capability (owner/admin/Editor-40). */
 export const MANAGE_ROUTE_ACCESS = {
   [SUMMARY_ROUTE]: "moderator",
   [OVERVIEW_ROUTE]: "staff",
@@ -148,7 +151,7 @@ export const MANAGE_ROUTE_ACCESS = {
   [CATEGORIES_ROUTE]: "staff",
   [TIERS_ROUTE]: "staff",
   [INVITES_ROUTE]: "staff",
-  [CLASSROOM_ROUTE]: "staff",
+  [CLASSROOM_ROUTE]: "classroom",
   [MEMBERS_ROUTE]: "moderator",
   [EVENTS_ROUTE]: "staff",
   [QUESTS_ROUTE]: "staff",
@@ -160,7 +163,7 @@ export const MANAGE_ROUTE_ACCESS = {
   // access; owner-approved link / conflicts / other people's links
   // are owner-only inside the handler.
   identity: "staff",
-} as const satisfies Record<string, "moderator" | "staff">;
+} as const satisfies Record<string, "moderator" | "staff" | "classroom">;
 
 export type ManageRoute = keyof typeof MANAGE_ROUTE_ACCESS;
 export const MANAGE_ROUTES = Object.keys(MANAGE_ROUTE_ACCESS) as ManageRoute[];
@@ -171,12 +174,15 @@ const DENIED_MESSAGE: Record<string, string> = {
   [MODERATION_ROUTE]: "Moderators only.",
   [MODERATE_ROUTE]: "Moderators only.",
   [RESOURCES_ROUTE]: "Only staff can view access gates.",
+  [CLASSROOM_ROUTE]: "Classroom managers only (Editor role or above).",
 };
 
 export function canAccessManageRoute(route: string, actor: ActorContext): boolean {
   const access = (MANAGE_ROUTE_ACCESS as Record<string, string>)[route];
   if (!access) return false;
-  return access === "moderator" ? isModeratorActor(actor) : isStaffActor(actor);
+  return access === "moderator" ? isModeratorActor(actor)
+    : access === "classroom" ? canManageClassroom(actor)
+    : isStaffActor(actor);
 }
 
 export async function handleManageRoute(

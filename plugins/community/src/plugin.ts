@@ -319,11 +319,20 @@ export function createPlugin() {
       },
       [CLASSROOM_ROUTE]: {
         input: classroomInputSchema,
-        permission: "plugins:manage",
+        // Classroom manager = EmDash Editor (40): content:edit_any is
+        // the host permission at exactly that threshold (not
+        // plugins:manage Admin-50, not content:create Contributor-20).
+        // Handler re-checks the classroom.manage capability so the
+        // owner person passes on identity, not role alone.
+        permission: "content:edit_any",
         request: { body: "json" },
         handler: async (ctx: any) => {
           const i = classroomInputSchema.parse(ctx.input);
           const c = await classroom();
+          const at0 = await adminTeam();
+          if (!at0.canManageClassroom(
+            await at0.actorContext(String(ctx.user?.id ?? ""), ctx.user?.role ?? 0)))
+            throw new Error("Classroom managers only (Editor role or above).");
           if (i.action === "list-admin")
             return c.listCoursesAdminPage({ search: i.search, status: i.status, tier: i.tier, page: i.page, page_size: i.page_size });
           if (i.action === "get-course" && i.course_id) return c.getCourseAdmin(i.course_id);

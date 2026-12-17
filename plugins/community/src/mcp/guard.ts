@@ -2,7 +2,8 @@
 // sensitive-field filtering for MCP tools live. Identity comes only from
 // ctx.user (resolved by the EmDash host); never from tool input.
 // No auto-join: calling a read tool never creates a membership.
-import { COMMUNITY_ID, COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole, isAdminRole } from "../constants";
+import { COMMUNITY_ID, COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole, isEditorRole, isAdminRole } from "../constants";
+import { can, capabilityActorFromLegacy } from "../capability";
 import {
   canReadInside, canReadPublic, gateForResource, postGate, resolveGate, safeErrorMessage,
   type Community, type CourseRow, type EventRow, type GateActor,
@@ -61,7 +62,7 @@ export interface Caller {
  *  against a fixture database (person != emdash != ba). Maps the
  *  EmDash door id to person_id through community_identity_links,
  *  provisioning existing memberships/owner on first call (this is
- *  what maps the Muse staff account). An unlinked STAFF caller with
+ *  what maps any existing staff account). An unlinked STAFF caller with
  *  no membership fails closed with a named error — never a silent
  *  fallback identity (audit §0.3). An unlinked member keeps the
  *  legacy person_id = EmDash id. */
@@ -150,6 +151,24 @@ export function assertStaffCaller(c: Caller): void {
     fail("FORBIDDEN", "Staff only.");
 }
 
+/** Classroom manager gate (Henry 2026-12-17): EmDash Editor (40)+,
+ *  or the explicit community owner person. Same classroom.manage
+ *  capability row Manage reads; generic staff (Contributor 20 /
+ *  Author 30) are refused here even though they keep other staff
+ *  tools. The host route permission is content:edit_any (= Editor). */
+export async function assertClassroomManagerCaller(
+  c: Caller, db?: D1DatabaseLike,
+): Promise<void> {
+  if (isEditorRole(c.role)) return;
+  const ownerId = await currentOwnerId(db);
+  const actor = capabilityActorFromLegacy({
+    role: c.role, isOwner: !!ownerId && c.personId === ownerId,
+  });
+  if (!can(actor, "classroom.manage"))
+    fail("FORBIDDEN",
+      "Classroom managers only (Editor role or above).");
+}
+
 /** Owner truth: EmDash Admin role AND the explicit community owner
  *  (community.owner_user_id via currentOwnerId, no fallback), compared
  *  as person_id. Role alone is not enough — same rule as
@@ -168,7 +187,7 @@ export async function assertOwnerCaller(c: Caller): Promise<string> {
 }
 
 // ---------- Classroom authority classes (P0-C) ----------
-// Staff (>=20) manage classroom content. Deciding paid access is a
+// Classroom managers (Editor >=40, or owner) manage classroom content. Deciding paid access is a
 // business decision: a premium/vip audience OR a level gate, whether
 // it is the current gate being removed or the new gate being set,
 // is owner-class. The owner runs it behind the two-step confirm

@@ -4,10 +4,10 @@
 // Contents are parity with behaviour before this table existed, except
 // where the contract names a correction; role-boundary changes are
 // Henry's decision and land as edits to this table only.
-import { isAdminRole, isStaffRole, SUBSCRIBER_ROLE } from "./constants";
+import { isAdminRole, isEditorRole, isStaffRole, SUBSCRIBER_ROLE } from "./constants";
 
 export type Role =
-  | "owner" | "admin" | "staff" | "moderator" | "member" | "visitor";
+  | "owner" | "admin" | "editor" | "staff" | "moderator" | "member" | "visitor";
 
 export type Capability =
   /** Plans/price/benefit/paid+level gate/trial/referral: owner only. */
@@ -15,6 +15,9 @@ export type Capability =
   | "tier.grant"
   | "payment.refund"
   | "payment.markPaid"
+  /** Classroom manager = EmDash Editor (40)+, Henry 2026-12-17.
+   *  Generic staff (Contributor 20 / Author 30) do NOT manage the
+   *  classroom; editor keeps every other staff capability below. */
   | "classroom.manage"
   /** Setting a free/public gate. Parity: the explicit gate.set /
    *  resource-gate routes are owner-only today (canSetGate), so this
@@ -57,17 +60,17 @@ export const CAPABILITY_TABLE: Record<Capability, readonly Role[]> = {
   "business.decide": ["owner"],
   "tier.grant": ["owner"],
   "payment.refund": ["owner"],
-  "payment.markPaid": ["owner", "admin", "staff"],
-  "classroom.manage": ["owner", "admin", "staff"],
+  "payment.markPaid": ["owner", "admin", "editor", "staff"],
+  "classroom.manage": ["owner", "admin", "editor"],
   "gate.free": ["owner"],
-  "gate.view": ["owner", "admin", "staff"],
-  "moderation.queue": ["owner", "admin", "staff", "moderator"],
-  "member.ban": ["owner", "admin", "staff", "moderator"],
-  "member.mute": ["owner", "admin", "staff", "moderator"],
-  "broadcast": ["owner", "admin", "staff"],
-  "member.manage": ["owner", "admin", "staff", "moderator"],
+  "gate.view": ["owner", "admin", "editor", "staff"],
+  "moderation.queue": ["owner", "admin", "editor", "staff", "moderator"],
+  "member.ban": ["owner", "admin", "editor", "staff", "moderator"],
+  "member.mute": ["owner", "admin", "editor", "staff", "moderator"],
+  "broadcast": ["owner", "admin", "editor", "staff"],
+  "member.manage": ["owner", "admin", "editor", "staff", "moderator"],
   "member.exportPii": ["owner", "admin"],
-  "content.participate": ["owner", "admin", "staff", "moderator", "member"],
+  "content.participate": ["owner", "admin", "editor", "staff", "moderator", "member"],
 };
 
 export function can(
@@ -98,6 +101,7 @@ export function capabilityActorFromLegacy(a: {
   const categoryScopes = a.moderatorCategories ?? [];
   const role: Role = a.isOwner ? "owner"
     : isAdminRole(a.role) ? "admin"
+    : isEditorRole(a.role) ? "editor"
     : isStaffRole(a.role) ? "staff"
     : categoryScopes.length > 0 ? "moderator"
     : a.role >= SUBSCRIBER_ROLE ? "member"

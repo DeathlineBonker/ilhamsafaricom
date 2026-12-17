@@ -2,8 +2,9 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
-  assertWriteScope, gateNeedsOwnerConfirm, isPaidGateTier,
-  tokenScopesFromCtx,
+  assertClassroomManagerCaller, assertWriteScope,
+  gateNeedsOwnerConfirm, isPaidGateTier, tokenScopesFromCtx,
+  type Caller,
 } from "../src/mcp/guard";
 import { normalizeLessonBody } from "../src/classroom";
 import { staffReadHandlers } from "../src/mcp/member-read";
@@ -70,15 +71,19 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     expect(plugin).toContain("...memberReadTools(), ...writeTools()");
   });
 
-  test("permission levels: content:read member, content:create staff, plugins:manage owner", () => {
-    // Host RBAC: Subscriber 10 / Contributor 20 (= staff) / Admin 50.
-    // Handlers enforce active-member / staff / owner on top.
+  test("permission levels: read member, create staff, edit_any Editor classroom, plugins:manage owner", () => {
+    // Host RBAC: Subscriber 10 / Contributor 20 (= staff) / Editor 40
+    // (= classroom manager, Henry 2026-12-17) / Admin 50. Handlers
+    // enforce active-member / staff / classroom.manage / owner on top.
     for (const t of STAGE1)
       expect(writePermissions[t as keyof typeof writePermissions])
         .toBe("content:read");
-    for (const t of [...STAGE2, ...CLASSROOM, ...APPROVAL])
+    for (const t of [...STAGE2.filter((x) => x !== "create_course"), ...APPROVAL])
       expect(writePermissions[t as keyof typeof writePermissions])
         .toBe("content:create");
+    for (const t of ["create_course", ...CLASSROOM])
+      expect(writePermissions[t as keyof typeof writePermissions])
+        .toBe("content:edit_any");
     // Staff preview creates an owner-approval request, so preview is
     // staff-callable; confirm (owner token) stays Admin.
     expect(writePermissions.preview_sensitive_action).toBe("content:create");
@@ -343,7 +348,26 @@ describe("mcp token-scope defense", () => {
   });
 });
 
-describe("mcp classroom staff tools (P0-C)", () => {
+describe("mcp classroom Editor tools (P0-C)", () => {
+  test("classroom manager gate: Editor 40+ or owner person; Author/Contributor refused", async () => {
+    const fakeDb = {
+      prepare: () => ({
+        bind: () => ({
+          first: async () => ({ owner_user_id: "owner1" }),
+        }),
+      }),
+    } as never;
+    const caller = (role: number, personId = "u1") =>
+      ({ role, personId, userId: personId } as Caller);
+    await expect(assertClassroomManagerCaller(caller(40), fakeDb)).resolves.toBeUndefined();
+    await expect(assertClassroomManagerCaller(caller(50), fakeDb)).resolves.toBeUndefined();
+    await expect(assertClassroomManagerCaller(caller(10, "owner1"), fakeDb)).resolves.toBeUndefined();
+    await expect(assertClassroomManagerCaller(caller(30), fakeDb))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(assertClassroomManagerCaller(caller(20), fakeDb))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
   test("paid/level gate is the owner-confirm class; free/member/inherit is staff", () => {
     expect(isPaidGateTier("premium")).toBe(true);
     expect(isPaidGateTier("vip")).toBe(true);
@@ -378,11 +402,14 @@ describe("mcp classroom staff tools (P0-C)", () => {
     expect(w).toContain("gateNeedsOwnerConfirm(lessonEffectiveGate(found))");
     // Publish/unpublish transition on a paid-gated course.
     expect(w).toContain("statusChange && gateNeedsOwnerConfirm(existing)");
-    // Every classroom write goes through the staff gate + write
-    // rate limit (staffGate), admin reads re-check staff.
-    expect(w.match(/await staffGate\(c, ctx\)/g)).toHaveLength(7 + 14);
+    // Every classroom write goes through the classroom gate (Editor
+    // 40+ / owner) + write rate limit; remaining staff writes keep
+    // staffGate; admin reads re-check classroom.manage.
+    expect(w.match(/await classroomGate\(c, ctx\)/g)).toHaveLength(1 + 14);
+    expect(w.match(/await staffGate\(c, ctx\)/g)).toHaveLength(6);
+    expect(w).toContain("assertClassroomManagerCaller(c)");
     const mr = src("plugins/community/src/mcp/member-read.ts");
-    expect(mr.match(/assertStaffCaller\(c\)/g)).toHaveLength(2);
+    expect(mr.match(/await assertClassroomManagerCaller\(c\)/g)).toHaveLength(2);
     expect(mr).toContain("listCoursesAdminPage(");
     expect(mr).toContain("listLessonsAdmin(");
   });
