@@ -11,8 +11,10 @@ const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 const base = read("../../../src/layouts/Base.astro");
 const layout = read("../../../src/layouts/CommunityLayout.astro");
 const feed = read("../../../src/pages/community/[slug]/index.astro");
-const postModal = read("../../../src/components/community/PostModal.astro");
-const comments = read("../../../src/components/community/CommentThread.astro");
+const postModal = read("../../../src/components/community/PostModal.astro")
+  + read("../../../src/styles/post-modal.css");
+const comments = read("../../../src/components/community/CommentThread.astro")
+  + read("../../../src/styles/post-modal.css");
 const pay = read("../../payment/src/PayPage.astro");
 
 describe("N3 keyboard: one visualViewport owner", () => {
@@ -58,7 +60,7 @@ describe("N3 comment bar sticky compact + PostModal phone padding", () => {
     expect(comments).toContain("grid-template-areas:");
     expect(comments).toContain('aria-label="Send comment"');
     // Hint/bar out of the alignment row; editor height capped.
-    expect(comments).toContain("#comment-form :global(.wys__bar) { display: none; }");
+    expect(comments).toContain("#comment-form .wys__bar { display: none; }"); // :global unwrapped in post-modal.css
     expect(comments).toContain("max-height: min(calc(var(--vvh, 100dvh) * 0.3), 260px)");
     // Spans the modal padding at both widths.
     expect(comments).toContain("margin: 24px -36px 0");

@@ -5,8 +5,8 @@ import { displayDate, fullDateTime } from "../../../plugins/community/src/dates"
 import Avatar from "./Avatar.astro";
 import { firstMediaPreview } from "../../../plugins/community/src/portable";
 
-interface Props { post: PostRow; base: string; canPin?: boolean; viewerId?: string; viewerRole?: number }
-const { post, base, canPin = false, viewerId = "", viewerRole = 0 } = Astro.props;
+interface Props { post: PostRow; base: string; canPin?: boolean; viewerId?: string; viewerRole?: number; mentionNames?: Record<string, string | null> }
+const { post, base, canPin = false, viewerId = "", viewerRole = 0, mentionNames } = Astro.props;
 const isAuthor = !!viewerId && viewerId === post.author_id;
 const canDelete = isAuthor || viewerRole >= 20;
 const href = `${base}/feed/${post.slug ?? post.id}`;
@@ -52,7 +52,7 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
   <div class="post__main">
     <div class="post__text">
       <a class="post__title" href={href}>{display.title}</a>
-      <RichBody class="post__body" body={display.body} pt={display.body === post.body ? post.body_pt : undefined} excerpt={280} />
+      <RichBody class="post__body" body={display.body} pt={display.body === post.body ? post.body_pt : undefined} excerpt={280} mentionNames={mentionNames} />
     </div>
     {preview && (
       <a class="post__thumb" href={href} aria-label={display.title}>
@@ -62,7 +62,7 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
     )}
   </div>
   <footer class="post__foot">
-    <button type="button" class="post__count post__like" data-like-post={post.id} aria-label={`Like post, ${post.like_count} likes`} aria-pressed="false">
+    <button type="button" class="post__count post__like" data-like-post={post.id} aria-label={`Like post, ${post.like_count} likes`} aria-pressed={post.liked_by_me === 1 ? "true" : "false"}>
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg>
       <span data-like-count>{post.like_count}</span>
     </button>

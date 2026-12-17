@@ -335,12 +335,10 @@ describe("sign-out + post modal video/perf (Henry 2026-12-17)", () => {
     expect(layout).toContain("autoplay=1");
     expect(src("plugins/community/src/portable.ts")).toContain("encrypted-media");
   });
-  test("instant paint geometry matches fragment via global classes", () => {
-    // Fragment classes are Astro-scoped: JS nodes reusing them render
-    // unstyled, so the swap flickered (Henry video 2026-12-17).
+  test("post modal one system: instant paint deleted (contract A)", () => {
     const layout = src("src/layouts/CommunityLayout.astro");
-    expect(layout).toContain(":global(#cm-post-content .cm-instant){padding:28px 36px 40px");
-    expect(layout).toContain('div.className = "rich-body cm-instant__body"');
-    expect(layout).not.toContain('wrap.className = "cm-postmodal-content"');
+    expect(layout).not.toContain("instantFromCard");
+    expect(layout).not.toContain("cm-instant");
+    expect(layout).toContain('import "../styles/post-modal.css"');
   });
 });

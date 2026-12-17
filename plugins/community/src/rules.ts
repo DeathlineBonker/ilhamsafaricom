@@ -218,6 +218,9 @@ export interface PostRow {
   category_gate_tier?: string | null;
   category_gate_level?: number | null;
   category_read_only?: number | null;
+  // Contract A: viewer's own like state (listPosts/hydrate/modal
+  // selects with a viewer id), so aria-pressed is truthful at paint.
+  liked_by_me?: number;
 }
 
 export interface CommentRow {

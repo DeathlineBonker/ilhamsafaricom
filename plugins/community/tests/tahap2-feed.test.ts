@@ -46,7 +46,7 @@ describe("tahap2 E2E feedback fixes", () => {
     expect(feed).not.toContain('note.textContent = res.ok ? "Waiting for approval."');
   });
   test("comment reply state is cleared, and hidden actually hides", () => {
-    const thread = src("src/components/community/CommentThread.astro");
+    const thread = src("src/components/community/CommentThread.astro") + src("src/styles/post-modal.css");
     expect(thread).toContain(".replying[hidden]{display:none}");
     // Published, held, and cancel all go through clearReply.
     expect(thread.match(/clearReply\(form\)/g)?.length).toBeGreaterThanOrEqual(2);

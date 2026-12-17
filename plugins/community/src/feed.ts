@@ -169,6 +169,19 @@ const POST_SELECT = `
   LEFT JOIN community_categories c ON c.id = p.category_id
   LEFT JOIN community_memberships am ON am.community_id = p.community_id AND am.user_id = p.author_id`;
 
+/** POST_SELECT + the viewer's own like state (contract A): cards and
+ *  the modal must render aria-pressed truthfully on first paint, not
+ *  hardcode unliked and reconcile after a wrong-direction click.
+ *  The EXISTS bind is the FIRST bind in the statement (it sits in the
+ *  SELECT list); callers prepend viewerId when present. */
+const postSelectForViewer = (viewerId?: string | null): string =>
+  POST_SELECT.replace("\n  FROM community_posts p",
+    (viewerId
+      ? `,\n         EXISTS (SELECT 1 FROM community_likes lk
+                    WHERE lk.target_type = 'post' AND lk.target_id = p.id
+                      AND lk.user_id = ?) AS liked_by_me`
+      : ",\n         0 AS liked_by_me") + "\n  FROM community_posts p");
+
 export type FeedSort = "default" | "new" | "top";
 // Skool sort: Default = pinned first then recent activity order by post date;
 // New drops the pin; Top ranks by likes then comments.
@@ -239,10 +252,12 @@ export async function listPosts(
   // FTS drives: CROSS JOIN pins planner order so MATCH scans the index
   // once and probes posts by PK; bm25 reads the joined row. (The old
   // correlated subquery re-ran MATCH per candidate on UNINDEXED post_id.)
+  const viewerSelect = postSelectForViewer(viewer.userId);
   const postSelect = match
-    ? POST_SELECT.replace("FROM community_posts p",
+    ? viewerSelect.replace("FROM community_posts p",
         "FROM community_posts_fts CROSS JOIN community_posts p ON p.id = community_posts_fts.post_id")
-    : POST_SELECT;
+    : viewerSelect;
+  const likedBind = viewer.userId ? [viewer.userId] : [];
   const countFrom = match
     ? "community_posts_fts CROSS JOIN community_posts p ON p.id = community_posts_fts.post_id LEFT JOIN community_categories c ON c.id = p.category_id"
     : "community_posts p LEFT JOIN community_categories c ON c.id = p.category_id";
@@ -274,7 +289,7 @@ export async function listPosts(
     // (sitemap, MCP) opt in explicitly.
     const rows = await db.prepare(
       `${postSelect} WHERE ${matchClause}${where} ORDER BY ${order} LIMIT ? OFFSET ?`,
-    ).bind(...(match ? [match] : []), ...binds, perPage + 1, offset).all<PostRow>();
+    ).bind(...likedBind, ...(match ? [match] : []), ...binds, perPage + 1, offset).all<PostRow>();
     const all = rows.results ?? [];
     const hasMore = all.length > perPage;
     const posts = hasMore ? all.slice(0, perPage) : all;
@@ -286,7 +301,7 @@ export async function listPosts(
     ).bind(...(match ? [match] : []), ...binds).first<{ n: number }>(),
     db.prepare(
       `${postSelect} WHERE ${matchClause}${where} ORDER BY ${order} LIMIT ? OFFSET ?`,
-    ).bind(...(match ? [match] : []), ...binds, perPage, offset).all<PostRow>(),
+    ).bind(...likedBind, ...(match ? [match] : []), ...binds, perPage, offset).all<PostRow>(),
   ]);
   const total = count?.n ?? 0;
   return { posts: rows.results ?? [], total, hasMore: offset + perPage < total };
@@ -300,10 +315,10 @@ export async function hydrateSearchPosts(ids: string[], viewer: FeedViewer = {})
   const db = await getDb();
   const gate = postGateSqlClause(viewer);
   const rows = await db.prepare(
-    `${POST_SELECT} WHERE p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL
+    `${postSelectForViewer(viewer.userId)} WHERE p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL
        AND p.id IN (${ids.map(() => "?").join(",")})
        AND ${gate.clause}`,
-  ).bind(COMMUNITY_ID, ...ids, ...gate.binds).all<PostRow>();
+  ).bind(...(viewer.userId ? [viewer.userId] : []), COMMUNITY_ID, ...ids, ...gate.binds).all<PostRow>();
   const byId = new Map((rows.results ?? []).map((r) => [r.id, r]));
   return ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
 }
@@ -317,26 +332,54 @@ export async function getPost(idOrSlug: string): Promise<PostRow | null> {
     .first<PostRow>();
 }
 
+/** Modal-only post read (contract A): exactly the columns PostModal
+ *  renders + liked_by_me. The feed POST_SELECT drags two GROUP_CONCAT
+ *  commenter subqueries and author bio/tier/joined/points into every
+ *  modal open; none of it is shown there. getPost stays for MCP and
+ *  internal callers that need the full row. */
+export async function getPostForModal(
+  idOrSlug: string, viewerId?: string | null,
+): Promise<PostRow | null> {
+  const db = await getDb();
+  return db.prepare(
+    `SELECT p.id, p.slug, p.author_id,
+            COALESCE(pr.display_name, '') AS author_name,
+            COALESCE(pr.avatar_url, '') AS author_avatar_url,
+            c.slug AS category_slug, c.label AS category_label,
+            p.gate_tier, p.gate_level, c.gate_tier AS category_gate_tier,
+            c.gate_level AS category_gate_level, c.gate_read_only AS category_read_only,
+            p.title, p.body, p.body_pt, p.status, p.pinned, p.created_at,
+            p.image_url, p.edited_at, p.like_count, p.comment_count,
+            p.last_comment_at, NULL AS commenter_names,
+            EXISTS (SELECT 1 FROM community_likes lk
+                    WHERE lk.target_type = 'post' AND lk.target_id = p.id
+                      AND lk.user_id = ?) AS liked_by_me
+       FROM community_posts p
+       LEFT JOIN community_profiles pr ON pr.user_id = p.author_id
+       LEFT JOIN community_categories c ON c.id = p.category_id
+      WHERE (p.id = ? OR p.slug = ?) AND p.deleted_at IS NULL`,
+  ).bind(viewerId ?? "", idOrSlug, idOrSlug).first<PostRow>();
+}
+
 export const COMMENTS_PAGE = 20;
 // Paginated by top-level thread: first `limit` parents (chronological)
 // plus all their replies, so a viral post never renders 5,000 comments.
 // "Show more" grows the limit in-modal (append, C6); total = top-level
 // thread count, totalComments = every visible comment (header count).
 export async function listComments(
-  postId: string, limit = COMMENTS_PAGE, viewerId?: string | null,
+  postId: string, limit: number, viewerId: string | null,
+  knownTotalComments: number,
 ): Promise<{ comments: CommentRow[]; total: number; totalComments: number; hasMore: boolean }> {
   const db = await getDb();
   const capped = Math.min(500, Math.max(1, limit));
   const visible = `cm.post_id = ? AND cm.status = 'published'
     AND (cm.deleted_at IS NULL OR EXISTS (SELECT 1 FROM community_comments r
       WHERE r.parent_id = cm.id AND r.deleted_at IS NULL AND r.status = 'published'))`;
-  const [totalRow, totalCommentsRow, parents] = await Promise.all([
+  // totalComments is posts.comment_count (trigger-maintained, same
+  // definition); callers pass it from the post row they already
+  // loaded — recounting it here was a wasted statement per open.
+  const [totalRow, parents] = await Promise.all([
     db.prepare(`SELECT COUNT(*) AS n FROM community_comments cm WHERE ${visible} AND cm.parent_id IS NULL`)
-      .bind(postId).first<{ n: number }>(),
-    // Same definition as posts.comment_count (trigger-maintained):
-    // published and not deleted, replies included.
-    db.prepare(`SELECT COUNT(*) AS n FROM community_comments
-                WHERE post_id = ? AND status = 'published' AND deleted_at IS NULL`)
       .bind(postId).first<{ n: number }>(),
     db.prepare(`SELECT cm.id FROM community_comments cm WHERE ${visible} AND cm.parent_id IS NULL
                 ORDER BY (cm.id = (SELECT pinned_comment_id FROM community_posts WHERE id = ?)) DESC,
@@ -345,7 +388,7 @@ export async function listComments(
   ]);
   const parentIds = (parents.results ?? []).map((r) => r.id);
   const total = totalRow?.n ?? 0;
-  const totalComments = totalCommentsRow?.n ?? 0;
+  const totalComments = knownTotalComments;
   if (!parentIds.length) return { comments: [], total, totalComments, hasMore: false };
   // 40 parents/chunk: ids bind twice (id + parent_id) + postId <= 90.
   const all: CommentRow[] = [];

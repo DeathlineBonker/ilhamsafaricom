@@ -9,7 +9,7 @@ const text = { _type: "block", _key: "a", style: "normal", markDefs: [], childre
 describe("card media preview (Skool right thumbnail)", () => {
   test("youtube block -> yt thumbnail + video flag", () => {
     const p = firstMediaPreview(pt([text, { _type: "youtube", _key: "y", videoId: "dQw4w9WgXcQ" }]));
-    expect(p).toEqual({ src: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", video: true });
+    expect(p).toEqual({ src: "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg", video: true });
   });
   test("first media wins; image has no video flag", () => {
     const p = firstMediaPreview(pt([
@@ -38,12 +38,12 @@ describe("card media preview (Skool right thumbnail)", () => {
   test("legacy body markers: YouTube post without body_pt", () => {
     expect(firstMediaPreview(null, null,
       "watch this\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ"))
-      .toEqual({ src: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", video: true });
+      .toEqual({ src: "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg", video: true });
     expect(firstMediaPreview(null, null, "https://youtu.be/dQw4w9WgXcQ."))
-      .toEqual({ src: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", video: true });
+      .toEqual({ src: "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg", video: true });
     expect(firstMediaPreview(pt([text]), null,
       "E2E test link (https://www.youtube.com/shorts/dQw4w9WgXcQ)"))
-      .toEqual({ src: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", video: true });
+      .toEqual({ src: "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg", video: true });
   });
   test("legacy scan keeps document order, ignores code fences and plain links", () => {
     expect(firstMediaPreview(null, null,

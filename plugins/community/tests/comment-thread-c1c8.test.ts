@@ -7,8 +7,10 @@ import { readFileSync } from "node:fs";
 import { COMMENT_MAX_CHARS, createCommentSchema } from "../src/rules";
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
-const thread = read("../../../src/components/community/CommentThread.astro");
-const postModal = read("../../../src/components/community/PostModal.astro");
+const thread = read("../../../src/components/community/CommentThread.astro")
+  + read("../../../src/styles/post-modal.css");
+const postModal = read("../../../src/components/community/PostModal.astro")
+  + read("../../../src/styles/post-modal.css");
 const index = read("../../../src/pages/community/[slug]/index.astro");
 const layout = read("../../../src/layouts/CommunityLayout.astro");
 const feed = read("../src/feed.ts");
