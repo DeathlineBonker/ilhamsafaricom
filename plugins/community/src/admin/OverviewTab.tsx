@@ -68,6 +68,20 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
     try { const r = await call<{ reviews: typeof reviews }>("overview", { action: "reviews" }); setReviews(r.reviews); } catch { /* admin only */ }
   }, []);
   useEffect(() => { if (!moderatorOnly) void loadReviews(); }, [moderatorOnly, loadReviews]);
+  // MCP approval-request inbox (Henry amendment): AI/staff preview,
+  // owner approves here; staff see only their own requests.
+  const [approvals, setApprovals] = useState<{ id: string; action: string; summary: string; requested_by: string; expires_at: string }[]>([]);
+  const loadApprovals = useCallback(async () => {
+    try { const r = await call<{ approval_requests: typeof approvals }>("approvals", { action: "list", status: "pending" }); setApprovals(r.approval_requests ?? []); }
+    catch { setApprovals([]); }
+  }, []);
+  useEffect(() => { if (!moderatorOnly) void loadApprovals(); }, [moderatorOnly, loadApprovals]);
+  const decideApproval = async (id: string, decision: "approve" | "reject") => {
+    setBusy(true);
+    try { await call("approvals", { action: decision, id }); notify(decision === "approve" ? "Approved and executed." : "Rejected."); await loadApprovals(); }
+    catch (e) { notify(e instanceof Error ? e.message : "Approval failed."); }
+    finally { setBusy(false); }
+  };
   const queueRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async (page = 1, withStats = true) => {
@@ -153,6 +167,21 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
     <>
       {confirmDialog}
       {error && <p className="cm-error">{error}</p>}
+      {!moderatorOnly && approvals.length > 0 && (
+        <div className="cm-card">
+          <SectionHeader title={<>Approval requests <span className="cm-muted">({approvals.length})</span></>} />
+          <p className="cm-muted">AI/staff previews waiting for the owner. Nothing runs until approved.</p>
+          {approvals.map((a) => (
+            <Row key={a.id} title={a.summary}
+              badges={<Badge variant="neutral">{a.action}</Badge>}
+              meta={<>Requested by {a.requested_by} · expires {dateTime(a.expires_at)}</>}
+              actions={<>
+                <button type="button" className="cm-secondary" disabled={busy} onClick={() => void decideApproval(a.id, "approve")}>Approve &amp; execute</button>
+                <button type="button" className="cm-ghost" disabled={busy} onClick={() => void decideApproval(a.id, "reject")}>Reject</button>
+              </>} />
+          ))}
+        </div>
+      )}
       <div className="cm-card">
         <SectionHeader title={<>Moderation queue{queue ? <span className="cm-muted"> ({queue.total})</span> : ""}</>} />
         {queue && queue.total === 0 && <EmptyState>Nothing waiting.</EmptyState>}

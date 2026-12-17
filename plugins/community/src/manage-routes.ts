@@ -1,0 +1,658 @@
+// Manage site-route dispatch (Better Auth B2): the SAME 13 Manage
+// handlers as the EmDash plugin routes in plugin.ts, reachable through
+// the site door POST /api/community/manage/<route> so BA-only staff /
+// assigned moderators (no EmDash session) can use Manage.
+//
+// Why a parallel dispatch instead of extracting plugin.ts handlers:
+// plugin.ts is the EmDash-admin host door and stays untouched in this
+// slice (non-breaking; source-grep contract tests pin its handler
+// strings, and sibling slices are editing the tree concurrently).
+// The bodies below are faithful copies calling the same domain
+// modules with the same authorization; the ONLY additions are the
+// base gates the plugin host used to provide via route `permission`:
+//   - summary/moderation/moderate/members: content:read host floor,
+//     handler already enforced moderator+ -> base "moderator".
+//   - update: handler already enforced staff+ -> base "staff".
+//   - overview/tiers/invites/classroom/events/quests/resources/
+//     categories: plugins:manage host gate, handlers had NO base
+//     check -> base "staff" here (owner/admin/staff-20; assigned
+//     moderators excluded, matching Manage UI: OverviewTab omits
+//     stats/log/reviews for moderatorOnly, classroom/events/etc are
+//     staff tabs). Owner-only sub-checks (money, gates, business
+//     settings, paid invites) and PII-export admin check are copied
+//     unchanged from the handlers.
+// DRIFT WARNING: until plugin.ts delegates here, a handler change
+// must land in BOTH files. Extraction is the follow-up once the
+// concurrent slices land.
+//
+// Actor identity: `actorUser.id` is the canonical personId (site
+// route resolves locals.viewer.personId / legacy locals.user.id);
+// `role` is effectiveRole. actorContext() then adds owner +
+// assigned-moderator categories from the DB, exactly as plugin.ts
+// did with ctx.user.id/role. The plugin handlers' email-as-id
+// fallback is not replicated: the site door always has a personId.
+import {
+  CATEGORIES_ROUTE,
+  CLASSROOM_ROUTE,
+  COMMUNITY_PATH,
+  EVENTS_ROUTE,
+  INVITES_ROUTE,
+  MEMBERS_ROUTE,
+  MODERATE_ROUTE,
+  MODERATION_ROUTE,
+  OVERVIEW_ROUTE,
+  QUESTS_ROUTE,
+  RESOURCES_ROUTE,
+  SUMMARY_ROUTE,
+  TIERS_ROUTE,
+  UPDATE_ROUTE,
+} from "./constants";
+import {
+  categoryInputSchema,
+  classroomInputSchema,
+  criticalChanges,
+  eventInputSchema,
+  inviteInputSchema,
+  membersInputSchema,
+  moderationInputSchema,
+  questInputSchema,
+  resourceInputSchema,
+  safeErrorMessage,
+  tierInputSchema,
+  validateCommunityUpdate,
+} from "./rules";
+import {
+  actorContext,
+  businessSettingChanges,
+  canExportPii,
+  canSetGate,
+  canViewGates,
+  capabilitiesFor,
+  isAdminActor,
+  isModeratorActor,
+  isStaffActor,
+  type ActorContext,
+} from "./admin-team";
+
+const store = () => import("./store");
+const feed = () => import("./feed");
+const tiers = () => import("./tiers");
+const invites = () => import("./invites");
+const classroom = () => import("./classroom");
+const members = () => import("./members");
+const events = () => import("./events");
+const gamification = () => import("./gamification");
+const reviews = () => import("./reviews");
+const resources = () => import("./resources");
+const adminTeam = () => import("./admin-team");
+
+export interface ManageActorUser {
+  id: string;
+  role: number;
+  email?: string | null;
+}
+
+export interface ManageEmailMessage {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}
+
+export interface ManageRouteDeps {
+  /** Mailketing seam from the site route; absent = email unavailable
+   *  (setting-confirmation / invite-email paths fail with the same
+   *  message the plugin door used when ctx.email was missing). */
+  sendEmail?: (msg: ManageEmailMessage) => Promise<unknown>;
+  /** Absolute-URL builder (plugin ctx.url equivalent). */
+  url?: (path: string) => string;
+  /** Test seam: resolve owner/moderator context without the DB. */
+  resolveActor?: (user: ManageActorUser) => Promise<ActorContext>;
+}
+
+export class ManageRouteError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ManageRouteError";
+    this.status = status;
+  }
+}
+
+/** Base gate per route (see header). "moderator" = staff/admin/owner
+ *  or assigned moderator; "staff" = owner/admin/staff-20 only. */
+export const MANAGE_ROUTE_ACCESS = {
+  [SUMMARY_ROUTE]: "moderator",
+  [OVERVIEW_ROUTE]: "staff",
+  [UPDATE_ROUTE]: "staff",
+  [MODERATION_ROUTE]: "moderator",
+  [MODERATE_ROUTE]: "moderator",
+  [CATEGORIES_ROUTE]: "staff",
+  [TIERS_ROUTE]: "staff",
+  [INVITES_ROUTE]: "staff",
+  [CLASSROOM_ROUTE]: "staff",
+  [MEMBERS_ROUTE]: "moderator",
+  [EVENTS_ROUTE]: "staff",
+  [QUESTS_ROUTE]: "staff",
+  [RESOURCES_ROUTE]: "staff",
+  // MCP approval-request inbox: staff poll own, owner decides
+  // (handleApprovalAction enforces owner-only approve/reject).
+  approvals: "staff",
+} as const satisfies Record<string, "moderator" | "staff">;
+
+export type ManageRoute = keyof typeof MANAGE_ROUTE_ACCESS;
+export const MANAGE_ROUTES = Object.keys(MANAGE_ROUTE_ACCESS) as ManageRoute[];
+
+const DENIED_MESSAGE: Record<string, string> = {
+  [SUMMARY_ROUTE]: "Staff and moderators only.",
+  [MEMBERS_ROUTE]: "Staff and moderators only.",
+  [MODERATION_ROUTE]: "Moderators only.",
+  [MODERATE_ROUTE]: "Moderators only.",
+  [RESOURCES_ROUTE]: "Only staff can view access gates.",
+};
+
+export function canAccessManageRoute(route: string, actor: ActorContext): boolean {
+  const access = (MANAGE_ROUTE_ACCESS as Record<string, string>)[route];
+  if (!access) return false;
+  return access === "moderator" ? isModeratorActor(actor) : isStaffActor(actor);
+}
+
+export async function handleManageRoute(
+  route: string,
+  input: unknown,
+  actorUser: ManageActorUser | null | undefined,
+  deps: ManageRouteDeps = {},
+): Promise<unknown> {
+  if (!(route in MANAGE_ROUTE_ACCESS))
+    throw new ManageRouteError(404, "Unknown Manage route.");
+  if (!actorUser?.id)
+    throw new ManageRouteError(401, "Sign in first.");
+  const user: ManageActorUser = {
+    id: String(actorUser.id),
+    role: actorUser.role ?? 0,
+    email: actorUser.email ?? null,
+  };
+  const actor = deps.resolveActor
+    ? await deps.resolveActor(user)
+    : await actorContext(user.id, user.role);
+  if (!canAccessManageRoute(route, actor))
+    throw new ManageRouteError(403, DENIED_MESSAGE[route] ?? "Staff only.");
+
+  const body = (input ?? {}) as Record<string, any>;
+  const url = deps.url ?? ((path: string) => path);
+  const sendEmail = deps.sendEmail;
+
+  switch (route as ManageRoute) {
+    case "approvals": {
+      const { handleApprovalAction } = await import("./mcp/approval");
+      return handleApprovalAction({ id: user.id, role: user.role }, body, { ctx: { url } });
+    }
+    case SUMMARY_ROUTE: {
+      const st = await store();
+      return { ...(await st.getSummary()), viewer_role: actor.role, viewer_id: actor.userId,
+        is_owner: actor.isOwner, is_admin: isAdminActor(actor),
+        is_moderator: isModeratorActor(actor),
+        moderator_categories: actor.moderatorCategories,
+        can_export: canExportPii(actor), capabilities: capabilitiesFor(actor) };
+    }
+    case OVERVIEW_ROUTE: {
+      // Base "staff" above replaces the plugins:manage host gate;
+      // the plugin handler itself had no authorization check.
+      const actorId = user.id;
+      const reason = String(body.reason ?? "");
+      if (body.action === "cleanup-orphans") {
+        const out = await (await import("./uploads")).cleanupOrphanUploads(body.dry_run === true);
+        if (!out.dry_run) await (await members()).logAdmin(actorId, "storage.cleanup-orphans", `${out.deleted} files`, `scanned ${out.scanned}`, reason);
+        return out;
+      }
+      return body.action === "reviews"
+        ? (await reviews()).listReviews(true)
+        : body.action === "review-status" && body.id
+          ? (await reviews()).setReviewStatus(body.id, body.status === "hidden" ? "hidden" : "visible", actorId, reason)
+          : body.action === "log"
+            ? (await store()).adminLogPage(Number(body.page ?? 1) || 1, String(body.filter ?? ""))
+            : (await store()).overviewStats();
+    }
+    case UPDATE_ROUTE: {
+      const update = validateCommunityUpdate(body);
+      const st = await store();
+      if (!isStaffActor(actor))
+        throw new Error("Staff only.");
+      const current = (await st.getSummary()).community;
+      if (!actor.isOwner) {
+        const changed = businessSettingChanges(
+          current as unknown as Record<string, unknown>,
+          update as unknown as Record<string, unknown>);
+        if (changed.length)
+          throw new Error(
+            `Only the community owner can change business settings (${changed.join(", ")}). Operational settings (raid mode, watched words, AutoMod) are open to staff.`);
+      }
+      const critical = criticalChanges(current, update);
+      if (!Object.keys(critical).length) return st.updateCommunity(update, user.id, String(body.reason ?? ""));
+      // Visibility/joining: owner only + emailed confirmation
+      // (non-owners already rejected above as business change).
+      const email = String(user.email ?? "");
+      if (!email) throw new Error("Your account has no email for confirmation.");
+      if (!sendEmail) throw new Error("Email is not configured yet. Set up Mailketing first.");
+      const token = await st.createSettingConfirmation(critical, user.id, email);
+      const link = url(`${COMMUNITY_PATH}/confirm-setting?token=${token}`);
+      const desc = Object.entries(critical).map(([k, v]) => `${k} -> ${v}`).join(", ");
+      await sendEmail({
+        to: email,
+        subject: "Confirm community setting change",
+        text: `Confirm this change (${desc}) within 30 minutes: ${link}\nIf you did not request it, ignore this email.`,
+        html: `<p>Confirm this change (<strong>${desc}</strong>) within 30 minutes.</p><p><a href="${link}">CONFIRM CHANGE</a></p><p>If you did not request it, ignore this email.</p>`,
+      });
+      // Non-critical fields save now; critical ones stay until confirmed.
+      const saved = await st.updateCommunity({ ...update, visibility: undefined, join_mode: undefined }, user.id, String(body.reason ?? ""));
+      return { ...saved, pending_confirmation: critical };
+    }
+    case MODERATION_ROUTE: {
+      if (!isModeratorActor(actor)) throw new Error("Moderators only.");
+      const f = await feed();
+      return body.action === "hidden"
+        ? f.hiddenContent(Number(body.page ?? 1) || 1, actor)
+        : f.moderationQueue(Number(body.page ?? 1) || 1, actor);
+    }
+    case MODERATE_ROUTE: {
+      const i = moderationInputSchema.parse(body);
+      const f = await feed();
+      const actorId = user.id;
+      if (!isModeratorActor(actor)) throw new Error("Moderators only.");
+      if (i.action === "hidden") return f.hiddenContent(i.page ?? 1, actor);
+      if (i.action === "signal-dismiss" && i.target_id) {
+        // Identity evidence is staff/global-moderator territory:
+        // category-scoped moderators cannot dismiss evasion signals.
+        if (!isStaffActor(actor) && !actor.moderatorCategories.includes(""))
+          throw new Error("Only staff can dismiss identity review signals.");
+        const out = await (await import("./evasion")).resolveReviewSignal(i.target_id, actorId, i.reason ?? "");
+        return { ...out, queue: await f.moderationQueue(1, actor) };
+      }
+      if ((i.action === "bulk-approve" || i.action === "bulk-hide") && i.items?.length)
+        return f.moderateBulk(i.action === "bulk-approve" ? "approve" : "hide", i.items, actorId,
+          { reason: i.reason, actorContext: actor });
+      if (i.target_type && i.target_id)
+        return f.moderate(i.action as never, i.target_type, i.target_id, actorId,
+          { reason: i.reason, actorContext: actor });
+      return { count: 0 };
+    }
+    case TIERS_ROUTE: {
+      const i = tierInputSchema.parse(body);
+      const t = await tiers();
+      const actorId = user.id;
+      const isOwner = actor.isOwner;
+      if ((i.action === "update" || i.action === "offer-upsert" || i.action === "offer-delete" || i.action === "assign" || i.action === "revoke-tier" || i.action === "override" || i.action === "revoke") && !isOwner)
+        throw new Error("Only the community owner can change billing/plans");
+      if (i.action === "offer-upsert" && i.slot && i.price_idr !== undefined) {
+        // Offer duration is explicit: days or null (lifetime offer).
+        if (i.duration_days === undefined)
+          throw new Error("Choose an access duration (30 days, 365 days, or lifetime).");
+        return { tiers: await t.listTiers(), offers: await t.upsertOffer({ id: i.offer_id, tier: i.slot, duration_days: i.duration_days, price_idr: i.price_idr, active: i.active }, actorId, String((i as any).reason ?? "")) };
+      }
+      if (i.action === "offer-delete" && i.offer_id)
+        return { tiers: await t.listTiers(), offers: await t.deleteOffer(i.offer_id, actorId, String((i as any).reason ?? "")) };
+      if (i.action === "revoke-tier" && i.user_id) return t.revokeTier(i.user_id, actorId, { reason: String((i as any).reason ?? "") });
+      if (i.action === "update" && i.slot)
+        return t.updateTier(i.slot, i, actorId, String((i as any).reason ?? ""));
+      if (i.action === "assign" && i.slot && i.user_id) {
+        // No silent lifetime: paid assign requires a chosen duration.
+        if (i.slot !== "standard" && i.duration_days === undefined)
+          throw new Error("Choose an access duration (30 days, 365 days, or lifetime).");
+        return t.assignTier(i.user_id, i.slot, i.duration_days ?? null, actorId, i.mode ?? "scheduled", String((i as any).reason ?? ""));
+      }
+      if ((i.action === "override" || i.action === "revoke") && i.user_id && i.resource_type && i.resource_id)
+        return t.setOverride(i.user_id, i.resource_type, i.resource_id, i.action === "override", user.id, String((i as any).reason ?? ""));
+      return { tiers: await t.listTiers(), offers: await t.listOffers() };
+    }
+    case INVITES_ROUTE: {
+      const i = inviteInputSchema.parse(body);
+      const inv = await invites();
+      const actorId = user.id;
+      if (i.action === "revoke" && i.id) {
+        const out = await inv.revokeInvite(i.id);
+        await (await members()).logAdmin(actorId, "invite.revoke", i.id, "", String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "bulk-revoke" && i.ids?.length) {
+        const out = await inv.bulkRevokeInvites(i.ids);
+        await (await members()).logAdmin(actorId, "invite.bulk-revoke", `${out.count} invites; ids=${i.ids.slice(0, 100).join(",")}`, "", String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "resend" && i.id) {
+        const existing = await inv.getInvite(i.id);
+        if (!existing?.email) throw new Error("Only email invites can be resent");
+        if (existing.status !== "active") throw new Error("This invite is no longer active");
+        if (!sendEmail) throw new Error("Email is not configured yet. Set up Mailketing first.");
+        const link = url(`${COMMUNITY_PATH}/join?invite=${existing.code}`);
+        await sendEmail({
+          to: existing.email,
+          subject: "You're invited to Self Dev Quest",
+          text: `Join Self Dev Quest: ${link}`,
+          html: `<p>You're invited to <strong>Self Dev Quest</strong>.</p><p><a href="${link}">JOIN NOW</a></p>`,
+        });
+        await (await members()).logAdmin(actorId, "invite.resend", existing.email, "", String((i as any).reason ?? ""));
+        return { ok: true };
+      }
+      if (i.action === "create" || i.action === "email") {
+        // A paid-tier invite grants paid access for free: same
+        // money authority as granting a tier (owner only).
+        if (i.tier && i.tier !== "standard" && !actor.isOwner)
+          throw new Error("Only the community owner can invite with paid access.");
+        const created = await inv.createInvite({
+          tier: i.tier ?? "standard",
+          email: i.action === "email" ? i.email : undefined,
+          max_uses: i.max_uses,
+          expires_days: i.expires_days,
+          // Explicit access duration; createInvite rejects a paid
+          // tier without one (no silent lifetime invites).
+          duration_days: i.duration_days,
+        });
+        if (i.action === "email" && i.email) {
+          try {
+            if (!sendEmail) throw new Error("Email is not configured yet. Set up Mailketing first.");
+            const link = url(`${COMMUNITY_PATH}/join?invite=${created.code}`);
+            await sendEmail({
+              to: i.email,
+              subject: "You're invited to Self Dev Quest",
+              text: `Join Self Dev Quest: ${link}`,
+              html: `<p>You're invited to <strong>Self Dev Quest</strong>.</p><p><a href="${link}">JOIN NOW</a></p>`,
+            });
+          } catch (e) {
+            // No orphan invite when the email never left (audit M5).
+            await inv.revokeInvite(created.id);
+            throw e;
+          }
+        }
+        await (await members()).logAdmin(actorId, "invite.create", created.id,
+          `${created.tier} max_uses=${created.max_uses}`, String((i as any).reason ?? ""));
+        return inv.listInvites();
+      }
+      return inv.listInvites(i);
+    }
+    case CLASSROOM_ROUTE: {
+      const i = classroomInputSchema.parse(body);
+      const c = await classroom();
+      if (i.action === "list-admin")
+        return c.listCoursesAdminPage({ search: i.search, status: i.status, tier: i.tier, page: i.page, page_size: i.page_size });
+      if (i.action === "get-course" && i.course_id) return c.getCourseAdmin(i.course_id);
+      if (i.action === "create-course" && i.title) {
+        // Gate = value authority: staff create member-gated, owner gates.
+        if (i.gate_tier && i.gate_tier !== "member" && i.gate_tier !== "standard" && !canSetGate(actor))
+          throw new Error("Only the community owner can set access gates.");
+        const out = await c.createCourse({ title: i.title, description: i.description, description_pt: i.description_pt, gate_tier: i.gate_tier, cover_url: i.cover_url, status: i.status });
+        await (await members()).logAdmin(user.id, "course.create", String((out as any)?.id ?? i.title), i.title, String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "update-course" && i.course_id && i.title) {
+        const existing = await c.getCourseAdmin(i.course_id) as { gate_tier?: string | null } | null;
+        const wantedGate = !i.gate_tier || i.gate_tier === "standard" ? "member" : i.gate_tier;
+        if (existing && wantedGate !== (existing.gate_tier ?? "member") && !canSetGate(actor))
+          throw new Error("Only the community owner can set access gates.");
+        const out = await c.updateCourse(i.course_id, { title: i.title, description: i.description, description_pt: i.description_pt, cover_url: i.cover_url, status: i.status });
+        await (await members()).logAdmin(user.id, "course.update", i.course_id, i.title, String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "delete-course" && i.course_id) {
+        const out = await c.deleteCourse(i.course_id);
+        await (await members()).logAdmin(user.id, "course.delete", i.course_id, "", String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "bulk-courses" && i.ids?.length && i.bulk_action) {
+        const out = await c.bulkCourses(i.ids, i.bulk_action);
+        await (await members()).logAdmin(user.id, `course.bulk-${i.bulk_action}`, `${out.count} courses; ids=${i.ids.slice(0, 100).join(",")}`, "", String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "duplicate-course" && i.course_id) {
+        const out = await c.duplicateCourse(i.course_id);
+        await (await members()).logAdmin(user.id, "course.duplicate", i.course_id, "", String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "duplicate-lesson" && i.lesson_id) {
+        const out = await c.duplicateLesson(i.lesson_id);
+        await (await members()).logAdmin(user.id, "lesson.duplicate", i.lesson_id, "", String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "gate.set" && i.target && i.target_id) {
+        // Owner only (capability truth in admin-team.ts).
+        if (!canSetGate(actor)) throw new Error("Only the community owner can set access gates.");
+        const out = await c.setGate(i.target, i.target_id,
+          { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_mode: i.gate_mode },
+          i.apply_to_children === true);
+        await (await members()).logAdmin(
+          user.id, "gate.set",
+          `${i.target}:${i.target_id}`, c.gateSetDetail(i.target, out, out.children_updated), String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "resource-search") {
+        if (!canViewGates(actor)) throw new Error("Only staff can search resources.");
+        return c.searchResources(i.search ?? "");
+      }
+      if (i.action === "move-lesson-module" && i.lesson_id) {
+        const out = await c.moveLessonModule(i.lesson_id, i.module_id ?? null);
+        await (await members()).logAdmin(user.id, "lesson.move-module", i.lesson_id, `module:${i.module_id ?? "none"}`, String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "rename-module" && i.module_id && i.title) {
+        await c.renameModule(i.module_id, i.title);
+        await (await members()).logAdmin(user.id, "module.rename", i.module_id, i.title, String((i as any).reason ?? ""));
+        return { id: i.module_id };
+      }
+      if (i.action === "delete-module" && i.module_id) {
+        await c.deleteModule(i.module_id);
+        await (await members()).logAdmin(user.id, "module.delete", i.module_id, "", String((i as any).reason ?? ""));
+        return { id: i.module_id, deleted: true };
+      }
+      if (i.action === "reorder" && i.target && i.target_id && (i.direction || i.before_id !== undefined)) {
+        const out = i.direction
+          ? await c.reorder(i.target, i.target_id, i.direction, i.course_id)
+          : await c.moveBefore(i.target, i.target_id, i.before_id ?? null, i.course_id);
+        await (await members()).logAdmin(user.id, "classroom.reorder",
+          `${i.target}:${i.target_id}`, i.direction ?? `before:${i.before_id ?? "end"}`, String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "create-lesson" && i.course_id && i.title) {
+        const out = await c.createLesson({ course_id: i.course_id, module_id: i.module_id, title: i.title, body: i.body, body_pt: i.body_pt, video_url: i.video_url });
+        await (await members()).logAdmin(user.id, "lesson.create", String((out as any)?.id ?? i.title), i.title, String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "delete-lesson" && i.lesson_id) {
+        await c.deleteLesson(i.lesson_id);
+        await (await members()).logAdmin(user.id, "lesson.delete", i.lesson_id, "", String((i as any).reason ?? ""));
+        return { id: i.lesson_id, deleted: true };
+      }
+      if (i.action === "create-module" && i.course_id && i.title) {
+        const out = await c.createModule(i.course_id, i.title);
+        await (await members()).logAdmin(user.id, "module.create", String((out as any)?.id ?? i.title), i.title, String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "list-modules" && i.course_id) return c.listModules(i.course_id);
+      if (i.action === "list-lessons" && i.course_id) return c.listLessonsAdmin(i.course_id);
+      if (i.action === "update-lesson" && i.lesson_id && i.title) {
+        await c.updateLesson(i.lesson_id, { title: i.title, body_pt: i.body_pt, video_url: i.video_url, module_id: i.module_id });
+        await (await members()).logAdmin(user.id, "lesson.update", i.lesson_id, i.title, String((i as any).reason ?? ""));
+        return { id: i.lesson_id };
+      }
+      return { ok: false };
+    }
+    case EVENTS_ROUTE: {
+      const i = eventInputSchema.parse(body);
+      const e = await events();
+      const actorId = user.id;
+      if (i.action === "create" || i.action === "update") {
+        // Staff edit content; changing who can access is owner-only.
+        const gateTier = i.gate_tier ?? "member";
+        let gateChanged = gateTier !== "member" || (i.gate_level ?? 0) !== 0;
+        if (i.action === "update" && i.id) {
+          const cur = (await e.listEventsAdmin()).find((x: any) => x.id === i.id) as any;
+          gateChanged = !!cur && (gateTier !== (cur.gate_tier ?? "member") || (i.gate_level ?? 0) !== (cur.gate_level ?? 0));
+        }
+        if (gateChanged && !canSetGate(actor))
+          throw new Error("Only the community owner can set access gates.");
+      }
+      if (i.action === "create") {
+        const out = await e.createEvent(i);
+        await (await members()).logAdmin(actorId, "event.create", out.id, "", String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "update" && i.id) {
+        const out = await e.updateEvent(i.id, i);
+        await (await members()).logAdmin(actorId, "event.update", i.id, "", String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "delete" && i.id) {
+        const out = await e.deleteEvent(i.id);
+        await (await members()).logAdmin(actorId, "event.delete", i.id, "", String((i as any).reason ?? ""));
+        return out;
+      }
+      return e.listEventsAdmin();
+    }
+    case QUESTS_ROUTE: {
+      const i = questInputSchema.parse(body);
+      const g = await gamification();
+      const actorId = user.id;
+      if (i.action === "create" || i.action === "update") {
+        const gateTier = i.gate_tier ?? "member";
+        let gateChanged = gateTier !== "member" || (i.gate_level ?? 0) !== 0;
+        if (i.action === "update" && i.id) {
+          const cur = (await g.listQuestsAdmin()).find((x: any) => x.id === i.id) as any;
+          gateChanged = !!cur && (gateTier !== (cur.gate_tier ?? "member") || (i.gate_level ?? 0) !== (cur.gate_level ?? 0));
+        }
+        if (gateChanged && !canSetGate(actor))
+          throw new Error("Only the community owner can set access gates.");
+      }
+      if (i.action === "create") {
+        const out = await g.createQuest(i);
+        await (await members()).logAdmin(actorId, "quest.create", out.id, "", String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "update" && i.id) {
+        const out = await g.updateQuest(i.id, i);
+        await (await members()).logAdmin(actorId, "quest.update", i.id, "", String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "delete" && i.id) {
+        const out = await g.deleteQuest(i.id);
+        await (await members()).logAdmin(actorId, "quest.delete", i.id, "", String((i as any).reason ?? ""));
+        return out;
+      }
+      if (i.action === "review" && i.submission_id && i.decision) {
+        const out = await g.reviewSubmission(actorId, i.submission_id, i.decision, i.review_note ?? "");
+        await (await members()).logAdmin(actorId, `quest.${i.decision}`, i.submission_id, i.review_note ?? "", String((i as any).reason ?? i.review_note ?? ""));
+        return out;
+      }
+      const [quests, submissions] = await Promise.all([
+        g.listQuestsAdmin(), g.listSubmissions("pending"),
+      ]);
+      return { quests, submissions };
+    }
+    case MEMBERS_ROUTE: {
+      const i = membersInputSchema.parse(body);
+      const m = await members();
+      const at = await adminTeam();
+      const actorId = user.id;
+      if (!isModeratorActor(actor)) throw new Error("Staff and moderators only.");
+      // Assigned moderators act on names, not emails: PII stays staff+.
+      const redact = !isStaffActor(actor);
+      if (i.action === "detail" && i.user_id) {
+        const d = await m.memberDetail(i.user_id);
+        return d && redact ? { ...d, email: "" } : d;
+      }
+      if (i.action === "moderators") {
+        const moderators = await at.listModerators() as Record<string, unknown>[];
+        return { moderators: redact ? moderators.map((r) => ({ ...r, email: "" })) : moderators };
+      }
+      if (i.action === "moderator" && i.user_id)
+        return { moderators: await at.setModerator(actor, i.user_id, i.category_id ?? "", i.assign === true, i.reason ?? "") };
+      if (i.action === "sanction" && i.user_id && i.sanction_kind)
+        return at.issueSanction(actor, i.user_id, i.sanction_kind,
+          i.duration_hours ?? null, i.reason ?? "");
+      if (i.action === "sanction-lift" && i.sanction_id)
+        return at.revokeSanction(actor, i.sanction_id, i.reason ?? "");
+      if (i.action === "trusted" && i.user_id) {
+        if (!isStaffActor(actor) && !actor.moderatorCategories.includes(""))
+          throw new Error("Only staff or a global moderator can change trust.");
+        return m.setTrusted(actorId, i.user_id, i.trusted === true, i.reason ?? "");
+      }
+      if (i.action === "status" && i.user_id && i.status)
+        return m.setStatus(actorId, i.user_id, i.status,
+          { hideContent: i.hide_content, reason: i.reason, banDays: i.ban_days, actorContext: actor });
+      if (i.action === "transfer-owner" && i.user_id) {
+        // Owner-only: transferOwnership rejects anyone but the
+        // current explicit owner (staff role alone is not enough).
+        const out = await (await store()).transferOwnership(actorId, i.user_id);
+        if (!out.ok) throw new Error(out.error ?? "Transfer failed");
+        return out;
+      }
+      if (i.action === "export") {
+        if (!canExportPii(actor))
+          throw new Error("Member export contains emails and is owner/admin only.");
+        return m.exportMembers(i, actorId, i.reason ?? "");
+      }
+      if (i.action === "bulk" && i.bulk_action === "tier" && !actor.isOwner)
+        throw new Error("Only the community owner can grant or revoke tiers");
+      if (i.action === "bulk" && i.bulk_action)
+        return m.bulkMembers(actorId, { ids: i.ids, allFiltered: i.all_filtered, query: { ...i, search_email: !redact }, action: i.bulk_action, slot: i.slot, durationDays: i.duration_days, hideContent: i.hide_content, reason: i.reason, banDays: i.ban_days, actorContext: actor });
+      const list = await m.listMembers({ ...i, search_email: !redact });
+      return redact ? { ...list, members: list.members.map((r) => ({ ...r, email: "" })) } : list;
+    }
+    case RESOURCES_ROUTE: {
+      const i = resourceInputSchema.parse(body);
+      const r = await resources();
+      const actorId = user.id;
+      if (!canViewGates(actor)) throw new Error("Only staff can view access gates.");
+      if ((i.action === "set" || i.action === "bulk-set") && !canSetGate(actor))
+        throw new Error("Only the community owner can set access gates.");
+      if (i.action === "set" && i.kind && i.id) {
+        await r.setResourceGate(i.kind, i.id,
+          { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only }, actorId, String((i as any).reason ?? ""));
+        return r.listResources();
+      }
+      if (i.action === "bulk-set" && i.items?.length) {
+        const out = await r.bulkSetResourceGate(i.items,
+          { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only }, actorId, String((i as any).reason ?? ""));
+        return { ...out, ...(await r.listResources()) };
+      }
+      return r.listResources();
+    }
+    case CATEGORIES_ROUTE: {
+      const i = categoryInputSchema.parse(body);
+      const f = await feed();
+      const actorId = user.id;
+      const reason = String((i as any).reason ?? "");
+      if (i.action === "create" && i.label) {
+        if (((i.gate_tier && i.gate_tier !== "free") || (i.gate_level ?? 0) !== 0 || i.gate_read_only) && !canSetGate(actor))
+          throw new Error("Only the community owner can set access gates.");
+        return f.createCategory(i.label, { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only }, actorId, reason);
+      }
+      if (i.action === "rename" && i.id && i.label) return f.renameCategory(i.id, i.label, actorId, reason);
+      if (i.action === "reorder" && i.id && i.direction) return f.reorderCategory(i.id, i.direction, actorId, reason);
+      if (i.action === "delete" && i.id) return f.deleteCategory(i.id, actorId, reason);
+      if (i.action === "slowmode" && i.id) return f.setCategorySlowmode(i.id, i.slowmode_seconds ?? 0, actorId, reason);
+      return f.listCategories();
+    }
+  }
+}
+
+/** Error surface for the site door. The plugin door returned handler
+ *  messages to staff (owner-only explanations, duration prompts);
+ *  safeErrorMessage alone would collapse those to a generic fallback.
+ *  Pass through the allowlisted domain messages + the Manage
+ *  authorization/business-rule prefixes; everything else (DB/driver
+ *  internals) collapses to a generic 500, same as the feed door. */
+const MANAGE_MESSAGE_PREFIXES = [
+  "Only ",
+  "Staff ",
+  "Moderators only",
+  "Moderators can",
+  "Member export",
+  "Your account has no email",
+  "Transfer failed",
+] as const;
+
+export function manageErrorMessage(e: unknown): { status: number; message: string } {
+  const safe = safeErrorMessage(e, "");
+  if (safe) return { status: 400, message: safe };
+  if (e instanceof Error && MANAGE_MESSAGE_PREFIXES.some((p) => e.message.startsWith(p)))
+    return { status: 403, message: e.message };
+  return { status: 500, message: "Request failed. Try again shortly." };
+}

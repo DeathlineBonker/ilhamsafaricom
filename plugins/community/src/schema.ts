@@ -285,7 +285,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 36;
+export const SCHEMA_VERSION = 37;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1223,6 +1223,39 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       "CREATE INDEX IF NOT EXISTS idx_community_notifications_read ON community_notifications (read_at)",
       "CREATE INDEX IF NOT EXISTS idx_community_admin_log_created ON community_admin_log (created_at)",
       "CREATE INDEX IF NOT EXISTS idx_community_identity_created ON community_identity_signals (created_at)",
+    ]) await db.prepare(statement).run();
+    // v37 (Better Auth B2, contract §4): identity links map each auth
+    // door's user id (Better Auth member / EmDash staff) to the one
+    // canonical person_id the community domain already keys on.
+    // Existing members keep person_id = their EmDash user id, so no
+    // domain row moves. One link per (provider, provider_user_id) and
+    // one provider id per person per provider: a second account on the
+    // same door can never silently attach to the same person.
+    // community_auth_audit is the auth audit log starting at B2
+    // (link/provision/refusal events; actor = who caused it, person =
+    // whose identity it touched). Additive + idempotent like v35/v36.
+    for (const statement of [
+      `CREATE TABLE IF NOT EXISTS community_identity_links (
+         person_id TEXT NOT NULL,
+         provider TEXT NOT NULL,
+         provider_user_id TEXT NOT NULL,
+         email_at_link TEXT NOT NULL DEFAULT '',
+         link_method TEXT NOT NULL,
+         created_at TEXT NOT NULL,
+         PRIMARY KEY (provider, provider_user_id),
+         UNIQUE (provider, person_id)
+       )`,
+      "CREATE INDEX IF NOT EXISTS idx_identity_links_person ON community_identity_links (person_id)",
+      `CREATE TABLE IF NOT EXISTS community_auth_audit (
+         id TEXT PRIMARY KEY,
+         person_id TEXT,
+         actor_person_id TEXT,
+         event TEXT NOT NULL,
+         detail TEXT NOT NULL DEFAULT '',
+         created_at TEXT NOT NULL
+       )`,
+      "CREATE INDEX IF NOT EXISTS idx_community_auth_audit_created ON community_auth_audit (created_at)",
+      "CREATE INDEX IF NOT EXISTS idx_community_auth_audit_person ON community_auth_audit (person_id, created_at)",
     ]) await db.prepare(statement).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",

@@ -27,6 +27,19 @@ describe("A0 seam: two getDb doors only", () => {
   test("no JOIN/FROM into EmDash core tables", () => {
     for (const f of [...tsFiles("plugins/community/src"), ...tsFiles("plugins/payment/src")]) {
       const src = read(f);
+      // One contract-backed exception (Better Auth §5.4): the identity
+      // resolver reads the linked EmDash user row (role + disabled)
+      // read-only so staff elevation tracks EmDash live. Exactly one
+      // SELECT of those two columns in identity.ts; no JOIN, no write,
+      // no other core table, nowhere else.
+      if (f === "plugins/community/src/identity.ts") {
+        expect(src.match(/\bFROM\s+users\b/gi) ?? []).toHaveLength(1);
+        expect(src).toContain("SELECT role, disabled FROM users WHERE id = ?");
+        expect(src).not.toMatch(/\bJOIN\s+(users|content_entries|_plugin_storage|_emdash\w*)\b/i);
+        expect(src).not.toMatch(/\b(FROM|JOIN)\s+(content_entries|_plugin_storage|_emdash\w*)\b/i);
+        expect(src).not.toMatch(/\b(INSERT INTO|UPDATE|DELETE FROM)\s+users\b/i);
+        continue;
+      }
       expect(src, f).not.toMatch(/\b(JOIN|FROM)\s+(users|content_entries|_plugin_storage|_emdash\w*)\b/i);
     }
   });
@@ -69,7 +82,7 @@ describe("A0 retention", () => {
   });
   test("retention indexes in schema v36", () => {
     const schema = read("plugins/community/src/schema.ts");
-    expect(schema).toContain("SCHEMA_VERSION = 36");
+    expect(schema).toContain("SCHEMA_VERSION = 37");
     for (const idx of ["idx_community_outbox_sent", "idx_community_notifications_read",
       "idx_community_admin_log_created", "idx_community_identity_created"])
       expect(schema).toContain(idx);

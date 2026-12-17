@@ -1,5 +1,8 @@
 // Shared route caller for the community dashboard tabs.
-const BASE = "/_emdash/api/plugins/community";
+// Site door (BA B2): BA-only staff/moderators have no EmDash session,
+// so Manage calls go to /api/community/manage/<route>; the plugin
+// routes stay for the EmDash admin host. Envelope is identical.
+const BASE = "/api/community/manage";
 const HEADERS = { "Content-Type": "application/json", "X-EmDash-Request": "1" };
 
 export async function call<T>(route: string, body: unknown): Promise<T> {

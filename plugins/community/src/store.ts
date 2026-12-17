@@ -85,8 +85,8 @@ export interface MemberIdentity {
   image?: string | { src?: string | null; url?: string | null } | null;
 }
 
-export async function membershipStatus(communityId: string, userId: string): Promise<string | null> {
-  const db = await getDb();
+export async function membershipStatus(communityId: string, userId: string, dbOverride?: D1DatabaseLike): Promise<string | null> {
+  const db = dbOverride ?? (await getDb());
   const row = await db
     .prepare("SELECT status FROM community_memberships WHERE community_id = ? AND user_id = ?")
     .bind(communityId, userId)
@@ -470,12 +470,18 @@ export async function communityOwner(): Promise<{ user_id: string; display_name:
   ).bind(COMMUNITY_ID).first<{ user_id: string; display_name: string; avatar_url: string }>();
 }
 
-export async function currentOwnerId(): Promise<string | null> {
-  const db = await getDb();
-  const row = await db.prepare(
-    `SELECT ${ownerUserIdSql("c.id")} AS owner_id FROM community c WHERE c.id = ?`,
-  ).bind(COMMUNITY_ID).first<{ owner_id: string | null }>();
-  return row?.owner_id ?? null;
+/** Authority owner (B2 amendment): the EXPLICIT community.owner_user_id
+ *  only, no earliest-admin fallback. Every authority check (MCP owner
+ *  gate, transfer, settings confirm) goes through here, so an unclaimed
+ *  community has NO owner instead of silently crowning the earliest
+ *  admin. Display surfaces (feed crown, member list is_owner) keep the
+ *  ownerUserIdSql fallback — a crown icon is not an authority grant. */
+export async function currentOwnerId(db?: D1DatabaseLike): Promise<string | null> {
+  const database = db ?? (await getDb());
+  const row = await database.prepare(
+    "SELECT owner_user_id FROM community WHERE id = ?",
+  ).bind(COMMUNITY_ID).first<{ owner_user_id: string | null }>();
+  return row?.owner_user_id ?? null;
 }
 
 /** Transfer ownership. Only the current owner may do this, and only

@@ -197,7 +197,7 @@ const isStaff = isStaffRole(user?.role);
       }
       sel.disabled = true;
       try {
-        const res = await api("/_emdash/api/plugins/community/tiers", {
+        const res = await api("/api/community/manage/tiers", {
           method: "POST",
                     body: JSON.stringify({ action: "assign", user_id: sel.dataset.tierAssign, slot: sel.value, duration_days: durationDays, mode }),
         });
