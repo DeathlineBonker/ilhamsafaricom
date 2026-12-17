@@ -7,8 +7,10 @@
 // still enforce membership/tier/level gates per user. Identity is only
 // ctx.user; no write schema accepts an actor user_id.
 import { z } from "astro/zod";
-import { isSafeUrl, postImageUrlSchema } from "../rules";
-import { errorResult, resolveCaller } from "./guard";
+import { isSafeUrl } from "../rules";
+import {
+  errorResult, isLessonVideoUrl, isOwnMediaImageUrl, resolveCaller,
+} from "./guard";
 import {
   memberReadHandlers, staffReadHandlers,
   type MemberReadTool, type StaffReadTool,
@@ -215,11 +217,24 @@ const prefBool = z.boolean().optional();
 // second (identical-fields) call; see write.ts confirmStep.
 const confirmToken = z.string().trim().min(32).max(128).optional();
 const gateMode = z.enum(["inherit", "custom"]).optional();
+// Media R4: cover/image/video enter only through the media
+// registry (own uploads; lesson video may also be a recognized
+// YouTube/Vimeo/Loom embed). External hotlinks are refused for
+// new writes; values already stored are untouched.
 const coverUrl = z.string().trim().max(500)
-  .refine((v) => isSafeUrl(v), "Cover/banner must be an http(s) or site-relative URL")
+  .refine(isOwnMediaImageUrl,
+    "Cover/banner must be an image uploaded to this community " +
+    "(/api/community/media/...); external image links are not accepted")
+  .optional();
+const imageUrl = z.string().trim().max(300)
+  .refine(isOwnMediaImageUrl,
+    "Image must be uploaded to this community first " +
+    "(/api/community/media/...); external image links are not accepted")
   .optional();
 const videoUrl = z.string().trim().max(500)
-  .refine((v) => isSafeUrl(v), "Video must be an http(s) or site-relative URL")
+  .refine(isLessonVideoUrl,
+    "Video must be a YouTube, Vimeo, or Loom link, or a video " +
+    "uploaded to this community (/api/community/media/...)")
   .optional();
 /** A gate change is complete or absent: inherit alone, or audience
  *  + level together (never a silent level reset to 0). */
@@ -242,7 +257,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     body: bodyText,
     body_pt: bodyPt,
     category_slug: z.string().trim().min(1).max(60),
-    image_url: postImageUrlSchema,
+    image_url: imageUrl,
     reason,
   }).strict(),
   create_comment: z.object({
@@ -320,7 +335,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     timezone: z.string().trim().min(1).max(60).optional(),
     location: z.string().trim().max(300).optional(),
     join_url: z.string().trim().max(500).refine((v) => isSafeUrl(v, { httpsOnly: true }), "Join link must start with https://").optional(),
-    cover_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Cover must be an http(s) or site-relative URL").optional(),
+    cover_url: coverUrl,
     gate_tier: gateTier.optional(),
     gate_level: gateLevel,
     capacity: z.number().int().min(0).max(100000).nullable().optional(),
@@ -332,7 +347,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     description: z.string().trim().max(2000).optional(),
     description_pt: bodyPt,
     gate_tier: gateTier.optional(),
-    cover_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Cover must be an http(s) or site-relative URL").optional(),
+    cover_url: coverUrl,
     status: publishStatus,
     reason,
   }).strict(),
@@ -357,7 +372,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     title: z.string().trim().min(1).max(200),
     body: bodyText,
     body_pt: bodyPt,
-    image_url: postImageUrlSchema,
+    image_url: imageUrl,
     reason,
   }).strict(),
 
@@ -646,9 +661,9 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   delete_module:
     "Staff two-step confirm: first call returns summary + confirm_token and deletes nothing; repeat identical fields plus confirm_token to delete the module. Its lessons are NOT deleted; they become ungrouped in the same course. Deleting a module of a paid/level-gated course is owner-class: staff get an approval_request_id for the owner to approve in Manage instead of a confirm_token.",
   create_lesson:
-    "Staff: create a lesson at the end of a course (optional module_id, body plain or body_pt Portable Text validated server-side - invalid Portable Text is an error, never an empty body - video_url, optional complete gate). An explicit gate inside a paid/level-gated course, or a premium/vip/level gate, is owner-class: staff get an approval_request_id for the owner to approve in Manage; the owner uses two-step confirm.",
+    "Staff: create a lesson at the end of a course (optional module_id, body plain or body_pt Portable Text validated server-side - invalid Portable Text is an error, never an empty body - video_url (YouTube/Vimeo/Loom link or uploaded community video), optional complete gate). An explicit gate inside a paid/level-gated course, or a premium/vip/level gate, is owner-class: staff get an approval_request_id for the owner to approve in Manage; the owner uses two-step confirm.",
   update_lesson:
-    "Staff: update a lesson title, body/body_pt (Portable Text validated; invalid is an error and the stored body is untouched), video_url, module_id (null = ungrouped), and/or complete gate; omitted fields keep current values. A gate change touching paid/level access is owner-class: staff get an approval_request_id for the owner to approve in Manage; the owner uses two-step confirm. All field changes apply together on approval/confirm.",
+    "Staff: update a lesson title, body/body_pt (Portable Text validated; invalid is an error and the stored body is untouched), video_url (YouTube/Vimeo/Loom link or uploaded community video), module_id (null = ungrouped), and/or complete gate; omitted fields keep current values. A gate change touching paid/level access is owner-class: staff get an approval_request_id for the owner to approve in Manage; the owner uses two-step confirm. All field changes apply together on approval/confirm.",
   delete_lesson:
     "Two-step confirm: first call returns summary + confirm_token and deletes nothing; repeat identical fields plus confirm_token to delete the lesson and its member progress. Deleting a lesson whose effective gate is premium/vip or level > 0 is owner-class: staff get an approval_request_id for the owner to approve in Manage; staff delete free/member lessons with their own confirm_token.",
   delete_course:

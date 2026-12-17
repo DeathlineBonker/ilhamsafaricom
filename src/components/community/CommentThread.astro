@@ -215,6 +215,8 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       <div data-wys data-name="body" data-surface="comment" data-content-id={postId}
         data-enter-send data-label="Write a comment"
         data-placeholder="Write a comment…"></div>
+      <button type="button" class="comment-form__attach" data-comment-attach aria-label="Attach media" title="Attach media"
+        style="grid-area:editor;align-self:end;justify-self:end;z-index:2;margin:0 2px 2px 0;width:44px;height:44px;min-height:44px;padding:0;display:grid;place-items:center;border:0;border-radius:999px;background:none;color:inherit;cursor:pointer;font-size:19px">▣</button>
       <button type="submit" class="comment-form__send" aria-label="Send comment">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
       </button>
@@ -400,6 +402,12 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       if (!editor) { editor = await initEditor(el).catch(() => null); if (editor) editors.set(el, editor); }
       return editor;
     };
+    document.addEventListener("click", async (e) => {
+      const btn = (e.target as HTMLElement).closest?.("[data-comment-attach]");
+      if (!btn) return;
+      const form = btn.closest<HTMLFormElement>("#comment-form");
+      if (form) (await ensureEditor(form))?.command("media");
+    });
     let replyEscape: (() => void) | null = null;
     const clearReply = (form: HTMLFormElement) => {
       (form.elements.namedItem("parent_id") as HTMLInputElement).value = "";

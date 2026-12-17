@@ -57,13 +57,17 @@ import {
 } from "./editor-drafts";
 import { cleanPastedHtml } from "./editor-paste";
 import {
-  UPLOAD_ACCEPT, UPLOAD_MAX_STAFF_BYTES, uploadImages, validateImageFile,
+  uploadImages, validateUploadFile,
 } from "./media/upload-client";
+import {
+  MEDIA_PATH_RE, recognizeEmbed, renderMediaHtml, uploadAccept,
+} from "./media/registry";
+import type { MediaBlock, UploadKind, UploadedMedia } from "./media/model";
 import { ResourceMention, parseInternalUrl } from "./mention";
 import { COMMUNITY_PATH } from "./constants";
 
 export interface Wysiwyg {
-  command(id: "image" | "youtube" | "link" | "mention"): void;
+  command(id: "media" | "video" | "link" | "mention"): void;
   getText(): string;
   getPortable(): PortableText;
   setPortable(pt: PortableText | string | null | undefined): void;
@@ -79,7 +83,7 @@ export interface Wysiwyg {
 }
 
 export type SlashCommandId =
-  | "image" | "youtube" | "link" | "mention"
+  | "media" | "video" | "link" | "mention"
   | "bold" | "italic" | "code"
   | "bullet" | "numbered" | "quote"
   | "heading2" | "heading3" | "codeBlock" | "divider";
@@ -96,8 +100,8 @@ export interface SlashCommand {
 }
 
 export const SLASH_COMMANDS: SlashCommand[] = [
-  { id: "image", label: "Image", hint: "Upload or paste an image URL", icon: "▣", group: "Insert", keywords: ["gambar", "foto", "picture", "upload", "photo"] },
-  { id: "youtube", label: "YouTube", hint: "Embed a video", icon: "▶", group: "Insert", keywords: ["video", "yt", "embed"] },
+  { id: "media", label: "Media", hint: "Upload image, audio or PDF", icon: "▣", group: "Insert", keywords: ["gambar", "foto", "picture", "upload", "photo", "image", "audio", "pdf", "file", "lampiran", "attach"] },
+  { id: "video", label: "Video", hint: "Embed YouTube, Vimeo or Loom", icon: "▶", group: "Insert", keywords: ["video", "yt", "youtube", "vimeo", "loom", "embed"] },
   { id: "link", label: "Link", hint: "Add a link", icon: "↗", group: "Insert", keywords: ["tautan", "url", "href"] },
   { id: "mention", label: "Mention member", hint: "Mention a member with @", icon: "@", group: "Insert", keywords: ["member", "anggota", "sebut", "tag"] },
   { id: "bold", label: "Bold", hint: "Make text bold", icon: "B", group: "Format", keywords: ["tebal", "strong"] },
@@ -136,7 +140,7 @@ export function menuMaxHeight(availableHeight: number, cap = 340): number {
 }
 
 export const SHORTCUTS: [string, string][] = [
-  ["/", "Insert image, video, link, mention, list…"],
+  ["/", "Insert media, video, link, mention, list…"],
   ["@", "Mention a member"],
   ["Cmd/Ctrl + B", "Bold"],
   ["Cmd/Ctrl + I", "Italic"],
@@ -148,9 +152,10 @@ export const SHORTCUTS: [string, string][] = [
 export { youtubeIdFromUrl as youtubeId } from "./media/registry";
 import { youtubeIdFromUrl as youtubeId } from "./media/registry";
 
-const isImageUrl = (url: string) =>
-  /\.(png|jpe?g|webp|gif)(\?[^\s]*)?$/i.test(url) ||
-  /^\/api\/community\/media\/community\/[A-Za-z0-9-]+\.(png|jpg|webp|gif)$/.test(url);
+/** Own uploaded media only — external hotlinks never enter (R4). */
+const isOwnMediaUrl = (url: string) => MEDIA_PATH_RE.test(url.trim());
+const isOwnImageUrl = (url: string) =>
+  isOwnMediaUrl(url) && /\.(png|jpg|webp|gif)$/.test(url.trim());
 
 /** Bare domains get https://; internal paths stay; only
  *  http(s)/mailto/internal survive. Null = invalid (show inline error,
@@ -177,21 +182,24 @@ export type InsertValidation =
 
 /** Pure: insert-form validation with a human error (ED-11). */
 export function validateInsertUrl(
-  kind: "link" | "youtube" | "image", raw: string,
+  kind: "link" | "video" | "media", raw: string,
 ): InsertValidation {
   const v = raw.trim();
   if (!v) return { ok: false, error: "Paste a URL first." };
-  if (kind === "youtube") {
-    const id = youtubeId(v) ?? youtubeId(normalizeUrl(v) ?? "");
-    return id
-      ? { ok: true, url: `https://www.youtube.com/watch?v=${id}` }
-      : { ok: false, error: "That is not a YouTube link. Paste a youtube.com or youtu.be URL." };
+  if (kind === "video") {
+    const ref = recognizeEmbed(v) ?? recognizeEmbed(normalizeUrl(v) ?? "");
+    if (!ref)
+      return { ok: false, error: "That is not a video link. Paste a YouTube, Vimeo or Loom URL." };
+    const url = ref.provider === "vimeo" ? `https://vimeo.com/${ref.providerId}`
+      : ref.provider === "loom" ? `https://www.loom.com/share/${ref.providerId}`
+      : `https://www.youtube.com/watch?v=${ref.providerId}`;
+    return { ok: true, url };
   }
   const url = normalizeUrl(v);
   if (!url)
     return { ok: false, error: "That link is not valid. Use https://… or a /community/… path." };
-  if (kind === "image" && !isImageUrl(url))
-    return { ok: false, error: "That is not an image URL (png, jpg, webp or gif). Upload the image instead." };
+  if (kind === "media" && !isOwnMediaUrl(url))
+    return { ok: false, error: "External media links are not accepted — upload the file instead." };
   return { ok: true, url };
 }
 
@@ -281,7 +289,7 @@ function sanitizeDoc(node: TiptapNode, richProfile: boolean): TiptapNode {
       : n.type === "taskItem" ? "listItem"
       : n.type;
     const known = ["doc", "paragraph", "heading", "blockquote", "bulletList",
-      "orderedList", "listItem", "text", "hardBreak", "image", "youtube",
+      "orderedList", "listItem", "text", "hardBreak", "image", "youtube", "media",
       "mention", "resourceMention", "codeBlock", "horizontalRule"];
     if (!known.includes(type)) {
       const text = textOf(n);
@@ -309,6 +317,63 @@ function sanitizeDoc(node: TiptapNode, richProfile: boolean): TiptapNode {
     return { type: "doc", content: [{ type: "paragraph" }] };
   return doc;
 }
+
+
+/** R4 media node: every non-image kind + vimeo/loom embeds render in
+ *  the editor with the SAME registry markup members see published
+ *  (data-media-*), as a static facade — no live player in the editor. */
+const MediaNode = EditorNode.create({
+  name: "media",
+  group: "block",
+  atom: true,
+  selectable: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      kind: { default: "file" }, src: { default: null },
+      provider: { default: null }, providerId: { default: null },
+      width: { default: null }, height: { default: null },
+      alt: { default: null }, caption: { default: null },
+      poster: { default: null }, name: { default: null },
+      size: { default: null }, mime: { default: null },
+      duration: { default: null },
+    };
+  },
+  parseHTML() {
+    return [{
+      tag: "[data-media-kind]",
+      getAttrs: (el) => {
+        const e = el as HTMLElement;
+        return {
+          kind: e.getAttribute("data-media-kind") ?? "file",
+          provider: e.getAttribute("data-media-provider"),
+          providerId: e.getAttribute("data-media-provider-id"),
+          src: e.querySelector("img,video,audio,a")?.getAttribute("src")
+            ?? e.querySelector("a")?.getAttribute("href"),
+        };
+      },
+    }];
+  },
+  renderHTML({ node }) {
+    return ["div", {
+      "data-wys-media": String(node.attrs.kind ?? "file"),
+      "data-media-kind": String(node.attrs.kind ?? "file"),
+    }, String(node.attrs.name ?? node.attrs.src ?? "Media")];
+  },
+  addNodeView() {
+    return ({ node }) => {
+      const dom = document.createElement("div");
+      dom.setAttribute("data-wys-media", String(node.attrs.kind ?? "file"));
+      dom.contentEditable = "false";
+      const block = { _type: "media", _key: "", ...node.attrs } as MediaBlock;
+      dom.innerHTML = renderMediaHtml(block)
+        || `<p class="media media--file">${String(node.attrs.name ?? "Uploading…")}</p>`;
+      // Facade/file links must not navigate away while editing.
+      dom.addEventListener("click", (e) => e.preventDefault());
+      return { dom };
+    };
+  },
+});
 
 let stylesInjected = false;
 function injectStyles() {
@@ -371,6 +436,9 @@ function injectStyles() {
 .wys__sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .wys__box mark{background:color-mix(in srgb,#f5c542 45%,transparent);color:inherit;border-radius:3px;padding:0 2px}
 .wys__box img[data-uploading]{opacity:.55}
+.wys__box .media{margin:8px 0}.wys__box .media__img{margin:0}.wys__box .media__video{width:100%;border-radius:10px;background:#000}.wys__box .media__audio{width:100%}.wys__box .media--embed{position:relative;border-radius:10px;overflow:hidden;background:#000;aspect-ratio:16/9}.wys__box .media--embed.media--vertical{aspect-ratio:9/16;max-width:320px}.wys__box .media__facade{display:block;height:100%}.wys__box .media__facade img{width:100%;height:100%;object-fit:cover;margin:0;border-radius:0}.wys__box .media__play{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:40px;text-shadow:0 2px 14px rgba(0,0,0,.65)}.wys__box .media__file{display:inline-flex;gap:8px;padding:10px 14px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:10px;text-decoration:none}
+.wys__box [data-wys-media].ProseMirror-selectednode{outline:2px solid color-mix(in srgb,currentColor 55%,transparent);outline-offset:2px}
+[data-surface="comment"] .wys__box{padding-right:52px}
 .wys__meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:2px;font-size:12.5px}
 .wys__status{opacity:.75}.wys__status button{min-height:44px;min-width:44px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-weight:650;cursor:pointer;text-decoration:underline}
 .wys__count{margin-left:auto;opacity:.6;font-variant-numeric:tabular-nums}.wys__count--over{color:#c2410c;opacity:1;font-weight:700}
@@ -401,7 +469,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
   root.removeAttribute("tabindex"); root.removeAttribute("role");
   root.removeAttribute("aria-multiline"); root.removeAttribute("aria-label");
   const placeholder = root.dataset.placeholder ??
-    "Write something… type / to add image, video, link";
+    "Write something… type / to add media, video, link";
   root.textContent = "";
   root.classList.add("wys");
   if (root.dataset.titleFirst !== undefined) root.classList.add("wys--title-first");
@@ -412,7 +480,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
   mount.className = "wys__mount";
   const file = document.createElement("input");
   file.type = "file";
-  file.accept = UPLOAD_ACCEPT;
+  file.accept = uploadAccept(richProfile ? ["image", "video", "audio", "file"] : ["image", "audio", "file"], richProfile);
   file.multiple = true; // ED-23 multi-file
   file.hidden = true;
   const hidden = document.createElement("input");
@@ -426,7 +494,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
   bar.className = "wys__bar";
   const hint = document.createElement("p");
   hint.className = "wys__hint";
-  hint.textContent = "Type / to add image, video or link · @ to mention a member";
+  hint.textContent = "Type / to add media, video or link · @ to mention a member";
   if (root.dataset.hint !== undefined) bar.appendChild(hint);
   else hint.remove();
   const live = document.createElement("span");
@@ -719,60 +787,76 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
   const insertImage = (url: string) => {
     editor.chain().focus().setImage({ src: url }).run();
   };
-  const insertYoutube = (id: string) => {
-    editor.chain().focus()
-      .setYoutubeVideo({ src: `https://www.youtube.com/watch?v=${id}` }).run();
+  const insertEmbed = (url: string) => {
+    const ref = recognizeEmbed(url);
+    if (!ref) return;
+    if (ref.provider === "youtube") {
+      editor.chain().focus()
+        .setYoutubeVideo({ src: `https://www.youtube.com/watch?v=${ref.providerId}` }).run();
+    } else {
+      editor.chain().focus().insertContent({
+        type: "media",
+        attrs: { kind: "embed", provider: ref.provider, providerId: ref.providerId,
+          ...(ref.vertical ? { width: 9, height: 16 } : {}) },
+      }).run();
+    }
   };
+  const insertUploaded = (m: UploadedMedia) => {
+    if (m.kind === "image") { insertImage(m.url); return; }
+    editor.chain().focus().insertContent({
+      type: "media",
+      attrs: { kind: m.kind, src: m.url, name: m.name, size: m.size, mime: m.mime,
+        ...(m.width ? { width: m.width } : {}),
+        ...(m.height ? { height: m.height } : {}),
+        ...(m.duration ? { duration: m.duration } : {}) },
+    }).run();
+  };
+  const uploadKinds: UploadKind[] = richProfile
+    ? ["image", "video", "audio", "file"] : ["image", "audio", "file"];
   const uploadAndInsert = async (files: File[]) => {
-    const images = files.filter((f) => f.type.startsWith("image/"));
-    if (!images.length) return;
-    const maxBytes = richProfile ? UPLOAD_MAX_STAFF_BYTES : undefined;
-    for (const f of images) {
-      const problem = validateImageFile(f, maxBytes);
+    if (!files.length) return;
+    for (const f of files) {
+      const problem = validateUploadFile(f, { isStaff: richProfile, kinds: uploadKinds });
       if (problem) { showStatus(problem); return; }
     }
-    const placeholders = images.map((f) => URL.createObjectURL(f));
-    editor.chain().focus().insertContent(placeholders.map((src) => ({
-      type: "image", attrs: { src, alt: "" },
-    }))).run();
-    showStatus(images.length > 1
-      ? `Uploading ${images.length} images…` : "Uploading image…");
-    const replacePlaceholder = (blob: string, url: string | null) => {
-      let pos = -1;
-      editor.state.doc.descendants((node, p) => {
-        if (pos < 0 && node.type.name === "image" && node.attrs.src === blob) pos = p;
-      });
-      if (pos < 0) return;
-      if (url) editor.chain().setNodeSelection(pos)
-        .updateAttributes("image", { src: url }).run();
-      else editor.chain().setNodeSelection(pos).deleteSelection().run();
-    };
-    const results = await uploadImages(images, {
-      maxBytes,
+    showStatus(files.length > 1 ? `Uploading ${files.length} files…` : "Uploading…");
+    const results = await uploadImages(files, {
+      isStaff: richProfile, kinds: uploadKinds,
       onFileProgress: (i, frac) => showStatus(
-        `Uploading image ${i + 1} of ${images.length} — ${Math.round(frac * 100)}%`),
+        `Uploading file ${i + 1} of ${files.length} — ${Math.round(frac * 100)}%`),
     });
     const failed: File[] = [];
     let firstError = "";
-    results.forEach((r, i) => {
-      replacePlaceholder(placeholders[i], r.url ?? null);
-      URL.revokeObjectURL(placeholders[i]);
-      if (!r.url) { failed.push(r.file); firstError ||= r.error ?? "Upload failed."; }
-    });
+    for (const r of results) {
+      if (r.media) insertUploaded(r.media);
+      else { failed.push(r.file); firstError ||= r.error ?? "Upload failed."; }
+    }
     if (failed.length) showStatus(firstError, () => void uploadAndInsert(failed));
     else {
-      showStatus(images.length > 1 ? "Images uploaded." : "Image uploaded.");
+      showStatus(files.length > 1 ? "Files uploaded." : "Uploaded.");
       statusTimer = setTimeout(() => { status.textContent = ""; }, 3000);
     }
     live.textContent = status.textContent;
     sync(true);
   };
-  /** URL insert shared by link command and paste: embeds win when the
-   *  member pasted a bare YouTube/image URL; a label keeps it a link. */
+  /** URL insert shared by link command and paste: recognized video
+   *  embeds win for a bare provider URL; own uploaded media inserts
+   *  as media; external image URLs are hotlinks and stay plain links
+   *  (never embedded silently, R4). A label keeps it a link. */
   const insertUrl = (url: string, label?: string) => {
-    const yt = youtubeId(url);
-    if (yt && (!label || label === url)) { insertYoutube(yt); return; }
-    if (isImageUrl(url) && (!label || label === url)) { insertImage(url); return; }
+    if (!label || label === url) {
+      if (recognizeEmbed(url)) { insertEmbed(url); return; }
+      if (isOwnImageUrl(url)) { insertImage(url); return; }
+      if (isOwnMediaUrl(url)) {
+        const ext = url.split(".").pop() ?? "";
+        const kind = ext === "mp4" || ext === "webm" ? "video"
+          : ext === "pdf" ? "file" : "audio";
+        editor.chain().focus().insertContent({
+          type: "media", attrs: { kind, src: url },
+        }).run();
+        return;
+      }
+    }
     const { from, to } = editor.state.selection;
     const selected = editor.state.doc.textBetween(from, to, " ");
     if (selected && (!label || label === selected)) {
@@ -839,34 +923,14 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     });
   };
 
-  const openYoutubePanel = () => openFormPanel({
-    title: "Embed YouTube video",
-    fields: [{ name: "url", label: "YouTube link", placeholder: "Paste YouTube link" }],
+  const openVideoPanel = () => openFormPanel({
+    title: "Embed video",
+    fields: [{ name: "url", label: "Video link", placeholder: "Paste YouTube, Vimeo or Loom link" }],
     submitLabel: "Embed",
     onSubmit: ({ url }) => {
-      const check = validateInsertUrl("youtube", url);
+      const check = validateInsertUrl("video", url);
       if (!check.ok) return check.error;
-      insertYoutube(youtubeId(check.url)!);
-      return null;
-    },
-  });
-
-  const openImagePanel = () => openFormPanel({
-    title: "Add image",
-    fields: [{ name: "url", label: "Image URL", placeholder: "Paste image URL" }],
-    submitLabel: "Insert",
-    extra: (actions, close) => {
-      const upload = document.createElement("button");
-      upload.type = "button";
-      upload.className = "wys__ghost";
-      upload.textContent = "Upload…";
-      upload.addEventListener("click", () => { close(true); file.click(); });
-      actions.appendChild(upload);
-    },
-    onSubmit: ({ url }) => {
-      const check = validateInsertUrl("image", url);
-      if (!check.ok) return check.error;
-      insertImage(check.url);
+      insertEmbed(check.url);
       return null;
     },
   });
@@ -886,8 +950,8 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
 
   const runCommand = (id: SlashCommandId) => {
     markSlashUsed();
-    if (id === "image") openImagePanel();
-    else if (id === "youtube") openYoutubePanel();
+    if (id === "media") file.click();
+    else if (id === "video") openVideoPanel();
     else if (id === "link") openLinkPanel();
     else if (id === "mention") insertTrigger("@");
     else if (id === "bold") editor.chain().focus().toggleBold().run();
@@ -1199,6 +1263,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
       }),
       Image,
       Youtube.configure({ nocookie: true }),
+      MediaNode,
       Mention,
       ResourceMention,
       Placeholder.configure({ placeholder }),
@@ -1275,9 +1340,8 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
                 editor.chain().focus()
                   .deleteRange({ from: selection.from - m[2].length, to: selection.from })
                   .run();
-                const yt = youtubeId(href);
-                if (yt) insertYoutube(yt);
-                else if (isImageUrl(href)) insertImage(href);
+                if (recognizeEmbed(href)) insertEmbed(href);
+                else if (isOwnImageUrl(href)) insertImage(href);
                 else editor.chain().focus().insertContent({
                   type: "text", text: url,
                   marks: [{ type: "link", attrs: { href } }],
@@ -1294,11 +1358,10 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
         return false;
       },
       handlePaste: (_view, event) => {
-        const imageFiles = [...(event.clipboardData?.files ?? [])]
-          .filter((f) => f.type.startsWith("image/"));
-        if (imageFiles.length) {
+        const pastedFiles = [...(event.clipboardData?.files ?? [])];
+        if (pastedFiles.length) {
           event.preventDefault();
-          void uploadAndInsert(imageFiles);
+          void uploadAndInsert(pastedFiles);
           return true;
         }
         const text = (event.clipboardData?.getData("text/plain") ?? "").trim();
@@ -1335,18 +1398,17 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
             event.preventDefault();
             editor.chain().focus().insertContent(cleaned.html).run();
             if (cleaned.removedImages)
-              showStatus("External images were not copied — upload the image instead.");
+              showStatus("External media was not copied — upload the file instead.");
             return true;
           }
         }
         return false;
       },
       handleDrop: (_view, event) => {
-        const imageFiles = [...(event.dataTransfer?.files ?? [])]
-          .filter((f) => f.type.startsWith("image/"));
-        if (!imageFiles.length) return false;
+        const droppedFiles = [...(event.dataTransfer?.files ?? [])];
+        if (!droppedFiles.length) return false;
         event.preventDefault();
-        void uploadAndInsert(imageFiles);
+        void uploadAndInsert(droppedFiles);
         return true;
       },
     },

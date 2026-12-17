@@ -224,7 +224,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
             <input name="title" required maxlength="200" placeholder="Title" aria-label="Post title" autocomplete="off" />
             <span class="composer__title-count" id="composer-title-count" aria-hidden="true" hidden></span>
           </div>
-          <div class="composer__editor" data-wys data-name="content" data-surface="composer" data-content-id="new" data-hint data-label="Write a post" data-placeholder="Write something… type / to add image, video, link"></div>
+          <div class="composer__editor" data-wys data-name="content" data-surface="composer" data-content-id="new" data-hint data-label="Write a post" data-placeholder="Write something… type / to add media, video, link"></div>
           <span class="form-note" role="alert" hidden></span>
           <div class="composer__row">
             <label class="composer__cat">Category
@@ -248,7 +248,8 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
                 <input type="checkbox" name="email_members" /> Email members (announcement)
               </label>
             )}
-            <button type="button" id="composer-image" class="composer__image" aria-label="Add image">▣ Image</button>
+            <button type="button" id="composer-attach" class="composer__image" aria-label="Attach media">▣ Attach</button>
+            <button type="button" id="composer-video" class="composer__image" aria-label="Embed video">▶ Video</button>
             <span class="composer__actions">
               <button type="button" id="composer-cancel" class="composer__cancel">Cancel</button>
               <button type="submit">Post</button>
@@ -516,7 +517,8 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
     clearComposer();
   };
   document.getElementById("composer-cancel")?.addEventListener("click", collapseComposer);
-  document.getElementById("composer-image")?.addEventListener("click", async () => { (await ensureEditor())?.command("image"); });
+  document.getElementById("composer-attach")?.addEventListener("click", async () => { (await ensureEditor())?.command("media"); });
+  document.getElementById("composer-video")?.addEventListener("click", async () => { (await ensureEditor())?.command("video"); });
   let sending = false;
   form?.addEventListener("submit", async (e) => {
     e.preventDefault();

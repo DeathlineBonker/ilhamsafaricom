@@ -1,6 +1,9 @@
 // Tiptap lesson editor (Admin Depth B). Admin-only; members never load this.
-// Slash commands, table, task list, highlight, alignment, YouTube embed,
-// image upload (drag-drop/paste), character count, autosave draft.
+// Slash commands, table, task list, highlight, alignment, video embed
+// (YouTube/Vimeo/Loom via the media registry), media upload of every
+// staff kind — image/video/audio/file (drag-drop/paste/attach, R4) —
+// character count, autosave draft. Lesson attachments are media
+// file/audio blocks in the body, not a separate attachment system.
 import { useEffect, useRef, useState } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
@@ -19,17 +22,30 @@ import { Youtube } from "@tiptap/extension-youtube";
 import { CharacterCount } from "@tiptap/extension-character-count";
 import { FileHandler } from "@tiptap/extension-file-handler";
 import { Typography } from "@tiptap/extension-typography";
-import { Extension } from "@tiptap/core";
+import { Extension, Node, mergeAttributes } from "@tiptap/core";
 import Suggestion from "@tiptap/suggestion";
 import { EDITOR_PROFILES, charCountState } from "./editor-profiles";
 import { draftKey as makeDraftKey, loadJsonDraft, pruneDrafts, saveJsonDraft } from "./editor-drafts";
-import { UPLOAD_ACCEPT, UPLOAD_MAX_STAFF_BYTES, uploadImages } from "./media/upload-client";
+import { uploadImages } from "./media/upload-client";
+import {
+  UPLOAD_SPECS, embedPageUrl, embedSrc, isSafeMediaSrc, recognizeEmbed,
+  renderMediaHtml, uploadAccept,
+} from "./media/registry";
+import type { UploadKind } from "./media/model";
 import { cleanPastedHtml } from "./editor-paste";
 import { ResourceMention, parseInternalUrl } from "./mention";
 import { ResourcePicker } from "./admin/ResourcePicker";
 import { call } from "./admin/api";
 
-const SLASH_ITEMS: { title: string; command: string }[] = [
+/** Every kind staff may upload into a lesson (R4); accept + drop/
+ *  paste mime list both derive from the registry table. */
+const STAFF_KINDS: UploadKind[] = ["image", "video", "audio", "file"];
+const STAFF_ACCEPT = uploadAccept(STAFF_KINDS, true);
+const STAFF_MIME_TYPES = [...new Set(
+  UPLOAD_SPECS.filter((s) => STAFF_KINDS.includes(s.kind)).map((s) => s.mime),
+)];
+
+const SLASH_ITEMS: { title: string; command: string; keywords?: string }[] = [
   { title: "Heading 2", command: "h2" },
   { title: "Heading 3", command: "h3" },
   { title: "Bullet list", command: "bullet" },
@@ -39,9 +55,20 @@ const SLASH_ITEMS: { title: string; command: string }[] = [
   { title: "Table", command: "table" },
   { title: "Divider", command: "divider" },
   { title: "Code block", command: "code" },
+  // R4: one Media door (upload) + one Video door (embed link), same
+  // as the post composer; Indonesian keywords keep finding them.
+  { title: "Media", command: "media",
+    keywords: "gambar foto image upload attach file audio pdf lampiran" },
+  { title: "Video", command: "video",
+    keywords: "youtube vimeo loom embed tautan" },
 ];
 
-function runSlash(editor: any, command: string) {
+function runSlash(
+  editor: any, command: string,
+  handlers: { media: () => void; video: () => void },
+) {
+  if (command === "media") { handlers.media(); return; }
+  if (command === "video") { handlers.video(); return; }
   const chain = editor.chain().focus();
   if (command === "h2") chain.toggleHeading({ level: 2 }).run();
   else if (command === "h3") chain.toggleHeading({ level: 3 }).run();
@@ -55,7 +82,10 @@ function runSlash(editor: any, command: string) {
 }
 
 // Minimal slash menu on @tiptap/suggestion: type "/" at line start.
-const SlashCommands = Extension.create({
+// Factory so Media/Video can reach the component's file input and
+// video-URL prompt state.
+const makeSlashCommands = (handlers: { media: () => void; video: () => void }) =>
+  Extension.create({
   name: "slashCommands",
   addProseMirrorPlugins() {
     return [
@@ -64,10 +94,12 @@ const SlashCommands = Extension.create({
         char: "/",
         startOfLine: true,
         items: ({ query }: { query: string }) =>
-          SLASH_ITEMS.filter((i) => i.title.toLowerCase().includes(query.toLowerCase())),
+          SLASH_ITEMS.filter((i) =>
+            `${i.title} ${i.keywords ?? ""}`.toLowerCase()
+              .includes(query.toLowerCase())),
         command: ({ editor, range, props }: any) => {
           editor.chain().focus().deleteRange(range).run();
-          runSlash(editor, props.command);
+          runSlash(editor, props.command, handlers);
         },
         render: () => {
           let el: HTMLDivElement | null = null;
@@ -152,6 +184,135 @@ const SlashCommands = Extension.create({
 });
 
 
+// R4 media node: the editor twin of the portable `media` block.
+// portableToTiptapJson emits type "media" (attrs = the media block)
+// for video/audio/file/vimeo/loom, so without this node those blocks
+// would vanish on the next edit. Atom block; the NodeView renders
+// the registry's publish markup (renderMediaHtml) so what staff see
+// while writing is what members see. Embed nodes also carry
+// attrs.src = the provider page URL, because the portable converter
+// recognizes embeds from attrs.src (see normalizeMediaDoc).
+const MEDIA_NODE_ATTRS = [
+  "kind", "src", "provider", "providerId", "width", "height", "alt",
+  "caption", "poster", "name", "size", "mime", "duration",
+] as const;
+const MediaNode = Node.create({
+  name: "media",
+  group: "block",
+  atom: true,
+  selectable: true,
+  draggable: true,
+  addAttributes() {
+    return Object.fromEntries(MEDIA_NODE_ATTRS.map((name) => [
+      name, { default: name === "kind" ? "file" : null, rendered: false },
+    ]));
+  },
+  parseHTML() {
+    return [{
+      tag: "figure[data-media-kind], p[data-media-kind]",
+      getAttrs: (el) => {
+        const e = el as HTMLElement;
+        const kind = e.getAttribute("data-media-kind");
+        // Images stay image nodes (alt panel, existing behavior).
+        if (!kind || kind === "image") return false;
+        const provider = e.getAttribute("data-media-provider");
+        const providerId = e.getAttribute("data-media-provider-id");
+        const inner = e.querySelector("video, audio, a");
+        const src = inner?.getAttribute("src") ?? inner?.getAttribute("href")
+          ?? (provider && providerId
+            ? embedPageUrl({ provider, providerId } as any) : null);
+        return {
+          kind, src, provider, providerId,
+          name: e.querySelector(".media__file-name")?.textContent ?? null,
+          caption: e.querySelector(".media__caption")?.textContent ?? null,
+        };
+      },
+    }];
+  },
+  // Serialization (preview getHTML / clipboard): playable markup via
+  // registry URL helpers; the live editor surface is the NodeView.
+  renderHTML({ node, HTMLAttributes }) {
+    const a = node.attrs as Record<string, any>;
+    const base = mergeAttributes(HTMLAttributes, {
+      class: `media media--${a.kind}`,
+      "data-media-kind": a.kind,
+      ...(a.provider ? { "data-media-provider": a.provider } : {}),
+      ...(a.providerId ? { "data-media-provider-id": a.providerId } : {}),
+    });
+    if (a.kind === "embed" && a.provider && a.providerId)
+      return ["figure", base, ["iframe", {
+        src: embedSrc(a as any), title: "Embedded video",
+        loading: "lazy", allowfullscreen: "",
+        style: "width:100%;aspect-ratio:16/9;border:0",
+      }]];
+    if (!isSafeMediaSrc(a.src)) return ["div", base, "Media"];
+    if (a.kind === "video")
+      return ["figure", base, ["video", {
+        src: a.src, controls: "", playsinline: "", preload: "metadata",
+        ...(isSafeMediaSrc(a.poster) ? { poster: a.poster } : {}),
+      }]];
+    if (a.kind === "audio")
+      return ["figure", base, ["audio", {
+        src: a.src, controls: "", preload: "metadata",
+      }]];
+    if (a.kind === "image")
+      return ["figure", base, ["img", { src: a.src, alt: a.alt ?? "" }]];
+    if (a.kind === "file")
+      return ["p", base, ["a", { href: a.src, download: "" },
+        a.name || "Download file"]];
+    return ["p", base, ["a", {
+      href: a.src, target: "_blank", rel: "noopener noreferrer nofollow",
+    }, a.caption || a.src]];
+  },
+  addNodeView() {
+    return ({ node }: any) => {
+      const dom = document.createElement("div");
+      dom.className = "cm-media-node";
+      dom.contentEditable = "false";
+      const paint = (attrs: Record<string, any>) => {
+        dom.innerHTML = renderMediaHtml({ _type: "media", _key: "", ...attrs })
+          || `<p class="cm-muted">Media</p>`;
+      };
+      paint(node.attrs);
+      // Facade/file links must not navigate away mid-edit; video and
+      // audio controls stay usable.
+      dom.addEventListener("click", (e) => {
+        if ((e.target as HTMLElement).closest("a")) e.preventDefault();
+      });
+      return {
+        dom,
+        update: (updated: any) => {
+          if (updated.type.name !== "media") return false;
+          paint(updated.attrs);
+          return true;
+        },
+        ignoreMutation: () => true,
+      };
+    };
+  },
+});
+
+/** Embed blocks arriving from portableToTiptapJson carry
+ *  provider/providerId but no src; the converter back recognizes an
+ *  embed only from attrs.src, so fill it (and the reverse) or the
+ *  block would be dropped on save. */
+function normalizeMediaDoc(doc: any): any {
+  const walk = (n: any) => {
+    if (!n || typeof n !== "object") return;
+    if (n.type === "media" && n.attrs?.kind === "embed") {
+      if (!n.attrs.src && n.attrs.provider && n.attrs.providerId)
+        n.attrs.src = embedPageUrl(n.attrs);
+      else if (n.attrs.src && !n.attrs.provider) {
+        const ref = recognizeEmbed(String(n.attrs.src));
+        if (ref) { n.attrs.provider = ref.provider; n.attrs.providerId = ref.providerId; }
+      }
+    }
+    for (const c of n.content ?? []) walk(c);
+  };
+  walk(doc);
+  return doc;
+}
+
 // Toolbar icons (Stage 8): one consistent 24px stroke set (Lucide-style
 // paths, authored inline — no icon dependency), rendered at 17px.
 // Every button carries title + aria-label with the element name (hover
@@ -226,27 +387,65 @@ export function LessonEditor({
   const lessonDraftKey = makeDraftKey({
     accountId: resolvedAccountId, surface: "lesson", contentId: draftKey, field: "body",
   });
+  // R4: staff may attach every upload kind; caps come from the
+  // registry table per kind (no single maxBytes override, which
+  // would wrongly cap staff video at the old image limit).
   const uploadAndInsert = async (files: File[], pos?: number) => {
     const ed = editorRef.current;
     if (!ed || !files.length) return;
-    setUploadStatus(files.length > 1 ? `Uploading ${files.length} images…` : "Uploading image…");
+    setUploadStatus(files.length > 1 ? `Uploading ${files.length} files…` : "Uploading file…");
     const results = await uploadImages(files, {
-      maxBytes: UPLOAD_MAX_STAFF_BYTES,
+      kinds: STAFF_KINDS,
+      isStaff: true,
       onFileProgress: (i, f) =>
-        setUploadStatus(`Uploading image ${i + 1} of ${files.length} — ${Math.round(f * 100)}%`),
+        setUploadStatus(`Uploading file ${i + 1} of ${files.length} — ${Math.round(f * 100)}%`),
     });
     const failed: File[] = [];
+    const nodes: any[] = [];
     for (const r of results) {
-      if (r.url) {
-        if (pos !== undefined)
-          ed.chain().insertContentAt(pos, { type: "image", attrs: { src: r.url, alt: "" } }).run();
-        else ed.chain().focus().setImage({ src: r.url, alt: "" }).run();
+      if (r.media) {
+        const m = r.media;
+        nodes.push(m.kind === "image"
+          ? { type: "image", attrs: { src: m.url, alt: "" } }
+          : { type: "media", attrs: {
+              kind: m.kind, src: m.url, name: m.name, size: m.size,
+              mime: m.mime, duration: m.duration ?? null,
+              width: m.width ?? null, height: m.height ?? null,
+            } });
+      } else if (r.url) {
+        nodes.push({ type: "image", attrs: { src: r.url, alt: "" } });
       } else failed.push(r.file);
+    }
+    if (nodes.length) {
+      if (pos !== undefined) ed.chain().insertContentAt(pos, nodes).run();
+      else ed.chain().focus().insertContent(nodes).run();
     }
     setFailedUploads(failed);
     setUploadStatus(failed.length
       ? results.find((r) => r.error)?.error ?? "Upload failed."
-      : "Image uploaded.");
+      : nodes.length > 1 ? `${nodes.length} files uploaded.` : "Media uploaded.");
+  };
+  /** One embed door (toolbar prompt + paste): registry recognition;
+   *  YouTube keeps the youtube node (portableToTiptap parity),
+   *  Vimeo/Loom become media embed nodes. Returns false when the
+   *  URL is not a recognized provider link. */
+  const insertEmbedUrl = (raw: string): boolean => {
+    const url = raw.trim();
+    const ref = recognizeEmbed(url);
+    const ed = editorRef.current;
+    if (!ref || !ed) return false;
+    if (ref.provider === "youtube")
+      ed.chain().focus().setYoutubeVideo({ src: url }).run();
+    else
+      ed.chain().focus().insertContent({
+        type: "media",
+        attrs: {
+          kind: "embed", provider: ref.provider, providerId: ref.providerId,
+          src: embedPageUrl(ref as any),
+          ...(ref.vertical ? { width: 9, height: 16 } : {}),
+        },
+      }).run();
+    return true;
   };
   const fileRef = useRef<HTMLInputElement>(null);
   const editorRef = useRef<any>(null);
@@ -255,6 +454,7 @@ export function LessonEditor({
     extensions: [
       StarterKit,
       Image,
+      MediaNode,
       Placeholder.configure({ placeholder: "Write your lesson… type / for blocks" }),
       Table.configure({ resizable: true }),
       TableRow,
@@ -269,10 +469,13 @@ export function LessonEditor({
       // cap instead of producing a body the server must reject.
       CharacterCount.configure({ limit: EDITOR_PROFILES.lesson.maxChars }),
       Typography,
-      SlashCommands,
+      makeSlashCommands({
+        media: () => fileRef.current?.click(),
+        video: () => setVideoUrl(""),
+      }),
       ResourceMention,
       FileHandler.configure({
-        allowedMimeTypes: ["image/png", "image/jpeg", "image/webp", "image/gif"],
+        allowedMimeTypes: STAFF_MIME_TYPES,
         // ED-23: multi-file queue with progress + retry (shared core).
         onDrop: (_ed, files, pos) => { void uploadAndInsert(files, pos); },
         onPaste: (_ed, files) => { void uploadAndInsert(files); },
@@ -298,6 +501,14 @@ export function LessonEditor({
           .catch(() => editorRef.current?.chain().focus().insertContent(text).run());
         return true;
       }
+      // R4: a bare YouTube/Vimeo/Loom URL pastes as an embed, not
+      // text. Bare URL only — prose containing a link, and the
+      // HTML cleanup below, are untouched.
+      if (text && !/\s/.test(text) && recognizeEmbed(text)) {
+        event.preventDefault();
+        insertEmbedUrl(text);
+        return true;
+      }
       // ED-39: Docs/Word/web paste cleanup (lesson profile).
       const html = event.clipboardData?.getData("text/html") ?? "";
       if (html && /<(p|div|ul|ol|li|h[1-6]|blockquote|table|strong|b|em|i|a|img)\b/i.test(html)) {
@@ -313,7 +524,7 @@ export function LessonEditor({
       return false;
       },
     },
-    content: initialJson ? safeParse(initialJson) : "",
+    content: initialJson ? normalizeMediaDoc(safeParse(initialJson)) : "",
     immediatelyRender: false,
     onUpdate: ({ editor }) => {
       const json = JSON.stringify(editor.getJSON());
@@ -328,7 +539,7 @@ export function LessonEditor({
     try {
       pruneDrafts(localStorage);
       const json = loadJsonDraft(localStorage, lessonDraftKey);
-      if (json) editor.commands.setContent(safeParse(json));
+      if (json) editor.commands.setContent(normalizeMediaDoc(safeParse(json)));
     } catch { /* ignore */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
@@ -358,6 +569,13 @@ export function LessonEditor({
     if (url && safe) editor.chain().focus().extendMarkRange("link").setLink({ href: url }).run();
     setLinkUrl(null);
   };
+  const applyVideo = () => {
+    if (!videoUrl?.trim()) { setVideoUrl(null); return; }
+    if (insertEmbedUrl(videoUrl)) { setVideoUrl(null); return; }
+    // Keep the prompt open so the link can be fixed in place.
+    setUploadStatus(
+      "That link isn't a YouTube, Vimeo or Loom video — paste the video page link, or attach the video file instead.");
+  };
 
   return (
     <div className="cm-editor">
@@ -380,8 +598,8 @@ export function LessonEditor({
         {btn("table", "Insert table", editor.isActive("table"), () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run())}
         {btn("link", "Link", editor.isActive("link"), () => setLinkUrl(editor.getAttributes("link").href ?? ""))}
         {btn("mention", "Mention resource (@)", picker, () => setPicker(!picker))}
-        {btn("image", "Upload image", false, () => fileRef.current?.click())}
-        {btn("video", "Embed YouTube video", false, () => setVideoUrl(""))}
+        {btn("image", "Attach media (image, video, audio or PDF)", false, () => fileRef.current?.click())}
+        {btn("video", "Embed video (YouTube, Vimeo or Loom)", false, () => setVideoUrl(""))}
         {sep}
         {btn("undo", "Undo", false, () => editor.chain().focus().undo().run())}
         {btn("redo", "Redo", false, () => editor.chain().focus().redo().run())}
@@ -395,7 +613,7 @@ export function LessonEditor({
         <input
           ref={fileRef}
           type="file"
-          accept={UPLOAD_ACCEPT}
+          accept={STAFF_ACCEPT}
           multiple
           style={{ display: "none" }}
           onChange={(e) => {
@@ -419,16 +637,15 @@ export function LessonEditor({
       )}
       {videoUrl !== null && (
         <div className="cm-toolbar" style={{ gap: 8 }}>
-          <input autoFocus value={videoUrl} placeholder="YouTube URL" style={{ flex: 1 }}
+          <input autoFocus value={videoUrl} placeholder="YouTube, Vimeo or Loom URL" style={{ flex: 1 }}
             onChange={(e) => setVideoUrl(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && videoUrl) { e.preventDefault(); editor.chain().focus().setYoutubeVideo({ src: videoUrl }).run(); setVideoUrl(null); }
+              if (e.key === "Enter") { e.preventDefault(); applyVideo(); }
               if (e.key === "Escape") setVideoUrl(null);
             }} />
           <button type="button" className="cm-tool" onMouseDown={(e) => {
             e.preventDefault();
-            if (videoUrl) editor.chain().focus().setYoutubeVideo({ src: videoUrl }).run();
-            setVideoUrl(null);
+            applyVideo();
           }}>Embed</button>
         </div>
       )}

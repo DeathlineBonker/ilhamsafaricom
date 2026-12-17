@@ -14,6 +14,7 @@ import { personIdForEmDash, provisionExistingEmDashLinks } from "../identity";
 import type { D1DatabaseLike } from "../schema";
 import { parsePortableText, type PortableText } from "../portable";
 import { gateContext, type GateContext } from "../tiers";
+import { MEDIA_PATH_RE, kindFromSrc, recognizeEmbed } from "../media/registry";
 
 export class McpToolError extends Error {
   code: string;
@@ -38,6 +39,26 @@ export function errorResult(e: unknown) {
     error: "INTERNAL",
     message: safeErrorMessage(e, "Something went wrong. Please try again."),
   };
+}
+
+// ---------- Media URL validation (Media R4) ----------
+// One registry for web + MCP: hotlinks never enter through a tool.
+// Empty string stays valid everywhere it was (clearing a field);
+// already-stored values are never rewritten by validation.
+
+/** Cover/banner/post image: only an image uploaded to this
+ *  community (its /api/community/media/... path). */
+export function isOwnMediaImageUrl(value: string): boolean {
+  const src = value.trim();
+  return src === "" || (MEDIA_PATH_RE.test(src) && kindFromSrc(src) === "image");
+}
+
+/** Lesson video: a recognized YouTube/Vimeo/Loom embed link, or a
+ *  video file uploaded to this community. Nothing else. */
+export function isLessonVideoUrl(value: string): boolean {
+  const src = value.trim();
+  return src === "" || recognizeEmbed(src) !== null
+    || (MEDIA_PATH_RE.test(src) && kindFromSrc(src) === "video");
 }
 
 export interface Caller {

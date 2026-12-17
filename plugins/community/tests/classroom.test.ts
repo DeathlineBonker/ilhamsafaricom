@@ -1,18 +1,23 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
-import { videoEmbedUrl } from "../src/rules";
+import { embedSrc, recognizeEmbed } from "../src/media/registry";
 
-describe("videoEmbedUrl", () => {
+describe("lesson video via media registry (R4, videoEmbedUrl dead)", () => {
+  const embed = (url: string) => {
+    const ref = recognizeEmbed(url);
+    return ref ? embedSrc({ _type: "media", _key: "", kind: "embed", ...ref }) : null;
+  };
   test("youtube watch and short links", () => {
-    expect(videoEmbedUrl("https://www.youtube.com/watch?v=abc123XYZ_-")).toContain("/embed/abc123XYZ_-");
-    expect(videoEmbedUrl("https://youtu.be/abc123XYZ_-")).toContain("/embed/abc123XYZ_-");
+    expect(embed("https://www.youtube.com/watch?v=abc123XYZ_-")).toContain("/embed/abc123XYZ_-");
+    expect(embed("https://youtu.be/abc123XYZ_-")).toContain("/embed/abc123XYZ_-");
   });
-  test("vimeo", () => {
-    expect(videoEmbedUrl("https://vimeo.com/123456")).toBe("https://player.vimeo.com/video/123456");
+  test("vimeo + loom", () => {
+    expect(embed("https://vimeo.com/123456")).toContain("player.vimeo.com/video/123456");
+    expect(embed("https://www.loom.com/share/abcdef0123456789")).toContain("loom.com/embed/");
   });
   test("rejects others", () => {
-    expect(videoEmbedUrl("https://example.com/video")).toBeNull();
-    expect(videoEmbedUrl("")).toBeNull();
+    expect(embed("https://example.com/video")).toBeNull();
+    expect(embed("")).toBeNull();
   });
 });
 

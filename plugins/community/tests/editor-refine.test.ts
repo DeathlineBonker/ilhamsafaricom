@@ -17,8 +17,10 @@ const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url
 describe("R2 slash menu (ED-07/ED-08)", () => {
   test("member profile: insert/format/blocks, code yes, heading no (D3/D4)", () => {
     const ids = filterSlashCommands("", false).map((c) => c.id);
-    expect(ids).toContain("image");
-    expect(ids).toContain("youtube");
+    expect(ids).toContain("media");
+    expect(ids).toContain("video");
+    expect(ids).not.toContain("image");
+    expect(ids).not.toContain("youtube");
     expect(ids).toContain("mention");
     expect(ids).toContain("code");
     expect(ids).not.toContain("heading2");
@@ -33,9 +35,9 @@ describe("R2 slash menu (ED-07/ED-08)", () => {
     expect(ids).toContain("divider");
   });
   test("Indonesian keywords find commands", () => {
-    expect(filterSlashCommands("gambar", false)[0]?.id).toBe("image");
-    expect(filterSlashCommands("foto", false)[0]?.id).toBe("image");
-    expect(filterSlashCommands("video", false)[0]?.id).toBe("youtube");
+    expect(filterSlashCommands("gambar", false)[0]?.id).toBe("media");
+    expect(filterSlashCommands("foto", false)[0]?.id).toBe("media");
+    expect(filterSlashCommands("video", false)[0]?.id).toBe("video");
     expect(filterSlashCommands("tautan", false)[0]?.id).toBe("link");
     expect(filterSlashCommands("anggota", false)[0]?.id).toBe("mention");
     expect(filterSlashCommands("kutipan", false)[0]?.id).toBe("quote");
@@ -51,14 +53,14 @@ describe("R2 insert validation + autolink (ED-11/ED-15)", () => {
   test("invalid URLs produce an inline error, never silent text", () => {
     expect(validateInsertUrl("link", "javascript:alert(1)").ok).toBe(false);
     expect(validateInsertUrl("link", "").ok).toBe(false);
-    expect(validateInsertUrl("youtube", "https://example.com/x").ok).toBe(false);
-    expect(validateInsertUrl("image", "https://example.com/page").ok).toBe(false);
+    expect(validateInsertUrl("video", "https://example.com/x").ok).toBe(false);
+    expect(validateInsertUrl("media", "https://example.com/page.png").ok).toBe(false);
   });
   test("bare domains and internal paths normalize", () => {
     expect(normalizeUrl("example.com/x")).toBe("https://example.com/x");
     expect(normalizeUrl("/community/sdq/feed/abc")).toBe("/community/sdq/feed/abc");
     expect(normalizeUrl("//evil.example")).toBeNull();
-    expect(validateInsertUrl("youtube", "youtu.be/dQw4w9WgXcQ")).toEqual({
+    expect(validateInsertUrl("video", "youtu.be/dQw4w9WgXcQ")).toEqual({
       ok: true, url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
     });
   });

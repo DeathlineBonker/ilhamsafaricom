@@ -12,6 +12,7 @@ import { TIER_LABELS, TIER_SLOTS, effectiveGateWithSource, gateLabel } from "../
 import { COMMUNITY_PATH, coursePath, lessonPath, modulePath } from "../constants";
 import { parsePortableText, portableToTiptapJson, tiptapJsonToPortable } from "../portable";
 import { clearDraft, draftKey } from "../editor-drafts";
+import { MEDIA_PATH_RE, kindFromSrc, recognizeEmbed } from "../media/registry";
 import type { CourseRow, GateFields, LessonRow, ModuleRow } from "../rules";
 import {
   Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, WindowTabs,
@@ -35,6 +36,18 @@ const lessonBodyPt = (lessonJson: string): string => {
   // Throw, never "": a failed conversion sent as empty body_pt would
   // overwrite the stored lesson with nothing (P0 data loss).
   return JSON.stringify(tiptapJsonToPortable(JSON.parse(lessonJson)));
+};
+// Lesson header video (media R4): empty, a provider link the media
+// registry recognizes (YouTube/Vimeo/Loom), or a video file uploaded
+// to our own media path — nothing else saves. Returns "" when valid,
+// else the human error to show.
+const lessonVideoError = (raw: string): string => {
+  const value = raw.trim();
+  if (!value || recognizeEmbed(value)) return "";
+  let path = value;
+  try { path = new URL(value).pathname; } catch { /* relative path */ }
+  if (MEDIA_PATH_RE.test(path) && kindFromSrc(path) === "video") return "";
+  return "That video link is not supported — paste a YouTube, Vimeo or Loom link, or use a video uploaded here. Nothing was saved.";
 };
 
 // Gate Stage 2: one-click gate control. Segmented Free·Members·Premium·VIP
@@ -386,6 +399,10 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const saveLessonInner = async (keepOpen: boolean) => {
     if (!editingLesson || !selected) return;
     const existingId = editingLesson === "new" ? lessonCreatedId.current : editingLesson.id;
+    const videoUrl = lessonVideo.trim();
+    const videoError = lessonVideoError(videoUrl);
+    if (videoError) { setError(videoError); return; }
+    if (videoUrl !== lessonVideo) setLessonVideo(videoUrl);
     let bodyPt: string;
     try { bodyPt = lessonBodyPt(lessonJson); }
     catch {
@@ -393,8 +410,8 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       return;
     }
     const body = existingId
-      ? { action: "update-lesson", lesson_id: existingId, module_id: lessonModule || undefined, title: lessonTitle, body_pt: bodyPt, video_url: lessonVideo }
-      : { action: "create-lesson", course_id: selected, module_id: lessonModule || undefined, title: lessonTitle, body_pt: bodyPt, video_url: lessonVideo };
+      ? { action: "update-lesson", lesson_id: existingId, module_id: lessonModule || undefined, title: lessonTitle, body_pt: bodyPt, video_url: videoUrl }
+      : { action: "create-lesson", course_id: selected, module_id: lessonModule || undefined, title: lessonTitle, body_pt: bodyPt, video_url: videoUrl };
     const ok = await act(body, keepOpen ? undefined : "Lesson saved.");
     if (!ok) return;
     // Clear the draft LessonEditor actually wrote (account-bound
@@ -410,7 +427,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       }));
       localStorage.removeItem(`sdq-lesson-draft:${editingLesson === "new" ? `new:${selected}` : editingLesson.id}`);
     } catch { /* ignore */ }
-    setLessonSaved(JSON.stringify([lessonTitle, lessonVideo, lessonModule, lessonJson]));
+    setLessonSaved(JSON.stringify([lessonTitle, videoUrl, lessonModule, lessonJson]));
     if (keepOpen) {
       // Remember the created id without remounting the editor mid-typing.
       if (editingLesson === "new" && ok.id) lessonCreatedId.current = ok.id;
@@ -839,8 +856,8 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       </div>
       <details>
         <summary>Header video (optional — or paste YouTube into the content below)</summary>
-        <label>Video URL (YouTube/Vimeo)</label>
-        <input value={lessonVideo} placeholder="Paste YouTube/Vimeo link"
+        <label>Video URL (YouTube, Vimeo or Loom)</label>
+        <input value={lessonVideo} placeholder="Paste YouTube, Vimeo or Loom link"
           onChange={(e) => setLessonVideo(e.target.value)} />
       </details>
       {editingLesson !== "new" && (

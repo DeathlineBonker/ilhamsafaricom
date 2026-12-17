@@ -6,7 +6,8 @@
 // tell the member to upload instead. Pure string transform (no DOM),
 // unit-tested; TipTap's schema parse is the second line of defence.
 import { editorProfile, type EditorProfile } from "./editor-profiles";
-import { isValidPortableImageSrc, sanitizePortableHref } from "./portable";
+import { sanitizePortableHref } from "./portable";
+import { MEDIA_PATH_RE } from "./media/registry";
 
 export interface PasteCleanup {
   html: string;
@@ -38,14 +39,14 @@ export function cleanPastedHtml(
     .replace(DROP_WITH_CONTENT, "")
     .replace(DROP_TAG, "");
 
-  // Images: keep only our own uploaded media (or https the PT
-  // allowlist accepts AND that is already ours). External srcs are
+  // Images: keep only our own uploaded media (registry path).
+  // External srcs are
   // hotlinks — remove and report, never embed silently (ED-39).
   html = html.replace(/<img\b[^>]*>/gi, (tag) => {
     const src = tag.match(/\bsrc\s*=\s*"([^"]*)"|\bsrc\s*=\s*'([^']*)'/i);
     const url = (src?.[1] ?? src?.[2] ?? "").trim();
     const alt = tag.match(/\balt\s*=\s*"([^"]*)"/i)?.[1] ?? "";
-    if (url && isValidPortableImageSrc(url) && url.startsWith("/api/community/media/"))
+    if (url && MEDIA_PATH_RE.test(url) && /\.(png|jpg|webp|gif)$/.test(url))
       return `<img src="${url}" alt="${alt.replace(/"/g, "&quot;")}">`;
     removedImages++;
     return "";

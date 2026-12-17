@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { call } from "./api";
 import { WysiwygField } from "./WysiwygField";
+import { MediaPicker } from "./MediaPicker";
 import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 import { TIER_LABELS, tierSlotForGate, type EventRow } from "../rules";
 
@@ -239,10 +240,9 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
               <input value={draft.join_url} maxLength={500} inputMode="url"
                 onChange={(e) => edit({ join_url: e.target.value })} placeholder="https://…" />
             </div>
-            <div className="cm-field">
-              <label>Cover image URL</label>
-              <input value={draft.cover_url} maxLength={500} inputMode="url"
-                onChange={(e) => edit({ cover_url: e.target.value })} placeholder="https://… (optional)" />
+            <div className="cm-field cm-field--wide">
+              <MediaPicker label="Cover image" value={draft.cover_url}
+                onChange={(url) => edit({ cover_url: url })} />
             </div>
           </div>
           {error && <p className="cm-error">{error}</p>}
