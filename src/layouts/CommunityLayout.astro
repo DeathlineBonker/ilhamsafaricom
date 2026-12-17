@@ -85,9 +85,10 @@ const initialsOf = (name: string) =>
   (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 const base = `/community/${community.slug}`;
 // One persona entry for visitors: the single Sign in door, and
-// returnTo brings them back to the surface they acted from. Signed-in
-// non-members go to /join instead: that is the explicit JOIN GROUP
-// confirmation screen, not an auth door.
+// returnTo brings them back to the surface they acted from. Sign-in
+// auto-joins a public, open community, so a signed-in non-member
+// here is private/invite/raid/left/banned; /join is the explicit
+// screen for those states only, not an auth door.
 const personaHref = `${base}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`;
 const viewerTier = viewerGate.tier;
 // Private/invite-only: non-members only see tabs they can actually open

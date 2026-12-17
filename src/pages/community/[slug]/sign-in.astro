@@ -1,14 +1,16 @@
 ---
 // The ONE anonymous auth door (S1). New and returning people sign in
-// here; joining the community stays an explicit JOIN GROUP click on
-// /join after auth (login never auto-joins). This page captures the
+// here; sign-in IS joining (Henry, 2026-12-17) — a signed-in person
+// becomes a community member automatically, no JOIN GROUP confirm.
+// This page captures the
 // full intent (returnTo/plan/offer/invite/ref) into the sdq_intent
 // cookie so it survives Google and the 15-minute email link, and
 // routes already-signed-in visitors by the shared landing table.
 import AuthCard from "../../../components/community/AuthCard.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { banRecord, getCommunityBySlug, membershipStatus } from "../../../../plugins/community/src/store";
+import { banRecord, claimOwnerIfUnset, getCommunityBySlug, joinCommunity, membershipGate, membershipStatus, syncMemberProfile } from "../../../../plugins/community/src/store";
+import { viewerUser } from "../../../lib/identity";
 import { peekInviteCode } from "../../../../plugins/community/src/invites";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { REFERRAL_COOKIE } from "../../../../plugins/community/src/referral";
@@ -34,15 +36,26 @@ const user = Astro.locals.user;
 const viewer = Astro.locals.viewer;
 const personId = user?.id ?? viewer?.personId;
 if (personId) {
-  // Signed-in: no auth form, land by the table (member ->
-  // returnTo/checkout, non-member with intent -> JOIN GROUP screen,
-  // left -> Rejoin, banned -> suspended notice). Staff through the
+  // Signed-in: no auth form. Sign-in IS joining: create the active
+  // membership right here for a public, open community (private/
+  // invite-only, raid-paused, left and banned stay gated in
+  // joinCommunity), then land by the table. Invite/referral intent
+  // skips this and routes to /join, which auto-processes redemption
+  // + attribution without a confirmation click. Staff through the
   // member door land in Manage, never the EmDash admin login bounce;
   // staff with a live EmDash session keep the admin landing.
-  const [status, ban] = await Promise.all([
+  const signedInUser = viewerUser(Astro.locals);
+  let [status, ban] = await Promise.all([
     membershipStatus(community.id, personId).catch(() => null),
     banRecord(personId).catch(() => null),
   ]);
+  if (signedInUser && !intent.invite && !intent.ref) {
+    const gate = await membershipGate(community.id, personId);
+    await Promise.all([syncMemberProfile(community.id, signedInUser, gate),
+      claimOwnerIfUnset(community.id, signedInUser, gate)]);
+    status = await joinCommunity(community.id, signedInUser, {}, gate)
+      .catch(() => status);
+  }
   let landing = decideLanding({
     role: user?.role ?? viewer?.effectiveRole,
     status: ban?.kind === "ban" || status === "banned" ? "banned"

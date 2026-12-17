@@ -80,9 +80,9 @@ export const POST: APIRoute = async ({ locals, request }) => {
   try {
     // Moderation is staff work on existing members; the membership
     // doors are a write per request and not needed there.
-    // Stage D: for non-staff, joinCommunity never creates a membership
-    // on this path (creation needs explicitJoin or staff role — the
-    // join door owns first-time members), so actions whose handler
+    // Stage D: sign-in/surface arrival already auto-joined a public,
+    // open community member before any composer action, so actions
+    // whose handler
     // already assertActiveMember gain nothing from it but a serial
     // round-trip + profile/staff_role sync (next page load re-syncs).
     // Staff keep it: it creates their membership/profile on first use.

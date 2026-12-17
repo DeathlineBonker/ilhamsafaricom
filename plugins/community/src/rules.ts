@@ -1379,9 +1379,10 @@ export function videoEmbedUrl(url: string): string | null {
 }
 
 // ---------- Membership gate (P0 security) ----------
-// Auto-join on page load only for a public, open community. Private or
-// invite-only communities require an explicit join (valid invite when
-// join_mode=invite); merely opening a tab must never create membership.
+// Sign-in IS joining (Henry, 2026-12-17): auto-join only for a
+// public, open community. Private or invite-only communities require
+// an explicit join (valid invite when join_mode=invite); opening a
+// tab there must never create membership.
 export interface GateCommunity { visibility: string; join_mode: string }
 export type GateUser = { role?: number } | null | undefined;
 const isStaffGate = (user: GateUser) => isStaffRole(user?.role);

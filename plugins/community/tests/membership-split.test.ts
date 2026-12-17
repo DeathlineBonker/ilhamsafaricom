@@ -24,7 +24,9 @@ const CALLERS = [
   "src/pages/community/[slug]/checkout.astro",
   "src/pages/community/[slug]/classroom/[course].astro",
   "src/pages/community/[slug]/classroom/index.astro",
+  "src/pages/community/[slug]/about.astro",
   "src/pages/community/[slug]/index.astro",
+  "src/pages/community/[slug]/sign-in.astro",
   "src/pages/community/[slug]/join.astro",
   "src/pages/community/[slug]/leaderboard.astro",
   "src/pages/community/[slug]/manage.astro",
@@ -71,11 +73,10 @@ describe("membership doors (Tahap 3 §3.4)", () => {
     expect(claim).toContain('row.status !== "active"');
   });
 
-  test("login never auto-joins: creation needs explicitJoin or staff", () => {
-    expect(store).toContain("NEVER auto-joins");
-    expect(store).toContain("declared exception: staff");
+  test("sign-in IS joining: public+open auto-joins, private/invite explicit", () => {
+    expect(store).toContain("Sign-in IS joining");
     expect(store).toContain(
-      "const mayCreate = opts.explicitJoin || isStaffRole(user.role)");
+      "const mayCreate = opts.explicitJoin || isStaffRole(user.role) || autoJoinAllowed(row)");
     // Only the join door passes explicitJoin; page/API callers do not.
     for (const f of CALLERS.filter((f) => !f.endsWith("join.astro")))
       expect(src(f), f).not.toContain("explicitJoin: true");

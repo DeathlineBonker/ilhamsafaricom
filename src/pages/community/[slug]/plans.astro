@@ -25,8 +25,9 @@ if (user) {
 }
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
-// One door: anon carries plan/offer intent into Sign in; a signed-in
-// non-member carries it into the explicit JOIN GROUP confirmation.
+// One door: anon carries plan/offer intent into Sign in (sign-in
+// auto-joins); signed-in carries it through /join auto-process to
+// checkout — no JOIN GROUP confirmation either way.
 const planDoor = user ? "join" : "sign-in";
 const [memberCount, tiers, plan, viewer, offers, trialUsed, benefits] = await Promise.all([
   countMembers(community.id),

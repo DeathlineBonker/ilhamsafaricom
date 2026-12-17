@@ -32,11 +32,11 @@ if (!community) return communityUnavailable();
 // "?" composer avatar, join gate.
 const user = viewerUser(Astro.locals);
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
-// P0 gate: login never auto-joins (joinCommunity creates only on the
-// explicit JOIN GROUP click, or for staff). A valid pending invite
-// routes to the /join confirmation screen; it is never redeemed or
-// joined silently here. Private feed needs active membership;
-// banned/left read nothing.
+// Sign-in IS joining (Henry, 2026-12-17): joinCommunity below
+// auto-creates the active membership for a public, open community.
+// A valid pending invite routes to /join, which auto-processes
+// redemption (no confirmation click). Private feed needs active
+// membership; banned/left read nothing.
 let memberStatus: string | null = null;
 if (user) {
   const pendingInvite = Astro.cookies.get("sdq_invite")?.value;
@@ -122,8 +122,9 @@ const postPartial = Astro.url.searchParams.get("partial") === "1" && !!openPostS
 const commentLimitParam = Math.min(500, Math.max(0,
   Number(Astro.url.searchParams.get("comments") ?? 0) || 0)) || undefined;
 const highlightCommentId = Astro.url.searchParams.get("comment");
-// Anon lands on the one Sign in door; a signed-in non-member lands on
-// the explicit JOIN GROUP confirmation. Same "Join free" funnel label.
+// Anon lands on the one Sign in door (sign-in auto-joins); a signed-in
+// non-member here is private/invite/raid/left/banned, so /join is the
+// explicit screen for those states. Same "Join free" funnel label.
 const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`;
 ---
 

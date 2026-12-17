@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 // S2 sweep guard: one Sign in door for anon everywhere. Contextual
 // funnel labels (Join free / JOIN GROUP) may stay, but anon must land
-// on /sign-in; /join is only the signed-in JOIN GROUP confirmation,
+// on /sign-in (sign-in auto-joins); /join auto-processes signed-in,
 // referral/invite links, and the SEO JoinAction. S1 core files
 // (AuthCard, sign-in, join, middleware, checkout anon intent) are
 // deliberately not asserted here.
@@ -79,7 +79,7 @@ describe("S2 one sign-in door sweep", () => {
       expect(text, path).toContain('=== "login"');
       expect(text, path).toContain('label: "Sign in"');
       expect(text, path).toContain("/sign-in?returnTo=");
-      // Signed-in non-member still gets the JOIN GROUP confirmation.
+      // Signed-in non-member (private/invite/left) routes via /join.
       expect(text, path).toContain('label: "Join community", href: `${COMMUNITY_PATH}/join`');
     }
     expect(src("src/pages/community/[slug]/quests.astro"))
@@ -94,7 +94,7 @@ describe("S2 one sign-in door sweep", () => {
     expect(plans).toContain("`${COMMUNITY_PATH}/${planDoor}?plan=");
   });
 
-  test("MCP text aligns: login -> sign-in, join -> confirmation, banned honest", () => {
+  test("MCP text aligns: login -> sign-in, join -> auto-process, banned honest", () => {
     const read = src("plugins/community/src/mcp/member-read.ts");
     expect(read).toContain('{ label: "Sign in", path: `${COMMUNITY_PATH}/sign-in` }');
     expect(read).toContain('{ label: "Join community", path: `${COMMUNITY_PATH}/join` }');

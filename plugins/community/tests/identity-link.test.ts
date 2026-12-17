@@ -2,8 +2,9 @@
 // fixture with three distinct ids — person != emdash != better-auth —
 // against a real SQLite database (bun:sqlite as D1, same shim as
 // one-plan-db.test.ts). Legacy behavior must stay identical: existing
-// people keep person_id = EmDash id; staff elevation never comes from
-// email alone; unlinked staff MCP callers fail closed by name.
+// people keep person_id = EmDash id; a verified email links to the
+// existing NON-STAFF member only — email never lifts staff rights
+// (Henry 2026-12-17); unlinked MCP staff fail closed.
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 // @ts-ignore - bun:sqlite is supplied by Bun.
@@ -103,6 +104,15 @@ describe("provisioning existing people", () => {
     expect(link?.email_at_link).toBe("owner@example.com");
     expect(auditEvents()).toEqual(["identity.provision-existing:links=3"]);
   });
+
+  test("staff EmDash user without membership is provisioned", async () => {
+    const { db, emdashUser } = await freshDb();
+    emdashUser("emdash-hello", "hello@example.com", 30);
+    emdashUser("emdash-sub", "sub@example.com", 10);
+    expect(await provisionExistingEmDashLinks(db)).toBe(1);
+    expect(await personIdForEmDash("emdash-hello", db)).toBe("emdash-hello");
+    expect(await personIdForEmDash("emdash-sub", db)).toBeNull();
+  });
 });
 
 describe("verified-email auto-link (§4.2/§4.3/§4.4)", () => {
@@ -143,11 +153,12 @@ describe("verified-email auto-link (§4.2/§4.3/§4.4)", () => {
     ]);
   });
 
-  test("staff and owner emails never elevate from email alone", async () => {
+  test("staff/owner verified email NEVER links (email != team rights)", async () => {
     const { db, member, emdashUser, setOwner } = await freshDb();
     member("emdash-staff", "staff@example.com", 20);
-    member("emdash-owner", "owner@example.com", 0); // owner, staff_role 0
+    member("emdash-owner", "owner@example.com", 0);
     emdashUser("emdash-staff", "staff@example.com", 20);
+    emdashUser("emdash-owner", "owner@example.com", 50);
     setOwner("emdash-owner");
     await provisionExistingEmDashLinks(db);
     expect(await linkBetterAuthVerifiedEmail(
@@ -156,7 +167,7 @@ describe("verified-email auto-link (§4.2/§4.3/§4.4)", () => {
     expect(await linkBetterAuthVerifiedEmail(
       { id: "ba-o", email: "owner@example.com", emailVerified: true }, db))
       .toEqual({ linked: false, reason: "staff-requires-ceremony" });
-    // The signup still becomes a (new, ordinary) member person.
+    // They enter as new community members on the BA door instead.
     const ensured = await ensureBetterAuthPerson(
       { id: "ba-s", email: "staff@example.com", emailVerified: true }, db);
     expect(ensured.created).toBe(true);
@@ -165,6 +176,31 @@ describe("verified-email auto-link (§4.2/§4.3/§4.4)", () => {
       { baUser: { id: "ba-s", email: "staff@example.com" } }, db);
     expect(viewer?.staff).toBeNull();
     expect(viewer?.effectiveRole).toBe(10);
+  });
+
+  test("hello: EmDash staff without membership = new BA member, not staff", async () => {
+    const { db, emdashUser } = await freshDb();
+    emdashUser("emdash-hello", "hello@example.com", 30); // Author, NO membership
+    const ensured = await ensureBetterAuthPerson(
+      { id: "ba-hello", email: "hello@example.com", emailVerified: true }, db);
+    expect(ensured.created).toBe(true);
+    expect(ensured.personId).not.toBe("emdash-hello");
+    const viewer = await resolvePerson(
+      { baUser: { id: "ba-hello", email: "hello@example.com" } }, db);
+    expect(viewer?.staff).toBeNull(); // team rights stay on EmDash door
+    expect(viewer?.effectiveRole).toBe(10); // auto-join makes Standard member
+  });
+
+  test("placeholder person never self-heals via email", async () => {
+    const { db, emdashUser } = await freshDb();
+    const first = await ensureBetterAuthPerson(
+      { id: "ba-hello", email: "hello@example.com", emailVerified: true }, db);
+    expect(first.created).toBe(true);
+    emdashUser("emdash-hello", "hello@example.com", 30);
+    const again = await ensureBetterAuthPerson(
+      { id: "ba-hello", email: "hello@example.com", emailVerified: true }, db);
+    expect(again).toEqual({ personId: first.personId, created: false });
+    expect(await personIdForBetterAuth("ba-hello", db)).toBe(first.personId);
   });
 
   test("new member gets a fresh person, stable on repeat (§4.1)", async () => {
@@ -182,6 +218,23 @@ describe("verified-email auto-link (§4.2/§4.3/§4.4)", () => {
 });
 
 describe("both-sessions ceremony + live staff role (§5)", () => {
+  test("BA-first staff: ceremony folds empty EmDash person, member kept", async () => {
+    const { db, member, emdashUser } = await freshDb();
+    emdashUser("emdash-hello", "hello@example.com", 30);
+    await provisionExistingEmDashLinks(db); // EmDash-door person, no membership
+    const ensured = await ensureBetterAuthPerson(
+      { id: "ba-hello", email: "hello@example.com", emailVerified: true }, db);
+    member(ensured.personId, "hello@example.com", 0); // sign-in auto-join
+    const linked = await linkBothSessions({
+      emdashUser: { id: "emdash-hello", email: "hello@example.com", role: 30 },
+      baUser: { id: "ba-hello", email: "hello@example.com" },
+    }, db);
+    expect(linked.personId).toBe(ensured.personId);
+    const viewer = await resolvePerson(
+      { baUser: { id: "ba-hello", email: "hello@example.com" } }, db);
+    expect(viewer?.staff).toEqual({ emdashUserId: "emdash-hello", role: 30 });
+  });
+
   test("person != emdash != ba: ceremony links, BA-only resolves staff, disable revokes", async () => {
     const { raw, db, emdashUser } = await freshDb();
     // Person born on the BA door first (fresh person_id), staff door
@@ -256,6 +309,22 @@ describe("owner-approved link", () => {
     expect((await findIdentityLink("emdash", "emdash-claude", db))?.link_method)
       .toBe("owner-approved");
     expect(auditEvents()).toContain("identity.linked:emdash:owner-approved");
+  });
+
+  test("owner merges placeholder BA person into real person", async () => {
+    const { db, member, setOwner } = await freshDb();
+    member("person-owner", "owner@example.com", 50);
+    setOwner("person-owner");
+    const placeholder = await ensureBetterAuthPerson(
+      { id: "ba-hello", email: "hello@example.com", emailVerified: true }, db);
+    expect(placeholder.created).toBe(true);
+    const result = await ownerApprovedLink({
+      actorPersonId: "person-owner", personId: "emdash-hello",
+      provider: "better-auth", providerUserId: "ba-hello",
+      email: "hello@example.com",
+    }, db);
+    expect(result.personId).toBe("emdash-hello");
+    expect(await personIdForBetterAuth("ba-hello", db)).toBe("emdash-hello");
   });
 });
 

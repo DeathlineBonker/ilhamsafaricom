@@ -1,9 +1,12 @@
 ---
-// Membership confirmation, NOT an auth door (S1). Anonymous visitors
-// (old /join links from invite/referral/plan emails and bookmarks)
-// keep their full intent and are sent to the one Sign in door;
-// signed-in non-members get the explicit JOIN GROUP screen here.
-// Login alone never creates membership.
+// NOT an auth door, and no longer a confirmation screen (Henry,
+// 2026-12-17: sign-in IS joining, no second confirm). Anonymous
+// visitors (old /join links from invite/referral/plan emails and
+// bookmarks) keep their full intent and are sent to the one Sign in
+// door. Signed-in arrivals auto-process here — membership, invite
+// redemption, referral attribution — and redirect onward. The form
+// below renders only for states that genuinely need a decision:
+// left (deliberate rejoin), raid Turnstile, invite-only, banned.
 import AuthCard from "../../../components/community/AuthCard.astro";
 import { viewerUser } from "../../../lib/identity";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
@@ -59,23 +62,41 @@ if (invite && Astro.request.method !== "POST") {
 const paidTarget = planLabel && planParam !== "standard" && offerParam
   ? `${COMMUNITY_PATH}/checkout?tier=${planParam}&offer=${encodeURIComponent(offerParam)}`
   : planLabel && planParam !== "standard" ? `${COMMUNITY_PATH}/plans` : "";
-if (Astro.request.method === "POST") {
-  // Contract 4 join throttle: every join POST counts against BOTH the
-  // account and IP buckets (10/min each), invite or not.
-  const rl = await checkRateLimits(env, "join", { userId: user.id, ip: clientIp(Astro.request) });
-  if (!rl.success) return tooManyRequests(rl.retryAfter);
-  // P0: explicit join only — open mode, staff, or a VALID invite. A bogus
-  // code never creates membership in a private/invite-only community,
-  // and banned accounts cannot rejoin through /join.
+const [preStatus, preBan] = await Promise.all([
+  membershipStatus(community.id, user.id).catch(() => null),
+  banRecord(user.id).catch(() => null),
+]);
+const preBanned = preBan?.kind === "ban" || preStatus === "banned";
+// Auto-process on arrival (no confirmation click) except the states
+// that need a human decision: banned (suspended screen), left
+// (deliberate rejoin form), raid mode with Turnstile (verification
+// form). POST is that form submitting.
+const autoProcess = Astro.request.method === "POST"
+  || (!preBanned && preStatus !== "left"
+    && !(community.join_mode === "invite" && !invite
+      && preStatus !== "active" && !isStaffRole(user.role))
+    && !(community.raid_mode === 1 && turnstile
+      && preStatus !== "active" && !isStaffRole(user.role)));
+if (autoProcess) {
+  // P0: open mode, staff, or a VALID invite. A bogus code never
+  // creates membership in a private/invite-only community, and
+  // banned accounts cannot rejoin through /join.
   const inviteOk = invite ? await peekInvite(invite, user.email ?? "") : false;
   const already = await isMember(community.id, user.id);
+  // Contract 4 join throttle: a join that creates/redeems counts
+  // against BOTH the account and IP buckets (10/min each). An
+  // existing member merely passing through is not throttled.
+  if (!already || invite) {
+    const rl = await checkRateLimits(env, "join", { userId: user.id, ip: clientIp(Astro.request) });
+    if (!rl.success) return tooManyRequests(rl.retryAfter);
+  }
   // Ban-evasion evidence (hashed email/IP velocity) -> review queue.
   // Best-effort, never auto-bans, never blocks the join by itself.
   // Existing members re-clicking Join are not a signup wave.
   if (!already) await recordJoinSignal(user, clientIp(Astro.request));
   // Raid brake: paused unless Turnstile is configured AND verified.
   let raidVerified = false;
-  if (community.raid_mode === 1 && !already && !isStaffRole(user.role) && turnstile) {
+  if (Astro.request.method === "POST" && community.raid_mode === 1 && !already && !isStaffRole(user.role) && turnstile) {
     const form = await Astro.request.formData().catch(() => null);
     const token = form?.get("cf-turnstile-response");
     const verdict = await verifyTurnstile(turnstile,
@@ -106,10 +127,8 @@ if (Astro.request.method === "POST") {
   Astro.cookies.delete(REFERRAL_COOKIE, { path: "/" });
   return Astro.redirect(paidTarget || returnTo || COMMUNITY_PATH);
 }
-const [memberStatus, ban] = await Promise.all([
-  membershipStatus(community.id, user.id).catch(() => null),
-  banRecord(user.id).catch(() => null),
-]);
+const memberStatus = preStatus;
+const ban = preBan;
 const banned = ban?.kind === "ban" || memberStatus === "banned";
 const hasLeft = memberStatus === "left";
 const alreadyMember = memberStatus === "active";
