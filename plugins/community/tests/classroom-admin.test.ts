@@ -110,7 +110,7 @@ describe("gate.set permission + schema", () => {
     expect(canViewGates(actor(10))).toBe(false);
     expect(canViewGates(actor(20))).toBe(true);
     expect(capabilitiesFor(actor(20))).toEqual(
-      { canSetGate: false, canViewGates: true, canExportPii: false, canManageClassroom: false });
+      { canSetGate: false, canViewGates: true, canExportPii: false, canManageClassroom: false, canPaymentDesk: true, canPaymentRefund: false, canCashierSettings: false });
     expect(capabilitiesFor(actor(40)).canManageClassroom).toBe(true);
   });
   test("schema accepts gate.set, rejects bad tier/level", () => {

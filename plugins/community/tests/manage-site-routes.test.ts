@@ -1,7 +1,7 @@
-// Manage site door (BA B2): /api/community/manage/<route> dispatch
-// authz + caller switch guards. The EmDash plugin routes stay as the
-// admin-host door; Manage UI + members/calendar callers use the site
-// door so BA-only staff/moderators can work without an EmDash session.
+// Manage dispatch (BA B2 + Tahap 4 §3.1): ONE handler implementation
+// in manage-routes.ts behind two doors — EmDash plugin routes
+// (host schema + permission only) and /api/community/manage/<route>
+// so BA-only staff/moderators can work without an EmDash session.
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -30,13 +30,13 @@ const owner = actor({ role: 10, isOwner: true });
 const MODERATOR_ROUTES = ["summary", "moderation", "moderate", "members"];
 const STAFF_ROUTES = [
   "overview", "update", "categories", "tiers", "invites",
-  "events", "quests", "resources", "approvals", "identity",
+  "events", "quests", "resources", "approvals", "identity", "payment-desk",
 ];
 // Classroom manager = Editor (40)+ (Henry 2026-12-17), not generic staff.
 const CLASSROOM_ROUTES = ["classroom"];
 
 describe("manage site routes: access table", () => {
-  test("all 13 plugin Manage routes + approvals inbox + identity bridge have a site-door base gate", () => {
+  test("all 13 plugin Manage routes + approvals + identity + payment desk have a site-door base gate", () => {
     expect([...MANAGE_ROUTES].sort()).toEqual(
       [...MODERATOR_ROUTES, ...STAFF_ROUTES, ...CLASSROOM_ROUTES].sort());
     for (const r of MODERATOR_ROUTES)
@@ -177,5 +177,83 @@ describe("manage site routes: callers switched, plugin door stays", () => {
     expect(plugin).toContain("[SUMMARY_ROUTE]");
     expect(plugin).toContain("[OVERVIEW_ROUTE]");
     expect(plugin).toContain('permission: "plugins:manage"');
+  });
+});
+
+describe("manage dispatch: one implementation, two doors (Tahap 4 §3.1)", () => {
+  const PLUGIN_ROUTES = [
+    "summary", "overview", "update", "moderation", "moderate", "tiers",
+    "invites", "classroom", "events", "quests", "members", "resources",
+    "categories",
+  ];
+  // Host permission per plugin route, exactly as before delegation.
+  const HOST_PERMISSION: Record<string, string> = {
+    summary: "content:read", overview: "plugins:manage",
+    update: "content:read", moderation: "content:read",
+    moderate: "content:read", tiers: "plugins:manage",
+    invites: "plugins:manage", classroom: "content:edit_any",
+    events: "plugins:manage", quests: "plugins:manage",
+    members: "content:read", resources: "plugins:manage",
+    categories: "plugins:manage",
+  };
+
+  test("handler logic lives in manage-routes.ts only; plugin.ts delegates", () => {
+    const plugin = src("plugins/community/src/plugin.ts");
+    const dispatch = src("plugins/community/src/manage-routes.ts");
+    const site = src("src/pages/api/community/manage/[route].ts");
+    // Both doors call the same dispatch.
+    expect(plugin).toContain('await import("./manage-routes")');
+    expect(plugin).toContain("handleManageRoute(");
+    expect(site).toContain("handleManageRoute(");
+    expect(site).toContain("plugins/community/src/manage-routes");
+    // No handler bodies left in plugin.ts: no domain calls, no
+    // authorization/business-rule strings, no lazy domain loaders.
+    for (const marker of [
+      "getSummary(", "overviewStats(", "updateCommunity(",
+      "moderationQueue(", "hiddenContent(", "listTiers(",
+      "createInvite(", "createCourse(", "createEvent(",
+      "createQuest(", "listMembers(", "listResources(",
+      "createCategory(", "businessSettingChanges(", "logAdmin(",
+      "Only the community owner", "actorContext(",
+      // (cron legitimately imports ./tiers for the plan sweep)
+      'import("./store")', 'import("./feed")',
+      'import("./classroom")', 'import("./members")',
+      'import("./admin-team")',
+    ]) expect(plugin, marker).not.toContain(marker);
+    // The dispatch is where those bodies live.
+    for (const marker of [
+      "getSummary(", "listTiers(", "createCourse(", "listMembers(",
+      "businessSettingChanges(", "Only the community owner",
+    ]) expect(dispatch, marker).toContain(marker);
+    // Every plugin Manage route is a thin delegation, nothing else.
+    expect(plugin.match(/handler: manageRoute\(/g)).toHaveLength(13);
+  });
+
+  test("plugin door keeps exact host permission per route", async () => {
+    const { createPlugin } = await import("../src/plugin");
+    const routes = (createPlugin() as any).routes;
+    for (const r of PLUGIN_ROUTES)
+      expect(routes[r]?.permission, r).toBe(HOST_PERMISSION[r]);
+    // approvals/identity are site-door only, not new plugin surface.
+    expect(routes.approvals).toBeUndefined();
+    expect(routes.identity).toBeUndefined();
+  });
+
+  test("response parity fixture: plugin handler == dispatch (anon, all 13)", async () => {
+    const { createPlugin } = await import("../src/plugin");
+    const routes = (createPlugin() as any).routes;
+    for (const r of PLUGIN_ROUTES) {
+      const viaPlugin = await routes[r].handler({ input: {}, user: null })
+        .catch((e: unknown) => e);
+      const viaDispatch = await handleManageRoute(r, {}, null)
+        .catch((e: unknown) => e);
+      expect(viaPlugin, r).toBeInstanceOf(ManageRouteError);
+      expect(
+        { status: (viaPlugin as ManageRouteError).status,
+          message: (viaPlugin as Error).message }, r,
+      ).toEqual(
+        { status: (viaDispatch as ManageRouteError).status,
+          message: (viaDispatch as Error).message });
+    }
   });
 });

@@ -38,12 +38,24 @@ export const canManageClassroom = (a: ActorContext) =>
   can(capActor(a), "classroom.manage");
 /** Export contains member emails (PII): owner/admin only. */
 export const canExportPii = (a: ActorContext) => can(capActor(a), "member.exportPii");
+/** Payment desk (Tahap 4 §3.3): desk work = payment.markPaid row
+ *  (owner/admin/editor/staff); refund + cashier-settings edit are
+ *  owner identity only (payment.refund / business.decide rows). */
+export const canPaymentDesk = (a: ActorContext) =>
+  can(capActor(a), "payment.markPaid");
+export const canPaymentRefund = (a: ActorContext) =>
+  can(capActor(a), "payment.refund");
+export const canCashierSettings = (a: ActorContext) =>
+  can(capActor(a), "business.decide");
 export function capabilitiesFor(a: ActorContext) {
   return {
     canSetGate: canSetGate(a),
     canViewGates: canViewGates(a),
     canExportPii: canExportPii(a),
     canManageClassroom: canManageClassroom(a),
+    canPaymentDesk: canPaymentDesk(a),
+    canPaymentRefund: canPaymentRefund(a),
+    canCashierSettings: canCashierSettings(a),
   };
 }
 

@@ -115,7 +115,7 @@ describe("legacy actor conversion + admin-team predicate parity", () => {
     expect([owner, admin, staff, mod, member].map(canExportPii))
       .toEqual([true, true, false, false, false]);
     expect(capabilitiesFor(staff))
-      .toEqual({ canSetGate: false, canViewGates: true, canExportPii: false, canManageClassroom: false });
+      .toEqual({ canSetGate: false, canViewGates: true, canExportPii: false, canManageClassroom: false, canPaymentDesk: true, canPaymentRefund: false, canCashierSettings: false });
     // Editor 40 manages classroom; Author 30 / Contributor 20 do not.
     expect(capabilitiesFor(actor({ role: 40 })).canManageClassroom).toBe(true);
     expect(capabilitiesFor(actor({ role: 30 })).canManageClassroom).toBe(false);

@@ -4,6 +4,12 @@ import { ADMIN_PAGES, ORDERS_ROUTE, PLUGIN_ID, PLUGIN_VERSION, SETTINGS_SCHEMA }
 import { canRefundPaymentOrder, isPaymentTeam, resolvePaymentOwnerId, type PaymentActor } from "./api";
 
 const orders = () => import("./orders");
+// Tahap 4 §3.3: the EmDash admin door delegates to the SAME desk
+// functions community Manage uses (public.ts explicit-actor door) —
+// no second implementation of list/mark-paid/reject/cancel/retry/
+// refund/check/test here. Dormant-gateway tests + queue ops below
+// stay plugin-internal (not desk surface).
+const desk = () => import("./public");
 const input = z.object({
   action: z.enum([
     "list", "check", "mark-paid", "retry-fulfillment", "cancel", "refund", "reject-proof",
@@ -76,8 +82,10 @@ export function createPlugin() {
           }
           if (ctx.email)
             o.setCashierEmailTransport((msg: any) => ctx.email.send(msg));
-          if (ctx.input?.action === "check") return o.checkPayments();
-          if (ctx.input?.action === "test") return o.testConnection();
+          const d = await desk();
+          const deskActor = { ...actorCtx, id: String(actorCtx.id ?? actor) };
+          if (ctx.input?.action === "check") return d.deskCheckPayments(deskActor);
+          if (ctx.input?.action === "test") return d.deskTestConnection(deskActor);
           if (ctx.input?.action === "test-xendit") return o.testXenditConnection();
           if (ctx.input?.action === "test-mayar") return o.testMayarConnection();
           if (ctx.input?.action === "test-stripe") return o.testStripeConnection();
@@ -91,32 +99,17 @@ export function createPlugin() {
                   message: "Email transport is not configured yet; cashier email stays queued." };
           if (ctx.input?.action === "retry-queue") return o.retryFulfillmentQueue();
           if (ctx.input?.action === "expire-sweep") return o.expireOrdersSweep();
-          if (ctx.input?.action === "mark-paid" && ctx.input?.id) {
-            const order = await o.adminMarkPaid(ctx.input.id, actor, actorCtx);
-            return { order, message: order?.fulfillment_status === "failed"
-              ? `Marked paid, but fulfillment failed: ${order.fulfillment_error ?? "unknown error"}`
-              : "Marked paid and fulfilled." };
-          }
-          if (ctx.input?.action === "retry-fulfillment" && ctx.input?.id) {
-            const order = await o.adminRetryFulfillment(ctx.input.id, actor, actorCtx);
-            return { order, message: order?.fulfillment_status === "done"
-              ? "Fulfillment completed."
-              : `Fulfillment still failing: ${order?.fulfillment_error ?? "unknown error"}` };
-          }
-          if (ctx.input?.action === "cancel" && ctx.input?.id)
-            return { order: await o.adminCancelOrder(ctx.input.id, actor, actorCtx),
-              message: "Order cancelled. Buyer emailed." };
-          if (ctx.input?.action === "reject-proof" && ctx.input?.id)
-            return { order: await o.adminRejectProof(ctx.input.id, actor, actorCtx),
-              message: "Proof rejected. Buyer emailed and can upload a new proof." };
-          if (ctx.input?.action === "refund" && ctx.input?.id)
-            return { order: await o.adminRefundOrder(ctx.input.id, actor, actorCtx),
-              message: "Refunded and access revoked. Manual refund: no provider refund was sent — send the money back to the buyer manually. Buyer emailed." };
-          return { orders: await o.listOrders({
+          const emailTransport = ctx.email
+            ? (msg: any) => ctx.email.send(msg) : undefined;
+          if (["mark-paid", "retry-fulfillment", "cancel", "reject-proof", "refund"]
+              .includes(ctx.input?.action) && ctx.input?.id)
+            return d.deskOrderAction(deskActor, ctx.input.action, ctx.input.id,
+              { emailTransport });
+          return d.deskListOrders(deskActor, {
             sourcePlugin: ctx.input?.source_plugin,
             status: ctx.input?.status,
             search: ctx.input?.search,
-          }) };
+          });
         },
       },
     },

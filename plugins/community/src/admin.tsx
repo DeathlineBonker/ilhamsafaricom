@@ -14,6 +14,7 @@ const ClassroomTab = lazy(() => import("./admin/ClassroomTab").then((m) => ({ de
 const EventsTab = lazy(() => import("./admin/EventsTab").then((m) => ({ default: m.EventsTab })));
 const QuestsTab = lazy(() => import("./admin/QuestsTab").then((m) => ({ default: m.QuestsTab })));
 const PlansTab = lazy(() => import("./admin/PlansTab").then((m) => ({ default: m.PlansTab })));
+const PaymentTab = lazy(() => import("./admin/PaymentTab").then((m) => ({ default: m.PaymentTab })));
 const ResourcesTab = lazy(() => import("./admin/ResourcesTab").then((m) => ({ default: m.ResourcesTab })));
 const SettingsTab = lazy(() => import("./admin/SettingsTab").then((m) => ({ default: m.SettingsTab })));
 import type { CommunitySummary } from "./rules";
@@ -123,13 +124,18 @@ export function CommunityAdmin(props: {
   // Classroom manager = Editor (40)+: hide the tab when the server
   // capability says no (summary loaded); the route also 403s.
   const canClassroom = summary?.capabilities?.canManageClassroom;
+  // Payment desk = team (staff+); hide when server capability says no.
+  const canPaymentDesk = summary?.capabilities?.canPaymentDesk;
   useEffect(() => {
     if (summary && canClassroom === false && routeRef.current.tab === "classroom")
       navigate("overview");
+    if (summary && canPaymentDesk === false && routeRef.current.tab === "payment")
+      navigate("overview");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [summary, canClassroom]);
+  }, [summary, canClassroom, canPaymentDesk]);
   const groups = visibleManageGroups((id) =>
     id === "classroom" && canClassroom === false ? false
+    : id === "payment" && canPaymentDesk === false ? false
     : assignedModerator ? (id === "overview" || id === "members") : !moderatorOnly || id === "overview");
   const badgeFor = (id: string) =>
     id === "overview" ? (props.pendingModeration ?? 0)
@@ -205,6 +211,11 @@ export function CommunityAdmin(props: {
       {visited.has("plans") && (
         <div hidden={route.tab !== "plans"}>
           <PlansTab {...tabProps} isOwner={isOwner} params={tabState.current.plans?.params ?? ""} />
+        </div>
+      )}
+      {visited.has("payment") && canPaymentDesk !== false && (
+        <div hidden={route.tab !== "payment"}>
+          <PaymentTab {...tabProps} isOwner={isOwner} />
         </div>
       )}
       {visited.has("access") && (

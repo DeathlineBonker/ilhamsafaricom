@@ -2,8 +2,8 @@
 // product-agnostic: selling plugins create orders from a snapshot
 // (createOrderForProduct) and fulfill paid orders through the confirmation
 // handler they registered in api.ts. Payment never grants anything itself.
-import { getPluginSetting } from "emdash";
-import { EXPIRY_WARNING_HOURS, FULFILLMENT_CLAIM_STALE_MINUTES, FULFILLMENT_MAX_ATTEMPTS, LATE_PAYMENT_GRACE_HOURS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS } from "./constants";
+import { encryptPluginSetting, getPluginSetting, resolvePluginEncryptionKeys } from "emdash";
+import { EXPIRY_WARNING_HOURS, FULFILLMENT_CLAIM_STALE_MINUTES, FULFILLMENT_MAX_ATTEMPTS, LATE_PAYMENT_GRACE_HOURS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS, SETTINGS_SCHEMA } from "./constants";
 import {
   drainCashierEmails, enqueueCashierEmail, ensureCashierEmailTable, listCashierEmails, sweepCashierEmailRetention,
   MANUAL_REFUND_COPY, type CashierEmailKind, type EmailTransport,
@@ -106,6 +106,9 @@ export interface PaymentCoreDeps {
   origin?: string;
   alertEmails?: string[] | string;
   onFulfillmentAlert?: (order: Order, error: string) => void | Promise<void>;
+  /** Test seam: cashier-settings persistence (production: options
+   *  table upsert in writeCashierSettings below). */
+  settingsWriter?: (values: Record<string, string>) => Promise<void>;
 }
 let coreDeps: PaymentCoreDeps = {};
 export function configurePaymentCore(deps: PaymentCoreDeps | null): void {
@@ -332,6 +335,47 @@ export async function paymentSettings() {
   return base;
 }
 
+/** Persist cashier settings (Tahap 4 §3.3, Manage payment desk).
+ *  Same store the EmDash admin settings form writes — the options
+ *  table under `plugin:payment:settings:<key>`, JSON value + revision
+ *  (the documented getPluginSetting layout) — so Manage and the
+ *  EmDash admin door can never disagree. Secret fields are stored as
+ *  the EmDash encrypted envelope via encryptPluginSetting; a missing
+ *  encryption key fails closed, never plaintext. Callers (public.ts
+ *  desk door) authorize + whitelist before calling this. */
+export async function writeCashierSettings(
+  values: Record<string, string>,
+): Promise<void> {
+  const entries = Object.entries(values);
+  if (entries.length === 0) return;
+  if (coreDeps.settingsWriter) {
+    await coreDeps.settingsWriter(values);
+    if (coreDeps.settings) Object.assign(coreDeps.settings, values);
+    return;
+  }
+  const db = await getDb();
+  let env: Record<string, unknown> | undefined;
+  try {
+    env = ((await import("virtual:emdash/env")) as { env: Record<string, unknown> }).env;
+  } catch { /* tests / non-EmDash host: key resolution falls back to process env */ }
+  const keys = await resolvePluginEncryptionKeys(env as never);
+  for (const [key, value] of entries) {
+    const field = (SETTINGS_SCHEMA as Record<string, { type: string }>)[key];
+    const encoded = field?.type === "secret"
+      ? await encryptPluginSetting(PLUGIN_ID, key, value, keys)
+      : value;
+    await db.prepare(
+      `INSERT INTO options (name, value, revision) VALUES (?, ?, ?)
+       ON CONFLICT(name) DO UPDATE SET value = excluded.value, revision = excluded.revision`,
+    ).bind(`plugin:${PLUGIN_ID}:settings:${key}`,
+      JSON.stringify(encoded), crypto.randomUUID()).run();
+    // No legacy-KV cleanup here: payment reads settings only via
+    // getPluginSetting (options table), and the A0 seam forbids
+    // touching EmDash core storage tables from plugin code.
+  }
+  if (coreDeps.settings) Object.assign(coreDeps.settings, values);
+}
+
 // --- Guest token ----------------------------------------------------------
 // Email-token guest checkout: plain token only in the buyer's email link
 // (/pay/<id>?t=<token>) and the createOrder return; DB stores its hash.
@@ -480,6 +524,13 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
   if (method !== "unselected" && !isHostedMethod(method) && !settings.bankConfigured)
     throw new Error("Bank account is not configured yet. Contact the admin before paying.");
   const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: settings.xenditConfigured, mayarConfigured: settings.mayarConfigured, stripeConfigured: settings.stripeConfigured, singapayConfigured: settings.singapayConfigured }, parseMethodPrefs(settings.disabledMethods, settings.methodOrder));
+  // Tahap 4 §3.3: an "unselected" order must still have a payable
+  // method waiting on /pay — bank unconfigured (or bank-transfer
+  // disabled) means checkout refuses honestly, never a dead order.
+  if (methods.length === 0)
+    throw new Error(settings.bankConfigured
+      ? "Bank transfer is currently disabled. Contact the admin before paying."
+      : "Bank account is not configured yet. Contact the admin before paying.");
   if (method !== "unselected" && !methods.some((m) => m.id === method))
     throw new Error("That payment method is not available yet. Pick another method.");
   const db = await getDb();

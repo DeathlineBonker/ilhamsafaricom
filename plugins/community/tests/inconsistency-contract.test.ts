@@ -155,7 +155,7 @@ describe("inconsistency contract (C2/C3)", () => {
     expect(canViewGates(actor(20))).toBe(true);
     expect(canViewGates(actor(10))).toBe(false);
     expect(capabilitiesFor(actor(50, true)))
-      .toEqual({ canSetGate: true, canViewGates: true, canExportPii: true, canManageClassroom: true });
+      .toEqual({ canSetGate: true, canViewGates: true, canExportPii: true, canManageClassroom: true, canPaymentDesk: true, canPaymentRefund: true, canCashierSettings: true });
   });
 
   test("one isSafeUrl: weakest validators now reject protocol-relative/credentials", () => {
