@@ -7,6 +7,7 @@ import { COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_PATH } from "./constants";
 import { currentOwnerId, getDb } from "./store";
 import { liveStaffPersonIds } from "./identity";
 import { effectiveTierSql } from "./schema";
+import { effectiveGateAllows, gateForResource, levelForPoints } from "./rules";
 import { parsePortableText, renderPortableEmailHtml, truncatePortable } from "./portable";
 
 export type EmailCategory = "announcements" | "quests" | "events" | "comments" | "level_up" | "admin_alerts" | "welcome" | "transactional";
@@ -268,12 +269,22 @@ async function staffMembers(excludeUserId?: string): Promise<Recipient[]> {
   return out;
 }
 
-const TIER_RANK: Record<string, number> = { free: 0, standard: 0, premium: 1, vip: 2 };
+/** Email audience = the gate owner's answer for an active member
+ *  (Kontrak E; no staff/override bypass here — stricter, kept). */
+export function emailGateAllows(
+  gateTier: string | null | undefined, gateLevel: number,
+  memberTier: string, memberLevel: number,
+): boolean {
+  return effectiveGateAllows(
+    gateForResource({ gate_tier: gateTier, gate_level: gateLevel }),
+    { tier: memberTier, level: memberLevel, activeMember: true });
+}
 /** Members whose tier+level pass a post gate (announcement/category mail
  *  must never leak gated content to members without access). */
 async function gatedMembers(excludeUserId: string | undefined, gateTier?: string | null, gateLevel = 0): Promise<Recipient[]> {
-  const need = TIER_RANK[gateTier ?? "free"] ?? 0;
-  if (need === 0 && !gateLevel) return activeMembers(excludeUserId);
+  const gate = gateForResource({ gate_tier: gateTier, gate_level: gateLevel });
+  if (gate.tier !== "premium" && gate.tier !== "vip" && gate.level === 0)
+    return activeMembers(excludeUserId);
   const db = await getDb();
   // Effective tier, never the raw column: an expired/pending/grace plan
   // must not receive gated content (announcement, category mail, event
@@ -284,10 +295,8 @@ async function gatedMembers(excludeUserId: string | undefined, gateTier?: string
      FROM community_memberships m
      WHERE m.community_id = ? AND m.status = 'active' AND m.email <> ''`,
   ).bind(COMMUNITY_ID).all<Recipient & { tier: string; points_total: number }>();
-  const { levelForPoints } = await import("./rules").catch(() => ({ levelForPoints: (_p: number) => 1 }));
   return (rows.results ?? []).filter((r) => r.user_id !== excludeUserId
-    && (TIER_RANK[r.tier] ?? 0) >= need
-    && (!gateLevel || levelForPoints(r.points_total ?? 0) >= gateLevel));
+    && emailGateAllows(gateTier, gateLevel, r.tier, levelForPoints(r.points_total ?? 0)));
 }
 
 export async function notifyPlanActive(opts: { userId: string; email: string; tierLabel: string; orderId?: string; origin?: string; scheduled?: boolean }) {

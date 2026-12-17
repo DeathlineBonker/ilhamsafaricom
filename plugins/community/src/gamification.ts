@@ -11,7 +11,7 @@ import {
   gateForResource,
   isSafeUrl,
   levelForPoints,
-  resolveGate,
+  resolveEffectiveGate,
   levelProgress,
   summarizeUnlocks,
   type DirectoryMember,
@@ -338,9 +338,7 @@ export async function submitQuest(
   if (!quest || quest.status !== "published") throw new Error("Quest not found");
   if (!canRoleNumber(user.role, "gate.view")) {
     const ctx = await gateContext(user.id);
-    const gate = gateForResource(quest);
-    const result = resolveGate(
-      [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+    const result = resolveEffectiveGate(gateForResource(quest),
       { loggedIn: true, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
         override: ctx.overrides.has(`quest:${questId}`) });
     if (!result.allowed) throw new Error("This quest is for a higher tier");

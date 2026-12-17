@@ -7,10 +7,9 @@
 // cookie so it survives Google and the 15-minute email link, and
 // routes already-signed-in visitors by the shared landing table.
 import AuthCard from "../../../components/community/AuthCard.astro";
-import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { banRecord, claimOwnerIfUnset, getCommunityBySlug, joinCommunity, membershipGate, membershipStatus, syncMemberProfile } from "../../../../plugins/community/src/store";
-import { viewerUser } from "../../../lib/identity";
+import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
+import { banRecord, claimOwnerIfUnset, joinCommunity, membershipGate, membershipStatus, syncMemberProfile } from "../../../../plugins/community/src/store";
+import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { peekInviteCode } from "../../../../plugins/community/src/invites";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { REFERRAL_COOKIE } from "../../../../plugins/community/src/referral";
@@ -19,11 +18,10 @@ import {
   intentCookieOptions, intentFromParams, mergeIntent,
 } from "../../../../plugins/community/src/intent";
 
-const { slug } = Astro.params;
-if (slug !== COMMUNITY_SLUG) return communityNotFound();
-const community = await getCommunityBySlug(slug);
-if (!community) return communityUnavailable();
-Astro.response.headers.set("Cache-Control", "private, no-store");
+const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { snapshot: false, bundle: false, gate: false, cache: "private", headers: Astro.response.headers });
+if (pageCtx.response) return pageCtx.response;
+if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
+const { community, user: signedInUser } = pageCtx;
 const secure = Astro.url.protocol === "https:";
 const intent = mergeIntent(
   decodeIntent(Astro.cookies.get(INTENT_COOKIE)?.value),
@@ -44,7 +42,6 @@ if (personId) {
   // + attribution without a confirmation click. Staff through the
   // member door land in Manage, never the EmDash admin login bounce;
   // staff with a live EmDash session keep the admin landing.
-  const signedInUser = viewerUser(Astro.locals);
   let [status, ban] = await Promise.all([
     membershipStatus(community.id, personId).catch(() => null),
     banRecord(personId).catch(() => null),

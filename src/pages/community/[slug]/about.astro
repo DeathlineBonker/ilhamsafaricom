@@ -1,41 +1,35 @@
 ---
 import ShareButton from "../../../components/community/ShareButton.astro";
-import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
+import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { shortDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import Avatar from "../../../components/community/Avatar.astro";
-import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
-import { communityOwner, countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { communityOwner, countMembers } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers } from "../../../../plugins/community/src/tiers";
 import { listReviews, type ReviewSort } from "../../../../plugins/community/src/reviews";
-import { cacheControlFor, communityJsonLd } from "../../../../plugins/community/src/seo";
-import { canReadPublic, joinPricePromise } from "../../../../plugins/community/src/rules";
+import { communityJsonLd } from "../../../../plugins/community/src/seo";
+import { joinPricePromise } from "../../../../plugins/community/src/rules";
 import RichBody from "../../../components/community/RichBody.astro";
 
-const { slug } = Astro.params;
-if (slug !== COMMUNITY_SLUG) return communityNotFound();
-const community = await getCommunityBySlug(slug);
-if (!community) return communityUnavailable();
-const user = viewerUser(Astro.locals);
-Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
+// Sign-in IS joining: landing on About first still auto-joins a
+// public, open community (snapshot inside the page ritual).
+const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "public", cache: "public", headers: Astro.response.headers });
+if (pageCtx.response) return pageCtx.response;
+if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
+const { community, user, memberStatus, isActiveMember, isOwner, bundle, gateCtx, privateGate } = pageCtx;
 const reviewSort: ReviewSort = Astro.url.searchParams.get("sort") === "recent" ? "recent" : "top";
-// Sign-in IS joining: same membership doors as every surface, so
-// landing on About first still auto-joins a public, open community.
-const snapshot = await memberSnapshot(Astro.locals, community);
-const memberStatus = snapshot.status;
-const privateGate = !canReadPublic(community, user, memberStatus);
-const isActiveMember = snapshot.isActiveMember;
-const [memberCount, tiers, reviewData, owner, offers, bundle] = await Promise.all([countMembers(community.id), listTiers(), privateGate ? Promise.resolve({ reviews: [], average: 0, count: 0 }) : listReviews(false, reviewSort).catch(() => ({ reviews: [], average: 0, count: 0 })), privateGate ? Promise.resolve(null) : communityOwner().catch(() => null), listOffers(true).catch(() => []), viewerBundleFor(Astro.locals)]);
+const [memberCount, tiers, reviewData, owner, offers] = await Promise.all([countMembers(community.id), listTiers(), privateGate ? Promise.resolve({ reviews: [], average: 0, count: 0 }) : listReviews(false, reviewSort).catch(() => ({ reviews: [], average: 0, count: 0 })), privateGate ? Promise.resolve(null) : communityOwner().catch(() => null), listOffers(true).catch(() => [])]);
 const stars = (n: number) => "★".repeat(n) + "☆".repeat(5 - n);
 const priceLine = joinPricePromise(tiers, offers);
 ---
 
 <CommunityLayout
+  gateCtx={gateCtx}
   viewerBundle={bundle}
   viewerStatus={memberStatus}
-  viewerIsOwner={snapshot.isOwner || bundle?.is_owner === 1}
+  viewerIsOwner={isOwner || bundle?.is_owner === 1}
   title="About"
   community={community}
   memberCount={memberCount}
@@ -56,7 +50,7 @@ const priceLine = joinPricePromise(tiers, offers);
       {community.visibility === "private" ? "Private" : "Public"} · {memberCount} member{memberCount === 1 ? "" : "s"}{!privateGate && ` · ${priceLine}`}
     </p>
     {!privateGate && owner?.display_name && <p class="about-owner"><Avatar name={owner.display_name} avatarUrl={owner.avatar_url} size={24} /> By {owner.display_name} <span title="Owner">👑</span></p>}
-    {canRoleNumber(user?.role, "gate.view", { isOwner: snapshot.isOwner }) && (
+    {canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) && (
       <p class="about-meta">Visibility is {community.visibility === "private" ? "Private" : "Public"} — <a href={`${COMMUNITY_PATH}/manage#settings`}>Manage settings</a></p>
     )}
     {!privateGate && <RichBody class="about" body={community.description} pt={community.description_pt} />}

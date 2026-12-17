@@ -5,7 +5,7 @@
 import { COMMUNITY_ID, COMMUNITY_PATH, COMMUNITY_SLUG } from "../constants";
 import { canRoleNumber, isOwnerPerson, type Capability } from "../capability";
 import {
-  canReadInside, canReadPublic, gateForResource, postGate, resolveGate, safeErrorMessage,
+  canReadInside, canReadPublic, gateForResource, postGate, resolveEffectiveGate, resolveGate, safeErrorMessage,
   type Community, type CourseRow, type EventRow, type GateActor,
   type LessonRow, type ModuleRow, type PostRow, type CommentRow,
 } from "../rules";
@@ -531,9 +531,7 @@ export function filterEvent(e: EventRow, allowed: boolean) {
 }
 
 export async function publicEvent(e: EventRow, c: Caller) {
-  const gate = gateForResource(e);
-  const allowed = resolveGate(
-    [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+  const allowed = resolveEffectiveGate(gateForResource(e),
     gateActor(c, c.gate.overrides.has(`event:${e.id}`))).allowed;
   return filterEvent(e, allowed);
 }
@@ -541,18 +539,14 @@ export async function publicEvent(e: EventRow, c: Caller) {
 /** Post gate for MCP reads: author/staff/override or unified gate. */
 export function postAllowed(p: PostRow, c: Caller): boolean {
   if (c.staff || p.author_id === c.userId) return true;
-  const gate = postGate(p);
-  return resolveGate(
-    [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+  return resolveEffectiveGate(postGate(p),
     gateActor(c, c.gate.overrides.has(`post:${p.id}`))).allowed;
 }
 
 /** Batch variant: resolve tier/overrides once for a whole event list. */
 export async function publicEvents(events: EventRow[], c: Caller) {
   return events.map((e) => {
-    const gate = gateForResource(e);
-    const allowed = resolveGate(
-      [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+    const allowed = resolveEffectiveGate(gateForResource(e),
       gateActor(c, c.gate.overrides.has(`event:${e.id}`))).allowed;
     return filterEvent(e, allowed);
   });

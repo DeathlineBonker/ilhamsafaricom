@@ -8,12 +8,11 @@
 // below renders only for states that genuinely need a decision:
 // left (deliberate rejoin), raid Turnstile, invite-only, banned.
 import AuthCard from "../../../components/community/AuthCard.astro";
-import { viewerUser } from "../../../lib/identity";
-import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { communityPageContext } from "../../../../plugins/community/src/page-context";
+import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { peekInvite, redeemInvite } from "../../../../plugins/community/src/invites";
-import { banRecord, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug, isMember, membershipStatus, reactivateIfLeft } from "../../../../plugins/community/src/store";
+import { banRecord, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, isMember, membershipStatus, reactivateIfLeft } from "../../../../plugins/community/src/store";
 import { TIER_LABELS } from "../../../../plugins/community/src/rules";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { turnstileConfig, verifyTurnstile, raidJoinDecision } from "../../../../plugins/community/src/turnstile";
@@ -24,11 +23,10 @@ import {
   intentFromParams, intentToParams,
 } from "../../../../plugins/community/src/intent";
 
-const { slug } = Astro.params;
-if (slug !== COMMUNITY_SLUG) return communityNotFound();
-const community = await getCommunityBySlug(slug);
-if (!community) return communityUnavailable();
-Astro.response.headers.set("Cache-Control", "private, no-store");
+const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { snapshot: false, bundle: false, gate: false, cache: "private", headers: Astro.response.headers });
+if (pageCtx.response) return pageCtx.response;
+if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
+const { community, user } = pageCtx;
 const env = await getEnv().catch(() => ({} as Record<string, unknown>));
 const turnstile = turnstileConfig(env);
 const intent = intentFromParams(Astro.url.searchParams, { join: true });
@@ -45,7 +43,6 @@ if (refCode) Astro.cookies.set(REFERRAL_COOKIE, refCode, { path: "/", maxAge: 60
 if (refCode && !intent.ref) intent.ref = refCode;
 // Cutover: Better Auth viewer is signed in here too; personId is the
 // canonical identity every membership call below is keyed by.
-const user = viewerUser(Astro.locals);
 const staff = canRoleNumber(user?.role, "gate.view", { isOwner: !!user && community.owner_user_id === user.id });
 if (!user) {
   // Old /join links never break: stash the whole intent, then 302 to

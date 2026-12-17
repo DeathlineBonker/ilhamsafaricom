@@ -1,30 +1,24 @@
 ---
 // Own profile: one identity card, nothing else competing (Skool pattern).
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
+import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
-import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, avatarUrlFromIdentity, levelProgress, type TierSlot } from "../../../../plugins/community/src/rules";
 import { memberActivityCounts } from "../../../../plugins/community/src/gamification";
-import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { countMembers } from "../../../../plugins/community/src/store";
 import { referralStats } from "../../../../plugins/community/src/referral";
 
-const { slug } = Astro.params;
-if (slug !== COMMUNITY_SLUG) return communityNotFound();
-const community = await getCommunityBySlug(slug);
-if (!community) return communityUnavailable();
-const user = viewerUser(Astro.locals);
-if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/profile`)}`);
-const snapshot = await memberSnapshot(Astro.locals, community);
-const memberStatus = snapshot.status;
-const isActiveMember = snapshot.isActiveMember;
+const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { requireUser: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/profile`)}` });
+if (pageCtx.response) return pageCtx.response;
+if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
+const { community, memberStatus, isActiveMember, isOwner, bundle: viewer, gateCtx } = pageCtx;
+const user = pageCtx.user!;
 const referral = isActiveMember ? await referralStats(user.id).catch(() => null) : null;
 const referralLink = referral?.code ? `${Astro.url.origin}${COMMUNITY_PATH}/join?ref=${referral.code}` : "";
-const [memberCount, viewer, activity] = await Promise.all([
+const [memberCount, activity] = await Promise.all([
   countMembers(community.id),
-  viewerBundleFor(Astro.locals),
   memberActivityCounts(user.id).catch(() => ({ posts: 0, comments: 0 })),
 ]);
 // Level + tier from the bundle (layout gate materializes the plan).
@@ -36,7 +30,7 @@ const joinedLabel = viewer?.joined_at
   : "";
 ---
 
-<CommunityLayout viewerBundle={viewer} viewerStatus={memberStatus} viewerIsOwner={snapshot.isOwner || viewer?.is_owner === 1} title="Profile" community={community} memberCount={memberCount}
+<CommunityLayout gateCtx={gateCtx} viewerBundle={viewer} viewerStatus={memberStatus} viewerIsOwner={isOwner || viewer?.is_owner === 1} title="Profile" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false}>
   <section class="profile-card">
     <Avatar name={name} avatarUrl={avatarUrlFromIdentity(user)} size={112} level={level.level} />

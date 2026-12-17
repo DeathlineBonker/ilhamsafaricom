@@ -340,15 +340,6 @@ export const TIER_LABELS: Record<TierSlot, string> = {
 // TIER_SLOTS / TierSlot / tierRank / formatIdr: single source in
 // constants.ts, re-exported above (C2/C3). Do not re-define here.
 
-// One access door: tier rank sufficient, or a per-member override exists.
-export function canAccess(
-  memberTier: string,
-  requiredTier: string,
-  hasOverride: boolean,
-): boolean {
-  return hasOverride || tierRank(memberTier) >= tierRank(requiredTier);
-}
-
 export interface OfferRow { id: string; tier: TierSlot; duration_days: number | null; price_idr: number; active: number; sort_order: number }
 
 // Plan flexibility (owner decides the ladder): a paid slot is sold
@@ -969,6 +960,22 @@ export interface GateActor {
 export interface GateResult { allowed: boolean; gate: EffectiveGate; denyReason: GateDenyReason | null }
 const normGateTier = (v: string | null | undefined): GateTier =>
   (GATE_TIERS as readonly string[]).includes(v ?? "") ? (v as GateTier) : "member";
+/** THE one gate-tier rank (Kontrak E): every door asks this or the
+ *  gate answer below — no rank table lives anywhere else. Unknown
+ *  non-empty tier = member (stricter, same as normGateTier); null/''
+ *  = absent = free. Plan-slot rank stays tierRank in constants. */
+export const GATE_TIER_RANK: Record<GateTier, number> = {
+  free: 0, member: 1, standard: 1, premium: 2, vip: 3,
+};
+export const gateTierRank = (tier: string | null | undefined): number =>
+  tier ? GATE_TIER_RANK[normGateTier(tier)] : GATE_TIER_RANK.free;
+/** SQL twin generated from GATE_TIER_RANK (feed list/search clause,
+ *  benefits buckets): ELSE is the member rank, covering member,
+ *  standard and any unknown stored tier — never free. */
+export const gateTierRankSql = (col: string): string =>
+  `(CASE WHEN ${col} IS NULL OR ${col} = '' OR ${col} = 'free' THEN ${GATE_TIER_RANK.free}`
+  + ` WHEN ${col} = 'premium' THEN ${GATE_TIER_RANK.premium}`
+  + ` WHEN ${col} = 'vip' THEN ${GATE_TIER_RANK.vip} ELSE ${GATE_TIER_RANK.member} END)`;
 /** Nearest custom ancestor wins; chain is [course, module?, lesson?].
  *  A course with no gate set defaults to member. sourceIndex is the
  *  chain position the gate came from (admin "from course/module" label). */
@@ -1048,13 +1055,18 @@ export function resolveGate(
  * actor must carry staff/override truth — omitting them is how
  * mention/email used to disagree with the read gate.
  */
+export function resolveEffectiveGate(
+  gate: EffectiveGate, actor: GateActor,
+): GateResult {
+  return resolveGate(
+    [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }], actor);
+}
 export function effectiveGateAllows(
   gate: EffectiveGate,
   actor: { tier: string; level: number; staff?: boolean; override?: boolean;
     activeMember?: boolean },
 ): boolean {
-  return resolveGate(
-    [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+  return resolveEffectiveGate(gate,
     { loggedIn: true, activeMember: actor.activeMember ?? true,
       tier: actor.tier, level: actor.level,
       staff: actor.staff, override: actor.override }).allowed;
@@ -1066,8 +1078,6 @@ export function effectiveGateAllows(
 // explicitly in gate_tier).
 export type ResourceKind = "course" | "module" | "lesson" | "quest" | "event" | "category" | "post";
 export const RESOURCE_KINDS: ResourceKind[] = ["course", "module", "lesson", "quest", "event", "category", "post"];
-export const audienceRank = (tier: string | null | undefined): number =>
-  tier === "vip" ? 3 : tier === "premium" ? 2 : tier === "member" || tier === "standard" ? 1 : 0;
 export function gateForResource(row: {
   gate_tier?: string | null; gate_level?: number | null;
 }): EffectiveGate {
@@ -1085,7 +1095,7 @@ export function postGate(post: {
   const norm = (t?: string | null) => t ? normGateTier(t === "standard" ? "member" : t) : null;
   const postTier = norm(post.gate_tier);
   const catTier = norm(post.category_gate_tier);
-  const tier = audienceRank(postTier) >= audienceRank(catTier)
+  const tier = gateTierRank(postTier) >= gateTierRank(catTier)
     ? (postTier ?? catTier ?? "free") : (catTier ?? "free");
   const level = Math.min(9, Math.max(0,
     post.gate_tier ? (post.gate_level ?? 0) : 0,
@@ -1133,8 +1143,8 @@ export function derivedBenefits(
       if (r.kind === "event" && r.ends_at && new Date(r.ends_at) <= now) continue; // past event is not a benefit
       if (r.kind === "post" && r.stored_gate_tier === null) continue; // inherits category, counted there
       if ((r.kind === "module" || r.kind === "lesson") && r.parent_gate_tier
-        && audienceRank(r.gate_tier ?? "member") <= audienceRank(r.parent_gate_tier)) continue; // inside counted course
-      if (audienceRank(r.gate_tier ?? "member") > tierRank(slot) + 1) continue;
+        && gateTierRank(r.gate_tier ?? "member") <= gateTierRank(r.parent_gate_tier)) continue; // inside counted course
+      if (gateTierRank(r.gate_tier ?? "member") > tierRank(slot) + 1) continue;
       counts[r.kind]++;
       const level = r.effective_gate_level ?? r.gate_level;
       if (level > 1) levelGated[r.kind] = true;

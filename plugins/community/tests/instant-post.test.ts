@@ -206,7 +206,8 @@ describe("instant post contract", () => {
     expect(comment).toContain("viewerId === r.author_id ? r.body : undefined");
   });
   test("partial fragment is read-only, no membership writes", () => {
-    expect(index).toContain("if (user && postPartialEarly)");
+    // Kontrak E: read-only snapshot is the page-ritual option.
+    expect(index).toContain("snapshot: postPartialEarly ? { readOnly: true } : true");
     expect(postModal).not.toContain("memberLevel(user.id)");
   });
   test("partial fragment skips the whole feed render", () => {

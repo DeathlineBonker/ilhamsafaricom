@@ -3,7 +3,7 @@ import { COMMUNITY_ID } from "./constants";
 import { canRoleNumber } from "./capability";
 import {
   gateForResource, gateLabel, isSafeUrl, normalizeGateInput, postGate,
-  resolveGate,
+  resolveEffectiveGate, resolveGate,
   type CourseRow, type GateSetInput, type GateTarget, type LessonRow, type ModuleRow,
   type NormalizedGate,
 } from "./rules";
@@ -794,9 +794,7 @@ export async function mentionLocks(
         `SELECT gate_tier, gate_level FROM ${table} WHERE id = ?`,
       ).bind(m.id).first<any>();
       if (!row) { locked.add(key); continue; }
-      const gate = gateForResource(row);
-      allowed = resolveGate(
-        [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+      allowed = resolveEffectiveGate(gateForResource(row),
         { ...viewer, tier: viewer.tier ?? "", override: false }).allowed;
     } else if (m.kind === "post") {
       const row = await db.prepare(
@@ -806,9 +804,7 @@ export async function mentionLocks(
          WHERE p.id = ? AND p.status = 'published'`,
       ).bind(m.id).first<any>();
       if (!row) { locked.add(key); continue; }
-      const gate = postGate(row);
-      allowed = resolveGate(
-        [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+      allowed = resolveEffectiveGate(postGate(row),
         { ...viewer, tier: viewer.tier ?? "", override: false }).allowed;
     }
     if (!allowed) locked.add(key);

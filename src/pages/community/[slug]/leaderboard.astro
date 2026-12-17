@@ -2,30 +2,20 @@
 // Leaderboards, Skool 1:1: no rail, self card + level ladder, three
 // period cards side by side (top 10, medals), points explainer modal.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
+import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { avatarUrlFromIdentity } from "../../../../plugins/community/src/rules";
-import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { leaderboard, levelDistribution, levelUnlocks } from "../../../../plugins/community/src/gamification";
-import { LEVEL_THRESHOLDS, LEVEL_TITLES, actionLevelAllowed, canReadInside, levelProgress, pointsToLevel } from "../../../../plugins/community/src/rules";
-import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
-
-import { cacheControlFor } from "../../../../plugins/community/src/seo";
-const { slug } = Astro.params;
-if (slug !== COMMUNITY_SLUG) return communityNotFound();
-const community = await getCommunityBySlug(slug);
-if (!community) return communityUnavailable();
-const user = viewerUser(Astro.locals);
-Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
-const snapshot = await memberSnapshot(Astro.locals, community);
-const memberStatus = snapshot.status;
-if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = snapshot.isActiveMember;
+import { LEVEL_THRESHOLDS, LEVEL_TITLES, actionLevelAllowed, levelProgress, pointsToLevel } from "../../../../plugins/community/src/rules";
+import { countMembers } from "../../../../plugins/community/src/store";
+const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "inside", cache: "public", headers: Astro.response.headers });
+if (pageCtx.response) return pageCtx.response;
+if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
+const { community, user, memberStatus, isActiveMember, isOwner, bundle, gateCtx } = pageCtx;
 // One wave: boards load with the rest; the level gate still decides
 // whether they render (below-gate viewers never see rankings).
-const bundle = await viewerBundleFor(Astro.locals);
 const me = levelProgress(bundle?.status === "active" ? bundle.points : 0);
 const [memberCount, dist, unlocks, week, month, all] = await Promise.all([
   countMembers(community.id),
@@ -57,7 +47,7 @@ const boards = [
 const updated = fullDateTime(new Date().toISOString());
 ---
 
-<CommunityLayout viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={snapshot.isOwner || bundle?.is_owner === 1} title="Leaderboards" community={community} memberCount={memberCount}
+<CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Leaderboards" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="leaderboard" rail={false}>
   <section class="top card cm-card">
     {user ? (

@@ -1,6 +1,6 @@
 ---
 import { canRoleNumber } from "../../plugins/community/src/capability";
-import { viewerBundleFor, viewerUser } from "../lib/identity";
+import { viewerUser } from "../lib/identity";
 import { isActiveMember as isActiveMemberOf } from "../../plugins/community/src/identity";
 // Community shell: one identity (top-left), one search, notifications,
 // account menu; member tabs only (staff tools live in the account menu);
@@ -8,7 +8,7 @@ import { isActiveMember as isActiveMemberOf } from "../../plugins/community/src/
 // shows where you are and the next step, nothing else competes.
 import Base from "./Base.astro";
 import type { Community } from "../../plugins/community/src/rules";
-import { gateContext, listOffers, listTiers, type GateContext } from "../../plugins/community/src/tiers";
+import { listOffers, listTiers, type GateContext } from "../../plugins/community/src/tiers";
 import { canReadInside, joinPricePromise } from "../../plugins/community/src/rules";
 import { makeDefer, railData, type ViewerBundle } from "../../plugins/community/src/store";
 import { leaderboard } from "../../plugins/community/src/gamification";
@@ -38,14 +38,14 @@ interface Props {
   image?: string | null;
   hideRailMobile?: boolean;
   focus?: boolean;
-  gateCtx?: GateContext;
+  // Kontrak E: bundle + gateCtx come from the page ritual
+  // (communityPageContext); the layout computes neither.
+  gateCtx: GateContext;
   // Page already knows these (membership doors + community row): passing
   // them skips a duplicate viewerMembership query per render.
   viewerStatus?: string | null;
   viewerIsOwner?: boolean;
-  // Page already loaded the bundle (request memo makes this the
-  // same object either way; passing it skips even the memo lookup).
-  viewerBundle?: ViewerBundle | null;
+  viewerBundle: ViewerBundle | null;
 }
 const { title, community, memberCount, isMember: isMemberProp, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd, image, hideRailMobile = false, focus = false, gateCtx, viewerStatus: viewerStatusProp, viewerIsOwner, viewerBundle: viewerBundleProp } = Astro.props;
 // Entitlement: private community meta never carries page content (post body,
@@ -60,20 +60,16 @@ const personId = shellUser?.id ?? null;
 const effectiveRole = shellUser?.role ?? role;
 const isPrivate = community.visibility === "private";
 const defer = makeDefer(Astro.locals);
-// Kontrak B viewer bundle: ONE statement for membership + plan +
-// points + unread + moderator categories + owner (request-memoised,
-// shared with the page). It replaces gateContext's plan load +
-// viewerMembership + unreadCount + actorContext here.
-const bundle = viewerBundleProp !== undefined
-  ? viewerBundleProp
-  : await viewerBundleFor(Astro.locals);
+// Kontrak B viewer bundle + gate context: computed once by the
+// page ritual (communityPageContext) and passed in — the layout
+// fallback self-computation died in Kontrak E slice 1.
+const bundle = viewerBundleProp;
 const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, railJoinPrice] = await Promise.all([
   // Rail + board are identical for every viewer: shared KV cache
   // TTL 300s instead of D1 statements per member render.
   rail ? sharedCached("rail", () => railData(memberCount), undefined, { waitUntil: defer }) : Promise.resolve(null),
   rail ? leaderboard("30d", 5).catch(() => []) : Promise.resolve([]),
-  gateCtx ? Promise.resolve(gateCtx)
-    : gateContext(personId, { overrides: false, bundle }),
+  Promise.resolve(gateCtx),
   Promise.resolve(viewerStatusProp !== undefined
     ? { status: viewerStatusProp, is_owner: viewerIsOwner ? 1 : 0,
         joined_at: bundle?.joined_at ?? undefined }

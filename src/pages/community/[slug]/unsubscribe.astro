@@ -2,12 +2,13 @@
 // No-login unsubscribe from email footer links. GET only shows a confirm
 // form (mail scanners prefetch links); POST applies the opt-out.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { unsubscribeByToken } from "../../../../plugins/community/src/email";
 export const prerender = false;
-const community = await getCommunityBySlug(Astro.params.slug ?? COMMUNITY_SLUG);
-if (!community) return new Response("Not found", { status: 404 });
+const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { slug: "fallback", snapshot: false });
+if (pageCtx.response) return pageCtx.response;
+if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
+const { community, bundle, gateCtx } = pageCtx;
 const token = Astro.url.searchParams.get("token") ?? "";
 const category = Astro.url.searchParams.get("category") ?? "all";
 const labels: Record<string, string> = {
@@ -31,7 +32,7 @@ if (Astro.request.method === "POST") {
   failed = !done;
 }
 ---
-<CommunityLayout title="Unsubscribe" community={community} isMember={false} role={0} activeTab="none" rail={false}>
+<CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} title="Unsubscribe" community={community} isMember={false} role={0} activeTab="none" rail={false}>
   <section class="unsub">
     <h2>Unsubscribe</h2>
     {done ? (

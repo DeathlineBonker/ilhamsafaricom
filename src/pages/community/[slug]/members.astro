@@ -3,30 +3,22 @@
 // divided rows, profile popup. No Online pill: there is no presence /
 // last-active data, and we do not fake it.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { memberSnapshot, viewerBundleFor, viewerUser } from "../../../lib/identity";
+import { communityPageContext } from "../../../../plugins/community/src/page-context";
+import GateModal from "../../../components/community/GateModal.astro";
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
-import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { directoryCounts, listDirectory, type DirectoryFilter } from "../../../../plugins/community/src/gamification";
 import {
   TIER_LABELS, directoryRoleLabel, levelForPoints, levelTitle, pointsToNextLevel,
-  type TierSlot, canReadInside } from "../../../../plugins/community/src/rules";
-import { getCommunityBySlug } from "../../../../plugins/community/src/store";
+  type TierSlot } from "../../../../plugins/community/src/rules";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
-import { cacheControlFor } from "../../../../plugins/community/src/seo";
-const { slug } = Astro.params;
-if (slug !== COMMUNITY_SLUG) return communityNotFound();
-const community = await getCommunityBySlug(slug);
-if (!community) return communityUnavailable();
-const user = viewerUser(Astro.locals);
-Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
-const snapshot = await memberSnapshot(Astro.locals, community);
-const memberStatus = snapshot.status;
-if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = snapshot.isActiveMember;
+const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "inside", cache: "public", headers: Astro.response.headers });
+if (pageCtx.response) return pageCtx.response;
+if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
+const { community, user, memberStatus, isActiveMember, isOwner, bundle, gateCtx } = pageCtx;
 const q = (Astro.url.searchParams.get("q") ?? "").slice(0, 80);
 if (q) {
   const rl = await checkRateLimits(await getEnv(), "search", { userId: user?.id, ip: clientIp(Astro.request) });
@@ -34,7 +26,7 @@ if (q) {
 }
 const filter: DirectoryFilter = Astro.url.searchParams.get("t") === "admin" ? "admins" : "members";
 const pageParam = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
-const [counts, directory, bundle] = await Promise.all([directoryCounts(), listDirectory(q, filter, pageParam), viewerBundleFor(Astro.locals)]);
+const [counts, directory] = await Promise.all([directoryCounts(), listDirectory(q, filter, pageParam)]);
 const members = directory.members;
 const joined = longDate;
 const pillHref = (t: string, page = 1) => {
@@ -46,10 +38,10 @@ const pillHref = (t: string, page = 1) => {
   return `${COMMUNITY_PATH}/members${s ? `?${s}` : ""}`;
 };
 const filterKey = filter === "admins" ? "admin" : "members";
-const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner: snapshot.isOwner });
+const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner });
 ---
 
-<CommunityLayout viewerBundle={bundle} viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Members" community={community} memberCount={counts.members}
+<CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Members" community={community} memberCount={counts.members}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="members">
   <div class="toolbar">
     <nav class="pills" aria-label="Member filters">
@@ -60,7 +52,15 @@ const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner: snapshot.i
         Admins <span>{counts.admins}</span>
       </a>
     </nav>
-    <button type="button" class="invite" data-settings-open="invite">INVITE</button>
+    {isActiveMember
+      ? <button type="button" class="invite" data-settings-open="invite">INVITE</button>
+      : <button type="button" class="invite" data-gate-open="gate-invite">INVITE</button>}
+    {!isActiveMember && (
+      <GateModal id="gate-invite" title={`Join ${community.name}`}
+        body="Join free to invite people to this community."
+        ctaLabel="Join free"
+        ctaHref={`${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`} />
+    )}
   </div>
   <form class="search" method="get">
     {filter === "admins" && <input type="hidden" name="t" value="admin" />}
