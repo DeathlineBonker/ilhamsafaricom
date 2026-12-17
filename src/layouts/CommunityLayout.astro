@@ -334,10 +334,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
           headers: { "Content-Type": "application/json" },
           body: "{}",
         });
-        if (!member.ok) throw new Error("member sign-out failed");
+        if (!member.ok && member.status !== 401 && member.status !== 403) throw new Error("member sign-out failed");
       }
       const res = await fetch("/_emdash/api/auth/logout?redirect=/", { method: "POST", headers: { "X-EmDash-Request": "1" } });
-      if (!res.ok) throw new Error("logout failed");
+      if (!res.ok && res.status !== 401 && res.status !== 403) throw new Error("logout failed");
       clearIntentCookiesClient();
       location.href = "/";
     } catch {
@@ -558,12 +558,12 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     if (!title) return false;
     const wrap = document.createElement("div");
     wrap.className = "cm-postmodal-content";
-    wrap.style.cssText = "padding:28px 36px 40px;box-sizing:border-box";
+    
     const author = card.querySelector(".post__author")?.textContent?.trim();
     const meta = card.querySelector(".post__meta")?.textContent?.trim();
     if (author) {
       const head = document.createElement("p");
-      head.style.cssText = "margin:0;font-size:14px";
+      head.className = "meta meta--author";
       const strong = document.createElement("strong"); strong.textContent = author;
       head.appendChild(strong);
       if (meta) head.appendChild(document.createTextNode(` · ${meta}`));
@@ -571,7 +571,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     }
     const h = document.createElement("h2");
     h.textContent = title;
-    h.style.cssText = "margin:14px 0 0;font-size:28px;font-weight:700;letter-spacing:-0.02em;line-height:1.2";
+    h.className = "title"; h.style.marginTop = "14px";
     wrap.appendChild(h);
     const thumb = card.querySelector<HTMLImageElement>(".post__thumb img");
     if (thumb) {
@@ -583,8 +583,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     const body = card.querySelector(".post__body, .pending__excerpt");
     if (body) {
       const div = document.createElement("div");
-      div.className = "rich-body";
-      div.style.cssText = "margin-top:18px;font-size:16px;line-height:1.7;max-width:68ch";
+      div.className = "rich-body body";
       div.innerHTML = body.innerHTML;
       wrap.appendChild(div);
     }
@@ -699,6 +698,28 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     directPost = true;
     if (slug) { currentPostHref = `${communityBase}/feed/${slug}`; history.replaceState({ cmPost: slug }, "", currentPostHref); }
   }
+  // Video facade (post modal + comments): no YouTube iframe/JS
+  // until the member presses play; the click swaps in the embed
+  // with autoplay under the same 16/9 geometry, so nothing shifts
+  // and playback starts from the user gesture.
+  document.addEventListener("click", (e) => {
+    const facade = (e.target as HTMLElement).closest?.("a.pt-youtube--facade") as HTMLAnchorElement | null;
+    if (!facade) return;
+    const id = new URL(facade.href).searchParams.get("v");
+    if (!id || !/^[A-Za-z0-9_-]{6,20}$/.test(id)) return;
+    e.preventDefault();
+    const frame = document.createElement("iframe");
+    frame.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0`;
+    frame.title = "YouTube video";
+    frame.allow = "accelerometer; autoplay; encrypted-media; picture-in-picture";
+    frame.allowFullscreen = true;
+    frame.referrerPolicy = "strict-origin-when-cross-origin";
+    frame.style.cssText = "width:100%;height:100%;border:0;border-radius:10px;display:block";
+    const wrap = document.createElement("span");
+    wrap.className = "pt-youtube";
+    wrap.appendChild(frame);
+    facade.replaceWith(wrap);
+  });
   // Image lightbox (MR-12): body images open full-size; card thumbs
   // keep opening the post.
   const lightbox = document.getElementById("cm-lightbox") as HTMLDialogElement | null;

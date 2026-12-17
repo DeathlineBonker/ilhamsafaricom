@@ -1643,13 +1643,13 @@ const wordmarkLength = [...siteTitle].length;
           headers: { "Content-Type": "application/json" },
           body: "{}",
         });
-        if (!member.ok) throw new Error("member sign-out failed");
+        if (!member.ok && member.status !== 401 && member.status !== 403) throw new Error("member sign-out failed");
       }
       const res = await fetch("/_emdash/api/auth/logout?redirect=/", {
         method: "POST",
         headers: { "X-EmDash-Request": "1" },
       });
-      if (!res.ok) throw new Error("logout failed");
+      if (!res.ok && res.status !== 401 && res.status !== 403) throw new Error("logout failed");
       clearIntentCookiesClient();
       location.href = "/";
     } catch {

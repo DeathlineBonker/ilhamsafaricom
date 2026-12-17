@@ -175,7 +175,7 @@ describe("middleware consume + logout", () => {
   test("both layouts: one honest logout behavior", () => {
     for (const layout of ["src/layouts/Base.astro", "src/layouts/CommunityLayout.astro"]) {
       const s = src(layout);
-      expect(s).toContain('if (!res.ok) throw new Error("logout failed")');
+      expect(s).toContain('res.status !== 401');
       expect(s).toContain("clearIntentCookiesClient()");
       // Tahap 3 §3.5: one logout closes both doors; partial
       // failure wording is honest ("may still be signed in").
@@ -316,5 +316,28 @@ describe("5a: viewer sweep — one pattern, every community surface", () => {
     const base = src("src/layouts/Base.astro");
     expect(base).toContain("Astro.locals.viewer?.effectiveRole");
     expect(base).toContain("!!Astro.locals.viewer");
+  });
+});
+
+describe("sign-out + post modal video/perf (Henry 2026-12-17)", () => {
+  test("already-closed door (401/403) is signed out, not failure", () => {
+    for (const f of ["src/layouts/CommunityLayout.astro", "src/layouts/Base.astro"]) {
+      const body = src(f);
+      expect(body).toContain("member.status !== 401");
+      expect(body).toContain("res.status !== 401");
+    }
+  });
+  test("post modal + comments render video facade, layout swaps embed on play", () => {
+    expect(src("src/components/community/PostModal.astro")).toContain('youtube="facade"');
+    expect(src("src/components/community/CommentThread.astro")).toContain('youtube="facade"');
+    const layout = src("src/layouts/CommunityLayout.astro");
+    expect(layout).toContain("a.pt-youtube--facade");
+    expect(layout).toContain("autoplay=1");
+    expect(src("plugins/community/src/portable.ts")).toContain("encrypted-media");
+  });
+  test("instant paint uses fragment classes, no inline geometry drift", () => {
+    const layout = src("src/layouts/CommunityLayout.astro");
+    expect(layout).not.toContain('padding:28px 36px 40px;box-sizing:border-box');
+    expect(layout).toContain('div.className = "rich-body body"');
   });
 });

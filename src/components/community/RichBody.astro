@@ -26,8 +26,9 @@ interface Props {
   // data-raw plain text when PT is absent.
   raw?: string;
   rawPt?: string | null;
+  youtube?: "iframe" | "facade";
 }
-const { body = "", pt, class: cls, excerpt, raw, rawPt } = Astro.props;
+const { body = "", pt, class: cls, excerpt, raw, rawPt, youtube } = Astro.props;
 // ED-20: mention chips render live names; departed members plain text.
 const parsed = parsePortableText(pt);
 const mentionNames = parsed && collectMemberMentions(parsed).length
@@ -35,7 +36,7 @@ const mentionNames = parsed && collectMemberMentions(parsed).length
   : undefined;
 const html = excerpt
   ? renderExcerptHtml(body, pt, excerpt, { mentionNames })
-  : renderBodyHtml(body, pt, { mentionNames });
+  : renderBodyHtml(body, pt, { mentionNames, youtube });
 ---
 
 {html && (
