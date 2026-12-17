@@ -37,8 +37,17 @@ Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility
 // A valid pending invite routes to /join, which auto-processes
 // redemption (no confirmation click). Private feed needs active
 // membership; banned/left read nothing.
+const openPostSlugEarly = Astro.url.searchParams.get("post");
+const postPartialEarly = Astro.url.searchParams.get("partial") === "1" && !!openPostSlugEarly;
 let memberStatus: string | null = null;
-if (user) {
+if (user && postPartialEarly) {
+  // Partial fragment: read-only. Opening a post must not pay for
+  // profile sync / owner claim / auto-join writes or invite peeks —
+  // the feed load that preceded the click already did them, and
+  // PostModal only needs the member status. This was ~half the
+  // server time of every modal open.
+  memberStatus = (await membershipGate(community.id, user.id)).status;
+} else if (user) {
   const pendingInvite = Astro.cookies.get("sdq_invite")?.value;
   const inviteOk = pendingInvite ? await peekInvite(pendingInvite, user.email ?? "") : false;
   const gate = await membershipGate(community.id, user.id);
@@ -52,8 +61,6 @@ if (user) {
 }
 const privateGate = !canReadPublic(community, user, memberStatus);
 const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
-const openPostSlugEarly = Astro.url.searchParams.get("post");
-const postPartialEarly = Astro.url.searchParams.get("partial") === "1" && !!openPostSlugEarly;
 const category = Astro.url.searchParams.get("category");
 const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
 if (q) {

@@ -556,40 +556,57 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     if (!card || !postContent) return false;
     const title = card.querySelector(".post__title, .pending__title")?.textContent?.trim();
     if (!title) return false;
+    // Geometry must match the PostModal fragment exactly, or the swap
+    // flickers: fragment classes are Astro-scoped (cid), so JS-built
+    // nodes with those class names render UNSTYLED (no padding, default
+    // h2, full-bleed thumbnail) and everything jumps when the styled
+    // fragment lands. Instant nodes therefore use cm-instant__* classes
+    // styled globally below with the fragment's own measurements.
     const wrap = document.createElement("div");
-    wrap.className = "cm-postmodal-content";
-    
+    wrap.className = "cm-instant";
     const author = card.querySelector(".post__author")?.textContent?.trim();
     const meta = card.querySelector(".post__meta")?.textContent?.trim();
     if (author) {
       const head = document.createElement("p");
-      head.className = "meta meta--author";
+      head.className = "cm-instant__meta";
+      const avatar = card.querySelector(".cavatar")?.cloneNode(true) as HTMLElement | undefined;
+      if (avatar) {
+        avatar.style.width = "32px"; avatar.style.height = "32px";
+        const img = avatar.querySelector("img");
+        if (img) { img.width = 32; img.height = 32; }
+        head.appendChild(avatar);
+      }
+      const span = document.createElement("span");
       const strong = document.createElement("strong"); strong.textContent = author;
-      head.appendChild(strong);
-      if (meta) head.appendChild(document.createTextNode(` · ${meta}`));
+      span.appendChild(strong);
+      if (meta) span.appendChild(document.createTextNode(` · ${meta}`));
+      head.appendChild(span);
       wrap.appendChild(head);
     }
+    const row = document.createElement("div");
+    row.className = "cm-instant__title-row";
     const h = document.createElement("h2");
     h.textContent = title;
-    h.className = "title"; h.style.marginTop = "14px";
-    wrap.appendChild(h);
+    h.className = "cm-instant__title";
+    row.appendChild(h);
+    wrap.appendChild(row);
     const thumb = card.querySelector<HTMLImageElement>(".post__thumb img");
     if (thumb) {
       const img = document.createElement("img");
       img.src = thumb.currentSrc || thumb.src; img.alt = "";
-      img.style.cssText = "width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:14px;margin-top:18px;display:block";
+      img.className = "cm-instant__hero";
       wrap.appendChild(img);
     }
     const body = card.querySelector(".post__body, .pending__excerpt");
     if (body) {
       const div = document.createElement("div");
-      div.className = "rich-body body";
+      div.className = "rich-body cm-instant__body";
       div.innerHTML = body.innerHTML;
       wrap.appendChild(div);
     }
     const loading = document.createElement("p");
     loading.textContent = "Loading comments…";
-    loading.style.cssText = "margin-top:28px;font-size:14px;opacity:.6";
+    loading.className = "cm-instant__loading";
     wrap.appendChild(loading);
     postContent.replaceChildren(wrap);
     return true;
@@ -851,6 +868,24 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__leave{border:0;background:none;color:#c0392b;font:inherit;font-weight:700;cursor:pointer;padding:8px 0}
   .cm__post-modal{width:min(1040px,calc(100vw - 24px));height:min(calc(var(--vvh,100dvh)*.94),1100px);padding:0;border:0;border-radius:16px;background:var(--color-surface,#fff);overflow:hidden;box-sizing:border-box}
   #cm-post-content{height:100%;overflow-y:auto;overscroll-behavior:contain}
+  /* Instant paint geometry = PostModal fragment geometry (see
+     instantFromCard): same padding, author row, title, hero, body. */
+  :global(#cm-post-content .cm-instant){padding:28px 36px 40px;box-sizing:border-box}
+  :global(#cm-post-content .cm-instant__meta){display:flex;align-items:center;gap:10px;margin:8px 0 0;font-size:13px}
+  :global(#cm-post-content .cm-instant__meta span){opacity:.75}
+  :global(#cm-post-content .cm-instant__meta strong){opacity:1}
+  :global(#cm-post-content .cm-instant__title-row){display:flex;gap:16px;align-items:flex-start;margin-top:14px}
+  :global(#cm-post-content .cm-instant__title){flex:1;min-width:0;margin:0;font-size:28px;font-weight:700;letter-spacing:-.02em;line-height:1.2;overflow-wrap:anywhere}
+  :global(#cm-post-content .cm-instant__hero){width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:14px;margin-top:18px;display:block}
+  :global(#cm-post-content .cm-instant__body){margin-top:18px;font-size:16px;line-height:1.7;max-width:min(68ch,100%)}
+  :global(#cm-post-content .cm-instant__loading){margin-top:28px;font-size:14px;opacity:.6}
+  @media(max-width:640px){
+    :global(#cm-post-content .cm-instant){padding:20px 16px calc(24px + env(safe-area-inset-bottom,0px))}
+    :global(#cm-post-content .cm-instant__meta){padding-right:52px}
+    :global(#cm-post-content .cm-instant__title-row){padding-right:52px}
+    :global(#cm-post-content .cm-instant__title){font-size:23px}
+    :global(#cm-post-content .cm-instant__hero){border-radius:12px}
+  }
   .cm__dialog-x--outside{top:10px;right:22px;left:auto;z-index:3;background:var(--color-surface,#fff);box-shadow:0 2px 10px rgb(0 0 0/.18)}
   @media (max-width:1024px){.cm__dialog-x--outside{left:auto;right:10px;top:10px}}
   .cm__lightbox{padding:0;border:0;background:transparent;max-width:calc(100vw - 24px)}

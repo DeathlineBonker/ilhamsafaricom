@@ -24,6 +24,18 @@ describe("instant post contract", () => {
     expect(layout).toContain("fetchPostPartial");
     expect(layout).toContain("pointerover");
   });
+  test("instant paint geometry matches fragment, not scoped classes", () => {
+    // Fragment classes are Astro-scoped; JS nodes reusing them render
+    // unstyled and the swap flickers (Henry video 2026-12-17).
+    expect(layout).toContain("cm-instant__title");
+    expect(layout).toContain(":global(#cm-post-content .cm-instant){padding:28px 36px 40px");
+    expect(layout).not.toContain('wrap.className = "cm-postmodal-content"');
+    expect(layout).not.toContain('h.className = "title"');
+  });
+  test("partial fragment is read-only, no membership writes", () => {
+    expect(index).toContain("if (user && postPartialEarly)");
+    expect(postModal).not.toContain("memberLevel(user.id)");
+  });
   test("partial fragment skips the whole feed render", () => {
     expect(index).toContain("postPartialEarly");
     expect(index).toContain("privateGate || postPartialEarly ? Promise.resolve({ posts: []");
