@@ -1,0 +1,50 @@
+
+/* Scoped styles for the vendored 21st.dev-pattern islands (MagicUI
+   Marquee / NumberTicker, Aceternity BentoGrid). Tailwind is NOT
+   installed: its preflight would reset the site tokens and community
+   surfaces. These rules use the existing design tokens only and are
+   namespaced h21- so nothing leaks. */
+.h21-marquee{display:flex;overflow:hidden;gap:1rem;--duration:36s;mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent)}
+.h21-marquee__track{display:flex;flex-shrink:0;gap:1rem;align-items:center;animation:h21-scroll var(--duration) linear infinite}
+.h21-marquee:hover .h21-marquee__track{animation-play-state:paused}
+@keyframes h21-scroll{from{transform:translateX(0)}to{transform:translateX(calc(-100% - 1rem))}}
+.h21-chip{display:inline-flex;align-items:center;gap:.5rem;white-space:nowrap;padding:.55rem 1rem;border-radius:var(--radius-full);background:rgb(243 242 239/.08);color:var(--color-on-night);font-size:.9rem}
+.h21-chip::before{content:"";width:.45rem;height:.45rem;border-radius:50%;background:var(--color-accent)}
+.h21-ticker{font-variant-numeric:tabular-nums}
+.h21-bento{display:grid;grid-template-columns:repeat(6,1fr);gap:1rem;margin-top:2.5rem}
+.h21-tile{grid-column:span 2;display:flex;flex-direction:column;gap:.75rem;padding:1.5rem;border-radius:var(--radius-xl);background:var(--color-surface);box-shadow:var(--shadow-card);transition:transform .25s var(--ease-out),box-shadow .25s var(--ease-out)}
+.h21-tile:hover{transform:translateY(-4px);box-shadow:var(--shadow-card-hover)}
+.h21-tile--wide{grid-column:span 4}
+.h21-tile--night{background:var(--color-night);color:var(--color-on-night)}
+.h21-tile h3{margin:0;font-size:1.15rem}
+.h21-tile p{margin:0;color:var(--color-text-secondary);line-height:1.55}
+.h21-tile--night p{color:var(--color-on-night-muted)}
+.h21-tile ul{margin:0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:.4rem}
+.h21-tile li{font-size:.8rem;padding:.3rem .65rem;border-radius:var(--radius-full);background:var(--color-sunken);color:var(--color-text-secondary)}
+.h21-tile--night li{background:rgb(243 242 239/.1);color:var(--color-on-night)}
+.h21-tile .h21-cta{margin-top:auto;font-weight:600;color:inherit;text-decoration:none;display:inline-flex;gap:.4rem;align-items:center;min-height:44px}
+.h21-tile .h21-cta:hover{text-decoration:underline}
+/* micro-demos: tiny live-feeling mock UIs, pure CSS */
+.h21-demo{border-radius:var(--radius);background:var(--color-sunken);padding:.9rem;min-height:104px;display:flex;flex-direction:column;gap:.5rem;overflow:hidden}
+.h21-tile--night .h21-demo{background:rgb(243 242 239/.07)}
+.h21-demo__bar{display:flex;gap:.35rem;align-items:center}
+.h21-demo__bar i{width:.55rem;height:.55rem;border-radius:50%;background:var(--color-border-strong)}
+.h21-demo__url{flex:1;height:1.1rem;border-radius:var(--radius-full);background:var(--color-surface);font-size:.65rem;display:flex;align-items:center;padding:0 .6rem;color:var(--color-muted)}
+.h21-line{height:.55rem;border-radius:var(--radius-full);background:var(--color-border-strong)}
+.h21-line--accent{background:var(--color-accent);width:38%}
+.h21-line--w70{width:70%}.h21-line--w50{width:50%}
+.h21-flow{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}
+.h21-node{font-size:.72rem;font-weight:600;padding:.45rem .7rem;border-radius:.6rem;background:var(--color-surface);box-shadow:var(--shadow-card)}
+.h21-arrow{color:var(--color-accent);font-weight:700;animation:h21-pulse 1.8s ease-in-out infinite}
+@keyframes h21-pulse{50%{opacity:.25}}
+.h21-bars{display:flex;align-items:flex-end;gap:.45rem;height:64px}
+.h21-bars i{flex:1;border-radius:.35rem .35rem 0 0;background:color-mix(in srgb,var(--color-accent) 55%,var(--color-sunken));transform-origin:bottom;animation:h21-grow 2.4s var(--ease-out) infinite alternate}
+@keyframes h21-grow{from{transform:scaleY(.72)}to{transform:scaleY(1)}}
+.h21-chat{display:flex;flex-direction:column;gap:.45rem}
+.h21-bubble{max-width:85%;font-size:.75rem;line-height:1.4;padding:.5rem .75rem;border-radius:.9rem;background:var(--color-surface)}
+.h21-bubble--me{align-self:flex-end;background:var(--color-brand);color:var(--color-on-brand)}
+.h21-check{display:flex;align-items:center;gap:.5rem;font-size:.8rem}
+.h21-check b{display:grid;place-items:center;width:1.15rem;height:1.15rem;border-radius:50%;background:var(--color-success);color:#fff;font-size:.7rem;flex:none}
+@media(max-width:1024px){.h21-tile,.h21-tile--wide{grid-column:span 3}}
+@media(max-width:640px){.h21-tile,.h21-tile--wide{grid-column:span 6}}
+@media(prefers-reduced-motion:reduce){.h21-marquee__track,.h21-arrow,.h21-bars i{animation:none}.h21-tile{transition:none}}

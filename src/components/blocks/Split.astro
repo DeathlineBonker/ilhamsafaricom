@@ -120,13 +120,24 @@ const cta =
 		order: -1;
 	}
 
-	@media (max-width: 960px) {
+	@media (max-width: 1024px) {
 		.split__grid {
 			grid-template-columns: minmax(0, 1fr);
 		}
 
 		.split--image-first .split__media {
 			order: 0;
+		}
+
+		/* M5: stacked image is a banner, not a full-width portrait. */
+		.split__media {
+			aspect-ratio: 16 / 10;
+		}
+	}
+
+	@media (max-width: 640px) {
+		.split__media {
+			aspect-ratio: 4 / 3;
 		}
 	}
 </style>

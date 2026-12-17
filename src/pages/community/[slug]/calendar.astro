@@ -4,22 +4,28 @@
 // list view rail returns with event cards. Modal: cover, time, tz,
 // ADD TO CALENDAR, RSVP (our extra). Tier-gated at content level.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { communityNotFound } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { listEvents } from "../../../../plugins/community/src/events";
-import { TIER_LABELS, addToCalendarLinks, canAccess, monthCells, canReadInside, linkify } from "../../../../plugins/community/src/rules";
-import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
-import { memberTier, overrideIds } from "../../../../plugins/community/src/tiers";
+import { TIER_LABELS, addToCalendarLinks, gateForResource, gateLabel, monthCells, canReadInside, resolveGate } from "../../../../plugins/community/src/rules";
+import RichBody from "../../../components/community/RichBody.astro";
+import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { gateContext } from "../../../../plugins/community/src/tiers";
+import { eventFull, spotsLeft } from "../../../../plugins/community/src/tier-experience";
 
+import { cacheControlFor } from "../../../../plugins/community/src/seo";
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return communityNotFound();
-const user = Astro.locals.user;
-const memberStatus = user ? await ensureMember(community.id, user) : null;
+if (!community) return communityUnavailable();
+const user = viewerUser(Astro.locals);
+Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
+const snapshot = await memberSnapshot(Astro.locals, community);
+const memberStatus = snapshot.status;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
-const isStaff = (user?.role ?? 0) >= 20;
+const isActiveMember = snapshot.isActiveMember;
+const isStaff = isStaffRole(user?.role);
 
 const now = new Date();
 const view = Astro.url.searchParams.get("cv") === "list" ? "list" : "grid";
@@ -37,16 +43,20 @@ const shift = (d: number) => {
 };
 const viewHref = (v: string) =>
   `${COMMUNITY_PATH}/calendar?month=${monthKey}${v === "list" ? "&cv=list" : ""}`;
-const todayKey = now.toISOString().slice(0, 10);
+const todayKey = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Makassar",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
 
-const [memberCount, events, tier, overrides] = await Promise.all([
+const [memberCount, events, ctx] = await Promise.all([
   countMembers(community.id),
   listEvents(user?.id ?? null),
-  user ? memberTier(user.id) : Promise.resolve("standard" as const),
-  user ? overrideIds(user.id, "event") : Promise.resolve(new Set<string>()),
+  gateContext(user?.id ?? null),
 ]);
-const unlocked = events.map((e) =>
-  !!user && (isStaff || canAccess(tier, e.required_tier, overrides.has(e.id))));
+const gateOf = (e: (typeof events)[number]) => gateForResource(e);
+const unlocked = events.map((e) => {
+  const gate = gateOf(e);
+  return resolveGate([{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+    { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
+      staff: isStaff, override: ctx.overrides.has(`event:${e.id}`) }).allowed;
+});
 const byDay = new Map<string, number[]>();
 events.forEach((e, i) => {
   const key = e.starts_at.slice(0, 10);
@@ -55,13 +65,20 @@ events.forEach((e, i) => {
 const monthEvents = events
   .map((e, i) => ({ e, i }))
   .filter(({ e }) => e.starts_at.slice(0, 7) === monthKey);
-const fmtDay = (iso: string, tz: string) => new Intl.DateTimeFormat("en-GB", {
-  timeZone: tz, weekday: "short", day: "numeric", month: "short",
+const fmtDay = (iso: string, tz: string) => new Intl.DateTimeFormat("en-US", {
+  timeZone: tz || "Asia/Makassar", weekday: "short", month: "short", day: "numeric",
 }).format(new Date(iso));
-const fmtTime = (iso: string, tz: string) => new Intl.DateTimeFormat("en-GB", {
-  timeZone: tz, hour: "numeric", minute: "2-digit", hour12: true,
+const fmtTime = (iso: string, tz: string) => new Intl.DateTimeFormat("en-US", {
+  timeZone: tz || "Asia/Makassar", hour: "numeric", minute: "2-digit", hour12: true,
 }).format(new Date(iso)).toLowerCase().replace(/\s/g, "");
 const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_url || "";
+// Stage 4 participant quota label: "" when unlimited.
+const spotsLabel = (e: (typeof events)[number]) => {
+  const left = spotsLeft(e.capacity, e.going_count);
+  return left === null ? "" : left === 0 ? "Full" : `${left} spot${left === 1 ? "" : "s"} left`;
+};
+const rsvpBlocked = (e: (typeof events)[number]) =>
+  !isStaff && e.my_rsvp !== "going" && eventFull(e.capacity, e.going_count);
 ---
 
 <CommunityLayout title="Calendar" community={community} memberCount={memberCount}
@@ -93,6 +110,7 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
     </div>
 
     {view === "grid" ? (
+      <>
       <div class="cal-grid" role="grid" aria-label={monthLabel}>
         {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => <span class="cal-dow">{d}</span>)}
         {cells.map((cell) => (
@@ -100,27 +118,41 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
             <span class:list={["cal-day", { "cal-day--today": cell.key === todayKey }]}>{cell.day}</span>
             {(byDay.get(cell.key) ?? []).map((i) => (
               <button type="button" class:list={["cal-chip", { "cal-chip--locked": !unlocked[i] }]}
-                data-event={events[i].id} title={events[i].title}>
+                data-event={events[i].id} title={events[i].title}
+                aria-label={`${events[i].title}, ${fmtDay(events[i].starts_at, events[i].timezone)} ${fmtTime(events[i].starts_at, events[i].timezone)}`}>
                 {fmtTime(events[i].starts_at, events[i].timezone)} - {events[i].title}
               </button>
             ))}
           </div>
         ))}
       </div>
+      {/* U3 one list on phone: grid view shows this agenda only
+          (grid hidden <=640); list view shows the event cards.
+          Never both lists for the same events. */}
+      <section class="cal-agenda" aria-label={`Events in ${monthLabel}`}>
+        <h3>{monthLabel}</h3>
+        {monthEvents.length === 0 ? <p class="cm-empty">No events this month.</p> : monthEvents.map(({ e, i }) => (
+          <button type="button" class="cal-agenda__item" data-event={e.id}>
+            <span class="cal-agenda__when">{fmtDay(e.starts_at, e.timezone)} · {fmtTime(e.starts_at, e.timezone)}</span>
+            <span class="cal-agenda__title">{e.title}{!unlocked[i] && <> 🔒</>}</span>
+          </button>
+        ))}
+      </section>
+      </>
     ) : monthEvents.length === 0 ? (
-      <p class="empty">No events</p>
+      <p class="cm-empty">No events</p>
     ) : (
       <div class="up-list">
         {monthEvents.map(({ e, i }) => (
-          <article class="event">
+          <article class="event cm-card">
             <button type="button" class="event__thumb" data-event={e.id} aria-label={e.title}>
               {coverOf(e)
-                ? <img src={coverOf(e)} alt="" loading="lazy" decoding="async" />
-                : <span class="event__thumb-fallback">{fmtDay(e.starts_at, e.timezone)}</span>}
+                ? <img class:list={[{ "locked-cover": !unlocked[i] }]} src={coverOf(e)} alt="" loading="lazy" decoding="async" />
+                : <span class:list={["event__thumb-fallback", { "locked-cover": !unlocked[i] }]}>{fmtDay(e.starts_at, e.timezone)}</span>}
               {!unlocked[i] && (
-                <span class="event__lock">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-                  Unlock with {TIER_LABELS[e.required_tier]}
+                <span class="locked-chip locked-chip--center locked-chip--sm">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+                  Unlock with {gateLabel(gateOf(e))}
                 </span>
               )}
             </button>
@@ -128,9 +160,10 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
               <p class="event__when">{fmtDay(e.starts_at, e.timezone)} @ {fmtTime(e.starts_at, e.timezone)}</p>
               <button type="button" class="event__title" data-event={e.id}>{e.title}</button>
               <p class="event__meta">
-                {fmtTime(e.starts_at, e.timezone)}–{fmtTime(e.ends_at, e.timezone)} ({e.timezone})
+                {fmtTime(e.starts_at, e.timezone)}–{fmtTime(e.ends_at, e.timezone)} ({e.timezone.replace("_"," ")} time)
                 {e.location && <> · {e.location}</>}
                 {" "}· <span data-going={e.id}>{e.going_count}</span> going
+                {spotsLabel(e) && <> · <span data-spots={e.id}>{spotsLabel(e)}</span></>}
               </p>
             </div>
           </article>
@@ -144,15 +177,21 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
     return (
     <dialog class="event-modal" id={`event-${e.id}`} aria-label={e.title}>
       <form method="dialog"><button class="event-modal__close" aria-label="Close">✕</button></form>
-      {coverOf(e) && <img class="event-modal__cover" src={coverOf(e)} alt="" loading="lazy" decoding="async" />}
+      {coverOf(e) && (
+        <div class="event-modal__cover-wrap">
+          <img class:list={["event-modal__cover", { "locked-cover": !unlocked[i] }]} src={coverOf(e)} alt="" loading="lazy" decoding="async" />
+          {!unlocked[i] && <span class="locked-chip locked-chip--corner">🔒 {gateLabel(gateOf(e))}</span>}
+        </div>
+      )}
       <h2>{e.title}</h2>
       <p class="event-modal__when">
         {fmtDay(e.starts_at, e.timezone)} @ {fmtTime(e.starts_at, e.timezone)} - {fmtTime(e.ends_at, e.timezone)}
-        <small>{e.timezone}</small>
+        <small>{e.timezone.replace("_"," ")} time</small>
       </p>
       {e.location && <p class="event-modal__meta">{e.location}</p>}
-      {e.description && <p class="event-modal__desc" set:html={linkify(e.description, { youtube: true })} />}
-      <p class="event-modal__meta"><span data-going={e.id}>{e.going_count}</span> going</p>
+      <RichBody class="event-modal__desc" body={e.description} pt={e.description_pt} />
+      <p class="event-modal__meta"><span data-going={e.id}>{e.going_count}</span> going{spotsLabel(e) && <> · <span data-spots={e.id}>{spotsLabel(e)}</span></>}</p>
+      <div class="event-modal__foot">
       {unlocked[i] ? (
         <>
           <details class="add-cal">
@@ -165,9 +204,10 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
               <a href={links.ics} download={`${e.title}.ics`}>Other (.ics)</a>
             </div>
           </details>
-          <div class="event__actions" data-rsvp={e.id}>
+          <div class="event__actions" data-rsvp={e.id} data-capacity={e.capacity ?? ""} data-staff={isStaff ? "1" : ""}>
             <button type="button" data-status="going" aria-pressed={e.my_rsvp === "going"}
-              class:list={["rsvp", { "rsvp--on": e.my_rsvp === "going" }]}>Going</button>
+              disabled={rsvpBlocked(e)}
+              class:list={["rsvp", { "rsvp--on": e.my_rsvp === "going" }]}>{rsvpBlocked(e) ? "Full" : "Going"}</button>
             <button type="button" data-status="not_going" aria-pressed={e.my_rsvp === "not_going"}
               class:list={["rsvp", { "rsvp--on": e.my_rsvp === "not_going" }]}>Not going</button>
             {e.join_url && <a class="join-link" href={e.join_url} target="_blank" rel="noreferrer">Join event ↗</a>}
@@ -175,15 +215,16 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
         </>
       ) : (
         <a class="locked-modal__cta" href={`${COMMUNITY_PATH}/plans`}>
-          UNLOCK WITH {TIER_LABELS[e.required_tier].toUpperCase()}
+          UNLOCK WITH {gateLabel(gateOf(e)).toUpperCase()}
         </a>
       )}
       {isStaff && (
-        <details class="event-admin"><summary aria-label="Event actions">⋯</summary>
+        <div class="event-admin">
           <button type="button" class="event-admin__btn" data-edit-event={e.id}>Edit event</button>
           <button type="button" class="event-admin__btn event-admin__btn--danger" data-delete-event={e.id} data-title={e.title}>Delete</button>
-        </details>
+        </div>
       )}
+      </div>
     </dialog>
     );
   })}
@@ -195,17 +236,24 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
       <form data-editor-form>
         <input type="hidden" name="id" />
         <label>Title<input name="title" maxlength="200" required placeholder="Weekly live session" /></label>
-        <div class="event-editor__desc">Description<div data-wys data-name="description" data-hint data-label="Event description" data-placeholder="What is this event about?"></div></div>
+        <div class="event-editor__desc">Description<div data-wys data-name="description" data-profile="admin" data-surface="event" data-no-draft data-hint data-label="Event description" data-placeholder="What is this event about?"></div></div>
         <div class="event-editor__grid">
           <label>Starts<input type="datetime-local" name="starts" required /></label>
           <label>Ends<input type="datetime-local" name="ends" required /></label>
           <label>Timezone<select name="timezone">
-            {["Asia/Jakarta","Asia/Singapore","Asia/Kuala_Lumpur","Asia/Makassar","Asia/Jayapura","UTC","Asia/Tokyo","Europe/London","America/New_York","America/Los_Angeles"].map((tz) => <option value={tz}>{tz}</option>)}
+            {["Asia/Jakarta","Asia/Makassar","Asia/Kuala_Lumpur","Asia/Jayapura","UTC","Asia/Tokyo","Europe/London","America/New_York","America/Los_Angeles"].map((tz) => <option value={tz}>{tz}</option>)}
           </select></label>
-          <label>Required tier<select name="required_tier">
-            {Object.entries(TIER_LABELS).map(([slot, label]) => <option value={slot}>{label}</option>)}
+          <label>Audience<select name="gate_tier">
+            <option value="free">Free (visitor)</option>
+            <option value="member">Members (Standard+)</option>
+            <option value="premium">Premium</option>
+            <option value="vip">VIP</option>
+          </select></label>
+          <label>Minimum level<select name="gate_level">
+            {Array.from({ length: 10 }, (_, i) => <option value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>)}
           </select></label>
           <label>Location<input name="location" maxlength="300" placeholder="Online / place" /></label>
+          <label>Participant quota (0 = unlimited)<input name="capacity" type="number" min="0" max="100000" step="1" inputmode="numeric" placeholder="0 = unlimited seats" /></label>
           <label>Status<select name="status"><option value="published">Published</option><option value="draft">Draft</option></select></label>
           <label>Join link<input name="join_url" maxlength="500" inputmode="url" placeholder="https://…" /></label>
           <label>Cover image URL<input name="cover_url" maxlength="500" inputmode="url" placeholder="https://… (optional)" /></label>
@@ -222,7 +270,10 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
 </CommunityLayout>
 
 <script>
-  import { initWysiwyg } from "../../../../plugins/community/src/wysiwyg";
+  import { initEditor } from "../../../../plugins/community/src/editor-loader";
+  import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
+  import type { Wysiwyg } from "../../../../plugins/community/src/wysiwyg";
+  import { api } from "../../../../plugins/community/src/member-api";
   // Visitor timezone line (Skool: "5:11pm Makassar time" under the month).
   const tzEl = document.querySelector("[data-tz-line]");
   if (tzEl) {
@@ -236,35 +287,68 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
     el.addEventListener("click", () => {
       const dlg = document.getElementById(`event-${(el as HTMLElement).dataset.event}`) as HTMLDialogElement | null;
       dlg?.showModal();
-      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); }, { once: true });
+      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
     });
   });
   document.querySelectorAll("[data-rsvp]").forEach((group) => {
     const eventId = (group as HTMLElement).dataset.rsvp!;
+    const cap = Number((group as HTMLElement).dataset.capacity || 0);
+    const isStaffGroup = !!(group as HTMLElement).dataset.staff;
+    // Paint one RSVP state everywhere it shows (pressed, going count,
+    // spots left, Full) — used optimistically on click, then to
+    // reconcile with the server or roll back on failure.
+    const paintRsvp = (status: string | null, going: number | null) => {
+      document.querySelectorAll(`[data-rsvp="${eventId}"] button[data-status]`).forEach((b) => {
+        const on = (b as HTMLElement).dataset.status === status;
+        b.classList.toggle("rsvp--on", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
+      if (typeof going !== "number") return;
+      document.querySelectorAll(`[data-going="${eventId}"]`).forEach((el) => {
+        el.textContent = String(going);
+      });
+      if (cap <= 0) return;
+      const left = Math.max(0, cap - going);
+      document.querySelectorAll(`[data-spots="${eventId}"]`).forEach((el) => {
+        el.textContent = left === 0 ? "Full" : `${left} spot${left === 1 ? "" : "s"} left`;
+      });
+      const goingBtn = group.querySelector<HTMLButtonElement>('button[data-status="going"]');
+      if (goingBtn && !isStaffGroup) {
+        const blocked = left === 0 && status !== "going";
+        goingBtn.textContent = blocked ? "Full" : "Going";
+        goingBtn.dataset.full = blocked ? "1" : "";
+      }
+    };
     group.querySelectorAll<HTMLButtonElement>("button[data-status]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         if (btn.disabled) return;
+        const prevStatus = group.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.dataset.status ?? null;
+        const prevGoing = Number(document.querySelector(`[data-going="${eventId}"]`)?.textContent ?? NaN);
+        const nextStatus = btn.dataset.status!;
+        const delta = prevStatus === nextStatus ? 0
+          : nextStatus === "going" ? 1 : prevStatus === "going" ? -1 : 0;
+        // Optimistic: pressed + count move now, server confirms behind.
+        paintRsvp(nextStatus, Number.isFinite(prevGoing) ? Math.max(0, prevGoing + delta) : null);
         group.querySelectorAll("button").forEach((b) => (b.disabled = true));
+        let res: Response | null = null;
         try {
-          const res = await fetch("/api/community/feed", {
+          res = await api("/api/community/feed", {
             method: "POST",
-            headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-            body: JSON.stringify({ action: "rsvp-event", event_id: eventId, status: btn.dataset.status }),
+                        body: JSON.stringify({ action: "rsvp-event", event_id: eventId, status: nextStatus }),
           });
           const data = (await res.json().catch(() => null)) as { error?: string; status?: string; going_count?: number } | null;
           if (!res.ok) throw new Error(data?.error ?? "RSVP failed");
-          document.querySelectorAll(`[data-rsvp="${eventId}"] button[data-status]`).forEach((b) => {
-            const on = (b as HTMLElement).dataset.status === data?.status;
-            b.classList.toggle("rsvp--on", on);
-            b.setAttribute("aria-pressed", String(on));
-          });
-          document.querySelectorAll(`[data-going="${eventId}"]`).forEach((el) => {
-            el.textContent = String(data?.going_count);
-          });
-        } catch {
-          btn.textContent = "Try again";
+          paintRsvp(data?.status ?? nextStatus,
+            typeof data?.going_count === "number" ? data.going_count : null);
+        } catch (err) {
+          // Roll the optimistic paint back and say so.
+          paintRsvp(prevStatus, Number.isFinite(prevGoing) ? prevGoing : null);
+          actionFeedback(res, err instanceof Error ? err.message : "RSVP failed. Try again.");
         } finally {
-          group.querySelectorAll("button").forEach((b) => (b.disabled = false));
+          group.querySelectorAll("button").forEach((b) => {
+            // Keep a Full going-button disabled (just filled or already was).
+            b.disabled = b.dataset.status === "going" && b.dataset.full === "1";
+          });
         }
       });
     });
@@ -276,7 +360,11 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
   if (editor) {
     const form = editor.querySelector("[data-editor-form]") as HTMLFormElement;
     const descEl = form.querySelector("[data-wys]") as HTMLElement | null;
-    const descEditor = descEl ? initWysiwyg(descEl) : null;
+    let descEditor: Wysiwyg | null = null;
+    const ensureDescEditor = async () => {
+      if (!descEditor && descEl) descEditor = await initEditor(descEl).catch(() => null);
+      return descEditor;
+    };
     const titleEl = editor.querySelector("[data-editor-title]")!;
     const errorEl = editor.querySelector("[data-editor-error]") as HTMLElement;
     const saveBtn = editor.querySelector("[data-editor-save]") as HTMLButtonElement;
@@ -295,19 +383,26 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
       const el = form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
       if (el) el.value = value;
     };
-    const openEditor = (ev?: any) => {
+    const openEditor = async (ev?: any) => {
+      // ED-34/36: load editor on open; prefill PT, forward PT on save.
+      if (descEl) descEl.dataset.contentId = ev?.id ?? "new";
+      await ensureDescEditor();
       form.reset(); errorEl.hidden = true;
-      const tz = ev?.timezone ?? "Asia/Singapore";
+      const tz = ev?.timezone ?? "Asia/Makassar";
       const start = ev ? new Date(ev.starts_at) : new Date(Date.now() + 86400000);
       if (!ev) start.setMinutes(0, 0, 0);
       const end = ev ? new Date(ev.ends_at) : new Date(start.getTime() + 3600000);
       titleEl.textContent = ev ? "Edit event" : "New event";
       set("id", ev?.id ?? ""); set("title", ev?.title ?? "");
-      descEditor?.setText(ev?.description ?? "");
+      // Prefill from PT (ED-28) when the editor supports it; plain
+      // text remains the legacy fallback.
+      if (ev?.description_pt && descEditor && "setPortable" in descEditor)
+        (descEditor as { setPortable: (pt: string) => void }).setPortable(ev.description_pt);
+      else descEditor?.setText(ev?.description ?? "");
       set("starts", toLocal(start.toISOString(), tz));
       set("ends", toLocal(end.toISOString(), tz));
-      set("timezone", tz); set("required_tier", ev?.required_tier ?? "standard");
-      set("location", ev?.location ?? ""); set("join_url", ev?.join_url ?? "");
+      set("timezone", tz); set("gate_tier", ev?.gate_tier ?? "member"); set("gate_level", String(ev?.gate_level ?? 0));
+      set("location", ev?.location ?? ""); set("capacity", String(ev?.capacity ?? 0)); set("join_url", ev?.join_url ?? "");
       set("cover_url", ev?.cover_url ?? ""); set("status", ev?.status ?? "published");
       document.querySelectorAll("dialog[open]").forEach((d) => (d as HTMLDialogElement).close());
       editor.showModal();
@@ -319,14 +414,41 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
         openEditor(all.find((e: any) => e.id === (b as HTMLElement).dataset.editEvent))));
     editor.querySelector("[data-editor-cancel]")?.addEventListener("click", () => editor.close());
     const callEvents = async (body: unknown) => {
-      const res = await fetch("/_emdash/api/plugins/community/events", {
+      const res = await api("/api/community/manage/events", {
         method: "POST", credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify(body),
+                body: JSON.stringify(body),
       });
       const doc = await res.json().catch(() => null) as any;
       if (!res.ok || !doc?.success) throw new Error(doc?.error?.message || `Request failed (${res.status})`);
       return doc.data;
+    };
+    // Drop every surface node for one event (grid chip, agenda row,
+    // list card, modal) plus its editor-cache entry — used by delete
+    // and by saving an event back to draft. No page reload.
+    const removeEventNodes = (id: string) => {
+      document.querySelectorAll(`[data-event="${id}"]`).forEach((el) => {
+        const article = el.closest(".event");
+        if (article) article.remove(); else el.remove();
+      });
+      const modal = document.getElementById(`event-${id}`) as HTMLDialogElement | null;
+      modal?.close();
+      modal?.remove();
+      const i = all.findIndex((e: any) => e.id === id);
+      if (i >= 0) all.splice(i, 1);
+      const list = document.querySelector(".up-list");
+      if (list && !list.querySelector(".event")) {
+        const p = document.createElement("p");
+        p.className = "cm-empty";
+        p.textContent = "No events";
+        list.replaceWith(p);
+      }
+      const agenda = document.querySelector(".cal-agenda");
+      if (agenda && !agenda.querySelector(".cal-agenda__item") && !agenda.querySelector(".cm-empty")) {
+        const p = document.createElement("p");
+        p.className = "cm-empty";
+        p.textContent = "No events this month.";
+        agenda.appendChild(p);
+      }
     };
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -334,17 +456,56 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
       const fd = new FormData(form);
       const tz = String(fd.get("timezone"));
       saveBtn.disabled = true; saveBtn.textContent = "Saving…"; errorEl.hidden = true;
+      const eventId = String(fd.get("id") ?? "");
+      const newTitle = String(fd.get("title")).trim();
+      const newStatus = String(fd.get("status"));
       try {
         await callEvents({
           action: fd.get("id") ? "update" : "create", id: fd.get("id") || undefined,
-          title: String(fd.get("title")).trim(), description: String(fd.get("description")),
+          title: newTitle, description: String(fd.get("description") ?? ""),
+          description_pt: String(fd.get("description_pt") ?? ""),
           starts_at: fromLocal(String(fd.get("starts")), tz),
           ends_at: fromLocal(String(fd.get("ends")), tz),
-          timezone: tz, location: String(fd.get("location")),
+          timezone: tz, location: String(fd.get("location")), capacity: Number(fd.get("capacity") ?? 0) > 0 ? Number(fd.get("capacity")) : null,
           join_url: String(fd.get("join_url")).trim(), cover_url: String(fd.get("cover_url")).trim(),
-          required_tier: String(fd.get("required_tier")), status: String(fd.get("status")),
+          gate_tier: String(fd.get("gate_tier")), gate_level: Number(fd.get("gate_level") ?? 0), status: String(fd.get("status")),
         });
-        location.reload();
+        editor.close();
+        saveBtn.disabled = false; saveBtn.textContent = "Save event";
+        if (eventId && newStatus !== "published") {
+          // Drafts are not listed, so its nodes leave the calendar.
+          removeEventNodes(eventId);
+          actionFeedback(null, "Event saved as draft.");
+        } else if (eventId) {
+          // Title updates everywhere it is identifiable; other fields
+          // (time, place, cover) refresh on the next natural load.
+          const entry = all.find((e: any) => e.id === eventId);
+          if (entry) entry.title = newTitle;
+          document.querySelectorAll(`[data-event="${eventId}"]`).forEach((el) => {
+            if (el.classList.contains("cal-chip")) {
+              const t = el.textContent ?? "";
+              const i = t.indexOf(" - ");
+              el.textContent = i >= 0 ? `${t.slice(0, i + 3)}${newTitle}` : newTitle;
+              el.setAttribute("title", newTitle);
+            } else if (el.classList.contains("event__title")) {
+              el.textContent = newTitle;
+            } else if (el.classList.contains("cal-agenda__item")) {
+              const t = el.querySelector(".cal-agenda__title");
+              if (t) t.textContent = newTitle + (t.textContent?.includes("🔒") ? " 🔒" : "");
+            } else if (el.classList.contains("event__thumb")) {
+              el.setAttribute("aria-label", newTitle);
+            }
+          });
+          const modal = document.getElementById(`event-${eventId}`);
+          const h2 = modal?.querySelector("h2");
+          if (h2) h2.textContent = newTitle;
+          modal?.setAttribute("aria-label", newTitle);
+          const del = modal?.querySelector<HTMLElement>("[data-delete-event]");
+          if (del) del.dataset.title = newTitle;
+          actionFeedback(null, "Event saved.");
+        } else {
+          actionFeedback(null, "Event created.");
+        }
       } catch (err) {
         errorEl.textContent = err instanceof Error ? err.message : "Save failed";
         errorEl.hidden = false;
@@ -354,12 +515,18 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
     document.querySelectorAll("[data-delete-event]").forEach((b) =>
       b.addEventListener("click", async () => {
         const el = b as HTMLElement;
-        if (!confirm(`Delete “${el.dataset.title}”? The event and its RSVPs are deleted.`)) return;
+        const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
+        if (!(await confirmDialog({ title: `Delete “${el.dataset.title}”?`, body: "The event and its RSVPs are deleted.", confirmLabel: "Delete event", danger: true }))) return;
+        const delBtn = b as HTMLButtonElement;
+        if (delBtn.disabled) return;
+        delBtn.disabled = true;
         try {
           await callEvents({ action: "delete", id: el.dataset.deleteEvent });
-          location.reload();
+          removeEventNodes(el.dataset.deleteEvent!);
+          actionFeedback(null, "Event deleted.");
         } catch (err) {
-          alert(err instanceof Error ? err.message : "Delete failed");
+          delBtn.disabled = false;
+          actionFeedback(null, err instanceof Error ? err.message : "Delete failed");
         }
       }));
   }
@@ -370,14 +537,17 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
   .cal-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; gap: 12px; }
   .cal-head__left { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .cal-today { font-size: 13.5px; font-weight: 650; color: inherit; text-decoration: none; padding: 6px 16px; border-radius: 999px; background: color-mix(in srgb, currentColor 9%, transparent); }
-  .cal-add { font-size: 13.5px; font-weight: 700; color: #1c1a18; text-decoration: none; padding: 6px 14px; border-radius: 999px; background: #f5c518; }
+  .cal-add { font-size: 13.5px; font-weight: 700; color: #1c1a18; text-decoration: none; padding: 6px 14px; border-radius: 999px; background: var(--color-highlight); }
   .cal-head__center { display: flex; flex-direction: column; align-items: center; gap: 2px; }
   .cal-month { display: flex; align-items: center; gap: 14px; font-size: 17px; }
-  .cal-month a { color: inherit; text-decoration: none; font-size: 20px; line-height: 1; opacity: 0.7; padding: 2px 4px; }
+  .cal-month { min-width: 0; }
+  .cal-month strong { text-align: center; }
+  .cal-month a { color: inherit; text-decoration: none; font-size: 20px; line-height: 1; opacity: 0.7; padding: 2px 4px; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; box-sizing: border-box; }
   .cal-month a:hover { opacity: 1; }
   .cal-tz { font-size: 12px; opacity: 0.6; min-height: 15px; }
   .cal-toggle { justify-self: end; display: inline-flex; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 9px; overflow: hidden; }
-  .cal-toggle a { display: grid; place-items: center; width: 38px; height: 32px; color: inherit; opacity: 0.65; }
+  .cal-toggle { flex: none; }
+  .cal-toggle a { display: grid; place-items: center; width: 44px; height: 44px; color: inherit; opacity: 0.65; }
   .cal-toggle a.is-on { background: color-mix(in srgb, currentColor 12%, transparent); opacity: 1; }
   .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: 14px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-left: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
   .cal-dow { font-size: 12.5px; font-weight: 700; padding: 8px 10px; border-right: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
@@ -398,26 +568,27 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
     .cal-chip { font-size: 10px; padding: 1px 3px; }
     .cal-dow { padding: 6px 4px; font-size: 11px; }
   }
-  .empty { opacity: 0.65; margin: 18px 2px 4px; }
+  .cm-empty { margin: 18px 2px 4px; } /* opacity: .cm-empty primitive (D4) */
   .up-list { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
-  .event { display: flex; gap: 16px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 14px; align-items: center; }
+  .event { display: flex; gap: 16px; padding: 14px; align-items: center; } /* border/radius: .cm-card primitive */
   .event__thumb { position: relative; flex: 0 0 132px; aspect-ratio: 16 / 10; border: 0; padding: 0; border-radius: 10px; overflow: hidden; cursor: pointer; background: color-mix(in srgb, #3f5244 18%, transparent); color: inherit; font: inherit; }
   .event__thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .event__thumb-fallback { display: grid; place-items: center; height: 100%; font-weight: 700; font-size: 13px; padding: 8px; text-align: center; }
-  .event__lock { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 5px; align-items: center; justify-content: center; background: rgba(20,18,16,0.62); color: #fff; font-size: 12.5px; font-weight: 750; padding: 8px; text-align: center; }
   .event__main { min-width: 0; flex: 1; }
   .event__when { margin: 0; font-size: 13px; opacity: 0.65; }
   .event__title { background: none; border: 0; padding: 0; margin-top: 2px; cursor: pointer; font: inherit; font-size: 16.5px; font-weight: 700; color: inherit; text-align: left; }
   .event__meta { margin: 4px 0 0; font-size: 13.5px; opacity: 0.7; }
   @media (max-width: 640px) { .event__thumb { flex-basis: 92px; } }
   .event__actions { display: flex; gap: 8px; align-items: center; margin-top: 14px; flex-wrap: wrap; }
-  .rsvp { font: inherit; font-size: 13.5px; font-weight: 650; padding: 6px 2px; cursor: pointer; background: none; color: inherit; opacity:.75; border: 0; }
+  .rsvp { font: inherit; font-size: 13.5px; font-weight: 650; padding: 6px 10px; min-height: 44px; display: inline-flex; align-items: center; box-sizing: border-box; cursor: pointer; background: none; color: inherit; opacity:.75; border: 0; }
   .rsvp--on { opacity:1; text-decoration:underline; text-underline-offset:4px; text-decoration-thickness:2px; }
   .rsvp:disabled { opacity: 0.55; cursor: wait; }
   @media (prefers-reduced-motion: reduce) { .rsvp { transition: none; } }
-  .join-link { font-size: 13.5px; font-weight: 650; color: inherit; }
-  .event-modal { margin: auto; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 0 0 24px; width: min(480px, calc(100vw - 32px)); position: relative; overflow: hidden; }
-  .event-modal::backdrop { background: rgba(20,18,16,0.55); }
+  .join-link { font-size: 13.5px; font-weight: 650; color: inherit; display: inline-flex; align-items: center; min-height: 44px; padding: 6px 10px; box-sizing: border-box; }
+  .event-modal { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 0; width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); height: fit-content; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+  .add-cal__menu{position:relative;z-index:3}.event-admin{position:relative;z-index:3}.event-modal__foot { position: relative; z-index: 2; background: var(--color-bg, #fbf9f5); padding-bottom: 24px; }
+  .event-modal::backdrop { background: var(--scrim); }
+  .event-modal__cover-wrap { position: relative; }
   .event-modal__cover { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; }
   .event-modal h2 { margin: 18px 24px 0; font-size: 21px; }
   .event-modal__when { margin: 10px 24px 0; font-size: 14.5px; font-weight: 650; display: flex; flex-direction: column; gap: 1px; }
@@ -427,28 +598,82 @@ const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_u
   .event-modal .event__actions { margin-left: 24px; margin-right: 24px; }
   .event-modal__close { position: absolute; top: 12px; right: 12px; z-index: 1; width: 34px; height: 34px; border-radius: 50%; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; cursor: pointer; }
   .add-cal { margin: 18px 24px 0; position: relative; }
-  .add-cal summary { list-style: none; cursor: pointer; text-align: center; padding: 12px; border-radius: 9px; background: #175cd3; color: #fff; font-weight: 750; font-size: 13px; letter-spacing: 0.04em; }
+  .add-cal summary { list-style: none; cursor: pointer; text-align: center; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; box-sizing: border-box; padding: 12px; border-radius: 9px; background: #175cd3; color: #fff; font-weight: 750; font-size: 13px; letter-spacing: 0.04em; }
   .add-cal summary::-webkit-details-marker { display: none; }
   .add-cal__menu { display: flex; flex-direction: column; margin-top: 6px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 9px; overflow: hidden; }
-  .add-cal__menu a { padding: 10px 14px; color: inherit; text-decoration: none; font-size: 14px; font-weight: 600; }
+  .add-cal__menu a { padding: 10px 14px; min-height: 44px; display: flex; align-items: center; box-sizing: border-box; color: inherit; text-decoration: none; font-size: 14px; font-weight: 600; }
   .add-cal__menu a:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
-  .locked-modal__cta { display: block; margin: 20px 24px 0; padding: 12px; border-radius: 8px; background: #f5c518; color: #1c1a18; font-weight: 750; font-size: 13px; letter-spacing: 0.04em; text-align: center; text-decoration: none; }
+  .locked-modal__cta { display: flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; margin: 20px 24px 0; padding: 12px; border-radius: 8px; background: var(--color-highlight); color: #1c1a18; font-weight: 750; font-size: 13px; letter-spacing: 0.04em; text-align: center; text-decoration: none; }
 
   .cal-add { border: 0; cursor: pointer; font: inherit; }
   .event-admin { display: flex; gap: 8px; margin: 16px 24px 0; }
-  .event-admin__btn { font: inherit; font-size: 13.5px; font-weight: 650; padding: 6px 2px; cursor: pointer; background: none; color: inherit; opacity:.75; border: 0; }
+  .event-admin__btn { font: inherit; font-size: 13.5px; font-weight: 650; padding: 6px 10px; min-height: 44px; display: inline-flex; align-items: center; box-sizing: border-box; cursor: pointer; background: none; color: inherit; opacity:.75; border: 0; }
   .event-admin__btn--danger { color: #d92d20; border-color: color-mix(in srgb, #d92d20 45%, transparent); }
-  .event-editor { margin: auto; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 24px; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); overflow: auto; position: relative; box-sizing: border-box; }
-  .event-editor::backdrop { background: rgba(20,18,16,0.55); }
+  .event-editor { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 24px; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); overflow-y: auto; overscroll-behavior: contain; height: fit-content; }
+  .event-editor::backdrop { background: var(--scrim); }
   .event-editor h2 { margin: 0 0 16px; font-size: 20px; }
   .event-editor form[data-editor-form] { display: flex; flex-direction: column; gap: 12px; }
   .event-editor label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 650; }
   .event-editor input, .event-editor select, .event-editor textarea { font: inherit; font-weight: 400; padding: 9px 11px; border-radius: 9px; border: 1px solid color-mix(in srgb, currentColor 24%, transparent); background: transparent; color: inherit; box-sizing: border-box; width: 100%; }
   .event-editor__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  @media (max-width: 560px) { .event-editor__grid { grid-template-columns: 1fr; } }
+  @media (max-width: 640px) { .event-editor__grid { grid-template-columns: 1fr; } }
   .event-editor__error { margin: 0; color: #d92d20; font-size: 13.5px; }
-  .event-editor__foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
-  .event-editor__save { font: inherit; font-size: 13.5px; font-weight: 700; padding: 8px 18px; border-radius: 999px; border: 0; cursor: pointer; background: #3f5244; color: #fbf9f5; }
+  .event-editor__foot { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 4px; padding: 12px 0; background: var(--color-bg, #fbf9f5); }
+  .event-editor__save { font: inherit; font-size: 13.5px; font-weight: 700; min-height: 44px; display: inline-flex; align-items: center; box-sizing: border-box; padding: 8px 18px; border-radius: 999px; border: 0; cursor: pointer; background: #3f5244; color: #fbf9f5; }
   .event-editor__save:disabled { opacity: 0.55; cursor: wait; }
-@media(max-width:640px){.cal-toggle a{width:44px;height:44px}.cal-month a{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px}.cal-today,.cal-add{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.cal-chip{min-height:28px;padding:4px 3px}.cal-cell{min-height:72px}.event{flex-direction:column;align-items:stretch}.event__thumb{flex-basis:auto;width:100%}.event-modal,.event-editor{width:calc(100vw - 24px);max-height:calc(100dvh - 24px);overflow-y:auto}.event-modal__close{width:44px;height:44px}}
+@media(max-width:640px){.cal-toggle a{width:44px;height:44px}.cal-month a{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px}.cal-today,.cal-add{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.event{gap:12px;padding:12px;align-items:flex-start}.event__thumb{flex:0 0 92px}.event__title{overflow-wrap:anywhere}.event-modal__close{width:44px;height:44px}.event-editor__foot button{min-height:44px}}
+
+  .cal-agenda { display: none; }
+  @media (max-width: 640px) {
+    .cal-head { grid-template-columns: 1fr auto; }
+    .cal-head__center { order: 3; grid-column: 1 / -1; align-items: center; }
+    /* M5: unlabeled dot grid above the readable agenda helps no one
+       on phone -- agenda only; grid returns >640. */
+    .cal-grid { display: none; }
+    .cal-agenda { display: block; margin-top: 16px; }
+    .cal-agenda h3 { margin: 0 0 8px; font-size: 15px; }
+    .cal-agenda__item { display: flex; flex-direction: column; gap: 1px; width: 100%; min-height: var(--control-h-sm,44px); box-sizing: border-box; text-align: left; padding: 9px 2px; border: 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); background: none; color: inherit; font: inherit; cursor: pointer; }
+    .cal-agenda__when { font-size: 12.5px; opacity: 0.65; }
+    .cal-agenda__title { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
+  }
+  @media (max-width: 1024px) {
+    /* M5: head is 3 columns on tablet; 2-row head only <=640. */
+    .cal-head { gap: 8px; }
+    .cal-head__center { min-width: 0; }
+    .cal-month { max-width: 100%; font-size: 15.5px; gap: 6px; white-space: nowrap; }
+    .cal-today, .cal-add { padding: 6px 12px; white-space: nowrap; }
+    /* P2: close button is a 44px circle, not a 34x44 oval, on tablet. */
+    .event-modal__close { width: 44px; height: 44px; min-height: 44px; }
+  }
+  @media (max-width: 640px) {
+    /* P2: event sheet respects safe areas on phone. */
+    .event-modal, .event-editor { position: fixed; left: 0; right: 0; bottom: 0; top: auto; margin: 0; width: 100vw; max-width: 100vw; max-height: calc(100dvh - max(12px, env(safe-area-inset-top, 0px))); border-radius: 16px 16px 0 0; overflow-y: auto; }
+    .event-modal__foot { padding-bottom: max(24px, calc(12px + env(safe-area-inset-bottom, 0px))); }
+    .event-editor { padding-bottom: max(24px, calc(12px + env(safe-area-inset-bottom, 0px))); }
+  }
+  @media (max-width: 360px) {
+    .cal-card { padding: 8px; }
+    .cal-month { font-size: 13.5px; gap: 2px; }
+    .cal-head { gap: 4px; }
+  }
+  /* N4: tablet chip was ~20px (excluded from the 44px rule) yet is
+     the only way to open an event at 641-1024. 34px + padding is
+     tappable without breaking the month grid (44px would).
+     .cal-grid prefix outranks the layout min-height:0 exclusion. */
+  @media (min-width: 641px) and (max-width: 1024px) {
+    .cal-grid .cal-chip { display: flex; align-items: center; min-height: 34px; padding: 6px 7px; box-sizing: border-box; }
+    .cal-cell { min-height: 118px; }
+  }
+  /* U3 density: card tokens; event title is a text link (shares its
+     card row, no forced 44px); timezone line drops on phone -- each
+     event still carries its own time. */
+  .cal-card { padding: var(--card-pad,20px); }
+  .up-list { gap: var(--card-gap,12px); }
+  .event { padding: var(--card-pad,20px); }
+  .event__title { min-height: 0; }
+  @media (max-width: 640px) {
+    .cal-card { padding: var(--card-pad,16px); }
+    .cal-tz { display: none; }
+  }
+  @media (max-width: 360px) { .cal-card { padding: var(--card-pad,12px); } }
 </style>

@@ -1,85 +1,183 @@
 ---
 import Base from "../../layouts/Base.astro";
 import type { Community } from "../../../plugins/community/src/rules";
-interface Props { community: Community; heading: string; switchLabel: string; switchHref: string; mode?: "sign-in" | "sign-up"; }
-const { community, heading, switchLabel, switchHref, mode = "sign-in" } = Astro.props;
-const isSignUp = mode === "sign-up";
+import BackButton from "./BackButton.astro";
+// One sign-in door (S1): no mode, no switch link. The same card serves
+// new and returning people. Cutover (Tahap 5): when the member door is
+// enabled (MEMBER_AUTH_ENABLED=1, staging first) Google + magic link
+// go through Better Auth (/api/auth/*, callback back to this sign-in
+// page so intent landing runs in one place); flag off keeps the legacy
+// EmDash door byte-identical (email asks BOTH EmDash endpoints).
+// A `notice` turns the card into a plain message (join confirmation,
+// suspended, paused) with no auth form.
+import { COMMUNITY_PATH } from "../../../plugins/community/src/constants";
+interface Props {
+  community: Community; heading?: string; notice?: string;
+  memberAuth?: boolean; turnstileSiteKey?: string | null;
+}
+const { community, heading = "Sign in", notice, memberAuth = false, turnstileSiteKey = null } = Astro.props;
+const callbackURL = `${COMMUNITY_PATH}/sign-in`;
 ---
-<Base title={`${heading} | ${community.name}`} chrome={false}>
-  <p class="auth__back"><a href="/">← ilhamsafari.com</a></p>
+<Base title={`${heading} | ilhamsafari.com`} chrome={false}>
+  <p class="auth__back"><BackButton href="/" label="Back to ilhamsafari.com" /></p>
   <section class="auth">
     <div class="auth__card">
       {community.cover_url && <img class="auth__cover" src={community.cover_url} alt="" width="800" height="450" />}
       <div class="auth__body">
-        <p class="auth__brand">{community.name}</p>
+        <p class="auth__brand">ilhamsafari.com</p>
         <h1 class="auth__heading">{heading}</h1>
+        {notice && <p class="auth__notice">{notice}</p>}<slot />{!notice && (<>
+        <p class="auth__sub">New here? Continue with Google or an email link and we will create your account. Already have an account? This same door signs you in.</p>
+        {memberAuth ? (
+        <button type="button" class="auth__google" data-google-signin data-callback={callbackURL}>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.66-.22-2.45H12v4.64h6.45a5.52 5.52 0 0 1-2.4 3.58v2.97h3.88c2.27-2.09 3.57-5.16 3.57-8.74z"/><path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.94-2.91l-3.88-2.97c-1.08.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.96H1.29v3.07A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.29 14.31a7.2 7.2 0 0 1 0-4.62V6.62H1.29a12 12 0 0 0 0 10.76l4-3.07z"/><path fill="#EA4335" d="M12 4.73c1.76 0 3.35.61 4.6 1.8l3.42-3.42A11.98 11.98 0 0 0 1.29 6.62l4 3.07C6.23 6.84 8.88 4.73 12 4.73z"/></svg>
+          Continue with Google
+        </button>
+        ) : (
         <a class="auth__google" href="/_emdash/api/auth/oauth/google">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.66-.22-2.45H12v4.64h6.45a5.52 5.52 0 0 1-2.4 3.58v2.97h3.88c2.27-2.09 3.57-5.16 3.57-8.74z"/><path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.94-2.91l-3.88-2.97c-1.08.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.96H1.29v3.07A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.29 14.31a7.2 7.2 0 0 1 0-4.62V6.62H1.29a12 12 0 0 0 0 10.76l4-3.07z"/><path fill="#EA4335" d="M12 4.73c1.76 0 3.35.61 4.6 1.8l3.42-3.42A11.98 11.98 0 0 0 1.29 6.62l4 3.07C6.23 6.84 8.88 4.73 12 4.73z"/></svg>
           Continue with Google
         </a>
+        )}
         <div class="auth__divider" aria-hidden="true"><span>or</span></div>
-        <form class="auth__email" data-magic-form data-mode={mode}>
+        <form class="auth__email" data-magic-form data-member-auth={memberAuth ? "1" : "0"} data-callback={callbackURL}>
           <label class="auth__label" for="auth-email">Email</label>
           <input id="auth-email" name="email" type="email" required autocomplete="email" placeholder="you@example.com" />
-          {isSignUp && <p class="auth__hint">Email sign-up works for allowed domains (such as Gmail). If yours is allowed, you'll get a verification email to create your account.</p>}
-          <button type="submit">{isSignUp ? "Send sign-up link" : "Send sign-in link"}</button>
+          {memberAuth && turnstileSiteKey && (
+            <div class="cf-turnstile" data-sitekey={turnstileSiteKey}></div>
+          )}
+          <button type="submit">Send sign-in link</button>
+          {!memberAuth && <p class="auth__passkey">New here and using email? The link will ask you to create a passkey to finish setting up your account.</p>}
           <p class="auth__status" data-magic-status role="status" aria-live="polite"></p>
         </form>
         <p class="auth__legal">By continuing you agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.</p>
-        <a class="auth__switch" href={switchHref}>{switchLabel}</a>
+        </>)}
       </div>
     </div>
   </section>
+  {memberAuth && turnstileSiteKey && (
+    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer is:inline></script>
+  )}
   <script>
     const form = document.querySelector("[data-magic-form]") as HTMLFormElement | null;
+    const memberAuth = form?.dataset.memberAuth === "1";
+    const callbackURL = form?.dataset.callback || "";
+    const googleBtn = document.querySelector("[data-google-signin]") as HTMLButtonElement | null;
+    googleBtn?.addEventListener("click", async () => {
+      googleBtn.disabled = true;
+      try {
+        const res = await fetch("/api/auth/sign-in/social", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider: "google", callbackURL,
+            errorCallbackURL: `${callbackURL}?error=google` }),
+        });
+        const data = await res.json().catch(() => null) as { url?: string } | null;
+        if (res.ok && data?.url) { window.location.href = data.url; return; }
+        throw new Error("google sign-in unavailable");
+      } catch {
+        googleBtn.disabled = false;
+        const st = document.querySelector("[data-magic-status]");
+        if (st) st.textContent = "Google sign-in could not start. Try the email link below.";
+      }
+    });
     const status = document.querySelector("[data-magic-status]");
     form?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = form.querySelector("button") as HTMLButtonElement;
       const email = new FormData(form).get("email");
       btn.disabled = true; if (status) status.textContent = "Sending…";
-      const signUp = form.dataset.mode === "sign-up";
-      try {
-        const res = await fetch(signUp ? "/_emdash/api/auth/signup/request" : "/_emdash/api/auth/magic-link/send", {
+      if (memberAuth) {
+        // Better Auth magic link: one endpoint for new + returning
+        // (disableSignUp=false), Turnstile token in x-captcha-response
+        // (captcha plugin gates /sign-in/magic-link). Callback returns
+        // to this page; intent landing runs server-side there.
+        const captcha = form.querySelector<HTMLInputElement>(
+          '[name="cf-turnstile-response"]')?.value ?? "";
+        const res = await fetch("/api/auth/sign-in/magic-link", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-          body: JSON.stringify({ email }),
-        });
-        // Native signup response is deliberately generic (anti-enumeration):
-        // never promise an email — state the condition honestly.
-        if (status) status.textContent = res.ok
-          ? signUp
-            ? "If your email domain is allowed, you'll receive a verification email to finish creating your account."
-            : "Check your inbox for the sign-in link."
-          : "Could not send the link. Try Google instead.";
-      } catch { if (status) status.textContent = "Could not send the link. Try Google instead."; }
+          headers: { "Content-Type": "application/json",
+            ...(captcha ? { "x-captcha-response": captcha } : {}) },
+          body: JSON.stringify({ email, callbackURL,
+            newUserCallbackURL: callbackURL,
+            errorCallbackURL: `${callbackURL}?error=magic-link` }),
+        }).catch(() => null);
+        if (status) status.textContent = res?.ok
+          ? "If this email can be used, a link is on its way — check your inbox and spam. It works for 15 minutes."
+          : "Could not send the link. Complete the verification check if shown, wait a few minutes and try again, or continue with Google.";
+        btn.disabled = false;
+        return;
+      }
+      // One door, both endpoints: magic-link/send mails existing
+      // accounts, signup/request mails new ones; the other stays
+      // silent. Both answer generically, so the copy below neither
+      // promises a mail nor reveals whether the account exists.
+      const send = (path: string) => fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+        body: JSON.stringify({ email }),
+      });
+      const results = await Promise.allSettled([
+        send("/_emdash/api/auth/magic-link/send"),
+        send("/_emdash/api/auth/signup/request"),
+      ]);
+      const accepted = results.some((r) => r.status === "fulfilled" && r.value.ok);
+      if (status) status.textContent = accepted
+        ? "If this email can be used, a link is on its way — check your inbox and spam. It works for 15 minutes."
+        : "Could not send the link. Wait a few minutes and try again, or continue with Google.";
       btn.disabled = false;
     });
   </script>
 </Base>
 <style>
-  .auth__back{max-width:1240px;margin:0 auto;padding:18px 20px 0;font-size:13.5px;font-weight:600}
-  .auth__back a{color:inherit;opacity:.65;text-decoration:none}
-  .auth{display:grid;place-items:start center;padding:56px 20px 96px}
-  .auth__card{width:100%;max-width:400px;border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:16px;overflow:hidden}
-  .auth__cover{width:100%;aspect-ratio:16/9;object-fit:cover;display:block}
-  .auth__body{display:flex;flex-direction:column;gap:16px;padding:28px}
-  .auth__brand{margin:0;font-size:12px;font-weight:650;letter-spacing:.09em;text-transform:uppercase;opacity:.55}
-  .auth__heading{margin:-8px 0 4px;font-size:28px;font-weight:650;letter-spacing:-.02em}
-  .auth__google{display:flex;align-items:center;justify-content:center;gap:10px;height:46px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:10px;font-size:15px;font-weight:550;color:inherit;text-decoration:none}
+  /* Fit-to-viewport auth: this page has one job (click a button), so the
+     whole card must sit inside 100dvh on phone and desktop — no scroll
+     to reach Google / email actions. Compact by default; roomier only
+     when the viewport is tall enough to afford it. */
+  .auth__back{max-width:1240px;margin:0 auto;padding:8px 20px 0;font-size:13.5px;font-weight:600}
+  .auth__back :global(.back-btn){width:44px;height:44px;min-width:44px;min-height:44px}
+  .auth{display:grid;place-items:center;padding:12px 20px 20px;box-sizing:border-box}
+  .auth__card{width:100%;max-width:min(400px,calc(100vw - 24px));box-sizing:border-box;border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:16px;overflow:hidden}
+  .auth__cover{width:100%;height:96px;object-fit:cover;display:block}
+  .auth__body{display:flex;flex-direction:column;gap:10px;padding:20px 24px}
+  .auth__brand{margin:0;font-size:11.5px;font-weight:650;letter-spacing:.09em;text-transform:uppercase;opacity:.55}
+  .auth__heading{margin:-4px 0 0;font-size:26px;font-weight:650;letter-spacing:-.02em;overflow-wrap:anywhere}
+  .auth__notice{margin:0;font-size:14.5px;line-height:1.55;overflow-wrap:anywhere}
+  .auth__google{display:flex;width:100%;font:inherit;background:transparent;cursor:pointer;align-items:center;justify-content:center;gap:10px;min-height:46px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:10px;font-size:15px;font-weight:550;color:inherit;text-decoration:none}
   .auth__google:hover{background:color-mix(in srgb,currentColor 5%,transparent)}
-  .auth__divider{display:flex;align-items:center;gap:12px;opacity:.5;font-size:12px;text-transform:uppercase;letter-spacing:.08em}
+  .auth__divider{display:flex;align-items:center;gap:12px;opacity:.5;font-size:11.5px;text-transform:uppercase;letter-spacing:.08em}
   .auth__divider::before,.auth__divider::after{content:"";flex:1;height:1px;background:currentColor;opacity:.25}
-  .auth__email{display:flex;flex-direction:column;gap:8px}
+  .auth__email{display:flex;flex-direction:column;gap:7px}
   .auth__label{font-size:13px;font-weight:600}
-  .auth__email input{height:46px;padding:0 14px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:10px;background:transparent;color:inherit;font:inherit}
-  .auth__email button{height:46px;border:0;border-radius:10px;background:#f5c518;color:#1c1a18;font:inherit;font-weight:650;cursor:pointer}
+  .auth__email input{height:44px;padding:0 14px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:10px;background:transparent;color:inherit;font:inherit}
+  .auth__email button{min-height:44px;border:0;border-radius:10px;background:var(--color-highlight);color:#1c1a18;font:inherit;font-weight:650;cursor:pointer}
   .auth__email button:disabled{opacity:.6}
-  .auth__hint{margin:0;font-size:12.5px;opacity:.65;line-height:1.45}
-  .auth__status{margin:0;font-size:13.5px;min-height:1em}
-  .auth__legal{margin:0;font-size:12.5px;opacity:.65;text-align:center}
-  .auth__legal a{color:inherit}
-  .auth__switch{font-size:14px;color:inherit;opacity:.7;text-decoration:none;text-align:center}
-  .auth__switch:hover{opacity:1;text-decoration:underline;text-underline-offset:4px}
-@media(max-width:640px){.auth{padding:28px 14px 64px}.auth__body{padding:22px 18px}.auth__email input{font-size:16px}.auth__switch,.auth__back a{display:inline-flex;align-items:center;min-height:44px}}
+  .auth__status{margin:0;font-size:13.5px}
+  .auth__status:empty{display:none}
+  .auth__legal{margin:0;font-size:12px;opacity:.65;text-align:center}
+  .auth__legal a{color:inherit;position:relative}
+  .auth__legal a::after{content:"";position:absolute;inset:-14px -4px}
+  .auth__sub{margin:0;font-size:14px;line-height:1.55;opacity:.75}
+  .auth__passkey{margin:0;font-size:12.5px;line-height:1.5;opacity:.65}
+  @media(max-width:640px){
+    .auth{padding:8px 12px 16px}
+    .auth__cover{height:72px}
+    .auth__body{padding:18px;gap:9px}
+    .auth__heading{font-size:24px}
+    .auth__email input{font-size:16px}
+  }
+  /* Tall viewports can afford the roomier card. */
+  @media(min-height:900px){
+    .auth{padding:32px 20px 48px}
+    .auth__cover{height:160px}
+    .auth__body{padding:28px;gap:14px}
+    }
+  /* Short landscape phones: drop the cover, keep every action visible. */
+  @media(orientation:landscape) and (max-height:500px){
+    .auth__back{padding-top:4px}
+    .auth{padding:4px 20px 12px}
+    .auth__cover{display:none}
+      .auth__body{padding:14px 24px;gap:8px}
+    .auth__heading{font-size:22px}
+  }
 </style>

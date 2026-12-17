@@ -2,33 +2,40 @@
 // Leaderboards, Skool 1:1: no rail, self card + level ladder, three
 // period cards side by side (top 10, medals), points explainer modal.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { communityNotFound } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { fullDateTime } from "../../../../plugins/community/src/dates";
+import Avatar from "../../../components/community/Avatar.astro";
+import { avatarUrlFromIdentity } from "../../../../plugins/community/src/rules";
+import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { leaderboard, levelDistribution, levelUnlocks, memberLevel } from "../../../../plugins/community/src/gamification";
 import { LEVEL_THRESHOLDS, LEVEL_TITLES, actionLevelAllowed, canReadInside, pointsToLevel } from "../../../../plugins/community/src/rules";
-import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
 
+import { cacheControlFor } from "../../../../plugins/community/src/seo";
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return communityNotFound();
-const user = Astro.locals.user;
-const memberStatus = user ? await ensureMember(community.id, user) : null;
+if (!community) return communityUnavailable();
+const user = viewerUser(Astro.locals);
+Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
+const snapshot = await memberSnapshot(Astro.locals, community);
+const memberStatus = snapshot.status;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
-const [memberCount, dist, unlocks, me] = await Promise.all([
+const isActiveMember = snapshot.isActiveMember;
+// One wave: boards load with the rest; the level gate still decides
+// whether they render (below-gate viewers never see rankings).
+const [memberCount, dist, unlocks, me, week, month, all] = await Promise.all([
   countMembers(community.id),
   levelDistribution(),
   levelUnlocks().catch(() => ({} as Record<number, string[]>)),
   memberLevel(user?.id ?? null),
+  leaderboard("7d", 10),
+  leaderboard("30d", 10),
+  leaderboard("all", 10),
 ]);
-// Gate Stage 3: optional leaderboard minimum level (default off).
-// Staff bypass; below the gate rankings are not even fetched.
 const boardMin = community.leaderboard_min_level ?? 0;
 const boardAllowed = actionLevelAllowed(user?.role ?? 0, me.level, boardMin);
-const [week, month, all] = boardAllowed
-  ? await Promise.all([leaderboard("7d", 10), leaderboard("30d", 10), leaderboard("all", 10)])
-  : [[], [], []];
 // Action gates also open at their level: name them on the ladder.
 const ladderUnlocks: Record<number, string[]> = { ...unlocks };
 for (const [min, label] of [
@@ -38,26 +45,24 @@ for (const [min, label] of [
 ] as const) {
   if (min > 1) (ladderUnlocks[min] ??= []).push(label);
 }
-const initialsOf = (name: string) =>
-  (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 const myLevel = me.level;
 const toNext = me.toNext;
 const ringPct = me.pct;
 const boards = [
-  { title: "Leaderboard (7-day)", rows: week, plus: true },
-  { title: "Leaderboard (30-day)", rows: month, plus: true },
-  { title: "Leaderboard (all-time)", rows: all, plus: false },
+  { key: "7d", label: "7 days", title: "Leaderboard (7-day)", rows: week, plus: true },
+  { key: "30d", label: "30 days", title: "Leaderboard (30-day)", rows: month, plus: true },
+  { key: "all", label: "All time", title: "Leaderboard (all-time)", rows: all, plus: false },
 ];
-const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+const updated = fullDateTime(new Date().toISOString());
 ---
 
 <CommunityLayout title="Leaderboards" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="leaderboard" rail={false}>
-  <section class="top card">
+  <section class="top card cm-card">
     {user ? (
       <div class="self">
         <span class="ring" style={`background: conic-gradient(#2563eb ${ringPct}%, color-mix(in srgb, currentColor 14%, transparent) 0)`}>
-          <span class="self__avatar">{initialsOf(user.name ?? "Member")}<i>{myLevel}</i></span>
+          <Avatar name={user.name ?? "Member"} avatarUrl={avatarUrlFromIdentity(user)} size={70} level={myLevel} />
         </span>
         <div>
           <strong class="self__name">{user.name || "Member"}</strong>
@@ -75,23 +80,13 @@ const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "sho
         </div>
       </div>
     ) : (
-      <div class="self"><p class="self__next">Sign in to see your level.
+      <div class="self"><p class="self__next"><a href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/leaderboard`)}`}>Sign in</a> to see your level.
         <button type="button" class="help" id="points-help" aria-label="How points work">?</button></p></div>
     )}
-    <ol class="ladder">
-      {LEVEL_TITLES.map((title, i) => (
-        <li class:list={[{ "ladder--on": user && myLevel >= i + 1 }]}>
-          <span class="ladder__badge">{user && myLevel >= i + 1 ? i + 1 : "🔒"}</span>
-          <span class="ladder__main"><strong>Level {i + 1} - {title}</strong>
-            <small>{dist[i]}% of members{ladderUnlocks[i + 1]?.length
-              ? ` · Unlocks ${ladderUnlocks[i + 1].join(", ")}` : ""}</small></span>
-        </li>
-      ))}
-    </ol>
   </section>
-  <p class="updated">Last updated: {updated}</p>
+  <p class="updated">Live standings · {updated}</p>
   {!boardAllowed ? (
-    <section class="card gate-cta">
+    <section class="card cm-card gate-cta">
       <h2>Reach Level {boardMin} to see the leaderboards</h2>
       <p>You are Level {myLevel} with {me.points} points — {pointsToLevel(me.points, boardMin)} points to go.
         Earn points from likes on your posts, finished lessons, and approved quests.</p>
@@ -105,16 +100,27 @@ const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "sho
       </p>
     </section>
   ) : (
+  <div class="boards-wrap">
+    {/* U3 phone: one board at a time behind a segmented period
+        switch (radio + :has, no JS); desktop keeps all three. */}
+    <div class="board-seg" role="radiogroup" aria-label="Leaderboard period">
+      {boards.map((b) => (
+        <>
+          <input type="radio" name="board-period" id={`bp-${b.key}`} checked={b.key === "30d"} />
+          <label for={`bp-${b.key}`}>{b.label}</label>
+        </>
+      ))}
+    </div>
   <div class="boards">
     {boards.map((b) => (
-      <section class="card board">
+      <section class="card cm-card board" data-period={b.key}>
         <h2>{b.title}</h2>
-        {b.rows.length === 0 && <p class="empty">No points yet.</p>}
+        {b.rows.length === 0 && <p class="cm-empty">No points yet.</p>}
         <ol>
           {b.rows.map((r, i) => (
             <li class:list={[{ "row--me": user?.id === r.user_id }]}>
               <span class:list={["rank", i < 3 && `rank--${i + 1}`]}>{i + 1}</span>
-              <span class="avatar">{initialsOf(r.display_name)}</span>
+              <Avatar name={r.display_name} avatarUrl={r.avatar_url} size={34} />
               <span class="name">{r.display_name || "Member"}{r.is_owner === 1 && <span title="Owner"> 👑</span>}
                 {user?.id === r.user_id && <small class="you">You</small>}</span>
               <strong class="pts">{b.plus && r.points > 0 ? `+${r.points}` : r.points}</strong>
@@ -124,7 +130,23 @@ const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "sho
       </section>
     ))}
   </div>
+  </div>
   )}
+  {/* M5: ladder after the boards -- standings first, levels second.
+      U3: collapsed behind its title on phone, open on desktop. */}
+  <details class="card cm-card ladder-card" open>
+    <summary class="ladder-card__title">Levels</summary>
+    <ol class="ladder">
+      {LEVEL_TITLES.map((title, i) => (
+        <li class:list={[{ "ladder--on": user && myLevel >= i + 1 }]}>
+          <span class="ladder__badge">{user && myLevel >= i + 1 ? i + 1 : "🔒"}</span>
+          <span class="ladder__main"><strong>Level {i + 1} - {title}</strong>
+            <small>{dist[i]}% of members{ladderUnlocks[i + 1]?.length
+              ? ` · Unlocks ${ladderUnlocks[i + 1].join(", ")}` : ""}</small></span>
+        </li>
+      ))}
+    </ol>
+  </details>
   <dialog class="points" id="points-dialog" aria-label="How points work">
     <form method="dialog"><button class="points__close" aria-label="Close">✕</button></form>
     <h2>Points</h2>
@@ -140,29 +162,38 @@ const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "sho
 </CommunityLayout>
 
 <script>
+  // Ladder: open on desktop, collapsed on phone (user can expand).
+  const ladder = document.querySelector<HTMLDetailsElement>(".ladder-card");
+  const phoneMq = window.matchMedia("(max-width: 640px)");
+  const syncLadder = () => { if (ladder) ladder.open = !phoneMq.matches; };
+  syncLadder();
+  phoneMq.addEventListener("change", syncLadder);
   const dlg = document.getElementById("points-dialog") as HTMLDialogElement | null;
   document.getElementById("points-help")?.addEventListener("click", () => dlg?.showModal());
   dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
 </script>
 
 <style>
-  .card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 20px; }
-  .top { display: grid; grid-template-columns: minmax(220px, 1fr) 2fr; gap: 28px; align-items: center; }
-  @media (max-width: 760px) { .top { grid-template-columns: 1fr; } }
-  .self { display: flex; gap: 16px; align-items: center; }
+  .card { padding: var(--card-pad,20px); } /* border/radius: .cm-card primitive (D4) */
+  .top { display: block; }
+  .ladder-card { margin-top: 16px; }
+  .ladder-card__title { margin: 0; font-size: 16px; font-weight: 700; list-style: none; }
+  .ladder-card__title::-webkit-details-marker { display: none; }
+  .self { display: flex; gap: 16px; align-items: center; min-width: 0; }
+  .self > div { min-width: 0; }
   .ring { width: 88px; height: 88px; border-radius: 50%; display: grid; place-items: center; flex: none; }
-  .self__avatar { position: relative; width: 70px; height: 70px; border-radius: 50%; display: grid; place-items: center; font-size: 22px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); border: 3px solid var(--color-bg, #fbf9f5); }
-  .self__avatar i { position: absolute; right: -4px; bottom: -4px; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 12px; font-style: normal; display: grid; place-items: center; border: 2px solid var(--color-bg, #fff); }
-  .self__name { font-size: 18px; }
+  .self__name { font-size: 18px; overflow-wrap: anywhere; }
   .self__level { margin: 2px 0; color: #2563eb; font-weight: 650; font-size: 14.5px; }
   .self__next { margin: 0; font-size: 13.5px; opacity: 0.75; display: flex; align-items: center; gap: 6px; }
-  .help { width: 18px; height: 18px; border-radius: 50%; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); background: none; color: inherit; font-size: 11px; cursor: pointer; display: grid; place-items: center; padding: 0; }
-  .ladder { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(5, auto); grid-auto-flow: column; gap: 10px 28px; }
-  @media (max-width: 520px) { .ladder { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-flow: row; } }
+  .help { flex: none; width: 26px; height: 26px; min-height: 26px; aspect-ratio: 1; border-radius: 50%; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); background: none; color: inherit; font-size: 12px; cursor: pointer; display: grid; place-items: center; padding: 0; position: relative; }
+  .help::after { content: ""; position: absolute; inset: -9px; border-radius: 50%; }
+  .ladder { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(5, auto); grid-auto-flow: column; gap: 10px 28px; }
+  @media (max-width: 1024px) { .ladder { grid-template-columns: 1fr 1fr; gap: 10px 20px; } }
+  @media (max-width: 640px) { .ladder { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-flow: row; } }
   .ladder li { display: flex; gap: 12px; align-items: center; opacity: 0.55; }
   .ladder--on { opacity: 1; }
   .ladder__badge { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 750; font-size: 13px; background: color-mix(in srgb, currentColor 10%, transparent); flex: none; }
-  .ladder--on .ladder__badge { background: #f7ecc8; color: #1c1a18; }
+  .ladder--on .ladder__badge { background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface)); color: var(--color-text); }
   .ladder__main strong { display: block; font-size: 14.5px; }
   .ladder__main small { opacity: 0.65; font-size: 12.5px; }
   .self__bar { display: block; margin-top: 8px; height: 8px; border-radius: 999px; background: color-mix(in srgb, currentColor 14%, transparent); overflow: hidden; max-width: 260px; }
@@ -174,28 +205,45 @@ const updated = new Date().toLocaleString("en-GB", { day: "numeric", month: "sho
   .gate-cta__actions a { padding: 10px 18px; min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; border-radius: 8px; background: #3f5244; color: #fbf9f5; font-weight: 650; font-size: 14px; text-decoration: none; }
   .updated { font-size: 12.5px; font-style: italic; opacity: 0.6; margin: 12px 2px 16px; }
   .boards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; align-items: start; }
-  @media (max-width: 900px) { .boards { grid-template-columns: 1fr; } }
+  @media (max-width: 1024px) { .boards { grid-template-columns: 1fr 1fr; } .boards > .board:last-child { grid-column: 1 / -1; } .points__close { width: 44px; height: 44px; min-height: 44px; } }
+  @media (max-width: 640px) { .boards { grid-template-columns: 1fr; } .boards > .board:last-child { grid-column: auto; } }
   .board h2 { margin: 0 0 14px; font-size: 16px; }
   .board ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-  .board li { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 10px; }
-  .row--me { background: #f7ecc8; color: #1c1a18; }
+  .board li { display: flex; align-items: center; gap: 10px; min-height: 44px; box-sizing: border-box; padding: 7px 8px; border-radius: 10px; }
+  .row--me { background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface)); color: var(--color-text); }
   .rank { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 750; font-size: 13px; opacity: 0.65; flex: none; }
-  .rank--1 { background: #f5c518; color: #1c1a18; opacity: 1; }
+  .rank--1 { background: var(--color-highlight); color: #1c1a18; opacity: 1; }
   .rank--2 { background: #c9ccd1; color: #1c1a18; opacity: 1; }
   .rank--3 { background: #d99a5c; color: #1c1a18; opacity: 1; }
-  .avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); flex: none; }
   .name { flex: 1; min-width: 0; font-weight: 650; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .you { margin-left: 6px; font-size: 11px; font-weight: 750; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.65; }
   .pts { color: #2563eb; font-size: 14.5px; }
   .row--me .pts { color: #1d4ed8; }
-  .empty { opacity: 0.65; }
-  .points { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 26px; width: min(420px, calc(100vw - 32px)); position: fixed; inset: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 32px); overflow-y: auto; }
-  .points::backdrop { background: rgba(20,18,16,0.55); }
+  .points { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 26px; width: min(420px, calc(100vw - 32px)); height: fit-content; max-height: calc(100dvh - 32px); overflow-y: auto; }
+  .points::backdrop { background: var(--scrim); }
   .points h2 { margin: 0 0 10px; font-size: 20px; }
   .points p { line-height: 1.55; font-size: 14.5px; }
   .points ul { list-style: none; margin: 14px 0; padding: 0; }
   .points li { display: flex; justify-content: space-between; padding: 7px 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); font-size: 14px; }
   .points__close { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; cursor: pointer; }
   .points__ok { width: 100%; padding: 11px; border: 0; border-radius: 9px; background: color-mix(in srgb, currentColor 12%, transparent); color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
-@media(max-width:640px){.boards{gap:12px}.ladder{gap:8px}}
+@media(max-width:640px){.boards{gap:var(--card-gap,12px)}.ladder{gap:8px}.points{width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}.points__close{width:44px;height:44px}.card{padding:var(--card-pad,16px)}.self{gap:12px}.ring{width:72px;height:72px}.ring :global(.cavatar){width:56px !important;height:56px !important;font-size:19px !important}}
+  /* U3 segmented board (phone only) + ladder collapse affordance. */
+  .board-seg { display: none; }
+  @media (min-width: 641px) { .ladder-card__title { pointer-events: none; } }
+  @media (max-width: 640px) {
+    .board-seg { position: relative; display: flex; gap: 4px; padding: 4px; margin-bottom: var(--card-gap,12px); border-radius: 999px; background: color-mix(in srgb, currentColor 8%, transparent); }
+    .board-seg input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+    .board-seg label { flex: 1; display: grid; place-items: center; min-height: var(--control-h-sm,44px); border-radius: 999px; font-size: 13px; font-weight: 650; opacity: 0.65; cursor: pointer; }
+    .board-seg input:checked + label { background: var(--color-surface,#fff); color: var(--color-text); opacity: 1; box-shadow: 0 1px 4px rgb(0 0 0/.12); }
+    .board-seg input:focus-visible + label { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+    .boards .board { display: none; }
+    .boards-wrap:has(#bp-7d:checked) .board[data-period="7d"],
+    .boards-wrap:has(#bp-30d:checked) .board[data-period="30d"],
+    .boards-wrap:has(#bp-all:checked) .board[data-period="all"] { display: block; }
+    .board h2 { display: none; }
+    .ladder-card__title { display: flex; align-items: center; justify-content: space-between; min-height: var(--control-h-sm,44px); cursor: pointer; }
+    .ladder-card__title::after { content: "▾"; opacity: 0.55; }
+    .ladder-card[open] .ladder-card__title::after { content: "▴"; }
+  }
 </style>

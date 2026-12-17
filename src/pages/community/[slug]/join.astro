@@ -1,64 +1,187 @@
 ---
+// NOT an auth door, and no longer a confirmation screen (Henry,
+// 2026-12-17: sign-in IS joining, no second confirm). Anonymous
+// visitors (old /join links from invite/referral/plan emails and
+// bookmarks) keep their full intent and are sent to the one Sign in
+// door. Signed-in arrivals auto-process here — membership, invite
+// redemption, referral attribution — and redirect onward. The form
+// below renders only for states that genuinely need a decision:
+// left (deliberate rejoin), raid Turnstile, invite-only, banned.
 import AuthCard from "../../../components/community/AuthCard.astro";
-import { communityNotFound } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { viewerUser } from "../../../lib/identity";
+import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { peekInvite, redeemInvite } from "../../../../plugins/community/src/invites";
-import { ensureMember, getCommunityBySlug, isMember, reactivateIfLeft } from "../../../../plugins/community/src/store";
+import { banRecord, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug, isMember, membershipStatus, reactivateIfLeft } from "../../../../plugins/community/src/store";
 import { TIER_LABELS } from "../../../../plugins/community/src/rules";
-import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { turnstileConfig, verifyTurnstile, raidJoinDecision } from "../../../../plugins/community/src/turnstile";
+import { recordJoinSignal } from "../../../../plugins/community/src/evasion";
+import { normalizeReferralCode, recordReferral, REFERRAL_COOKIE } from "../../../../plugins/community/src/referral";
+import {
+  INTENT_COOKIE, LEGACY_INVITE_COOKIE, encodeIntent, intentCookieOptions,
+  intentFromParams, intentToParams,
+} from "../../../../plugins/community/src/intent";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return communityNotFound();
-const invite = Astro.url.searchParams.get("invite");
-if (invite) {
-  // Invite-code brute-force brake (per IP).
-  const rl = await checkRateLimit(await getEnv(), "join", clientIp(Astro.request));
+if (!community) return communityUnavailable();
+Astro.response.headers.set("Cache-Control", "private, no-store");
+const env = await getEnv().catch(() => ({} as Record<string, unknown>));
+const turnstile = turnstileConfig(env);
+const intent = intentFromParams(Astro.url.searchParams, { join: true });
+const invite = intent.invite ?? "";
+const planParam = intent.plan ?? null;
+const offerParam = intent.offer ?? "";
+const returnTo = intent.returnTo ?? "";
+const planLabel = planParam ? TIER_LABELS[planParam] : null;
+// Simple referral attribution: ?ref=CODE, remembered across sign-in.
+const refCode = intent.ref
+  || normalizeReferralCode(Astro.cookies.get(REFERRAL_COOKIE)?.value);
+if (refCode) Astro.cookies.set(REFERRAL_COOKIE, refCode, { path: "/", maxAge: 60*60*24*30,
+  httpOnly: true, sameSite: "lax", secure: Astro.url.protocol === "https:" });
+if (refCode && !intent.ref) intent.ref = refCode;
+// Cutover: Better Auth viewer is signed in here too; personId is the
+// canonical identity every membership call below is keyed by.
+const user = viewerUser(Astro.locals);
+if (!user) {
+  // Old /join links never break: stash the whole intent, then 302 to
+  // the one Sign in door carrying every param.
+  Astro.cookies.set(INTENT_COOKIE, encodeIntent(intent),
+    intentCookieOptions(Astro.url.protocol === "https:"));
+  const qs = intentToParams(intent).toString();
+  return Astro.redirect(`${COMMUNITY_PATH}/sign-in${qs ? `?${qs}` : ""}`, 302);
+}
+if (invite && Astro.request.method !== "POST") {
+  // Invite-code brute-force brake (IP + account when signed in).
+  const rl = await checkRateLimits(env, "join",
+    { userId: user.id, ip: clientIp(Astro.request) });
   if (!rl.success) return tooManyRequests(rl.retryAfter);
 }
-const planParam = Astro.url.searchParams.get("plan");
-const planLabel = planParam && planParam in TIER_LABELS
-  ? TIER_LABELS[planParam as keyof typeof TIER_LABELS]
-  : null;
-const inviteOnly = community.join_mode === "invite" && !invite;
-const user = Astro.locals.user;
-if (user) {
-  // P0: explicit join only — open mode, staff, or a VALID invite. A bogus
-  // code never creates membership in a private/invite-only community,
-  // and banned accounts cannot rejoin through /join.
+const paidTarget = planLabel && planParam !== "standard" && offerParam
+  ? `${COMMUNITY_PATH}/checkout?tier=${planParam}&offer=${encodeURIComponent(offerParam)}`
+  : planLabel && planParam !== "standard" ? `${COMMUNITY_PATH}/plans` : "";
+const [preStatus, preBan] = await Promise.all([
+  membershipStatus(community.id, user.id).catch(() => null),
+  banRecord(user.id).catch(() => null),
+]);
+const preBanned = preBan?.kind === "ban" || preStatus === "banned";
+// Auto-process on arrival (no confirmation click) except the states
+// that need a human decision: banned (suspended screen), left
+// (deliberate rejoin form), raid mode with Turnstile (verification
+// form). POST is that form submitting.
+const autoProcess = Astro.request.method === "POST"
+  || (!preBanned && preStatus !== "left"
+    && !(community.join_mode === "invite" && !invite
+      && preStatus !== "active" && !isStaffRole(user.role))
+    && !(community.raid_mode === 1 && turnstile
+      && preStatus !== "active" && !isStaffRole(user.role)));
+if (autoProcess) {
+  // P0: open mode, staff, or a VALID invite. A bogus code never
+  // creates membership in a private/invite-only community, and
+  // banned accounts cannot rejoin through /join.
   const inviteOk = invite ? await peekInvite(invite, user.email ?? "") : false;
   const already = await isMember(community.id, user.id);
-  const mayJoin = already || (user.role ?? 0) >= 20 || community.join_mode !== "invite" || inviteOk;
-  if (!mayJoin) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-  const status = await ensureMember(community.id, user, { explicitJoin: true });
-  if (status === "banned") return Astro.redirect(`${COMMUNITY_PATH}/about`);
+  // Contract 4 join throttle: a join that creates/redeems counts
+  // against BOTH the account and IP buckets (10/min each). An
+  // existing member merely passing through is not throttled.
+  if (!already || invite) {
+    const rl = await checkRateLimits(env, "join", { userId: user.id, ip: clientIp(Astro.request) });
+    if (!rl.success) return tooManyRequests(rl.retryAfter);
+  }
+  // Ban-evasion evidence (hashed email/IP velocity) -> review queue.
+  // Best-effort, never auto-bans, never blocks the join by itself.
+  // Existing members re-clicking Join are not a signup wave.
+  if (!already) await recordJoinSignal(user, clientIp(Astro.request));
+  // Raid brake: paused unless Turnstile is configured AND verified.
+  let raidVerified = false;
+  if (Astro.request.method === "POST" && community.raid_mode === 1 && !already && !isStaffRole(user.role) && turnstile) {
+    const form = await Astro.request.formData().catch(() => null);
+    const token = form?.get("cf-turnstile-response");
+    const verdict = await verifyTurnstile(turnstile,
+      typeof token === "string" ? token : null, clientIp(Astro.request));
+    raidVerified = verdict.ok;
+    if (!raidVerified) {
+      const back = intentToParams(intent);
+      back.set("turnstile", "failed");
+      return Astro.redirect(`${COMMUNITY_PATH}/join?${back.toString()}`);
+    }
+  }
+  const raid = raidJoinDecision({ raidMode: community.raid_mode === 1,
+    staff: isStaffRole(user.role), configured: !!turnstile, verified: raidVerified });
+  const mayJoin = already || isStaffRole(user.role)
+    || (raid === "allow" && (community.join_mode !== "invite" || inviteOk));
+  if (!mayJoin) return Astro.redirect(`${COMMUNITY_PATH}/about?notice=join-unavailable`);
+  const gate = await membershipGate(community.id, user.id, { explicitJoin: true });
+  const status = await joinCommunity(community.id, user, { explicitJoin: true, raidVerified }, gate);
+  await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
+  if (status === "banned") return Astro.redirect(`${COMMUNITY_PATH}/join`);
+  if (status === "raid-paused") return Astro.redirect(`${COMMUNITY_PATH}/about?notice=join-unavailable`);
   await reactivateIfLeft(user.id);
   if (invite && inviteOk) await redeemInvite(invite, user);
-  return Astro.redirect(planLabel && planParam !== "standard" ? `${COMMUNITY_PATH}/plans` : COMMUNITY_PATH);
+  // Only a genuinely new member is attributed (one count, ever).
+  if (!already && refCode) await recordReferral(refCode, user.id).catch(() => false);
+  Astro.cookies.delete(INTENT_COOKIE, { path: "/" });
+  Astro.cookies.delete(LEGACY_INVITE_COOKIE, { path: "/" });
+  Astro.cookies.delete(REFERRAL_COOKIE, { path: "/" });
+  return Astro.redirect(paidTarget || returnTo || COMMUNITY_PATH);
 }
-// Remember the invite across the Google sign-in round trip.
-if (invite) {
-  Astro.cookies.set("sdq_invite", invite, {
-    path: "/", maxAge: 60 * 60, httpOnly: true, sameSite: "lax",
-    // P1-8: Secure wherever the site is served over HTTPS.
-    secure: Astro.url.protocol === "https:",
-  });
+const memberStatus = preStatus;
+const ban = preBan;
+const banned = ban?.kind === "ban" || memberStatus === "banned";
+const hasLeft = memberStatus === "left";
+const alreadyMember = memberStatus === "active";
+if (alreadyMember) {
+  // An existing member opening a valid invite link redeems it (grant
+  // exactly once; redeemInvite is atomic and skips already-covered
+  // tiers without consuming a use). Previously this was dropped.
+  if (invite && await peekInvite(invite, user.email ?? "").catch(() => false)) {
+    await redeemInvite(invite, user);
+    Astro.cookies.delete(LEGACY_INVITE_COOKIE, { path: "/" });
+    Astro.cookies.delete(INTENT_COOKIE, { path: "/" });
+    return Astro.redirect(paidTarget || returnTo || `${COMMUNITY_PATH}?notice=already-member`);
+  }
+  // Paid intent survives: a member who clicked Join Premium goes to
+  // checkout for that offer, not dropped on the feed.
+  return Astro.redirect(paidTarget || returnTo || `${COMMUNITY_PATH}?notice=already-member`);
 }
+const inviteOnly = community.join_mode === "invite" && !invite && !isStaffRole(user.role);
+const raidPaused = community.raid_mode === 1 && !isStaffRole(user.role) && !turnstile;
+const formParams = intentToParams(intent);
+formParams.delete("join");
 ---
 
-{inviteOnly ? (
-  <main style="max-width:420px;margin:60px auto;padding:24px;text-align:center;font-family:inherit">
-    <h1>{community.name}</h1>
-    <p>This community is invite only.</p>
-    <p><a href={`${COMMUNITY_PATH}/sign-in`}>Sign in</a></p>
-  </main>
+{banned ? (
+  <AuthCard community={community} heading="Membership suspended"
+    notice="Your membership is suspended, so joining is not available for this account. Contact the admin if you think this is a mistake." />
+) : raidPaused ? (
+  <AuthCard community={community} heading="Joining is paused"
+    notice="New joins are temporarily paused while we handle a wave of spam. Existing members can sign in as usual — please try again soon." />
+) : inviteOnly ? (
+  <AuthCard community={community} heading="Invite only"
+    notice="This community is invite only. If you have an invite link, open it to join." />
 ) : (
-<AuthCard
-  community={community}
-  heading={planLabel ? `Join ${planLabel}` : "Join"}
-  switchLabel="Sign in"
-  switchHref={`${COMMUNITY_PATH}/sign-in`}
-  mode="sign-up"
-/>
+  <AuthCard community={community}
+    heading={hasLeft ? "Rejoin the community" : "Join the community"}
+    notice={community.raid_mode === 1
+      ? (Astro.url.searchParams.get("turnstile") === "failed"
+          ? "That verification did not pass — please try the check again."
+          : "We are handling a wave of spam, so joining needs one quick verification.")
+      : hasLeft
+        ? "Welcome back — one click and you are in again."
+        : `One click and you are in${planLabel && planParam !== "standard" ? ` — then pick your ${planLabel} access` : ""}.`}>
+    <form method="POST" action={`${COMMUNITY_PATH}/join?${formParams.toString()}`}>
+      {community.raid_mode === 1 && turnstile && (
+        <>
+          <div class="cf-turnstile" data-sitekey={turnstile.siteKey} style="margin:0 0 14px"></div>
+          <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer is:inline></script>
+        </>
+      )}
+      <button type="submit" style="width:100%;padding:14px;background:#111;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer">{hasLeft ? "REJOIN GROUP" : "JOIN GROUP"}</button>
+    </form>
+  </AuthCard>
 )}
+<style>
+  @media(max-width:360px){.cf-turnstile{transform:scale(.84);transform-origin:0 0;margin-bottom:-2px !important}}
+</style>

@@ -156,7 +156,70 @@
 		--shadow-xl:
 			0 0 0 1px var(--color-border),
 			0 24px 56px -16px light-dark(rgb(20 19 18 / 0.24), rgb(0 0 0 / 0.7));
+
+		/*
+		 * Canonical responsive scale (Henry decision, 2026-12-16):
+		 * THREE width breakpoints only. CSS vars cannot be used inside
+		 * @media, so they are documented here and written literally at
+		 * each use site -- never invent another width:
+		 *   360  small phone (tighten padding/type only)
+		 *   640  phone (single column; every dialog is a bottom sheet)
+		 *   1024 tablet ceiling (rail strip, Manage nav/window collapse;
+		 *        44px targets + 16px inputs at/below this width)
+		 * Complements 641/1025 are the same breakpoints from above.
+		 * Height queries (landscape max-height:500px, auth min-height)
+		 * and container queries (article/email panes, same 1024 value)
+		 * are not width breakpoints. 1280 is a container cap, not a
+		 * breakpoint. Former 400-1100 exceptions were migrated up to
+		 * the next canonical width (collapse earlier, never squeeze).
+		 */
+		--tap-target: 44px; /* min touch target at <=1024 */
+		--input-font-touch: 16px; /* stops iOS focus zoom at <=1024 */
+		--radius-btn: 8px; /* community/Manage buttons */
+		--radius-input: 10px; /* community/Manage inputs, menus */
+		--radius-card: 14px; /* community/Manage cards, dialogs */
+		--z-sticky: 30;
+		--z-menu: 40;
+		--z-popover: 50;
+		--z-drawer: 55; /* classroom outline drawer, below toast */
+		--z-toast: 60; /* popover top layer; z only orders non-top-layer */
+		--safe-top: env(safe-area-inset-top, 0px);
+		--safe-right: env(safe-area-inset-right, 0px);
+		--safe-bottom: env(safe-area-inset-bottom, 0px);
+		--safe-left: env(safe-area-inset-left, 0px);
+		/* N1: ONE locked-cover treatment for every gated surface
+		   (classroom card, event thumb/modal, GateModal, course
+		   banner). Light dim + opaque chip: readability lives in
+		   the chip, so the cover stays recognizable as the sales
+		   asset. Never re-darken per surface. */
+		--locked-cover-filter: brightness(0.72) saturate(0.85);
+		--locked-chip-bg: rgb(20 18 16 / 0.72);
+		--locked-chip-fg: #fff;
+		--locked-chip-border: rgb(255 255 255 / 0.18);
+		/* N1 bonus: one modal/drawer backdrop scrim (was .45/.5/.55
+		   per surface). Distinct from the locked cover above. */
+		--scrim: rgb(20 18 16 / 0.5);
 	}
+
+	/* Shared locked treatment (N1): surfaces add these classes, they
+	   never restate filter/overlay values. Parent must be relative
+	   for --center/--corner placement. */
+	.locked-cover { filter: var(--locked-cover-filter); }
+	.locked-chip {
+		display: inline-flex; align-items: center; gap: 7px;
+		box-sizing: border-box; max-width: calc(100% - 16px);
+		padding: 8px 14px; border: 1px solid var(--locked-chip-border);
+		border-radius: 999px; background: var(--locked-chip-bg);
+		color: var(--locked-chip-fg); font-size: 13px; font-weight: 700;
+		line-height: 1.25; text-align: center; overflow-wrap: anywhere;
+	}
+	.locked-chip svg { flex: none; }
+	.locked-chip--center {
+		position: absolute; inset: 0; margin: auto;
+		width: fit-content; height: fit-content;
+	}
+	.locked-chip--corner { position: absolute; left: 14px; bottom: 14px; }
+	.locked-chip--sm { padding: 6px 10px; font-size: 11px; gap: 5px; }
 
 	@media (max-width: 640px) {
 		:root {

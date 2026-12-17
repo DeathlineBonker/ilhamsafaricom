@@ -1,18 +1,28 @@
 ---
-// Community shell, Skool pattern: slim header, fixed tabs (only built tabs
-// show), feed column + info rail. English only, no marketing theme, no
-// explanatory text.
+import { isStaffRole } from "../../plugins/community/src/constants";
+import { viewerUser } from "../lib/identity";
+import { isActiveMember as isActiveMemberOf } from "../../plugins/community/src/identity";
+// Community shell: one identity (top-left), one search, notifications,
+// account menu; member tabs only (staff tools live in the account menu);
+// quiet info rail with a single CTA. Progressive disclosure: the shell
+// shows where you are and the next step, nothing else competes.
 import Base from "./Base.astro";
 import type { Community } from "../../plugins/community/src/rules";
-import { memberTier } from "../../plugins/community/src/tiers";
+import { gateContext, listOffers, listTiers, type GateContext } from "../../plugins/community/src/tiers";
+import { canReadInside, joinPricePromise } from "../../plugins/community/src/rules";
 import { railData, viewerMembership } from "../../plugins/community/src/store";
-import { TIER_LABELS, type TierSlot } from "../../plugins/community/src/rules";
-import { leaderboard, memberLevel } from "../../plugins/community/src/gamification";
-import { levelForPoints } from "../../plugins/community/src/rules";
+import { leaderboard } from "../../plugins/community/src/gamification";
 import { robotsFor } from "../../plugins/community/src/seo";
 import { pendingCounts } from "../../plugins/community/src/feed";
-import ShareButton from "../components/community/ShareButton.astro";
+import { actorContext, isModeratorActor } from "../../plugins/community/src/admin-team";
 import { unreadCount } from "../../plugins/community/src/notifications";
+import { longDate } from "../../plugins/community/src/dates";
+import { TIER_LABELS } from "../../plugins/community/src/rules";
+import { sharedCached } from "../../plugins/community/src/shared-cache";
+import Avatar from "../components/community/Avatar.astro";
+import "../styles/post-modal.css";
+import "../styles/share-button.css";
+import { avatarUrlFromIdentity } from "../../plugins/community/src/rules";
 
 interface Props {
   title: string;
@@ -20,75 +30,152 @@ interface Props {
   memberCount?: number;
   isMember?: boolean;
   role?: number;
-  activeTab?: "community" | "about" | "classroom" | "calendar" | "members" | "quests" | "leaderboard" | "manage" | "none";
+  activeTab?: "community" | "about" | "plans" | "classroom" | "calendar" | "members" | "quests" | "leaderboard" | "manage" | "none";
   rail?: boolean;
   indexable?: boolean;
   description?: string;
   jsonLd?: Record<string, unknown> | null;
   image?: string | null;
   hideRailMobile?: boolean;
+  focus?: boolean;
+  gateCtx?: GateContext;
+  // Page already knows these (membership doors + community row): passing
+  // them skips a duplicate viewerMembership query per render.
+  viewerStatus?: string | null;
+  viewerIsOwner?: boolean;
 }
-const { title, community, memberCount, isMember, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd, image, hideRailMobile = false } = Astro.props;
+const { title, community, memberCount, isMember: isMemberProp, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd, image, hideRailMobile = false, focus = false, gateCtx, viewerStatus: viewerStatusProp, viewerIsOwner } = Astro.props;
 // Entitlement: private community meta never carries page content (post body,
 // course copy) into OG/description, even for a signed-in member view.
+// Better Auth cutover: shell identity is the resolved viewer
+// (personId + effectiveRole), EmDash session is only a fallback.
+// Without this a member-door sign-in rendered as a visitor:
+// Sign in persona, JOIN GROUP rail, no account menu.
+const identity = Astro.locals.viewer;
+const shellUser = viewerUser(Astro.locals);
+const personId = shellUser?.id ?? null;
+const effectiveRole = shellUser?.role ?? role;
 const isPrivate = community.visibility === "private";
-const [railInfo, viewerTier, topMembers, viewer, pending, unread, viewerLevel] = await Promise.all([
-  rail ? railData() : Promise.resolve(null),
-  Astro.locals.user ? memberTier(Astro.locals.user.id) : Promise.resolve("standard" as const),
-  rail ? leaderboard("30d", 5).catch(() => []) : Promise.resolve([]),
-  Astro.locals.user ? viewerMembership(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),
+const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, railJoinPrice] = await Promise.all([
+  // Rail + board are identical for every viewer: 60s shared KV cache
+  // instead of 4 D1 statements per member render (HTML unchanged).
+  rail ? sharedCached("rail", () => railData(memberCount)) : Promise.resolve(null),
+  rail ? sharedCached("board30d5", () => leaderboard("30d", 5)).catch(() => []) : Promise.resolve([]),
+  gateCtx ? Promise.resolve(gateCtx) : gateContext(personId, { overrides: false }),
+  viewerStatusProp !== undefined
+    ? Promise.resolve({ status: viewerStatusProp, is_owner: viewerIsOwner ? 1 : 0 })
+    : personId ? viewerMembership(personId).catch(() => null) : Promise.resolve(null),
   // Slice 4: staff see queue badges on the tabs where they act.
-  (Astro.locals.user?.role ?? 0) >= 20
+  !focus && isStaffRole(effectiveRole)
     ? pendingCounts().catch(() => ({ moderation: 0, quests: 0 }))
     : Promise.resolve({ moderation: 0, quests: 0 }),
-  Astro.locals.user ? unreadCount(Astro.locals.user.id) : Promise.resolve(0),
-  Astro.locals.user ? memberLevel(Astro.locals.user.id).catch(() => null) : Promise.resolve(null),
+  !focus && personId ? unreadCount(personId) : Promise.resolve(0),
+  !focus && personId ? actorContext(personId, effectiveRole,
+    community.owner_user_id ?? undefined).catch(() => null) : Promise.resolve(null),
+  // Rail join price: the one promise from sold ladder + offers
+  // (joinPricePromise, same as About/Plans), shared-cached.
+  !isMemberProp && !focus && activeTab !== "plans" ? sharedCached("join-price", async () =>
+    joinPricePromise(await listTiers(), await listOffers(true))).catch(() => "") : Promise.resolve(""),
+  // Perf Stage C: bell items / referral / prefs are lazy — loaded
+  // from /api/community/shell on first open, not on every render.
 ]);
-const inviteUrl = new URL(`${`/community/${community.slug}`}/join`, Astro.url.origin).href;
-const joinedLabel = viewer?.joined_at
-  ? new Date(viewer.joined_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
-  : "";
+// Manage menu only for staff/owner/assigned moderators — never ordinary
+// members (truthful role from membership + moderator assignment, not a
+// stale page prop).
+const isMember = isMemberProp || isActiveMemberOf(viewer?.status, effectiveRole);
+const canManage = !!viewerActor && isModeratorActor(viewerActor);
 const initialsOf = (name: string) =>
   (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 const base = `/community/${community.slug}`;
-const showUpgrade = !!isMember && role < 20 && viewerTier !== "vip";
+// One persona entry for visitors: the single Sign in door, and
+// returnTo brings them back to the surface they acted from. Sign-in
+// auto-joins a public, open community, so a signed-in non-member
+// here is private/invite/raid/left/banned; /join is the explicit
+// screen for those states only, not an auth door.
+const personaHref = `${base}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`;
+const viewerTier = viewerGate.tier;
+// Private/invite-only: non-members only see tabs they can actually open
+// (About landing + Plans), never six tabs that redirect without a word.
+const canInside = canReadInside(community, shellUser, viewer?.status ?? null);
+const joinPrice = typeof railJoinPrice === "string" ? railJoinPrice : "";
+const showUpgrade = !!isMember && viewerTier !== "vip" && viewer?.is_owner !== 1;
+const upgradeLabel = viewerTier === "premium" ? "UPGRADE TO VIP" : "UPGRADE";
 // P1-10 truthful UI: a signed-in account that left (or was banned) is
 // NOT a member — show Rejoin / suspended, never Join+Sign-in as if new.
 const viewerStatus = viewer?.status ?? null;
 const hasLeft = !isMember && viewerStatus === "left";
 const isBanned = !isMember && viewerStatus === "banned";
-const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member";
+// N3: phone visitor join door stays reachable (rail sits below the
+// feed on one column). Hidden where joining is already the task:
+// Plans, checkout, auth (join/sign-in render AuthCard, not this
+// layout -- path guard is belt-and-braces), and focus surfaces.
+const joinBarPath = Astro.url.pathname;
+const showJoinBar = !isMember && !isBanned && !focus && activeTab !== "plans"
+  && !/\/(plans|checkout|join|sign-in)\/?$/.test(joinBarPath);
+const NOTICES: Record<string,string> = {
+  "manage-staff": "Manage is for community staff only, so we brought you back here.",
+  "already-member": "You are already a member — welcome back.",
+  "join-unavailable": "Joining is not available for this account right now. Contact the admin if you think this is a mistake.",
+};
+const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
+const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 ---
 
-<Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.description} image={isPrivate ? community.cover_url || null : image || community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false}>
-  <section class="cm">
-    <div class="cm__topbar">
-      <a class="cm__back" href="/">← ilhamsafari.com</a>
-    </div>
+<Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.description} image={isPrivate ? community.cover_url || null : image || community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false}>
+  <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} data-tab={activeTab} data-editor-account={personId ?? "anon"} data-community-base={base}>
+    {!focus && (
     <div class="cm__head">
-      <div>
-        <h1 class="cm__name">{community.name}</h1>
-        {isMember && <span class="cm__badge">{roleLabel}</span>}
-      </div>
-      <div class="cm__head-right">
+      <a class="cm__identity" href={base} aria-label={`${community.name} home`}>
+        {community.cover_url
+          ? <img class="cm__logo" src={community.cover_url} alt="" width="40" height="40" />
+          : <span class="cm__logo cm__logo--initials" aria-hidden="true">{initialsOf(community.name)}</span>}
+        <span class="cm__identity-text">
+          <span class="cm__name">{community.name}</span>
+        </span>
+      </a>
       <form class="cm__search" method="get" action={`${base}/search`} role="search">
         <input type="search" name="q" placeholder="Search" aria-label="Search community" maxlength="100" />
       </form>
+      <div class="cm__head-right">
       <a class="cm__search-icon" href={`${base}/search`} aria-label="Search community"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></a>
       {isMember && (
-        <a class="cm__bell" href={`${base}/notifications`} aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}>
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10.3 21a2 2 0 0 0 3.4 0"/></svg>
-          {unread > 0 && <span class="cm__tab-badge">{unread}</span>}
-        </a>
+        <details class="cm__bell-wrap">
+          <summary class="cm__bell" aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"} title="Notifications">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10.3 21a2 2 0 0 0 3.4 0"/></svg>
+            {unread > 0 && <span class="cm__tab-badge" data-bell-badge>{unread}</span>}
+          </summary>
+          <div class="cm__bell-pop" role="menu" aria-label="Notifications">
+            <div class="cm__bell-head"><strong>Notifications</strong>{unread > 0 && <button type="button" data-bell-read>Mark all as read</button>}</div>
+            <ul class="cm__bell-list" data-bell-list><li class="cm__bell-empty">Loading…</li></ul>
+            <a class="cm__bell-all" href={`${base}/notifications`}>See all notifications</a>
+          </div>
+        </details>
       )}
-      {!isMember && !hasLeft && !isBanned && (
-        <div class="cm__entry">
-          <a class="cm__join" href={`${base}/join`}>Join</a>
-          <a class="cm__signin" href={`${base}/sign-in`}>Sign in</a>
-        </div>
+      {shellUser && (
+        <details class="cm__me">
+          <summary aria-label="Your account">
+            <Avatar name={shellUser.name || shellUser.email || "Member"} avatarUrl={shellUser.avatarUrl} size={38} />
+          </summary>
+          <div class="cm__me-menu">
+            <a href={`${base}/profile`}>Profile</a>
+            {isMember && <button type="button" data-settings-open="notifications">Settings</button>}
+            {isMember && <a href={`${base}/leaderboard`}>Your level & points</a>}
+            {showUpgrade && <a href={`${base}/plans`}>Upgrade plan</a>}
+            {canManage && <a href={`${base}/manage`}>Manage community{(pending.moderation + pending.quests) > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation + pending.quests} waiting for the team`}>{pending.moderation + pending.quests}</span>}</a>}
+            <a href="/">Back to ilhamsafari.com</a>
+            <form id="cm-signout" data-member-session={Astro.locals.viewer?.member ? "1" : "0"}><button type="submit">Sign out</button><p class="cm__signout-note" role="alert" hidden></p></form>
+          </div>
+        </details>
+      )}
+      {!shellUser && !hasLeft && !isBanned && (
+        <a class="cm__persona" href={personaHref} aria-label="Sign in" title="Sign in">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
+        </a>
       )}
       </div>
     </div>
+    )}
+    {notice && <div class="cm__rejoin" role="status"><p>{notice}</p></div>}
     {hasLeft && (
       <div class="cm__rejoin" role="status">
         <p>You left {community.name}. Your posts and progress are kept.</p>
@@ -100,16 +187,20 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
         <p>Your membership is suspended. Contact the admin if you think this is a mistake.</p>
       </div>
     )}
+    {!focus && (
     <nav class="cm__tabs" aria-label="Community">
+      {canInside && <>
       <a href={base} class:list={["cm__tab", { "cm__tab--active": activeTab === "community" }]}>Community{pending.moderation > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation} waiting for moderation`}>{pending.moderation}</span>}</a>
       <a href={`${base}/classroom`} class:list={["cm__tab", { "cm__tab--active": activeTab === "classroom" }]}>Classroom</a>
       <a href={`${base}/calendar`} class:list={["cm__tab", { "cm__tab--active": activeTab === "calendar" }]}>Calendar</a>
       <a href={`${base}/members`} class:list={["cm__tab", { "cm__tab--active": activeTab === "members" }]}>Members</a>
       <a href={`${base}/quests`} class:list={["cm__tab", { "cm__tab--active": activeTab === "quests" }]}>Quests{pending.quests > 0 && <span class="cm__tab-badge" aria-label={`${pending.quests} quest submissions waiting`}>{pending.quests}</span>}</a>
       <a href={`${base}/leaderboard`} class:list={["cm__tab", { "cm__tab--active": activeTab === "leaderboard" }]}>Leaderboards</a>
+      </>}
       <a href={`${base}/about`} class:list={["cm__tab", { "cm__tab--active": activeTab === "about" }]}>About</a>
-      {role >= 20 && <a href={`${base}/manage`} class:list={["cm__tab", { "cm__tab--active": activeTab === "manage" }]}>Manage</a>}
+      <a href={`${base}/plans`} class:list={["cm__tab", { "cm__tab--active": activeTab === "plans" }]}>Plans</a>
     </nav>
+    )}
     <div class:list={["cm__grid", { "cm__grid--full": !rail, "cm__grid--focus": hideRailMobile }]}>
       <main class="cm__main"><slot /></main>
       {rail && railInfo && (
@@ -118,158 +209,756 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
             {community.cover_url && <img class="cm__cover" src={community.cover_url} alt="" width="640" height="360" loading="lazy" decoding="async" />}
             <div class="cm__card-body">
             <p class="cm__card-name">{community.name}</p>
-            <p class="cm__card-url">{Astro.url.host}{base}</p>
+            <p class="cm__card-url">ilhamsafari.com{base}</p>
             <p class="cm__card-desc">{community.description}</p>
-            {community.visibility !== "private" && <ShareButton url={new URL(base + "/about", Astro.url.origin).href} title={community.name} medium="community" label="Share community" />}
-            <div class="cm__stats">
-              <span><strong>{memberCount ?? railInfo.members}</strong><small>Members</small></span>
-              <span><strong>{railInfo.admins}</strong><small>Admins</small></span>
-              <span><strong>{railInfo.courses}</strong><small>Courses</small></span>
-            </div>
-            {railInfo.avatar_names.length > 0 && (
-              <div class="cm__avatars">
-                {railInfo.avatar_names.map((name) => <span title={name}>{initialsOf(name)}</span>)}
-              </div>
-            )}
-            {showUpgrade && <a class="cm__upgrade" href={`${base}/plans`}>UPGRADE</a>}
-            {!isMember && !isBanned && <a class="cm__upgrade" href={`${base}/join`}>{hasLeft ? "REJOIN GROUP" : "JOIN GROUP"}</a>}
-            {isMember && <button type="button" class="cm__settings-btn" id="cm-settings-open" aria-label="Settings" title="Settings"><span aria-hidden="true">⚙</span> Settings</button>}
-            {isMember && viewerLevel && (
-              <a class="cm__mylevel" href={`${base}/leaderboard`}>
-                <span>Level {viewerLevel.level} - {viewerLevel.title}</span>
-                <strong>{viewerLevel.points} points</strong>
-                {viewerLevel.toNext !== null && <small>{viewerLevel.toNext} to Level {viewerLevel.level + 1}</small>}
+            <p class="cm__stats-row">
+              <a href={`${base}/members`}><strong>{memberCount ?? railInfo.members}</strong> Members</a>
+              <span aria-hidden="true">|</span>
+              <a href={`${base}/members`}><strong>{railInfo.admins}</strong> Admins</a>
+            </p>
+            {railInfo.avatars.length > 0 && (
+              <a class="cm__avatars" href={`${base}/members`} aria-label="See members">
+                {railInfo.avatars.map((a) => <Avatar name={a.display_name} avatarUrl={a.avatar_url} size={30} title={a.display_name} />)}
               </a>
             )}
-            {topMembers.length > 0 && (
-              <div class="cm__board">
-                <p class="cm__board-title">Leaderboard (30-day)</p>
-                {topMembers.map((m) => (
-                  <div class="cm__board-row">
-                    <span class="cm__board-avatar">{initialsOf(m.display_name || "Member")}<i>{levelForPoints(m.total_points)}</i></span>
-                    <span class="cm__board-name">{m.display_name || "Member"}{m.is_owner === 1 && <span title="Owner"> 👑</span>}</span>
-                    <strong>{m.points}</strong>
-                  </div>
-                ))}
-              </div>
-            )}
+            {showUpgrade && <a class="cm__upgrade cm__upgrade--member" href={`${base}/plans`}>{upgradeLabel}</a>}
+            {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={shellUser ? `${base}/join` : personaHref}>{hasLeft ? "REJOIN GROUP" : joinPrice ? `JOIN GROUP · ${joinPrice}` : "JOIN GROUP"}</a>}
+            {isMember && !showUpgrade && <button type="button" class="cm__upgrade" data-settings-open="invite">INVITE MEMBERS</button>}
+            {isMember && <button type="button" class="cm__settings-btn" data-settings-open="invite">SETTINGS</button>}
             </div>
           </div>
+          {railBoard.length > 0 && (
+            <div class="cm__card cm__board">
+              <p class="cm__board-title">Leaderboard (30-day)</p>
+              <ol>
+                {railBoard.map((row, i) => (
+                  <li><a class="cm__board-row" href={`${base}/leaderboard`}><span class="cm__board-rank">{i + 1}</span><Avatar name={row.display_name} avatarUrl={row.avatar_url} size={24} /><span class="cm__board-name">{row.display_name || "Member"}</span><span class="cm__board-pts">+{row.points}</span></a></li>
+                ))}
+              </ol>
+              <a class="cm__board-all" href={`${base}/leaderboard`}>See all leaderboards</a>
+            </div>
+          )}
         </aside>
       )}
     </div>
-    {isMember && (
-      <dialog class="cm__dialog" id="cm-settings" aria-label="Settings">
-        <form method="dialog"><button class="cm__dialog-close" aria-label="Close">✕</button></form>
-        <div class="cm__dialog-grid">
-          <nav class="cm__dialog-nav" aria-label="Settings sections">
-            <button type="button" data-settings-tab="invite" class="is-active">Invite</button>
-            <button type="button" data-settings-tab="membership">Membership</button>
-          </nav>
-          <div class="cm__dialog-panel" data-settings-panel="invite">
-            <h2>Invite people to {community.name}</h2>
-            <div class="cm__invite-row">
-              <input readonly value={inviteUrl} id="cm-invite-url" aria-label="Invite link" />
-              <button type="button" id="cm-invite-copy">COPY</button>
-            </div>
-          </div>
-          <div class="cm__dialog-panel" data-settings-panel="membership" hidden>
-            <h2>Membership</h2>
-            <p>Plan: {TIER_LABELS[viewerTier as TierSlot] ?? viewerTier}</p>
-            {viewerLevel && <p>Level {viewerLevel.level} - {viewerLevel.title} · {viewerLevel.points} points{viewerLevel.toNext !== null ? ` · ${viewerLevel.toNext} to Level ${viewerLevel.level + 1}` : ""}</p>}
-            {joinedLabel && <p>Member since {joinedLabel}</p>}
-            <a class="cm__change-plan" href={`${base}/plans`}>CHANGE PLAN</a>
-            {viewer?.is_owner === 1 ? (
-              <p class="cm__owner-note">You own this community.</p>
-            ) : (
-              <>
-                <button type="button" class="cm__leave" id="cm-leave">LEAVE GROUP</button>
-                <div id="cm-leave-confirm" hidden>
-                  <p>Leave {community.name}? Your posts stay. You can rejoin anytime.</p>
-                  <button type="button" class="cm__leave" id="cm-leave-yes">Yes, leave</button>
-                  <button type="button" class="cm__cancel" id="cm-leave-no">Cancel</button>
-                  <p id="cm-leave-msg" role="status"></p>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      </dialog>
+
+    {showJoinBar && (
+    <div class="cm__join-bar">
+      {joinPrice && <span class="cm__join-bar-text">{joinPrice}</span>}
+      <a class="cm__join-bar-btn" href={shellUser ? `${base}/join` : personaHref}>{hasLeft ? "REJOIN GROUP" : "JOIN GROUP"}</a>
+    </div>
     )}
+    {isMember && (
+    <dialog id="cm-settings" class="cm__settings" aria-label="Settings">
+      <button type="button" class="cm__dialog-x" data-settings-close aria-label="Close settings">×</button>
+      <nav class="cm__settings-nav" aria-label="Settings sections">
+        <button type="button" data-settings-tab="invite" aria-pressed="true">Invite</button>
+        <button type="button" data-settings-tab="notifications" aria-pressed="false">Notifications</button>
+        <button type="button" data-settings-tab="membership" aria-pressed="false">Membership</button>
+      </nav>
+      <div class="cm__settings-body">
+        <section data-settings-panel="invite">
+          <h2>Invite members</h2>
+          <p data-invite-copy>Share {community.name} with this link:</p>
+          <div class="cm__invite-row"><input id="cm-invite-link" readonly value={`${Astro.url.origin}${base}/about`} aria-label="Your invite link" /><button type="button" id="cm-invite-copy">Copy</button></div>
+          <p class="cm__settings-note" data-invite-stats hidden></p>
+        </section>
+        <section data-settings-panel="notifications" hidden>
+          <h2>Notifications</h2>
+          {[["email_all","All community email"],["announcements","Admin announcements"],["quests","Quest updates"],["events","Event reminders"],["comments","Comments on my posts"],["level_up","Level up"]].map(([key,label]) => (
+            <label class="cm__pref"><span>{label}</span><input type="checkbox" data-cm-pref={key} disabled /></label>
+          ))}
+          <p class="cm__settings-note">Transactional email (invites, payments, moderation, security) always sends. <a href={`${base}/notifications`}>All notification settings</a></p>
+        </section>
+        <section data-settings-panel="membership" hidden>
+          <h2>Membership</h2>
+          {memberSince && <p>You've been a member since {longDate(memberSince)}.</p>}
+          <p>Current plan: <strong>{TIER_LABELS[viewerTier]}</strong>{viewerGate.tier_expires_at ? ` until ${longDate(viewerGate.tier_expires_at)}` : ""}</p>
+          <p><a href={`${base}/plans`}>Change plan</a></p>
+          {viewer?.is_owner !== 1 && <p><button type="button" class="cm__leave" data-leave-group>Leave group</button></p>}
+        </section>
+      </div>
+    </dialog>
+    )}
+    <dialog id="cm-post-modal" class="cm__post-modal" aria-label="Post">
+      <button type="button" class="cm__dialog-x cm__dialog-x--outside" data-post-close aria-label="Close post">×</button>
+      <div id="cm-post-content"><slot name="postmodal" /></div>
+    </dialog>
+    <dialog id="cm-lightbox" class="cm__lightbox" aria-label="Media">
+      <button type="button" class="cm__dialog-x" data-lightbox-close aria-label="Close media">×</button>
+      <img id="cm-lightbox-img" alt="" />
+      <div id="cm-lightbox-media" hidden></div>
+    </dialog>
   </section>
 </Base>
 <script>
-  import "../../plugins/community/src/wysiwyg";
-  const settingsDlg = document.getElementById("cm-settings") as HTMLDialogElement | null;
-  document.getElementById("cm-settings-open")?.addEventListener("click", () => settingsDlg?.showModal());
-  settingsDlg?.addEventListener("click", (e) => { if (e.target === settingsDlg) settingsDlg.close(); });
-  document.querySelectorAll("[data-settings-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const tab = (btn as HTMLElement).dataset.settingsTab;
-      document.querySelectorAll("[data-settings-tab]").forEach((b) => b.classList.toggle("is-active", b === btn));
-      document.querySelectorAll("[data-settings-panel]").forEach((panel) => {
-        (panel as HTMLElement).hidden = (panel as HTMLElement).dataset.settingsPanel !== tab;
-      });
+  // ED-34: editor bundle is lazy — this loader is TipTap-free and
+  // dynamic-imports the editor chunk on first editor intent
+  // (hover/focus/click on an editor or its open trigger).
+  import { installLazyEditors } from "../../plugins/community/src/editor-loader";
+  import { pushEscape } from "../../plugins/community/src/escape-stack";
+  import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
+  import { clearIntentCookiesClient } from "../../plugins/community/src/intent";
+  import { api } from "../../plugins/community/src/member-api";
+  import { placeMenu, clearMenuPosition } from "../../plugins/community/src/menu-position";
+  installLazyEditors();
+  // N3 keyboard owner (one listener for every community sheet):
+  // iOS Safari dvh does not shrink for the virtual keyboard, so
+  // sheets measured in dvh hide their footer actions behind it.
+  // --vvh = visible height; --kb-inset = layout-viewport strip the
+  // keyboard covers, so a bottom sheet can sit on top of it.
+  // Android Chrome resizes content (interactive-widget in Base),
+  // which lands here as inset 0 + a shorter --vvh. No-op without
+  // visualViewport: CSS falls back to 100dvh.
+  const vv = window.visualViewport;
+  if (vv) {
+    const syncViewport = () => {
+      const rootEl = document.documentElement;
+      rootEl.style.setProperty("--vvh", `${Math.round(vv.height)}px`);
+      const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      rootEl.style.setProperty("--kb-inset", `${inset}px`);
+    };
+    vv.addEventListener("resize", syncViewport);
+    vv.addEventListener("scroll", syncViewport);
+    syncViewport();
+    // Keyboard open/close shrinks --vvh (and the post dialog with
+    // it): if the comment editor holds focus, re-pin the in-flow
+    // form to the new visible bottom instead of leaving it below
+    // the shrunken scrollport, behind the keyboard (tablet P1).
+    vv.addEventListener("resize", () => {
+      const form = document.getElementById("comment-form");
+      if (!form || !form.contains(document.activeElement)) return;
+      if (!(document.getElementById("cm-post-modal") as HTMLDialogElement | null)?.open) return;
+      requestAnimationFrame(() => form.scrollIntoView({ block: "end" }));
     });
+  }
+  document.getElementById("cm-signout")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const note = document.querySelector(".cm__signout-note") as HTMLElement | null;
+    const form = e.currentTarget as HTMLFormElement;
+    try {
+      // One logout closes both doors (Tahap 3 §3.5): member
+      // (Better Auth) session first when this page was rendered
+      // with one, then the team (EmDash) session. Either failure
+      // is honest — we stay on the page and say so; retrying is
+      // safe because signing out an already-closed door succeeds.
+      if (form.dataset.memberSession === "1") {
+        const member = await fetch("/api/auth/sign-out", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        if (!member.ok && member.status !== 401 && member.status !== 403) throw new Error("member sign-out failed");
+      }
+      const res = await fetch("/_emdash/api/auth/logout?redirect=/", { method: "POST", headers: { "X-EmDash-Request": "1" } });
+      if (!res.ok && res.status !== 401 && res.status !== 403) throw new Error("logout failed");
+      clearIntentCookiesClient();
+      location.href = "/";
+    } catch {
+      if (note) { note.hidden = false; note.textContent = "Sign out failed — you may still be signed in. Try again."; }
+    }
   });
-  document.getElementById("cm-invite-copy")?.addEventListener("click", async (e) => {
-    const input = document.getElementById("cm-invite-url") as HTMLInputElement;
-    const btn = e.currentTarget as HTMLButtonElement;
-    try { await navigator.clipboard.writeText(input.value); btn.textContent = "COPIED"; }
-    catch { input.select(); document.execCommand("copy"); btn.textContent = "COPIED"; }
-    setTimeout(() => (btn.textContent = "COPY"), 2000);
+  // Close the account menu on outside click / Escape.
+  const me = document.querySelector<HTMLDetailsElement>(".cm__me");
+  document.addEventListener("click", (e) => {
+    if (me?.open && !me.contains(e.target as Node)) me.open = false;
   });
-  document.getElementById("cm-leave")?.addEventListener("click", () => {
-    (document.getElementById("cm-leave-confirm") as HTMLElement).hidden = false;
+  // D3: Escape via the one stack; decline while a native dialog is
+  // open above so the dialog keeps its native cancel.
+  me?.addEventListener("toggle", () => {
+    if (!me.open) return;
+    const pop = pushEscape(() => {
+      if (!me.open || document.querySelector("dialog[open]")) return false;
+      me.open = false;
+    });
+    me.addEventListener("toggle", () => { if (!me.open) pop(); }, { once: true });
   });
-  document.getElementById("cm-leave-no")?.addEventListener("click", () => {
-    (document.getElementById("cm-leave-confirm") as HTMLElement).hidden = true;
+  // Tabs: keep the active tab visible and fade the edge that can scroll.
+  const tabs = document.querySelector<HTMLElement>(".cm__tabs");
+  if (tabs) {
+    const fade = () => {
+      tabs.classList.toggle("cm__tabs--fade-r", tabs.scrollLeft + tabs.clientWidth < tabs.scrollWidth - 4);
+      tabs.classList.toggle("cm__tabs--fade-l", tabs.scrollLeft > 4);
+    };
+    tabs.querySelector(".cm__tab--active")?.scrollIntoView({ inline: "center", block: "nearest" });
+    fade();
+    tabs.addEventListener("scroll", fade, { passive: true });
+    addEventListener("resize", fade);
+  }
+
+  // Tahap 2.5 shell (Skool pattern): bell dropdown, settings/invite
+  // modal, post hybrid modal, image lightbox. Pages stay pages for
+  // search/plans; /pay stays a page (payment plugin boundary).
+  const bell = document.querySelector<HTMLDetailsElement>(".cm__bell-wrap");
+  // Perf Stage C: bell/settings data loads on first open only.
+  const communityBase = document.querySelector<HTMLElement>(".cm")?.dataset.communityBase ?? COMMUNITY_PATH;
+  let bellLoaded = false;
+  const loadBell = async () => {
+    if (bellLoaded) return; bellLoaded = true;
+    const list = document.querySelector("[data-bell-list]");
+    const data = await api("/api/community/shell?part=bell", {})
+      .then((r) => r.ok ? r.json() : null).catch(() => null) as { items?: { href: string; actor_name: string; text: string; read_at: string | null }[] } | null;
+    if (!list) return;
+    if (!data?.items?.length) { list.innerHTML = '<li class="cm__bell-empty">No notifications yet.</li>'; placeBell(); return; }
+    list.replaceChildren(...data.items.map((n) => {
+      const li = document.createElement("li");
+      li.className = "cm__bell-item" + (n.read_at ? "" : " cm__bell-item--unread");
+      const a = document.createElement("a");
+      a.href = n.href || communityBase;
+      if (n.actor_name) { const s = document.createElement("strong"); s.textContent = n.actor_name + " "; a.appendChild(s); }
+      a.appendChild(document.createTextNode(n.text));
+      li.appendChild(a); return li;
+    }));
+    placeBell(); // height changed once items land: re-clamp
+  };
+  // Bell popover: absolute right:0 anchored to the bell (not the
+  // viewport edge — account avatar sits right of it) clipped off the
+  // left on phones. Place it fixed + viewport-clamped on open, the
+  // same menu-position door every other menu uses; close on
+  // scroll/resize so the fixed popover never detaches.
+  const bellPop = bell?.querySelector<HTMLElement>(".cm__bell-pop");
+  const bellBtn = bell?.querySelector<HTMLElement>("summary");
+  const placeBell = () => {
+    if (bell?.open && bellPop && bellBtn) placeMenu(bellBtn, bellPop, "end");
+  };
+  bell?.addEventListener("toggle", () => {
+    if (bell.open) { placeBell(); void loadBell(); }
+    else if (bellPop) clearMenuPosition(bellPop);
   });
-  document.getElementById("cm-leave-yes")?.addEventListener("click", async (e) => {
+  addEventListener("resize", () => { if (bell?.open) bell.open = false; });
+  addEventListener("scroll", () => { if (bell?.open) bell.open = false; }, { passive: true });
+  let settingsLoaded = false;
+  const loadSettings = async () => {
+    if (settingsLoaded) return; settingsLoaded = true;
+    const data = await api("/api/community/shell?part=settings", {})
+      .then((r) => r.ok ? r.json() : null).catch(() => null) as {
+        referral?: { enabled: boolean; rewardDays: number; code: string; joined: number; paying: number; daysEarned: number } | null;
+        prefs?: Record<string, boolean> | null } | null;
+    const ref = data?.referral;
+    if (ref?.enabled && ref.code) {
+      const input = document.getElementById("cm-invite-link") as HTMLInputElement | null;
+      if (input) input.value = `${location.origin}${communityBase}/join?ref=${ref.code}`;
+      const copy = document.querySelector("[data-invite-copy]");
+      if (copy) copy.innerHTML = `Share your link. When a friend joins and first pays for Premium or VIP, you get <strong>${ref.rewardDays} days</strong> of the same plan, added to your expiry.`;
+      const stats = document.querySelector<HTMLElement>("[data-invite-stats]");
+      if (stats) { stats.hidden = false; stats.textContent = `${ref.joined} joined through your link · ${ref.paying} paying · ${ref.daysEarned} reward days earned`; }
+    }
+    document.querySelectorAll<HTMLInputElement>("[data-cm-pref]").forEach((input) => {
+      if (data?.prefs) input.checked = !!data.prefs[input.dataset.cmPref as string];
+      input.disabled = false;
+    });
+  };
+  document.addEventListener("click", (e) => {
+    if (bell?.open && !bell.contains(e.target as Node)) bell.open = false;
+  });
+  bell?.addEventListener("toggle", () => {
+    if (!bell.open) return;
+    const pop = pushEscape(() => {
+      if (!bell.open || document.querySelector("dialog[open]")) return false;
+      bell.open = false;
+    });
+    bell.addEventListener("toggle", () => { if (!bell.open) pop(); }, { once: true });
+  });
+  document.querySelector("[data-bell-read]")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget as HTMLButtonElement;
     btn.disabled = true;
-    const res = await fetch("/api/community/feed", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-      body: JSON.stringify({ action: "leave-community" }),
+    const res = await api("/api/community/feed", { method: "POST",
+            body: JSON.stringify({ action: "mark-notifications-read" }) }).catch(() => null);
+    if (res?.ok) {
+      document.querySelector("[data-bell-badge]")?.remove();
+      document.querySelectorAll(".cm__bell-item--unread").forEach((el) => el.classList.remove("cm__bell-item--unread"));
+      btn.remove();
+    } else btn.disabled = false;
+  });
+  const settings = document.getElementById("cm-settings") as HTMLDialogElement | null;
+  const showSettingsTab = (tab: string) => {
+    settings?.querySelectorAll("[data-settings-tab]").forEach((b) =>
+      b.setAttribute("aria-pressed", String((b as HTMLElement).dataset.settingsTab === tab)));
+    settings?.querySelectorAll("[data-settings-panel]").forEach((panel) => {
+      (panel as HTMLElement).hidden = (panel as HTMLElement).dataset.settingsPanel !== tab;
     });
-    if (res.ok) location.href = location.pathname.split("/").slice(0, 3).join("/") + "/about";
-    else {
-      const out = (await res.json().catch(() => ({}))) as { error?: string };
-      document.getElementById("cm-leave-msg")!.textContent = out.error ?? "Could not leave.";
-      btn.disabled = false;
+  };
+  document.querySelectorAll("[data-settings-open]").forEach((el) =>
+    el.addEventListener("click", () => {
+      showSettingsTab((el as HTMLElement).dataset.settingsOpen || "invite");
+      void loadSettings();
+      if (me) me.open = false;
+      settings?.showModal();
+    }));
+  settings?.querySelectorAll("[data-settings-tab]").forEach((b) =>
+    b.addEventListener("click", () => showSettingsTab((b as HTMLElement).dataset.settingsTab || "invite")));
+  settings?.querySelector("[data-settings-close]")?.addEventListener("click", () => settings.close());
+  settings?.addEventListener("click", (e) => { if (e.target === settings) settings.close(); });
+  document.getElementById("cm-invite-copy")?.addEventListener("click", async (e) => {
+    const input = document.getElementById("cm-invite-link") as HTMLInputElement | null;
+    if (!input) return;
+    try { await navigator.clipboard.writeText(input.value); (e.currentTarget as HTMLElement).textContent = "Copied"; }
+    catch { input.select(); }
+  });
+  settings?.querySelectorAll("[data-cm-pref]").forEach((el) =>
+    el.addEventListener("change", async () => {
+      const input = el as HTMLInputElement;
+      const next = input.checked;
+      input.disabled = true;
+      const res = await api("/api/community/feed", { method: "POST",
+                body: JSON.stringify({ action: "update-email-prefs", [input.dataset.cmPref as string]: next }) }).catch(() => null);
+      if (!res?.ok) input.checked = !next; // rollback: UI must not lie
+      input.disabled = false;
+    }));
+  settings?.querySelector("[data-leave-group]")?.addEventListener("click", async () => {
+    const { confirmDialog } = await import("../../plugins/community/src/confirm-dialog");
+    if (!(await confirmDialog({ title: "Leave this group?", body: "Your posts and progress are kept.", confirmLabel: "Leave group", danger: true }))) return;
+    const res = await api("/api/community/feed", { method: "POST",
+            body: JSON.stringify({ action: "leave-community" }) }).catch(() => null);
+    if (res?.ok) location.href = `${communityBase}/about`;
+  });
+  // Post modal (Skool): no post page. Click fetches the native
+  // PostModal fragment (?post=<slug>&partial=1) into this dialog;
+  // URL pushState to the slug, Escape/back/X closes to the feed.
+  // Direct slug links redirect to feed + ?post= and auto-open below.
+  const postModal = document.getElementById("cm-post-modal") as HTMLDialogElement | null;
+  const postContent = document.getElementById("cm-post-content") as HTMLElement | null;
+  let postPushed = false;
+  const loadedFragmentScripts = new Set<string>();
+  const pendingFragmentScripts = new Map<string, Promise<boolean>>();
+  let postTrigger: HTMLElement | null = null;
+  const runFragmentScripts = (doc: Document) => {
+    doc.querySelectorAll('link[rel="stylesheet"]').forEach((l) => {
+      const href = (l as HTMLLinkElement).getAttribute("href");
+      if (href && !document.querySelector(`link[href="${href}"]`)) {
+        const link = document.createElement("link"); link.rel = "stylesheet"; link.href = href;
+        document.head.appendChild(link);
+      }
+    });
+    // Fragment behaviour is delegated once (PostModal/CommentThread
+    // register document listeners behind a guard), so scripts load
+    // exactly once — no cache-bust re-execution, no listener pile-up.
+    // Mark loaded ONLY on success, retry a failed chunk once
+    // (cache-busted): one failed chunk used to kill like/reply
+    // handlers until reload (mobile tap race). Resolves false
+    // when the retry also fails so the caller never swaps in
+    // dead buttons; the src stays unmarked, so reopening retries.
+    const loadFragmentScript = (src: string, attempt = 0): Promise<boolean> =>
+      new Promise<boolean>((resolve) => {
+        const el = document.createElement("script");
+        el.type = "module";
+        el.src = attempt ? `${src}${src.includes("?") ? "&" : "?"}retry=${attempt}` : src;
+        el.addEventListener("load", () => {
+          loadedFragmentScripts.add(src);
+          pendingFragmentScripts.delete(src);
+          resolve(true);
+        });
+        el.addEventListener("error", () => {
+          el.remove();
+          if (attempt < 1) setTimeout(() => resolve(loadFragmentScript(src, attempt + 1)), 300);
+          else { pendingFragmentScripts.delete(src); resolve(false); }
+        });
+        document.body.appendChild(el);
+      });
+    const jobs: Promise<boolean>[] = [];
+    doc.querySelectorAll("script[src]").forEach((sc) => {
+      const src = (sc as HTMLScriptElement).getAttribute("src");
+      if (!src || loadedFragmentScripts.has(src)) return;
+      let job = pendingFragmentScripts.get(src);
+      if (!job) {
+        job = loadFragmentScript(src);
+        pendingFragmentScripts.set(src, job);
+      }
+      jobs.push(job);
+    });
+    return Promise.all(jobs).then((results) => results.every(Boolean));
+  };
+  const fragmentScriptsReady = (doc: Document) =>
+    [...doc.querySelectorAll("script[src]")].every((sc) => {
+      const src = (sc as HTMLScriptElement).getAttribute("src");
+      return !src || loadedFragmentScripts.has(src);
+    });
+  // ONE render system (contract A): the fetched PostModal fragment
+  // is the only post UI. The old instant paint rebuilt the post from
+  // card data in a different element order (hero before body,
+  // excerpt instead of full body) — the swap always jumped, no CSS
+  // tuning could fix different content. Instead the fragment is
+  // prefetched early (viewport + idle, hover/focus/touch intent) so
+  // a warm click swaps the real fragment in the same frame; a cold
+  // click shows a fixed-height skeleton (no hero, no excerpt) and
+  // swaps exactly once.
+  const POST_CACHE_TTL = 60_000;
+  const postCache = new Map<string, { at: number; promise: Promise<string>; html?: string }>();
+  const fetchPostPartial = (slug: string, extra = "") => {
+    // C8: ?comment=<id> deep links (and ?comments=<n> page size) ride
+    // into the fragment; the cache key includes them so a plain open
+    // never replays a highlighted fragment or vice versa.
+    const key = slug + extra;
+    const hit = postCache.get(key);
+    if (hit && Date.now() - hit.at < POST_CACHE_TTL) return hit.promise;
+    const entry: { at: number; promise: Promise<string>; html?: string } = {
+      at: Date.now(),
+      promise: fetch(`${communityBase}?post=${encodeURIComponent(slug)}&partial=1${extra}`,
+        { headers: { "X-Partial": "post" } }).then((r) => {
+          if (!r.ok) throw new Error("partial failed");
+          return r.text();
+        }).then((html) => {
+          entry.html = html;
+          // Warm the delegated like/reply handlers with the
+          // fragment, so the first tap is never on a dead button.
+          void runFragmentScripts(new DOMParser().parseFromString(html, "text/html"));
+          return html;
+        }),
+    };
+    entry.promise.catch(() => { if (postCache.get(key) === entry) postCache.delete(key); });
+    postCache.set(key, entry);
+    return entry.promise;
+  };
+  const warmPostHtml = (slug: string, extra = "") => {
+    const hit = postCache.get(slug + extra);
+    return hit && hit.html && Date.now() - hit.at < POST_CACHE_TTL ? hit.html : null;
+  };
+  const postSkeleton = () => {
+    const wrap = document.createElement("div");
+    wrap.className = "cm-post-skeleton";
+    wrap.setAttribute("aria-busy", "true");
+    wrap.innerHTML = '<span class="cm-post-skeleton__bar cm-post-skeleton__bar--meta"></span>'
+      + '<span class="cm-post-skeleton__bar cm-post-skeleton__bar--title"></span>'
+      + '<span class="cm-post-skeleton__bar"></span>'
+      + '<span class="cm-post-skeleton__bar"></span>'
+      + '<span class="cm-post-skeleton__bar cm-post-skeleton__bar--short"></span>'
+      + '<p class="cm-post-skeleton__label">Loading…</p>';
+    return wrap;
+  };
+  let openSeq = 0;
+  let currentPostHref = "";
+  let directPost = false;
+  const openPost = async (href: string, trigger: HTMLElement) => {
+    if (!postModal || !postContent) return false;
+    const url = new URL(href, location.href);
+    const slug = url.pathname.split("/").filter(Boolean).pop() ?? "";
+    const edit = url.searchParams.get("edit") === "1";
+    const extraParams = new URLSearchParams();
+    for (const k of ["comment", "comments"]) {
+      const v = url.searchParams.get(k);
+      if (v) extraParams.set(k, v);
     }
+    const extra = extraParams.toString() ? `&${extraParams.toString()}` : "";
+    currentPostHref = href; directPost = false;
+    const seq = ++openSeq;
+    postTrigger = trigger;
+    const applyFragment = async (html: string) => {
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const frag = doc.querySelector(".cm-postmodal-content");
+      if (!frag) throw new Error("no fragment");
+      // Handlers before paint: swapping first and loading scripts
+      // async left like/reply dead for the first tap (worst on
+      // mobile). Warm opens are already loaded, so this is sync
+      // in practice; cold opens keep the skeleton until ready.
+      if (!fragmentScriptsReady(doc)) await runFragmentScripts(doc);
+      if (seq !== openSeq) return;
+      // Still not ready after the retry: fail honestly instead of
+      // swapping in like/reply buttons with no handlers.
+      if (!fragmentScriptsReady(doc)) throw new Error("fragment scripts failed");
+      postContent.replaceChildren(frag);
+      postContent.scrollTop = 0;
+      if (edit) document.getElementById("edit-post-btn")?.click();
+    };
+    const warm = warmPostHtml(slug, extra);
+    if (warm) {
+      // Prefetched: real fragment in the same frame as the click —
+      // no skeleton, no swap, nothing moves.
+      applyFragment(warm).catch(() => {
+        if (seq === openSeq)
+          postContent.innerHTML = '<p style="padding:28px 36px">Could not load this post. Close and try again.</p>';
+      });
+    } else {
+      postContent.replaceChildren(postSkeleton());
+    }
+    if (!postModal.open) postModal.showModal();
+    history.pushState({ cmPost: href, seq }, "", href);
+    postPushed = true;
+    if (warm) return true;
+    try {
+      const html = await fetchPostPartial(slug, extra);
+      if (seq !== openSeq || !postModal.open) return true;
+      await applyFragment(html);
+    } catch {
+      if (seq === openSeq)
+        postContent.innerHTML = '<p style="padding:28px 36px">Could not load this post. Close and try again.</p>';
+    }
+    return true;
+  };
+  // Prefetch on intent: hover/focus/touch-start on a post link warms
+  // the partial before the click lands.
+  const postSlugFromHref = (href: string) => {
+    const url = new URL(href, location.href);
+    if (url.origin !== location.origin) return null;
+    if (!/^\/community\/[^/]+\/feed\/[^/]+$/.test(url.pathname)) return null;
+    return url.pathname.split("/").filter(Boolean).pop() ?? null;
+  };
+  const prefetchPost = (e: Event) => {
+    const a = (e.target as HTMLElement).closest?.("a[href]") as HTMLAnchorElement | null;
+    if (!a) return;
+    const slug = postSlugFromHref(a.href);
+    if (slug) void fetchPostPartial(slug).catch(() => null);
+  };
+  document.addEventListener("pointerover", prefetchPost, { passive: true });
+  document.addEventListener("focusin", prefetchPost);
+  document.addEventListener("touchstart", prefetchPost, { passive: true });
+  // Viewport prefetch (contract A): cards already on screen are the
+  // posts a member is about to open, so their fragments load at idle
+  // before any hover. Bounded: max 8 posts, 2 at a time, never on
+  // Save-Data / 2G. Hover intent above is unbounded (explicit).
+  (() => {
+    const conn = (navigator as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (conn?.saveData || /(^|-)2g$/.test(conn?.effectiveType ?? "")) return;
+    if (!("IntersectionObserver" in window)) return;
+    const queue: string[] = [];
+    const queued = new Set<string>();
+    let active = 0;
+    let budget = 8;
+    const pump = () => {
+      while (active < 2 && queue.length) {
+        const slug = queue.shift()!;
+        active++;
+        void fetchPostPartial(slug).catch(() => null)
+          .finally(() => { active--; pump(); });
+      }
+    };
+    const idle = (fn: () => void) => {
+      const ric = (window as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void })
+        .requestIdleCallback;
+      if (ric) ric(fn, { timeout: 2000 }); else setTimeout(fn, 200);
+    };
+    const io = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting || budget <= 0) continue;
+        const el = entry.target as HTMLElement;
+        io.unobserve(el);
+        const href = el.dataset.postHref
+          ?? (el as HTMLAnchorElement).href
+          ?? el.querySelector<HTMLAnchorElement>("a[href]")?.href;
+        const slug = href ? postSlugFromHref(href) : null;
+        if (!slug || queued.has(slug) || warmPostHtml(slug)) continue;
+        queued.add(slug);
+        budget--;
+        queue.push(slug);
+        idle(pump);
+      }
+      if (budget <= 0) io.disconnect();
+    }, { rootMargin: "200px" });
+    document.querySelectorAll("article.post[data-post-href], a[href*='/feed/']")
+      .forEach((el) => io.observe(el));
+  })();
+  const closePost = () => { if (postModal?.open) postModal.close(); };
+  let expectedPopstates = 0;
+  postModal?.addEventListener("close", () => {
+    openSeq++;
+    // Cache survives close; explicit invalidation on mutation below
+    // (cm:post-invalidate) keeps like/comment/edit from replaying stale.
+    if (postPushed) { postPushed = false; expectedPopstates++; history.back(); }
+    else if (directPost) { directPost = false; history.replaceState(null, "", communityBase); }
+    postTrigger?.focus();
+  });
+  document.addEventListener("cm:post-invalidate", (e) => {
+    const slug = (e as CustomEvent<{ slug?: string }>).detail?.slug
+      ?? location.pathname.split("/").filter(Boolean).pop() ?? "";
+    for (const key of [...postCache.keys()])
+      if (key === slug || key.startsWith(`${slug}&`)) postCache.delete(key);
+  });
+  postModal?.querySelector("[data-post-close]")?.addEventListener("click", closePost);
+  postModal?.addEventListener("click", (e) => { if (e.target === postModal) closePost(); });
+  addEventListener("popstate", () => {
+    // A popstate we caused by closing must not close a post opened
+    // immediately after (close A -> open B race).
+    if (expectedPopstates > 0) {
+      expectedPopstates--;
+      if (postModal?.open && currentPostHref) history.replaceState(history.state, "", currentPostHref);
+      return;
+    }
+    if (postModal?.open) { postPushed = false; postModal.close(); }
+  });
+  // Card body clicks arrive here from postcard-actions: same modal,
+  // same fragment, never a document navigation.
+  document.addEventListener("cm:open-post", (e) => {
+    const detail = (e as CustomEvent<{ href: string; trigger: HTMLElement }>).detail;
+    if (detail?.href) void openPost(detail.href, detail.trigger);
+  });
+  document.addEventListener("click", (e) => {
+    const a = (e.target as HTMLElement).closest?.("a[href]") as HTMLAnchorElement | null;
+    if (!a || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    if (a.target === "_blank" || a.hasAttribute("download")) return;
+    const url = new URL(a.href, location.href);
+    if (url.origin !== location.origin) return;
+    if (!/^\/community\/[^/]+\/feed\/[^/]+$/.test(url.pathname)) return;
+    e.preventDefault();
+    void openPost(url.pathname + url.search, a);
+  });
+  // Direct link: feed rendered with PostModal in the slot — open it
+  // and put the slug URL back in the address bar.
+  if (postModal && postContent?.querySelector(".cm-postmodal-content")) {
+    const slug = new URLSearchParams(location.search).get("post");
+    postModal.showModal();
+    directPost = true;
+    if (slug) { currentPostHref = `${communityBase}/feed/${slug}`; history.replaceState({ cmPost: slug }, "", currentPostHref); }
+  }
+  // Video facade (post modal + comments): no YouTube iframe/JS
+  // until the member presses play; the click swaps in the embed
+  // with autoplay under the same 16/9 geometry, so nothing shifts
+  // and playback starts from the user gesture.
+  document.addEventListener("click", (e) => {
+    const facade = (e.target as HTMLElement).closest?.("a.pt-youtube--facade") as HTMLAnchorElement | null;
+    if (!facade) return;
+    const id = new URL(facade.href).searchParams.get("v");
+    if (!id || !/^[A-Za-z0-9_-]{6,20}$/.test(id)) return;
+    e.preventDefault();
+    // Mobile/tablet (Henry 2026-12-17): video plays in the fullscreen
+    // lightbox stage, not squeezed inside the modal column. Desktop
+    // keeps the inline swap in the same 16/9 geometry.
+    if (matchMedia("(max-width: 1024px)").matches) {
+      const box = document.getElementById("cm-lightbox") as HTMLDialogElement | null;
+      const stage = document.getElementById("cm-lightbox-media");
+      const pic = document.getElementById("cm-lightbox-img") as HTMLImageElement | null;
+      if (box && stage) {
+        const frame = document.createElement("iframe");
+        frame.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0&playsinline=1`;
+        frame.title = "YouTube video";
+        frame.allow = "accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen";
+        frame.allowFullscreen = true;
+        frame.referrerPolicy = "strict-origin-when-cross-origin";
+        stage.replaceChildren(frame);
+        stage.hidden = false;
+        if (pic) pic.hidden = true;
+        if (!box.open) box.showModal();
+        return;
+      }
+    }
+    const frame = document.createElement("iframe");
+    frame.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0`;
+    frame.title = "YouTube video";
+    frame.allow = "accelerometer; autoplay; encrypted-media; picture-in-picture";
+    frame.allowFullscreen = true;
+    frame.referrerPolicy = "strict-origin-when-cross-origin";
+    frame.style.cssText = "width:100%;height:100%;border:0;border-radius:10px;display:block";
+    const wrap = document.createElement("span");
+    wrap.className = "pt-youtube";
+    wrap.appendChild(frame);
+    facade.replaceWith(wrap);
+  });
+  // Image lightbox (MR-12): body images open full-size; card thumbs
+  // keep opening the post.
+  const lightbox = document.getElementById("cm-lightbox") as HTMLDialogElement | null;
+  const lightboxImg = document.getElementById("cm-lightbox-img") as HTMLImageElement | null;
+  const lightboxStage = document.getElementById("cm-lightbox-media");
+  const openLightboxImage = (src: string, alt: string) => {
+    if (!lightbox || !lightboxImg) return;
+    if (lightboxStage) { lightboxStage.replaceChildren(); lightboxStage.hidden = true; }
+    lightboxImg.hidden = false;
+    lightboxImg.src = src;
+    lightboxImg.alt = alt;
+    if (!lightbox.open) lightbox.showModal();
+  };
+  document.addEventListener("click", (e) => {
+    const target = e.target as HTMLElement;
+    // Native <video> in post/comment body: same fullscreen stage on
+    // mobile/tablet (controls + autoplay from the tap gesture).
+    const vid = target.closest?.(".cm-postmodal-content video, .cm__main .rich-body video") as HTMLVideoElement | null;
+    if (vid && lightbox && lightboxStage && matchMedia("(max-width: 1024px)").matches) {
+      e.preventDefault();
+      const clone = document.createElement("video");
+      clone.src = vid.currentSrc || vid.src;
+      clone.controls = true; clone.autoplay = true; clone.playsInline = true;
+      if (vid.poster) clone.poster = vid.poster;
+      lightboxStage.replaceChildren(clone);
+      lightboxStage.hidden = false;
+      if (lightboxImg) lightboxImg.hidden = true;
+      if (!lightbox.open) lightbox.showModal();
+      void clone.play().catch(() => null);
+      return;
+    }
+    const img = target.closest?.(".cm__main .body img, .cm__main .post-image, .cm__main .rich-body img, .cm-postmodal-content .post-image, .cm-postmodal-content .body img, .cm-postmodal-content .comment__body img") as HTMLImageElement | null;
+    if (!img || img.closest("a")) return;
+    openLightboxImage(img.currentSrc || img.src, img.alt || "");
+  });
+  lightbox?.querySelector("[data-lightbox-close]")?.addEventListener("click", () => lightbox.close());
+  lightbox?.addEventListener("click", (e) => {
+    // Tap anywhere that is not the player itself closes (the stage
+    // fills the dialog on mobile/tablet, so target===dialog alone
+    // trapped the reader with an invisible X).
+    const t = e.target as HTMLElement;
+    if (t === lightbox || t === lightboxStage || t === lightboxImg) lightbox.close();
+  });
+  // Closing stops playback: the stage node (iframe/video) is removed,
+  // never left playing behind the modal.
+  lightbox?.addEventListener("close", () => {
+    lightboxStage?.replaceChildren();
+    if (lightboxStage) lightboxStage.hidden = true;
+    if (lightboxImg) { lightboxImg.hidden = false; lightboxImg.removeAttribute("src"); }
+  });
+  // Rich-content tables scroll inside a wrapper instead of stretching
+  // the page (Manage tables keep their own .cm-table-wrap).
+  document.querySelectorAll<HTMLTableElement>(".cm table").forEach((table) => {
+    if (table.closest(".cm-root, .rich-table-wrap, .cm-table-wrap")) return;
+    const wrap = document.createElement("div");
+    wrap.className = "rich-table-wrap";
+    table.replaceWith(wrap);
+    wrap.appendChild(table);
   });
 </script>
 
 <style>
-  .cm { max-width: 1240px; margin: 0 auto; padding: 18px 20px 96px; box-sizing: border-box; overflow-x: clip; } .cm img, .cm video, .cm iframe { max-width: 100%; } .cm table { display: block; overflow-x: auto; }
-  .cm__topbar { display: flex; justify-content: space-between; margin-bottom: 14px; }
-  .cm__back { font-size: 13.5px; color: inherit; opacity: 0.65; text-decoration: none; font-weight: 600; }
-  .cm__back:hover { opacity: 1; }
-  .cm__head { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
-  .cm__name { margin: 0; font-size: 26px; font-weight: 650; letter-spacing: -0.02em; display: inline; }
-  .cm__badge { margin-left: 10px; font-size: 12px; font-weight: 650; padding: 3px 9px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); vertical-align: middle; }
+  /* ED-34: un-initialized editor placeholder (before lazy chunk loads)
+     must look like the editor box so layout does not jump on init. */
+  :global([data-wys]:not(.wys)) { display:block; padding:12px 14px; border-radius:12px; border:1px solid color-mix(in srgb,currentColor 20%,transparent); font-size:16px; line-height:1.55; min-height:48px; box-sizing:border-box; cursor:text; overflow-wrap:anywhere; white-space:pre-wrap; }
+  :global([data-wys]:not(.wys):empty::before) { content:attr(data-placeholder); opacity:.5; }
+  :global([data-wys]:not(.wys):focus-visible) { outline:2px solid color-mix(in srgb,currentColor 45%,transparent); outline-offset:1px; }
+  .cm--focus { padding-top: 28px; } .cm--focus .cm__grid { margin-top: 0; }
+  .cm { max-width: 1280px; margin: 0 auto; padding: 18px var(--gutter,20px) 96px; box-sizing: border-box; overflow-x: clip; } .cm img, .cm video, .cm iframe { max-width: 100%; } .cm table { max-width: 100%; }
+  
+  .cm__head{display:flex;align-items:center;gap:16px}
+  .cm__identity{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;min-width:0;flex:none}
+  .cm__logo{width:40px;height:40px;border-radius:10px;object-fit:cover;flex:none}
+  .cm__logo--initials{display:grid;place-items:center;background:color-mix(in srgb,currentColor 12%,transparent);font-size:13px;font-weight:750}
+  .cm__identity-text{display:flex;flex-direction:column;min-width:0}
+  .cm__name{font-size:19px;font-weight:700;letter-spacing:-0.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .cm__identity:hover .cm__name{text-decoration:underline}
+  .cm__identity-level{font-size:12px;opacity:.6;white-space:nowrap}
+  .cm__me{position:relative}
+  .cm__me summary{list-style:none;cursor:pointer}
+  .cm__me summary::-webkit-details-marker{display:none}
+  .cm__me-menu{position:absolute;right:0;top:48px;z-index:var(--cm-z-menu);min-width:min(230px,calc(100vw - 28px));max-width:calc(100vw - 28px);box-sizing:border-box;padding:8px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;background:var(--color-surface,#fff);box-shadow:0 16px 40px rgb(0 0 0/.16);display:flex;flex-direction:column}
+  .cm__signout-note{margin:4px 10px;font-size:13px;color:#c0392b} .cm__me-menu a,.cm__me-menu button{display:flex;align-items:center;min-height:40px;padding:0 10px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-size:14px;font-weight:550;text-align:left;text-decoration:none;cursor:pointer;width:100%;box-sizing:border-box}
+  .cm__me-menu a:hover,.cm__me-menu button:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
+  .cm__stats-line{display:flex;gap:7px;align-items:baseline;margin:14px 0 0;font-size:13.5px;opacity:.85}
+  .cm__stats-line strong{font-size:15px}
+  
   .cm__manage { margin-left: 10px; font-size: 13px; color: inherit; opacity: 0.65; }
-  .cm__entry { display: flex; gap: 14px; align-items: center; }
-  .cm__join { padding: 8px 18px; border-radius: 8px; background: currentColor; text-decoration: none; font-weight: 600; font-size: 14px; }
-  a.cm__join { color: var(--color-bg, #fff); }
-  .cm__head-right { display: flex; align-items: center; gap: 18px; margin-left: auto; }
-  .cm__search input { width: 220px; max-width: 42vw; padding: 9px 14px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); color: inherit; font: inherit; font-size: 14px; }
+  .cm__persona{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex:none;border-radius:50%;border:1px solid color-mix(in srgb,currentColor 22%,transparent);color:inherit;text-decoration:none;box-sizing:border-box}
+  .cm__persona:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
+  .cm__persona:focus-visible{outline:2px solid var(--color-highlight);outline-offset:2px}
+  .cm__join { padding: 8px 18px; border-radius: 8px; background:#1c1a18; text-decoration: none; font-weight: 600; font-size: 14px; }
+  a.cm__join { color:#fff; }
+  .cm__head-right{display:flex;align-items:center;gap:8px}
+  .cm__search{flex:1 1 auto;min-width:0;display:flex;justify-content:center} .cm__search input { width: min(520px,100%); padding: 9px 14px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); color: inherit; font: inherit; font-size: 14px; }
   @media (max-width: 640px) { .cm__search { display: none; } }
   .cm__bell { position: relative; display: inline-flex; color: inherit; text-decoration: none; }
   .cm__bell .cm__tab-badge { position: absolute; top: -7px; right: -12px; }
-  .cm__signin { background: none; border: 0; cursor: pointer; font: inherit; color: inherit; text-decoration: none; font-size: 14px; font-weight: 550; }
   .cm__tab-badge { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: #c0392b; color: #fff; font-size: 11px; font-weight: 750; vertical-align: 2px; }
   .cm__rejoin { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 18px; padding: 14px 18px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 12px; }
   .cm__rejoin p { margin: 0; font-size: 14.5px; }
-  .cm__tabs { display: flex; gap: 22px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; margin-top: 22px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
-  .cm__tab { padding: 8px 2px; white-space: nowrap; flex: none; color: inherit; opacity: 0.6; text-decoration: none; font-size: 15px; font-weight: 550; }
+  .cm__tabs { display: flex; gap: 22px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; margin-top: 22px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
+  .cm__tabs::-webkit-scrollbar{display:none}
+  .cm__tabs--fade-r{mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent);-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent)}
+  .cm__tabs--fade-l{mask-image:linear-gradient(to right,transparent,#000 32px);-webkit-mask-image:linear-gradient(to right,transparent,#000 32px)}
+  .cm__tabs--fade-l.cm__tabs--fade-r{mask-image:linear-gradient(to right,transparent,#000 32px,#000 calc(100% - 32px),transparent);-webkit-mask-image:linear-gradient(to right,transparent,#000 32px,#000 calc(100% - 32px),transparent)}
+  .cm__tab { padding: 8px 2px; white-space: nowrap; flex: none; scroll-snap-align: start; color: inherit; opacity: 0.6; text-decoration: none; font-size: 15px; font-weight: 550; }
   .cm__tab--active { opacity: 1; font-weight: 700; box-shadow: inset 0 -3px 0 currentColor; }
   .cm__grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 32px; margin-top: 24px; align-items: start; }
   .cm__grid--full { grid-template-columns: minmax(0, 1fr); }
-  @media (max-width: 820px) {
+  @media (max-width: 1024px) {
     .cm__grid { grid-template-columns: minmax(0, 1fr); }
+    /* M1 single column: main first, rail below (DOM order). The
+       rail SETTINGS button duplicates INVITE (same dialog), so it
+       is hidden here; settings stays in the account menu. */
+    .cm__rail{position:static}
+    .cm__rail .cm__settings-btn{display:none}
+    .cm__rail .cm__cover,.cm__rail .cm__board{display:none}
     /* Focus pages (post detail) read fullscreen-ish on mobile: no rail below. */
     .cm__grid--focus .cm__rail { display: none; }
   }
@@ -277,83 +966,427 @@ const roleLabel = role >= 50 ? "Community Admin" : role >= 20 ? "Team" : "Member
     .cm { padding: 20px 14px 64px; }
     .cm__tabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
     .cm__tab { white-space: nowrap; }
-    .cm__name { font-size: 22px; }
+    .cm__name { font-size: 17px; } .cm__identity-level{display:none}
   }
+  .cm__rail{position:static;display:flex;flex-direction:column;gap:var(--card-gap,12px)} @media(max-width:1024px){.cm__rail{position:static}} .cm__card-name{margin:0;font-size:18px;font-weight:750} .cm__card-url{margin:2px 0 0;font-size:13px;opacity:.55} .cm__stats-row{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin:14px 0 0;font-size:13px;opacity:.9} .cm__stats-row a{color:inherit;text-decoration:none} .cm__stats-row a:hover{text-decoration:underline} .cm__board{padding:var(--card-pad,20px)} .cm__board-title{margin:0 0 10px;font-weight:700;font-size:14.5px} .cm__board ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px} .cm__board li{font-size:14px} .cm__board-row{display:flex;gap:10px;align-items:center;color:inherit;text-decoration:none;min-height:40px;border-radius:8px;padding-inline:4px} .cm__board-row:hover{background:color-mix(in srgb,currentColor 6%,transparent)} .cm__board-rank{width:20px;text-align:center;font-weight:700;opacity:.6} .cm__board-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .cm__board-pts{font-weight:650;opacity:.75} .cm__board-all{display:inline-block;margin-top:12px;font-size:13.5px;font-weight:650;color:inherit;opacity:.75;text-decoration:none} .cm__board-all:hover{opacity:1;text-decoration:underline}
   .cm__card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; overflow: hidden; }
-  .cm__card-body { padding: 18px; }
-  .cm__cover { width: 100%; max-width: none; aspect-ratio: 16/9; object-fit: cover; object-position: center; display: block; }
-  .cm__card-url { margin: 2px 0 0; font-size: 12.5px; opacity: 0.55; }
-  .cm__stats { display: flex; margin-top: 16px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); padding-top: 14px; }
-  .cm__stats span { flex: 1; text-align: center; color: inherit; text-decoration: none; }
-  .cm__stats span + span { border-left: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
-  .cm__stats span:hover strong { text-decoration: underline; }
-  .cm__stats strong { display: block; font-size: 15px; }
-  .cm__stats small { font-size: 11.5px; opacity: 0.6; }
-  .cm__avatars { display: flex; margin-top: 14px; }
-  .cm__avatars span { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); border: 2px solid var(--color-bg, #fff); margin-left: -7px; }
-  .cm__avatars span:first-child { margin-left: 0; }
-  .cm__settings { display: block; margin-top: 10px; text-align: center; font-size: 13.5px; color: inherit; opacity: 0.7; }
-  .cm__card-name { margin: 0; font-weight: 700; font-size: 17px; }
-  .cm__card-desc { margin: 8px 0 0; font-size: 14px; opacity: 0.75; line-height: 1.5; }
-  .cm__board { margin-top: 18px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); padding-top: 14px; }
-  .cm__board-title { margin: 0 0 10px; font-size: 13px; font-weight: 700; }
-  .cm__board-row { display: flex; align-items: center; gap: 9px; padding: 5px 0; font-size: 13.5px; }
-  .cm__board-avatar { position: relative; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 9.5px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); flex: none; }
-  .cm__board-avatar i { position: absolute; right: -5px; bottom: -5px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 9px; font-style: normal; display: grid; place-items: center; border: 2px solid var(--color-bg, #fff); }
-  .cm__board-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .cm__mylevel { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-top: 16px; padding-top: 14px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); color: inherit; text-decoration: none; font-size: 13.5px; }
-  .cm__mylevel strong { color: #2563eb; }
-  .cm__mylevel small { opacity: 0.65; }
-  .cm__mylevel:hover span { text-decoration: underline; }
-  .cm__upgrade { display: block; margin-top: 16px; text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; letter-spacing: 0.04em; text-decoration: none; background: #f5c518; color: #1c1a18; }
+  .cm__card-body { padding: var(--card-pad,20px); }
+  .cm__cover { width: 100%; max-width: none; height: 110px; object-fit: cover; object-position: center; display: block; }
+  .cm__avatars { display: flex; margin-top: 10px; text-decoration:none; width:max-content; max-width:100%; --avatar-overlap: -7px; --avatar-ring: 2px solid var(--color-bg, #fff); }
+  .cm__card-desc { margin: 6px 0 0; font-size: 13.5px; opacity: 0.75; line-height: 1.45; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .cm__upgrade { display: block; margin-top: 12px; text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; letter-spacing: 0.04em; text-decoration: none; background: var(--color-highlight); color: #1c1a18; }
+
+  /* Tahap 2.5: bell dropdown, settings modal, post modal, lightbox */
+  .cm__bell-wrap{position:relative}
+  .cm__bell-wrap summary{list-style:none;cursor:pointer}
+  .cm__bell-wrap summary::-webkit-details-marker{display:none}
+  .cm__bell-pop{position:absolute;right:0;top:48px;z-index:var(--cm-z-popover);width:min(380px,calc(100vw - 28px));max-height:min(calc(var(--vvh,100dvh)*.7),560px);overflow:auto;box-sizing:border-box;padding:10px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;background:var(--color-surface,#fff);box-shadow:0 16px 40px rgb(0 0 0/.16)}
+  .cm__bell-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 8px 10px}
+  .cm__bell-head button{border:0;background:none;color:inherit;font:inherit;font-size:13px;font-weight:650;cursor:pointer;opacity:.75}
+  .cm__bell-head button:hover{opacity:1;text-decoration:underline}
+  .cm__bell-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+  .cm__bell-item a{display:block;padding:10px 8px 10px 20px;border-radius:8px;color:inherit;text-decoration:none;font-size:14px;line-height:1.45;position:relative}
+  .cm__bell-item a:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
+  .cm__bell-item--unread a::before{content:"";position:absolute;left:6px;top:17px;width:7px;height:7px;border-radius:50%;background:#2563eb}
+  .cm__bell-empty{padding:8px;font-size:14px;opacity:.7}
+  .cm__bell-all{display:block;padding:10px 8px 4px;font-size:13.5px;font-weight:650;color:inherit}
+  .cm__settings-btn{display:block;width:100%;margin-top:8px;padding:10px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:8px;background:none;color:inherit;font:inherit;font-size:13px;font-weight:750;letter-spacing:.04em;cursor:pointer}
+  button.cm__upgrade{width:100%;border:0;font:inherit;cursor:pointer}
+  .cm__settings{height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);width:min(680px,calc(100vw - 24px));padding:0;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:16px;background:var(--color-surface,#fff);color:inherit}
+  .cm__settings::backdrop,.cm__post-modal::backdrop,.cm__lightbox::backdrop{background:var(--scrim)}
+  .cm__dialog-x{position:absolute;top:10px;right:12px;z-index:2;width:40px;height:40px;border:0;border-radius:50%;background:color-mix(in srgb,currentColor 8%,transparent);color:inherit;font-size:22px;line-height:1;cursor:pointer}
+  .cm__settings-nav{display:flex;gap:6px;padding:18px 56px 0 18px;flex-wrap:wrap}
+  .cm__settings-nav button{padding:9px 16px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:999px;background:none;color:inherit;font:inherit;font-size:14px;font-weight:650;cursor:pointer;min-height:44px}
+  .cm__settings-nav button[aria-pressed="true"]{background:#1c1a18;color:#fff;border-color:#1c1a18}
+  .cm__settings-body{padding:8px 22px 24px;max-height:min(calc(var(--vvh,100dvh)*.72),640px);overflow:auto}
+  .cm__settings-body h2{font-size:19px;margin:14px 0 10px}
+  .cm__invite-row{display:flex;gap:8px}
+  .cm__invite-row input{flex:1;min-width:0;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:transparent;color:inherit;font-size:13px}
+  .cm__invite-row button{min-height:44px;padding:0 20px;border-radius:10px;border:0;background:var(--color-highlight);color:#1c1a18;font-weight:750;cursor:pointer}
+  .cm__settings-note{font-size:13.5px;opacity:.75;line-height:1.5}
+  .cm__pref{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:48px;border-top:1px solid color-mix(in srgb,currentColor 10%,transparent);font-size:14.5px;cursor:pointer}
+  .cm__pref input{width:20px;height:20px;flex:none}
+  .cm__leave{border:0;background:none;color:#c0392b;font:inherit;font-weight:700;cursor:pointer;padding:8px 0}
+  /* Post modal (Henry 2026-12-17): bigger + full height, Skool
+     column — 1120px wide, viewport-tall, square corners, backdrop
+     only on the sides. Phone/short-landscape fullscreen rule below
+     still owns those viewports. */
+  .cm__post-modal{width:min(1120px,100vw);max-width:100vw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);padding:0;border:0;border-radius:0;background:var(--color-surface,#fff);overflow:hidden;box-sizing:border-box}
+  #cm-post-content{height:100%;overflow-y:auto;overscroll-behavior:contain}
+  /* Cold-click skeleton (contract A): fixed height, neutral bars,
+     no hero/excerpt — the fragment swaps in exactly once. Warm
+     (prefetched) clicks never see this. */
+  :global(#cm-post-content .cm-post-skeleton){padding:28px 36px 40px;box-sizing:border-box;min-height:min(560px,80dvh);display:flex;flex-direction:column;gap:14px}
+  :global(#cm-post-content .cm-post-skeleton__bar){display:block;height:16px;border-radius:6px;background:color-mix(in srgb,currentColor 10%,transparent)}
+  :global(#cm-post-content .cm-post-skeleton__bar--meta){width:220px;height:14px;margin-top:8px}
+  :global(#cm-post-content .cm-post-skeleton__bar--title){width:min(520px,90%);height:30px;margin-top:6px}
+  :global(#cm-post-content .cm-post-skeleton__bar--short){width:45%}
+  :global(#cm-post-content .cm-post-skeleton__label){margin:10px 0 0;font-size:14px;opacity:.6}
+  @media(min-width:641px) and (max-width:1024px){
+    /* Match the tablet content padding (post-modal.css) so the
+       skeleton-to-fragment swap does not shift. */
+    :global(#cm-post-content .cm-post-skeleton){padding:24px 24px 32px}
+  }
+  @media(max-width:640px){
+    :global(#cm-post-content .cm-post-skeleton){padding:20px 16px calc(24px + env(safe-area-inset-bottom,0px))}
+  }
+  .cm__dialog-x--outside{top:10px;right:22px;left:auto;z-index:3;background:var(--color-surface,#fff);box-shadow:0 2px 10px rgb(0 0 0/.18)}
+  @media (max-width:1024px){.cm__dialog-x--outside{left:auto;right:10px;top:10px}}
+  .cm__lightbox{padding:0;border:0;background:transparent;width:min(96vw,1400px);max-width:96vw;max-height:96dvh;overflow:visible}
+  .cm__lightbox img{width:100%;height:auto;max-height:calc(100dvh - 48px);object-fit:contain;display:block;border-radius:10px;margin:auto}
+  .cm__lightbox .cm__dialog-x{position:fixed;top:16px;right:16px;z-index:3;background:rgb(0 0 0/.55);color:#fff;border-radius:50%;width:44px;height:44px}
+  .cm__lightbox img[hidden],#cm-lightbox-media[hidden]{display:none}
+  #cm-lightbox-media{width:min(1100px,calc(100vw - 24px));aspect-ratio:16/9}
+  #cm-lightbox-media iframe,#cm-lightbox-media video{width:100%;height:100%;border:0;border-radius:10px;display:block;background:#000}
+  /* Tablet + phone lightbox geometry lives in the ONE modal
+     owner at the end of the next style block (M1) — no second
+     lightbox block here. */
 </style>
 
 <style>
-  .cm__settings-btn { display: inline-flex; align-items: center; gap: 6px; width: auto; margin-top: 12px; padding: 7px 12px; border-radius: 8px; border: 0; font: inherit; font-size: 13px; font-weight: 700; letter-spacing: 0.03em; cursor: pointer; background: color-mix(in srgb, currentColor 9%, transparent); color: inherit; text-decoration: none; box-sizing: border-box; }
-  .cm__dialog { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 0; width: min(640px, calc(100vw - 32px)); position: fixed; inset: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 32px); overflow-y: auto; }
-  .cm__dialog::backdrop { background: rgba(20,18,16,0.55); }
-  .cm__dialog-close { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; cursor: pointer; z-index: 1; }
-  .cm__dialog-grid { display: grid; grid-template-columns: 150px 1fr; min-height: 300px; }
-  .cm__dialog-nav { display: flex; flex-direction: column; gap: 4px; padding: 22px 12px; border-right: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
-  .cm__dialog-nav button { text-align: left; padding: 9px 12px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: 14px; font-weight: 600; color: inherit; cursor: pointer; }
-  .cm__dialog-nav button.is-active { background: #fdf3c4; color: #1c1a18; }
-  .cm__dialog-panel { padding: 24px 26px; }
-  .cm__dialog-panel h2 { margin: 0 0 14px; font-size: 18px; padding-right: 36px; }
-  .cm__dialog-panel p { font-size: 14.5px; margin: 6px 0; }
-  .cm__invite-row { display: flex; gap: 8px; }
-  .cm__invite-row input { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; font: inherit; font-size: 13.5px; }
-  .cm__invite-row button, .cm__change-plan { padding: 10px 16px; border-radius: 8px; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; font: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0.03em; cursor: pointer; text-decoration: none; display: inline-block; }
-  .cm__change-plan { margin-top: 14px; }
-  .cm__leave { display: block; margin-top: 18px; padding: 10px 16px; border-radius: 8px; border: 0; background: none; color: #c0392b; font: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0.03em; cursor: pointer; }
-  #cm-leave-confirm .cm__leave { display: inline-block; background: #c0392b; color: #fff; margin-top: 8px; }
-  .cm__cancel { margin-left: 8px; padding: 10px 16px; border-radius: 8px; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
-  .cm__owner-note { opacity: 0.65; margin-top: 16px; }
-  @media (max-width: 560px) {
-    .cm__dialog-grid { grid-template-columns: 1fr; }
-    .cm__dialog-nav { flex-direction: row; border-right: 0; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); padding: 16px 12px 10px; }
-  }
-
   /* Mobile all-surfaces layer (360/390/768 audit) */
   .cm__search-icon{display:none}
-  @media (max-width:820px){ .cm__grid{gap:20px} }
+  @media (max-width:1024px){ .cm__grid{gap:20px} }
   @media (max-width:640px){
     .cm__search-icon{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;color:inherit}
     .cm__bell{width:44px;height:44px;align-items:center;justify-content:center}
     .cm__head-right{gap:4px}
-    .cm__join,.cm__signin{display:inline-flex;align-items:center;min-height:44px}
-    .cm__back{display:inline-flex;align-items:center;min-height:44px}
     .cm__tab{padding:12px 2px;min-height:44px;box-sizing:border-box}
     .cm__tabs{gap:18px;-webkit-overflow-scrolling:touch}
-    .cm button,.cm summary{min-height:44px}
+    .cm button:not(.post__author),.cm summary{min-height:var(--control-h-sm,44px)}
     .cm input:not([type=checkbox]):not([type=radio]),.cm select,.cm textarea{font-size:16px;min-height:44px;box-sizing:border-box;max-width:100%}
-    .cm__dialog-close{width:44px;height:44px}
-    .cm__dialog{width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}
-    .cm__dialog-panel{padding:20px 18px}
-    .cm__invite-row{flex-wrap:wrap}.cm__invite-row input{flex:1 1 180px}
-    .cm__stats span{min-height:44px}
-    .cm__upgrade,.cm__settings-btn{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}
+    .cm__stats a{min-height:44px}
+    .cm__upgrade{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}
     .cm table{max-width:100%}
     .cm pre{overflow-x:auto;max-width:100%}
     .cm__card-body{padding:16px}
+  }
+
+  /* Responsive contract: tablet rail strip, global tap targets.
+     Slotted page content does not carry this layout's Astro scope id,
+     so cross-surface rules must be :global() under .cm. */
+  :global(.rich-table-wrap){overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch;margin:12px 0}
+  :global(.rich-table-wrap table){width:max-content;min-width:100%;border-collapse:collapse}
+  @media (min-width:641px) and (max-width:1024px){
+    .cm__grid{grid-template-columns:minmax(0,1fr);gap:20px}
+    .cm__grid--focus .cm__rail{display:none}
+    .cm__rail{position:static}
+    .cm__rail .cm__cover,.cm__rail .cm__board,.cm__rail .cm__avatars,.cm__rail .cm__card-desc{display:none}
+    .cm__card-body{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 18px}
+    .cm__card-name{font-size:16px}
+    .cm__card-url{display:none}
+    .cm__stats-row{margin:0}
+    .cm__upgrade{margin:0 0 0 auto;padding:10px 22px;min-height:44px;display:inline-flex;align-items:center;box-sizing:border-box;width:auto}
+    button.cm__upgrade{width:auto}
+  }
+  @media (max-width:640px){
+    /* Header: identity shrinks/truncates, actions never wrap or clip. */
+    .cm__head{gap:8px;max-width:100%}
+    .cm__identity{flex:1 1 auto;min-width:0;gap:8px}
+    .cm__logo{width:36px;height:36px}
+    .cm__identity-text{flex:1 1 auto;min-width:0}
+    .cm__name{display:block;max-width:100%}
+    .cm__head-right{flex:none;min-width:0}
+    .cm__search{display:none}
+    .cm__search-icon{flex:none}
+    .cm__me summary{min-width:44px;min-height:44px;display:grid;place-items:center}
+    .cm__me-menu a,.cm__me-menu button{min-height:44px}
+    :global(.cm button:not(.post__author):not(.event__title):not(.course__title--btn):not(.cal-chip):not(.help)),:global(.cm summary),:global(.cm [role="menuitem"]),:global(.cm a.cm-btn),:global(.cm a.cm-pill),:global(.cm a[class*="__btn"]),:global(.cm a[class*="-btn"]),:global(.cm a[class*="__cta"]),:global(.cm a[class*="-cta"]),:global(.cm a[class*="__row"]),:global(.cm a[class*="__item"]){min-height:var(--control-h-sm,44px);box-sizing:border-box}
+    :global(.cm .body a),:global(.cm .post__body a),:global(.cm .review-body a),
+    :global(.cm .event-modal__desc a),:global(.cm .quest__desc a),:global(.cm .review__body a),
+    :global(.cm .pending__excerpt a),:global(.cm .prose a),:global(.cm .legal a),
+    :global(.cm a.cal-chip),:global(.cm button.cal-chip){min-height:0}
+    :global(.cm .sort-menu summary),:global(.cm button[aria-label="Close"]),
+    :global(.cm .cm__search-icon),:global(.cm .cm__bell){min-width:44px;min-height:44px}
+    :global(.cm input:not([type=checkbox]):not([type=radio])),:global(.cm select),:global(.cm textarea){font-size:16px;min-height:var(--control-h-sm,44px);box-sizing:border-box;max-width:100%}
+  }
+  @media (max-width:360px){
+    .cm__name{font-size:15px}
+    /* M1: search icon stays reachable at 360; identity truncates. */
+  }
+
+  /* Responsive pass: search shrink, stat/board targets, dialogs, sticky tabs. */
+  .cm__stats-row a,.cm__board-all{display:inline-flex;align-items:center;min-height:40px;box-sizing:border-box}
+  /* gap: inline-flex trims the space between <strong> count and its label */
+  .cm__stats-row a{padding-inline:2px;gap:.35em}
+  .cm__board-all{margin-top:4px;padding-inline:2px}
+  @media (max-width:1024px){
+    .cm__head{gap:10px}
+    .cm__identity{flex:1 1 auto;min-width:0}
+    .cm__head-right{flex:0 1 auto;min-width:0}
+    .cm__search{flex:0 1 auto;min-width:0}
+    .cm__search input{width:100%;max-width:520px;box-sizing:border-box}
+  }
+  @media (max-width:640px){
+    .cm__tabs{position:sticky;top:0;z-index:var(--cm-z-sticky);background:var(--color-bg,#fbf9f5);margin-inline:calc(-1 * var(--gutter,16px));padding-inline:var(--gutter,16px);scroll-padding-inline:var(--gutter,16px)}
+    .cm__stats-row a,.cm__board-all{min-height:44px}
+  }
+  @media (max-width:360px){
+    .cm{padding-inline:12px}
+    .cm__head{gap:6px}
+    .cm__identity{gap:7px}
+    .cm__logo{width:32px;height:32px;border-radius:8px}
+    .cm__name{font-size:14px}
+    .cm__head-right{gap:2px}
+    .cm__tabs{margin-inline:calc(-1 * var(--gutter,12px));padding-inline:var(--gutter,12px);scroll-padding-inline:var(--gutter,12px);gap:16px}
+  }
+  @media (orientation:landscape) and (max-height:500px){
+    .cm{padding-top:10px;padding-bottom:40px}
+    .cm--focus{padding-top:14px}
+    .cm__head{gap:10px}
+    .cm__logo{width:34px;height:34px}
+    .cm__name{font-size:16px}
+    .cm__identity-level{display:none}
+    .cm__tabs{margin-top:10px}
+    .cm__tab{padding-block:8px;min-height:40px;box-sizing:border-box}
+    .cm__grid{margin-top:14px}
+    .cm__rail{gap:10px}
+    .cm__cover{height:120px;aspect-ratio:auto}
+    .cm__card-body{padding:12px 16px}
+    .cm__rejoin{margin-top:10px;padding:10px 14px}
+  }
+  /* C6 safe core: canonical member primitives + scales. Adoption by a
+     surface is a visual-contract change; defining them here changes no
+     existing surface. Manage (.cm-root) keeps admin/styles.ts primitives
+     until its own visual contract, hence the :not(.cm-root *) guard —
+     .cm-card/.cm-empty already exist there with different values.
+     Breakpoint/token scale: canonical owner is src/styles/tokens.css
+     (three width breakpoints only: 360/640/1024). Aliases below
+     keep the --cm-* names existing rules use, values identical. */
+  .cm{--cm-z-sticky:var(--z-sticky,30);--cm-z-menu:var(--z-menu,40);--cm-z-popover:var(--z-popover,50);--cm-z-toast:var(--z-toast,60)}
+  /* U0 density tokens (uncrowded contract): one owner, scoped to the
+     community shell so the marketing site's --gutter is untouched.
+     44px is for controls only; inline text links share their row. */
+  .cm{--gutter:20px;--card-pad:20px;--card-gap:12px;--control-h:48px;--control-h-sm:44px;--pill-h:40px}
+  @media (max-width:640px){.cm{--gutter:16px;--card-pad:16px}}
+  @media (max-width:360px){.cm{--gutter:12px;--card-pad:12px}}
+  :global(.cm .cm-pill:not(.cm-root *)::after){content:"";position:absolute;inset:-2px 0}
+  .cm__bell-item a{min-height:var(--control-h-sm,44px);box-sizing:border-box}
+  @media (max-width:640px){
+    /* U1 rail phone compact: header already carries identity, so the
+       rail below the feed is one strip -- stats + the one CTA. Cover,
+       board and SETTINGS were already hidden <=1024. */
+    .cm__rail .cm__card-name,.cm__rail .cm__card-url,.cm__rail .cm__card-desc,.cm__rail .cm__avatars{display:none}
+    .cm__rail .cm__card-body{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:var(--card-pad)}
+    .cm__rail .cm__stats-row{margin:0}
+    .cm__rail .cm__upgrade{flex:1 1 160px;margin:0;min-height:var(--control-h)}
+  }
+  :global(.cm .cm-btn:not(.cm-root *)){display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:var(--control-h-sm,44px);padding:9px 18px;border:0;border-radius:var(--radius-btn,8px);background:var(--color-brand);color:var(--color-on-brand);font:inherit;font-weight:650;text-decoration:none;cursor:pointer;box-sizing:border-box}
+  :global(.cm .cm-btn:not(.cm-root *):disabled){opacity:.55;cursor:not-allowed}
+  :global(.cm .cm-btn:not(.cm-root *):focus-visible),:global(.cm .cm-input:not(.cm-root *):focus-visible),:global(.cm .cm-pill:not(.cm-root *):focus-visible){outline:2px solid var(--color-brand);outline-offset:2px}
+  :global(.cm .cm-card:not(.cm-root *)){border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:var(--radius-card,14px);overflow:hidden}
+  :global(.cm .cm-input:not(.cm-root *)){min-height:var(--control-h,48px);padding:10px 14px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:var(--radius-input,10px);background:transparent;color:inherit;font:inherit;box-sizing:border-box;max-width:100%}
+  :global(.cm .cm-pill:not(.cm-root *)){position:relative;display:inline-flex;align-items:center;min-height:var(--pill-h,40px);padding:6px 14px;border-radius:999px;background:color-mix(in srgb,currentColor 7%,transparent);color:inherit;font-size:13.5px;font-weight:550;text-decoration:none;white-space:nowrap;box-sizing:border-box}
+  :global(.cm .cm-pill--active:not(.cm-root *)){background:var(--color-text);color:var(--color-bg)}
+  :global(.cm .cm-empty:not(.cm-root *)){opacity:.65}
+  /* Modal system: this global rule is the ONLY dialog centering
+     owner. Per-surface/inline rules must never set position, inset,
+     margin, left/top, or translate on a dialog — inset:0+margin:auto
+     per-surface plus this translate shifted modals up-left by half
+     their size. Surfaces own size/appearance only. */
+  :global(.cm dialog){position:fixed;left:50%;top:50%;translate:-50% -50%;margin:0;max-width:calc(100vw - 24px);max-height:calc(var(--vvh,100dvh) - 24px);box-sizing:border-box;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+  :global(.cm dialog img),:global(.cm dialog iframe){max-width:100%}
+  :global(.cm dialog *){min-width:0;max-width:100%;overflow-wrap:anywhere}
+  /* Mobile dialog treatment lives in the one two-class owner at
+     the end of this style block (work fullscreen / decision sheet). */
+  /* Profile dialog: was duplicated identically in index.astro and
+     members.astro; surface-only extras (avatar, stats, staff) stay local.
+     Selectors stay below Astro-scoped specificity so local overrides
+     (e.g. index 44px close) still win; placed after the modal block so
+     equal-specificity dialog rules here win max-height/mobile width. */
+  :global(dialog.profile){box-sizing:border-box;background:var(--color-bg,#fbf9f5);color:inherit;border:0;border-radius:16px;padding:30px 28px;width:min(420px,calc(100vw - 32px));height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);overflow-y:auto;text-align:center}
+  :global(.profile::backdrop){background:var(--scrim)}
+  :global(.profile h2){margin:14px 0 2px;font-size:21px;overflow-wrap:anywhere}
+  :global(.profile__level){margin:6px 0 0;color:#2563eb;font-weight:650;font-size:14.5px}
+  :global(.profile__meta){margin:2px 0;font-size:13.5px;opacity:.72}
+  :global(.profile__bio){font-size:14.5px;line-height:1.55}
+  :global(dialog .profile__close){position:absolute;top:12px;right:12px;width:34px;height:34px;border-radius:50%;border:0;background:color-mix(in srgb,currentColor 10%,transparent);color:inherit;cursor:pointer}
+  @media (max-width:640px){:global(dialog.profile){padding:24px 18px}:global(dialog .profile__close){width:44px;height:44px}}
+
+  /* Stage 7: tablet ceiling -- the phone 44px/16px contract extends
+     to <=1024 (was <=640 only, so 641-1024 kept desktop-small targets
+     and iOS-zooming 14px inputs). Same exclusions as the phone layer:
+     inline prose links and calendar chips keep text height. */
+  @media (max-width:1024px){
+    :global(.cm button:not(.post__author):not(.event__title):not(.course__title--btn):not(.cal-chip):not(.help)),:global(.cm summary),:global(.cm [role="menuitem"]),:global(.cm a.cm-btn),:global(.cm a.cm-pill),:global(.cm a[class*="__btn"]),:global(.cm a[class*="-btn"]),:global(.cm a[class*="__cta"]),:global(.cm a[class*="-cta"]),:global(.cm a[class*="__row"]),:global(.cm a[class*="__item"]){min-height:var(--control-h-sm,44px);box-sizing:border-box}
+    :global(.cm .body a),:global(.cm .post__body a),:global(.cm .review-body a),
+    :global(.cm .event-modal__desc a),:global(.cm .quest__desc a),:global(.cm .review__body a),
+    :global(.cm .pending__excerpt a),:global(.cm .prose a),:global(.cm .legal a),
+    :global(.cm a.cal-chip),:global(.cm button.cal-chip){min-height:0}
+    :global(.cm input:not([type=checkbox]):not([type=radio])),:global(.cm select),:global(.cm textarea){font-size:16px;min-height:var(--control-h-sm,44px);box-sizing:border-box;max-width:100%}
+    .cm__tab{padding-block:12px}
+    .cm__bell{width:44px;height:44px;align-items:center;justify-content:center}
+    .cm__me summary{min-width:44px;display:grid;place-items:center}
+    .cm__me-menu a,.cm__me-menu button{min-height:44px}
+    .cm__dialog-x{width:44px;height:44px}
+    :global(dialog .profile__close){width:44px;height:44px}
+    .cm__join{display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box}
+    .cm__stats-row a,.cm__board-all,.cm__board-row{min-height:44px}
+    .cm__bell-head button{min-height:44px}
+    .cm__invite-row input{font-size:16px}
+  }
+  /* Stage 7 safe-area (viewport-fit=cover in Base): env() is 0
+     without a notch/home indicator, so desktop geometry is unchanged.
+     Full-screen post/composer and the settings sheet keep their
+     scrollable content clear of the home indicator. */
+  .cm{padding-top:max(18px,var(--safe-top,0px));padding-left:max(var(--gutter,20px),var(--safe-left,0px));padding-right:max(var(--gutter,20px),var(--safe-right,0px));padding-bottom:calc(96px + var(--safe-bottom,0px))}
+  @media (max-width:640px){
+    .cm{padding-top:max(20px,var(--safe-top,0px));padding-left:max(var(--gutter,16px),var(--safe-left,0px));padding-right:max(var(--gutter,16px),var(--safe-right,0px));padding-bottom:calc(64px + var(--safe-bottom,0px))}
+    /* No safe-bottom padding on #cm-post-content: the comment
+       form (and the locked-post content padding) already carry
+       it once — here it double-counted as an empty strip below
+       the flush form. */
+    .cm__settings-body{padding-bottom:calc(24px + var(--safe-bottom,0px))}
+  }
+  @media (max-width:360px){
+    .cm{padding-left:max(var(--gutter,12px),var(--safe-left,0px));padding-right:max(var(--gutter,12px),var(--safe-right,0px))}
+  }
+  /* Re-assert the tighter tops the safe-area shorthand above would
+     otherwise flatten (focus pages, short landscape, sticky tabs). */
+  .cm--focus{padding-top:max(28px,var(--safe-top,0px))}
+  @media (orientation:landscape) and (max-height:500px){
+    .cm{padding-top:max(10px,var(--safe-top,0px));padding-bottom:calc(40px + var(--safe-bottom,0px))}
+    .cm--focus{padding-top:max(14px,var(--safe-top,0px))}
+  }
+  @media (max-width:640px){.cm__tabs{top:var(--safe-top,0px)}:global(.cm [id]){scroll-margin-top:calc(56px + var(--safe-top,0px))}}
+
+
+  /* N3 sticky join bar: visitor-only, phone-only (<=640). Slim
+     bottom bar so the join door survives the rail moving below the
+     feed; safe-area padded, content gets matching bottom room.
+     Dialogs are top-layer and cover it; no bottom nav (not Skool). */
+  .cm__join-bar{display:none}
+  @media (max-width:640px){
+    .cm--join-bar{padding-bottom:calc(144px + var(--safe-bottom,0px))}
+    .cm__join-bar{position:fixed;left:0;right:0;bottom:0;z-index:calc(var(--cm-z-sticky,30) + 5);display:flex;align-items:center;gap:12px;padding:10px max(var(--gutter,16px),var(--safe-left,0px)) calc(10px + var(--safe-bottom,0px)) max(var(--gutter,16px),var(--safe-right,0px));background:var(--color-surface,#fff);border-top:1px solid color-mix(in srgb,currentColor 14%,transparent);box-shadow:0 -6px 24px rgb(0 0 0/.10);box-sizing:border-box}
+    .cm__join-bar-text{flex:1;min-width:0;font-size:13.5px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .cm__join-bar-btn{flex:1;display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:10px 20px;border-radius:10px;background:var(--color-highlight);color:#1c1a18;font-size:13.5px;font-weight:800;letter-spacing:.03em;text-decoration:none;box-sizing:border-box}
+  }
+
+  /* N4 geometry polish (mobile-extra contract): landscape layer,
+     tablet reading cap, phone feed spacing, zoom leaks. Appended
+     last so it wins over the earlier layers it refines. */
+  @media (max-width:1024px){
+    /* Zoom leak: scoped .cm__search input 14px beat the global
+       16px input rule on tablet; restate at the source scope.
+       Account menu can never run past the viewport (Sign out
+       was cut off in short landscape). */
+    .cm__search input{font-size:16px}
+    .cm__me-menu{max-height:calc(100dvh - 76px);overflow-y:auto;overscroll-behavior:contain}
+  }
+  @media (min-width:641px) and (max-width:1024px){
+    /* Tablet cap: reading surfaces (feed/members/leaderboard and
+       the tab-less search/notifications/profile) stop stretching
+       to 730-980px; grid surfaces (calendar/plans/classroom/
+       quests/about/manage) keep the full column. Rail below
+       aligns to the same measure. */
+    .cm[data-tab="community"] .cm__main,.cm[data-tab="members"] .cm__main,
+    .cm[data-tab="leaderboard"] .cm__main,.cm[data-tab="none"] .cm__main,
+    .cm[data-tab="community"] .cm__rail,.cm[data-tab="members"] .cm__rail{
+      width:100%;max-width:720px;justify-self:center}
+  }
+  @media (max-width:640px){
+    /* Feed spacing: phone first viewport carried ~290px of
+       desktop chrome before the first post. Tighten shell
+       rhythm only; sticky tabs and safe areas unchanged. */
+    .cm{padding-top:max(12px,var(--safe-top,0px))}
+    .cm__tabs{margin-top:12px}
+    .cm__grid{margin-top:14px}
+  }
+  @media (orientation:landscape) and (max-height:500px){
+    /* Landscape phone (844x390) escaped the phone layer: tabs
+       unstuck, targets shrank to 40px. Dialog two-class treatment
+       is in the owner below; here sticky tabs + 44px targets. */
+    .cm__tabs{position:sticky;top:var(--safe-top,0px);z-index:var(--cm-z-sticky);
+      background:var(--color-bg,#fbf9f5);margin-inline:-20px;padding-inline:20px;scroll-padding-inline:20px}
+    .cm__tab{min-height:44px}
+    .cm__me-menu{max-height:calc(100dvh - 64px)}
+  }
+
+  /* M1 tablet+phone modal owner (<=1024): the post modal and the
+     lightbox are full-bleed and bottom-anchored to the visible
+     viewport (bottom:var(--kb-inset), height:var(--vvh)) — the
+     global center anchor left half the keyboard strip over the
+     comment form on tablet, and the old lightbox block never
+     reset the centering translate, shifting the stage half
+     off-screen at 641-1024. This is the ONLY <=1024 lightbox
+     owner: black stage (the old white --color-bg rule is gone),
+     X on-black in the safe area, stage safe-area padded, player
+     width capped by height so 16/9 survives landscape. Phone
+     work-class rules below still win where they use !important. */
+  @media(max-width:1024px){
+    .cm__lightbox{inset:0;translate:none;top:auto;bottom:var(--kb-inset,0px);width:100dvw;max-width:100dvw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);margin:0;border-radius:0;overflow:hidden}
+    :global(.cm dialog.cm__post-modal){left:0;right:0;top:auto;bottom:var(--kb-inset,0px);translate:none}
+    .cm__lightbox{background:#000 !important}
+    .cm__lightbox img{width:100%;height:100%;object-fit:contain;border-radius:0;max-height:none;box-sizing:border-box;padding:var(--safe-top,0px) var(--safe-right,0px) var(--safe-bottom,0px) var(--safe-left,0px)}
+    #cm-lightbox-media{width:100%;height:100%;aspect-ratio:auto;display:grid;place-items:center;box-sizing:border-box;padding:var(--safe-top,0px) var(--safe-right,0px) var(--safe-bottom,0px) var(--safe-left,0px)}
+    #cm-lightbox-media iframe,#cm-lightbox-media video{width:min(100%,calc((var(--vvh,100dvh) - var(--safe-top,0px) - var(--safe-bottom,0px))*16/9));height:auto;aspect-ratio:16/9;max-height:100%;border-radius:0}
+    .cm__lightbox .cm__dialog-x{top:max(10px,var(--safe-top,0px));right:max(12px,var(--safe-right,0px));background:rgb(255 255 255/.16);color:#fff;z-index:3}
+  }
+
+  /* Mobile modal two classes (contract refine §3, Henry 2026-12-16):
+     ONE geometry owner for every community dialog on phone (and short
+     landscape, same treatment). Work dialogs (post, composer,
+     settings/invite, event view+editor, Manage window, lightbox) are
+     fullscreen 100dvw x var(--vvh), radius 0, no gap/background --
+     safe-area becomes header/footer padding inside, close X sits in
+     the header, never floating over a backdrop strip. Short decisions
+     (confirm, delete, profile, points), the report picker, and the
+     gate are bottom sheets hugging their content. !important because
+     per-surface/inline dialog styles must not re-center, shrink, or
+     full-screen either class. Desktop/tablet geometry untouched. */
+  @media (max-width:640px), (orientation:landscape) and (max-height:500px){
+    /* Sheet class (default): hug content, backdrop strip visible. */
+    :global(.cm dialog){
+      left:0 !important;right:0 !important;bottom:var(--kb-inset,0px) !important;top:auto !important;
+      translate:none !important;margin:0 !important;
+      width:100dvw !important;max-width:100dvw !important;height:fit-content !important;
+      max-height:calc(var(--vvh,100dvh) - max(12px,var(--safe-top,0px))) !important;
+      border-radius:16px 16px 0 0 !important;
+    }
+    :global(.cm dialog:not(.gate-modal):not([aria-label="Report content"]):not(.cm__post-modal):not(.composer-dialog):not(.cm__settings):not(.event-modal):not(.event-editor):not(.cm-window):not(.cm__lightbox)){
+      padding-bottom:max(24px,calc(12px + var(--safe-bottom,0px))) !important;
+    }
+    /* Work class: fullscreen, zero gap, opaque surface. */
+    :global(.cm dialog.cm__post-modal),:global(.cm dialog.composer-dialog),
+    :global(.cm dialog.cm__settings),:global(.cm dialog.event-modal),
+    :global(.cm dialog.event-editor),:global(.cm dialog.cm-window),
+    :global(.cm dialog.cm__lightbox){
+      width:100dvw !important;max-width:100dvw !important;
+      height:var(--vvh,100dvh) !important;max-height:var(--vvh,100dvh) !important;
+      border:0 !important;border-radius:0 !important;
+      padding-bottom:0 !important;
+    }
+    /* Settings fills the screen: nav pinned, body scrolls the rest. */
+    :global(.cm dialog.cm__settings[open]){display:flex !important;flex-direction:column}
+    .cm__settings-nav{padding-top:max(18px,var(--safe-top,0px));flex:none}
+    .cm__settings-body{flex:1 1 auto;min-height:0;max-height:none}
+    /* Close X inside the fullscreen header area, clear of the notch. */
+    .cm__dialog-x{top:max(10px,var(--safe-top,0px));right:max(12px,var(--safe-right,0px))}
+    .cm__dialog-x--outside{top:max(10px,var(--safe-top,0px));right:max(10px,var(--safe-right,0px));box-shadow:none}
+    :global(.cm .composer-dialog__head){padding-top:max(18px,var(--safe-top,0px)) !important}
+    :global(.cm .event-modal__close){top:max(12px,var(--safe-top,0px)) !important}
+    :global(.cm dialog.event-editor){padding-top:max(24px,var(--safe-top,0px)) !important;padding-bottom:max(24px,calc(12px + var(--safe-bottom,0px))) !important}
+    :global(.cm .event-modal__foot){padding-bottom:max(24px,calc(12px + var(--safe-bottom,0px))) !important}
+    /* Lightbox stage: the <=1024 owner above (one owner). */
+    /* Report picker sheet: cap ~85% of visible height, list scrolls
+       inside, Cancel sticky at the sheet bottom. */
+    :global(.cm dialog[aria-label="Report content"]){
+      max-height:calc(var(--vvh,100dvh)*.85) !important;
+    }
+    :global(.cm dialog[aria-label="Report content"] > button:last-child){
+      position:sticky;bottom:0;width:100%;min-height:52px !important;
+      background:var(--color-bg,#fbf9f5);
+      padding-bottom:max(12px,var(--safe-bottom,0px)) !important;
+    }
+    /* Gate sheet: cover cut to a short banner so the CTA (sticky
+       foot) is always visible without scrolling. */
+    :global(.cm .gate-modal__cover){height:150px;overflow:hidden}
+    :global(.cm .gate-modal__cover img){height:100% !important;object-fit:cover !important}
+    /* Delete confirm sheet: stacked full-width buttons, danger on
+       top, Cancel quiet below (same order as confirm-dialog). */
+    :global(.cm .delete-dialog__row){flex-direction:column !important}
+    :global(.cm .delete-dialog__row button){width:100%;min-height:52px !important}
+    :global(.cm .delete-dialog__danger){order:-1}
   }
 </style>

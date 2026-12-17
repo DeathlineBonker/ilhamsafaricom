@@ -2,7 +2,8 @@
 // write through this site route: session + membership + the same CSRF header
 // convention as EmDash API routes. No EmDash internals are touched.
 import type { APIRoute } from "astro";
-import { COMMUNITY_ID } from "../../../../plugins/community/src/constants";
+import { viewerUser } from "../../../lib/identity";
+import { COMMUNITY_ID, isStaffRole } from "../../../../plugins/community/src/constants";
 import {
   createComment,
   createPost,
@@ -22,26 +23,36 @@ import {
   editPostSchema,
   toggleLikeSchema,
 } from "../../../../plugins/community/src/rules";
-import { ensureMember, leaveCommunity } from "../../../../plugins/community/src/store";
+import { claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, leaveCommunity, makeDefer } from "../../../../plugins/community/src/store";
 import { logAdmin } from "../../../../plugins/community/src/members";
 import { toggleProgress } from "../../../../plugins/community/src/classroom";
 import { setRsvp } from "../../../../plugins/community/src/events";
 import { reviewSubmission, submitQuest, withdrawQuest } from "../../../../plugins/community/src/gamification";
 import { submitReview } from "../../../../plugins/community/src/reviews";
 import { markAllRead, reportContent } from "../../../../plugins/community/src/notifications";
+import { searchMembers } from "../../../../plugins/community/src/member-mentions";
 import { getPrefs, updatePrefs } from "../../../../plugins/community/src/email";
-import { checkRateLimit, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { actorContext, assertNotSanctioned, isModeratorActor } from "../../../../plugins/community/src/admin-team";
 
 export const prerender = false;
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      // Mutations are never shared-cached; tags name what a purge should
+      // drop (Cache-Tag on the public pages). s-maxage bounds staleness
+      // even when no purge runs. No Cache API middleware (PR #134 404).
+      "Cache-Control": "private, no-store",
+      "Cache-Tag": "community,community-feed",
+      "X-Cache-Invalidate": "community,community-feed",
+    },
   });
 
 export const POST: APIRoute = async ({ locals, request }) => {
-  const user = locals.user;
+  const user = viewerUser(locals);
   if (!user) return json({ error: "Sign in first" }, 401);
   if (request.headers.get("X-EmDash-Request") !== "1") {
     return json({ error: "Missing required header" }, 403);
@@ -50,19 +61,60 @@ export const POST: APIRoute = async ({ locals, request }) => {
     | { action?: string }
     | null;
   if (!body?.action) return json({ error: "Missing action" }, 400);
-  // P0 rate limits: likes get their own bucket, everything else is a write.
-  const rl = await checkRateLimit(await getEnv(), body.action === "toggle-like" ? "like" : "write", user.id);
+  // P0 rate limits: likes and member search get their own buckets,
+  // everything else is a write. Search must not starve (or be starved
+  // by) posting: typing @name fires several debounced searches.
+  const rlKind = body.action === "toggle-like" ? "like"
+    : body.action === "member-search" ? "search" : "write";
+  const rl = await checkRateLimits(await getEnv(), rlKind, { userId: user.id, ip: clientIp(request) });
   if (!rl.success) return tooManyRequests(rl.retryAfter);
   if (body.action === "leave-community") {
     const out = await leaveCommunity(user.id);
     return json(out, out.ok ? 200 : 403);
   }
-  await ensureMember(COMMUNITY_ID, user);
   const author = { id: user.id, role: user.role ?? 10 };
+  // Stage D: notifications/email/broadcast/mention side effects run
+  // behind waitUntil (locals.cfContext) instead of blocking the
+  // mutation response; falls back to fire-and-forget off-Workers.
+  const defer = makeDefer(locals);
   try {
+    // Moderation is staff work on existing members; the membership
+    // doors are a write per request and not needed there.
+    // Stage D: sign-in/surface arrival already auto-joined a public,
+    // open community member before any composer action, so actions
+    // whose handler
+    // already assertActiveMember gain nothing from it but a serial
+    // round-trip + profile/staff_role sync (next page load re-syncs).
+    // Staff keep it: it creates their membership/profile on first use.
+    const assertCovered = !isStaffRole(author.role) && [
+      "create-post", "create-comment", "toggle-like", "edit-post",
+      "edit-comment", "report-content", "member-search",
+    ].includes(body.action);
+    if (body.action !== "moderate" && !assertCovered) {
+      const gate = await membershipGate(COMMUNITY_ID, user.id);
+      await Promise.all([syncMemberProfile(COMMUNITY_ID, user, gate), claimOwnerIfUnset(COMMUNITY_ID, user, gate)]);
+      await joinCommunity(COMMUNITY_ID, user, {}, gate);
+    } else if (assertCovered) {
+      // Better Auth first-write: a member can reach the composer from
+      // a cached shell / deep link before any surface load ran the
+      // sign-in auto-join doors, so the membership row may not exist
+      // yet and create-post died "membership not active". One gate
+      // snapshot; join only when there is no row and no tombstone
+      // (banned/left/private still fail in the handler, untouched).
+      const gate = await membershipGate(COMMUNITY_ID, user.id);
+      if (!gate.status && !gate.blocked)
+        await joinCommunity(COMMUNITY_ID, user, {}, gate);
+    }
+    if (body.action === "member-search") {
+      // @mention suggestion (ED-18): active members only, public fields
+      // only, gated inside searchMembers. Query is capped server-side.
+      const query = String((body as { query?: unknown }).query ?? "").slice(0, 50);
+      return json({ members: await searchMembers(author, query) });
+    }
     if (body.action === "create-post") {
       return json(await createPost(author,
-        { ...createPostSchema.parse(body), origin: new URL(request.url).origin }));
+        { ...createPostSchema.parse(body), origin: new URL(request.url).origin },
+        { defer }));
     }
     if (body.action === "get-email-prefs") {
       return json({ prefs: await getPrefs(user.id) });
@@ -70,24 +122,26 @@ export const POST: APIRoute = async ({ locals, request }) => {
     if (body.action === "update-email-prefs") {
       const b = body as Record<string, unknown>;
       const patch: Record<string, boolean> = {};
-      for (const k of ["announcements", "quests", "admin_alerts", "welcome", "email_all"])
+      for (const k of ["announcements", "quests", "events", "comments", "level_up", "admin_alerts", "admin_reports", "admin_queue", "admin_payments", "admin_quests", "admin_system", "welcome", "email_all"])
         if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
-      return json({ prefs: await updatePrefs(user.id, patch) });
+      const patch2: any = { ...patch };
+      if (Array.isArray(b.category_subs)) patch2.category_subs = b.category_subs;
+      return json({ prefs: await updatePrefs(user.id, patch2) });
     }
     if (body.action === "edit-post") {
-      const ok = await editPost(user.id, editPostSchema.parse(body));
-      return json({ ok }, ok ? 200 : 403);
+      const out = await editPost(user.id, editPostSchema.parse(body), user.role ?? 10, { defer });
+      return json(out, out.ok ? 200 : 403);
     }
     if (body.action === "create-comment") {
-      return json(await createComment(author, createCommentSchema.parse(body)));
+      return json(await createComment(author, createCommentSchema.parse(body), { defer }));
     }
     if (body.action === "toggle-like") {
       const i = toggleLikeSchema.parse(body);
-      return json(await toggleLike(author, i.target_type, i.target_id));
+      return json(await toggleLike(author, i.target_type, i.target_id, { defer }));
     }
     if (body.action === "submit-review") {
-      const b = body as { rating?: number; body?: string };
-      return json(await submitReview(author, Number(b.rating), String(b.body ?? "")));
+      const b = body as { rating?: number; body?: string; body_pt?: string };
+      return json(await submitReview(author, Number(b.rating), String(b.body ?? ""), b.body_pt));
     }
     if (body.action === "toggle-progress") {
       const lessonId = (body as { lesson_id?: string }).lesson_id;
@@ -104,7 +158,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const postId = (body as { post_id?: string }).post_id;
       if (!postId) return json({ error: "Missing post_id" }, 400);
       const pinned = (body as { pinned?: boolean }).pinned === true;
-      const ok = await setPinned(user.role ?? 10, postId, pinned);
+      const ok = await setPinned(user.role ?? 10, postId, pinned, user.id, String((body as any).reason ?? ""));
       return json({ ok, pinned }, ok ? 200 : 403);
     }
     if (body.action === "pin-comment") {
@@ -114,10 +168,10 @@ export const POST: APIRoute = async ({ locals, request }) => {
       return json({ ok }, ok ? 200 : 403);
     }
     if (body.action === "edit-comment") {
-      const b = body as { comment_id?: string; body?: string };
+      const b = body as { comment_id?: string; body?: string; body_pt?: string };
       if (!b.comment_id || !b.body) return json({ error: "Missing comment" }, 400);
-      const ok = await editComment(user.id, b.comment_id, b.body);
-      return json({ ok }, ok ? 200 : 403);
+      const out = await editComment(user.id, b.comment_id, b.body, user.role ?? 10, b.body_pt, { defer });
+      return json(out, out.ok ? 200 : 403);
     }
     if (body.action === "delete-comment") {
       const commentId = (body as { comment_id?: string }).comment_id;
@@ -137,35 +191,42 @@ export const POST: APIRoute = async ({ locals, request }) => {
       return json(await withdrawQuest(author, b.submission_id));
     }
     if (body.action === "submit-quest") {
-      const b = body as { quest_id?: string; body?: string; link_url?: string };
+      if (!isStaffRole(user.role)) await assertNotSanctioned(user.id, "interact");
+      const b = body as { quest_id?: string; body?: string; body_pt?: string; link_url?: string };
       if (!b.quest_id) return json({ error: "Missing quest_id" }, 400);
-      return json(await submitQuest(author, b.quest_id, b.body ?? "", b.link_url ?? ""));
+      return json(await submitQuest(author, b.quest_id, b.body ?? "", b.link_url ?? "", b.body_pt));
     }
     if (body.action === "moderate") {
       // Slice 4: staff moderation in place (feed/post page), same backend
       // as the Manage queue. Server-side role check, never trust the UI.
-      if ((user.role ?? 0) < 20) return json({ error: "Staff only" }, 403);
-      const b = body as { mod_action?: string; target_type?: string; target_id?: string };
-      if (!["approve", "hide", "trust"].includes(b.mod_action ?? "")
+      const actorCtx = await actorContext(user.id, user.role ?? 0);
+      if (!isModeratorActor(actorCtx)) return json({ error: "Moderators only" }, 403);
+      const b = body as { mod_action?: string; target_type?: string; target_id?: string; reason?: string };
+      if (!["approve", "hide", "trust", "restore", "dismiss"].includes(b.mod_action ?? "")
         || !["post", "comment", "member"].includes(b.target_type ?? "") || !b.target_id)
         return json({ error: "Missing moderation target" }, 400);
-      await moderate(b.mod_action as never, b.target_type as never, b.target_id);
+      // skipQueue: the client updates optimistically and discards the
+      // queue — recomputing it was most of the approve latency.
+      await moderate(b.mod_action as never, b.target_type as never, b.target_id, user.id,
+        { reason: b.reason ?? "", actorContext: actorCtx, skipQueue: true, defer });
       return json({ ok: true });
     }
     if (body.action === "review-quest") {
-      if ((user.role ?? 0) < 20) return json({ error: "Staff only" }, 403);
+      if (!isStaffRole(user.role)) return json({ error: "Staff only" }, 403);
       const b = body as { submission_id?: string; decision?: string; note?: string };
       if (!b.submission_id || (b.decision !== "approved" && b.decision !== "rejected"))
         return json({ error: "Missing submission or decision" }, 400);
       const out = await reviewSubmission(user.id, b.submission_id, b.decision, String(b.note ?? "").slice(0, 1000));
-      await logAdmin(user.id, `quest.${b.decision}`, b.submission_id);
+      // Audit log entry behind waitUntil: still written, no longer
+      // serial after the review write (audit §6).
+      defer(logAdmin(user.id, `quest.${b.decision}`, b.submission_id, String(b.note ?? ""), String(b.note ?? "")));
       return json(out);
     }
     if (body.action === "report-content") {
       const b = body as { target_type?: string; target_id?: string; reason?: string };
       if ((b.target_type !== "post" && b.target_type !== "comment") || !b.target_id)
         return json({ error: "Missing report target" }, 400);
-      return json(await reportContent(author, b.target_type, b.target_id, String(b.reason ?? "")));
+      return json(await reportContent(author, b.target_type, b.target_id, String(b.reason ?? ""), { defer }));
     }
     if (body.action === "mark-notifications-read") {
       return json(await markAllRead(user.id));

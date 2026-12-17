@@ -1,4 +1,5 @@
 import cloudflare from "@astrojs/cloudflare";
+import { cacheCloudflare } from "@astrojs/cloudflare/cache";
 import react from "@astrojs/react";
 import { d1, r2 } from "@emdash-cms/cloudflare";
 import icon from "astro-iconset";
@@ -11,6 +12,17 @@ import { mailketingDescriptor } from "./plugins/mailketing/src/index.ts";
 import { emailInboxDescriptor } from "./plugins/email-inbox/src/index.ts";
 import { communityDescriptor } from "./plugins/community/src/index.ts";
 import { paymentDescriptor } from "./plugins/payment/src/index.ts";
+
+// Canonical public origin per deploy environment (workflows set SITE_ENV at
+// build time). EmDash siteUrl pins OAuth/login redirects, CSRF origin and
+// passkey origin to one hostname; without it the request hostname decides,
+// and the host-only session cookie breaks across apex/www/workers.dev.
+const siteUrl =
+	process.env.SITE_ENV === "production"
+		? "https://ilhamsafari.com"
+		: process.env.SITE_ENV === "staging"
+			? "https://dev.ilhamsafari.com"
+			: undefined;
 
 export default defineConfig({
 	output: "server",
@@ -26,6 +38,51 @@ export default defineConfig({
 		routing: { prefixDefaultLocale: false },
 	},
 	adapter: cloudflare(),
+	// Sesi sliding batas keras (keputusan Henry 2026-12-16): idle 14 hari
+	// sliding ditegakkan driver D1 (aktivitas menggeser expiry), batas
+	// keras 90 hari sejak login tidak bisa dilewati aktivitas apa pun.
+	// Astro hanya menerbitkan ulang cookie/entry saat login, jadi ttl dan
+	// cookie maxAge = batas keras 90 hari; tanpa maxAge cookie mati saat
+	// browser ditutup. Tiga angka ini satu bahasa, ubah bersamaan.
+	// Driver D1, bukan KV bawaan adapter: KV eventually consistent membuat
+	// sesi yang baru ditulis callback login tidak terlihat request berikutnya
+	// di colo lain -> bounce balik ke halaman auth (login loop 2026-12-16).
+	// D1 strongly consistent. Ganti store = semua sesi lama invalid sekali.
+	session: {
+		driver: {
+			entrypoint: new URL("./src/lib/d1-session-driver.ts", import.meta.url),
+			// d1Binding, bukan binding: adapter Cloudflare menimpa opsi
+			// `binding` dengan objek KV SESSION tiap request (untuk driver
+			// KV bawaannya), yang membuat login segar gagal total.
+			config: { d1Binding: "DB", idleTtl: 1209600, hardCapTtl: 7776000 },
+		},
+		ttl: 7776000, // 90 * 24 * 60 * 60, batas keras
+		cookie: { maxAge: 7776000 },
+	},
+	// Edge cache (Workers Cache via Astro route caching): anonymous
+	// visitor renders of the listed routes are served without running
+	// the Worker/D1. Signed-in renders are never stored (EmDash), and
+	// community responses carry Vary: Cookie (middleware) so a member
+	// request never matches the anonymous variant. Short TTLs bound
+	// staleness; tags allow targeted purge. No Cache API middleware
+	// (PR #134 404 lesson) -- this is the platform cache in front.
+	cache: { provider: cacheCloudflare() },
+	routeRules: {
+		"/community/[slug]": { maxAge: 30, swr: 60, tags: ["community", "community-feed"] },
+		"/community/[slug]/plans": { maxAge: 30, swr: 60, tags: ["community", "community-plans"] },
+		"/community/[slug]/about": { maxAge: 30, swr: 60, tags: ["community", "community-about"] },
+		"/community/[slug]/search": { maxAge: 30, swr: 60, tags: ["community", "community-search"] },
+		// Marketing pages already pass EmDash cacheHints; bound them
+		// explicitly instead of the provider 2h default.
+		"/": { maxAge: 300, swr: 600, tags: ["pages", "all"] },
+		"/posts": { maxAge: 300, swr: 600, tags: ["posts", "all"] },
+		"/posts/[slug]": { maxAge: 300, swr: 600, tags: ["posts", "all"] },
+		"/[slug]": { maxAge: 300, swr: 600, tags: ["pages", "all"] },
+		"/id": { maxAge: 300, swr: 600, tags: ["pages", "all"] },
+		"/id/posts": { maxAge: 300, swr: 600, tags: ["posts", "all"] },
+		"/id/posts/[slug]": { maxAge: 300, swr: 600, tags: ["posts", "all"] },
+		"/id/[slug]": { maxAge: 300, swr: 600, tags: ["pages", "all"] },
+	},
 	image: {
 		layout: "constrained",
 		responsiveStyles: true,
@@ -104,10 +161,12 @@ export default defineConfig({
 			},
 		}),
 		emdash({
+			...(siteUrl ? { siteUrl } : {}),
 			database: d1({ binding: "DB", session: "auto", coalesce: true }),
 			storage: r2({ binding: "MEDIA" }),
 			plugins: [connectedAppsDescriptor, mailketingDescriptor, emailInboxDescriptor, communityDescriptor, paymentDescriptor],
 			authProviders: [google()],
+			toolbar: "client",
 		}),
 	],
 	fonts: [

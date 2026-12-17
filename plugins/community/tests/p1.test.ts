@@ -23,9 +23,18 @@ describe("P1-13 generic client errors", () => {
     const zod = new Error('[{"code":"too_big","path":["body"]}]'); zod.name = "ZodError";
     expect(safeErrorMessage(zod, "F")).toBe("Please check your input and try again.");
   });
+  test("publishing errors are human, never generic Request failed", () => {
+    for (const msg of ["Choose a category.", "Write a comment first.",
+      "Comment is too long — max 5,000 characters.",
+      "Slowmode: wait 42s before posting in this category again.",
+      "Daily post limit reached: your Standard plan allows 3 posts per day. Try again tomorrow (Asia/Makassar), or upgrade your plan for a higher limit."])
+      expect(safeErrorMessage(new Error(msg), "Request failed.")).toBe(msg);
+    expect(safeErrorMessage(new Error("Slowmode: wait x; DROP TABLE"), "F")).toBe("F");
+  });
   test("feed + payment routes use the safe mapper", () => {
     expect(src("src/pages/api/community/feed.ts")).toContain("safeErrorMessage");
-    expect(src("src/pages/api/payment.ts")).toContain("safeErrorMessage");
+    // Payment route is a thin forwarder; safe errors live in the plugin.
+    expect(src("src/pages/api/payment.ts")).toContain("handlePaymentRequest(request,");
   });
 });
 
@@ -81,8 +90,8 @@ describe("P1-12 rate-limit buckets + IP trust", () => {
     expect(RATE_LIMITS.webhook.binding).toBe("RL_WEBHOOK");
     const bindings = Object.values(RATE_LIMITS).map((r) => r.binding);
     expect(new Set(bindings).size).toBe(bindings.length);
-    expect(src("src/pages/api/payment.ts")).toContain('"createOrder"');
-    expect(src("src/pages/api/payment.ts")).toContain('"webhook"');
+    expect(src("src/pages/api/community/plan.ts")).toContain('"createOrder"');
+    expect(src("src/pages/api/payment.ts")).toContain("handlePaymentRequest");
   });
   test("x-forwarded-for is not trusted; cf-connecting-ip is", () => {
     const spoof = new Request("https://x.test", { headers: { "x-forwarded-for": "1.2.3.4" } });
@@ -97,12 +106,14 @@ describe("P1-7/10/14 flow wiring", () => {
     const co = src("src/pages/community/[slug]/checkout.astro");
     expect(co).not.toContain("createOrder(");
     expect(co).toContain('action: "create-order"');
-    expect(co).toContain("check_error"); // Moota outage surfaced
-    expect(co).toContain("Do <strong>not</strong>"); // expired: don't pay again
+    expect(co).toContain("payPath(orderId)"); // old order links -> payment page via public door
+    const pay = src("plugins/payment/src/PayPage.astro");
+    expect(pay).toContain("check_error"); // Moota outage surfaced
+    expect(pay).toContain("Do <strong>not</strong>"); // expired: don't pay again
   });
   test("bank-not-configured blocks order; expired recovery in orders + admin", () => {
     const orders = src("plugins/payment/src/orders.ts");
-    expect(orders).toContain('if (method !== "xendit" && method !== "mayar" && method !== "stripe" && method !== "singapay" && !settings.bankConfigured)');
+    expect(orders).toContain("method !== \"unselected\" && !isHostedMethod(method) && !settings.bankConfigured");
     expect(orders).toContain("status IN ('pending', 'expired')");
     expect(src("plugins/payment/src/admin.tsx")).toContain("Mark paid (recovery)");
   });
@@ -115,7 +126,9 @@ describe("P1-7/10/14 flow wiring", () => {
     const card = src("src/components/community/AuthCard.astro");
     expect(card).toContain("/_emdash/api/auth/magic-link/send");
     expect(card).toContain("/_emdash/api/auth/signup/request");
-    expect(card).toContain("If your email domain is allowed");
+    expect(card).not.toContain("allowed domain");
+    expect(card).not.toContain("verification email");
+    expect(card).not.toContain("auth__desc");
     expect(card).toContain('href="/terms"');
     expect(card).not.toContain("work or school email");
   });

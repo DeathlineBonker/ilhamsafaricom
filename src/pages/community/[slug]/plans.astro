@@ -1,28 +1,84 @@
 ---
-// Plans page, Skool pattern: tier cards, CURRENT PLAN, JOIN <TIER>.
+// Plans page, Skool pattern: tier cards, Current plan, JOIN <TIER>.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { communityNotFound } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { TIER_LABELS, canReadInside } from "../../../../plugins/community/src/rules";
-import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
-import { listTiers, memberTier } from "../../../../plugins/community/src/tiers";
+import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { longDate } from "../../../../plugins/community/src/dates";
+import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, formatIdr, tierRank, isStaffRole } from "../../../../plugins/community/src/constants";
+import { PLAN_PERIODS, TIER_LABELS, annualFreeMonths, availablePlanPeriods, canReadInside, planBenefitLines, soldPlanSlots, trialConfigFrom, visiblePlanSlots, type PlanPeriodKey } from "../../../../plugins/community/src/rules";
+import { countMembers, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
+import { listOffers, listTiers, memberEntitlement, trialClaimed } from "../../../../plugins/community/src/tiers";
+import { planBenefits } from "../../../../plugins/community/src/resources";
 import { cacheControlFor } from "../../../../plugins/community/src/seo";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return communityNotFound();
-const user = Astro.locals.user;
+if (!community) return communityUnavailable();
+const user = viewerUser(Astro.locals);
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
-const memberStatus = user ? await ensureMember(community.id, user) : null;
+const snapshot = await memberSnapshot(Astro.locals, community);
+const memberStatus = snapshot.status;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
-const [memberCount, tiers, current] = await Promise.all([
+const isActiveMember = snapshot.isActiveMember;
+// One door: anon carries plan/offer intent into Sign in (sign-in
+// auto-joins); signed-in carries it through /join auto-process to
+// checkout — no JOIN GROUP confirmation either way.
+const planDoor = user ? "join" : "sign-in";
+const [memberCount, tiers, plan, viewer, offers, trialUsed, benefits] = await Promise.all([
   countMembers(community.id),
   listTiers(),
-  user ? memberTier(user.id) : Promise.resolve("standard" as const),
+  user ? memberEntitlement(user.id) : Promise.resolve(null),
+  user ? viewerMembership(user.id).catch(() => null) : Promise.resolve(null),
+  listOffers(true).catch(() => []),
+  user ? trialClaimed(user.id).catch(() => true) : Promise.resolve(true),
+  planBenefits().catch(() => null),
 ]);
-const visible = tiers.filter((t) => t.active === 1);
+const current = plan?.tier ?? "standard";
+const planLabel = plan
+  ? `${TIER_LABELS[plan.tier]}${plan.expires_at ? ` until ${longDate(plan.expires_at)}` : plan.tier !== "standard" ? " lifetime" : ""}`
+    + (plan.read_only ? ` · read-only grace until ${longDate(plan.grace_until!)}` : "")
+    + (plan.pending_tier ? ` · then ${TIER_LABELS[plan.pending_tier]} from ${longDate(plan.pending_starts_at!)}` : "")
+  : "";
+const joinedLabel = viewer?.joined_at
+  ? longDate(viewer.joined_at)
+  : "";
+// Leave group lives here (the rail Settings popup is gone); invite
+// lives on Members (INVITE). The owner cannot leave.
+const canLeave = isActiveMember && !!viewer && viewer.is_owner !== 1;
+// Owner decides the ladder: retired paid slots disappear (existing
+// members on one keep their card, grandfathered), and a billing
+// period is offered only while some sold slot has an offer for it.
+const visibleSlots = visiblePlanSlots(tiers, plan?.tier, plan?.pending_tier);
+const visible = tiers.filter((t) => visibleSlots.includes(t.slot));
+const soldSlots = soldPlanSlots(tiers);
+const tierOffers = (slot: string) => offers.filter(o=>o.tier===slot&&o.price_idr>0);
+const PERIODS = availablePlanPeriods(offers, soldSlots);
+type PeriodKey = PlanPeriodKey;
+const defaultPeriod: PeriodKey = PERIODS[0]?.key ?? "monthly";
+const offerFor = (slot: string, period: PeriodKey) =>
+  tierOffers(slot).find((o) => o.duration_days === PLAN_PERIODS.find((x) => x.key === period)!.days) ?? null;
+const rp = formatIdr;
+// Price only: the toggle already says the period.
+const priceLabel = (slot: string, period: PeriodKey): { main: string; sub?: string } => {
+  if (slot === "standard") return { main: "Free" };
+  const o = offerFor(slot, period);
+  if (!o) return { main: "—" };
+  return { main: rp(o.price_idr) };
+};
+// Badge promise must hold for every sold slot with an annual offer:
+// the minimum, never the max across tiers.
+const annualSavings = soldSlots.filter(slot=>offerFor(slot,"annual"))
+  .map(slot=>{ const m=offerFor(slot,"monthly"), a=offerFor(slot,"annual");
+    return m&&a?annualFreeMonths(m.price_idr,a.price_idr):0; });
+const freeMonths = annualSavings.length ? Math.min(...annualSavings) : 0;
+const annualBadge = freeMonths>=0.5 ? `${freeMonths % 1 ? freeMonths.toFixed(1) : freeMonths} months free` : "";
+const trialCfg = trialConfigFrom(community, tiers);
+const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? "Extend" : tierRank(slot)>tierRank(current) ? "Upgrade" : "Downgrade";
+// One benefit list everywhere: tier-labelled count summary selected
+// by the owner, manual lines additional below. Most popular stays.
+const benefitLines = (tier: typeof visible[number]): string[] =>
+  planBenefitLines(tier.slot, benefits, { hidden: tier.benefit_hidden, manual: tier.benefits, soldSlots });
 ---
 
 <CommunityLayout
@@ -31,46 +87,328 @@ const visible = tiers.filter((t) => t.active === 1);
   memberCount={memberCount}
   isMember={isActiveMember}
   role={user?.role ?? 0}
-  activeTab="none"
+  activeTab="plans"
+  rail={false}
 >
-  {(user?.role ?? 0) >= 20 && (
-    <div class="staff-bar">
-      <a class="staff-btn staff-btn--primary" href={`${COMMUNITY_PATH}/manage#plans`}>Edit plans &amp; invites</a>
-      <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#members`}>Manage members</a>
-    </div>
-  )}
-  <h2 class="plans-title">Change your plan</h2>
+  <div class="plans-head">
+    <h2 class="plans-title">Plans</h2>
+    {isStaffRole(user?.role) && <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#plans`}>Edit plans</a>}
+  </div>
+  {PERIODS.length > 1 && <div class="billing-toggle" role="group" aria-label="Billing period">
+    {PERIODS.map((period, i) => (
+      <button type="button" class="billing-toggle__btn" data-period-btn={period.key} aria-pressed={i === 0 ? "true" : "false"}>
+        {period.label}{period.key === "annual" && annualBadge && <span class="billing-toggle__badge">{annualBadge}</span>}
+      </button>
+    ))}
+  </div>}
   <div class="plans">
     {visible.map((tier) => (
-      <div class="plan">
+      <div class:list={["plan", tier.slot === "premium" && soldSlots.length > 1 && "plan--popular"]} data-plan-slot={tier.slot}>
+        {tier.slot === "premium" && soldSlots.length > 1 && <span class="plan__badge">Most popular</span>}
         <p class="plan__name">{TIER_LABELS[tier.slot]}</p>
-        <p class="plan__price">{tier.price_label || (tier.slot === "standard" ? "$0/month" : "")}</p>
+        {PERIODS.map((period, i) => { const price = priceLabel(tier.slot, period.key); return (
+          <p class="plan__price" data-period-price={period.key} hidden={i !== 0}>
+            <span class="plan__price-main">{price.main}</span>
+            {price.sub && <span class="plan__price-sub">{price.sub}</span>}
+          </p>
+        ); })}
         <ul class="plan__benefits">
-          {tier.benefits.split("\n").filter(Boolean).map((b) => <li>✓ {b}</li>)}
+          {benefitLines(tier).map((b) => <li>✓ {b}</li>)}
         </ul>
-        {user && current === tier.slot ? (
-          <span class="plan__current">CURRENT PLAN</span>
+        {user && isActiveMember && soldSlots.includes(tier.slot) && plan?.pending_tier !== tier.slot && tierOffers(tier.slot).length > 0 && (
+          <form class="plan__offer-form" method="get" action={`${COMMUNITY_PATH}/checkout`} data-plan-form={tier.slot}>
+            <input type="hidden" name="tier" value={tier.slot} />
+            <input type="hidden" name="offer" value={offerFor(tier.slot, defaultPeriod)?.id ?? ""} data-offer-input />
+            {PERIODS.map((period) => (
+              <span hidden data-offer-for={period.key} data-offer-id={offerFor(tier.slot, period.key)?.id ?? ""}></span>
+            ))}
+            <button type="submit" class="plan__join plan__cta" data-plan-cta disabled={!offerFor(tier.slot, defaultPeriod)}>
+              {offerFor(tier.slot, defaultPeriod) ? ctaLabel(tier.slot) : "Unavailable"}
+            </button>
+          </form>
+        )}
+        {user && isActiveMember && current === tier.slot ? (
+          <span class="plan__current" data-plan-status>Current plan{plan?.expires_at ? ` · until ${longDate(plan.expires_at)}` : tier.slot!=="standard" ? " · Lifetime" : ""}{plan?.read_only ? " · read-only grace" : ""}</span>
+        ) : user && isActiveMember && plan?.pending_tier === tier.slot ? (
+          <span class="plan__current" data-plan-status>Scheduled · from {longDate(plan.pending_starts_at!)}</span>
+        ) : user && isActiveMember && tier.slot === "standard" && current !== "standard" ? (
+          <button type="button" class="plan__join" id="downgrade-standard">Downgrade</button>
+        ) : user && isActiveMember && tier.slot !== "standard" && (!soldSlots.includes(tier.slot) || !offers.some(o=>o.tier===tier.slot&&o.price_idr>0)) ? (
+          <span class="plan__current" title="This plan has no price set yet">Contact admin</span>
+        ) : user && isActiveMember ? null : tier.slot !== "standard" && !offers.some(o=>o.tier===tier.slot&&o.price_idr>0) ? (
+          <span class="plan__current" title="This plan is not on sale yet">Coming soon</span>
         ) : (
-          <a class="plan__join" href={user && tier.price_idr > 0 ? `${COMMUNITY_PATH}/checkout?tier=${tier.slot}` : `${COMMUNITY_PATH}/join?plan=${tier.slot}`}>JOIN {TIER_LABELS[tier.slot].toUpperCase()}</a>
+          <a class="plan__join" data-join-cta={tier.slot}
+             data-join-monthly={offerFor(tier.slot, "monthly") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "monthly")!.id}` : ""}
+             data-join-annual={offerFor(tier.slot, "annual") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "annual")!.id}` : ""}
+             data-join-lifetime={offerFor(tier.slot, "lifetime") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "lifetime")!.id}` : ""}
+             href={tier.slot === "standard" ? `${COMMUNITY_PATH}/${planDoor}?plan=standard` : offerFor(tier.slot, defaultPeriod) ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, defaultPeriod)!.id}` : `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}`}
+             aria-disabled={tier.slot !== "standard" && !offerFor(tier.slot, defaultPeriod) ? "true" : undefined}>
+            {tier.slot === "standard" || offerFor(tier.slot, defaultPeriod) ? "Join" : "Unavailable"}
+          </a>
         )}
       </div>
     ))}
   </div>
-  {user && <p class="plans-foot">You're currently on {TIER_LABELS[current]}.</p>}
+  {trialCfg.enabled && user && isActiveMember && current === "standard" && !trialUsed && viewer?.is_owner !== 1 && (
+    <div class="plans-foot"><button type="button" id="trial-btn" class="plan__join">Try {TIER_LABELS[trialCfg.tier]} free · {trialCfg.days} days</button> <span id="trial-msg" role="status"></span></div>
+  )}
+    <p class="plans-foot">No auto-renew.</p>
+  {user && isActiveMember && plan?.pending_tier && (
+    <p class="plans-foot" data-pending-foot>{TIER_LABELS[plan.pending_tier]} starts {longDate(plan.pending_starts_at!)}.
+      <button type="button" id="cancel-pending" class="plan__join">Cancel</button>
+      <span id="pending-msg" role="status"></span></p>
+  )}
+    {canLeave && (
+    <section class="leave" aria-label="Leave group">
+      <button type="button" class="leave__btn" id="leave-open">LEAVE GROUP</button>
+      <div id="leave-confirm" hidden>
+        <p>Leave? You can rejoin anytime.</p>
+        <button type="button" class="leave__yes" id="leave-yes">Leave</button>
+        <button type="button" class="leave__cancel" id="leave-no">Cancel</button>
+        <p id="leave-msg" role="status"></p>
+      </div>
+    </section>
+  )}
 </CommunityLayout>
 
+<script>
+  import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
+  import { api } from "../../../../plugins/community/src/member-api";
+  // Global billing toggle: one period decision, every card updates.
+  const periodBtns = [...document.querySelectorAll<HTMLButtonElement>("[data-period-btn]")];
+  const setPeriod = (period: string) => {
+    periodBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.periodBtn === period)));
+    document.querySelectorAll<HTMLElement>("[data-period-price]").forEach((el) => {
+      el.hidden = el.dataset.periodPrice !== period;
+    });
+    document.querySelectorAll<HTMLFormElement>("[data-plan-form]").forEach((form) => {
+      const offerId = form.querySelector<HTMLElement>(`[data-offer-for="${period}"]`)?.dataset.offerId ?? "";
+      const input = form.querySelector<HTMLInputElement>("[data-offer-input]");
+      const btn = form.querySelector<HTMLButtonElement>("[data-plan-cta]");
+      if (input) input.value = offerId;
+      if (btn) {
+        if (!btn.dataset.ctaLabel) btn.dataset.ctaLabel = btn.textContent?.trim() ?? "";
+        btn.disabled = !offerId;
+        btn.textContent = offerId ? btn.dataset.ctaLabel : "Unavailable";
+      }
+    });
+    document.querySelectorAll<HTMLAnchorElement>("[data-join-cta]").forEach((a) => {
+      const href = period === "annual" ? a.dataset.joinAnnual : period === "lifetime" ? a.dataset.joinLifetime : a.dataset.joinMonthly;
+      const tier = a.dataset.joinCta;
+      if (tier === "standard") return;
+      if (href) {
+        a.href = href;
+        a.removeAttribute("aria-disabled");
+        a.textContent = "Join";
+      } else {
+        a.removeAttribute("href");
+        a.setAttribute("aria-disabled", "true");
+        a.textContent = "Unavailable";
+      }
+    });
+  };
+  periodBtns.forEach((b) => b.addEventListener("click", () => setPeriod(b.dataset.periodBtn ?? "monthly")));
+  const postPayment = async (body: Record<string, unknown>) => {
+    const res = await api("/api/community/plan", { method: "POST", body: JSON.stringify(body) });
+    return { res, out: (await res.json().catch(() => ({}))) as {
+      error?: string;
+      plan?: { tier?: string; expires_at?: string | null; pending_tier?: string | null; pending_starts_at?: string | null };
+      tier?: string; tier_expires_at?: string | null;
+    } };
+  };
+  // In-place plan state: cards are identifiable by slot, so downgrade /
+  // trial / cancel repaint banners and buttons instead of reloading.
+  const fmtDay = (iso?: string | null) => iso
+    ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(new Date(iso)) : "";
+  const cardFor = (slot: string) => document.querySelector<HTMLElement>(`[data-plan-slot="${slot}"]`);
+  const setCardStatus = (slot: string, text: string | null) => {
+    const card = cardFor(slot);
+    if (!card) return;
+    card.querySelector("[data-plan-status]")?.remove();
+    card.querySelector("#downgrade-standard")?.remove();
+    if (!text) return;
+    const span = document.createElement("span");
+    span.className = "plan__current";
+    span.dataset.planStatus = "";
+    span.textContent = text;
+    card.appendChild(span);
+  };
+  const setCtaLabel = (slot: string, label: string) => {
+    const btn = cardFor(slot)?.querySelector<HTMLButtonElement>("[data-plan-cta]");
+    if (!btn) return;
+    btn.dataset.ctaLabel = label;
+    if (!btn.disabled) btn.textContent = label;
+  };
+  const bindDowngrade = (btn: HTMLButtonElement) => btn.addEventListener("click", async () => {
+    const { choiceDialog, confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
+    // Three real choices: Escape/backdrop = cancel, never "immediate".
+    const choice = await choiceDialog({ title: "Downgrade to Standard?", body: "Scheduled keeps your paid time until your current plan ends. Immediate forfeits it.", confirmLabel: "Schedule downgrade", altLabel: "Immediate instead", altDanger: true });
+    if (choice === "cancel") return;
+    if (choice === "confirm") {
+      btn.disabled = true;
+      const { res, out } = await postPayment({ action: "schedule-downgrade", downgrade_mode: "scheduled" });
+      if (res.ok) {
+        const from = fmtDay(out.plan?.pending_starts_at);
+        setCardStatus("standard", from ? `Scheduled · from ${from}` : "Scheduled");
+        actionFeedback(res, from ? `Downgrade scheduled — Standard starts ${from}.` : "Downgrade scheduled.");
+      } else { btn.disabled = false; actionFeedback(null, out.error ?? "Could not schedule downgrade."); }
+      return;
+    }
+    if (!(await confirmDialog({ title: "Downgrade to Standard NOW?", body: "Your remaining paid time is forfeited. This cannot be undone.", confirmLabel: "Downgrade now", danger: true }))) return;
+    btn.disabled = true;
+    const { res, out } = await postPayment({ action: "schedule-downgrade", downgrade_mode: "immediate" });
+    if (res.ok) {
+      setCardStatus("standard", "Current plan");
+      ["premium", "vip"].forEach((slot) => {
+        const status = cardFor(slot)?.querySelector("[data-plan-status]");
+        if (status?.textContent?.startsWith("Current plan")) {
+          setCardStatus(slot, null);
+          setCtaLabel(slot, "Upgrade");
+        }
+      });
+      document.querySelector("[data-pending-foot]")?.remove();
+      actionFeedback(res, "You're now on Standard.");
+    } else { btn.disabled = false; actionFeedback(null, out.error ?? "Could not downgrade."); }
+  });
+  const downgradeBtn = document.getElementById("downgrade-standard") as HTMLButtonElement | null;
+  if (downgradeBtn) bindDowngrade(downgradeBtn);
+  const addDowngradeButton = () => {
+    const card = cardFor("standard");
+    if (!card || card.querySelector("#downgrade-standard")) return;
+    card.querySelector("[data-plan-status]")?.remove();
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "plan__join";
+    b.id = "downgrade-standard";
+    b.textContent = "Downgrade";
+    card.appendChild(b);
+    bindDowngrade(b);
+  };
+  document.getElementById("cancel-pending")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    const { res, out } = await postPayment({ action: "cancel-pending" });
+    if (res.ok) {
+      const foot = document.querySelector<HTMLElement>("[data-pending-foot]");
+      if (foot) foot.textContent = "Scheduled change cancelled. Your current plan continues.";
+      ["standard", "premium", "vip"].forEach((slot) => {
+        const status = cardFor(slot)?.querySelector("[data-plan-status]");
+        if (!status?.textContent?.startsWith("Scheduled")) return;
+        // A cancelled Standard downgrade can be offered again right
+        // away; a cancelled paid schedule loses its label (its
+        // checkout form returns on the next natural load).
+        if (slot === "standard") addDowngradeButton(); else status.remove();
+      });
+      actionFeedback(res, "Scheduled change cancelled.");
+    } else {
+      const m = document.getElementById("pending-msg");
+      if (m) m.textContent = out.error ?? "Could not cancel.";
+      btn.disabled = false;
+    }
+  });
+  document.getElementById("trial-btn")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    const msg = document.getElementById("trial-msg");
+    if (btn.disabled) return;
+    btn.disabled = true;
+    if (msg) msg.textContent = "Starting…";
+    const { res, out } = await postPayment({ action: "start-trial" });
+    if (res.ok) {
+      const tier = out.tier ?? "";
+      const label = tier === "vip" ? "VIP" : "Premium";
+      const until = fmtDay(out.tier_expires_at);
+      btn.textContent = `Trial active · ${label}${until ? ` until ${until}` : ""}`;
+      if (msg) msg.textContent = "Enjoy — no auto-renew.";
+      if (tier) {
+        setCardStatus(tier, `Current plan${until ? ` · until ${until}` : ""}`);
+        setCtaLabel(tier, "Extend");
+        addDowngradeButton();
+      }
+      actionFeedback(res, `${label} trial started.`);
+    } else {
+      btn.disabled = false;
+      if (msg) msg.textContent = out.error ?? "Trial unavailable.";
+    }
+  });
+  document.getElementById("leave-open")?.addEventListener("click", async () => {
+    const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
+    if (await confirmDialog({ title: "Leave this group?", body: "Your posts and progress are kept.", confirmLabel: "Leave group", danger: true }))
+      document.getElementById("leave-yes")?.click();
+  });
+  document.getElementById("leave-no")?.addEventListener("click", () => {
+    (document.getElementById("leave-confirm") as HTMLElement).hidden = true;
+  });
+  document.getElementById("leave-yes")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    btn.disabled = true;
+    const res = await api("/api/community/feed", {
+      method: "POST",
+            body: JSON.stringify({ action: "leave-community" }),
+    });
+    if (res.ok) location.href = location.pathname.split("/").slice(0, 3).join("/") + "/about";
+    else {
+      const out = (await res.json().catch(() => ({}))) as { error?: string };
+      document.getElementById("leave-msg")!.textContent = out.error ?? "Could not leave.";
+      btn.disabled = false;
+    }
+  });
+</script>
+
 <style>
-  .staff-bar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
+  .plans-head { display: flex; gap: 14px; align-items: baseline; max-width: 1080px; margin: 0 auto 20px; box-sizing: border-box; } .plans-head .plans-title { margin: 0; }
   .staff-btn { padding: 6px 2px; color: inherit; opacity:.75; text-decoration: none; font-size: 14px; font-weight: 650; } .staff-btn:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
-  .staff-btn--primary { background: #f5c518; border-color: #f5c518; color: #1c1a18; }
-  .plans-title { margin: 0 0 20px; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
-  .plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 16px; }
-  .plan { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; }
+
+  .plans-title { max-width: 1080px; margin: 0 auto 20px; box-sizing: border-box; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+  .plans { max-width: 1080px; width: 100%; margin: 6px auto 0; box-sizing: border-box; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  /* Explicit columns (no auto-fit 2+1 orphan); fewer sold slots
+     get exactly as many columns as cards. */
+  .plans:has(> .plan:nth-child(2):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plans:has(> .plan:only-child) { grid-template-columns: minmax(0, 1fr); max-width: 560px; }
+  .plan { min-width: 0; box-sizing: border-box; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; }
   .plan__name { margin: 0; font-weight: 700; font-size: 17px; }
   .plan__price { margin: 6px 0 0; font-size: 22px; font-weight: 700; }
+  .plan__price-main { display: block; overflow-wrap: anywhere; }
+  .plan__price-sub { display: block; margin-top: 1px; font-size: 13.5px; font-weight: 600; opacity: 0.65; }
   .plan__benefits { margin: 14px 0 20px; padding: 0; list-style: none; font-size: 14px; line-height: 1.9; opacity: 0.85; flex: 1; }
-  .plan__current { text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); opacity: 0.7; }
-  .plans-foot { margin-top: 18px; font-size: 14px; opacity: 0.7; }
-  .plan__join { text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; text-decoration: none; background: #f5c518; color: #1c1a18; }
-@media(max-width:640px){.plan{padding:18px}.plan__join,.plan__current{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}.staff-btn{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}}
+  .plan__current { display:flex; align-items:center; justify-content:center; width:100%; min-height:48px; box-sizing:border-box; text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); opacity: 0.7; }
+  .plans-foot { max-width: 1080px; margin: 18px auto 0; box-sizing: border-box; font-size: 14px; opacity: 0.7; }
+  .plan__offer-form { display:flex; flex-direction:column; gap:10px; margin-top:4px; width:100%; }
+  .billing-toggle { display:flex; width:fit-content; max-width:min(1080px,100%); box-sizing:border-box; gap:4px; padding:4px; margin:0 auto 20px; border:1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius:999px; }
+  .billing-toggle__btn { display:inline-flex; align-items:center; justify-content:center; min-height:44px; box-sizing:border-box; gap:7px; padding:8px 16px; border:0; border-radius:999px; background:none; color:inherit; font:inherit; font-size:14px; font-weight:650; cursor:pointer; white-space:nowrap; }
+  .billing-toggle__btn[aria-pressed="true"] { background:#1c1a18; color:#fff; }
+  .billing-toggle__btn:focus-visible { outline:2px solid var(--color-highlight); outline-offset:2px; }
+  .billing-toggle__badge { font-size:11px; font-weight:750; padding:2px 7px; border-radius:999px; background:var(--color-highlight); color:#1c1a18; }
+  .plan { position:relative; }
+  .plan--popular { border-color:var(--color-highlight); box-shadow:0 0 0 1px var(--color-highlight); }
+  .plan__badge { position:absolute; top:-11px; left:16px; padding:2px 10px; border-radius:999px; background:var(--color-highlight); color:#1c1a18; font-size:11.5px; font-weight:750; }
+  .plan__cta:disabled, .plan__join[aria-disabled="true"] { opacity:.45; cursor:not-allowed; pointer-events:none; }
+  .plan__cta { border:0; cursor:pointer; font:inherit; white-space:nowrap; }
+  .plan__join { display:inline-flex; align-items:center; justify-content:center; min-height:48px; box-sizing:border-box; text-align: center; padding: 10px 16px; border-radius: 8px; font-size: 13px; font-weight: 750; text-decoration: none; background: var(--color-highlight); color: #1c1a18; }
+  .leave { max-width: 1080px; margin: 28px auto 0; box-sizing: border-box; padding-top: 20px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+  .leave__btn { padding: 10px 2px; border: 0; background: none; color: #c0392b; font: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0.03em; cursor: pointer; }
+  #leave-confirm p { font-size: 14.5px; }
+  .leave__yes { padding: 10px 16px; border-radius: 8px; border: 0; background: #c0392b; color: #fff; font: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0.03em; cursor: pointer; }
+  .leave__cancel { margin-left: 8px; padding: 10px 16px; border-radius: 8px; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
+  #leave-msg { color: #c0392b; }
+@media(max-width:640px){
+  .plans{grid-template-columns:minmax(0,1fr)}
+  .plans:has(> .plan:nth-child(2):last-child){grid-template-columns:minmax(0,1fr)}
+  /* Phone: Most popular (Premium) first, before the Free card. */
+  .plan--popular{order:-1}
+  .billing-toggle{display:flex;width:100%;box-sizing:border-box}
+  .billing-toggle__btn{flex:1;justify-content:center;padding:8px 4px;font-size:13px;gap:5px;min-height:44px}
+  .billing-toggle__btn[data-period-btn="annual"]{flex:1.55}
+  .billing-toggle__badge{font-size:10px;padding:2px 5px;white-space:nowrap}
+  .plan{padding:18px}.leave__btn,.leave__yes,.leave__cancel{min-height:44px}.plan__join,.plan__current{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}.staff-btn{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}}
+  .plan .plan__join, .plan .plan__cta, .plan .plan__current { width: 100%; min-height: 48px; }
+  .plans-foot .plan__join { min-height: 48px; }
+  @media (max-width: 360px) {
+    .billing-toggle { gap: 2px; padding: 3px; }
+    .billing-toggle__btn { padding: 8px 2px; font-size: 12.5px; gap: 4px; }
+    .billing-toggle__badge { font-size: 9.5px; padding: 2px 4px; }
+    .plan { padding: 16px 14px; }
+    .plans-title { font-size: 22px; margin-bottom: 16px; }
+  }
 </style>

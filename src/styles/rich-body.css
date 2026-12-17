@@ -1,0 +1,35 @@
+/* Shared render typography (editor refine R1, ED-31): one stylesheet
+   for every Portable Text surface — post, feed excerpt, comments,
+   review, submission, quest/course/event descriptions, moderation,
+   admin — so what the editor shows is what members read, light and
+   dark. Astro surfaces get it via RichBody.astro; admin styles.ts
+   imports this file raw and scopes it under .cm-root. */
+.rich-body{line-height:1.6;overflow-wrap:anywhere;min-width:0}
+.rich-body>*:first-child{margin-top:0}
+.rich-body>*:last-child{margin-bottom:0}
+.rich-body p{margin:0 0 .75em}
+.rich-body a{color:light-dark(#2563eb,#7aa7ff);text-underline-offset:3px;overflow-wrap:anywhere}
+.rich-body ul,.rich-body ol{margin:.5em 0;padding-left:1.4em}
+.rich-body li{margin:.25em 0}
+.rich-body li>ul,.rich-body li>ol{margin:0}
+.rich-body blockquote{margin:.75em 0;padding-left:1em;border-left:3px solid color-mix(in srgb,currentColor 30%,transparent);opacity:.92}
+.rich-body h2{font-size:1.35em;line-height:1.3;margin:1em 0 .5em}
+.rich-body h3{font-size:1.15em;line-height:1.35;margin:1em 0 .5em}
+.rich-body code{font-size:.9em;padding:.1em .35em;border-radius:6px;background:color-mix(in srgb,currentColor 9%,transparent)}
+.rich-body pre{margin:.75em 0;padding:12px 14px;border-radius:10px;overflow-x:auto;max-width:100%;background:color-mix(in srgb,currentColor 8%,transparent)}
+.rich-body pre code{padding:0;background:none}
+.rich-body img.pt-image,.rich-body>img{display:block;max-width:100%;height:auto;border-radius:10px;margin:.75em 0}
+.rich-body .pt-youtube{display:block;aspect-ratio:16/9;margin:.75em 0}
+.rich-body .pt-youtube iframe{width:100%;height:100%;border:0;border-radius:10px;display:block}
+.rich-body a.pt-youtube--facade{position:relative;border-radius:10px;overflow:hidden;background:#000}
+.rich-body a.pt-youtube--facade img{width:100%;height:100%;object-fit:cover;display:block}
+.rich-body .pt-youtube__play{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:44px;text-shadow:0 2px 14px rgba(0,0,0,.65)}
+.rich-body iframe,.rich-body video{max-width:100%}
+.rich-body hr{border:0;border-top:1px solid color-mix(in srgb,currentColor 22%,transparent);margin:1em 0}
+.rich-body table{display:block;overflow-x:auto;max-width:100%;border-collapse:collapse;margin:.75em 0}
+.rich-body th,.rich-body td{border:1px solid color-mix(in srgb,currentColor 25%,transparent);padding:6px 10px;text-align:left}
+.rich-body mark{background:light-dark(#fde68a,#854d0e);color:inherit;padding:0 .15em;border-radius:3px}
+.rich-body .mention-chip{display:inline-block;padding:1px 9px;border-radius:999px;background:color-mix(in srgb,currentColor 10%,transparent);font-weight:650;text-decoration:none;color:inherit;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:baseline}
+.rich-body a.mention-chip:hover{background:color-mix(in srgb,currentColor 16%,transparent)}
+.rich-body .pt-task-list{list-style:none;padding-left:.2em}
+.rich-body .pt-task-list input{margin-right:.5em}

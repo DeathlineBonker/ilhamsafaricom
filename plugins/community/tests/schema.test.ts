@@ -10,7 +10,7 @@ import { ensureSchema, __resetSchemaReadyForTests, SCHEMA_VERSION, type D1Databa
 // throws if its table does not exist yet — the old code fails this.
 function fakeDb(): D1DatabaseLike {
   const tables = new Set<string>();
-  const cols = ["tier", "trusted", "cover_url", "join_mode", "moderation_default", "module_id", "body_json"]
+  const cols = ["tier", "trusted", "cover_url", "join_mode", "moderation_default", "module_id", "body_pt"]
     .map((name) => ({ name }));
   return {
     prepare(query: string) {
@@ -40,6 +40,43 @@ describe("ensureSchema", () => {
   test("creates tables before indexes (no DDL race on new tables)", async () => {
     await expect(ensureSchema(fakeDb())).resolves.toBeUndefined();
   });
+
+  // Regression (production bootstrap): tier/category seeds reference
+  // community(id) by foreign key, but the community row was seeded last.
+  // On a fresh database D1 rejected the tier insert (INSERT OR IGNORE
+  // does not bypass FK failures), ensureSchema threw on every request,
+  // and /community/sdq 404'd. Fake D1 enforces that FK order.
+  test("seeds community before tier/category rows on a fresh database", async () => {
+    __resetSchemaReadyForTests();
+    let communitySeeded = false;
+    const base = fakeDb();
+    const db: D1DatabaseLike = {
+      prepare(query: string) {
+        const stmt = base.prepare(query) as never as {
+          bind: (...v: unknown[]) => unknown;
+          first: () => Promise<unknown>;
+          all: () => Promise<unknown>;
+          run: () => Promise<unknown>;
+        };
+        const wrapped = {
+          bind: (...v: unknown[]) => { stmt.bind(...v); return wrapped; },
+          first: () => stmt.first(),
+          all: () => stmt.all(),
+          run: async () => {
+            if (/INSERT OR IGNORE INTO community \(/i.test(query)) communitySeeded = true;
+            if (/INSERT OR IGNORE INTO community_(tiers|categories)/i.test(query) && !communitySeeded) {
+              throw new Error("FOREIGN KEY constraint failed");
+            }
+            return stmt.run();
+          },
+        };
+        return wrapped as never;
+      },
+    };
+    await expect(ensureSchema(db)).resolves.toBeUndefined();
+    expect(communitySeeded).toBe(true);
+    __resetSchemaReadyForTests();
+  });
 });
 
 describe("schema_version gate", () => {
@@ -59,8 +96,11 @@ describe("schema_version gate", () => {
       },
     };
     await ensureSchema(db);
-    // Only the meta table create + version select; no DDL waves, no backfill.
-    expect(statements.length).toBe(2);
+    // Meta create + version select + idempotent community/tier seed only;
+    // no DDL waves, no backfill. The seed heals a current-version
+    // database whose community row is missing.
+    expect(statements.length).toBe(6);
+    expect(statements.some((q) => q.includes("INSERT OR IGNORE INTO community ("))).toBe(true);
     expect(statements.some((q) => q.includes("community_point_events"))).toBe(false);
     __resetSchemaReadyForTests();
   });
@@ -70,5 +110,23 @@ describe("schema_version gate", () => {
     const src = readFileSync(new URL("../src/schema.ts", import.meta.url), "utf8");
     expect(src).toContain("idx_community_likes_target");
     expect(src).toContain("ON community_likes (target_type, target_id)");
+  });
+});
+
+describe("explicit owner (v14)", () => {
+  test("ownerUserIdSql is explicit owner_user_id only, no earliest fallback", async () => {
+    const { ownerUserIdSql } = await import("../src/schema");
+    const sql = ownerUserIdSql("m.community_id");
+    expect(sql).toContain("SELECT c.owner_user_id FROM community c WHERE c.id = m.community_id");
+    expect(sql).not.toContain("ORDER BY");
+    expect(sql).not.toContain("staff_role");
+  });
+
+  test("migration adds column and backfills earliest active member", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../src/schema.ts", import.meta.url), "utf8");
+    expect(src).toContain('addColumn("community", "owner_user_id", "owner_user_id TEXT")');
+    expect(src).toContain("UPDATE community SET owner_user_id = (");
+    expect(src).toContain("WHERE owner_user_id IS NULL");
   });
 });

@@ -8,14 +8,21 @@ describe("memberWhere", () => {
     expect(where).toBe("m.community_id = ?");
     expect(binds).toEqual(["sdq"]);
   });
-  test("search matches name and email, lowercased", () => {
+  test("search matches name only by default (no email oracle)", () => {
     const { where, binds } = memberWhere({ search: " Ilham " });
+    expect(where).not.toContain("m.email");
+    expect(binds).toEqual(["sdq", "%ilham%"]);
+  });
+  test("staff opt-in search also matches email, lowercased", () => {
+    const { where, binds } = memberWhere({ search: " Ilham ", search_email: true });
     expect(where).toContain("LOWER(m.email) LIKE ?");
     expect(binds).toEqual(["sdq", "%ilham%", "%ilham%"]);
   });
   test("tier, status, trusted combine", () => {
     const { where, binds } = memberWhere({ tier: "premium", status: "banned", trusted: true });
-    expect(where).toContain("m.tier = ?");
+    expect(where).toContain("plan_m.pending_tier"); // one-plan-honest tier filter
+    expect(where).not.toContain("community_entitlement_grants");
+    expect(where).not.toContain("m.tier = ?");
     expect(where).toContain("m.status = ?");
     expect(where).toContain("m.trusted = ?");
     expect(binds).toEqual(["sdq", "premium", "banned", 1]);
@@ -43,8 +50,8 @@ import { membersInputSchema, moderationInputSchema } from "../src/rules";
 describe("chunks (bulk IN binds)", () => {
   test("splits at size, keeps order, empty stays empty", () => {
     expect(chunks([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
-    expect(chunks([], 400)).toEqual([]);
-    expect(chunks(Array.from({ length: 1000 }, (_, i) => i)).map((c) => c.length)).toEqual([400, 400, 200]);
+    expect(chunks([])).toEqual([]);
+    expect(chunks(Array.from({ length: 1000 }, (_, i) => i)).map((c) => c.length)).toEqual([89,89,89,89,89,89,89,89,89,89,89,21]); // D1 bind cap
   });
 });
 

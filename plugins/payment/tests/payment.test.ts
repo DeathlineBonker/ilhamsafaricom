@@ -1,7 +1,7 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import { formatIdr, hmacSha256Hex, matchMutations, parseMutations, verifyWebhookSignature } from "../src/moota";
-import { availableMethods, isPaymentMethodId, validateSnapshot } from "../src/api";
+import { availableMethods, isPaymentMethodId, parseMethodPrefs, validateSnapshot } from "../src/api";
 
 describe("moota matching", () => {
   test("parses webhook array and matches exact total credit only", () => {
@@ -86,10 +86,23 @@ describe("P1-7 late-payment recovery window", () => {
 });
 
 describe("Stage 1 method selection + snapshot", () => {
-  test("no bank = no methods; bank only = manual; +moota = both, automatic first", () => {
+  test("GW0 one door: bank configured = bank-transfer only, moota changes confirmation not choice", () => {
     expect(availableMethods({ bankConfigured: false, mootaConfigured: true })).toEqual([]);
-    expect(availableMethods({ bankConfigured: true, mootaConfigured: false }).map(m => m.id)).toEqual(["manual-bank"]);
-    expect(availableMethods({ bankConfigured: true, mootaConfigured: true }).map(m => m.id)).toEqual(["moota", "manual-bank"]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false }).map(m => m.id)).toEqual(["bank-transfer"]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: true }).map(m => m.id)).toEqual(["bank-transfer"]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: true })[0].automatic).toBe(true);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false })[0].automatic).toBe(false);
+    // Legacy prefs map onto the one door: disabling either old id disables it.
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: true }, parseMethodPrefs("moota", null))).toEqual([]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false }, parseMethodPrefs("manual-bank", null))).toEqual([]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false }, parseMethodPrefs("bank-transfer", null))).toEqual([]);
+    expect(parseMethodPrefs("manual-bank,xendit", "moota,stripe")).toEqual({ disabled: ["bank-transfer"], order: ["bank-transfer"] });
+  });
+  test("GW0 buyer labels carry no gateway/manual names", () => {
+    for (const m of Object.values(PAYMENT_METHODS)) {
+      expect(`${m.label} ${m.detail}`).not.toMatch(/xendit|mayar|stripe|singapay|moota|manual/i);
+    }
+    expect(PAYMENT_METHODS["bank-transfer"].label).toBe("Bank transfer");
   });
   test("snapshot validates price and cleans benefits", () => {
     const s = validateSnapshot({ sourcePlugin: "community", productRef: "premium", title: "Premium membership", benefits: [" A ", "", "B"], periodLabel: "1 year", amountIdr: 100000 });
@@ -100,9 +113,10 @@ describe("Stage 1 method selection + snapshot", () => {
 
 import { createXenditInvoice, validateXenditCallback, verifyCallbackToken } from "../src/providers/xendit";
 describe("xendit provider", () => {
-  test("method only when configured", () => {
-    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, xenditConfigured: true }).map(m => m.id)).toEqual(["xendit"]);
-    expect(isPaymentMethodId("xendit")).toBe(true);
+  test("GW0 dormant: configured credentials never offer the gateway", () => {
+    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, xenditConfigured: true })).toEqual([]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false, xenditConfigured: true }).map(m => m.id)).toEqual(["bank-transfer"]);
+    expect(isPaymentMethodId("xendit")).toBe(false);
   });
   test("callback token constant-time check", () => {
     expect(verifyCallbackToken("tok123", "tok123")).toBe(true);
@@ -137,9 +151,10 @@ describe("xendit provider", () => {
 
 import { createMayarPayment, isMayarPaidEvent, mayarWebhookOrderId, validateMayarPayment } from "../src/providers/mayar";
 describe("mayar provider", () => {
-  test("method only when configured", () => {
-    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, mayarConfigured: true }).map(m => m.id)).toEqual(["mayar"]);
-    expect(isPaymentMethodId("mayar")).toBe(true);
+  test("GW0 dormant: configured credentials never offer the gateway", () => {
+    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, mayarConfigured: true })).toEqual([]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false, mayarConfigured: true }).map(m => m.id)).toEqual(["bank-transfer"]);
+    expect(isPaymentMethodId("mayar")).toBe(false);
   });
   test("webhook event + order extraction", () => {
     const wh = { event: "payment.received", data: { id: "tx1", amount: 99000, extraData: { orderId: "ord1" } } };
@@ -173,9 +188,10 @@ describe("mayar provider", () => {
 
 import { createStripeCheckoutSession, stripeEventOrderId, validateStripeEvent, verifyStripeSignature } from "../src/providers/stripe";
 describe("stripe provider", () => {
-  test("method only when configured", () => {
-    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, stripeConfigured: true }).map(m => m.id)).toEqual(["stripe"]);
-    expect(isPaymentMethodId("stripe")).toBe(true);
+  test("GW0 dormant: configured credentials never offer the gateway", () => {
+    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, stripeConfigured: true })).toEqual([]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false, stripeConfigured: true }).map(m => m.id)).toEqual(["bank-transfer"]);
+    expect(isPaymentMethodId("stripe")).toBe(false);
   });
   const ev = (over: any = {}) => ({ type: "checkout.session.completed",
     data: { object: { id: "cs_1", payment_status: "paid", amount_total: 9900000,
@@ -226,9 +242,10 @@ import { createSingaPayPaymentLink, normalizeJson, singapayWebhookRefs, validate
 describe("singapay provider", () => {
   const cfg = { clientId: "cid", apiKey: "akey", clientSecret: "csecret", accountId: "01ULID", apiBase: "https://sandbox-payment-b2b.singapay.id" };
   const orderId = "123e4567-e89b-12d3-a456-426614174000";
-  test("method only when configured", () => {
-    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, singapayConfigured: true }).map(m => m.id)).toEqual(["singapay"]);
-    expect(isPaymentMethodId("singapay")).toBe(true);
+  test("GW0 dormant: configured credentials never offer the gateway", () => {
+    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, singapayConfigured: true })).toEqual([]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false, singapayConfigured: true }).map(m => m.id)).toEqual(["bank-transfer"]);
+    expect(isPaymentMethodId("singapay")).toBe(false);
   });
   const wh = (over: any = {}) => ({ success: true, data: {
     transaction: { reference_number: "18917720251110094037705", type: "pl", status: "paid",
@@ -284,5 +301,184 @@ describe("singapay provider", () => {
     expect(body.reff_no).toBe(orderId); expect(body.total_amount).toBe(99000);
     expect(body.payment_link_type).toBe("total"); expect(body.max_usage).toBe(1);
     expect(body.optional_metadata.order_id).toBe(orderId);
+  });
+});
+
+import {
+  PAYMENT_METHODS, canCancelOrder, canRefundOrder, canRetryFulfillment,
+  confirmedOrderFromRow, dedupeDecision, dispatchConfirmation, isPaymentAdmin,
+  normalizeCreateOrderInput, orderDescription, parseMetadata, registerConfirmationHandler,
+  resolveReturnUrl, uniqueCodeFor, validateReturnUrl, type ConfirmedOrder,
+} from "../src/api";
+
+describe("A1 generic order input", () => {
+  const snapshot = { sourcePlugin: "shop", productRef: "ebook-1", title: "Ebook", benefits: [], amountIdr: 50000 };
+  test("guest buyer with email only; defaults applied", () => {
+    const n = normalizeCreateOrderInput({ buyer: { email: " a@b.c " }, snapshot });
+    expect(n.buyer).toEqual({ userId: null, email: "a@b.c", name: "" });
+    expect(n.method).toBe("unselected"); // buyer chooses on /pay
+    expect(normalizeCreateOrderInput({ buyer: { userId: "u1" }, snapshot, method: "bank-transfer" }).method).toBe("bank-transfer");
+    expect(normalizeCreateOrderInput({ buyer: { userId: "u1" }, snapshot, method: "manual-bank" }).method).toBe("bank-transfer");
+    expect(normalizeCreateOrderInput({ buyer: { userId: "u1" }, snapshot, method: "moota" }).method).toBe("bank-transfer");
+    for (const gw of ["xendit", "mayar", "stripe", "singapay"] as const)
+      expect(() => normalizeCreateOrderInput({ buyer: { userId: "u1" }, snapshot, method: gw }))
+        .toThrow(/not available/);
+    expect(n.returnUrl).toBeNull(); expect(n.dedupeKey).toBeNull(); expect(n.metadata).toEqual({});
+    expect(n.snapshot.currency).toBe("IDR");
+  });
+  test("buyer needs userId or email; bad email rejected", () => {
+    expect(() => normalizeCreateOrderInput({ buyer: {}, snapshot })).toThrow();
+    expect(() => normalizeCreateOrderInput({ buyer: { name: "A" }, snapshot })).toThrow();
+    expect(() => normalizeCreateOrderInput({ buyer: { email: "nope" }, snapshot })).toThrow();
+    expect(normalizeCreateOrderInput({ buyer: { userId: "u1" }, snapshot }).buyer.userId).toBe("u1");
+  });
+  test("non-IDR currency rejected instead of silently mischarging", () => {
+    expect(() => normalizeCreateOrderInput({ buyer: { userId: "u" }, snapshot: { ...snapshot, currency: "USD" } })).toThrow(/IDR/);
+    expect(normalizeCreateOrderInput({ buyer: { userId: "u" }, snapshot: { ...snapshot, currency: "idr" } }).snapshot.currency).toBe("IDR");
+  });
+  test("returnUrl: relative and https ok, open-redirect/script schemes rejected", () => {
+    expect(validateReturnUrl("/checkout?order=1")).toBe("/checkout?order=1");
+    expect(validateReturnUrl("https://example.com/ok")).toBe("https://example.com/ok");
+    expect(validateReturnUrl("")).toBeNull();
+    expect(() => validateReturnUrl("//evil.example/ok")).toThrow();
+    expect(() => validateReturnUrl("javascript:alert(1)")).toThrow();
+    expect(() => validateReturnUrl("not a url")).toThrow();
+  });
+  test("metadata must be a plain, serializable, bounded object", () => {
+    expect(() => normalizeCreateOrderInput({ buyer: { userId: "u" }, snapshot, metadata: [] as any })).toThrow();
+    expect(() => normalizeCreateOrderInput({ buyer: { userId: "u" }, snapshot, metadata: { big: "x".repeat(9000) } })).toThrow();
+    const n = normalizeCreateOrderInput({ buyer: { userId: "u" }, snapshot, metadata: { tier: "premium" }, dedupeKey: " u:premium " });
+    expect(n.metadata).toEqual({ tier: "premium" }); expect(n.dedupeKey).toBe("u:premium");
+  });
+  test("method copy is product-neutral", () => {
+    for (const m of Object.values(PAYMENT_METHODS)) {
+      expect(m.detail).toContain("activates your purchase");
+      expect(m.detail.toLowerCase()).not.toContain("plan");
+      expect(m.detail.toLowerCase()).not.toContain("membership");
+    }
+  });
+});
+
+describe("A1 dedupe + unique code", () => {
+  const existing = { method: "manual-bank", amount_idr: 50000, source_plugin: "shop", product_ref: "ebook-1" };
+  const want = { method: "bank-transfer" as const, amountIdr: 50000, sourcePlugin: "shop", productRef: "ebook-1" };
+  test("reuse only when the charge is identical", () => {
+    expect(dedupeDecision(null, want)).toBe("create");
+    expect(dedupeDecision(existing, want)).toBe("reuse"); // legacy row = same door
+    expect(dedupeDecision(existing, { ...want, method: "xendit" })).toBe("retire"); // method switch
+    expect(dedupeDecision(existing, { ...want, amountIdr: 60000 })).toBe("retire"); // price change
+    expect(dedupeDecision(existing, { ...want, productRef: "ebook-2" })).toBe("retire");
+  });
+  test("unique code 1..999 for bank-transfer only", () => {
+    expect(uniqueCodeFor("bank-transfer", () => 0)).toBe(1);
+    expect(uniqueCodeFor("bank-transfer", () => 0.9999)).toBe(999);
+    expect(uniqueCodeFor("manual-bank", () => 0)).toBe(1); // legacy alias, same door
+    for (const m of ["xendit", "mayar", "stripe", "singapay", "unselected"])
+      expect(uniqueCodeFor(m, () => 0.5)).toBe(0);
+  });
+});
+
+describe("A1 order state transitions", () => {
+  test("cancel pending only, refund paid only", () => {
+    expect(canCancelOrder("pending")).toBe(true);
+    for (const s of ["paid", "expired", "cancelled", "refunded"] as const)
+      expect(canCancelOrder(s)).toBe(false);
+    expect(canRefundOrder("paid")).toBe(true);
+    for (const s of ["pending", "expired", "cancelled", "refunded"] as const)
+      expect(canRefundOrder(s)).toBe(false);
+  });
+  test("retry fulfillment only for paid + pending/failed", () => {
+    expect(canRetryFulfillment({ status: "paid", fulfillment_status: "failed" })).toBe(true);
+    expect(canRetryFulfillment({ status: "paid", fulfillment_status: "pending" })).toBe(true);
+    expect(canRetryFulfillment({ status: "paid", fulfillment_status: "done" })).toBe(false);
+    expect(canRetryFulfillment({ status: "pending", fulfillment_status: "failed" })).toBe(false);
+    expect(canRetryFulfillment({ status: "refunded", fulfillment_status: "failed" })).toBe(false);
+  });
+  test("payment admin is EmDash role >= 50", () => {
+    expect(isPaymentAdmin({ id: "u", role: 50 })).toBe(true);
+    expect(isPaymentAdmin({ id: "u", role: 49 })).toBe(false);
+    expect(isPaymentAdmin({ id: "u" })).toBe(false);
+    expect(isPaymentAdmin(null)).toBe(false);
+    expect(isPaymentAdmin({ role: 50 })).toBe(false);
+  });
+});
+
+describe("A1 stored-row helpers", () => {
+  test("return url resolution + legacy fallback", () => {
+    expect(resolveReturnUrl({ id: "o1", return_url: "https://x.example/ok" }, "https://s.example"))
+      .toBe("https://x.example/ok");
+    expect(resolveReturnUrl({ id: "o1", return_url: "/thanks?order=o1" }, "https://s.example/"))
+      .toBe("https://s.example/thanks?order=o1");
+    expect(resolveReturnUrl({ id: "o1", return_url: null }, "https://s.example"))
+      .toBe("https://s.example/pay/o1");
+    // {order_id} placeholder: caller cannot know the id before creation.
+    expect(resolveReturnUrl({ id: "o 1", return_url: "/community/sdq/checkout?order={order_id}" }, "https://s.example"))
+      .toBe("https://s.example/community/sdq/checkout?order=o%201");
+  });
+  test("description falls back generic, never to a tier label", () => {
+    expect(orderDescription({ product_title: "Ebook" })).toBe("Ebook");
+    expect(orderDescription({ product_title: "" })).toBe("Purchase");
+    expect(orderDescription({})).toBe("Purchase");
+  });
+  test("metadata parsing tolerates corrupt legacy values", () => {
+    expect(parseMetadata('{"a":1}')).toEqual({ a: 1 });
+    expect(parseMetadata("not json")).toEqual({});
+    expect(parseMetadata("[1]")).toEqual({});
+    expect(parseMetadata(null)).toEqual({});
+  });
+  test("confirmed order from generic guest row", () => {
+    const c = confirmedOrderFromRow({
+      id: "o1", source_plugin: "shop", product_ref: "ebook-1", tier: "",
+      user_id: "", email: "a@b.c", buyer_name: "A", product_title: "Ebook",
+      product_snapshot: JSON.stringify({ sourcePlugin: "shop", productRef: "ebook-1", title: "Ebook", benefits: [], amountIdr: 50000 }),
+      metadata: '{"gift":true}', currency: "IDR",
+      amount_idr: 50000, total: 50123, method: "manual-bank",
+    });
+    expect(c.method).toBe("bank-transfer"); expect(c.provider).toBe("manual");
+    expect(c.userId).toBeNull();
+    expect(c.buyerEmail).toBe("a@b.c"); expect(c.buyerName).toBe("A");
+    expect(c.snapshot?.title).toBe("Ebook");
+    expect(c.metadata).toEqual({ gift: true }); expect(c.currency).toBe("IDR");
+  });
+  test("confirmed order from legacy community row (no snapshot/metadata columns)", () => {
+    const c = confirmedOrderFromRow({
+      id: "o2", source_plugin: "community", product_ref: "", tier: "premium",
+      user_id: "u1", email: "a@b.c", product_title: "",
+      product_snapshot: "{}", amount_idr: 99000, total: 99000, method: "xendit",
+      offer_id: "off1", duration_days: 365,
+    });
+    expect(c.method).toBe("xendit"); expect(c.provider).toBe("xendit"); // pre-GW0 hosted row untouched
+    expect(c.productRef).toBe("premium"); expect(c.userId).toBe("u1");
+    expect(c.snapshot?.offerId).toBe("off1"); expect(c.snapshot?.durationDays).toBe(365);
+    expect(c.metadata).toEqual({}); expect(c.currency).toBe("IDR"); expect(c.buyerName).toBe("");
+  });
+});
+
+describe("A1 fulfillment dispatch", () => {
+  const order = (sourcePlugin: string): ConfirmedOrder => ({
+    id: "o1", orderId: "o1", sourcePlugin, seller: sourcePlugin, productRef: "p1", userId: null,
+    buyerEmail: "a@b.c", email: "a@b.c", buyerName: "A",
+    buyer: { userId: null, email: "a@b.c", name: "A" },
+    snapshot: null, product: null, metadata: {},
+    currency: "IDR", amountIdr: 50000, amount: 50000, total: 50000, method: "bank-transfer", provider: "manual",
+    status: "paid", proof: null, paidAt: null, expiresAt: "2026-12-17T00:00:00Z",
+    createdAt: "2026-12-16T00:00:00Z",
+  });
+  test("no handler registered -> failure with reason, never throws", async () => {
+    const r = await dispatchConfirmation(order("unregistered-plugin"), "test");
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain("unregistered-plugin");
+  });
+  test("handler success receives the full confirmed order", async () => {
+    let seen: ConfirmedOrder | null = null; let seenActor = "";
+    registerConfirmationHandler("test-shop-ok", async (o, actor) => { seen = o; seenActor = actor; });
+    const r = await dispatchConfirmation(order("test-shop-ok"), "xendit");
+    expect(r).toEqual({ ok: true });
+    expect(seen!.buyerEmail).toBe("a@b.c"); expect(seenActor).toBe("xendit");
+  });
+  test("handler error is captured for fulfillment_error", async () => {
+    registerConfirmationHandler("test-shop-boom", async () => { throw new Error("grant failed"); });
+    const r = await dispatchConfirmation(order("test-shop-boom"), "admin");
+    expect(r).toEqual({ ok: false, error: "grant failed" });
   });
 });

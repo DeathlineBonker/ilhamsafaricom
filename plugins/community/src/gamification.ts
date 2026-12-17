@@ -2,10 +2,14 @@
 // Points sources: like received (+1, Skool), lesson done (+2), quest
 // approved by a human mentor (+quest.points, the differentiation).
 // Every award is deduped by dedupe_key; un-like/un-done removes the event.
-import { COMMUNITY_ID } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH, isStaffRole, staffRoleSql } from "./constants";
+import { effectiveTierSql, ownerUserIdSql } from "./schema";
+import { normalizeRichBody } from "./portable";
 import {
-  canAccess,
+  gateForResource,
+  isSafeUrl,
   levelForPoints,
+  resolveGate,
   levelProgress,
   summarizeUnlocks,
   type DirectoryMember,
@@ -19,8 +23,9 @@ import {
 // here so gamification surfaces import level math from one door.
 export { levelForPoints, levelProgress, levelTitle, pointsToNextLevel } from "./rules";
 import { assertActiveMember, getDb } from "./store";
-import { memberTier, overrideIds } from "./tiers";
+import { assertPlanCanWrite, gateContext } from "./tiers";
 import { notify } from "./notifications";
+import { mentionNamesRecord } from "./member-mentions";
 
 const now = () => new Date().toISOString();
 
@@ -34,9 +39,18 @@ export async function awardPoints(
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   ).bind(crypto.randomUUID(), COMMUNITY_ID, userId, source, points, dedupeKey, now()).run();
   if ((res as { meta?: { changes?: number } }).meta?.changes) {
+    const before = await db.prepare("SELECT points_total FROM community_memberships WHERE community_id = ? AND user_id = ?")
+      .bind(COMMUNITY_ID, userId).first<{ points_total: number }>().catch(() => null);
     await db.prepare(
       "UPDATE community_memberships SET points_total = points_total + ? WHERE community_id = ? AND user_id = ?",
     ).bind(points, COMMUNITY_ID, userId).run();
+    const oldLevel = levelForPoints(before?.points_total ?? 0);
+    const newLevel = levelForPoints((before?.points_total ?? 0) + points);
+    if (newLevel > oldLevel) {
+      await notify(userId, "system", "level_up",
+        `You reached Level ${newLevel}. Level-gated content is now open.`, `${COMMUNITY_PATH}/leaderboard`).catch(() => {});
+      void import("./email").then((m) => m.notifyLevelUp(userId, newLevel)).catch(() => {});
+    }
   }
 }
 
@@ -73,9 +87,8 @@ export async function onLessonToggled(userId: string, lessonId: string, done: bo
   else await revokePoints(key);
 }
 
-const OWNER = `(SELECT m2.user_id FROM community_memberships m2
-  WHERE m2.community_id = m.community_id AND m2.status = 'active'
-  ORDER BY m2.joined_at ASC LIMIT 1)`;
+// Explicit owner (v14), earliest-active fallback only while unset.
+const OWNER = ownerUserIdSql("m.community_id");
 
 export type DirectoryFilter = "members" | "admins";
 
@@ -83,7 +96,7 @@ export async function directoryCounts(): Promise<{ members: number; admins: numb
   const db = await getDb();
   const row = await db.prepare(
     `SELECT COUNT(*) AS members,
-            SUM(CASE WHEN m.staff_role >= 20 OR m.user_id = ${OWNER} THEN 1 ELSE 0 END) AS admins
+            SUM(CASE WHEN ${staffRoleSql("m.staff_role")} OR m.user_id = ${OWNER} THEN 1 ELSE 0 END) AS admins
      FROM community_memberships m
      WHERE m.community_id = ? AND m.status = 'active'`,
   ).bind(COMMUNITY_ID).first<{ members: number; admins: number | null }>();
@@ -96,39 +109,40 @@ export const DIRECTORY_PAGE = 50;
 // previously 4 correlated subqueries ran for every member before LIMIT.
 export async function listDirectory(
   search = "", filter: DirectoryFilter = "members", page = 1, perPage = DIRECTORY_PAGE,
-): Promise<{ members: DirectoryMember[]; total: number; page: number; pages: number }> {
+): Promise<{ members: DirectoryMember[]; total: number; page: number; pages: number; hasMore: boolean }> {
   const db = await getDb();
   const like = `%${search.replace(/[%_]/g, "")}%`;
   const size = Math.min(100, Math.max(1, perPage));
   const where = `m.community_id = ? AND m.status = 'active'
-       AND (? = 'members' OR m.staff_role >= 20 OR m.user_id = ${OWNER})
+       AND (? = 'members' OR ${staffRoleSql("m.staff_role")} OR m.user_id = ${OWNER})
        AND (? = '' OR COALESCE(pr.display_name, '') LIKE ?)`;
   const binds = [COMMUNITY_ID, filter, search, like];
-  const totalRow = await db.prepare(
-    `SELECT COUNT(*) AS n FROM community_memberships m
-     LEFT JOIN community_profiles pr ON pr.user_id = m.user_id WHERE ${where}`,
-  ).bind(...binds).first<{ n: number }>();
-  const total = totalRow?.n ?? 0;
-  const pages = Math.max(1, Math.ceil(total / size));
-  const current = Math.min(Math.max(1, page), pages);
+  // hasMore instead of exact COUNT: fetch size+1 below. total/pages are
+  // lower bounds; directoryCounts() carries the exact pill numbers.
+  const current = Math.max(1, page);
   const rows = await db.prepare(
-    `SELECT page.user_id, page.display_name, page.bio, page.tier, page.joined_at,
+    `SELECT page.user_id, page.display_name, page.avatar_url, page.bio, page.tier, page.joined_at,
             page.points, page.is_owner, page.staff_role,
-            (SELECT COUNT(*) FROM community_posts p WHERE p.author_id = page.user_id AND p.deleted_at IS NULL) AS post_count,
-            (SELECT COUNT(*) FROM community_comments cm WHERE cm.author_id = page.user_id AND cm.deleted_at IS NULL) AS comment_count,
+            page.post_count AS post_count,
+            page.comment_count AS comment_count,
             (SELECT COUNT(*) FROM community_progress pg WHERE pg.user_id = page.user_id) AS lessons_done
      FROM (
        SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
-              COALESCE(pr.bio, '') AS bio, m.tier, m.joined_at,
-              m.points_total AS points,
+              COALESCE(pr.avatar_url, '') AS avatar_url,
+              COALESCE(pr.bio, '') AS bio, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier, m.joined_at,
+              m.points_total AS points, m.post_count, m.comment_count,
               (m.user_id = ${OWNER}) AS is_owner, m.staff_role
        FROM community_memberships m
        LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
        WHERE ${where}
        ORDER BY points DESC, m.joined_at ASC LIMIT ? OFFSET ?
      ) page`,
-  ).bind(...binds, size, (current - 1) * size).all<DirectoryMember>();
-  return { members: rows.results ?? [], total, page: current, pages };
+  ).bind(...binds, size + 1, (current - 1) * size).all<DirectoryMember>();
+  const all = rows.results ?? [];
+  const hasMore = all.length > size;
+  const members = hasMore ? all.slice(0, size) : all;
+  const total = (current - 1) * size + members.length + (hasMore ? 1 : 0);
+  return { members, total, page: current, pages: current + (hasMore ? 1 : 0), hasMore };
 }
 
 export type LeaderboardPeriod = "7d" | "30d" | "all";
@@ -141,21 +155,37 @@ export async function leaderboard(period: LeaderboardPeriod, limit = 50): Promis
   const cached = leaderboardCache.get(cacheKey);
   if (cached && Date.now() - cached.at < 60_000) return cached.rows;
   const db = await getDb();
-  const since = period === "all" ? "1970-01-01"
-    : new Date(Date.now() - (period === "7d" ? 7 : 30) * 86400000).toISOString();
+  if (period === "all") {
+    // All-time reads stored points_total via index, no event aggregation.
+    const rows = await db.prepare(
+      `SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
+              COALESCE(pr.avatar_url, '') AS avatar_url, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier,
+              m.points_total AS points, m.points_total AS total_points,
+              (m.user_id = ${OWNER}) AS is_owner
+       FROM community_memberships m
+       LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
+       WHERE m.community_id = ? AND m.status = 'active'
+       ORDER BY m.points_total DESC, m.joined_at ASC LIMIT ?`,
+    ).bind(COMMUNITY_ID, limit).all<LeaderboardRow>();
+    const result = rows.results ?? [];
+    leaderboardCache.set(cacheKey, { at: Date.now(), rows: result });
+    return result;
+  }
+  const since = new Date(Date.now() - (period === "7d" ? 7 : 30) * 86400000).toISOString();
   const rows = await db.prepare(
-    `SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name, m.tier,
-            COALESCE(SUM(CASE WHEN pe.created_at >= ? THEN pe.points ELSE 0 END), 0) AS points,
-            COALESCE(SUM(pe.points), 0) AS total_points,
+    `SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
+            COALESCE(pr.avatar_url, '') AS avatar_url, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier,
+            COALESCE(pe.points, 0) AS points,
+            m.points_total AS total_points,
             (m.user_id = ${OWNER}) AS is_owner
      FROM community_memberships m
      LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
-     LEFT JOIN community_point_events pe
-       ON pe.user_id = m.user_id AND pe.community_id = m.community_id
+     LEFT JOIN (SELECT user_id, SUM(points) AS points FROM community_point_events
+                WHERE community_id = ? AND created_at >= ? GROUP BY user_id) pe
+       ON pe.user_id = m.user_id
      WHERE m.community_id = ? AND m.status = 'active'
-     GROUP BY m.user_id
      ORDER BY points DESC, total_points DESC, m.joined_at ASC LIMIT ?`,
-  ).bind(since, COMMUNITY_ID, limit).all<LeaderboardRow>();
+  ).bind(COMMUNITY_ID, since, COMMUNITY_ID, limit).all<LeaderboardRow>();
   const result = rows.results ?? [];
   leaderboardCache.set(cacheKey, { at: Date.now(), rows: result });
   return result;
@@ -163,7 +193,7 @@ export async function leaderboard(period: LeaderboardPeriod, limit = 50): Promis
 
 // ---------- Quests ----------
 
-const QUEST_SELECT = `SELECT q.id, q.title, q.description, q.points, q.required_tier,
+const QUEST_SELECT = `SELECT q.id, q.title, q.description, q.description_pt, q.points, q.gate_tier, q.gate_level,
   q.status, q.created_at,
   (SELECT COUNT(*) FROM community_quest_submissions s WHERE s.quest_id = q.id) AS submission_count,
   (SELECT COUNT(*) FROM community_quest_submissions s WHERE s.quest_id = q.id AND s.status = 'approved') AS approved_count,
@@ -172,7 +202,13 @@ const QUEST_SELECT = `SELECT q.id, q.title, q.description, q.points, q.required_
   (SELECT s.review_note FROM community_quest_submissions s
     WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_note,
   (SELECT s.id FROM community_quest_submissions s
-    WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_submission_id
+    WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_submission_id,
+  (SELECT s.body FROM community_quest_submissions s
+    WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_body,
+  (SELECT s.body_pt FROM community_quest_submissions s
+    WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_body_pt,
+  (SELECT s.link_url FROM community_quest_submissions s
+    WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_link_url
   FROM community_quests q`;
 
 export async function listQuests(userId: string | null): Promise<QuestRow[]> {
@@ -180,7 +216,7 @@ export async function listQuests(userId: string | null): Promise<QuestRow[]> {
   const rows = await db.prepare(
     `${QUEST_SELECT} WHERE q.community_id = ? AND q.status = 'published'
      ORDER BY q.created_at DESC LIMIT 100`,
-  ).bind(userId ?? "", userId ?? "", userId ?? "", COMMUNITY_ID).all<QuestRow>();
+  ).bind(userId ?? "", userId ?? "", userId ?? "", userId ?? "", userId ?? "", userId ?? "", COMMUNITY_ID).all<QuestRow>();
   return rows.results ?? [];
 }
 
@@ -188,33 +224,38 @@ export async function listQuestsAdmin(): Promise<QuestRow[]> {
   const db = await getDb();
   const rows = await db.prepare(
     `${QUEST_SELECT} WHERE q.community_id = ? ORDER BY q.created_at DESC LIMIT 200`,
-  ).bind("", "", "", COMMUNITY_ID).all<QuestRow>();
+  ).bind("", "", "", "", "", "", COMMUNITY_ID).all<QuestRow>();
   return rows.results ?? [];
 }
 
-export async function listSubmissions(status = "pending"): Promise<SubmissionRow[]> {
+export async function listSubmissions(status = "pending"):
+  Promise<(SubmissionRow & { mention_names: Record<string, string | null> })[]> {
   const db = await getDb();
   const rows = await db.prepare(
     `SELECT s.id, s.quest_id, q.title AS quest_title,
             COALESCE(s.points_snapshot, q.points) AS quest_points,
             s.user_id, COALESCE(pr.display_name, '') AS display_name,
-            s.body, s.link_url, s.status, s.review_note, s.created_at, s.reviewed_at
+            s.body, s.body_pt, s.link_url, s.status, s.review_note, s.created_at, s.reviewed_at
      FROM community_quest_submissions s
      JOIN community_quests q ON q.id = s.quest_id
      LEFT JOIN community_profiles pr ON pr.user_id = s.user_id
      WHERE s.community_id = ? AND (? = 'all' OR s.status = ?)
      ORDER BY s.created_at ASC LIMIT 200`,
   ).bind(COMMUNITY_ID, status, status).all<SubmissionRow>();
-  return rows.results ?? [];
+  const subs = rows.results ?? [];
+  const names = await mentionNamesRecord(subs.map((s) => s.body_pt)).catch(() => ({}));
+  return subs.map((s) => ({ ...s, mention_names: names }));
 }
 
 function checkedQuest(input: QuestInput) {
   if (!input.title) throw new Error("Title is required");
   return {
     title: input.title,
-    description: input.description ?? "",
+    ...(() => { const rich = normalizeRichBody(input.description ?? "", input.description_pt, "admin");
+      return { description: rich.body, description_pt: rich.body_pt }; })(),
     points: input.points ?? 10,
-    required_tier: input.required_tier ?? "standard",
+    gate_tier: input.gate_tier ?? "member",
+    gate_level: input.gate_level ?? 0,
     status: input.status ?? "draft",
   };
 }
@@ -224,9 +265,9 @@ export async function createQuest(input: QuestInput): Promise<{ id: string }> {
   const db = await getDb();
   const id = crypto.randomUUID();
   await db.prepare(
-    `INSERT INTO community_quests (id, community_id, title, description, points, required_tier, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(id, COMMUNITY_ID, v.title, v.description, v.points, v.required_tier, v.status, now(), now()).run();
+    `INSERT INTO community_quests (id, community_id, title, description, description_pt, points, gate_tier, gate_level, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(id, COMMUNITY_ID, v.title, v.description, v.description_pt, v.points, v.gate_tier, v.gate_level, v.status, now(), now()).run();
   return { id };
 }
 
@@ -234,10 +275,10 @@ export async function updateQuest(id: string, input: QuestInput): Promise<{ id: 
   const v = checkedQuest(input);
   const db = await getDb();
   await db.prepare(
-    `UPDATE community_quests SET title = ?, description = ?, points = ?,
-       required_tier = ?, status = ?, updated_at = ?
+    `UPDATE community_quests SET title = ?, description = ?, description_pt = ?, points = ?,
+       gate_tier = ?, gate_level = ?, status = ?, updated_at = ?
      WHERE id = ? AND community_id = ?`,
-  ).bind(v.title, v.description, v.points, v.required_tier, v.status, now(), id, COMMUNITY_ID).run();
+  ).bind(v.title, v.description, v.description_pt, v.points, v.gate_tier, v.gate_level, v.status, now(), id, COMMUNITY_ID).run();
   return { id };
 }
 
@@ -252,21 +293,27 @@ export async function deleteQuest(id: string): Promise<{ id: string; deleted: tr
 /** Member submits work for mentor review. One live submission per quest:
  *  a pending one is replaced, an approved one locks the quest. */
 export async function submitQuest(
-  user: { id: string; role: number }, questId: string, body: string, linkUrl: string,
+  user: { id: string; role: number }, questId: string, body: string, linkUrl: string, body_pt?: string,
 ): Promise<{ id: string; status: string }> {
   await assertActiveMember(user);
+  await assertPlanCanWrite(user.id, user.role);
   if (!body.trim() && !linkUrl.trim()) throw new Error("Write your submission or add a link");
+  const rich = normalizeRichBody(body, body_pt, "member"); body = rich.body;
   if (body.length > 5000 || linkUrl.length > 500) throw new Error("Submission is too long");
-  if (linkUrl && !/^https:\/\//.test(linkUrl)) throw new Error("Link must start with https://");
+  if (linkUrl && !isSafeUrl(linkUrl, { httpsOnly: true })) throw new Error("Link must start with https://");
   const db = await getDb();
   const quest = await db.prepare(
-    "SELECT title, required_tier, status, points FROM community_quests WHERE id = ? AND community_id = ?",
-  ).bind(questId, COMMUNITY_ID).first<{ title: string; required_tier: string; status: string; points: number }>();
+    "SELECT title, gate_tier, gate_level, status, points FROM community_quests WHERE id = ? AND community_id = ?",
+  ).bind(questId, COMMUNITY_ID).first<{ title: string; gate_tier: string | null; gate_level: number; status: string; points: number }>();
   if (!quest || quest.status !== "published") throw new Error("Quest not found");
-  if (user.role < 20) {
-    const [tier, overrides] = await Promise.all([memberTier(user.id), overrideIds(user.id, "quest")]);
-    if (!canAccess(tier, quest.required_tier, overrides.has(questId)))
-      throw new Error("This quest is for a higher tier");
+  if (!isStaffRole(user.role)) {
+    const ctx = await gateContext(user.id);
+    const gate = gateForResource(quest);
+    const result = resolveGate(
+      [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+      { loggedIn: true, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
+        override: ctx.overrides.has(`quest:${questId}`) });
+    if (!result.allowed) throw new Error("This quest is for a higher tier");
   }
   const existing = await db.prepare(
     `SELECT id, status FROM community_quest_submissions
@@ -277,16 +324,16 @@ export async function submitQuest(
     // P1-9: updating a pending submission re-snapshots the points on
     // offer, so the member always knows what approval will award.
     await db.prepare(
-      "UPDATE community_quest_submissions SET body = ?, link_url = ?, points_snapshot = ?, created_at = ? WHERE id = ? AND status = 'pending'",
-    ).bind(body.trim(), linkUrl.trim(), quest.points, now(), existing.id).run();
+      "UPDATE community_quest_submissions SET body = ?, body_pt = ?, link_url = ?, points_snapshot = ?, created_at = ? WHERE id = ? AND status = 'pending'",
+    ).bind(body.trim(), rich.body_pt, linkUrl.trim(), quest.points, now(), existing.id).run();
     return { id: existing.id, status: "pending" };
   }
   const id = crypto.randomUUID();
   await db.prepare(
     `INSERT INTO community_quest_submissions
-       (id, community_id, quest_id, user_id, body, link_url, status, points_snapshot, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-  ).bind(id, COMMUNITY_ID, questId, user.id, body.trim(), linkUrl.trim(), quest.points, now()).run();
+       (id, community_id, quest_id, user_id, body, body_pt, link_url, status, points_snapshot, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+  ).bind(id, COMMUNITY_ID, questId, user.id, body.trim(), rich.body_pt, linkUrl.trim(), quest.points, now()).run();
   // Phase 2: mentor/admin alert (queued email, deduped per submission).
   const profile = await db.prepare(
     "SELECT display_name FROM community_profiles WHERE user_id = ?",
@@ -339,9 +386,13 @@ export async function reviewSubmission(
   if (!claim.meta?.changes) throw new Error("Submission already reviewed");
   if (decision === "approved")
     await awardPoints(sub.user_id, "quest", sub.points, `quest:${sub.quest_id}:${sub.user_id}`);
+  { const { notifyQuestDecision } = await import("./email");
+    const { getDb: _db } = await import("./store");
+    const m = await (await _db()).prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?").bind(sub.user_id, COMMUNITY_ID).first<{email:string}>().catch(()=>null);
+    if (m?.email) void notifyQuestDecision({ userId: sub.user_id, email: m.email, approved: decision==="approved", points: sub.points, submissionId }).catch(()=>0); }
   await notify(sub.user_id, reviewerId, "quest_review",
     decision === "approved" ? `quest approved (+${sub.points} pts)` : "quest sent back for revision",
-    "/community/sdq/quests");
+    `${COMMUNITY_PATH}/quests`);
   return { id: submissionId, status: decision };
 }
 
@@ -349,7 +400,7 @@ export async function reviewSubmission(
 export async function memberPoints(userId: string): Promise<number> {
   const db = await getDb();
   const row = await db.prepare(
-    `SELECT COALESCE(SUM(points), 0) AS points FROM community_point_events
+    `SELECT points_total AS points FROM community_memberships
      WHERE user_id = ? AND community_id = ?`,
   ).bind(userId, COMMUNITY_ID).first<{ points: number }>();
   return row?.points ?? 0;
@@ -359,8 +410,7 @@ export async function memberPoints(userId: string): Promise<number> {
 export async function levelDistribution(): Promise<number[]> {
   const db = await getDb();
   const rows = await db.prepare(
-    `SELECT COALESCE((SELECT SUM(pe.points) FROM community_point_events pe
-                      WHERE pe.user_id = m.user_id AND pe.community_id = m.community_id), 0) AS points
+    `SELECT m.points_total AS points
      FROM community_memberships m
      WHERE m.community_id = ? AND m.status = 'active'`,
   ).bind(COMMUNITY_ID).all<{ points: number }>();
@@ -405,4 +455,35 @@ export async function levelUnlocks(): Promise<Record<number, string[]>> {
        WHERE community_id = ? AND status = 'published' AND gate_level > 1 GROUP BY gate_level`,
   ).bind(COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID, COMMUNITY_ID).all<UnlockRow>();
   return summarizeUnlocks(rows.results ?? []);
+}
+
+/** One directory member by user id (MCP get_member_profile). Same fields
+ *  as listDirectory rows; never includes email. */
+export async function directoryMember(userId: string): Promise<DirectoryMember | null> {
+  const db = await getDb();
+  return db.prepare(
+    `SELECT m.user_id, COALESCE(pr.display_name, '') AS display_name,
+            COALESCE(pr.avatar_url, '') AS avatar_url,
+            COALESCE(pr.bio, '') AS bio, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier, m.joined_at,
+            m.points_total AS points,
+            (m.user_id = ${OWNER}) AS is_owner, m.staff_role,
+            m.post_count AS post_count,
+            m.comment_count AS comment_count,
+            (SELECT COUNT(*) FROM community_progress pg WHERE pg.user_id = m.user_id) AS lessons_done
+     FROM community_memberships m
+     LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
+     WHERE m.community_id = ? AND m.status = 'active' AND m.user_id = ?`,
+  ).bind(COMMUNITY_ID, userId).first<DirectoryMember>();
+}
+
+/** Own-profile activity counts: published posts + comments. */
+export async function memberActivityCounts(userId: string) {
+  const db = await getDb();
+  const [posts, comments] = await Promise.all([
+    db.prepare("SELECT COUNT(*) AS n FROM community_posts WHERE community_id = ? AND author_id = ? AND deleted_at IS NULL")
+      .bind(COMMUNITY_ID, userId).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM community_comments WHERE community_id = ? AND author_id = ? AND status = 'published' AND deleted_at IS NULL")
+      .bind(COMMUNITY_ID, userId).first<{ n: number }>(),
+  ]);
+  return { posts: posts?.n ?? 0, comments: comments?.n ?? 0 };
 }

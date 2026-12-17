@@ -33,6 +33,42 @@ export interface IncomingEmailMessage {
   rawSize: number;
 }
 
+// A0: the inbox DDL lives in the repo. These tables were inherited from
+// orchestra with no CREATE TABLE anywhere, so a fresh database failed
+// ingest. Idempotent; legacy tables gain updated_at/updated_by (used by
+// updateMessages) if missing.
+let inboxSchemaReady: Promise<void> | null = null;
+export function ensureInboxSchema(DB: D1DatabaseLike): Promise<void> {
+  inboxSchemaReady ??= (async () => {
+    await DB.batch([
+      DB.prepare(`CREATE TABLE IF NOT EXISTS email_inbox_messages (
+        id TEXT PRIMARY KEY, message_id TEXT NOT NULL, recipient TEXT NOT NULL,
+        recipient_domain TEXT NOT NULL DEFAULT '', recipient_alias TEXT NOT NULL DEFAULT '',
+        sender TEXT NOT NULL DEFAULT '', sender_name TEXT NOT NULL DEFAULT '',
+        reply_to TEXT, subject TEXT NOT NULL DEFAULT '', snippet TEXT NOT NULL DEFAULT '',
+        text_body TEXT, html_body TEXT, headers_json TEXT NOT NULL DEFAULT '{}',
+        raw_size INTEGER NOT NULL DEFAULT 0, is_unread INTEGER NOT NULL DEFAULT 1,
+        is_starred INTEGER NOT NULL DEFAULT 0, is_archived INTEGER NOT NULL DEFAULT 0,
+        received_at TEXT NOT NULL, created_at INTEGER NOT NULL,
+        updated_at INTEGER, updated_by TEXT)`),
+      DB.prepare(`CREATE TABLE IF NOT EXISTS email_inbox_attachments (
+        id TEXT PRIMARY KEY, message_id TEXT NOT NULL, filename TEXT NOT NULL,
+        content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+        size_bytes INTEGER NOT NULL DEFAULT 0, r2_key TEXT NOT NULL,
+        created_at INTEGER NOT NULL)`),
+      DB.prepare("CREATE INDEX IF NOT EXISTS idx_email_inbox_list ON email_inbox_messages (is_archived, created_at DESC)"),
+      DB.prepare("CREATE INDEX IF NOT EXISTS idx_email_inbox_domain ON email_inbox_messages (recipient_domain, created_at DESC)"),
+      DB.prepare("CREATE INDEX IF NOT EXISTS idx_email_inbox_attach_msg ON email_inbox_attachments (message_id)"),
+    ]);
+    const cols = await DB.prepare("PRAGMA table_info(email_inbox_messages)").all<{ name: string }>();
+    const names = new Set((cols.results ?? []).map((r) => r.name));
+    for (const [name, ddl] of [["updated_at", "INTEGER"], ["updated_by", "TEXT"]] as const)
+      if (!names.has(name))
+        await DB.prepare(`ALTER TABLE email_inbox_messages ADD COLUMN ${name} ${ddl}`).run();
+  })().catch((err) => { inboxSchemaReady = null; throw err; });
+  return inboxSchemaReady;
+}
+
 const getEnv = async () => (await import("virtual:emdash/env")).env as unknown as { DB: D1DatabaseLike; MEDIA: R2BucketLike };
 
 // The Worker email() event passes its own env: outside a fetch request the virtual module
@@ -40,6 +76,7 @@ const getEnv = async () => (await import("virtual:emdash/env")).env as unknown a
 export async function ingestEmail(message: IncomingEmailMessage, eventEnv?: { DB?: unknown; MEDIA?: unknown }): Promise<{ id: string; sender: string; subject: string }> {
   const { DB, MEDIA } = (eventEnv?.DB && eventEnv?.MEDIA ? eventEnv : await getEnv()) as { DB: D1DatabaseLike; MEDIA: R2BucketLike };
   if (!DB || !MEDIA) throw new Error("Email inbox storage bindings are unavailable");
+  await ensureInboxSchema(DB);
   if (!message.to) throw new Error("Email envelope is missing a recipient");
   if (!Number.isFinite(message.rawSize) || message.rawSize < 0 || message.rawSize > 10 * 1024 * 1024) {
     throw new Error(`Email exceeds inbox processing limit (10 MiB; received ${message.rawSize} bytes)`);
@@ -154,6 +191,7 @@ const summaryColumns = `id,message_id,recipient,recipient_domain,recipient_alias
 
 export async function listMessages(filter: InboxFilter & { limit?: number; offset?: number }) {
   const { DB } = await getEnv();
+  await ensureInboxSchema(DB);
   const limit = Math.max(1, Math.min(100, Math.trunc(filter.limit ?? 20)));
   const offset = Math.max(0, Math.trunc(filter.offset ?? 0));
   const where: string[] = [];
@@ -205,31 +243,49 @@ export async function updateMessages(input: {
   }
   if (!fields.length) throw new Error("Provide at least one state to update");
   fields.push("updated_at=?", "updated_by=?");
-  args.push(Date.now(), actor.slice(0, 200), ...ids);
-  const result = await (await getEnv()).DB.prepare(`UPDATE email_inbox_messages SET ${fields.join(",")} WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...args).run();
-  return { updated: result.meta?.changes ?? 0, requested: ids.length };
+  const setArgs = [...args, Date.now(), actor.slice(0, 200)];
+  let updated = 0;
+  for (let i = 0; i < ids.length; i += 85) {
+    const part = ids.slice(i, i + 85);
+    const result = await (await getEnv()).DB.prepare(
+      `UPDATE email_inbox_messages SET ${fields.join(",")} WHERE id IN (${part.map(() => "?").join(",")})`,
+    ).bind(...setArgs, ...part).run();
+    updated += result.meta?.changes ?? 0;
+  }
+  return { updated, requested: ids.length };
 }
 
 export async function deleteMessages(input: { id?: string; ids?: string[] }) {
   const ids = [...new Set([...(input.id ? [input.id] : []), ...(input.ids ?? [])])].slice(0, 100);
   if (!ids.length) throw new Error("Provide an id or ids (up to 100 messages)");
   const { DB, MEDIA } = await getEnv();
-  const placeholders = ids.map(() => "?").join(",");
-  const attachRows = await DB.prepare(`SELECT r2_key FROM email_inbox_attachments WHERE message_id IN (${placeholders})`)
-    .bind(...ids).all<{ r2_key: string }>();
+  const attachRows: { results: { r2_key: string }[] } = { results: [] };
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90);
+    const rows = await DB.prepare(
+      `SELECT r2_key FROM email_inbox_attachments WHERE message_id IN (${part.map(() => "?").join(",")})`,
+    ).bind(...part).all<{ r2_key: string }>();
+    attachRows.results.push(...(rows.results ?? []));
+  }
   const r2Keys = (attachRows.results ?? []).map((r) => r.r2_key).filter(Boolean);
 
   if (r2Keys.length > 0 && MEDIA && typeof MEDIA.delete === "function") {
     try {
-      await MEDIA.delete(r2Keys);
+      for (let i = 0; i < r2Keys.length; i += 100) await MEDIA.delete(r2Keys.slice(i, i + 100));
     } catch (err) {
       console.error("Failed to delete attachments from R2:", err);
     }
   }
 
-  await DB.prepare(`DELETE FROM email_inbox_attachments WHERE message_id IN (${placeholders})`).bind(...ids).run();
-  const result = await DB.prepare(`DELETE FROM email_inbox_messages WHERE id IN (${placeholders})`).bind(...ids).run();
-  return { deleted: result.meta?.changes ?? 0, requested: ids.length, attachments_purged: r2Keys.length };
+  let deleted = 0;
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90);
+    const ph = part.map(() => "?").join(",");
+    await DB.prepare(`DELETE FROM email_inbox_attachments WHERE message_id IN (${ph})`).bind(...part).run();
+    const result = await DB.prepare(`DELETE FROM email_inbox_messages WHERE id IN (${ph})`).bind(...part).run();
+    deleted += result.meta?.changes ?? 0;
+  }
+  return { deleted, requested: ids.length, attachments_purged: r2Keys.length };
 }
 
 export async function getStats(domain?: string): Promise<InboxStats> {

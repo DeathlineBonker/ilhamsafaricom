@@ -1,19 +1,122 @@
 ---
+// The ONE anonymous auth door (S1). New and returning people sign in
+// here; sign-in IS joining (Henry, 2026-12-17) — a signed-in person
+// becomes a community member automatically, no JOIN GROUP confirm.
+// This page captures the
+// full intent (returnTo/plan/offer/invite/ref) into the sdq_intent
+// cookie so it survives Google and the 15-minute email link, and
+// routes already-signed-in visitors by the shared landing table.
 import AuthCard from "../../../components/community/AuthCard.astro";
-import { communityNotFound } from "../../../../plugins/community/src/notfound";
+import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { banRecord, claimOwnerIfUnset, getCommunityBySlug, joinCommunity, membershipGate, membershipStatus, syncMemberProfile } from "../../../../plugins/community/src/store";
+import { viewerUser } from "../../../lib/identity";
+import { peekInviteCode } from "../../../../plugins/community/src/invites";
+import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { REFERRAL_COOKIE } from "../../../../plugins/community/src/referral";
+import {
+  INTENT_COOKIE, decideLanding, decodeIntent, encodeIntent, hasIntent,
+  intentCookieOptions, intentFromParams, mergeIntent,
+} from "../../../../plugins/community/src/intent";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return communityNotFound();
-if (Astro.locals.user) return Astro.redirect(COMMUNITY_PATH);
+if (!community) return communityUnavailable();
+Astro.response.headers.set("Cache-Control", "private, no-store");
+const secure = Astro.url.protocol === "https:";
+const intent = mergeIntent(
+  decodeIntent(Astro.cookies.get(INTENT_COOKIE)?.value),
+  intentFromParams(Astro.url.searchParams),
+);
+const emdashUser = Astro.locals.user; // EmDash door presence only (admin landing)
+// Cutover: a Better Auth session (locals.viewer, filled by middleware
+// when MEMBER_AUTH_ENABLED=1) is signed in at THIS door even without
+// an EmDash session. personId is the canonical community identity.
+const viewer = Astro.locals.viewer;
+const personId = viewer?.personId ?? emdashUser?.id;
+if (personId) {
+  // Signed-in: no auth form. Sign-in IS joining: create the active
+  // membership right here for a public, open community (private/
+  // invite-only, raid-paused, left and banned stay gated in
+  // joinCommunity), then land by the table. Invite/referral intent
+  // skips this and routes to /join, which auto-processes redemption
+  // + attribution without a confirmation click. Staff through the
+  // member door land in Manage, never the EmDash admin login bounce;
+  // staff with a live EmDash session keep the admin landing.
+  const signedInUser = viewerUser(Astro.locals);
+  let [status, ban] = await Promise.all([
+    membershipStatus(community.id, personId).catch(() => null),
+    banRecord(personId).catch(() => null),
+  ]);
+  if (signedInUser && !intent.invite && !intent.ref) {
+    const gate = await membershipGate(community.id, personId);
+    await Promise.all([syncMemberProfile(community.id, signedInUser, gate),
+      claimOwnerIfUnset(community.id, signedInUser, gate)]);
+    status = await joinCommunity(community.id, signedInUser, {}, gate)
+      .catch(() => status);
+  }
+  let landing = decideLanding({
+    role: viewer?.effectiveRole ?? emdashUser?.role,
+    status: ban?.kind === "ban" || status === "banned" ? "banned"
+      : status === "active" || status === "left" ? status : null,
+    intent,
+  });
+  if (landing === "/_emdash/admin" && !emdashUser)
+    landing = `${COMMUNITY_PATH}/manage`;
+  Astro.cookies.delete(INTENT_COOKIE, { path: "/" });
+  return Astro.redirect(landing ?? COMMUNITY_PATH);
+}
+// Anonymous: which door does the card render? Flag on = Better Auth
+// (staging first); flag off = legacy EmDash door, unchanged.
+const authEnv = await getEnv().catch(() => ({} as Record<string, unknown>));
+const memberAuth = authEnv.MEMBER_AUTH_ENABLED === "1";
+const turnstileSiteKey = typeof authEnv.TURNSTILE_SITE_KEY === "string" && authEnv.TURNSTILE_SITE_KEY.trim()
+  ? authEnv.TURNSTILE_SITE_KEY.trim()
+  : typeof authEnv.EMDASH_TURNSTILE_SITE_KEY === "string" && authEnv.EMDASH_TURNSTILE_SITE_KEY.trim()
+    ? authEnv.EMDASH_TURNSTILE_SITE_KEY.trim() : null;
+// Anonymous: remember intent across the auth round trip. Referral
+// keeps its own 30-day cookie (attribution outlives one sign-in).
+if (hasIntent(intent)) {
+  Astro.cookies.set(INTENT_COOKIE, encodeIntent(intent), intentCookieOptions(secure));
+}
+if (intent.ref) {
+  Astro.cookies.set(REFERRAL_COOKIE, intent.ref, {
+    path: "/", maxAge: 60 * 60 * 24 * 30,
+    httpOnly: true, sameSite: "lax", secure,
+  });
+}
+// A bogus invite fails here, before the auth form (throttled peek),
+// instead of after a full sign-in round trip.
+let notice = "";
+if (intent.invite) {
+  const env = await getEnv().catch(() => ({} as Record<string, unknown>));
+  const rl = await checkRateLimits(env, "join", { ip: clientIp(Astro.request) });
+  if (!rl.success) return tooManyRequests(rl.retryAfter);
+  if (!(await peekInviteCode(intent.invite).catch(() => false))) {
+    notice = "This invite link is not valid anymore — it may have expired or already been used. If you already have an account, you can still sign in.";
+  }
+}
+if (!notice && intent.join && community.join_mode === "invite" && !intent.invite) {
+  notice = "This community is invite only. If you have an invite link, open it to join. Existing members can sign in as usual.";
+}
+if (!notice && intent.join && community.raid_mode === 1) {
+  notice = "New joins are temporarily paused while we handle a wave of spam. Existing members can sign in as usual — please try again soon.";
+}
+if (notice) {
+  // The dead-end part of the intent (join wish / bogus invite) must
+  // not trap the plain Sign in link below in the same notice; keep
+  // the rest (returnTo/plan/ref) for after sign-in.
+  const { join: _join, invite: _invite, ...rest } = intent;
+  if (hasIntent(rest)) Astro.cookies.set(INTENT_COOKIE, encodeIntent(rest), intentCookieOptions(secure));
+  else Astro.cookies.delete(INTENT_COOKIE, { path: "/" });
+}
 ---
 
-<AuthCard
-  community={community}
-  heading="Sign in"
-  switchLabel="Join"
-  switchHref={`${COMMUNITY_PATH}/join`}
-/>
+{notice ? (
+  <AuthCard community={community} heading="Sign in" notice={notice} memberAuth={memberAuth} turnstileSiteKey={turnstileSiteKey}>
+    <p style="margin:0;text-align:center"><a href={`${COMMUNITY_PATH}/sign-in`}>Sign in</a></p>
+  </AuthCard>
+) : (
+  <AuthCard community={community} heading="Sign in" memberAuth={memberAuth} turnstileSiteKey={turnstileSiteKey} />
+)}

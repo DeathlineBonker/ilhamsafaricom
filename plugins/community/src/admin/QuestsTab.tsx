@@ -3,25 +3,27 @@ import { useEffect, useState } from "react";
 import { call } from "./api";
 import { WysiwygField } from "./WysiwygField";
 import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
-import { TIER_LABELS, type QuestRow, type SubmissionRow, type TierSlot } from "../rules";
+import { TIER_LABELS, tierSlotForGate, type QuestRow, type SubmissionRow } from "../rules";
+import { renderBodyHtml } from "../portable";
 
 interface Draft {
-  id?: string; title: string; description: string; points: number;
-  required_tier: TierSlot; status: "draft" | "published";
+  id?: string; title: string; description: string; description_pt?: string; points: number;
+  gate_tier: string; gate_level: number; status: "draft" | "published";
 }
 // Smart defaults (audit v2): reuse last points/tier.
 const blank = (): Draft => {
   let last: Partial<Draft> = {};
   try { last = JSON.parse(localStorage.getItem("sdq-last-quest") ?? "{}"); } catch { /* ignore */ }
-  return { title: "", description: "", points: last.points ?? 10,
-    required_tier: last.required_tier ?? "standard", status: "draft" };
+  return { title: "", description: "", description_pt: "", points: last.points ?? 10,
+    gate_tier: "member", gate_level: 0, status: "draft" };
 };
 
-export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
+export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner = false }: {
   notify: (msg: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   selection: string;
   onSelect: (selection: string) => void;
+  isOwner?: boolean;
 }) {
   const [quests, setQuests] = useState<QuestRow[] | null>(null);
   const [queue, setQueue] = useState<SubmissionRow[]>([]);
@@ -43,8 +45,9 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
     if (selection === "new") { setDraft((d) => d ?? blank()); return; }
     const found = quests.find((q) => q.id === selection);
     if (found) setDraft((d) => d?.id === found.id ? d : {
-      id: found.id, title: found.title, description: found.description,
-      points: found.points, required_tier: found.required_tier,
+      id: found.id, title: found.title, description: found.description, description_pt: found.description_pt ?? "",
+      points: found.points,
+      gate_tier: found.gate_tier ?? "member", gate_level: found.gate_level ?? 0,
       status: found.status === "published" ? "published" : "draft",
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -64,12 +67,13 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
     try {
       await call("quests", {
         action: draft.id ? "update" : "create", id: draft.id,
-        title: draft.title.trim(), description: draft.description,
-        points: draft.points, required_tier: draft.required_tier,
+        title: draft.title.trim(), description: draft.description, description_pt: draft.description_pt ?? "",
+        points: draft.points,
+        gate_tier: draft.gate_tier, gate_level: draft.gate_level,
         status: publish ? "published" : draft.status,
       });
       try { localStorage.setItem("sdq-last-quest", JSON.stringify(
-        { points: draft.points, required_tier: draft.required_tier })); } catch { /* ignore */ }
+        { points: draft.points })); } catch { /* ignore */ }
       setDirty(false); setDraft(null); onSelect("");
       notify(draft.id ? "Quest saved" : "Quest created");
       await load();
@@ -119,7 +123,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
         <Row key={quest.id} onClick={() => onSelect(quest.id)}
           title={quest.title}
           badges={<>
-            <Badge variant={tierVariant(quest.required_tier)}>{TIER_LABELS[quest.required_tier]}</Badge>
+            <Badge variant={tierVariant(tierSlotForGate(quest.gate_tier))}>{TIER_LABELS[tierSlotForGate(quest.gate_tier)]}</Badge>
             <Badge variant={statusVariant(quest.status)}>{quest.status}</Badge>
             <Badge>+{quest.points} pts</Badge>
           </>}
@@ -139,7 +143,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
           <p className="cm-review-head">
             <strong>{sub.display_name || "Member"}</strong> · {sub.quest_title} · +{sub.quest_points} pts
           </p>
-          {sub.body && <p className="cm-review-body">{sub.body}</p>}
+          {sub.body && <div className="cm-review-body rich-body" dangerouslySetInnerHTML={{ __html: renderBodyHtml(sub.body, sub.body_pt, { mentionNames: (sub as { mention_names?: Record<string, string | null> }).mention_names }) }} />}
           {sub.link_url && (
             <p><a href={sub.link_url} target="_blank" rel="noreferrer">{sub.link_url} ↗</a></p>
           )}
@@ -164,7 +168,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
             <span className="cm-actions">
               <button type="button" className="cm-ghost" onClick={() => void close()}>Cancel</button>
               <button type="button" className="cm-ghost" disabled={busy || !draft.title.trim()} onClick={() => void save()}>
-                Save draft
+                {draft.status === "published" ? "Save changes" : "Save draft"}
               </button>
               <button type="button" disabled={busy || !draft.title.trim()} onClick={() => void save(true)}>
                 {busy ? "Saving…" : "Publish"}
@@ -180,8 +184,9 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
             </div>
             <div className="cm-field cm-field--wide">
               <label>What must they make? (description)</label>
-              <WysiwygField label="Quest description" placeholder="What must they make? Type / for commands"
-                value={draft.description} onChange={(description) => edit({ description })} />
+              <WysiwygField surface="quest-description" label="Quest description" placeholder="What must they make? Type / for commands"
+                value={draft.description} valuePt={draft.description_pt}
+                onChange={(description, description_pt) => edit({ description, description_pt })} />
             </div>
             <div className="cm-field">
               <label>Points on approval</label>
@@ -189,11 +194,22 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect }: {
                 onChange={(e) => edit({ points: Math.max(1, Number(e.target.value) || 1) })} />
             </div>
             <div className="cm-field">
-              <label>Required tier</label>
-              <select value={draft.required_tier}
-                onChange={(e) => edit({ required_tier: e.target.value as TierSlot })}>
-                {(Object.keys(TIER_LABELS) as TierSlot[]).map((slot) =>
-                  <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
+              <label>Audience</label>
+              <select value={draft.gate_tier} disabled={!isOwner} title={!isOwner ? "Access gates are owner-only" : undefined}
+                onChange={(e) => edit({ gate_tier: e.target.value })}>
+                <option value="free">Free (visitor)</option>
+                <option value="member">Members (Standard+)</option>
+                <option value="premium">Premium</option>
+                <option value="vip">VIP</option>
+              </select>
+            </div>
+            <div className="cm-field">
+              <label>Minimum level</label>
+              <select value={draft.gate_level} disabled={!isOwner} title={!isOwner ? "Access gates are owner-only" : undefined}
+                onChange={(e) => edit({ gate_level: Number(e.target.value) })}>
+                {Array.from({ length: 10 }, (_, i) => (
+                  <option key={i} value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>
+                ))}
               </select>
             </div>
           </div>

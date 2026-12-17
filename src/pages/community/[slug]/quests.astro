@@ -2,31 +2,40 @@
 // Quests (Slice 7 differentiation): do real work, submit it, a mentor
 // reviews it, approved work earns points. Tier-gated like courses.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { communityNotFound } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { listQuests, listSubmissions } from "../../../../plugins/community/src/gamification";
-import { TIER_LABELS, canAccess, canReadInside, linkify } from "../../../../plugins/community/src/rules";
-import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
-import { memberTier, overrideIds } from "../../../../plugins/community/src/tiers";
+import { canReadInside, gateForResource, gateLabel, resolveGate } from "../../../../plugins/community/src/rules";
+import RichBody from "../../../components/community/RichBody.astro";
+import { countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { gateContext } from "../../../../plugins/community/src/tiers";
 
+import { cacheControlFor } from "../../../../plugins/community/src/seo";
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return communityNotFound();
-const user = Astro.locals.user;
-const memberStatus = user ? await ensureMember(community.id, user) : null;
+if (!community) return communityUnavailable();
+const user = viewerUser(Astro.locals);
+Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
+const snapshot = await memberSnapshot(Astro.locals, community);
+const memberStatus = snapshot.status;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
-const [memberCount, quests, tier, overrides] = await Promise.all([
+const isActiveMember = snapshot.isActiveMember;
+const [memberCount, quests, ctx] = await Promise.all([
   countMembers(community.id),
   listQuests(user?.id ?? null),
-  user ? memberTier(user.id) : Promise.resolve("standard" as const),
-  user ? overrideIds(user.id, "quest") : Promise.resolve(new Set<string>()),
+  gateContext(user?.id ?? null),
 ]);
-const unlocked = quests.map((q) =>
-  !!user && ((user.role ?? 0) >= 20 || canAccess(tier, q.required_tier, overrides.has(q.id))));
+const gateOf = (q: (typeof quests)[number]) => gateForResource(q);
+const unlocked = quests.map((q) => {
+  const gate = gateOf(q);
+  return resolveGate([{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+    { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
+      staff: isStaffRole(user?.role), override: ctx.overrides.has(`quest:${q.id}`) }).allowed;
+});
 // Slice 4: mentor review queue right in the Quests tab (staff only).
-const reviewQueue = (user?.role ?? 0) >= 20
+const reviewQueue = isStaffRole(user?.role)
   ? await listSubmissions("pending").catch(() => []) : [];
 const statusLabel: Record<string, string> = {
   pending: "In review", approved: "Approved · points earned", rejected: "Needs work — resubmit",
@@ -34,8 +43,8 @@ const statusLabel: Record<string, string> = {
 ---
 
 <CommunityLayout title="Quests" community={community} memberCount={memberCount}
-  isMember={isActiveMember} role={user?.role ?? 0} activeTab="quests">
-  {(user?.role ?? 0) >= 20 && (
+  isMember={isActiveMember} role={user?.role ?? 0} activeTab="quests" rail={false}>
+  {isStaffRole(user?.role) && (
     <div class="staff-bar">
       <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#quests`}>Manage quests</a>
     </div>
@@ -46,7 +55,7 @@ const statusLabel: Record<string, string> = {
       {reviewQueue.map((sub) => (
         <article class="review__item" data-review-item={sub.id}>
           <p class="review__meta">{sub.quest_title} · +{sub.quest_points} pts · {sub.display_name || "Member"}</p>
-          {sub.body && <p class="review__body">{sub.body}</p>}
+          <RichBody class="review__body" body={sub.body} pt={sub.body_pt} />
           {sub.link_url && <p class="review__link"><a href={sub.link_url} target="_blank" rel="noopener noreferrer">{sub.link_url}</a></p>}
           <form data-review-form={sub.id}>
             <input name="note" maxlength="1000" placeholder="Note to member (optional)" aria-label="Note to member" />
@@ -58,38 +67,40 @@ const statusLabel: Record<string, string> = {
       ))}
     </section>
   )}
-  {quests.length === 0 && <p class="empty">No quests yet.{(user?.role ?? 0) >= 20 ? <> <a href={`${COMMUNITY_PATH}/manage#quests`}>Create the first quest</a></> : " Check back soon — new challenges land here."}</p>}
+  {quests.length === 0 && <p class="cm-empty">No quests yet.{isStaffRole(user?.role) ? <> <a href={`${COMMUNITY_PATH}/manage#quests`}>Create the first quest</a></> : " Check back soon — new challenges land here."}</p>}
   <div class="list">
     {quests.map((q, i) => (
-      <article class="quest">
+      <article class="quest cm-card">
         <div class="quest__head">
           <h2>{q.title}</h2>
           <span class="quest__points">+{q.points} pts</span>
         </div>
-        {q.description && <p class="quest__desc" set:html={linkify(q.description, { youtube: true })} />}
+        <RichBody class="quest__desc" body={q.description} pt={q.description_pt} />
         <p class="quest__meta">
-          {TIER_LABELS[q.required_tier]} · {q.approved_count} completed
+          {gateLabel(gateOf(q))} · {q.approved_count} completed
           {q.my_status && <> · <strong>{statusLabel[q.my_status] ?? q.my_status}</strong></>}
         </p>
         {q.my_status === "pending" && q.my_submission_id && (
           <p class="quest__note">In review. Changed your mind?
-            <details class="quest__menu"><summary aria-label="Submission actions">⋯</summary><button type="button" class="quest__withdraw" data-withdraw={q.my_submission_id}>Withdraw submission</button></details>
+            <button type="button" class="quest__withdraw" data-withdraw={q.my_submission_id}>Withdraw submission</button>
             <span class="form-msg" role="status"></span></p>
         )}
         {q.my_status === "rejected" && q.my_note && <p class="quest__note">Mentor: {q.my_note}</p>}
         {q.my_status === "approved" && q.my_note && <p class="quest__note">Mentor: {q.my_note}</p>}
         {!user ? (
-          <a class="quest__cta" href={`${COMMUNITY_PATH}/join`}>Join to start</a>
+          <a class="quest__cta" href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/quests`)}`}>Join to start</a>
         ) : !unlocked[i] ? (
           <a class="quest__cta quest__cta--locked" href={`${COMMUNITY_PATH}/plans`}>
-            Unlock with {TIER_LABELS[q.required_tier]}
+            Unlock with {gateLabel(gateOf(q))}
           </a>
+        ) : ctx.read_only ? (
+          <p class="quest__note">Your plan is in its 3-day grace period (read-only). <a href={`${COMMUNITY_PATH}/plans`}>Renew</a> to submit again.</p>
         ) : q.my_status !== "approved" && (
           <details class="submit" open={q.my_status === "rejected"}>
             <summary>{q.my_status === "pending" ? "Update submission" : "Submit your work"}</summary>
             <form data-quest-form={q.id}>
-              <div data-wys data-name="body" data-hint data-label="Your submission" data-placeholder="What did you make? Paste your work or describe it…"></div>
-              <input name="link_url" type="url" maxlength="500" placeholder="Link to your work (https://…)" />
+              <div data-wys data-name="body" data-surface="quests" data-pt={q.my_body_pt ?? undefined} data-hint data-label="Your submission" data-placeholder="What did you make? Paste your work or describe it…">{q.my_body ?? ""}</div>
+              <input name="link_url" type="url" maxlength="500" placeholder="Link to your work (https://…)" value={q.my_link_url ?? ""} />
               <button type="submit">Submit for review</button>
               <span class="form-msg" role="status"></span>
             </form>
@@ -101,47 +112,77 @@ const statusLabel: Record<string, string> = {
 </CommunityLayout>
 
 <script>
+  import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
+  import { api } from "../../../../plugins/community/src/member-api";
   document.querySelectorAll<HTMLFormElement>("[data-review-form]").forEach((form) => {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const submitter = (e as SubmitEvent).submitter as HTMLButtonElement | null;
       const msg = form.querySelector<HTMLElement>(".form-msg")!;
+      const decision = submitter?.value ?? "approved";
+      const item = form.closest<HTMLElement>("[data-review-item]");
+      const section = item?.closest<HTMLElement>(".review") ?? null;
+      const heading = section?.querySelector("h2") ?? null;
+      const prevHeading = heading?.textContent ?? "";
       form.querySelectorAll("button").forEach((b) => ((b as HTMLButtonElement).disabled = true));
-      const res = await fetch("/api/community/feed", {
+      // Optimistic: the card leaves the queue immediately; a failed
+      // review puts it back — no page reload.
+      if (item) item.hidden = true;
+      if (heading && section)
+        heading.textContent = `Waiting for review (${section.querySelectorAll("[data-review-item]:not([hidden])").length})`;
+      const res = await api("/api/community/feed", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({
+                body: JSON.stringify({
           action: "review-quest", submission_id: form.dataset.reviewForm,
-          decision: submitter?.value ?? "approved",
+          decision,
           note: String(new FormData(form).get("note") ?? ""),
         }),
-      });
-      if (res.ok) location.reload();
-      else {
-        const out = (await res.json().catch(() => null)) as { error?: string } | null;
+      }).catch(() => null);
+      if (res?.ok) {
+        item?.remove();
+        if (section && !section.querySelector("[data-review-item]")) section.remove();
+        actionFeedback(res, decision === "approved" ? "Approved — points awarded." : "Sent back to the member.");
+      } else {
+        const out = res ? (await res.json().catch(() => null)) as { error?: string } | null : null;
+        if (item) item.hidden = false;
+        if (heading) heading.textContent = prevHeading;
         msg.textContent = out?.error ?? "Review failed";
         form.querySelectorAll("button").forEach((b) => ((b as HTMLButtonElement).disabled = false));
       }
     });
   });
-  document.querySelectorAll<HTMLButtonElement>("[data-withdraw]").forEach((btn) => {
+  const bindWithdraw = (btn: HTMLButtonElement) => {
     btn.addEventListener("click", async () => {
-      if (!confirm("Withdraw this submission? You can submit again afterwards.")) return;
+      const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
+      if (!(await confirmDialog({ title: "Withdraw this submission?", body: "You can submit again afterwards.", confirmLabel: "Withdraw", danger: true }))) return;
       btn.disabled = true;
-      const res = await fetch("/api/community/feed", {
+      const res = await api("/api/community/feed", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "withdraw-quest", submission_id: btn.dataset.withdraw }),
-      });
-      if (res.ok) location.reload();
-      else {
-        const out = (await res.json().catch(() => null)) as { error?: string } | null;
+                body: JSON.stringify({ action: "withdraw-quest", submission_id: btn.dataset.withdraw }),
+      }).catch(() => null);
+      if (res?.ok) {
+        // Status clears in place: note + meta label go, the submit
+        // toggle goes back to a first submission — no reload.
+        const quest = btn.closest(".quest");
+        btn.closest(".quest__note")?.remove();
+        const strong = quest?.querySelector(".quest__meta strong");
+        if (strong) {
+          const prev = strong.previousSibling;
+          if (prev?.nodeType === Node.TEXT_NODE) prev.textContent = (prev.textContent ?? "").replace(/\s*·\s*$/, "");
+          strong.remove();
+        }
+        const summary = quest?.querySelector(".submit summary");
+        if (summary) summary.textContent = "Submit your work";
+        actionFeedback(res, "Submission withdrawn.");
+      } else {
+        const out = res ? (await res.json().catch(() => null)) as { error?: string } | null : null;
         const msg = btn.parentElement?.querySelector<HTMLElement>(".form-msg");
         if (msg) msg.textContent = out?.error ?? "Withdraw failed";
         btn.disabled = false;
       }
     });
-  });
+  };
+  document.querySelectorAll<HTMLButtonElement>("[data-withdraw]").forEach(bindWithdraw);
   document.querySelectorAll<HTMLFormElement>("[data-quest-form]").forEach((form) => {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -151,18 +192,52 @@ const statusLabel: Record<string, string> = {
       btn.disabled = true; msg.textContent = "Submitting…";
       try {
         const data = new FormData(form);
-        const res = await fetch("/api/community/feed", {
+        const res = await api("/api/community/feed", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-          body: JSON.stringify({
+                    body: JSON.stringify({
             action: "submit-quest", quest_id: form.dataset.questForm,
-            body: String(data.get("body") ?? ""), link_url: String(data.get("link_url") ?? ""),
+            body: String(data.get("body") ?? ""), body_pt: String(data.get("body_pt") ?? ""), link_url: String(data.get("link_url") ?? ""),
           }),
         });
-        const out = (await res.json().catch(() => null)) as { error?: string } | null;
+        const out = (await res.json().catch(() => null)) as { error?: string; id?: string } | null;
         if (!res.ok) throw new Error(out?.error ?? "Submit failed");
         msg.textContent = "Submitted — a mentor will review it.";
-        setTimeout(() => location.reload(), 900);
+        // Status updates in place immediately — no delayed reload.
+        const quest = form.closest(".quest");
+        const meta = quest?.querySelector(".quest__meta");
+        if (meta) {
+          let strong = meta.querySelector("strong");
+          if (!strong) {
+            meta.append(" · ");
+            strong = document.createElement("strong");
+            meta.appendChild(strong);
+          }
+          strong.textContent = "In review";
+        }
+        quest?.querySelectorAll(".quest__note").forEach((n) => {
+          if (n.textContent?.trim().startsWith("Mentor:")) n.remove();
+        });
+        const summary = quest?.querySelector(".submit summary");
+        if (summary) summary.textContent = "Update submission";
+        if (quest && out?.id && !quest.querySelector("[data-withdraw]")) {
+          const note = document.createElement("p");
+          note.className = "quest__note";
+          note.append("In review. Changed your mind? ");
+          const w = document.createElement("button");
+          w.type = "button";
+          w.className = "quest__withdraw";
+          w.dataset.withdraw = out.id;
+          w.textContent = "Withdraw submission";
+          const m = document.createElement("span");
+          m.className = "form-msg";
+          m.setAttribute("role", "status");
+          note.appendChild(w); note.appendChild(document.createTextNode(" ")); note.appendChild(m);
+          const submitEl = quest.querySelector(".submit"); submitEl?.parentNode?.insertBefore(note, submitEl);
+          bindWithdraw(w);
+        }
+        form.closest("details")?.removeAttribute("open");
+        btn.disabled = false;
+        actionFeedback(res, "Submitted — a mentor will review it.");
       } catch (err) {
         msg.textContent = err instanceof Error ? err.message : "Submit failed";
         btn.disabled = false;
@@ -173,37 +248,36 @@ const statusLabel: Record<string, string> = {
 
 <style>
   .staff-bar { margin-bottom: 16px; }
-  .staff-btn { padding: 6px 2px; color: inherit; opacity:.75; text-decoration: none; font-size: 14px; font-weight: 650; } .staff-btn:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
-  .review { border: 1.5px solid #f5c518; border-radius: 14px; padding: 16px 18px; margin-bottom: 18px; }
+  .staff-btn { padding: 6px 10px; min-height: 44px; display: inline-flex; align-items: center; box-sizing: border-box; color: inherit; opacity:.75; text-decoration: none; font-size: 14px; font-weight: 650; } .staff-btn:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
+  .review { border: 1.5px solid var(--color-highlight); border-radius: 14px; padding: 16px 18px; margin-bottom: 18px; }
   .review h2 { margin: 0 0 6px; font-size: 16px; }
   .review__item { padding: 12px 0; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
   .review__meta { margin: 0; font-size: 13px; opacity: 0.7; font-weight: 650; }
-  .review__body { margin: 6px 0 0; font-size: 14.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .review__body { margin: 6px 0 0; font-size: 14.5px; line-height: 1.6; overflow-wrap: anywhere; }
   .review__link { margin: 6px 0 0; overflow-wrap: anywhere; }
   .review__link a { color: #2563eb; }
   .review form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
-  .review input { flex: 1; min-width: 180px; font: inherit; padding: 9px 13px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; }
-  .review button { padding: 6px 2px; border: 0; background: none; color: inherit; opacity:.75; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; }
+  .review input { flex: 1; min-width: 180px; min-height: 44px; box-sizing: border-box; font: inherit; padding: 9px 13px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; }
+  .review button { padding: 6px 14px; min-height: 44px; display: inline-flex; align-items: center; box-sizing: border-box; border: 0; border-radius: 999px; background: none; color: inherit; opacity:.75; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; }
   .review__approve { background: #3f5244 !important; border-color: #3f5244 !important; color: #fbf9f5 !important; }
-  .empty { opacity: 0.65; }
   .list { display: flex; flex-direction: column; gap: 14px; }
-  .quest { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 18px; }
+  .quest { padding: 18px; } /* border/radius: .cm-card primitive */
   .quest__head { display: flex; justify-content: space-between; gap: 14px; align-items: start; }
   .quest__head h2 { margin: 0; font-size: 18px; }
   .quest__points { flex: none; font-weight: 750; font-size: 13px; padding: 5px 11px; border-radius: 999px; background: color-mix(in srgb, #3f5244 16%, transparent); }
-  .quest__desc { margin: 8px 0 0; font-size: 14.5px; line-height: 1.6; opacity: 0.88; white-space: pre-line; }
+  .quest__desc { margin: 8px 0 0; font-size: 14.5px; line-height: 1.6; opacity: 0.88; }
   .quest__meta { margin: 10px 0 0; font-size: 13px; opacity: 0.7; }
   .quest__note { margin: 8px 0 0; font-size: 13.5px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, currentColor 7%, transparent); }
-  .quest__cta { display: inline-block; margin-top: 14px; padding: 9px 18px; border-radius: 999px; background: #3f5244; color: #fbf9f5; text-decoration: none; font-size: 14px; font-weight: 650; }
-  .quest__cta--locked { background: #f5c518; color: #1c1a18; }
+  .quest__cta { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; margin-top: 14px; padding: 9px 18px; border-radius: 999px; background: #3f5244; color: #fbf9f5; text-decoration: none; font-size: 14px; font-weight: 650; }
+  .quest__cta--locked { background: var(--color-highlight); color: #1c1a18; }
   .submit { margin-top: 14px; }
-  .submit summary { cursor: pointer; font-weight: 650; font-size: 14.5px; }
+  .submit summary { cursor: pointer; font-weight: 650; font-size: 14.5px; display: flex; align-items: center; min-height: 44px; box-sizing: border-box; }
   .submit form { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
   .submit textarea, .submit input { font: inherit; padding: 10px 14px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; resize: vertical; }
-  .submit button { align-self: flex-start; font: inherit; font-weight: 650; padding: 9px 18px; border-radius: 999px; border: 0; cursor: pointer; background: #3f5244; color: #fbf9f5; }
+  .submit button { align-self: flex-start; font: inherit; font-weight: 650; min-height: 44px; display: inline-flex; align-items: center; box-sizing: border-box; padding: 9px 18px; border-radius: 999px; border: 0; cursor: pointer; background: #3f5244; color: #fbf9f5; }
   .submit button:disabled { opacity: 0.55; cursor: wait; }
   .form-msg { font-size: 13.5px; opacity: 0.8; }
-  .quest__withdraw { margin-left: 8px; font: inherit; font-size: 13px; font-weight: 650; padding: 6px 2px; border: 0; background: none; color: inherit; opacity:.75; cursor: pointer; }
+  .quest__withdraw { margin-left: 4px; font: inherit; font-size: 13px; font-weight: 650; padding: 6px 10px; min-height: 44px; display: inline-flex; align-items: center; vertical-align: middle; box-sizing: border-box; border: 0; background: none; color: inherit; opacity:.75; cursor: pointer; }
   .quest__withdraw:disabled { opacity: 0.55; }
 @media(max-width:640px){.review input{min-width:0;flex:1 1 100%}.quest{padding:16px}.quest__head{flex-wrap:wrap}.submit button,.quest__cta{min-height:44px;display:inline-flex;align-items:center;box-sizing:border-box}}
 </style>

@@ -1,0 +1,125 @@
+---
+// Own profile: one identity card, nothing else competing (Skool pattern).
+import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
+import Avatar from "../../../components/community/Avatar.astro";
+import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { TIER_LABELS, avatarUrlFromIdentity, type TierSlot } from "../../../../plugins/community/src/rules";
+import { memberActivityCounts, memberLevel } from "../../../../plugins/community/src/gamification";
+import { memberTier } from "../../../../plugins/community/src/tiers";
+import { countMembers, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
+import { referralStats } from "../../../../plugins/community/src/referral";
+
+const { slug } = Astro.params;
+if (slug !== COMMUNITY_SLUG) return communityNotFound();
+const community = await getCommunityBySlug(slug);
+if (!community) return communityUnavailable();
+const user = viewerUser(Astro.locals);
+if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/profile`)}`);
+const snapshot = await memberSnapshot(Astro.locals, community);
+const memberStatus = snapshot.status;
+const isActiveMember = snapshot.isActiveMember;
+const referral = isActiveMember ? await referralStats(user.id).catch(() => null) : null;
+const referralLink = referral?.code ? `${Astro.url.origin}${COMMUNITY_PATH}/join?ref=${referral.code}` : "";
+const [memberCount, level, tier, viewer, activity] = await Promise.all([
+  countMembers(community.id),
+  memberLevel(user.id),
+  memberTier(user.id),
+  viewerMembership(user.id).catch(() => null),
+  memberActivityCounts(user.id).catch(() => ({ posts: 0, comments: 0 })),
+]);
+const name = user.name || user.email || "Member";
+const joinedLabel = viewer?.joined_at
+  ? longDate(viewer.joined_at)
+  : "";
+---
+
+<CommunityLayout title="Profile" community={community} memberCount={memberCount}
+  isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false}>
+  <section class="profile-card">
+    <Avatar name={name} avatarUrl={avatarUrlFromIdentity(user)} size={112} level={level.level} />
+    <h1>{name}{viewer?.is_owner === 1 && <span title="Owner"> 👑</span>}</h1>
+    <p class="profile-card__level">Level {level.level} - {level.title}</p>
+    <p class="profile-card__meta">{level.points} points{level.toNext !== null && <> · {level.toNext} {level.toNext === 1 ? "point" : "points"} to level up</>}</p>
+    <div class="profile-card__bar" role="progressbar" aria-valuenow={level.pct} aria-valuemin="0" aria-valuemax="100" aria-label="Progress to next level">
+      <span style={`width:${level.pct}%`}></span>
+    </div>
+    <dl class="profile-card__facts">
+      <div><dt>Plan</dt><dd>{TIER_LABELS[tier as TierSlot]}</dd></div>
+      {joinedLabel && <div><dt>Member since</dt><dd>{joinedLabel}</dd></div>}
+      <div><dt>Posts</dt><dd>{activity.posts}</dd></div>
+      <div><dt>Comments</dt><dd>{activity.comments}</dd></div>
+      {user.email && <div class="profile-card__fact--wide"><dt>Email</dt><dd>{user.email}</dd></div>}
+    </dl>
+    {referral?.enabled && referralLink && (
+      <section class="referral" aria-label="Invite friends">
+        <h2>Invite friends, earn access</h2>
+        <p>Share your link. When a friend joins and first pays for Premium or VIP, you get <strong>{referral.rewardDays} days</strong> of the same plan, added to your expiry.</p>
+        <div class="referral__row">
+          <input id="referral-link" readonly value={referralLink} aria-label="Your invite link" />
+          <button type="button" id="referral-copy">Copy</button>
+        </div>
+        <p class="referral__stats">{referral.joined} joined through your link · {referral.paying} paying · {referral.daysEarned} reward days earned</p>
+      </section>
+    )}
+    <nav class="profile-card__links" aria-label="Profile">
+      <a href={`${COMMUNITY_PATH}/notifications`}>Notifications</a>
+      <a href={`${COMMUNITY_PATH}/plans`}>{tier === "vip" ? "Your plan" : "Upgrade plan"}</a>
+      <a href={`${COMMUNITY_PATH}/leaderboard`}>Leaderboards</a>
+    </nav>
+  </section>
+</CommunityLayout>
+<script is:inline>
+  document.getElementById("referral-copy")?.addEventListener("click", async (e) => {
+    const input = document.getElementById("referral-link");
+    try { await navigator.clipboard.writeText(input.value); e.target.textContent = "Copied"; }
+    catch { input.select(); document.execCommand("copy"); e.target.textContent = "Copied"; }
+  });
+</script>
+
+<style>
+  .profile-card { width: 100%; max-width: 480px; box-sizing: border-box; margin: 24px auto 0; padding: 36px 32px 28px; text-align: center;
+    border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 16px;
+    display: flex; flex-direction: column; align-items: center; }
+  .profile-card h1 { margin: 16px 0 2px; font-size: 24px; overflow-wrap: anywhere; }
+  .profile-card__level { margin: 4px 0 0; font-weight: 700; font-size: 15px; }
+  .profile-card__meta { margin: 2px 0 0; font-size: 13.5px; opacity: 0.72; }
+  .profile-card__bar { width: 100%; height: 8px; margin-top: 16px; border-radius: 999px;
+    background: color-mix(in srgb, currentColor 10%, transparent); overflow: hidden; }
+  .profile-card__bar span { display: block; height: 100%; background: #3f5244; border-radius: 999px; }
+  .profile-card__facts { width: 100%; margin: 24px 0 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 12px; text-align: left; }
+  .profile-card__facts dt { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.55; }
+  .profile-card__facts dd { margin: 2px 0 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+  .referral { width: 100%; margin-top: 28px; text-align: left; }
+  .referral h2 { font-size: 17px; margin: 0 0 6px; }
+  .referral p { font-size: 14px; line-height: 1.5; margin: 0 0 12px; }
+  .referral__row { display: flex; gap: 8px; }
+  .referral__row input { flex: 1; min-width: 0; min-height: 44px; padding: 0 12px; border-radius: 10px;
+    border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: transparent; color: inherit; font-size: 16px; } /* N4: 13px zoomed iOS on focus */
+  .referral__row button { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 0;
+    background: #111; color: #fff; font-weight: 700; cursor: pointer; }
+  .referral__stats { opacity: 0.72; margin-top: 10px !important; }
+  .profile-card__links { width: 100%; margin-top: 28px; display: flex; flex-direction: column; }
+  .profile-card__links a { display: flex; align-items: center; justify-content: center; min-height: 48px;
+    border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+    color: inherit; text-decoration: none; font-size: 15px; font-weight: 600; }
+  .profile-card__links a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+  .profile-card__fact--wide { grid-column: 1 / -1; }
+  @media (max-width: 640px) {
+    .profile-card { padding: 24px 18px 20px; margin-top: 12px; border-radius: 14px; }
+    .profile-card h1 { font-size: 21px; }
+    .profile-card__facts { gap: 14px 10px; margin-top: 20px; }
+  }
+  .profile-card__facts > div { min-width: 0; }
+  @media (max-width: 360px) {
+    .profile-card { padding: 20px 14px 16px; margin-top: 8px; border-radius: 12px; }
+    .profile-card h1 { font-size: 20px; margin-top: 12px; }
+    .profile-card__facts { gap: 12px 8px; margin-top: 16px; }
+    .profile-card__facts dd { font-size: 14.5px; }
+    .profile-card__links { margin-top: 20px; }
+    .profile-card__links a { min-height: 48px; font-size: 14.5px; }
+  }
+</style>

@@ -13,7 +13,7 @@ export function cleanText(s: string, max = 500): string {
 }
 export function communityJsonLd(o: {
   name: string; description: string; url: string; image?: string | null;
-  memberCount: number; priceLabel?: string;
+  memberCount: number;
   rating?: { average: number; count: number } | null;
   reviews?: { author: string; rating: number; body: string; datePublished: string }[];
 }) {
@@ -101,6 +101,48 @@ export function cacheControlFor(visibility: string, loggedIn: boolean): string {
   return visibility === "private" || loggedIn
     ? "private, no-store"
     : "public, max-age=0, s-maxage=30, stale-while-revalidate=60";
+}
+// Contract 4 cache accuracy. Shared caching stays header-only (s-maxage);
+// the Cache API visitor middleware caused site-wide 404s (PR #134) and
+// must not return. Accuracy rules:
+// - only anonymous + public is shared-cacheable (above);
+// - personalized query params are never shared-cached; q is not
+//   personalized for anonymous visitors (same query = same public
+//   answer, served by route cache; distinct queries still hit the
+//   origin rate limit);
+// - Cache-Tag names each surface so a purge (dashboard/API) can drop
+//   exactly it; without a purge, s-maxage+SWR bounds staleness to <=90s.
+export const PRIVATE_QUERY_PARAMS = ["welcome", "notice", "invite", "token", "turnstile"];
+export function cacheTagsForPath(pathname: string): string[] {
+  const tags = ["community"];
+  if (/\/feed\//.test(pathname)) tags.push("community-feed", "community-post");
+  else if (/\/classroom/.test(pathname)) tags.push("community-classroom");
+  else if (/\/members/.test(pathname)) tags.push("community-members");
+  else if (/\/about/.test(pathname)) tags.push("community-about");
+  else if (/\/plans/.test(pathname)) tags.push("community-plans");
+  else if (/\/calendar/.test(pathname)) tags.push("community-calendar");
+  else if (/\/leaderboard/.test(pathname)) tags.push("community-leaderboard");
+  else if (/\/quests/.test(pathname)) tags.push("community-quests");
+  else if (/\/search/.test(pathname)) tags.push("community-search");
+  else tags.push("community-feed");
+  return tags;
+}
+const NEVER_SHARED = /\/(join|sign-in|checkout|profile|notifications|manage|confirm-setting|unsubscribe)(\/|$)/;
+export function cacheHeadersFor(input: {
+  visibility: string; loggedIn: boolean; pathname: string;
+  searchParams?: URLSearchParams; setCookie?: boolean;
+}): Record<string, string> {
+  const personalized = !!input.searchParams
+    && PRIVATE_QUERY_PARAMS.some((k) => input.searchParams!.has(k));
+  const shared = input.visibility !== "private" && !input.loggedIn
+    && !personalized && !input.setCookie && !NEVER_SHARED.test(input.pathname);
+  if (!shared) return { "Cache-Control": "private, no-store" };
+  const cc = cacheControlFor(input.visibility, input.loggedIn);
+  return {
+    "Cache-Control": cc,
+    "CDN-Cache-Control": cc,
+    "Cache-Tag": cacheTagsForPath(input.pathname).join(","),
+  };
 }
 // Discovery files (robots/sitemap/llms) must flip fast on a visibility
 // switch and must never serve stale: short s-maxage, no SWR.

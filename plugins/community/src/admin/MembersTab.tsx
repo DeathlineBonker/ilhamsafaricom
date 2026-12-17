@@ -1,13 +1,19 @@
 // Members tab (Admin Depth A): search, filter, sort, pagination, detail,
 // tier/trusted/status actions, CSV export. Loads only when the tab opens.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { longDate, dateTime } from "../dates";
 import { call, callCached } from "./api";
-import { TIER_LABELS, TIER_SLOTS } from "../rules";
+import { TIER_LABELS, TIER_SLOTS, tierSlotForGate } from "../rules";
+import { tierRank, isStaffRole } from "../constants";
 import type { CourseRow, MemberDetail, MemberListResult } from "../rules";
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
+import { pushEscape } from "../escape-stack";
 
-export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
+export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner = false, isAdmin = false, canExport = false }: {
   notify: (msg: string) => void;
+  isOwner?: boolean;
+  isAdmin?: boolean;
+  canExport?: boolean;
   selection: string;
   onSelect: (id: string) => void;
   onDirtyChange: (dirty: boolean) => void;
@@ -21,6 +27,11 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [allFiltered, setAllFiltered] = useState(false);
   const [bulkTier, setBulkTier] = useState("premium");
+  // Explicit grant duration for assign + bulk tier (A2): 30d default,
+  // lifetime only when deliberately picked — never silent.
+  const [grantDuration, setGrantDuration] = useState("30");
+  const grantDurationDays = grantDuration === "lifetime" ? null : Number(grantDuration);
+  const grantDurationLabel = grantDuration === "lifetime" ? "lifetime" : `${grantDuration} days`;
   const [courseSearch, setCourseSearch] = useState("");
   const [granting, setGranting] = useState(false);
   const [allCourses, setAllCourses] = useState<CourseRow[] | null>(null);
@@ -28,7 +39,38 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
   // One Remove action, choice inside the dialog (Stage 8): remove vs ban
   // was two confusing buttons. target: single member or bulk selection.
   const [removing, setRemoving] = useState<null | { bulk: boolean }>(null);
+  const removeDialogRef = useRef<HTMLDialogElement>(null);
+  // Native <dialog> (stage 7, last div-dialog): top layer above the
+  // EditorWindow, ::backdrop, focus trap. Escape registers on the one
+  // stack above the window so one press closes only this dialog.
+  useEffect(() => {
+    if (!removing) return;
+    const dlg = removeDialogRef.current;
+    if (dlg && !dlg.open) dlg.showModal();
+    const popEscape = pushEscape(() => setRemoving(null));
+    return () => { popEscape(); if (dlg?.open) dlg.close(); };
+  }, [removing]);
   const [removeMode, setRemoveMode] = useState<"remove" | "ban">("remove");
+  const [hideContent, setHideContent] = useState(true);
+  const [reason, setReason] = useState("");
+  const [banDays, setBanDays] = useState("7");
+  const [sanctionKind, setSanctionKind] = useState<"warn" | "mute" | "timeout">("warn");
+  const [sanctionHours, setSanctionHours] = useState("24");
+  const [modCategory, setModCategory] = useState("");
+  const [categories, setCategories] = useState<{ id: string; label: string }[]>([]);
+  const [moderators, setModerators] = useState<{ user_id: string; category_id: string; display_name: string; category_label: string }[]>([]);
+  useEffect(() => {
+    void call<{ moderators: typeof moderators }>("members", { action: "moderators" })
+      .then((r) => setModerators(r.moderators)).catch(() => undefined);
+    if (isAdmin) void call<{ id: string; label: string }[]>("categories", { action: "list" })
+      .then(setCategories).catch(() => undefined);
+  }, [isAdmin]);
+  const filterDetailsRef = useRef<HTMLDetailsElement>(null);
+  // M4: secondary filters start collapsed on phone only (one-time
+  // mount check; resizing never overrides the user's toggle).
+  useEffect(() => {
+    if (window.innerWidth <= 640) filterDetailsRef.current?.removeAttribute("open");
+  }, []);
   const [result, setResult] = useState<MemberListResult | null>(null);
   const [detail, setDetail] = useState<MemberDetail | null>(null);
   const [error, setError] = useState("");
@@ -110,7 +152,9 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
     // Guard instant-apply select (audit C10): confirm before changing a tier.
     if (!(await ask({
       title: `Change tier for ${name || "this member"}?`,
-      body: `${TIER_LABELS[current as keyof typeof TIER_LABELS] ?? current} → ${TIER_LABELS[slot as keyof typeof TIER_LABELS] ?? slot}. Access changes immediately.`,
+      body: slot === "standard"
+        ? `${TIER_LABELS[current as keyof typeof TIER_LABELS] ?? current} → Standard. All paid access is revoked immediately.`
+        : `Grant ${TIER_LABELS[slot as keyof typeof TIER_LABELS] ?? slot} for ${grantDurationLabel}. One active plan: same plan extends, upgrade converts remaining value to credit days, a lower plan is scheduled after the current expiry. Use Revoke plan to reset now.`,
       confirmLabel: "Change tier",
     }))) {
       void load(); // reset the select to the real value
@@ -118,8 +162,8 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
     }
     setBusy(`tier:${userId}`);
     try {
-      await call("tiers", { action: "assign", user_id: userId, slot });
-      notify(`Tier set to ${TIER_LABELS[slot as keyof typeof TIER_LABELS]}.`);
+      await call("tiers", { action: "assign", user_id: userId, slot, duration_days: grantDurationDays });
+      notify(slot === "standard" ? "Tier reset to Standard." : `${TIER_LABELS[slot as keyof typeof TIER_LABELS]} granted for ${grantDurationLabel}.`);
       if (detail?.user_id === userId) {
         setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: userId }));
       }
@@ -138,7 +182,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
     if (!confirmed && !(await ask({
       title: `${label} ${selectedCount} member${selectedCount === 1 ? "" : "s"}?`,
       body: action === "remove"
-        ? "Their memberships and tiers are deleted. They may sign up again later as new Standard members. Use Ban to block them instead."
+        ? "Their memberships and tiers are deleted. They may join again later as new Standard members. Use Ban to block them instead."
         : action === "ban"
           ? "They keep their accounts but cannot post, comment, use tier access, or rejoin until unbanned."
           : "This applies immediately to every selected member.",
@@ -148,9 +192,12 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
     setBusy(`bulk:${action}`);
     try {
       const out = await call<{ count: number }>("members", {
-        action: "bulk",
+        action: "bulk", hide_content: hideContent,
+        reason: reason || undefined,
+        ban_days: action === "ban" ? (banDays === "permanent" ? null : Number(banDays)) : undefined,
         bulk_action: action,
         slot: action === "tier" ? bulkTier : undefined,
+        duration_days: action === "tier" ? grantDurationDays : undefined,
         ids: allFiltered ? undefined : [...checked],
         all_filtered: allFiltered || undefined,
         ...filter(),
@@ -207,13 +254,14 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
     const total = result?.total ?? 0;
     if (!(await ask({
       title: `Export ${total} members?`,
-      body: "Every member matching the current filter is exported. No cap.",
+      body: "Every member matching the current filter is exported, including emails. Owner/admin only; this export is written to the audit log with your name.",
       confirmLabel: "Export CSV",
     }))) return;
     setBusy("export");
     try {
       const { csv, count } = await call<{ csv: string; count: number }>("members", {
         action: "export",
+        reason: reason || undefined,
         ...filter(),
       });
       const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
@@ -236,13 +284,18 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
     <div className="cm-card sec-members">
       {dialog}
       <SectionHeader title={<>Members{result ? <span className="cm-muted"> ({result.total})</span> : ""}</>} />
-      <div className="cm-filters">
+      <div className="cm-filters cm-members-search">
         <input
           placeholder="Search name or email"
+          aria-label="Search name or email"
           value={search}
           onChange={(e) => { setSearch(e.target.value); setPage(1); }}
         />
-        <select value={tier} onChange={(e) => { setTier(e.target.value); setPage(1); }}>
+      </div>
+      <details className="cm-filter-details" open ref={filterDetailsRef}>
+        <summary>Filters{(() => { const n = [tier, status, sort !== "newest" ? sort : ""].filter(Boolean).length; return n ? ` (${n} active)` : ""; })()}</summary>
+      <div className="cm-filters">
+        <select value={tier} aria-label="Filter by tier" onChange={(e) => { setTier(e.target.value); setPage(1); }}>
           <option value="">All tiers</option>
           {TIER_SLOTS.map((slot) => (
             <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
@@ -258,9 +311,24 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
           <option value="oldest">Oldest first</option>
           <option value="name">Name</option>
         </select>
-        <button type="button" className="cm-secondary" disabled={!!busy || !result?.total} onClick={() => void exportCsv()}>Export CSV{result ? ` (${result.total})` : ""}</button>
+        <label className="cm-muted">Grant duration{" "}
+          <select value={grantDuration} disabled={!isOwner} onChange={(e) => setGrantDuration(e.target.value)} aria-label="Access duration for tier grants">
+            <option value="30">30 days</option>
+            <option value="365">365 days</option>
+            <option value="lifetime">Lifetime</option>
+          </select>
+        </label>
+        {canExport
+          ? <button type="button" className="cm-secondary" disabled={!!busy || !result?.total} onClick={() => void exportCsv()}>Export CSV{result ? ` (${result.total})` : ""}</button>
+          : <span className="cm-muted" title="Export contains member emails">Export is owner/admin only</span>}
+      </div>
+      </details>
+      <div className="cm-filters">
+        <input placeholder="Reason for ban / sanction / export (audit log)" aria-label="Reason for moderation action"
+          value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} style={{ flex: 1 }} />
       </div>
       {error && <p className="cm-error">{error}</p>}
+      {!isOwner && <p className="cm-muted">Tier grants are owner-only — you can moderate members, but changing paid access needs the community owner.</p>}
       {selectedCount > 0 && (
         <div className="cm-bulkbar">
           <strong>{selectedCount} selected</strong>
@@ -269,13 +337,21 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
               Select all {result.total} filtered
             </button>
           )}
-          <select value={bulkTier} onChange={(e) => setBulkTier(e.target.value)} aria-label="Bulk tier">
+          <select value={bulkTier} disabled={!isOwner} onChange={(e) => setBulkTier(e.target.value)} aria-label="Bulk tier">
             {TIER_SLOTS.map((slot) => (
               <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
             ))}
           </select>
+          <select value={grantDuration} disabled={!isOwner} onChange={(e) => setGrantDuration(e.target.value)} aria-label="Bulk grant duration">
+            <option value="30">30 days</option>
+            <option value="365">365 days</option>
+            <option value="lifetime">Lifetime</option>
+          </select>
           <button type="button" className="cm-secondary" disabled={!!busy}
-            onClick={() => void bulk("tier", `Set tier to ${TIER_LABELS[bulkTier as keyof typeof TIER_LABELS]} for`)}>
+            disabled={!isOwner} title={!isOwner ? "Owner only" : undefined}
+            onClick={() => void bulk("tier", bulkTier === "standard"
+              ? "Reset tier to Standard for"
+              : `Grant ${TIER_LABELS[bulkTier as keyof typeof TIER_LABELS]} (${grantDurationLabel}) to`)}>
             Apply tier
           </button>
           <button type="button" className="cm-secondary" disabled={!!busy} onClick={() => void bulk("trust", "Trust")}>Trust</button>
@@ -292,7 +368,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
       )}
       {result && result.members.length > 0 && (
         <div className="cm-table-wrap">
-        <table>
+        <table className="cm-members-table">
           <thead>
             <tr>
               <th><input type="checkbox" className="cm-row-check" aria-label="Select page"
@@ -305,7 +381,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
             {result.members.map((m) => (
               <tr key={m.user_id} className={`cm-clickable${m.user_id === selection ? " cm-row--selected" : ""}`}
                 onClick={() => onSelect(m.user_id)}>
-                <td onClick={(e) => e.stopPropagation()}>
+                <td className="cm-members-check" data-label="" onClick={(e) => e.stopPropagation()}>
                   <input type="checkbox" className="cm-row-check" aria-label={`Select ${m.display_name || m.email}`}
                     checked={allFiltered || checked.has(m.user_id)}
                     onChange={() => {
@@ -317,19 +393,19 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                       });
                     }} />
                 </td>
-                <td>{m.display_name || "—"}</td>
-                <td>{m.email || "—"}</td>
-                <td><Badge variant={statusVariant(m.status)}>{m.status}</Badge></td>
-                <td>
-                  <select value={m.tier} disabled={!!busy} onClick={(e) => e.stopPropagation()} aria-label={`Tier for ${m.display_name || m.email}`} onChange={(e) => void assignTier(m.user_id, e.target.value, m.tier, m.display_name || m.email)}>
+                <td data-label="Name">{m.display_name || "—"}{m.is_owner ? " 👑 Owner" : isStaffRole(m.staff_role) ? " (Admin)" : ""}</td>
+                <td data-label="Email">{m.email || "—"}</td>
+                <td data-label="Status"><Badge variant={statusVariant(m.status)}>{m.status}</Badge></td>
+                <td data-label="Tier">
+                  <select value={m.tier} disabled={!!busy || !isOwner} title={!isOwner ? "Tier changes are owner-only" : undefined} onClick={(e) => e.stopPropagation()} aria-label={`Tier for ${m.display_name || m.email}`} onChange={(e) => void assignTier(m.user_id, e.target.value, m.tier, m.display_name || m.email)}>
                     {TIER_SLOTS.map((slot) => (
                       <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
                     ))}
                   </select>
                 </td>
-                <td>{m.trusted ? <Badge variant="sage">Trusted</Badge> : "—"}</td>
-                <td>{m.joined_at.slice(0, 10)}</td>
-                <td>
+                <td data-label="Trusted">{m.trusted ? <Badge variant="sage">Trusted</Badge> : "—"}</td>
+                <td data-label="Joined">{longDate(m.joined_at)}</td>
+                <td data-label="">
                   <button
                     type="button"
                     className="cm-ghost"
@@ -347,9 +423,9 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
       )}
       {result && totalPages > 1 && (
         <p className="cm-pager">
-          <button type="button" className="cm-ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>← Prev</button>
+          <button type="button" className="cm-ghost" disabled={page <= 1} onClick={() => setPage(page - 1)} aria-label="Previous page">‹</button>
           <span> Page {page} of {totalPages} </span>
-          <button type="button" className="cm-ghost" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>Next →</button>
+          <button type="button" className="cm-ghost" disabled={page >= totalPages} onClick={() => setPage(page + 1)} aria-label="Next page">›</button>
         </p>
       )}
         </>
@@ -361,27 +437,40 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
               <Badge variant={statusVariant(detail.status)}>{detail.status}</Badge>
               <Badge variant={tierVariant(detail.tier)}>{TIER_LABELS[detail.tier as keyof typeof TIER_LABELS] ?? detail.tier}</Badge>
               {detail.trusted ? <Badge variant="sage">Trusted</Badge> : null}
+              {detail.is_owner ? <Badge variant="sage">Owner</Badge> : isStaffRole(detail.staff_role) ? <Badge variant="muted">Admin</Badge> : null}
             </h3>
             <p className="cm-muted" style={{ marginTop: 4 }}>
-              {detail.email} · joined {detail.joined_at.slice(0, 10)}
+              {detail.email} · joined {longDate(detail.joined_at)}{detail.tier!=='standard' ? detail.tier_expires_at ? ` · ${detail.tier} until ${longDate(detail.tier_expires_at)}` : ` · Lifetime ${detail.tier}` : ' · Standard'}{detail.pending_tier ? ` · then ${detail.pending_tier} from ${longDate(detail.pending_starts_at!)}` : ''}
               {" · "}{detail.post_count} posts · {detail.comment_count} comments · {detail.lessons_done} lessons done
             </p>
 
             <h4>Tier &amp; trust</h4>
             <div className="cm-actions">
-              <select value={detail.tier} disabled={!!busy} aria-label="Member tier"
+              <select value={detail.tier} disabled={!!busy || !isOwner} title={!isOwner ? "Tier changes are owner-only" : undefined} aria-label="Member tier"
                 onChange={(e) => void assignTier(detail.user_id, e.target.value, detail.tier, detail.display_name || detail.email)}>
                 {TIER_SLOTS.map((slot) => (
                   <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
                 ))}
               </select>
+              <select value={grantDuration} disabled={!!busy} aria-label="Grant duration"
+                onChange={(e) => setGrantDuration(e.target.value)}>
+                <option value="30">30 days</option>
+                <option value="365">365 days</option>
+                <option value="lifetime">Lifetime</option>
+              </select>
               <button type="button" className="cm-secondary" disabled={!!busy}
                 onClick={() => void act(
-                  { action: "trusted", user_id: detail.user_id, trusted: !detail.trusted },
+                  { action: "trusted", user_id: detail.user_id, trusted: !detail.trusted, reason: reason || undefined },
                   detail.trusted ? "Trust removed." : "Member trusted.",
                 )}>
                 {detail.trusted ? "Remove trust" : "Trust member"}
               </button>
+              {detail.tier !== "standard" && (
+                <button type="button" className="cm-danger" disabled={!!busy}
+                  disabled={!isOwner} title={!isOwner ? "Owner only" : undefined} onClick={async () => { if (await ask({title:"Revoke paid access?",body:"Tier returns to Standard immediately (refund is manual).",confirmLabel:"Revoke access",danger:true})) { await call("tiers",{action:"revoke-tier",user_id:detail.user_id}); notify("Access revoked."); } }}>
+                  Revoke plan
+                </button>
+              )}
               {detail.status === "banned" && (
                 <button type="button" className="cm-secondary" disabled={!!busy}
                   onClick={() => void act({ action: "status", user_id: detail.user_id, status: "active" }, "Member unbanned.")}>
@@ -390,7 +479,76 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
               )}
             </div>
 
+            {detail.author_history && (
+              <p className="cm-muted">History: {detail.author_history.posts_published} published posts · {detail.author_history.comments_published} comments · {detail.author_history.posts_hidden + detail.author_history.comments_hidden} hidden · {detail.author_history.reports_received} reports ({detail.author_history.reports_open} open) · {detail.author_history.sanctions} sanctions ({detail.author_history.warnings} warnings) · {detail.author_history.trusted ? "trusted" : `${detail.author_history.approved_count}/3 approvals`}</p>
+            )}
+            <h4>Warn / mute / timeout</h4>
+            {(detail.sanctions ?? []).map((sn) => (
+              <Row key={sn.id} title={`${sn.kind}${sn.expires_at ? ` until ${longDate(sn.expires_at)}` : ""}`}
+                meta={<>{sn.reason} · {dateTime(sn.created_at)}</>}
+                actions={<button type="button" className="cm-ghost" disabled={!!busy}
+                  onClick={() => void act({ action: "sanction-lift", sanction_id: sn.id, reason: reason || undefined }, "Sanction lifted.")
+                    .then(() => call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }).then(setDetail))}>Lift</button>} />
+            ))}
+            <div className="cm-actions">
+              <select value={sanctionKind} aria-label="Sanction kind" onChange={(e) => setSanctionKind(e.target.value as typeof sanctionKind)}>
+                <option value="warn">Warn (record only)</option>
+                <option value="mute">Mute (no post/comment)</option>
+                <option value="timeout">Timeout (no post/comment/like/quest)</option>
+              </select>
+              {sanctionKind !== "warn" && (
+                <select value={sanctionHours} aria-label="Sanction duration" onChange={(e) => setSanctionHours(e.target.value)}>
+                  <option value="1">1 hour</option><option value="24">24 hours</option><option value="168">7 days</option>
+                </select>
+              )}
+              <button type="button" className="cm-secondary" disabled={!!busy || !reason.trim()}
+                title={!reason.trim() ? "Write a reason above first" : undefined}
+                onClick={async () => {
+                  await act({ action: "sanction", user_id: detail.user_id, sanction_kind: sanctionKind,
+                    duration_hours: sanctionKind === "warn" ? null : Number(sanctionHours), reason },
+                    sanctionKind === "warn" ? "Warning recorded." : sanctionKind === "mute" ? "Member muted." : "Member on timeout.");
+                  setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
+                }}>
+                {sanctionKind === "warn" ? "Warn" : sanctionKind === "mute" ? "Mute" : "Timeout"}
+              </button>
+            </div>
+            <h4>Moderator assignment</h4>
+            <p className="cm-muted">
+              {(detail.moderator_categories ?? []).length
+                ? `Moderator for: ${(detail.moderator_categories ?? []).map((c) => c === "" ? "all categories (global)" : (categories.find((x) => x.id === c)?.label ?? c)).join(", ")}`
+                : "Not a moderator."}
+              {!isAdmin && " Only an admin or the owner can change assignments."}
+            </p>
+            {isAdmin && (
+              <div className="cm-actions">
+                <select value={modCategory} aria-label="Moderator scope" onChange={(e) => setModCategory(e.target.value)}>
+                  <option value="">All categories (global)</option>
+                  {categories.map((c) => <option key={c.id} value={c.id}>{c.label} only</option>)}
+                </select>
+                <button type="button" className="cm-secondary" disabled={!!busy}
+                  onClick={async () => {
+                    const r = await call<{ moderators: typeof moderators }>("members",
+                      { action: "moderator", user_id: detail.user_id, category_id: modCategory, assign: true, reason: reason || undefined });
+                    setModerators(r.moderators); notify("Moderator assigned.");
+                    setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
+                  }}>Assign moderator</button>
+                {(detail.moderator_categories ?? []).map((c) => (
+                  <button key={c || "global"} type="button" className="cm-ghost" disabled={!!busy}
+                    onClick={async () => {
+                      const r = await call<{ moderators: typeof moderators }>("members",
+                        { action: "moderator", user_id: detail.user_id, category_id: c, assign: false, reason: reason || undefined });
+                      setModerators(r.moderators); notify("Moderator removed.");
+                      setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
+                    }}>Remove {c === "" ? "global" : (categories.find((x) => x.id === c)?.label ?? c)}</button>
+                ))}
+              </div>
+            )}
+            {moderators.length > 0 && (
+              <p className="cm-muted">Team: {moderators.map((m) => `${m.display_name || m.user_id} (${m.category_id ? m.category_label || m.category_id : "global"})`).join(" · ")}</p>
+            )}
+
             <h4>Course overrides</h4>
+            {!isOwner && <p className="cm-muted">Overrides grant paid access for free — owner-only.</p>}
             {granting ? (
               <div>
                 <p className="cm-muted">Pick a course to grant this member, then click Grant access.</p>
@@ -410,9 +568,8 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                     .filter((c) => !courseSearch.trim() ||
                       c.title.toLowerCase().includes(courseSearch.trim().toLowerCase()))
                     .map((c) => {
-                      const rank = (t: string) => (t === "vip" ? 2 : t === "premium" ? 1 : 0);
                       const already = detail.overrides.some((o) => o.resource_id === c.id) ||
-                        rank(detail.tier) >= rank(c.required_tier);
+                        tierRank(detail.tier) >= tierRank(tierSlotForGate(c.gate_tier));
                       return (
                         <label key={c.id}
                           className={`cm-pickrow${grantPick === c.id ? " cm-pickrow--on" : ""}${already ? " cm-pickrow--off" : ""}`}>
@@ -420,7 +577,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                             checked={grantPick === c.id} disabled={already || !!busy}
                             onChange={() => setGrantPick(c.id)} />
                           <span className="cm-pickrow-title">{c.title}</span>
-                          <Badge variant={tierVariant(c.required_tier)}>{TIER_LABELS[c.required_tier]}</Badge>
+                          <Badge variant={tierVariant(tierSlotForGate(c.gate_tier))}>{TIER_LABELS[tierSlotForGate(c.gate_tier)]}</Badge>
                           {c.status !== "published" && <Badge variant="muted">{c.status}</Badge>}
                           <span className="cm-muted">{already ? "Already has access" : `${c.lesson_count} lessons`}</span>
                         </label>
@@ -428,7 +585,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                     })}
                 </div>
                 <div className="cm-actions">
-                  <button type="button" disabled={!grantPick || !!busy}
+                  <button type="button" disabled={!grantPick || !!busy || !isOwner} title={!isOwner ? "Owner only" : undefined}
                     onClick={() => {
                       const c = (allCourses ?? []).find((x) => x.id === grantPick);
                       if (c) void setOverride(c.id, true, c.title);
@@ -436,7 +593,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                     Grant access
                   </button>
                   <button type="button" className="cm-ghost" onClick={() => setGranting(false)}>
-                    ← Back to overrides
+                    Back to overrides
                   </button>
                 </div>
               </div>
@@ -451,7 +608,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                     title={o.resource_title || o.resource_id}
                     badges={<Badge variant="gold">{o.resource_type}</Badge>}
                     actions={(
-                      <button type="button" className="cm-ghost" disabled={!!busy}
+                      <button type="button" className="cm-ghost" disabled={!!busy || !isOwner} title={!isOwner ? "Owner only" : undefined}
                         onClick={() => void setOverride(o.resource_id, false)}>
                         Revoke
                       </button>
@@ -459,7 +616,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                   />
                 ))}
                 <div className="cm-actions">
-                  <button type="button" className="cm-secondary" disabled={!!busy}
+                  <button type="button" className="cm-secondary" disabled={!!busy || !isOwner} title={!isOwner ? "Owner only" : undefined}
                     onClick={() => void openGrant()}>
                     Grant course access
                   </button>
@@ -486,10 +643,9 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
       )}
 
       {removing && (
-        <div className="cm-dialog-backdrop" onClick={() => setRemoving(null)}>
-          <div className="cm-dialog" role="alertdialog" aria-modal="true"
-            aria-label="Remove member" onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => { if (e.key === "Escape") setRemoving(null); }}>
+        <dialog ref={removeDialogRef} className="cm-dialog" aria-label="Remove member"
+          onCancel={(e) => { e.preventDefault(); setRemoving(null); }}
+          onClick={(e) => { if (e.target === e.currentTarget) setRemoving(null); }}>
             <h3>{removing.bulk
               ? `Remove ${selectedCount} member${selectedCount === 1 ? "" : "s"}?`
               : `Remove ${detail?.display_name || detail?.email || "this member"}?`}</h3>
@@ -498,7 +654,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                 onChange={() => setRemoveMode("remove")} />
               <span>
                 <strong>Remove</strong>
-                <span className="cm-pickrow-sub">Membership and tier are deleted. They may sign up again later as a new Standard member.</span>
+                <span className="cm-pickrow-sub">Membership and tier are deleted. They may join again later as a new Standard member.</span>
               </span>
             </label>
             <label className={`cm-pickrow${removeMode === "ban" ? " cm-pickrow--on" : ""}`}>
@@ -509,6 +665,24 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                 <span className="cm-pickrow-sub">Blocked: no posting, commenting, tier access, or rejoining until you unban.</span>
               </span>
             </label>
+            {removeMode === "ban" && (
+              <label className="cm-pickrow"><span><strong>Ban duration</strong>
+                <span className="cm-pickrow-sub">Moderators: max 7 days, reason required. Permanent is admin/owner only.</span></span>
+                <select value={banDays} aria-label="Ban duration" onChange={(e) => setBanDays(e.target.value)}>
+                  <option value="1">1 day</option><option value="7">7 days</option>
+                  {isAdmin && <option value="30">30 days</option>}
+                  {isAdmin && <option value="permanent">Permanent</option>}
+                </select>
+              </label>
+            )}
+            <label className="cm-pickrow">
+              <input type="checkbox" checked={hideContent}
+                onChange={(e) => setHideContent(e.target.checked)} />
+              <span>
+                <strong>Also hide their posts and comments</strong>
+                <span className="cm-pickrow-sub">Recommended for spam. Hidden content can be approved back from the moderation queue.</span>
+              </span>
+            </label>
             <div className="cm-actions">
               <button type="button" className="cm-danger-solid" disabled={!!busy}
                 onClick={() => {
@@ -517,7 +691,9 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
                   setRemoving(null);
                   if (isBulk) void bulk(mode, mode === "ban" ? "Ban" : "Remove", true, true);
                   else if (detail) void act(
-                    { action: "status", user_id: detail.user_id, status: mode === "ban" ? "banned" : "removed" },
+                    { action: "status", user_id: detail.user_id, status: mode === "ban" ? "banned" : "removed", hide_content: hideContent,
+                      reason: reason || undefined,
+                      ban_days: mode === "ban" ? (banDays === "permanent" ? null : Number(banDays)) : undefined },
                     mode === "ban" ? "Member banned." : "Member removed.",
                   );
                 }}>
@@ -525,8 +701,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange }: {
               </button>
               <button type="button" className="cm-ghost" autoFocus onClick={() => setRemoving(null)}>Cancel</button>
             </div>
-          </div>
-        </div>
+        </dialog>
       )}
     </div>
   );

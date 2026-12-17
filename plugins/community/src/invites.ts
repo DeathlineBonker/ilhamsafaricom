@@ -1,7 +1,12 @@
 // Invite data door (Slice 4). Link invites and email-bound invites grant a tier.
 import { COMMUNITY_ID } from "./constants";
-import { inviteExpiresAt, inviteRedeemAllowed, inviteUsable, tierRank, type InviteRow, type TierSlot } from "./rules";
+import {
+  inviteExpiresAt, inviteGrantNeeded, inviteRedeemAllowed,
+  inviteUsable, requireExplicitDuration, tierRank,
+  type InviteRow, type TierSlot,
+} from "./rules";
 import { getDb } from "./store";
+import { grantEntitlement, listTiers, memberEntitlement } from "./tiers";
 
 // P1-8: 12 chars over a 31-symbol alphabet (~59 bits), up from 9 (~45).
 // Existing shorter codes keep working — lookup is by exact code.
@@ -35,7 +40,7 @@ export async function listInvites(q: InviteQuery = {}): Promise<{ invites: Invit
     .first<{ n: number }>();
   const rows = await db
     .prepare(
-      `SELECT id, code, tier, email, max_uses, uses, status, created_at, expires_at
+      `SELECT id, code, tier, email, max_uses, uses, status, created_at, expires_at, duration_days
        FROM community_invites WHERE ${where} ORDER BY created_at DESC LIMIT 25 OFFSET ?`,
     )
     .bind(...binds, (page - 1) * 25)
@@ -48,7 +53,18 @@ export async function createInvite(input: {
   email?: string;
   max_uses?: number;
   expires_days?: number;
+  /** Explicit access duration for a paid tier (null = lifetime). */
+  duration_days?: number | null;
 }): Promise<InviteRow> {
+  // No silent lifetime: a paid-tier invite must choose its duration.
+  const durationDays = tierRank(input.tier) > 0
+    ? requireExplicitDuration(input.duration_days) : null;
+  // Retired paid slot: no new invites into it. Invites already issued
+  // still redeem (grandfathered) — only creation is closed.
+  if (tierRank(input.tier) > 0) {
+    const tier = (await listTiers()).find((t) => t.slot === input.tier);
+    if (!tier || tier.active !== 1) throw new Error("That plan is not available.");
+  }
   const db = await getDb();
   const invite: InviteRow = {
     id: crypto.randomUUID(),
@@ -60,13 +76,14 @@ export async function createInvite(input: {
     status: "active",
     created_at: new Date().toISOString(),
     expires_at: inviteExpiresAt(input.expires_days),
+    duration_days: durationDays,
   };
   await db
     .prepare(
-      `INSERT INTO community_invites (id, community_id, code, tier, email, max_uses, uses, status, created_at, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, 0, 'active', ?, ?)`,
+      `INSERT INTO community_invites (id, community_id, code, tier, email, max_uses, uses, status, created_at, expires_at, duration_days)
+       VALUES (?, ?, ?, ?, ?, ?, 0, 'active', ?, ?, ?)`,
     )
-    .bind(invite.id, COMMUNITY_ID, invite.code, invite.tier, invite.email, invite.max_uses, invite.created_at, invite.expires_at)
+    .bind(invite.id, COMMUNITY_ID, invite.code, invite.tier, invite.email, invite.max_uses, invite.created_at, invite.expires_at, invite.duration_days)
     .run();
   return invite;
 }
@@ -79,7 +96,7 @@ export async function revokeInvite(id: string) {
 
 export async function getInvite(id: string): Promise<InviteRow | null> {
   const db = await getDb();
-  return db.prepare("SELECT id, code, tier, email, max_uses, uses, status, created_at, expires_at FROM community_invites WHERE id = ? AND community_id = ?")
+  return db.prepare("SELECT id, code, tier, email, max_uses, uses, status, created_at, expires_at, duration_days FROM community_invites WHERE id = ? AND community_id = ?")
     .bind(id, COMMUNITY_ID).first<InviteRow>();
 }
 
@@ -100,11 +117,26 @@ export async function peekInvite(inviteCode: string, userEmail: string): Promise
   const db = await getDb();
   const invite = await db
     .prepare(
-      "SELECT id, code, tier, email, max_uses, uses, status, created_at, expires_at FROM community_invites WHERE code = ?",
+      "SELECT id, code, tier, email, max_uses, uses, status, created_at, expires_at, duration_days FROM community_invites WHERE code = ?",
     )
     .bind(inviteCode)
     .first<InviteRow>();
   return !!invite && inviteUsable(invite, userEmail);
+}
+
+// Anonymous peek (S1): is this code real and still usable, ignoring
+// any email binding (the visitor has not signed in yet, so we cannot
+// know their email)? Lets the sign-in door reject a bogus invite
+// before showing the auth form, without leaking the bound email.
+export async function peekInviteCode(inviteCode: string): Promise<boolean> {
+  const db = await getDb();
+  const invite = await db
+    .prepare(
+      "SELECT id, code, tier, email, max_uses, uses, status, created_at, expires_at, duration_days FROM community_invites WHERE code = ?",
+    )
+    .bind(inviteCode)
+    .first<InviteRow>();
+  return !!invite && inviteUsable({ ...invite, email: null }, "");
 }
 
 // Redeem for a signed-in member: grants the invite tier, counts the use.
@@ -115,18 +147,25 @@ export async function redeemInvite(
   const db = await getDb();
   const invite = await db
     .prepare(
-      "SELECT id, code, tier, email, max_uses, uses, status, created_at, expires_at FROM community_invites WHERE code = ?",
+      "SELECT id, code, tier, email, max_uses, uses, status, created_at, expires_at, duration_days FROM community_invites WHERE code = ?",
     )
     .bind(inviteCode)
     .first<InviteRow>();
   if (!invite || !inviteUsable(invite, user.email)) return null;
   const member = await db
-    .prepare("SELECT tier, status FROM community_memberships WHERE community_id = ? AND user_id = ?")
+    .prepare("SELECT status FROM community_memberships WHERE community_id = ? AND user_id = ?")
     .bind(COMMUNITY_ID, user.id)
-    .first<{ tier: TierSlot; status: string }>();
+    .first<{ status: string }>();
   // Banned/left/non-member cannot redeem (invite is not a ban bypass).
   if (!member || !inviteRedeemAllowed(member.status)) return null;
-  if (member && tierRank(member.tier) >= tierRank(invite.tier)) return member.tier;
+  // Legacy invites carry duration_days NULL = the lifetime promise they
+  // were issued with; new invites stored their explicit choice.
+  const durationDays = invite.duration_days ?? null;
+  const plan = await memberEntitlement(user.id);
+  // Already covered (e.g. lifetime at/above the invite tier, or the
+  // same downgrade already scheduled): do not consume a use.
+  if (!inviteGrantNeeded(plan, invite.tier, durationDays))
+    return plan.tier;
   // Atomic claim (P0): the uses<max_uses guard lives in the UPDATE itself,
   // so two concurrent redeems of a max_uses=1 invite cannot both succeed
   // (the SELECT above is only for tier/email checks).
@@ -139,9 +178,18 @@ export async function redeemInvite(
     .bind(invite.id, new Date().toISOString())
     .run() as { meta?: { changes?: number } };
   if (!claim.meta?.changes) return null;
-  await db
-    .prepare("UPDATE community_memberships SET tier = ? WHERE community_id = ? AND user_id = ?")
-    .bind(invite.tier, COMMUNITY_ID, user.id)
-    .run();
-  return invite.tier;
+  try {
+    // No sourceRef: the atomic uses-claim above is the idempotency
+    // guard, and a multi-use invite redeemed again must extend again.
+    // One-plan transition inside grantEntitlement: upgrade converts
+    // remaining value to credit, a lower invite schedules after the
+    // current plan instead of becoming fallback cover.
+    const grant = await grantEntitlement(user.id, invite.tier, durationDays, "invite", "invite");
+    return grant.tier;
+  } catch (e) {
+    // Grant failed after claiming a use: give the use back.
+    await db.prepare("UPDATE community_invites SET uses = MAX(0, uses - 1) WHERE id = ?")
+      .bind(invite.id).run();
+    throw e;
+  }
 }

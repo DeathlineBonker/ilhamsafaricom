@@ -1,0 +1,89 @@
+---
+import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
+import { communityProof } from "../../plugins/community/src/store";
+import { localizePath } from "../utils/locale";
+import Marquee from "./home21/Marquee";
+import NumberTicker from "./home21/NumberTicker";
+// Community funnel, EN + ID. Order matters for conversion (M5):
+// headline, lead, CTA, then live proof (avatars, counts, real
+// courses, next event) supporting the ask below it. All numbers/titles are live from D1 -- nothing static to go
+// stale or fake. Fail-open: homepage never breaks on community data.
+const id = Astro.currentLocale === "id";
+const t = id ? {
+  eyebrow: "Komunitas Self Dev Quest",
+  headline: "Hemat berjam-jam setiap minggu dengan sistem yang benar-benar bisa kamu jalankan.",
+  lead: "Dapatkan lesson classroom, quest mingguan, event live, dan jawaban dari orang yang membangun hal yang sama — berhenti mengerjakan tugas berulang secara manual, mulai menghasilkan. Mulai gratis, upgrade hanya kalau sudah balik modal.",
+  members: "member belajar", courses: "course di classroom", events: "event mendatang",
+  nextEvent: "Event berikutnya", open: "Buka Self Dev Quest", discuss: "Diskusikan proyekmu",
+  inside: "Di dalam classroom",
+} : {
+  eyebrow: "Self Dev Quest community",
+  headline: "Save hours every week with systems you can actually run.",
+  lead: "Get classroom lessons, weekly quests, live events, and answers from people building the same thing — stop doing repetitive work by hand and start shipping. Start free, upgrade only when it is paying for itself.",
+  members: "members learning", courses: "courses in the classroom", events: "upcoming events",
+  nextEvent: "Next event", open: "Open Self Dev Quest", discuss: "Discuss your project",
+  inside: "Inside the classroom",
+};
+let proof = { members: 0, courses: 0, events: 0, avatars: [] as { display_name: string; avatar_url: string }[], courseTitles: [] as string[], nextEvent: null as { title: string; starts_at: string } | null };
+try { proof = await communityProof(); } catch {}
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join("") || "?";
+const eventDate = proof.nextEvent
+  ? new Intl.DateTimeFormat(id ? "id-ID" : "en-GB", { day: "numeric", month: "short", timeZone: "Asia/Makassar" }).format(new Date(proof.nextEvent.starts_at.replace(" ", "T") + "Z"))
+  : null;
+---
+<section class="sheet-section funnel">
+  <div class="sheet sheet--night"><div class="sheet-body container">
+    <p class="eyebrow">{t.eyebrow}</p>
+    <h2 class="section-headline">{t.headline}</h2>
+    <p class="lead funnel__lead">{t.lead}</p>
+
+    {/* M5: CTA after the lead; proof supports it below, not before. */}
+    <div class="actions funnel__actions">
+      <a href={COMMUNITY_PATH} class="btn btn-light btn-lg">{t.open}</a>
+      <a href={localizePath("/contact", Astro.currentLocale)} class="btn btn-glass btn-lg">{t.discuss}</a>
+    </div>
+
+    {(proof.members > 0 || proof.courses > 0) && (
+      <div class="funnel__proof">
+        {proof.avatars.length > 0 && (
+          <div class="funnel__avatars" aria-hidden="true">
+            {proof.avatars.map((a) => a.avatar_url
+              ? <img src={a.avatar_url} alt="" width="40" height="40" loading="lazy" referrerpolicy="no-referrer" />
+              : <span>{initials(a.display_name)}</span>)}
+          </div>
+        )}
+        <ul role="list">
+          {proof.members > 0 && <li><strong><NumberTicker value={proof.members} locale={id ? "id" : "en"} client:visible /></strong> {t.members}</li>}
+          {proof.courses > 0 && <li><strong><NumberTicker value={proof.courses} locale={id ? "id" : "en"} client:visible /></strong> {t.courses}</li>}
+          {proof.events > 0 && <li><strong><NumberTicker value={proof.events} locale={id ? "id" : "en"} client:visible /></strong> {t.events}</li>}
+        </ul>
+      </div>
+    )}
+
+    {proof.courseTitles.length > 0 && (
+      <div class="funnel__marquee">
+        <p class="funnel__inside">{t.inside}</p>
+        <Marquee label={t.inside} client:visible>
+          {proof.courseTitles.map((title) => <span class="h21-chip">{title}</span>)}
+        </Marquee>
+      </div>
+    )}
+
+    {proof.nextEvent && <p class="funnel__event">{t.nextEvent}: <strong>{proof.nextEvent.title}</strong> · {eventDate}</p>}
+
+  </div></div>
+</section>
+<style>
+  .funnel__lead{color:var(--color-on-night-muted);max-width:62ch}
+  .funnel__proof{display:flex;flex-wrap:wrap;align-items:center;gap:1rem 2rem;margin-top:2rem}
+  .funnel__avatars{display:flex}
+  .funnel__avatars img,.funnel__avatars span{width:40px;height:40px;border-radius:50%;object-fit:cover;display:grid;place-items:center;background:var(--color-accent-soft);color:var(--color-on-night);font-size:.75rem;font-weight:700;border:2px solid var(--color-night);margin-inline-start:-10px}
+  .funnel__avatars>:first-child{margin-inline-start:0}
+  .funnel__proof ul{display:flex;flex-wrap:wrap;gap:.5rem 2rem;list-style:none;padding:0;margin:0;color:var(--color-on-night-muted)}
+  .funnel__proof strong{font-family:var(--font-display);font-size:1.9rem;color:var(--color-on-night);margin-inline-end:.35rem}
+  .funnel__marquee{margin-top:2rem}
+  .funnel__inside{font-size:.8rem;letter-spacing:.08em;text-transform:uppercase;color:var(--color-on-night-muted);margin-bottom:.75rem}
+  .funnel__event{margin-top:1.5rem;color:var(--color-on-night-muted)}
+  .funnel__event strong{color:var(--color-on-night)}
+  .funnel__actions{margin-top:1.5rem}
+</style>

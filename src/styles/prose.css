@@ -244,3 +244,10 @@
 .prose .emdash-file {
 	border-radius: var(--radius-lg) !important;
 }
+
+/* M6 P2: prose never bleeds sideways on phone -- wide tables/code
+   scroll in place, long words/URLs wrap. */
+.prose { overflow-wrap: break-word; }
+.prose :is(table, .emdash-table-wrapper) { display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.prose pre { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.prose :not(pre) > code { overflow-wrap: anywhere; }

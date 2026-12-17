@@ -1,11 +1,11 @@
 ---
 import type { ContentEntry, InferCollectionData } from "emdash";
 import { Image, PortableText, WidgetArea } from "emdash/ui";
-import { Comments, CommentForm } from "emdash/ui/comments";
 import Byline from "./Byline.astro";
 import PostCard from "./PostCard.astro";
 import { formatDate, localizePath } from "../utils/locale";
-import { getReadingTime } from "../utils/reading-time";
+import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
+import { formatReadingTime, getReadingTime } from "../utils/reading-time";
 import "../styles/prose.css";
 
 interface Props {
@@ -75,7 +75,7 @@ const hasHeadings = (post.data.content ?? []).some(
 								</time>
 							)
 						}
-						<span>{readingTime} min read</span>
+						<span>{formatReadingTime(readingTime, Astro.currentLocale)}</span>
 					</p>
 				</div>
 			</div>
@@ -127,10 +127,17 @@ const hasHeadings = (post.data.content ?? []).some(
 						)
 					}
 					<div class="post-fact">
-						<dt class="eyebrow">Reading time</dt>
-						<dd>{readingTime} min</dd>
+						<dt class="eyebrow">{Astro.currentLocale === "id" ? "Waktu baca" : "Reading time"}</dt>
+						<dd>{readingTime} {Astro.currentLocale === "id" ? "mnt" : "min"}</dd>
 					</div>
 				</dl>
+			</div>
+
+			<div class="post-rail">
+				<details class="toc" open hidden={!hasHeadings} data-toc aria-label="On this page">
+					<summary id="toc-title" class="eyebrow toc__summary">On this page</summary>
+					<ol class="toc__list" data-toc-list></ol>
+				</details>
 			</div>
 
 			<div class="post-main">
@@ -138,29 +145,18 @@ const hasHeadings = (post.data.content ?? []).some(
 					<PortableText value={post.data.content} />
 				</div>
 
-				<section class="post-comments" aria-labelledby="comments-title">
-					<h2 id="comments-title" class="eyebrow">Discussion</h2>
-					<Comments collection="posts" contentId={post.data.id} threaded />
-					<CommentForm collection="posts" contentId={post.data.id} />
+				<section class="post-discussion" aria-labelledby="discussion-title">
+					<h2 id="discussion-title" class="eyebrow">{Astro.currentLocale === "id" ? "Diskusi" : "Discussion"}</h2>
+					<p>{Astro.currentLocale === "id"
+						? "Diskusi artikel ini hidup di Self Dev Quest, satu pintu dengan komunitasnya."
+						: "Discussion for this article lives in Self Dev Quest, in the same place as the community."}</p>
+					<a href={COMMUNITY_PATH} class="arrow-link">
+						{Astro.currentLocale === "id" ? "Ikut diskusi" : "Join the discussion"}
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
+					</a>
 				</section>
 			</div>
 
-			<div class="post-rail">
-				<nav
-					class="toc"
-					aria-labelledby="toc-title"
-					hidden={!hasHeadings}
-					data-toc
-				>
-					<h2 id="toc-title" class="eyebrow">On this page</h2>
-					<ol class="toc__list" data-toc-list></ol>
-				</nav>
-
-				<aside class="post-widgets" aria-labelledby="widgets-title">
-					<h2 id="widgets-title" class="sr-only">More from the blog</h2>
-					<WidgetArea name="sidebar" />
-				</aside>
-			</div>
 		</div>
 	</div>
 </article>
@@ -207,6 +203,15 @@ const hasHeadings = (post.data.content ?? []).some(
 	)
 }
 
+<section class="section post-widgets-section" aria-labelledby="widgets-title">
+	<div class="container">
+		<aside class="post-widgets">
+			<h2 id="widgets-title" class="sr-only">More from the blog</h2>
+			<WidgetArea name="sidebar" />
+		</aside>
+	</div>
+</section>
+
 <script>
 	// Build the table of contents from the body's h2/h3 headings
 	function buildToc() {
@@ -219,6 +224,8 @@ const hasHeadings = (post.data.content ?? []).some(
 			...content.querySelectorAll<HTMLHeadingElement>("h2, h3"),
 		];
 		toc.hidden = headings.length === 0;
+		// M5: collapsed details on phone/tablet, open rail on desktop.
+		if (window.innerWidth <= 1024) toc.removeAttribute("open");
 		if (headings.length === 0) return;
 
 		const links = new Map<Element, HTMLAnchorElement>();
@@ -410,9 +417,33 @@ const hasHeadings = (post.data.content ?? []).some(
 		row-gap: var(--spacing-16);
 	}
 
-	.post-meta,
-	.toc {
+	.post-meta {
 		display: none;
+	}
+
+	.toc[hidden] {
+		display: none;
+	}
+
+	.toc__summary {
+		display: flex;
+		align-items: center;
+		min-height: 44px;
+		cursor: pointer;
+		list-style: none;
+	}
+
+	.toc__summary::-webkit-details-marker {
+		display: none;
+	}
+
+	.toc__summary::after {
+		content: "▾";
+		margin-inline-start: 8px;
+	}
+
+	.toc[open] .toc__summary::after {
+		content: "▴";
 	}
 
 	.post-main,
@@ -443,8 +474,8 @@ const hasHeadings = (post.data.content ?? []).some(
 	}
 
 	/* Table of contents */
-	.toc h2 {
-		margin-block-end: var(--spacing-4);
+	.toc__summary {
+		margin-block-end: var(--spacing-2);
 	}
 
 	.toc__list {
@@ -480,7 +511,7 @@ const hasHeadings = (post.data.content ?? []).some(
 		color: var(--color-text);
 	}
 
-	@media (min-width: 1100px) {
+	@media (min-width: 1025px) {
 		.post-header__inner {
 			max-width: none;
 		}
@@ -507,6 +538,29 @@ const hasHeadings = (post.data.content ?? []).some(
 
 		.post-meta {
 			display: block;
+			grid-column: 1;
+			grid-row: 1;
+		}
+
+		.post-main {
+			grid-column: 2;
+			grid-row: 1;
+		}
+
+		.post-rail {
+			grid-column: 3;
+			grid-row: 1;
+		}
+
+		.toc__summary {
+			min-height: 0;
+			cursor: default;
+			pointer-events: none;
+			margin-block-end: var(--spacing-4);
+		}
+
+		.toc__summary::after {
+			content: none;
 		}
 
 		.post-main {
@@ -541,10 +595,18 @@ const hasHeadings = (post.data.content ?? []).some(
 		display: none;
 	}
 
-	@media (max-width: 1099.98px) {
-		:global(.post-rail:not(:has(.widget))) {
+	@media (max-width: 1024px) {
+		.post-layout {
+			row-gap: var(--spacing-6);
+		}
+
+		.post-rail:has(.toc[hidden]) {
 			display: none;
 		}
+	}
+
+	:global(.post-widgets-section:not(:has(.widget))) {
+		display: none;
 	}
 
 	.post-widgets {
@@ -804,14 +866,9 @@ const hasHeadings = (post.data.content ?? []).some(
 		}
 	}
 
-	@media (min-width: 1100px) {
-		.post-widgets {
-			padding-block-start: 0;
-			border-block-start: 0;
-		}
-
+	@media (min-width: 1025px) {
 		.post-widgets :global(.widget-area) {
-			columns: auto;
+			columns: 15rem 3;
 		}
 
 		.post-widgets :global(.widget) {
@@ -819,7 +876,7 @@ const hasHeadings = (post.data.content ?? []).some(
 		}
 	}
 
-	@media (max-width: 720px) {
+	@media (max-width: 1024px) {
 		.post-header__lead {
 			font-size: var(--font-size-lg);
 		}
@@ -831,115 +888,29 @@ const hasHeadings = (post.data.content ?? []).some(
 
 		.post-widgets :global(.widget-search__input) {
 			font-size: var(--font-size-base);
+			height: 44px;
+		}
+
+		.post-widgets :global(.widget-search__button) {
+			top: 4px;
+			height: 36px;
+			min-height: 36px;
+		}
+
+		.toc :global(.toc__link) {
+			display: flex;
+			align-items: center;
+			min-height: 44px;
+			box-sizing: border-box;
 		}
 	}
 
-	/* Comments */
-	.post-comments {
+	/* Discussion lives in the community (D7: blog comments off) */
+	.post-discussion {
 		margin-block-start: var(--spacing-16);
 		padding-block-start: var(--spacing-10);
 		border-block-start: 1px solid var(--color-border);
 	}
-
-	:global(.post-comments:not(:has(.ec-comments, .ec-comment-form))) {
-		display: none;
-	}
-
-	.post-comments h2 {
-		margin-block-end: var(--spacing-3);
-	}
-
-	.post-comments :global(.ec-comments) {
-		--ec-comment-border: 1px solid var(--color-border);
-		--ec-comment-gap: var(--spacing-6);
-		--ec-comment-indent: var(--spacing-5);
-	}
-
-	.post-comments :global(.ec-comments-heading) {
-		margin-block-end: var(--spacing-8);
-		font-size: var(--font-size-2xl);
-	}
-
-	.post-comments :global(.ec-comment-header) {
-		gap: var(--spacing-1) var(--spacing-3);
-	}
-
-	.post-comments :global(.ec-comment-author) {
-		font-size: var(--font-size-sm);
-		color: var(--color-text);
-	}
-
-	.post-comments :global(.ec-comment-date) {
-		opacity: 1;
-		color: var(--color-muted);
-		font-size: var(--font-size-xs);
-		font-variant-numeric: tabular-nums;
-	}
-
-	.post-comments :global(.ec-comment-body) {
-		line-height: var(--leading-relaxed);
-		color: var(--color-text);
-	}
-
-	.post-comments :global(.ec-comment-replies) {
-		padding-left: 0;
-		padding-inline-start: var(--ec-comment-indent);
-		border-inline-start: 1px solid var(--color-border);
-	}
-
-	/* Clipping keeps the form's off-screen honeypot from widening RTL pages */
-	.post-comments :global(.ec-comment-form) {
-		position: relative;
-		overflow: clip;
-		margin-block-start: var(--spacing-8);
-		padding: clamp(1rem, 0.5rem + 2vw, 1.5rem);
-		border-radius: var(--radius-xl);
-		background: var(--color-surface);
-		box-shadow: var(--shadow-card);
-	}
-
-	.post-comments :global(.ec-comment-form-field span) {
-		font-size: var(--font-size-sm);
-		font-weight: 500;
-		color: var(--color-text);
-	}
-
-	.post-comments :global(.ec-comment-form .ec-comment-form-field input),
-	.post-comments :global(.ec-comment-form .ec-comment-form-field textarea) {
-		padding: var(--spacing-2) var(--spacing-3);
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius);
-		background: var(--color-bg);
-		color: var(--color-text);
-		font-size: var(--font-size-base);
-		transition:
-			border-color var(--transition-fast),
-			box-shadow var(--transition-fast);
-	}
-
-	.post-comments :global(.ec-comment-form .ec-comment-form-field input) {
-		height: 40px;
-	}
-
-	.post-comments :global(.ec-comment-form .ec-comment-form-field textarea) {
-		min-height: 7.5rem;
-		line-height: var(--leading-normal);
-		resize: vertical;
-	}
-
-	.post-comments
-		:global(
-			.ec-comment-form .ec-comment-form-field :is(input, textarea):hover
-		) {
-		border-color: var(--color-border-strong);
-	}
-
-	.post-comments
-		:global(
-			.ec-comment-form .ec-comment-form-field :is(input, textarea):focus
-		) {
-		outline: 2px solid transparent;
-		border-color: var(--color-muted);
-		box-shadow: 0 0 0 3px var(--color-brand-ring);
-	}
+	.post-discussion h2 { margin-block-end: var(--spacing-3); }
+	.post-discussion p { color: var(--color-muted); margin-block-end: var(--spacing-4); }
 </style>

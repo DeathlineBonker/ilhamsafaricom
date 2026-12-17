@@ -5,9 +5,9 @@ import { useEffect, useState } from "react";
 import { call } from "./api";
 import { WysiwygField } from "./WysiwygField";
 import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
-import { TIER_LABELS, type EventRow, type TierSlot } from "../rules";
+import { TIER_LABELS, tierSlotForGate, type EventRow } from "../rules";
 
-const TIMEZONES = ["Asia/Jakarta", "Asia/Singapore", "Asia/Kuala_Lumpur", "Asia/Makassar", "Asia/Jayapura", "UTC", "Asia/Tokyo", "Europe/London", "America/New_York", "America/Los_Angeles"];
+const TIMEZONES = ["Asia/Jakarta", "Asia/Makassar", "Asia/Kuala_Lumpur", "Asia/Makassar", "Asia/Jayapura", "UTC", "Asia/Tokyo", "Europe/London", "America/New_York", "America/Los_Angeles"];
 
 // ISO -> datetime-local value in the event timezone.
 function toLocalInput(iso: string, tz: string): string {
@@ -31,9 +31,9 @@ const fmt = (iso: string, tz: string) =>
   }).format(new Date(iso));
 
 interface Draft {
-  id?: string; title: string; description: string; starts: string; ends: string;
+  id?: string; title: string; description: string; description_pt?: string; starts: string; ends: string;
   timezone: string; location: string; join_url: string; cover_url: string;
-  required_tier: TierSlot; status: "draft" | "published";
+  gate_tier: string; gate_level: number; capacity: number; status: "draft" | "published";
 }
 // Smart defaults (audit v2): reuse last timezone/tier/location/duration.
 const lastEvent = (): Partial<Draft> & { durationMin?: number } => {
@@ -41,24 +41,25 @@ const lastEvent = (): Partial<Draft> & { durationMin?: number } => {
 };
 const blank = (): Draft => {
   const last = lastEvent();
-  const tz = last.timezone && TIMEZONES.includes(last.timezone) ? last.timezone : "Asia/Singapore";
+  const tz = last.timezone && TIMEZONES.includes(last.timezone) ? last.timezone : "Asia/Makassar";
   const start = new Date(Date.now() + 86400000);
   start.setMinutes(0, 0, 0);
   const end = new Date(start.getTime() + (last.durationMin ?? 60) * 60000);
   return {
-    title: "", description: "",
+    title: "", description: "", description_pt: "",
     starts: toLocalInput(start.toISOString(), tz),
     ends: toLocalInput(end.toISOString(), tz),
     timezone: tz, location: last.location ?? "", join_url: last.join_url ?? "", cover_url: "",
-    required_tier: last.required_tier ?? "standard", status: "draft",
+    gate_tier: "member", gate_level: 0, capacity: 0, status: "draft",
   };
 };
 
-export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
+export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner = false }: {
   notify: (msg: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   selection: string;
   onSelect: (selection: string) => void;
+  isOwner?: boolean;
 }) {
   const [events, setEvents] = useState<EventRow[] | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -77,11 +78,11 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
     if (selection === "new") { setDraft((d) => d ?? blank()); return; }
     const found = events.find((e) => e.id === selection);
     if (found) setDraft((d) => d?.id === found.id ? d : {
-      id: found.id, title: found.title, description: found.description,
+      id: found.id, title: found.title, description: found.description, description_pt: found.description_pt ?? "",
       starts: toLocalInput(found.starts_at, found.timezone),
       ends: toLocalInput(found.ends_at, found.timezone),
       timezone: found.timezone, location: found.location, join_url: found.join_url, cover_url: found.cover_url ?? "",
-      required_tier: found.required_tier, status: found.status === "published" ? "published" : "draft",
+      gate_tier: found.gate_tier ?? "member", gate_level: found.gate_level ?? 0, capacity: found.capacity ?? 0, status: found.status === "published" ? "published" : "draft",
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [events, selection]);
@@ -100,15 +101,15 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
     try {
       const body = {
         action: draft.id ? "update" : "create", id: draft.id,
-        title: draft.title.trim(), description: draft.description,
+        title: draft.title.trim(), description: draft.description, description_pt: draft.description_pt ?? "",
         starts_at: fromLocalInput(draft.starts, draft.timezone),
         ends_at: fromLocalInput(draft.ends, draft.timezone),
         timezone: draft.timezone, location: draft.location, join_url: draft.join_url.trim(), cover_url: draft.cover_url.trim(),
-        required_tier: draft.required_tier, status: publish ? "published" : draft.status,
+        gate_tier: draft.gate_tier, gate_level: draft.gate_level, capacity: draft.capacity > 0 ? draft.capacity : null, status: publish ? "published" : draft.status,
       };
       await call("events", body);
       try { localStorage.setItem("sdq-last-event", JSON.stringify({
-        timezone: draft.timezone, required_tier: draft.required_tier,
+        timezone: draft.timezone,
         location: draft.location, join_url: draft.join_url,
         durationMin: Math.max(15, Math.round((Date.parse(draft.ends) - Date.parse(draft.starts)) / 60000) || 60),
       })); } catch { /* ignore */ }
@@ -144,10 +145,10 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
         <Row key={event.id} onClick={() => onSelect(event.id)}
           title={event.title}
           badges={<>
-            <Badge variant={tierVariant(event.required_tier)}>{TIER_LABELS[event.required_tier]}</Badge>
+            <Badge variant={tierVariant(tierSlotForGate(event.gate_tier))}>{TIER_LABELS[tierSlotForGate(event.gate_tier)]}</Badge>
             <Badge variant={statusVariant(event.status)}>{event.status}</Badge>
           </>}
-          meta={`${fmt(event.starts_at, event.timezone)} (${event.timezone}) · ${event.going_count} going${event.location ? ` · ${event.location}` : ""}`}
+          meta={`${fmt(event.starts_at, event.timezone)} (${event.timezone}) · ${event.going_count} going${event.capacity ? ` / ${event.capacity} seats${event.going_count >= event.capacity ? " · Full" : ""}` : ""}${event.location ? ` · ${event.location}` : ""}`}
           actions={
             <OverflowMenu>
               <button type="button" className="cm-ghost" onClick={() => onSelect(event.id)}>Edit event</button>
@@ -163,7 +164,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
             <span className="cm-actions">
               <button type="button" className="cm-ghost" onClick={() => void close()}>Cancel</button>
               <button type="button" className="cm-ghost" disabled={busy || !draft.title.trim()} onClick={() => void save()}>
-                Save draft
+                {draft.status === "published" ? "Save changes" : "Save draft"}
               </button>
               <button type="button" disabled={busy || !draft.title.trim()} onClick={() => void save(true)}>
                 {busy ? "Saving…" : "Publish"}
@@ -178,8 +179,9 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
             </div>
             <div className="cm-field cm-field--wide">
               <label>Description</label>
-              <WysiwygField label="Event description" placeholder="What is this event about? Type / for commands"
-                value={draft.description} onChange={(description) => edit({ description })} />
+              <WysiwygField surface="event-description" label="Event description" placeholder="What is this event about? Type / for commands"
+                value={draft.description} valuePt={draft.description_pt}
+                onChange={(description, description_pt) => edit({ description, description_pt })} />
             </div>
             <div className="cm-field">
               <label>Starts</label>
@@ -203,12 +205,29 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect }: {
               </select>
             </div>
             <div className="cm-field">
-              <label>Required tier</label>
-              <select value={draft.required_tier}
-                onChange={(e) => edit({ required_tier: e.target.value as TierSlot })}>
-                {(Object.keys(TIER_LABELS) as TierSlot[]).map((slot) =>
-                  <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
+              <label>Audience</label>
+              <select value={draft.gate_tier} disabled={!isOwner} title={!isOwner ? "Access gates are owner-only" : undefined}
+                onChange={(e) => edit({ gate_tier: e.target.value })}>
+                <option value="free">Free (visitor)</option>
+                <option value="member">Members (Standard+)</option>
+                <option value="premium">Premium</option>
+                <option value="vip">VIP</option>
               </select>
+            </div>
+            <div className="cm-field">
+              <label>Minimum level</label>
+              <select value={draft.gate_level} disabled={!isOwner} title={!isOwner ? "Access gates are owner-only" : undefined}
+                onChange={(e) => edit({ gate_level: Number(e.target.value) })}>
+                {Array.from({ length: 10 }, (_, i) => (
+                  <option key={i} value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>
+                ))}
+              </select>
+            </div>
+            <div className="cm-field">
+              <label>Participant quota (0 = unlimited)</label>
+              <input type="number" min={0} max={100000} step={1} inputMode="numeric" value={draft.capacity}
+                onChange={(e) => edit({ capacity: Math.max(0, Math.min(100000, Math.floor(Number(e.target.value) || 0))) })}
+                placeholder="0 = unlimited seats" />
             </div>
             <div className="cm-field">
               <label>Location</label>

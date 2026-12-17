@@ -1,55 +1,102 @@
 ---
 // Community root = feed (Skool pattern). Visitor reads; member writes.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { communityNotFound } from "../../../../plugins/community/src/notfound";
+import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
+import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import PostCard from "../../../components/community/PostCard.astro";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import Avatar from "../../../components/community/Avatar.astro";
+import GateModal from "../../../components/community/GateModal.astro";
+import PostModal from "../../../components/community/PostModal.astro";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
-import { TIER_LABELS, actionLevelAllowed, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, type TierSlot, canReadPublic } from "../../../../plugins/community/src/rules";
-import { memberLevel } from "../../../../plugins/community/src/gamification";
-import { countMembers, ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
-import { peekInvite, redeemInvite } from "../../../../plugins/community/src/invites";
+import { TIER_LABELS, actionLevelAllowed, audienceRank, paidBypassesPostingLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, canReadPublic, postDisplay } from "../../../../plugins/community/src/rules";
+import { bodyExcerpt } from "../../../../plugins/community/src/portable";
+import RichBody from "../../../components/community/RichBody.astro";
+import { countMembers, joinCommunity, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { peekInvite } from "../../../../plugins/community/src/invites";
 import { nextEvent } from "../../../../plugins/community/src/events";
 import { cacheControlFor, feedJsonLd } from "../../../../plugins/community/src/seo";
-import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { gateContext } from "../../../../plugins/community/src/tiers";
+import { sharedCached } from "../../../../plugins/community/src/shared-cache";
+import { mentionNamesRecord } from "../../../../plugins/community/src/member-mentions";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return communityNotFound();
+if (!community) return communityUnavailable();
 
-const user = Astro.locals.user;
+// Cutover: Better Auth viewer is signed in on the feed too; personId
+// keys membership/composer/rail, effectiveRole is the staff truth.
+// Without this a member-door login rendered visitor: JOIN GROUP rail,
+// "?" composer avatar, join gate.
+const user = viewerUser(Astro.locals);
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
-// P0 gate: auto-join only public+open (ensureMember enforces); a valid
-// pending invite cookie is an explicit join. Private feed needs active
+// Sign-in IS joining (Henry, 2026-12-17): joinCommunity below
+// auto-creates the active membership for a public, open community.
+// A valid pending invite routes to /join, which auto-processes
+// redemption (no confirmation click). Private feed needs active
 // membership; banned/left read nothing.
+const openPostSlugEarly = Astro.url.searchParams.get("post");
+const postPartialEarly = Astro.url.searchParams.get("partial") === "1" && !!openPostSlugEarly;
 let memberStatus: string | null = null;
-if (user) {
+let snapshotIsActive = false;
+if (user && postPartialEarly) {
+  // Partial fragment: read-only. Opening a post must not pay for
+  // profile sync / owner claim / auto-join writes or invite peeks —
+  // the feed load that preceded the click already did them, and
+  // PostModal only needs the member status. This was ~half the
+  // server time of every modal open.
+  const snap = await memberSnapshot(Astro.locals, community, { readOnly: true });
+  memberStatus = snap.status; snapshotIsActive = snap.isActiveMember;
+} else if (user) {
   const pendingInvite = Astro.cookies.get("sdq_invite")?.value;
   const inviteOk = pendingInvite ? await peekInvite(pendingInvite, user.email ?? "") : false;
-  memberStatus = await ensureMember(community.id, user, { explicitJoin: inviteOk });
-  if (pendingInvite) {
-    if (inviteOk && memberStatus === "active") await redeemInvite(pendingInvite, user);
-    Astro.cookies.delete("sdq_invite", { path: "/" });
-  }
+  const snap = await memberSnapshot(Astro.locals, community);
+  memberStatus = snap.status; snapshotIsActive = snap.isActiveMember;
+  if (pendingInvite && inviteOk)
+    return Astro.redirect(`${COMMUNITY_PATH}/join?invite=${encodeURIComponent(pendingInvite)}`);
+  // Only a bogus/expired invite cookie is dropped; a valid one stays
+  // until /join consumes it (peek must not eat a live invite).
+  if (pendingInvite && !inviteOk) Astro.cookies.delete("sdq_invite", { path: "/" });
 }
 const privateGate = !canReadPublic(community, user, memberStatus);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const isActiveMember = snapshotIsActive;
 const category = Astro.url.searchParams.get("category");
 const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
 if (q) {
-  const rl = await checkRateLimit(await getEnv(), "search", clientIp(Astro.request));
+  const rl = await checkRateLimits(await getEnv(), "search", { userId: user?.id, ip: clientIp(Astro.request) });
   if (!rl.success) return tooManyRequests(rl.retryAfter);
 }
 const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
 const sortParam = Astro.url.searchParams.get("sort");
 const sort: FeedSort = sortParam === "new" || sortParam === "top" ? sortParam : "default";
-const upcomingEvent = privateGate ? null : await nextEvent(user?.id ?? null).catch(() => null);
-const [memberCount, categories, feed] = await Promise.all([
-  countMembers(community.id),
-  ...(privateGate ? [[], { posts: [], total: 0 }] : [listCategories(), listPosts(category, page, 30, q || null, sort)]),
-]) as [number, Awaited<ReturnType<typeof listCategories>>, Awaited<ReturnType<typeof listPosts>>];
-const pages = Math.max(1, Math.ceil(feed.total / 30));
+// Two parallel waves: independent lookups together, then the feed query
+// (needs gate ctx) alongside staff pending queue.
+// Instant post modal: a partial fragment must not pay for the whole
+// feed (list + categories + queue + rail counts) before rendering one
+// post — that was the slow open. PostModal loads its own gate/comments.
+const [upcomingEvent, ctx, memberCount, categories] = await Promise.all([
+  privateGate || postPartialEarly ? Promise.resolve(null) : nextEvent(user?.id ?? null).catch(() => null),
+  postPartialEarly
+    ? Promise.resolve({ tier: "standard", level: 1, points: 0, activeMember: isActiveMember, read_only: false, tier_expires_at: null, overrides: new Set<string>() } as Awaited<ReturnType<typeof gateContext>>)
+    : gateContext(user?.id ?? null, { overrides: false }),
+  postPartialEarly ? Promise.resolve(0) : countMembers(community.id),
+  privateGate || postPartialEarly ? Promise.resolve([]) : sharedCached("categories", () => listCategories()),
+]);
+const [feed, pending] = await Promise.all([
+  privateGate || postPartialEarly ? Promise.resolve({ posts: [], total: 0, hasMore: false })
+    : listPosts(category, page, 30, q || null, sort,
+      { userId: user?.id, tier: ctx.tier, level: ctx.level,
+        activeMember: ctx.activeMember, staff: isStaffRole(user?.role) }),
+  isStaffRole(user?.role) && !privateGate && !postPartialEarly ? moderationQueue(1).catch(() => null) : Promise.resolve(null),
+]);
+// Contract A: one mention-label query for the whole feed page
+// (was one per card that mentions someone).
+const feedMentionNames = postPartialEarly ? {}
+  : await mentionNamesRecord(feed.posts.map((p) => p.body_pt)).catch(() => ({}));
+const pages = page + (feed.hasMore ? 1 : 0); // hasMore pager, no exact COUNT
 const feedHref = (over: { page?: number; category?: string | null; sort?: FeedSort; q?: string | null }) => {
   const params = new URLSearchParams();
   const cat = over.category === undefined ? category : over.category;
@@ -63,18 +110,41 @@ const feedHref = (over: { page?: number; category?: string | null; sort?: FeedSo
   return qs ? `${COMMUNITY_PATH}?${qs}` : COMMUNITY_PATH;
 };
 const pageHref = (p: number) => feedHref({ page: p });
+const pageWindow = [...new Set([1, 2, 3, 4, 5, page - 1, page, page + 1, pages].filter((n) => n >= 1 && n <= pages))].sort((a, b) => a - b);
+const rangeFrom = feed.total === 0 ? 0 : (page - 1) * 30 + 1;
+const rangeTo = (page - 1) * 30 + feed.posts.length;
 const authors = [...new Map(feed.posts.map((post) => [post.author_id, post])).values()];
-// Slice 4: staff moderate pending content right in the feed.
-const pending = (user?.role ?? 0) >= 20 && !privateGate
-  ? await moderationQueue(1).catch(() => null) : null;
 const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 // Gate Stage 3: post minimum level (default off); server enforces in feed.ts.
-const viewerLevel = user && !privateGate ? await memberLevel(user.id).catch(() => null) : null;
+const viewerLevel = user && !privateGate ? { level: ctx.level, points: ctx.points } : null;
 const postMin = community.post_min_level ?? 0;
-const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, postMin);
+const canPost = !user || paidBypassesPostingLevelGate(ctx.tier, ctx.read_only) || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, postMin);
+// Skool gate pattern: composer always visible; locked states open a modal.
+const levelLocked = !!user && isActiveMember && !canPost && !!viewerLevel;
+const levelTarget = LEVEL_THRESHOLDS[postMin - 1] ?? 0;
+const composerGate = privateGate ? null
+  : levelLocked ? "level"
+  : user && isActiveMember && ctx.read_only ? "grace"
+  : !user || !isActiveMember ? "join"
+  : null;
+const openPostSlug = Astro.url.searchParams.get("post");
+const postPartial = Astro.url.searchParams.get("partial") === "1" && !!openPostSlug;
+// C6/C8 plumbing: ?comments=<n> (show-more page size) and
+// ?comment=<id> (notification deep link) must reach PostModal —
+// before this they were dropped here and thread 51+ was unreachable.
+const commentLimitParam = Math.min(500, Math.max(0,
+  Number(Astro.url.searchParams.get("comments") ?? 0) || 0)) || undefined;
+const highlightCommentId = Astro.url.searchParams.get("comment");
+// Anon lands on the one Sign in door (sign-in auto-joins); a signed-in
+// non-member here is private/invite/raid/left/banned, so /join is the
+// explicit screen for those states. Same "Join free" funnel label.
+const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`;
 ---
 
-<CommunityLayout
+{postPartial ? (
+  <PostModal postId={openPostSlug!} community={community} user={user} memberStatus={memberStatus} origin={Astro.url.origin} commentLimit={commentLimitParam} commentId={highlightCommentId} />
+) : (
+<CommunityLayout gateCtx={ctx} viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id}
   title={community.name}
   community={community}
   memberCount={memberCount}
@@ -82,16 +152,18 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   role={user?.role ?? 0}
   activeTab="community"
   indexable={true}
-  jsonLd={privateGate ? null : feedJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}`, posts: feed.posts.map((p) => ({ title: p.title, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${p.slug ?? p.id}` })) })}
+  jsonLd={privateGate ? null : feedJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}`, posts: feed.posts.map((p) => ({ title: postDisplay(p.title, p.body).title, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${p.slug ?? p.id}` })) })}
 >
+  {openPostSlug && !privateGate && <PostModal slot="postmodal" postId={openPostSlug} community={community} user={user} memberStatus={memberStatus} origin={Astro.url.origin} commentLimit={commentLimitParam} commentId={highlightCommentId} />}
+  <RichBody body="" />
   {pending && pending.total > 0 && (
     <section class="pending" aria-label="Waiting for moderation">
       <h2>Waiting for moderation ({pending.total})</h2>
       {pending.items.map((item) => (
-        <article class="pending__item" data-pending-item={item.id}>
+        <article class="pending__item" data-pending-item={item.id} data-pending-author={item.author_id}>
           <p class="pending__meta">{item.kind === "post" ? "Post" : "Comment"} · {item.author_name || "Member"}{item.category_label ? ` · ${item.category_label}` : ""}</p>
-          <p class="pending__title">{item.title}</p>
-          {item.excerpt && item.excerpt !== item.title && <p class="pending__excerpt">{item.excerpt}</p>}
+          <p class="pending__title">{item.kind === "post" ? postDisplay(item.title, item.excerpt).title : bodyExcerpt(item.title, undefined, 120) || postDisplay(item.title, "").title}</p>
+          {item.excerpt && item.excerpt !== item.title && <RichBody class="pending__excerpt" body={item.kind === "post" ? postDisplay(item.title, item.excerpt).body : item.excerpt} pt={item.excerpt_pt} excerpt={240} />}
           <div class="pending__actions">
             <button type="button" class="pending__approve" data-mod="approve" data-kind={item.kind} data-id={item.id}>Approve</button>
             <button type="button" data-mod="hide" data-kind={item.kind} data-id={item.id}>Hide</button>
@@ -105,94 +177,156 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
       )}
     </section>
   )}
-  {user && !canPost && viewerLevel && (
-    <section class="level-cta">
-      <p><strong>Reach Level {postMin} to post</strong> — you are Level {viewerLevel.level} with {viewerLevel.points} points, {pointsToLevel(viewerLevel.points, postMin)} to go.</p>
-      <p class="level-cta__actions"><a href={`${COMMUNITY_PATH}/quests`}>Do a quest</a><a href={`${COMMUNITY_PATH}/leaderboard`}>See levels</a></p>
-    </section>
+  {composerGate && (
+    <>
+      <button type="button" class="composer-gate" data-gate-open={`gate-${composerGate}`}
+        aria-haspopup="dialog" aria-label="Write something">
+        {user
+          ? <Avatar name={user.name || user.email} avatarUrl={(user as { avatarUrl?: string | null }).avatarUrl} size={38} />
+          : <span class="composer__avatar" aria-hidden="true">?</span>}
+        <span class="composer-gate__text">Write something</span>
+      </button>
+      {composerGate === "level" && viewerLevel && (
+        <GateModal id="gate-level" title={`Posting unlocks at Level ${postMin}`}
+          body={`You need ${levelTarget} points to post in this community. Help people out in the comments. When they like your comment, you'll get a point. ${levelTarget} points unlocks posts.`}
+          progress={{ value: viewerLevel.points, max: levelTarget,
+            text: `Level ${viewerLevel.level} · ${viewerLevel.points} of ${levelTarget} points — ${pointsToLevel(viewerLevel.points, postMin)} to go` }}
+          ctaLabel="Check level on leaderboards" ctaHref={`${COMMUNITY_PATH}/leaderboard`}
+          secondaryLabel="Or upgrade to post now" secondaryHref={`${COMMUNITY_PATH}/plans`} />
+      )}
+      {composerGate === "grace" && (
+        <GateModal id="gate-grace" title="Your plan ended"
+          body="You are in a read-only grace period: you can keep reading for 3 days. Renew your plan to post and comment again."
+          ctaLabel="Renew plan" ctaHref={`${COMMUNITY_PATH}/plans`} />
+      )}
+      {composerGate === "join" && (
+        <GateModal id="gate-join" title={`Join ${community.name}`}
+          body="Join free to post and comment."
+          ctaLabel="Join free" ctaHref={joinHref} />
+      )}
+    </>
   )}
-  {user && canPost && (
-    <form id="composer">
-      <div class="composer__head">
-        <span class="composer__avatar">{(user.name || user.email || "?").split(" ").map((w: string) => w[0]).slice(0, 2).join("").toUpperCase()}</span>
-        <div class="composer__editor" data-wys data-name="content" data-title-first data-hint data-label="Write a post" data-placeholder="Write something — first line is the title"></div>
-      </div>
-      <div class="composer__row" hidden>
-        <span class="composer__cat">Posting in <strong>{category ? (categories.find((c) => c.slug === category)?.label ?? category) : "All"}</strong>
-          <input type="hidden" name="category_slug" value={category ?? ""} />
-          <button type="button" id="composer-cat-change">Change</button>
-          <select name="category_slug_alt" aria-label="Post category" hidden>
-            <option value="">No category</option>
-            {categories.map((c) => <option value={c.slug} selected={c.slug === category}>{c.label}</option>)}
-          </select>
-        </span>
-        {(user.role ?? 0) >= 20 && (
-          <label class="composer__broadcast">
-            <input type="checkbox" name="email_members" /> Email all members
-          </label>
-        )}
-        <span class="composer__actions">
-          <button type="button" id="composer-cancel">Cancel</button>
-          <button type="submit">Post</button>
-        </span>
-      </div>
-      <span class="form-note" hidden></span>
-    </form>
+  {user && isActiveMember && !privateGate && canPost && !ctx.read_only && (
+    <>
+      <button type="button" class="composer-gate" id="composer-open" aria-haspopup="dialog" aria-label="Write something">
+        <Avatar name={user.name || user.email} avatarUrl={(user as { avatarUrl?: string | null }).avatarUrl} size={38} />
+        <span class="composer-gate__text">Write something</span>
+      </button>
+      <dialog id="composer-dialog" class="composer-dialog" aria-label="Write a post">
+        <form id="composer" method="dialog">
+          <div class="composer-dialog__head">
+            <Avatar name={user.name || user.email} avatarUrl={(user as { avatarUrl?: string | null }).avatarUrl} size={38} />
+            <strong>{user.name || user.email}</strong>
+            <span class="composer__draft" id="composer-draft" role="status" hidden>Draft saved</span>
+            <button type="button" id="composer-close" class="composer-dialog__close" aria-label="Close">✕</button>
+          </div>
+          <div class="composer__title-wrap">
+            <input name="title" required maxlength="200" placeholder="Title" aria-label="Post title" autocomplete="off" />
+            <span class="composer__title-count" id="composer-title-count" aria-hidden="true" hidden></span>
+          </div>
+          <div class="composer__editor" data-wys data-name="content" data-surface="composer" data-content-id="new" data-hint data-label="Write a post" data-placeholder="Write something… type / to add image, video, link"></div>
+          <span class="form-note" role="alert" hidden></span>
+          <div class="composer__row">
+            <label class="composer__cat">Category
+              <select name="category_slug" required aria-label="Post category">
+                <option value="" disabled selected={!category}>Select a category</option>
+                {categories.map((c) => {
+                  const gateTier = c.gate_tier ?? "free";
+                  const locked = !isStaffRole(user.role) && (c.gate_read_only === 1
+                    || audienceRank(gateTier) > audienceRank(ctx.tier === "standard" ? "member" : ctx.tier)
+                    || (c.gate_level ?? 0) > ctx.level);
+                  const gateNote = c.gate_read_only ? " · Read-only"
+                    : gateTier === "premium" ? " · Premium" : gateTier === "vip" ? " · VIP"
+                    : gateTier === "member" ? " · Members" : "";
+                  const levelNote = (c.gate_level ?? 0) > 0 ? ` · Level ${c.gate_level}+` : "";
+                  return <option value={c.slug} selected={category === c.slug} disabled={locked}>{c.label}{gateNote}{levelNote}{locked ? " 🔒" : ""}</option>;
+                })}
+              </select>
+            </label>
+            {isStaffRole(user.role) && (
+              <label class="composer__broadcast">
+                <input type="checkbox" name="email_members" /> Email members (announcement)
+              </label>
+            )}
+            <button type="button" id="composer-image" class="composer__image" aria-label="Add image">▣ Image</button>
+            <span class="composer__actions">
+              <button type="button" id="composer-cancel" class="composer__cancel">Cancel</button>
+              <button type="submit">Post</button>
+            </span>
+          </div>
+        </form>
+      </dialog>
+    </>
   )}
   {upcomingEvent && (
     <p class="event-line">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
       <a href={`${COMMUNITY_PATH}/calendar`}><strong>{upcomingEvent.title}</strong></a>
-      <span data-event-countdown data-starts={upcomingEvent.starts_at} data-ends={upcomingEvent.ends_at}>is happening {new Intl.DateTimeFormat("en-GB", { timeZone: upcomingEvent.timezone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(upcomingEvent.starts_at))}</span>
+      <span data-event-countdown data-starts={upcomingEvent.starts_at} data-ends={upcomingEvent.ends_at}>is happening {new Intl.DateTimeFormat("en-US", { timeZone: upcomingEvent.timezone || "Asia/Makassar", weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(upcomingEvent.starts_at))}</span>
       <span>· {upcomingEvent.going_count} going</span>
     </p>
   )}
   <div class="pills-row">
     <nav class="pills" aria-label="Categories">
-      <a href={feedHref({ category: null })} class:list={["pill", { "pill--active": !category }]}>All</a>
+      <a href={feedHref({ category: null })} class:list={["cm-pill", { "cm-pill--active": !category }]}>All</a>
       {categories.map((c) => (
-        <a href={feedHref({ category: c.slug })} class:list={["pill", { "pill--active": category === c.slug }]}>
-          {c.label}
+        <a href={feedHref({ category: c.slug })} class:list={["cm-pill", { "cm-pill--active": category === c.slug }]}>
+          {c.label}{c.gate_tier && c.gate_tier !== "free" ? ` · ${c.gate_tier === "member" ? "Members" : c.gate_tier === "premium" ? "Premium" : "VIP"}` : ""}{c.gate_read_only ? " · Read-only" : ""}
         </a>
       ))}
     </nav>
-    <nav class="sort" aria-label="Sort posts">
-      <a href={feedHref({ sort: "default" })} class:list={[{ "is-active": sort === "default" }]}>Default</a>
+    <details class="sort-menu">
+      <summary aria-label="Sort posts" title="Sort"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></summary>
+      <nav class="sort" aria-label="Sort posts">
+      <a href={feedHref({ sort: "default" })} class:list={[{ "is-active": sort === "default" }]}>Default · pinned first</a>
       <a href={feedHref({ sort: "new" })} class:list={[{ "is-active": sort === "new" }]}>New</a>
-      <a href={feedHref({ sort: "top" })} class:list={[{ "is-active": sort === "top" }]}>Top</a>
-    </nav>
+      <a href={feedHref({ sort: "top" })} class:list={[{ "is-active": sort === "top" }]}>Top · most liked</a>
+      </nav>
+    </details>
   </div>
-  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={(user?.role ?? 0) >= 20} shareable={community.visibility !== "private"} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />)}</div>
+  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={isStaffRole(user?.role)} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} mentionNames={feedMentionNames} />)}</div>
   {privateGate ? (
-    <p class="empty">This community is private. <a href={`${COMMUNITY_PATH}/join`}>Join</a> or <a href={`${COMMUNITY_PATH}/sign-in`}>sign in</a> to see inside.</p>
-  ) : feed.posts.length === 0 && <p class="empty">{q ? `No posts match “${q}”.` : "No posts yet — write the first one above."}</p>}
-  {pages > 1 && (
-    <nav class="pager">
-      {page > 1 && <a href={pageHref(page - 1)}>Previous</a>}
-      <span>{page} / {pages}</span>
-      {page < pages && <a href={pageHref(page + 1)}>Next</a>}
+    <p class="cm-empty">This community is private. {user ? <a href={`${COMMUNITY_PATH}/join`}>Join</a> : <a href={`${COMMUNITY_PATH}/sign-in`}>Sign in</a>} to see inside.</p>
+  ) : feed.posts.length === 0 && <p class="cm-empty">{q ? `No posts match “${q}”.` : "No posts yet — write the first one above."}</p>}
+  {feed.total > 0 && (
+    <nav class="pager" aria-label="Feed pages">
+      {page > 1 ? <a class="pager__prev" href={pageHref(page - 1)}>Previous</a> : <span class="pager__off pager__prev">Previous</span>}
+      {pageWindow.map((n, i) => (
+        <>
+          {i > 0 && n - pageWindow[i - 1] > 1 && <span class="pager__gap">…</span>}
+          {n === page ? <span class="pager__cur" aria-current="page">{n}</span> : <a class="pager__num" href={pageHref(n)}>{n}</a>}
+        </>
+      ))}
+      {page < pages ? <a class="pager__next" href={pageHref(page + 1)}>Next</a> : <span class="pager__off pager__next">Next</span>}
+      <span class="pager__range">Showing {rangeFrom}–{rangeTo}{feed.hasMore ? " of more" : ""}</span>
     </nav>
   )}
-  {authors.map((post) => {
+  {user && authors.map((post) => {
     const level = levelForPoints(post.author_points ?? 0);
     const toNext = pointsToNextLevel(post.author_points ?? 0);
     return (
       <dialog class="profile" id={`author-${post.author_id}`} aria-label={post.author_name || "Member"}>
         <form method="dialog"><button class="profile__close" aria-label="Close">✕</button></form>
-        <span class="profile__avatar">{initialsOf(post.author_name)}<i>{level}</i></span>
+        <Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={72} level={level} class="profile__avatar-img" />
         <h2>{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</h2>
         <p class="profile__level">Level {level} - {levelTitle(level)}</p>
         <p class="profile__meta">{post.author_points ?? 0} points{toNext !== null && <> · {toNext} {toNext === 1 ? "point" : "points"} to level up</>}</p>
-        <p class="profile__meta">{TIER_LABELS[(post.author_tier ?? "standard") as TierSlot] ?? post.author_tier}{post.author_joined_at && <> · Joined {new Date(post.author_joined_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</>}</p>
+        <p class="profile__meta">{TIER_LABELS[(post.author_tier ?? "standard") as TierSlot] ?? post.author_tier}{post.author_joined_at && <> · Joined {longDate(post.author_joined_at)}</>}</p>
         {post.author_bio && <p class="profile__bio">{post.author_bio}</p>}
       </dialog>
     );
   })}
 </CommunityLayout>
+)}
 
 <script>
-  import { initWysiwyg } from "../../../../plugins/community/src/wysiwyg";
-  import { initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
+  import { initEditor } from "../../../../plugins/community/src/editor-loader";
+  import type { Wysiwyg } from "../../../../plugins/community/src/wysiwyg";
+  import { renderExcerptHtml } from "../../../../plugins/community/src/portable";
+  import { actionFeedback, initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
+  import { postPath } from "../../../../plugins/community/src/constants";
+  import { api } from "../../../../plugins/community/src/member-api";
+  import { clearDraft, draftKey, loadTextDraft, pruneDrafts, saveTextDraft } from "../../../../plugins/community/src/editor-drafts";
   initPostCardActions();
   // Skool event strip: live countdown ("is happening in 14 minutes").
   document.querySelectorAll("[data-event-countdown]").forEach((el) => {
@@ -200,103 +334,274 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
     const ends = new Date(el.getAttribute("data-ends") || "").getTime();
     const tick = () => {
       const now = Date.now();
-      if (now >= starts && now <= ends) { el.textContent = "is happening now"; return; }
+      if (now > ends) { el.textContent = "has ended"; clearInterval(timer); return; }
+      if (now >= starts) { el.textContent = "is happening now"; return; }
       const mins = Math.round((starts - now) / 60000);
       if (mins < 60) el.textContent = `is happening in ${Math.max(1, mins)} minute${mins === 1 ? "" : "s"}`;
       else if (mins < 1440) { const h = Math.round(mins / 60); el.textContent = `is happening in ${h} hour${h === 1 ? "" : "s"}`; }
       else { const d = Math.round(mins / 1440); el.textContent = `is happening in ${d} day${d === 1 ? "" : "s"}`; }
     };
-    tick(); setInterval(tick, 30000);
+    const timer = setInterval(tick, 30000);
+    tick();
   });
   document.querySelectorAll("[data-author]").forEach((el) => {
     el.addEventListener("click", () => {
       const dlg = document.getElementById(`author-${(el as HTMLElement).dataset.author}`) as HTMLDialogElement | null;
       dlg?.showModal();
-      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); }, { once: true });
+      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
     });
   });
+  // Optimistic moderation: the card leaves the queue the moment
+  // Approve/Hide/Trust is clicked; the server confirms behind it.
+  // Failure puts the card back with a toast — never a page reload.
   document.querySelectorAll("[data-mod]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
+      if (el.disabled) return;
+      const item = el.closest<HTMLElement>("[data-pending-item]");
+      // Trust approves everything queued from that author.
+      const affected = el.dataset.mod === "trust" && item
+        ? [...document.querySelectorAll<HTMLElement>(`[data-pending-author="${item.dataset.pendingAuthor}"]`)]
+        : item ? [item] : [];
+      const section = item?.closest<HTMLElement>(".pending");
+      const heading = section?.querySelector("h2");
+      const prevHeading = heading?.textContent ?? "";
+      affected.forEach((n) => { n.hidden = true; });
+      if (heading && section) {
+        const left = section.querySelectorAll("[data-pending-item]:not([hidden])").length;
+        heading.textContent = `Waiting for moderation (${left})`;
+        if (left === 0) section.hidden = true;
+      }
       el.disabled = true;
-      const res = await fetch("/api/community/feed", {
+      const res = await api("/api/community/feed", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "moderate", mod_action: el.dataset.mod, target_type: el.dataset.kind, target_id: el.dataset.id }),
-      });
-      if (res.ok) location.reload(); else el.disabled = false;
+                body: JSON.stringify({ action: "moderate", mod_action: el.dataset.mod, target_type: el.dataset.kind, target_id: el.dataset.id }),
+      }).catch(() => null);
+      if (res?.ok) {
+        affected.forEach((n) => n.remove());
+        if (section && !section.querySelector("[data-pending-item]")) section.remove();
+        actionFeedback(res, el.dataset.mod === "approve" ? "Approved — post is live."
+          : el.dataset.mod === "hide" ? "Hidden." : "Author trusted — their queued posts are live.");
+      } else {
+        affected.forEach((n) => { n.hidden = false; });
+        if (section) section.hidden = false;
+        if (heading) heading.textContent = prevHeading;
+        el.disabled = false;
+        actionFeedback(res, "Moderation failed. Try again.");
+      }
     });
   });
   const form = document.getElementById("composer") as HTMLFormElement | null;
+  const dialog = document.getElementById("composer-dialog") as HTMLDialogElement | null;
+  const openBtn = document.getElementById("composer-open");
+  // ED-34: editor chunk loads when the composer opens (preloaded on
+  // hover/focus of the Write-something trigger by the layout loader).
   const editorEl = form?.querySelector("[data-wys]") as HTMLElement | null;
-  const editor = editorEl ? initWysiwyg(editorEl) : null;
-  editorEl?.addEventListener("focusin", () => {
-    form?.querySelectorAll(".composer__row[hidden]").forEach((el) => ((el as HTMLElement).hidden = false));
+  let editor: Wysiwyg | null = null;
+  const ensureEditor = async () => {
+    if (!editor && editorEl) editor = await initEditor(editorEl).catch(() => null);
+    return editor;
+  };
+  const titleInput = form?.querySelector("input[name=title]") as HTMLInputElement | null;
+  // Title rides with the body draft (editor autosaves body_pt locally):
+  // closing the modal keeps both, Post/Cancel clears both. Same
+  // account-bound, expiring envelope as the body (editor-drafts):
+  // the old path-only key leaked the title to the next account in
+  // this browser and never expired; pruneDrafts deletes it.
+  const titleDraftKey = draftKey({
+    accountId: document.querySelector<HTMLElement>("[data-editor-account]")?.dataset.editorAccount ?? "anon",
+    surface: "composer", contentId: "new", field: "title",
   });
-  const collapseComposer = () => {
+  // Category rides with the draft too: title/body restored without
+  // it made publishing a restored draft fail on a category the
+  // member had already chosen. Same account-bound envelope.
+  const categoryDraftKey = draftKey({
+    accountId: document.querySelector<HTMLElement>("[data-editor-account]")?.dataset.editorAccount ?? "anon",
+    surface: "composer", contentId: "new", field: "category",
+  });
+  const categorySelect = form?.querySelector("select[name=category_slug]") as HTMLSelectElement | null;
+  const clearFormNote = () => {
+    const note = form?.querySelector(".form-note") as HTMLElement | null;
+    if (note) { note.hidden = true; note.textContent = ""; }
+  };
+  try {
+    pruneDrafts(localStorage);
+    const savedTitle = loadTextDraft(localStorage, titleDraftKey);
+    if (savedTitle && titleInput && !titleInput.value) titleInput.value = savedTitle;
+    const savedCategory = loadTextDraft(localStorage, categoryDraftKey);
+    if (savedCategory && categorySelect && !categorySelect.value) {
+      const opt = [...categorySelect.options].find((o) => o.value === savedCategory);
+      // Stale draft category (renamed/deleted/locked since): drop it
+      // instead of submitting a slug the server must reject.
+      if (opt && !opt.disabled) categorySelect.value = savedCategory;
+      else clearDraft(localStorage, categoryDraftKey);
+    }
+  } catch { /* storage blocked */ }
+  categorySelect?.addEventListener("change", () => {
+    try {
+      if (categorySelect.value) saveTextDraft(localStorage, categoryDraftKey, categorySelect.value);
+      else clearDraft(localStorage, categoryDraftKey);
+    } catch { /* storage blocked */ }
+    categorySelect.removeAttribute("aria-invalid");
+    clearFormNote();
+  });
+  const draftNote = document.getElementById("composer-draft");
+  const syncDraftNote = () => {
+    if (draftNote) draftNote.hidden = !(editor?.getText() || titleInput?.value.trim());
+  };
+  editorEl?.addEventListener("wys:input", () => { syncDraftNote(); clearFormNote(); });
+  titleInput?.addEventListener("input", () => {
+    try {
+      saveTextDraft(localStorage, titleDraftKey, titleInput.value);
+    } catch { /* storage blocked */ }
+    syncDraftNote();
+    const count = document.getElementById("composer-title-count");
+    if (count) {
+      const len = titleInput.value.length;
+      count.hidden = len < 160;
+      count.textContent = `${len}/200`;
+    }
+    titleInput.removeAttribute("aria-invalid");
+    clearFormNote();
+  });
+  openBtn?.addEventListener("click", async () => {
+    clearFormNote();
+    dialog?.showModal();
+    await ensureEditor();
+    syncDraftNote();
+    // Draft restored: continue in the body; fresh post: start at Title.
+    // N3: never autofocus on a coarse pointer -- the keyboard would
+    // open over Category/Cancel/Post before the member chooses.
+    if (!window.matchMedia("(pointer: coarse)").matches) {
+      if (editor && !editor.isEmpty()) editor.focus();
+      else titleInput?.focus();
+    }
+  });
+  const closeComposer = () => { dialog?.close(); (openBtn as HTMLElement | null)?.focus(); };
+  document.getElementById("composer-close")?.addEventListener("click", closeComposer);
+  dialog?.addEventListener("click", (e) => { if (e.target === dialog) closeComposer(); });
+  // Escape closes the dialog only after menu/form layers handled it in
+  // the editor; focus returns to the Write button either way.
+  dialog?.addEventListener("close", () => (openBtn as HTMLElement | null)?.focus());
+  form?.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      form.requestSubmit();
+    }
+  });
+  dialog?.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    // Editor menu/form layers own Escape first; otherwise close
+    // (draft stays saved, reopening restores it).
+    if ([...dialog.querySelectorAll(".wys__menu, .wys__panel")].some((el) => (el as HTMLElement).getClientRects().length)) return;
+    e.preventDefault();
+    closeComposer();
+  });
+  const clearComposer = () => {
     form?.reset();
     editor?.clear();
-    form?.querySelectorAll(".composer__row").forEach((el) => ((el as HTMLElement).hidden = true));
+    try {
+      clearDraft(localStorage, titleDraftKey);
+      clearDraft(localStorage, categoryDraftKey);
+    } catch { /* ignore */ }
+    clearFormNote();
+    syncDraftNote();
+    closeComposer();
+  };
+  const collapseComposer = async () => {
+    if (editor?.getText()?.trim() || titleInput?.value.trim()) {
+      const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
+      if (!(await confirmDialog({ title: "Discard this draft?", body: "Your title and post text will be cleared.", confirmLabel: "Discard draft", danger: true }))) return;
+    }
+    clearComposer();
   };
   document.getElementById("composer-cancel")?.addEventListener("click", collapseComposer);
-  form?.addEventListener("keydown", (e) => { if (e.key === "Escape") collapseComposer(); });
-  document.getElementById("composer-cat-change")?.addEventListener("click", (e) => {
-    const sel = form?.querySelector("select[name=category_slug_alt]") as HTMLSelectElement | null;
-    if (sel) { sel.hidden = false; sel.focus(); }
-    (e.currentTarget as HTMLElement).hidden = true;
-  });
+  document.getElementById("composer-image")?.addEventListener("click", async () => { (await ensureEditor())?.command("image"); });
   let sending = false;
   form?.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (sending) return;
+    await ensureEditor();
+    const data = new FormData(form);
+    const note = form.querySelector(".form-note") as HTMLElement;
+    const postTitle = String(data.get("title") ?? "").trim();
+    const postBody = String(editor?.getText() ?? "").trim();
+    if (!postTitle || !data.get("category_slug")) {
+      note.hidden = false;
+      note.textContent = !postTitle ? "Add a title for your post." : "Select a category for your post.";
+      const target = !postTitle ? titleInput
+        : form.querySelector("select[name=category_slug]") as HTMLElement | null;
+      target?.setAttribute("aria-invalid", "true");
+      target?.focus();
+      return;
+    }
     sending = true;
     const submitBtn = form.querySelector("button[type=submit]") as HTMLButtonElement;
     submitBtn.disabled = true;
-    const data = new FormData(form);
-    const note = form.querySelector(".form-note") as HTMLElement;
-    const lines = String(editor?.getText() ?? data.get("content") ?? "").replace(/\r\n/g, "\n").split("\n");
-    const postTitle = (lines.shift() ?? "").trim().slice(0, 200);
-    const postBody = lines.join("\n").trim();
-    const res = await fetch("/api/community/feed", {
+    const res = await api("/api/community/feed", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-      body: JSON.stringify({
+            body: JSON.stringify({
         action: "create-post",
         title: postTitle,
         body: postBody,
-        category_slug: (data.get("category_slug_alt") ?? data.get("category_slug")) || undefined,
+        body_pt: String(data.get("content_pt") ?? ""),
+        category_slug: data.get("category_slug"),
         email_members: data.get("email_members") === "on" || undefined,
       }),
     });
-    const out = (await res.json().catch(() => ({}))) as { id?: string; slug?: string; status?: string; broadcast?: number; error?: string };
+    const out = (await res.json().catch(() => ({}))) as { id?: string; slug?: string; status?: string; broadcast?: number; broadcast_queued?: boolean; error?: string; body?: string; body_pt?: string; mention_names?: Record<string, string | null> };
     if (res.ok && out.broadcast === -1) {
       note.hidden = false;
       note.textContent = "Posted. Announcement email skipped: broadcast frequency limit reached.";
-    } else if (res.ok && typeof out.broadcast === "number") {
+    } else if (res.ok && (typeof out.broadcast === "number" || out.broadcast_queued)) {
       note.hidden = false;
-      note.textContent = `Posted. Announcement email queued for ${out.broadcast} members.`;
+      note.textContent = typeof out.broadcast === "number"
+        ? `Posted. Announcement email queued for ${out.broadcast} members.`
+        : "Posted. Announcement email queued.";
     }
-    if (res.ok && out.status === "published" && out.id && new URLSearchParams(location.search).get("category")) {
-      location.reload(); return;
-    }
-    if (res.ok && out.status === "published" && out.id) {
-      document.querySelector(".empty")?.remove();
-      // In-place prepend (was full location.reload + every query again).
+    const filterCategory = new URLSearchParams(location.search).get("category");
+    if (res.ok && out.status === "published" && out.id && filterCategory
+      && filterCategory !== String(data.get("category_slug"))) {
+      // Published outside the active category filter: confirm with a
+      // toast instead of reloading into a list it does not belong to.
+      const select = form.querySelector("select[name=category_slug]") as HTMLSelectElement | null;
+      const label = select?.selectedOptions[0]?.textContent?.replace(/\s*🔒\s*$/, "").trim();
+      clearComposer();
+      actionFeedback(res, label ? `Posted in ${label} — switch category to see it.` : "Posted — switch category to see it.");
+    } else if (res.ok && out.status === "published" && out.id) {
+      document.querySelector(".cm-empty")?.remove();
       const card = document.createElement("article");
-      card.style.cssText = "border:1px solid color-mix(in srgb, currentColor 14%, transparent);border-radius:14px;padding:16px 18px;margin-bottom:14px";
+      card.className = "post";
+      card.dataset.postHref = postPath(String(out.slug ?? out.id));
+      card.style.cssText = "border:1px solid color-mix(in srgb, currentColor 14%, transparent);border-radius:14px;padding:16px 18px;margin-bottom:14px;cursor:pointer";
       const link = document.createElement("a");
-      link.href = `/community/sdq/feed/${out.slug ?? out.id}`;
+      link.href = postPath(String(out.slug ?? out.id));
       link.textContent = postTitle;
       link.style.cssText = "display:block;font-size:19px;font-weight:700;color:inherit;text-decoration:none";
       card.appendChild(link);
-      const bodyText = postBody;
-      if (bodyText) { const p = document.createElement("p"); p.textContent = bodyText; card.appendChild(p); }
+      if (postBody) {
+        const p = document.createElement("div");
+        p.className = "rich-body";
+        p.style.cssText = "margin-top:6px;font-size:14.5px;line-height:1.55;opacity:.85";
+        p.innerHTML = renderExcerptHtml(out.body ?? postBody, out.body_pt ?? String(data.get("content_pt") ?? ""), 280, { mentionNames: out.mention_names });
+        card.appendChild(p);
+      }
       const list = document.getElementById("feed-list"); if (list) list.insertBefore(card, list.firstChild);
-      collapseComposer();
+      clearComposer();
+    } else if (res.ok) {
+      // Held for moderation: the note lives inside the dialog that is
+      // about to close, so confirm with a toast the member can see.
+      clearComposer();
+      actionFeedback(res, "Post submitted — waiting for moderator approval.");
     } else {
       note.hidden = false;
-      note.textContent = res.ok ? "Waiting for approval." : (out.error ?? "Failed.");
-      if (res.ok) collapseComposer();
+      note.textContent = out.error ?? "Failed.";
+      if (out.error === "Choose a category." && categorySelect) {
+        categorySelect.value = "";
+        try { clearDraft(localStorage, categoryDraftKey); } catch { /* ignore */ }
+        categorySelect.setAttribute("aria-invalid", "true");
+        categorySelect.focus();
+      }
     }
     sending = false;
     submitBtn.disabled = false;
@@ -304,7 +609,7 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
 </script>
 
 <style>
-  .pending { border: 1.5px solid #f5c518; border-radius: 14px; padding: 16px 18px; margin-bottom: 20px; }
+  .pending { border: 1.5px solid var(--color-highlight); border-radius: 14px; padding: 16px 18px; margin-bottom: 20px; }
   .pending h2 { margin: 0 0 12px; font-size: 16px; }
   .pending__item { padding: 12px 0; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
   .pending__meta { margin: 0; font-size: 12.5px; opacity: 0.65; }
@@ -314,45 +619,46 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   .pending__actions button, .pending__actions a { padding: 6px 2px; border: 0; background: none; color: inherit; opacity:.75; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; text-decoration: none; }
   .pending__approve { background: #3f5244 !important; border-color: #3f5244 !important; color: #fbf9f5 !important; }
   .pending__more { font-size: 13.5px; font-weight: 650; color: #2563eb; }
-  .level-cta { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; padding: 16px 18px; margin-bottom: 18px; }
-  .level-cta p { margin: 0; font-size: 14.5px; line-height: 1.55; }
-  .level-cta__actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px !important; }
-  .level-cta__actions a { padding: 10px 16px; min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; border-radius: 8px; background: #3f5244; color: #fbf9f5; font-weight: 650; font-size: 14px; text-decoration: none; }
-  #composer { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
+  .composer-gate { display: flex; gap: 10px; align-items: center; width: 100%; box-sizing: border-box; min-height: 60px; margin-bottom: 18px; padding: 10px 14px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 12px; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+  .composer-gate:hover { background: color-mix(in srgb, currentColor 4%, transparent); }
+  .composer-gate__text { opacity: 0.55; font-size: 16px; }
+  .composer-dialog { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 0; width: min(960px, calc(100vw - 32px)); height: min(calc(var(--vvh,100dvh)*.92), 980px); max-height: calc(var(--vvh,100dvh) - 32px); overflow: hidden; }
+  .composer__draft { font-size: 12.5px; opacity: 0.55; white-space: nowrap; }
+  .composer__title-wrap { position: relative; }
+  .composer__title-wrap input { width: 100%; box-sizing: border-box; }
+  .composer__title-count { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 12px; opacity: 0.55; pointer-events: none; }
+  .composer__editor { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; --wys-min-height: 320px; --wys-max-height: none; } .composer__editor :global(.wys) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; } .composer__editor :global(.wys__box) { flex: 1 1 auto; min-height: 0; }
+  .composer-dialog::backdrop { background: var(--scrim); }
+  .composer-dialog__head { display: flex; gap: 10px; align-items: center; position: sticky; top: 0; z-index: 5; background: var(--color-bg, #fbf9f5); padding: 18px 0 10px; }
+  .composer-dialog__head strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .composer-dialog__close { width: 44px; height: 44px; flex: none; border-radius: 50%; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; cursor: pointer; }
+  #composer input[name="title"] { font-size: 19px; font-weight: 700; }
+  #composer { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0 24px 18px; height: 100%; max-height: calc(var(--vvh,100dvh) - 32px); overflow: hidden; box-sizing: border-box; overscroll-behavior: contain; }
   #composer input, #composer textarea, #composer select {
     padding: 11px 14px; border-radius: 10px; font: inherit; color: inherit;
     border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent;
   }
   .composer__row[hidden] { display: none; }
-  .composer__row { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .composer__row--end{justify-content:flex-end} .composer__row { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; position: sticky; bottom: 0; z-index: 5; background: var(--color-bg, #fbf9f5); padding: 12px 0 2px; }
   .composer__broadcast { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; font-weight: 600; min-height: 44px; cursor: pointer; }
   .composer__broadcast input { width: 20px; height: 20px; }
-  .composer__row button { padding: 8px 20px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; background: #3f5244; color: #fbf9f5; } .composer__row button:disabled { opacity: 0.55; }
+  .composer__actions{display:inline-flex;gap:10px;align-items:center} .composer__cancel{background:none!important;color:inherit!important;opacity:.65} .composer__cancel:hover{opacity:1} .composer__row button { padding: 8px 20px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; background: #3f5244; color: #fbf9f5; } .composer__row button:disabled { opacity: 0.55; }
   .composer__head textarea { flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: 12px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: none; color: inherit; resize: vertical; }
   .composer__hint { font-size: 12.5px; opacity: .55; }
   .composer__cat { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; flex-wrap: wrap; }
   .composer__cat button { min-height: 44px; background: none; border: 0; color: #2563eb; font: inherit; font-weight: 650; cursor: pointer; }
   .form-note { font-size: 13px; opacity: 0.75; }
   .pills-row { display: flex; flex-wrap: nowrap; gap: 10px; align-items: center; margin-bottom: 18px; }
-  .pills { display: flex; flex-wrap: nowrap; gap: 8px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; } .pills::-webkit-scrollbar{display:none} .pill{white-space:nowrap;flex:none} .sort{flex:none}
+  .sort-menu{position:relative;margin-left:auto} .sort-menu summary{list-style:none;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:50%} .sort-menu summary::-webkit-details-marker{display:none} .sort-menu summary:hover{background:color-mix(in srgb,currentColor 8%,transparent)} .sort-menu .sort{position:absolute;right:0;top:44px;z-index:30;flex-direction:column;min-width:150px;padding:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:12px;background:var(--color-surface,#fff);box-shadow:0 12px 32px rgb(0 0 0/.14)} .pills { display: flex; flex-wrap: nowrap; gap: 8px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding: 2px 28px 2px 2px; scroll-padding-right: 28px; mask-image: linear-gradient(to right, black calc(100% - 28px), transparent); -webkit-mask-image: linear-gradient(to right, black calc(100% - 28px), transparent); } .pills::-webkit-scrollbar{display:none} .pills .cm-pill{flex:none} .sort{flex:none;margin-left:auto}
   .sort { display: flex; gap: 4px; }
   .sort a { padding: 6px 12px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: inherit; text-decoration: none; opacity: 0.65; }
-  .sort a.is-active { background: #fdf3c4; color: #1c1a18; opacity: 1; }
+  .sort a.is-active { background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface)); color: var(--color-text); opacity: 1; }
   .event-line { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; text-align: center; margin: 0 0 16px; font-size: 14px; }
   .event-line a { color: inherit; }
-  .profile { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 30px 28px; width: min(420px, calc(100vw - 32px)); position: fixed; inset: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 32px); overflow-y: auto; text-align: center; }
-  .profile::backdrop { background: rgba(20,18,16,0.55); }
+  /* .profile dialog base: CommunityLayout (C6 dedupe) */
   .profile__avatar { position: relative; width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; margin: 0 auto; font-size: 22px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); }
   .profile__avatar i { position: absolute; right: -4px; bottom: -4px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 12px; font-style: normal; display: grid; place-items: center; border: 2px solid var(--color-bg, #fff); }
-  .profile h2 { margin: 14px 0 2px; font-size: 21px; overflow-wrap: anywhere; }
-  .profile__level { margin: 6px 0 0; color: #2563eb; font-weight: 650; font-size: 14.5px; }
-  .profile__meta { margin: 2px 0; font-size: 13.5px; opacity: 0.72; }
-  .profile__bio { font-size: 14.5px; line-height: 1.55; }
-  .profile__close { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; cursor: pointer; }
-  .pill { padding: 6px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 550; color: inherit; text-decoration: none; background: color-mix(in srgb, currentColor 7%, transparent); }
-  .pill--active { background: #1c1a18; }
-  a.pill--active { color: #fbf9f5; }
-  .empty { opacity: 0.65; }
+  /* category pills: .cm-pill/.cm-pill--active primitives (D4) */
   .composer__head { display: flex; gap: 10px; align-items: flex-start; } .composer__editor{flex:1;min-width:0}
   .composer__head input { flex: 1; }
   .composer__avatar { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); flex: none; }
@@ -360,7 +666,65 @@ const canPost = !user || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?
   .feed-search input[type="search"] { flex: 1; min-width: 0; padding: 10px 14px; border-radius: 10px; font: inherit; color: inherit; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; }
   .feed-search button { padding: 9px 18px; border-radius: 8px; border: 0; font: inherit; font-weight: 650; cursor: pointer; background: #3f5244; color: #fbf9f5; }
   .feed-search a { color: inherit; font-size: 13.5px; font-weight: 600; }
-  .pager { display: flex; gap: 16px; align-items: center; margin-top: 20px; font-size: 14px; }
+  .pager{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;align-items:center;margin-top:24px;font-size:14px} .pager a,.pager__cur,.pager__off{padding:6px 11px;border-radius:8px;text-decoration:none;color:inherit} .pager__cur{background:#1c1a18;color:#fbf9f5;font-weight:700} .pager__off{opacity:.4} .pager__range{width:100%;text-align:center;opacity:.6;font-size:13px;margin-top:4px} .pager__gap{padding:6px 2px;opacity:.5}
   .pager a { color: inherit; font-weight: 600; }
-@media(max-width:640px){.pill,.sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.composer__row{flex-wrap:wrap}.profile{width:calc(100vw - 24px);padding:24px 18px}.profile__close{width:44px;height:44px}.pager a{display:inline-flex;align-items:center;min-height:44px}}
+@media(max-width:640px){.pills-row{max-width:100%;min-width:0;gap:6px}.pills{flex:1 1 auto;min-width:0;padding-right:8px;scroll-padding-right:8px;mask-image:linear-gradient(to right,black calc(100% - 28px),transparent)}.sort-menu{flex:none;margin-left:0}.sort-menu summary{width:44px;height:44px}.sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.composer__row{flex-wrap:wrap}.pager a{display:inline-flex;align-items:center;min-height:44px}}
+
+/* Responsive pass: every feed control is a 44px target; menus/dialogs
+   clamp to the viewport; pills keep slide + edge fade. */
+.pending__actions button,.pending__actions a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;border-radius:8px;box-sizing:border-box}
+.pending__more{display:inline-flex;align-items:center;min-height:44px;padding-inline:4px}
+#composer select,#composer input,#composer textarea{min-height:44px;box-sizing:border-box;max-width:100%}
+.composer__row button,.composer__cat{min-height:44px}
+.composer__row button{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box}
+.composer__editor{min-width:0}
+.composer__editor :global([contenteditable]),.composer__editor :global(textarea){min-height:44px;box-sizing:border-box;max-width:100%}
+.feed-search input[type="search"],.feed-search button{min-height:44px;box-sizing:border-box}
+.feed-search a{display:inline-flex;align-items:center;min-height:44px;padding-inline:4px}
+.event-line a{display:inline-flex;align-items:center;min-height:44px;padding-inline:2px;overflow-wrap:anywhere}
+.pager a,.pager__cur,.pager__off,.pager__gap{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:6px 10px;box-sizing:border-box}
+.sort-menu .sort{max-width:calc(100vw - 24px);min-width:min(150px,calc(100vw - 24px));box-sizing:border-box}
+.sort-menu summary{width:44px;height:44px}
+.sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}
+.pills{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.profile{max-width:calc(100vw - 24px)}
+.profile__close{width:44px;height:44px;min-width:44px;min-height:44px}
+@media(max-width:640px){
+  .pills{mask-image:linear-gradient(to right,black calc(100% - 28px),transparent);-webkit-mask-image:linear-gradient(to right,black calc(100% - 28px),transparent)}
+  .sort-menu .sort{right:0}
+  /* Mobile: bottom sheet (global sheet owner in CommunityLayout),
+     tall against the virtual keyboard. */
+  .composer-dialog{width:100vw;max-width:100vw;height:calc(var(--vvh,100dvh) - max(12px,env(safe-area-inset-top,0px)));max-height:calc(var(--vvh,100dvh) - max(12px,env(safe-area-inset-top,0px)));border-radius:16px 16px 0 0;margin:0}
+  #composer{max-height:100%;height:100%;padding:0 16px calc(14px + env(safe-area-inset-bottom,0px))}
+  .composer__editor{--wys-min-height:140px;--wys-max-height:none}
+}
+@media(max-width:360px){
+  .pending{padding:14px}
+  #composer{gap:8px;margin-bottom:14px}
+  .composer__head{gap:8px}
+  .composer__head :global(.cavatar){width:32px!important;height:32px!important}
+  .composer__row{gap:8px}
+  .composer__cat{flex:1 1 100%}
+  .composer__cat select{flex:1 1 auto;min-width:0}
+  .composer__actions{flex:1 1 auto;justify-content:flex-end;gap:8px}
+  .composer__row button{padding:8px 14px}
+  .pills-row{gap:4px;margin-bottom:14px}
+  .pills .cm-pill{padding-inline:12px}
+  .event-line{gap:4px 6px}
+  .pager{gap:4px}
+}
+/* U1 density: slimmer chrome before the first post; phone pager is
+   one full-width Next (numbers are a desktop shape), Previous and
+   the honest range stay as quiet text below it. */
+@media(max-width:640px){
+  .composer-gate{min-height:52px;margin-bottom:12px}
+  .pills-row{margin-bottom:12px}
+  .pills{padding-block:2px}
+  .pager{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:20px}
+  .pager__num,.pager__gap,.pager__cur{display:none}
+  .pager__next{order:1;width:100%;min-height:var(--control-h,48px);border-radius:10px;background:#1c1a18;color:#fbf9f5;font-weight:700;box-sizing:border-box}
+  .pager__off.pager__next{background:color-mix(in srgb,currentColor 10%,transparent);color:inherit}
+  .pager__prev{order:2;justify-self:center;min-height:var(--control-h-sm,44px)}
+  .pager__range{order:3;margin-top:0}
+}
 </style>

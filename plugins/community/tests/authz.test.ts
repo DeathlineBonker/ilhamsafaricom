@@ -1,7 +1,7 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import {
-  autoJoinAllowed, canReadInside, canReadPublic, checkoutAllowed, writeAllowed,
+  autoJoinAllowed, canReadInside, canReadPublic, writeAllowed,
 } from "../src/rules";
 
 // P0 security authz: the pure gate decisions every page/write relies on.
@@ -55,13 +55,3 @@ describe("P0-3 write gate", () => {
   });
 });
 
-describe("P0-5 checkout only upgrades", () => {
-  test("no paid downgrade or same-tier rebuy", () => {
-    expect(checkoutAllowed("standard", "premium")).toBe(true);
-    expect(checkoutAllowed("standard", "vip")).toBe(true);
-    expect(checkoutAllowed("premium", "vip")).toBe(true);
-    expect(checkoutAllowed("premium", "premium")).toBe(false);
-    expect(checkoutAllowed("vip", "premium")).toBe(false);
-    expect(checkoutAllowed("vip", "vip")).toBe(false);
-  });
-});

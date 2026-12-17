@@ -1,0 +1,177 @@
+// Tahap 4 §3.3 payment desk: explicit-actor authorization (team vs
+// owner identity), cashier settings write-only + owner-only edit, and
+// no unselected order born without a payable method.
+// @ts-ignore bun:test types are not in this project tsconfig
+import { describe, expect, test, beforeAll } from "bun:test";
+// @ts-ignore bun:sqlite is supplied by Bun.
+import { Database } from "bun:sqlite";
+import {
+  configurePaymentCore, createOrder, deskListOrders, deskOrderAction,
+  getCashierSettings, registerSeller, updateCashierSettings,
+} from "../src/public";
+
+function d1Shim() {
+  const raw = new Database(":memory:");
+  const norm = (v: unknown) => (v === undefined ? null : v);
+  return {
+    raw,
+    prepare(sql: string) {
+      let binds: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) { binds = args.map(norm); return stmt; },
+        async run() {
+          const r = raw.prepare(sql).run(...(binds as any[]));
+          return { meta: { changes: r.changes } };
+        },
+        async first() { return raw.prepare(sql).get(...(binds as any[])) ?? null; },
+        async all() { return { results: raw.prepare(sql).all(...(binds as any[])) }; },
+      };
+      return stmt;
+    },
+  };
+}
+
+const db = d1Shim();
+const written: Record<string, string>[] = [];
+const FULL_SETTINGS = {
+  bankName: "BCA", bankAccountNumber: "1234567890", bankAccountName: "Shop",
+  apiToken: "moota-token-old", webhookSecret: "moota-secret-old",
+  apiBase: "http://127.0.0.1:9", alertEmails: "ops@example.com",
+  siteOrigin: "https://shop.example", disabledMethods: "",
+};
+const staff = { id: "staff-1", role: 20 };
+const admin = { id: "admin-1", role: 50 };
+const owner = { id: "owner-1", role: 50, isOwner: true };
+const member = { id: "member-1", role: 10 };
+let orderId = "";
+
+beforeAll(async () => {
+  configurePaymentCore({
+    db, origin: "https://shop.example",
+    settings: { ...FULL_SETTINGS },
+    settingsWriter: async (values) => { written.push({ ...values }); },
+  });
+  registerSeller("desk-shop", {
+    onPaid: async () => {}, onRefund: async () => {},
+    onProofRejected: async () => {},
+  });
+  const created = await createOrder({
+    seller: "desk-shop",
+    product: { ref: "premium", title: "Premium", amount: 100000 },
+    buyer: { userId: "buyer-1", email: "buyer@example.com", name: "Buyer" },
+    preselectMethod: "bank-transfer",
+  });
+  orderId = created.orderId;
+});
+
+describe("payment desk authorization", () => {
+  test("member cannot list or act; staff lists with team permissions", async () => {
+    await expect(deskListOrders(member)).rejects.toThrow(/Only payment team/);
+    await expect(deskOrderAction(member, "mark-paid", orderId))
+      .rejects.toThrow(/Only payment team/);
+    const { orders, permissions } = await deskListOrders(staff);
+    expect(orders.map((o) => o.id)).toContain(orderId);
+    expect(permissions).toEqual({
+      canMarkPaid: true, canRefund: false, isOwner: false,
+      canEditSettings: false,
+    });
+    // Desk view never carries guest-token hash / seller metadata.
+    const view = orders.find((o) => o.id === orderId) as any;
+    expect(view.guest_token_hash).toBeUndefined();
+    expect(view.metadata).toBeUndefined();
+    expect(view.product_snapshot).toBeUndefined();
+  });
+
+  test("staff mark-paid works; staff and non-owner admin refund refused; owner refunds", async () => {
+    const paid = await deskOrderAction(staff, "mark-paid", orderId);
+    expect(paid.order?.status).toBe("paid");
+    await expect(deskOrderAction(staff, "refund", orderId))
+      .rejects.toThrow(/Only the owner can refund/);
+    await expect(deskOrderAction(admin, "refund", orderId))
+      .rejects.toThrow(/Only the owner can refund/);
+    const refunded = await deskOrderAction(owner, "refund", orderId);
+    expect(refunded.order?.status).toBe("refunded");
+    expect(refunded.message).toContain("Manual refund");
+  });
+
+  test("owner identity alone (no EmDash role) is team + owner", async () => {
+    const baOwner = { id: "owner-1", role: 0, isOwner: true };
+    const { permissions } = await deskListOrders(baOwner);
+    expect(permissions.canMarkPaid).toBe(true);
+    expect(permissions.canRefund).toBe(true);
+    expect(permissions.canEditSettings).toBe(true);
+  });
+});
+
+describe("cashier settings write-only, owner-only", () => {
+  test("staff/admin cannot read or edit settings", async () => {
+    await expect(getCashierSettings(staff)).rejects.toThrow(/Only the owner/);
+    await expect(getCashierSettings(admin)).rejects.toThrow(/Only the owner/);
+    await expect(updateCashierSettings(staff, { bankName: "X" }))
+      .rejects.toThrow(/Only the owner/);
+    await expect(updateCashierSettings(admin, { bankName: "X" }))
+      .rejects.toThrow(/Only the owner/);
+  });
+
+  test("owner view shows secretsSet flags, never credential values", async () => {
+    const view = await getCashierSettings(owner);
+    expect(view.bankName).toBe("BCA");
+    expect(view.alertEmails).toBe("ops@example.com");
+    expect(view.siteOrigin).toBe("https://shop.example");
+    expect(view.secretsSet).toEqual({ apiToken: true, webhookSecret: true });
+    const serialized = JSON.stringify(view);
+    expect(serialized).not.toContain("moota-token-old");
+    expect(serialized).not.toContain("moota-secret-old");
+  });
+
+  test("owner update: secret replaced write-only, blank keeps, view stays clean", async () => {
+    const view = await updateCashierSettings(owner, {
+      bankName: "Mandiri", alertEmails: "owner@example.com, team@example.com",
+      siteOrigin: "https://ilhamsafari.com/some/path",
+      apiToken: "moota-token-new", webhookSecret: "",
+    });
+    expect(view.bankName).toBe("Mandiri");
+    expect(view.siteOrigin).toBe("https://ilhamsafari.com");
+    expect(view.secretsSet.apiToken).toBe(true);
+    expect(JSON.stringify(view)).not.toContain("moota-token-new");
+    const last = written[written.length - 1];
+    expect(last.apiToken).toBe("moota-token-new");
+    expect(last.webhookSecret).toBeUndefined(); // blank = keep saved
+    expect(last.bankName).toBe("Mandiri");
+  });
+
+  test("invalid alertEmails / siteOrigin refused before writing", async () => {
+    const before = written.length;
+    await expect(updateCashierSettings(owner, { alertEmails: "not-an-email" }))
+      .rejects.toThrow(/valid email/);
+    await expect(updateCashierSettings(owner, { siteOrigin: "not a url" }))
+      .rejects.toThrow(/valid URL/);
+    expect(written.length).toBe(before);
+  });
+});
+
+describe("unselected order needs a payable method", () => {
+  test("bank unconfigured: unselected createOrder refuses, no dead order", async () => {
+    configurePaymentCore({
+      settings: { bankName: "", bankAccountNumber: "", disabledMethods: "" },
+    });
+    await expect(createOrder({
+      seller: "desk-shop",
+      product: { ref: "premium", title: "Premium", amount: 50000 },
+      buyer: { email: "late@example.com" },
+    })).rejects.toThrow(/Bank account is not configured/);
+    configurePaymentCore({ settings: { ...FULL_SETTINGS } });
+  });
+
+  test("bank-transfer disabled: unselected createOrder refuses", async () => {
+    configurePaymentCore({
+      settings: { ...FULL_SETTINGS, disabledMethods: "bank-transfer" },
+    });
+    await expect(createOrder({
+      seller: "desk-shop",
+      product: { ref: "premium", title: "Premium", amount: 50000 },
+      buyer: { email: "late2@example.com" },
+    })).rejects.toThrow(/currently disabled/);
+    configurePaymentCore({ settings: { ...FULL_SETTINGS } });
+  });
+});

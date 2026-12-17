@@ -1,7 +1,9 @@
 // Payment plugin: provider connection + verification only. Product, price and
-// benefits live in the selling plugin (community tiers). First provider:
-// Moota (bank mutation checker) — member transfers amount + unique code,
-// mutation match confirms payment, community grants the tier.
+// benefits live in the selling plugin (community tiers). GW0: one buyer
+// method, bank transfer (exact total + unique code), confirmed manually
+// via proof or automatically via Moota mutation matching. Dormant
+// gateway settings below stay stored for their future develop stages;
+// they are not shown in admin and never offered to buyers yet.
 export const PLUGIN_ID = "payment";
 export const PLUGIN_VERSION = "0.1.0";
 export const ADMIN_PAGES = [{ path: "/payment", label: "Payment", icon: "currency-dollar" }] as const;
@@ -80,6 +82,20 @@ export const SETTINGS_SCHEMA = {
     placeholder: "https://payment-b2b.singapay.id",
     default: "https://payment-b2b.singapay.id",
   },
+  disabledMethods: { type: "string" as const, label: "Disabled payment methods (comma ids)", placeholder: "bank-transfer" },
+  methodOrder: { type: "string" as const, label: "Payment method order (comma ids)", placeholder: "bank-transfer" },
+  alertEmails: {
+    type: "string" as const,
+    label: "Cashier alert emails (comma separated)",
+    description: "Payment team addresses that receive proof-submitted and fulfillment-failed alerts. Buyer cashier email goes to the buyer automatically.",
+    placeholder: "owner@example.com, team@example.com",
+  },
+  siteOrigin: {
+    type: "string" as const,
+    label: "Site origin for payment email links",
+    description: "e.g. https://ilhamsafari.com — used to build absolute /pay links (with guest token) in cashier email.",
+    placeholder: "https://example.com",
+  },
   mayarApiBase: {
     type: "string" as const,
     label: "Mayar API base URL",
@@ -107,9 +123,19 @@ export const SETTINGS_KEYS = {
   singapayClientSecret: "singapayClientSecret",
   singapayAccountId: "singapayAccountId",
   singapayApiBase: "singapayApiBase",
+  disabledMethods: "disabledMethods",
+  methodOrder: "methodOrder",
+  alertEmails: "alertEmails",
+  siteOrigin: "siteOrigin",
 } as const;
 export const ORDER_EXPIRY_HOURS = 24;
 // P1-7: a transfer landing within this window after expiry still pays
 // the expired order automatically; after that, admin recovery (mark
 // paid on the expired order in Payment admin) is the path.
 export const LATE_PAYMENT_GRACE_HOURS = 72;
+
+// Fulfillment queue: retry with backoff, then park + alert (never silent).
+export const FULFILLMENT_MAX_ATTEMPTS = 8;
+export const FULFILLMENT_CLAIM_STALE_MINUTES = 5;
+// Expiry warning window before expires_at (cashier email, deduped).
+export const EXPIRY_WARNING_HOURS = 6;

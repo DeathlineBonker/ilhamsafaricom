@@ -1,33 +1,39 @@
 ---
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
-import { communityNotFound } from "../../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
+import { memberSnapshot, viewerUser } from "../../../../lib/identity";
+import GateModal from "../../../../components/community/GateModal.astro";
+import { communityNotFound, communityUnavailable } from "../../../../../plugins/community/src/notfound";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../../plugins/community/src/constants";
 import { listCourses } from "../../../../../plugins/community/src/classroom";
 import { canReadInside, gateLabel, resolveGate } from "../../../../../plugins/community/src/rules";
-import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
+import { bodyExcerpt } from "../../../../../plugins/community/src/portable";
+import { countMembers, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { gateContext } from "../../../../../plugins/community/src/tiers";
 
+import { cacheControlFor } from "../../../../../plugins/community/src/seo";
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return communityNotFound();
-const user = Astro.locals.user;
-const memberStatus = user ? await ensureMember(community.id, user) : null;
+if (!community) return communityUnavailable();
+const user = viewerUser(Astro.locals);
+Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
+const snapshot = await memberSnapshot(Astro.locals, community);
+const memberStatus = snapshot.status;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const isActiveMember = snapshot.isActiveMember;
 const [memberCount, courses, ctx] = await Promise.all([
   countMembers(community.id),
   listCourses(user?.id ?? null),
   gateContext(user?.id ?? null),
 ]);
-const staff = (user?.role ?? 0) >= 20;
+const staff = isStaffRole(user?.role);
 const gates = courses.map((c) => resolveGate([c],
   { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff,
     override: ctx.overrides.has(`course:${c.id}`) }));
 const unlocked = gates.map((g) => g.allowed);
 const ctaFor = (i: number) => {
   const d = gates[i].denyReason;
-  return d === "login" ? { label: "Sign up free", href: `${COMMUNITY_PATH}/join` }
+  return d === "login" ? { label: "Sign in", href: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/classroom`)}` }
     : d === "join" ? { label: "Join community", href: `${COMMUNITY_PATH}/join` }
     : d === "tier:premium" ? { label: "Upgrade to Premium", href: `${COMMUNITY_PATH}/plans` }
     : d === "tier:vip" ? { label: "Upgrade to VIP", href: `${COMMUNITY_PATH}/plans` }
@@ -40,12 +46,6 @@ const pct = (c: (typeof courses)[number]) =>
 
 <CommunityLayout title="Classroom" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false}>
-  {(user?.role ?? 0) >= 20 && (
-    <div class="staff-bar">
-      <a class="staff-btn staff-btn--primary" href={`${COMMUNITY_PATH}/manage#classroom/new`}>+ New course</a>
-      <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#classroom`}>Manage classroom</a>
-    </div>
-  )}
   <div class="grid">
     {courses.map((course, i) => (
       <article class="course">
@@ -56,86 +56,50 @@ const pct = (c: (typeof courses)[number]) =>
               : <span class="cover__blank" />}
           </a>
         ) : (
-          <button type="button" class="cover cover--locked" data-locked={course.id}
+          <button type="button" class="cover cover--locked" data-gate-open={`locked-${course.id}`}
             aria-haspopup="dialog" aria-label={`${course.title} — ${gateLabel(gates[i].gate)}`}>
             {course.cover_url
-              ? <img src={course.cover_url} alt="" loading="lazy" decoding="async" class="dim" />
-              : <span class="cover__blank dim" />}
-            <span class="cover__lock">
-              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-              <small>{gateLabel(gates[i].gate)}</small>
+              ? <img src={course.cover_url} alt="" loading="lazy" decoding="async" class="locked-cover" />
+              : <span class="cover__blank locked-cover" />}
+            <span class="locked-chip locked-chip--center">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+              {gateLabel(gates[i].gate)}
             </span>
           </button>
         )}
         {unlocked[i]
           ? <a class="course__title" href={`${COMMUNITY_PATH}/classroom/${course.id}`}>{course.title}</a>
-          : <button type="button" class="course__title course__title--btn" data-locked={course.id}>{course.title}</button>}
-        {!unlocked[i] && (
-          <dialog class="locked-modal" id={`locked-${course.id}`} aria-label={course.title}>
-            {course.cover_url && <img src={course.cover_url} alt="" decoding="async" />}
-            <p class="locked-modal__label">🔒 {gateLabel(gates[i].gate)}</p>
-            <h2>{course.title}</h2>
-            <p class="locked-modal__desc">{course.description}</p>
-            {ctaFor(i) && <a class="locked-modal__cta" href={ctaFor(i)!.href}>{ctaFor(i)!.label.toUpperCase()}</a>}
-            <form method="dialog"><button class="locked-modal__close" aria-label="Close">✕</button></form>
-          </dialog>
+          : <button type="button" class="course__title course__title--btn" data-gate-open={`locked-${course.id}`}>{course.title}</button>}
+        {!unlocked[i] && ctaFor(i) && (
+          <GateModal id={`locked-${course.id}`} title={course.title}
+            label={gateLabel(gates[i].gate)} image={course.cover_url}
+            body={bodyExcerpt(course.description, course.description_pt, 240)}
+            ctaLabel={ctaFor(i)!.label} ctaHref={ctaFor(i)!.href} />
         )}
-        <p class="course__gate">{unlocked[i] && gates[i].gate.tier === "free" ? "Free" : gateLabel(gates[i].gate)}</p>
-        <p class="course__desc">{course.description}</p>
+        <p class="course__desc">{bodyExcerpt(course.description, course.description_pt)}</p>
         <div class="bar"><span style={`width:${pct(course)}%`}></span><em>{pct(course)}%</em></div>
-        {(user?.role ?? 0) >= 20 && (
-          <div class="staff-row">
-            <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}`}>Edit course</a>
-            <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}/new`}>+ Add lesson</a>
-          </div>
-        )}
       </article>
     ))}
-    {courses.length === 0 && <p class="empty">No courses yet.{(user?.role ?? 0) >= 20 && <> <a href={`${COMMUNITY_PATH}/manage#classroom/new`}>Create the first course</a></>}</p>}
+    {courses.length === 0 && <p class="cm-empty">No courses yet.</p>}
   </div>
   {courses.length > 0 && <p class="count">1-{courses.length} of {courses.length}</p>}
 </CommunityLayout>
-<script>
-  document.querySelectorAll("[data-locked]").forEach((el) => {
-    el.addEventListener("click", () => {
-      const dlg = document.getElementById(`locked-${(el as HTMLElement).dataset.locked}`) as HTMLDialogElement | null;
-      dlg?.showModal();
-      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); }, { once: true });
-    });
-  });
-</script>
 
 <style>
-  .staff-bar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
-  .staff-btn { padding: 6px 2px; color: inherit; opacity:.75; text-decoration: none; font-size: 14px; font-weight: 650; } .staff-btn:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
-  .staff-btn--primary { background: #f5c518; border-color: #f5c518; color: #1c1a18; }
-  .staff-row { display: flex; gap: 14px; margin-top: 12px; font-size: 13.5px; font-weight: 650; }
-  .staff-row a { color: #2563eb; text-decoration: none; }
   .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
-  @media (max-width: 900px) { .grid { grid-template-columns: repeat(2, 1fr); } }
-  @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+  @media (max-width: 1024px) { .grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 640px) { .grid { gap: 14px; } .course { padding: 12px; } }
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
   .count { text-align: center; opacity: 0.6; font-size: 13.5px; margin-top: 22px; }
-  .course { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 14px; }
+  .course { position: relative; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 14px; }
   .cover { position: relative; display: block; aspect-ratio: 16/9; border-radius: 10px; overflow: hidden; margin-bottom: 12px; }
   .cover img, .cover__blank { width: 100%; height: 100%; max-width: none; object-fit: cover; object-position: center; display: block; background: color-mix(in srgb, currentColor 10%, transparent); }
-  .dim { filter: brightness(0.45); }
-  .cover__lock { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; font-size: 30px; background: rgba(0,0,0,0.45); }
-  .cover__lock small { font-size: 13px; font-weight: 700; margin-top: 4px; }
-  .course__title { font-size: 16.5px; font-weight: 700; color: inherit; text-decoration: none; }
+  .course__title::after { content: ""; position: absolute; inset: 0; } .course__title { font-size: 16.5px; font-weight: 700; color: inherit; text-decoration: none; }
   .course__desc { font-size: 13.5px; opacity: 0.75; line-height: 1.5; min-height: 40px; margin: 6px 0 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .bar { position: relative; height: 20px; border-radius: 999px; background: color-mix(in srgb, currentColor 10%, transparent); overflow: hidden; }
   .bar span { position: absolute; inset: 0 auto 0 0; background: #3f5244; border-radius: 999px; }
   .bar em { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-size: 11.5px; font-style: normal; font-weight: 650; mix-blend-mode: difference; color: #fff; }
-  .empty { opacity: 0.65; }
   .cover--locked { width: 100%; border: 0; padding: 0; cursor: pointer; font: inherit; }
   .course__title--btn { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; font: inherit; }
-  .locked-modal { background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 0 0 24px; width: min(440px, calc(100vw - 32px)); text-align: center; position: relative; }
-  .locked-modal::backdrop { background: rgba(20,18,16,0.55); }
-  .locked-modal img { width: 100%; max-width: none; aspect-ratio: 16/9; object-fit: cover; object-position: center; filter: brightness(0.55); display: block; }
-  .locked-modal__label { margin: 18px 24px 0; font-weight: 700; font-size: 14px; }
-  .locked-modal h2 { margin: 8px 24px 0; font-size: 21px; }
-  .locked-modal__desc { margin: 10px 24px 0; font-size: 14.5px; line-height: 1.55; opacity: 0.8; }
-  .locked-modal__cta { display: block; margin: 20px 24px 0; padding: 12px; border-radius: 8px; background: #f5c518; color: #1c1a18; font-weight: 750; font-size: 13px; letter-spacing: 0.04em; text-decoration: none; }
-  .locked-modal__close { position: absolute; top: 10px; right: 10px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(20,18,16,0.55); color: #fff; cursor: pointer; }
-  .course__gate { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, currentColor 9%, transparent); margin: 8px 0 0; }
+  .cover--locked:focus-visible, .course__title--btn:focus-visible { outline: 2px solid var(--color-highlight); outline-offset: 2px; }
 </style>

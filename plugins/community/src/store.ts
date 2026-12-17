@@ -1,8 +1,9 @@
 // The one door to community data (data layer B: plugin-owned D1 tables).
 // Astro pages and plugin routes both go through here; no SQL anywhere else.
-import { COMMUNITY_ID } from "./constants";
-import { autoJoinAllowed, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
-import { ensureSchema, type D1DatabaseLike } from "./schema";
+import { COMMUNITY_ID, isStaffRole, isAdminRole, staffRoleSql } from "./constants";
+import { autoJoinAllowed, avatarUrlFromIdentity, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
+import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
+import { normalizeRichBody } from "./portable";
 
 export const getDb = async (): Promise<D1DatabaseLike> => {
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
@@ -12,23 +13,80 @@ export const getDb = async (): Promise<D1DatabaseLike> => {
   return db;
 };
 
-export async function getCommunityBySlug(slug: string): Promise<Community | null> {
-  const db = await getDb();
-  return db
-    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default, post_min_level, comment_min_level, leaderboard_min_level FROM community WHERE slug = ?")
-    .bind(slug)
-    .first<Community>();
+/** Stage D: side effects that must not block the mutation response
+ *  (notifications, email enqueue, broadcast, mention notify) run via
+ *  the Workers execution context so the isolate stays alive for them.
+ *  Astro's Cloudflare adapter exposes it as `locals.cfContext`
+ *  (older shapes: `locals.runtime.ctx`). No context (tests, plugin
+ *  routes, local dev) falls back to fire-and-forget `void` — same
+ *  best-effort semantics these effects already had, never a throw
+ *  into the response path. */
+export type DeferFn = (promise: Promise<unknown>) => void;
+export function defer(locals: unknown, promise: Promise<unknown>): void {
+  const p = Promise.resolve(promise).catch(() => {});
+  const l = locals as {
+    cfContext?: { waitUntil?: (p: Promise<unknown>) => void };
+    runtime?: { ctx?: { waitUntil?: (p: Promise<unknown>) => void };
+      waitUntil?: (p: Promise<unknown>) => void };
+  } | null | undefined;
+  const ctx = l?.cfContext ?? l?.runtime?.ctx ?? l?.runtime;
+  try {
+    if (ctx && typeof ctx.waitUntil === "function") { ctx.waitUntil(p); return; }
+  } catch { /* context already closed: fall through to void */ }
+  void p;
+}
+export function makeDefer(locals: unknown): DeferFn {
+  return (promise) => defer(locals, promise);
 }
 
+/** Admin audit log entry. Lives in store (not members) so tiers.ts can
+ *  log entitlement grants without a tiers <-> members import cycle. */
+export async function logAdmin(actor: string, action: string, target: string, detail = "", reason = ""): Promise<void> {
+  const db = await getDb();
+  await db
+    .prepare("INSERT INTO community_admin_log (id, community_id, actor, action, target, detail, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(crypto.randomUUID(), COMMUNITY_ID, actor, action, target, detail, reason.slice(0, 500), new Date().toISOString())
+    .run();
+}
+
+/** D1 caps bound parameters (~100/query). Chunk every IN(...) list at
+ *  90 so bulk/comment queries never die at scale. */
+export const BIND_CHUNK = 90;
+export function chunkBinds<T>(items: T[], size = BIND_CHUNK): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+export async function getCommunityBySlug(slug: string): Promise<Community | null> {
+  const db = await getDb();
+  const community = await db
+    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, trial_enabled, trial_tier, trial_days, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, owner_user_id FROM community WHERE slug = ?")
+    .bind(slug)
+    .first<Community>();
+  return community ? withDerivedGate(community) : null;
+}
+export function withDerivedGate(c: Community): Community {
+  const gate = c.posting_gate ?? "first-post";
+  return { ...c, post_min_level: gate==="level2"?2:gate==="level3"?3:0,
+    moderation_default: gate==="off"?"none":"first_time" };
+}
 export interface MemberIdentity {
   id: string;
   email?: string | null;
   name?: string | null;
   role?: number;
+  // Profile photo from the auth provider. EmDash locals.user carries
+  // `avatarUrl` (Google `picture`); other spellings are read defensively
+  // by avatarUrlFromIdentity(). Every membership-door caller passes
+  // locals.user straight through, so sync happens centrally here.
+  avatarUrl?: string | null;
+  avatar_url?: string | null;
+  picture?: string | null;
+  image?: string | { src?: string | null; url?: string | null } | null;
 }
 
-export async function membershipStatus(communityId: string, userId: string): Promise<string | null> {
-  const db = await getDb();
+export async function membershipStatus(communityId: string, userId: string, dbOverride?: D1DatabaseLike): Promise<string | null> {
+  const db = dbOverride ?? (await getDb());
   const row = await db
     .prepare("SELECT status FROM community_memberships WHERE community_id = ? AND user_id = ?")
     .bind(communityId, userId)
@@ -38,57 +96,235 @@ export async function membershipStatus(communityId: string, userId: string): Pro
 
 /** P0: every member write goes through here. Staff bypass; everyone else
  *  needs an ACTIVE membership row (banned/left/non-member all blocked). */
+export async function banRecord(userId: string): Promise<{ kind: string } | null> {
+  try {
+    const db = await getDb();
+    return await db.prepare(
+      `SELECT kind FROM community_bans WHERE community_id = ? AND user_id = ?
+       AND (expires_at IS NULL OR expires_at > ?)`,
+    ).bind(COMMUNITY_ID, userId, new Date().toISOString()).first<{ kind: string }>();
+  } catch { return null; }
+}
+
 export async function assertActiveMember(user: { id: string; role?: number }): Promise<void> {
-  if ((user.role ?? 0) >= 20) return;
-  const status = await membershipStatus(COMMUNITY_ID, user.id);
+  // Stage 2: a placeholder person (provisioning not landed) writes
+  // nothing; the next request retries provisioning (readable page,
+  // write refused with a retry message — Henry §10a).
+  if (user.id.startsWith("better-auth:"))
+    throw new Error("Your account is still being set up. Try again in a moment.");
+  // A ban/removal tombstone blocks writes even for staff roles: role
+  // bypass must never resurrect a banned staff account (Contract 1).
+  const [status, ban] = await Promise.all([
+    membershipStatus(COMMUNITY_ID, user.id), banRecord(user.id),
+  ]);
+  if (ban || status === "banned")
+    throw new Error("Your membership is not active.");
+  if (isStaffRole(user.role)) return;
   if (!writeAllowed(user.role ?? 0, status))
     throw new Error("Your membership is not active.");
 }
 
-// Idempotent membership creation, gated (P0): opening a tab auto-joins
-// ONLY a public+open community. Private/invite-only requires explicitJoin
-// (the /join flow after invite validation); staff always ensure.
-// Returns the membership status, or null when no membership was created.
-// Never reactivates an existing banned/left row.
-export async function ensureMember(
-  communityId: string,
-  user: MemberIdentity,
-  opts: { explicitJoin?: boolean } = {},
-): Promise<string | null> {
-  const db = await getDb();
-  const row = await db.prepare(
-    `SELECT c.visibility, c.join_mode, m.status AS status
+// Membership lifecycle, split into four named doors (Tahap 3 §3.4).
+// Sign-in IS joining (Henry, 2026-12-17): no second JOIN GROUP
+// confirmation. A signed-in person arriving at a public, open
+// community becomes an active member automatically — the first
+// surface that composes these doors creates the row. Private or
+// invite-only communities never auto-join (explicitJoin, the /join
+// flow after invite/raid validation, is their only door); staff
+// roles are always ensured so Manage/admin surfaces work. Callers
+// compose the doors in
+// order — membershipGate, syncMemberProfile + claimOwnerIfUnset,
+// joinCommunity — passing the gate result through, so the
+// steady-state path stays ONE query and zero writes (the old single
+// function paid banRecord + 2-3 no-op writes on EVERY page render,
+// pure queue time on single-threaded D1). Never reactivates a
+// banned/left row; joinCommunity is the only membership creator.
+
+export interface MembershipSnapshot {
+  visibility: string;
+  join_mode: string;
+  owner_user_id: string | null;
+  status: string | null;
+  staff_role: number | null;
+  ban_kind: string | null;
+  profile_avatar: string | null;
+  has_profile: number;
+}
+
+export interface MembershipGateResult {
+  /** Effective status: "banned"/"removed" tombstone wins over the
+   *  membership row; null when no membership (or no community row). */
+  status: string | null;
+  /** True when a ban/removed tombstone blocks sync/claim/join.
+   *  A removed tombstone does not block an explicitJoin gate: the
+   *  join door deletes it, exactly as the old single function did. */
+  blocked: boolean;
+  snapshot: MembershipSnapshot | null;
+}
+
+/** One query for everything the steady-state path needs: membership,
+ *  ban tombstone, owner claim state, staff_role, stored avatar. */
+async function loadMembershipSnapshot(
+  db: D1DatabaseLike, communityId: string, personId: string,
+): Promise<MembershipSnapshot | null> {
+  return db.prepare(
+    `SELECT c.visibility, c.join_mode, c.owner_user_id, m.status AS status,
+            m.staff_role AS staff_role, b.kind AS ban_kind,
+            p.avatar_url AS profile_avatar, (p.user_id IS NOT NULL) AS has_profile
      FROM community c
      LEFT JOIN community_memberships m ON m.community_id = c.id AND m.user_id = ?
+     LEFT JOIN community_bans b ON b.community_id = c.id AND b.user_id = ?
+       AND (b.expires_at IS NULL OR b.expires_at > ?)
+     LEFT JOIN community_profiles p ON p.user_id = ?
      WHERE c.id = ?`,
-  ).bind(user.id, communityId).first<{ visibility: string; join_mode: string; status: string | null }>();
-  if (!row) return null;
-  const now = new Date().toISOString();
-  if (row.status) {
-    // Existing member (any status): keep staff_role/profile truthful only.
-    await Promise.all([
-      ...(user.role !== undefined
-        ? [db.prepare(
-            "UPDATE community_memberships SET staff_role = ? WHERE community_id = ? AND user_id = ? AND staff_role <> ?",
-          ).bind(user.role, communityId, user.id, user.role).run()]
-        : []),
-      db.prepare(
-        `INSERT OR IGNORE INTO community_profiles (user_id, display_name, updated_at) VALUES (?, ?, ?)`,
-      ).bind(user.id, user.name ?? "", now).run(),
-    ]);
-    return row.status;
+  ).bind(personId, personId, new Date().toISOString(), personId, communityId)
+    .first<MembershipSnapshot>();
+}
+
+function gateFromSnapshot(
+  snapshot: MembershipSnapshot | null,
+  opts: { explicitJoin?: boolean },
+): MembershipGateResult {
+  if (!snapshot) return { status: null, blocked: false, snapshot: null };
+  if (snapshot.ban_kind === "ban")
+    return { status: "banned", blocked: true, snapshot };
+  if (snapshot.ban_kind === "removed" && !opts.explicitJoin)
+    return { status: "removed", blocked: true, snapshot };
+  return { status: snapshot.status, blocked: false, snapshot };
+}
+
+/** Status + ban gate for page render. Read-only: never creates a
+ *  membership, never writes. Pass the result to the other doors so
+ *  they reuse this snapshot instead of re-querying. */
+export async function membershipGate(
+  communityId: string,
+  personId: string,
+  opts: { explicitJoin?: boolean } = {},
+): Promise<MembershipGateResult> {
+  const db = await getDb();
+  return gateFromSnapshot(
+    await loadMembershipSnapshot(db, communityId, personId), opts);
+}
+
+/** Sync the Google/provider photo into community_profiles.avatar_url
+ *  (insert for a new profile, update only on a non-empty, changed,
+ *  https-validated URL — never blank a stored photo, never touch a
+ *  member-edited display_name on conflict) and keep the legacy
+ *  staff_role mirror truthful. The mirror is not authority (Tahap 2
+ *  capability table reads the live role); it is still written because
+ *  SQL surfaces (admin counts) read it. Existing members only, and
+ *  only when something actually differs — steady state zero writes.
+ *  `gate` must come from membershipGate for the same community/person. */
+export async function syncMemberProfile(
+  communityId: string,
+  user: MemberIdentity,
+  gate?: MembershipGateResult,
+): Promise<void> {
+  if (user.id.startsWith("better-auth:")) return; // placeholder: no profile write
+  const g = gate ?? (await membershipGate(communityId, user.id));
+  const row = g.snapshot;
+  if (!row || g.blocked || !row.status) return;
+  const avatarUrl = avatarUrlFromIdentity(user);
+  const syncStaffRole = user.role !== undefined && row.staff_role !== user.role;
+  const syncProfile = !row.has_profile
+    || (avatarUrl !== "" && row.profile_avatar !== avatarUrl);
+  if (!syncStaffRole && !syncProfile) return;
+  const db = await getDb();
+  const writes: Promise<unknown>[] = [];
+  if (syncStaffRole) {
+    writes.push(db.prepare(
+      "UPDATE community_memberships SET staff_role = ? WHERE community_id = ? AND user_id = ? AND staff_role <> ?",
+    ).bind(user.role, communityId, user.id, user.role).run());
   }
-  const mayCreate = opts.explicitJoin || (user.role ?? 0) >= 20 || autoJoinAllowed(row);
-  if (!mayCreate) return null;
+  if (syncProfile) {
+    writes.push(profileUpsert(db, user, avatarUrl, new Date().toISOString()).run());
+  }
+  await Promise.all(writes);
+}
+
+function profileUpsert(
+  db: D1DatabaseLike, user: MemberIdentity, avatarUrl: string, now: string,
+) {
+  return db.prepare(
+    `INSERT INTO community_profiles (user_id, display_name, avatar_url, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       avatar_url = excluded.avatar_url, updated_at = excluded.updated_at
+     WHERE excluded.avatar_url <> ''
+       AND community_profiles.avatar_url <> excluded.avatar_url`,
+  ).bind(user.id, user.name ?? "", avatarUrl, now);
+}
+
+/** Claim explicit ownership if unset (fresh DB): first active admin
+ *  member to arrive becomes owner; atomic, never overwrites. Only
+ *  the fresh-install path — an unset owner with an existing active
+ *  admin membership, or the admin joinCommunity just created. */
+export async function claimOwnerIfUnset(
+  communityId: string,
+  user: MemberIdentity,
+  gate?: MembershipGateResult,
+): Promise<void> {
+  const g = gate ?? (await membershipGate(communityId, user.id));
+  const row = g.snapshot;
+  if (!row || g.blocked || row.status !== "active"
+    || !isAdminRole(user.role) || row.owner_user_id) return;
+  const db = await getDb();
+  await db.prepare(
+    "UPDATE community SET owner_user_id = ? WHERE id = ? AND owner_user_id IS NULL",
+  ).bind(user.id, communityId).run();
+}
+
+/** The only membership creator: sign-in auto-join for a public,
+ *  open community, the explicit /join door (invite/private/raid),
+ *  or the staff ensure. Idempotent — an existing row returns its status
+ *  untouched (sync/claim are their own doors), banned/removed return
+ *  their tombstone status, a non-member who may not create returns
+ *  null. Raid mode pauses NEW joins (existing members/staff
+ *  unaffected) unless the join door verified a Turnstile token
+ *  (Contract 4). Welcome email queued, deduped, best-effort. */
+export async function joinCommunity(
+  communityId: string,
+  user: MemberIdentity,
+  opts: { explicitJoin?: boolean; raidVerified?: boolean } = {},
+  gate?: MembershipGateResult,
+): Promise<string | null> {
+  // Stage 2: placeholder ids never become a real membership.
+  if (user.id.startsWith("better-auth:")) return null;
+  const g = gate ?? (await membershipGate(communityId, user.id, opts));
+  const row = g.snapshot;
+  if (!row) return null;
+  if (row.ban_kind === "ban") return "banned";
+  if (row.ban_kind === "removed" && !opts.explicitJoin) return "removed";
+  const mayCreate = opts.explicitJoin || isStaffRole(user.role) || autoJoinAllowed(row); // sign-in = member (public+open); invite/private stay explicit
+  if (!row.status && !mayCreate) return null;
+  const db = await getDb();
+  if (row.ban_kind === "removed" && opts.explicitJoin) {
+    await db.prepare("DELETE FROM community_bans WHERE community_id = ? AND user_id = ?")
+      .bind(communityId, user.id).run();
+  }
+  if (row.status) return row.status;
+  if (!isStaffRole(user.role) && !opts.raidVerified) {
+    const raid = await db.prepare("SELECT raid_mode FROM community WHERE id = ?")
+      .bind(communityId).first<{ raid_mode: number }>().catch(() => null);
+    if (raid?.raid_mode === 1) return "raid-paused";
+  }
+  const now = new Date().toISOString();
+  const flagged = await db.prepare(
+    "SELECT id FROM community_review_signals WHERE community_id = ? AND user_id = ? AND status = 'open' LIMIT 1",
+  ).bind(communityId, user.id).first<{ id: string }>().catch(() => null);
   await Promise.all([
     db.prepare(
-      `INSERT OR IGNORE INTO community_memberships (id, community_id, user_id, email, status, joined_at, staff_role)
-       VALUES (?, ?, ?, ?, 'active', ?, ?)`,
-    ).bind(`${communityId}:${user.id}`, communityId, user.id, user.email ?? "", now, user.role ?? 0).run(),
-    db.prepare(
-      `INSERT OR IGNORE INTO community_profiles (user_id, display_name, updated_at) VALUES (?, ?, ?)`,
-    ).bind(user.id, user.name ?? "", now).run(),
+      `INSERT OR IGNORE INTO community_memberships (id, community_id, user_id, email, status, joined_at, staff_role, evasion_review)
+       VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
+    ).bind(`${communityId}:${user.id}`, communityId, user.id, user.email ?? "", now, user.role ?? 0, flagged ? 1 : 0).run(),
+    profileUpsert(db, user, avatarUrlFromIdentity(user), now).run(),
   ]);
+  // The row just created is active; claim against that fact, not the
+  // pre-join snapshot (whose status was null).
+  await claimOwnerIfUnset(communityId, user, {
+    status: "active", blocked: false,
+    snapshot: { ...row, status: "active" },
+  });
   // Phase 2 welcome email (queued, deduped per member, best-effort).
   void import("./email").then((m) => m.sendWelcome(user)).catch(() => {});
   return "active";
@@ -101,6 +337,49 @@ export async function isMember(communityId: string, userId: string): Promise<boo
     .bind(communityId, userId)
     .first<{ x: number }>();
   return !!row;
+}
+
+
+/** Live homepage proof counts; fail-open handled by caller. */
+export async function communityProofCounts(): Promise<{members:number;courses:number;events:number}> {
+  const db = await getDb();
+  const one = async (sql: string) => (await db.prepare(sql).bind(COMMUNITY_ID).first<{n:number}>())?.n ?? 0;
+  const [members, courses, events] = await Promise.all([
+    one("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id=? AND status='active'"),
+    one("SELECT COUNT(*) AS n FROM community_courses WHERE community_id=? AND status='published'"),
+    one("SELECT COUNT(*) AS n FROM community_events WHERE community_id=? AND starts_at > datetime('now')"),
+  ]);
+  return { members, courses, events };
+}
+
+/**
+ * Live homepage proof: counts + member avatars + published course
+ * titles + next event. Public-safe fields only (display name, avatar,
+ * course/event titles) -- never emails or gated bodies. Fail-open is
+ * the caller's job; homepage must never break on community tables.
+ */
+export async function communityProof() {
+  const db = await getDb();
+  const [counts, avatars, courses, nextEvent] = await Promise.all([
+    communityProofCounts(),
+    db.prepare(
+      `SELECT COALESCE(p.display_name,'') AS display_name, COALESCE(p.avatar_url,'') AS avatar_url
+       FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id=m.user_id
+       WHERE m.community_id=? AND m.status='active' ORDER BY m.joined_at DESC LIMIT 8`,
+    ).bind(COMMUNITY_ID).all<{ display_name: string; avatar_url: string }>(),
+    db.prepare(
+      "SELECT title FROM community_courses WHERE community_id=? AND status='published' ORDER BY created_at DESC LIMIT 6",
+    ).bind(COMMUNITY_ID).all<{ title: string }>(),
+    db.prepare(
+      "SELECT title, starts_at FROM community_events WHERE community_id=? AND status='published' AND starts_at > datetime('now') ORDER BY starts_at ASC LIMIT 1",
+    ).bind(COMMUNITY_ID).first<{ title: string; starts_at: string }>(),
+  ]);
+  return {
+    ...counts,
+    avatars: avatars.results ?? [],
+    courseTitles: (courses.results ?? []).map((c) => c.title).filter(Boolean),
+    nextEvent: nextEvent ?? null,
+  };
 }
 
 export async function countMembers(communityId: string): Promise<number> {
@@ -117,63 +396,101 @@ export async function countMembers(communityId: string): Promise<number> {
 export async function getSummary(): Promise<CommunitySummary> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, visibility, cover_url, join_mode, moderation_default, post_min_level, comment_min_level, leaderboard_min_level FROM community WHERE id = ?")
+    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, trial_enabled, trial_tier, trial_days, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, owner_user_id FROM community WHERE id = ?")
     .bind(COMMUNITY_ID)
     .first<Community>();
   if (!community) throw new Error("Community is not set up yet");
+  const derived = withDerivedGate(community);
   // Members are listed through members.ts (search/filter/pagination);
   // the summary only carries counts so it stays light at any scale.
-  return { community, member_count: await countMembers(COMMUNITY_ID) };
+  return { community: derived, member_count: await countMembers(COMMUNITY_ID) };
 }
 
-export async function updateCommunity(update: CommunityUpdate): Promise<CommunitySummary> {
+export async function updateCommunity(update: CommunityUpdate, actor = "admin", reason = ""): Promise<CommunitySummary> {
   const db = await getDb();
+  const before = (await getSummary()).community as unknown as Record<string, unknown>;
+  // D7: description is rich (TipTap/Portable Text) like every other
+  // description; plain `description` is its projection for rail/meta.
+  // A save that does not touch the description (e.g. a level-gate tap
+  // resending the saved text without PT) must not flatten formatting.
+  const rich = update.description_pt === undefined && update.description === before.description
+    ? { body: update.description, body_pt: String(before.description_pt ?? "") }
+    : normalizeRichBody(update.description, update.description_pt, "admin");
   await db
     .prepare(
-      `UPDATE community SET name = ?, description = ?,
+      `UPDATE community SET name = ?, description = ?, description_pt = ?,
          visibility = COALESCE(?, visibility), cover_url = COALESCE(?, cover_url),
-         join_mode = COALESCE(?, join_mode), moderation_default = COALESCE(?, moderation_default),
-         post_min_level = COALESCE(?, post_min_level),
+         join_mode = COALESCE(?, join_mode),
+         trial_enabled = COALESCE(?, trial_enabled), trial_tier = COALESCE(?, trial_tier),
+         trial_days = COALESCE(?, trial_days),
+         quota_standard = COALESCE(?, quota_standard), quota_premium = COALESCE(?, quota_premium),
+         quota_vip = COALESCE(?, quota_vip), referral_enabled = COALESCE(?, referral_enabled),
+         referral_reward_days = COALESCE(?, referral_reward_days), watched_words = COALESCE(?, watched_words),
+         broadcast_min_interval_hours = COALESCE(?, broadcast_min_interval_hours),
          comment_min_level = COALESCE(?, comment_min_level),
          leaderboard_min_level = COALESCE(?, leaderboard_min_level),
+         posting_gate = COALESCE(?, posting_gate),
+         raid_mode = COALESCE(?, raid_mode),
+         automod_enabled = COALESCE(?, automod_enabled),
+         automod_blocked_domains = COALESCE(?, automod_blocked_domains),
+         automod_hold_shorteners = COALESCE(?, automod_hold_shorteners),
+         automod_mention_limit = COALESCE(?, automod_mention_limit),
          updated_at = ? WHERE id = ?`,
     )
     .bind(
-      update.name, update.description, update.visibility ?? null, update.cover_url ?? null,
-      update.join_mode ?? null, update.moderation_default ?? null,
-      update.post_min_level ?? null, update.comment_min_level ?? null,
+      update.name, rich.body, rich.body_pt, update.visibility ?? null, update.cover_url ?? null,
+      update.join_mode ?? null,
+      update.trial_enabled === undefined ? null : update.trial_enabled ? 1 : 0,
+      update.trial_tier ?? null, update.trial_days ?? null,
+      update.quota_standard ?? null, update.quota_premium ?? null, update.quota_vip ?? null,
+      update.referral_enabled === undefined ? null : update.referral_enabled ? 1 : 0,
+      update.referral_reward_days ?? null,
+      update.watched_words ?? null, update.broadcast_min_interval_hours ?? null,
+      update.comment_min_level ?? null,
       update.leaderboard_min_level ?? null,
+      update.posting_gate ?? null,
+      update.raid_mode === undefined ? null : update.raid_mode ? 1 : 0,
+      update.automod_enabled === undefined ? null : update.automod_enabled ? 1 : 0,
+      update.automod_blocked_domains ?? null,
+      update.automod_hold_shorteners === undefined ? null : update.automod_hold_shorteners ? 1 : 0,
+      update.automod_mention_limit ?? null,
       new Date().toISOString(), COMMUNITY_ID,
     )
     .run();
-  return getSummary();
+  const after = await getSummary();
+  const changed = Object.entries(update)
+    .filter(([k, v]) => k !== "reason" && k !== "description_pt" && v !== undefined && String(before[k] ?? "") !== String(v))
+    .map(([k, v]) => `${k}: ${String(before[k] ?? "")} -> ${String(v)}`);
+  if (changed.length) await logAdmin(actor, "settings.update", COMMUNITY_ID, changed.join("; ").slice(0, 1000), reason);
+  return after;
 }
 
-export async function railData() {
+export async function railData(knownMemberCount?: number) {
   const db = await getDb();
   const [courses, avatars, admins, members] = await Promise.all([
     db.prepare("SELECT COUNT(*) AS n FROM community_courses WHERE community_id = ? AND status = 'published'")
       .bind(COMMUNITY_ID).first<{ n: number }>(),
     db.prepare(
-      `SELECT COALESCE(p.display_name, '') AS display_name
+      `SELECT COALESCE(p.display_name, '') AS display_name,
+              COALESCE(p.avatar_url, '') AS avatar_url
        FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
        WHERE m.community_id = ? AND m.status = 'active' ORDER BY m.joined_at DESC LIMIT 8`,
-    ).bind(COMMUNITY_ID).all<{ display_name: string }>(),
+    ).bind(COMMUNITY_ID).all<{ display_name: string; avatar_url: string }>(),
     db.prepare(
       `SELECT COUNT(*) AS n FROM community_memberships m
        WHERE m.community_id = ? AND m.status = 'active'
-         AND (m.staff_role >= 20 OR m.user_id = (SELECT m2.user_id FROM community_memberships m2
-              WHERE m2.community_id = m.community_id AND m2.status = 'active'
-              ORDER BY m2.joined_at ASC LIMIT 1))`,
+         AND (${staffRoleSql("m.staff_role")} OR m.user_id = ${ownerUserIdSql("m.community_id")})`,
     ).bind(COMMUNITY_ID).first<{ n: number }>(),
-    db.prepare("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active'")
-      .bind(COMMUNITY_ID).first<{ n: number }>(),
+    knownMemberCount === undefined
+      ? db.prepare("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active'")
+          .bind(COMMUNITY_ID).first<{ n: number }>()
+      : Promise.resolve({ n: knownMemberCount }),
   ]);
   return {
     members: members?.n ?? 0,
     courses: courses?.n ?? 0,
     admins: admins?.n ?? 0,
-    avatar_names: (avatars.results ?? []).map((r) => r.display_name),
+    avatars: avatars.results ?? [],
   };
 }
 
@@ -183,19 +500,29 @@ export async function overviewStats() {
     (await db.prepare(sql).bind(...binds).first<{ n: number }>())?.n ?? 0;
   const since = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
   // All independent: one parallel wave instead of 9 sequential round trips.
-  const [tierRows, recent, log, memberCount, pendingPosts, pendingComments, courses, activeInvites, joined30d, coursesPublished, visRow] =
+  const [tierRows, recent, log, memberCount, pendingPosts, pendingComments, reportedTargets, courses, activeInvites, joined30d, coursesPublished, visRow] =
     await Promise.all([
-      db.prepare("SELECT tier, COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active' GROUP BY tier")
+      db.prepare(`SELECT ${effectiveTierSql("m.community_id", "m.user_id")} AS tier, COUNT(*) AS n
+        FROM community_memberships m WHERE m.community_id = ? AND m.status = 'active' GROUP BY tier`)
         .bind(COMMUNITY_ID).all<{ tier: string; n: number }>(),
       db.prepare(
-        `SELECT m.user_id, COALESCE(p.display_name, '') AS display_name, m.email, m.tier, m.joined_at
+        `SELECT m.user_id, COALESCE(p.display_name, '') AS display_name,
+                COALESCE(p.avatar_url, '') AS avatar_url, m.email, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier, m.joined_at
          FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
          WHERE m.community_id = ? ORDER BY m.joined_at DESC LIMIT 5`,
-      ).bind(COMMUNITY_ID).all<{ user_id: string; display_name: string; email: string; tier: string; joined_at: string }>(),
+      ).bind(COMMUNITY_ID).all<{ user_id: string; display_name: string; avatar_url: string; email: string; tier: string; joined_at: string }>(),
       adminLogPage(1, ""),
       countMembers(COMMUNITY_ID),
       one("SELECT COUNT(*) AS n FROM community_posts WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL", COMMUNITY_ID),
       one("SELECT COUNT(*) AS n FROM community_comments WHERE community_id = ? AND status = 'pending' AND deleted_at IS NULL", COMMUNITY_ID),
+      one(`SELECT COUNT(*) AS n FROM (
+             SELECT target_type, target_id FROM community_reports
+             WHERE community_id = ? AND status = 'open'
+               AND NOT (target_type = 'post' AND target_id IN
+                 (SELECT id FROM community_posts WHERE status = 'pending'))
+               AND NOT (target_type = 'comment' AND target_id IN
+                 (SELECT id FROM community_comments WHERE status = 'pending'))
+             GROUP BY target_type, target_id)`, COMMUNITY_ID),
       one("SELECT COUNT(*) AS n FROM community_courses WHERE community_id = ?", COMMUNITY_ID),
       one("SELECT COUNT(*) AS n FROM community_invites WHERE community_id = ? AND status = 'active'", COMMUNITY_ID),
       one("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND joined_at >= ?", COMMUNITY_ID, since),
@@ -204,7 +531,7 @@ export async function overviewStats() {
     ]);
   return {
     member_count: memberCount,
-    waiting: pendingPosts + pendingComments,
+    waiting: pendingPosts + pendingComments + reportedTargets,
     courses,
     courses_published: coursesPublished,
     visibility: visRow?.visibility ?? "public",
@@ -227,7 +554,7 @@ export async function adminLogPage(page = 1, actionFilter = "") {
   const total = totalRow?.n ?? 0;
   const p = Math.max(1, Math.min(page, Math.max(1, Math.ceil(total / 20))));
   const rows = await db.prepare(
-    `SELECT l.actor, l.action, l.target, l.created_at,
+    `SELECT l.actor, l.action, l.target, l.detail, l.reason, l.created_at,
        COALESCE(ap.display_name, am.email, l.actor) AS actor_name,
        COALESCE(tp.display_name, tm.email, l.target) AS target_name
      FROM community_admin_log l
@@ -240,37 +567,98 @@ export async function adminLogPage(page = 1, actionFilter = "") {
   return { entries: rows.results ?? [], total, page: p, pages: Math.max(1, Math.ceil(total / 20)) };
 }
 
-// Skool parity D: owner = earliest active member (same rule as feed crown).
-export async function communityOwner(): Promise<{ user_id: string; display_name: string } | null> {
+// Explicit owner (v14): community.owner_user_id, earliest active
+// member only as NULL fallback. Same rule as the feed crown.
+export async function communityOwner(): Promise<{ user_id: string; display_name: string; avatar_url: string } | null> {
   const db = await getDb();
   return db.prepare(
-    `SELECT m.user_id, COALESCE(p.display_name, '') AS display_name
+    `SELECT m.user_id, COALESCE(p.display_name, '') AS display_name,
+            COALESCE(p.avatar_url, '') AS avatar_url
      FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
-     WHERE m.community_id = ? AND m.status = 'active' ORDER BY m.joined_at ASC LIMIT 1`,
-  ).bind(COMMUNITY_ID).first<{ user_id: string; display_name: string }>();
+     WHERE m.community_id = ? AND m.user_id = ${ownerUserIdSql("m.community_id")}`,
+  ).bind(COMMUNITY_ID).first<{ user_id: string; display_name: string; avatar_url: string }>();
+}
+
+/** Authority owner (B2 amendment): the EXPLICIT community.owner_user_id
+ *  only, no earliest-admin fallback. Every authority check (MCP owner
+ *  gate, transfer, settings confirm) goes through here, so an unclaimed
+ *  community has NO owner instead of silently crowning the earliest
+ *  admin. Display surfaces (feed crown, member list is_owner) keep the
+ *  ownerUserIdSql fallback — a crown icon is not an authority grant. */
+export async function currentOwnerId(db?: D1DatabaseLike): Promise<string | null> {
+  const database = db ?? (await getDb());
+  const row = await database.prepare(
+    "SELECT owner_user_id FROM community WHERE id = ?",
+  ).bind(COMMUNITY_ID).first<{ owner_user_id: string | null }>();
+  return row?.owner_user_id ?? null;
+}
+
+/** Transfer ownership. Only the current owner may do this, and only
+ *  to an active member. Audited in the admin log. */
+export async function transferOwnership(
+  actorId: string, newOwnerId: string,
+): Promise<{ ok: boolean; error?: string; owner_user_id?: string }> {
+  const ownerId = await currentOwnerId();
+  if (!ownerId || actorId !== ownerId)
+    return { ok: false, error: "Only the current community owner can transfer ownership" };
+  if (newOwnerId === ownerId) return { ok: true, owner_user_id: ownerId };
+  const db = await getDb();
+  const target = await db.prepare(
+    "SELECT status, staff_role FROM community_memberships WHERE community_id = ? AND user_id = ?",
+  ).bind(COMMUNITY_ID, newOwnerId).first<{ status: string; staff_role: number }>();
+  if (!target || target.status !== "active")
+    return { ok: false, error: "New owner must be an active member" };
+  if (!isAdminRole(target.staff_role))
+    return { ok: false, error: "New owner must be an EmDash Admin (role 50)" };
+  // Guard on the owner we checked, so a concurrent transfer cannot be
+  // silently overwritten by a stale actor.
+  const res = await db.prepare(
+    `UPDATE community SET owner_user_id = ?, updated_at = ?
+     WHERE id = ? AND ${ownerUserIdSql("community.id")} = ?`,
+  ).bind(newOwnerId, new Date().toISOString(), COMMUNITY_ID, ownerId).run() as { meta?: { changes?: number } };
+  if (!res.meta?.changes) return { ok: false, error: "Ownership changed concurrently; try again" };
+  await audit(actorId, "community.transfer-owner", newOwnerId);
+  void import("./email").then(async (m) => {
+    await m.notifyMemberMandatory({ userId: newOwnerId, kind: "ownership_received",
+      subject: "You are now the community owner", body: "Ownership of the community was transferred to you." });
+    await m.notifyMemberMandatory({ userId: actorId, kind: "ownership_transferred",
+      subject: "Community ownership transferred", body: "You transferred community ownership. This is a security record." });
+  }).catch(() => {});
+  return { ok: true, owner_user_id: newOwnerId };
 }
 
 export async function viewerMembership(userId: string) {
   const db = await getDb();
   return db.prepare(
-    `SELECT tier, joined_at, status,
-       (user_id = (SELECT m2.user_id FROM community_memberships m2
-        WHERE m2.community_id = community_memberships.community_id AND m2.status = 'active'
-        ORDER BY m2.joined_at ASC LIMIT 1)) AS is_owner
+    `SELECT (CASE WHEN status = 'active'
+         THEN ${effectiveTierSql("community_memberships.community_id", "community_memberships.user_id")}
+         ELSE 'standard' END) AS tier,
+       (CASE WHEN status = 'active'
+         THEN ${effectiveTierExpirySql("community_memberships.community_id", "community_memberships.user_id")}
+         ELSE NULL END) AS tier_expires_at,
+       joined_at, status, onboarded_at, staff_role,
+       (user_id = ${ownerUserIdSql("community_memberships.community_id")}) AS is_owner
      FROM community_memberships WHERE community_id = ? AND user_id = ?`,
-  ).bind(COMMUNITY_ID, userId).first<{ tier: string; joined_at: string; status: string; is_owner: number }>();
+  ).bind(COMMUNITY_ID, userId).first<{ tier: string; tier_expires_at: string|null; joined_at: string; status: string; onboarded_at: string|null; staff_role: number; is_owner: number }>();
 }
 
-// Leave group (Settings modal): status='left' sticks because ensureMember
-// never reactivates an existing row; posts/progress are kept, tier resets.
+// Leave group (Settings modal): status='left' sticks because
+// joinCommunity never reactivates an existing row; posts/progress are kept, tier resets.
 // Owner cannot leave their own community. Rejoin is explicit via /join.
 export async function leaveCommunity(userId: string): Promise<{ ok: boolean; error?: string }> {
   const me = await viewerMembership(userId);
   if (!me || me.status !== "active") return { ok: false, error: "Not a member" };
   if (me.is_owner === 1) return { ok: false, error: "The owner cannot leave their own community" };
   const db = await getDb();
+  // Leaving ends paid access: revoke every grant, mirror back to Standard.
   await db.prepare(
-    "UPDATE community_memberships SET status = 'left', tier = 'standard' WHERE community_id = ? AND user_id = ?",
+    "UPDATE community_entitlement_grants SET revoked_at = ? WHERE community_id = ? AND user_id = ? AND revoked_at IS NULL",
+  ).bind(new Date().toISOString(), COMMUNITY_ID, userId).run();
+  await db.prepare(
+    `UPDATE community_memberships SET status = 'left', tier = 'standard', tier_expires_at = NULL,
+       pending_tier = NULL, pending_duration_days = NULL, pending_starts_at = NULL,
+       pending_price_idr = NULL, plan_price_idr = NULL, plan_duration_days = NULL
+     WHERE community_id = ? AND user_id = ?`,
   ).bind(COMMUNITY_ID, userId).run();
   return { ok: true };
 }
@@ -280,8 +668,11 @@ export async function leaveCommunity(userId: string): Promise<{ ok: boolean; err
 export async function reactivateIfLeft(userId: string): Promise<void> {
   const db = await getDb();
   await db.prepare(
-    "UPDATE community_memberships SET status = 'active', joined_at = ? WHERE community_id = ? AND user_id = ? AND status = 'left'",
-  ).bind(new Date().toISOString(), COMMUNITY_ID, userId).run();
+    `UPDATE community_memberships SET status = 'active', joined_at = ?,
+       evasion_review = CASE WHEN EXISTS (SELECT 1 FROM community_review_signals
+         WHERE community_id = ? AND user_id = ? AND status = 'open') THEN 1 ELSE evasion_review END
+     WHERE community_id = ? AND user_id = ? AND status = 'left'`,
+  ).bind(new Date().toISOString(), COMMUNITY_ID, userId, COMMUNITY_ID, userId).run();
 }
 
 // --- Critical settings guard (visibility / join mode) ---
@@ -292,19 +683,8 @@ const sha256 = async (text: string) => {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 };
 
-export async function userStaffRole(userId: string): Promise<number> {
-  const db = await getDb();
-  const row = await db.prepare(
-    "SELECT staff_role FROM community_memberships WHERE community_id = ? AND user_id = ?",
-  ).bind(COMMUNITY_ID, userId).first<{ staff_role: number }>();
-  return row?.staff_role ?? 0;
-}
-
-async function audit(actor: string, action: string, target: string) {
-  const db = await getDb();
-  await db.prepare(
-    "INSERT INTO community_admin_log (id, community_id, actor, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?, '', ?)",
-  ).bind(crypto.randomUUID(), COMMUNITY_ID, actor, action, target, new Date().toISOString()).run();
+async function audit(actor: string, action: string, target: string, reason = "") {
+  await logAdmin(actor, action, target, "", reason);
 }
 
 export async function createSettingConfirmation(
@@ -340,6 +720,11 @@ export async function applySettingConfirmation(token: string, actor: string): Pr
   const hash = await sha256(token);
   const pending = await peekSettingConfirmation(token);
   if (!pending) return null;
+  // Bound to the requester, who must still be the community owner:
+  // any other admin holding the emailed link cannot apply it, and a
+  // request made before an ownership transfer dies with the transfer.
+  if (!actor || pending.requested_by !== actor) return null;
+  if (actor !== (await currentOwnerId())) return null;
   // Atomic single-use claim: only the request that flips used_at applies.
   const claim = await db.prepare(
     `UPDATE community_setting_confirmations SET used_at = ?

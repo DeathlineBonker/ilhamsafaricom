@@ -1,38 +1,33 @@
 ---
-import StarterKit from "@tiptap/starter-kit";
-import { communityNotFound } from "../../../../../plugins/community/src/notfound";
-import Image from "@tiptap/extension-image";
-import { Table } from "@tiptap/extension-table";
-import { TableRow } from "@tiptap/extension-table-row";
-import { TableHeader } from "@tiptap/extension-table-header";
-import { TableCell } from "@tiptap/extension-table-cell";
-import { TaskList } from "@tiptap/extension-task-list";
-import { TaskItem } from "@tiptap/extension-task-item";
-import { Highlight } from "@tiptap/extension-highlight";
-import { TextAlign } from "@tiptap/extension-text-align";
-import { Youtube } from "@tiptap/extension-youtube";
-import { renderToHTMLString } from "@tiptap/static-renderer";
-import ShareButton from "../../../../components/community/ShareButton.astro";
+import BackButton from "../../../../components/community/BackButton.astro";
+import { memberSnapshot, viewerUser } from "../../../../lib/identity";
+import { communityNotFound, communityUnavailable } from "../../../../../plugins/community/src/notfound";
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
-import { COMMUNITY_PATH, COMMUNITY_SLUG, coursePath, lessonPath, modulePath } from "../../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, coursePath, lessonPath, isStaffRole } from "../../../../../plugins/community/src/constants";
 import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, mentionLocks, orderedLessons } from "../../../../../plugins/community/src/classroom";
-import { LEVEL_THRESHOLDS, canReadInside, gateLabel, resolveGate, truncateTextPreview, truncateTiptapPreview, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
-import { countMembers, ensureMember, getCommunityBySlug } from "../../../../../plugins/community/src/store";
+import { LEVEL_THRESHOLDS, canReadInside, gateLabel, resolveGate, linkify, videoEmbedUrl } from "../../../../../plugins/community/src/rules";
+import {
+  bodyExcerpt, legacyTextToPortable, parsePortableText, portableCharCount,
+  renderPortableHtml, truncatePortable,
+} from "../../../../../plugins/community/src/portable";
+import CourseBanner from "../../../../components/community/CourseBanner.astro";
+import { countMembers, getCommunityBySlug } from "../../../../../plugins/community/src/store";
 import { gateContext } from "../../../../../plugins/community/src/tiers";
-import { ResourceMention, annotateMentionLocks, collectMentions } from "../../../../../plugins/community/src/mention";
 
 const { slug, course: courseId } = Astro.params;
 if (slug !== COMMUNITY_SLUG || !courseId) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-const user = Astro.locals.user;
-const memberStatus = user && community ? await ensureMember(community.id, user) : null;
+const user = viewerUser(Astro.locals);
+const snapshot = community ? await memberSnapshot(Astro.locals, community) : null;
+const memberStatus = snapshot?.status ?? null;
 if (community && !canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const isActiveMember = snapshot?.isActiveMember ?? false;
 // Draft courses are invisible to members; staff preview them (Admin Depth B).
 const course = (await getCourse(courseId, user?.id ?? null))
-  ?? ((user?.role ?? 0) >= 20 ? await getCourseAdmin(courseId) : null);
-if (!community || !course) return communityNotFound();
-const staff = (user?.role ?? 0) >= 20;
+  ?? (isStaffRole(user?.role) ? await getCourseAdmin(courseId) : null);
+if (!community) return communityUnavailable();
+if (!course) return communityNotFound();
+const staff = isStaffRole(user?.role);
 const [memberCount, lessons, modules, ctx] = await Promise.all([
   countMembers(community.id),
   listLessons(course.id, user?.id ?? null),
@@ -57,27 +52,44 @@ const current = ordered.find((l) => l.id === wanted)
   ?? ordered[0] ?? null;
 const nav = lessonNeighbors(ordered, current?.id ?? null);
 const pct = course.lesson_count ? Math.round((course.done_count / course.lesson_count) * 100) : 0;
+const progressPrefix = current ? `Lesson ${nav.index + 1} of ${nav.total} · ` : "";
 const currentGate = current ? gateFor(current) : courseGate;
+const showLocked = !currentGate.allowed && lessons.length === 0;
+const showLayout = lessons.length > 0 || currentGate.allowed;
+// N4: lesson video is a click facade like body embeds (ED-25) --
+// no YouTube/Vimeo iframe (or its JS) until the member plays it.
+const videoEmbed = currentGate.allowed && current ? videoEmbedUrl(current.video_url) : null;
+const videoYtId = videoEmbed?.match(/youtube-nocookie\.com\/embed\/([\w-]+)/)?.[1] ?? null;
 const lessonBody = current ? await getLessonBody(current.id) : null;
+// Lesson renders from Portable Text — one source of truth (D6);
+// legacy plain body is only the pre-backfill fallback.
 let lessonHtml = "";
-let previewText = "";
-if (lessonBody?.body_json) {
-  try {
-    const doc = JSON.parse(lessonBody.body_json);
-    // Denied readers get a server-truncated preview only — full body and
-    // video URL never enter their HTML (Medium fade, leak-proof).
-    const visible = currentGate.allowed ? doc : truncateTiptapPreview(doc);
-    const locks = await mentionLocks(collectMentions(visible),
-      { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff });
-    lessonHtml = renderToHTMLString({
-      extensions: [StarterKit, Image, Table, TableRow, TableHeader, TableCell, TaskList, TaskItem, Highlight, TextAlign.configure({ types: ["heading", "paragraph"] }), Youtube, ResourceMention],
-      content: annotateMentionLocks(visible, locks),
-    });
-  } catch { lessonHtml = ""; }
+{
+  let pt = parsePortableText(lessonBody?.body_pt);
+  if (!pt && lessonBody?.body) pt = legacyTextToPortable(lessonBody.body);
+  if (pt?.length) {
+    // Denied readers get a server-truncated preview only (30% of
+    // visible chars, embeds stripped) — full body and video URL
+    // never enter their HTML (Medium fade, leak-proof).
+    const visible = currentGate.allowed
+      ? pt
+      : truncatePortable(pt, Math.max(1, Math.floor(portableCharCount(pt) * 0.3)))
+          .filter((b) => b._type !== "image" && b._type !== "youtube");
+    const mentions = visible.flatMap((b) =>
+      b._type === "block"
+        ? b.children.flatMap((c) =>
+            c._type === "mention" && c.kind
+              ? [{ kind: c.kind as string, id: c.id }] : [])
+        : []);
+    const locks = await mentionLocks(mentions,
+      { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff,
+        overrides: ctx.overrides });
+    // ED-25: YouTube facade (thumbnail link), lazy images.
+    lessonHtml = renderPortableHtml(visible, { youtube: "facade", lockedMentions: locks });
+  }
 }
-if (!currentGate.allowed && lessonBody?.body) previewText = truncateTextPreview(lessonBody.body);
 const deny = currentGate.denyReason;
-const cta = deny === "login" ? { label: "Sign up free", href: `${COMMUNITY_PATH}/join` }
+const cta = deny === "login" ? { label: "Sign in", href: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}` }
   : deny === "join" ? { label: "Join community", href: `${COMMUNITY_PATH}/join` }
   : deny === "tier:premium" ? { label: "Upgrade to Premium", href: `${COMMUNITY_PATH}/plans` }
   : deny === "tier:vip" ? { label: "Upgrade to VIP", href: `${COMMUNITY_PATH}/plans` }
@@ -94,49 +106,73 @@ const groups = [
 ---
 
 <CommunityLayout title={course.title} community={community} memberCount={memberCount}
-  isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false} description={course.description} image={course.cover_url}>
-  {!currentGate.allowed && lessons.length === 0 && (
+  isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false} focus description={bodyExcerpt(course.description, course.description_pt, 160)} image={course.cover_url}>
+  <div class="course" data-course>
+    {/* Desktop collapse preference applies before the layout below is
+        parsed, so a collapsed sidebar never flashes open. Drawer state
+        (<=1024px) is pure CSS: closed by default, no script involved. */}
+    <script is:inline>
+      try {
+        if (localStorage.getItem("sdq:course-outline-collapsed") === "1") {
+          document.currentScript.parentElement.setAttribute("data-outline-collapsed", "");
+        }
+      } catch { /* storage unavailable: sidebar simply starts open */ }
+    </script>
+    <div class="coursebar" data-coursebar>
+      <BackButton href={`${COMMUNITY_PATH}/classroom`} label="Back to Classroom" />
+      <div class="coursebar__title">
+        <strong>{course.title}</strong>
+        <small data-course-progress data-progress-prefix={progressPrefix}>{showLocked ? gateLabel(courseGate.gate) : `${progressPrefix}${pct}% complete`}</small>
+      </div>
+      {staff && (
+        <details class="staff-menu" data-staff-menu>
+          <summary aria-label="Course actions" title="Course actions">⋯</summary>
+          <div class="staff-menu__list">
+            <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}`}>Edit course</a>
+            <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}/new`}>Add lesson</a>
+            {current && <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}/${current.id}`}>Edit lesson</a>}
+          </div>
+        </details>
+      )}
+      {showLayout && (
+        <button type="button" class="outline-toggle" data-outline-toggle aria-expanded="true" aria-controls="course-outline" aria-label="Toggle course outline">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+          <span>Outline</span>
+        </button>
+      )}
+    </div>
+  <CourseBanner coverUrl={course.cover_url} locked={!courseGate.allowed}
+    gateLabel={gateLabel(courseGate.gate)}
+    description={course.description} descriptionPt={course.description_pt}
+    showDescription={!courseGate.allowed || lessons.length === 0} />
+  {showLocked && (
     <div class="locked">
-      {course.cover_url && <img src={course.cover_url} alt="" decoding="async" />}
       <p class="locked__label"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(courseGate.gate)}</p>
       <h2>{course.title}</h2>
-      <p class="desc">{course.description}</p>
       {cta && <a href={cta.href}>{cta.label.toUpperCase()}</a>}
     </div>
   )}
-  {(lessons.length > 0 || currentGate.allowed) && (
+  {showLayout && (
     <div class="layout">
-      <aside class="side">
-        <a class="back" href={`${COMMUNITY_PATH}/classroom`}>← Classroom</a>
-        <div class="side__course">
-          <h2>{course.title}</h2>
-          <button type="button" class="copy" data-copy={coursePath(course.id)}
-            aria-label={`Copy link to course ${course.title}`} title="Copy course link">🔗</button>
-          <ShareButton url={new URL(coursePath(course.id), Astro.url.origin).href} title={course.title} medium="course" />
+      <button type="button" class="outline-backdrop" data-outline-backdrop tabindex="-1" aria-hidden="true"></button>
+      <aside class="side" id="course-outline" data-outline-panel aria-label="Course outline">
+        <div class="side__head">
+          <h2>Course outline</h2>
+          <small>{course.done_count}/{course.lesson_count} done</small>
+          <button type="button" class="side__close" data-outline-close aria-label="Close course outline">×</button>
         </div>
-        {(user?.role ?? 0) >= 20 && (
-          <div class="staff-actions">
-            <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}`}>Edit course</a>
-            <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}/new`}>+ Add lesson</a>
-            {current && <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}/${current.id}`}>Edit lesson</a>}
-          </div>
-        )}
         <div class="bar" role="progressbar" aria-valuenow={pct} aria-valuemin="0" aria-valuemax="100" data-progress-bar><span style={`width:${pct}%`} data-progress-fill></span><em data-progress-pct>{pct}%</em></div>
         {groups.map((group) => group.id ? (
           <details class="group" open={group.items.some((l) => l.id === current?.id)}>
             <summary class="group__title">
               <span>{group.title}</span>
               <small>{group.items.filter((l) => l.done).length}/{group.items.length}</small>
-              <button type="button" class="copy" data-copy={modulePath(course.id, group.id)}
-                aria-label={`Copy link to module ${group.title}`} title="Copy module link">🔗</button>
             </summary>
             {group.items.map((lesson) => (
               <div class:list={["side__row", "side__row--nested", { active: current?.id === lesson.id }]}>
                 <a class="side__lesson" data-side-lesson={lesson.id} href={lessonPath(course.id, lesson.id)}>
-                  <span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}{!gateFor(lesson).allowed && <small class="side__lock">🔒 {gateLabel(gateFor(lesson).gate)}</small>}
+                  <span class="side__lesson-title"><span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}</span>{!gateFor(lesson).allowed && <small class="side__lock">🔒 {gateLabel(gateFor(lesson).gate)}</small>}
                 </a>
-                <button type="button" class="copy" data-copy={lessonPath(course.id, lesson.id)}
-                  aria-label={`Copy link to lesson ${lesson.title}`} title="Copy lesson link">🔗</button>
               </div>
             ))}
           </details>
@@ -146,39 +182,41 @@ const groups = [
             {group.items.map((lesson) => (
               <div class:list={["side__row", { active: current?.id === lesson.id }]}>
                 <a class="side__lesson" data-side-lesson={lesson.id} href={lessonPath(course.id, lesson.id)}>
-                  <span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}{!gateFor(lesson).allowed && <small class="side__lock">🔒 {gateLabel(gateFor(lesson).gate)}</small>}
+                  <span class="side__lesson-title"><span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}</span>{!gateFor(lesson).allowed && <small class="side__lock">🔒 {gateLabel(gateFor(lesson).gate)}</small>}
                 </a>
-                <button type="button" class="copy" data-copy={lessonPath(course.id, lesson.id)}
-                  aria-label={`Copy link to lesson ${lesson.title}`} title="Copy lesson link">🔗</button>
               </div>
             ))}
           </div>
         ))}
       </aside>
-      <section class="lesson">
+      <section class="lesson" data-lesson-section>
         {current ? (
           <>
             <p class="lesson__pos">Lesson {nav.index + 1} of {nav.total}</p>
             <div class="lesson__head">
               <h3>{current.title}</h3>
-              <button type="button" class="copy copy--head" data-copy={lessonPath(course.id, current.id)}
-                aria-label={`Copy link to lesson ${current.title}`} title="Copy lesson link">🔗</button>
               {currentGate.allowed && <button type="button" class:list={["done", { on: !!current.done }]} data-lesson={current.id}
                 title={current.done ? "Completed" : "Mark as done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true">✓</span><span data-done-label>{current.done ? "Completed" : "Mark as done"}</span></button>}
             </div>
-            {currentGate.allowed && videoEmbedUrl(current.video_url) && (
-              <iframe src={videoEmbedUrl(current.video_url)!} allowfullscreen loading="lazy" title={current.title}></iframe>
+            {videoEmbed && (
+              <button type="button" class="lesson-video" data-video-facade data-video-embed={videoEmbed}
+                data-video-title={current.title} aria-label={`Play video: ${current.title}`}>
+                {videoYtId && <img src={`https://i.ytimg.com/vi/${videoYtId}/hqdefault.jpg`} alt="" loading="lazy" decoding="async" width="480" height="360" />}
+                <span class="lesson-video__play" aria-hidden="true">▶</span>
+              </button>
             )}
             {currentGate.allowed ? (
               lessonHtml
-                ? <div class="body" set:html={lessonHtml} />
-                : lessonBody?.body && <div class="body plain">{lessonBody.body}</div>
+                ? <div class="body rich-body" set:html={lessonHtml} />
+                : lessonBody?.body && <div class="body plain rich-body" set:html={linkify(lessonBody.body, { youtube: true })} />
             ) : (
               <div class="gate">
-                {lessonHtml
-                  ? <div class="body gate__preview" set:html={lessonHtml} />
-                  : previewText && <div class="body plain gate__preview">{previewText}</div>}
-                <div class="gate__fade" aria-hidden="true"></div>
+                {lessonHtml && (
+                  <div class="gate__preview-wrap">
+                    <div class="body gate__preview rich-body" set:html={lessonHtml} />
+                    <div class="gate__fade" aria-hidden="true"></div>
+                  </div>
+                )}
                 <div class="gate__card">
                   <p class="gate__label">🔒 {gateLabel(currentGate.gate)}</p>
                   {deny?.startsWith("level:") && (
@@ -188,56 +226,141 @@ const groups = [
                 </div>
               </div>
             )}
+            {currentGate.allowed && (
+              <div class="done-row">
+                <button type="button" class:list={["done", { on: !!current.done }]} data-lesson={current.id}
+                  title={current.done ? "Completed" : "Mark as done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true">✓</span><span data-done-label>{current.done ? "Completed" : "Mark as done"}</span></button>
+              </div>
+            )}
             <nav class="prevnext" aria-label="Lesson navigation">
               {nav.prev ? (
                 <a class="prevnext__card" href={lessonPath(course.id, nav.prev.id)} data-prev-lesson rel="prev">
-                  <small>← Previous</small>
+                  <small>Previous</small>
                   <strong>{nav.prev.title}</strong>
                   {!gateFor(nav.prev).allowed && <span class="prevnext__lock">🔒 {gateLabel(gateFor(nav.prev).gate)}</span>}
                 </a>
               ) : <span class="prevnext__card prevnext__card--empty" aria-hidden="true"></span>}
               {nav.next ? (
                 <a class="prevnext__card prevnext__card--next" href={lessonPath(course.id, nav.next.id)} data-next-lesson rel="next">
-                  <small>Next →</small>
+                  <small>Next</small>
                   <strong>{nav.next.title}</strong>
                   {!gateFor(nav.next).allowed && <span class="prevnext__lock">🔒 {gateLabel(gateFor(nav.next).gate)}</span>}
                 </a>
               ) : (
                 <a class="prevnext__card prevnext__card--next" href={`${COMMUNITY_PATH}/classroom`}>
-                  <small>Finish →</small>
+                  <small>Finish</small>
                   <strong>Back to Classroom</strong>
                 </a>
               )}
             </nav>
           </>
-        ) : <p class="empty">No lessons yet.</p>}
+        ) : <p class="cm-empty">No lessons yet.</p>}
       </section>
     </div>
   )}
-  <p class="toast" data-copy-toast role="status" aria-live="polite" hidden>Link copied</p>
+  </div>
 </CommunityLayout>
 
 <script>
-  // Gate Stage 4: copy-link (course/module/lesson) with toast; module
-  // copy lives inside <summary>, so stop the toggle.
-  const toast = document.querySelector<HTMLElement>("[data-copy-toast]");
-  let toastTimer: ReturnType<typeof setTimeout> | undefined;
-  document.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
-      e.preventDefault(); e.stopPropagation();
-      const url = new URL(btn.dataset.copy ?? "", location.origin).href;
-      try { await navigator.clipboard.writeText(url); }
-      catch { window.prompt("Copy this link:", url); return; }
-      if (toast) {
-        toast.hidden = false;
-        clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => { toast.hidden = true; }, 2000);
-      }
-    });
+  import { api } from "../../../../../plugins/community/src/member-api";
+  // Outline: one aside, two modes. <=1024px CSS makes it a fixed drawer
+  // (closed by default, pure CSS); above that it is a sticky sidebar the
+  // toggle collapses fully, persisted in localStorage. CSS owns the
+  // breakpoint — JS asks the panel how it is positioned instead of
+  // duplicating the width, and rotating/resizing never resets a choice.
+  const courseRoot = document.querySelector<HTMLElement>("[data-course]");
+  const outlineToggle = document.querySelector<HTMLButtonElement>("[data-outline-toggle]");
+  const outlinePanel = document.querySelector<HTMLElement>("[data-outline-panel]");
+  const outlineBackdrop = document.querySelector<HTMLElement>("[data-outline-backdrop]");
+  const outlineClose = document.querySelector<HTMLButtonElement>("[data-outline-close]");
+  const staffMenu = document.querySelector<HTMLDetailsElement>("[data-staff-menu]");
+  const COLLAPSED_KEY = "sdq:course-outline-collapsed";
+  const drawerMode = () => !!outlinePanel && getComputedStyle(outlinePanel).position === "fixed";
+  const drawerOpen = () => !!courseRoot?.hasAttribute("data-outline-open");
+  let lockedScroll: { html: string; body: string } | null = null;
+  const setInert = (on: boolean) => {
+    document.querySelectorAll<HTMLElement>("[data-coursebar], [data-lesson-section]")
+      .forEach((el) => { (el as HTMLElement & { inert: boolean }).inert = on; });
+  };
+  const syncToggle = () => {
+    if (!outlineToggle || !courseRoot) return;
+    outlineToggle.setAttribute("aria-expanded", String(
+      drawerMode() ? drawerOpen() : !courseRoot.hasAttribute("data-outline-collapsed")));
+  };
+  const openDrawer = () => {
+    if (!courseRoot || !outlinePanel || drawerOpen()) return;
+    courseRoot.setAttribute("data-outline-open", "");
+    outlinePanel.setAttribute("role", "dialog");
+    outlinePanel.setAttribute("aria-modal", "true");
+    lockedScroll = { html: document.documentElement.style.overflow, body: document.body.style.overflow };
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    outlineClose?.focus();
+    setInert(true);
+    syncToggle();
+  };
+  const closeDrawer = (returnFocus = true) => {
+    if (!courseRoot || !outlinePanel || !drawerOpen()) return;
+    courseRoot.removeAttribute("data-outline-open");
+    outlinePanel.removeAttribute("role");
+    outlinePanel.removeAttribute("aria-modal");
+    setInert(false);
+    if (lockedScroll) {
+      document.documentElement.style.overflow = lockedScroll.html;
+      document.body.style.overflow = lockedScroll.body;
+      lockedScroll = null;
+    }
+    if (returnFocus) outlineToggle?.focus();
+    syncToggle();
+  };
+  outlineToggle?.addEventListener("click", () => {
+    if (!courseRoot) return;
+    if (drawerMode()) {
+      if (drawerOpen()) closeDrawer(false); else openDrawer();
+    } else {
+      const collapsed = courseRoot.toggleAttribute("data-outline-collapsed");
+      try { localStorage.setItem(COLLAPSED_KEY, collapsed ? "1" : "0"); } catch { /* ignore */ }
+      syncToggle();
+    }
   });
+  outlineBackdrop?.addEventListener("click", () => closeDrawer());
+  outlineClose?.addEventListener("click", () => closeDrawer());
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (drawerOpen()) { closeDrawer(); return; }
+      if (staffMenu?.open) {
+        staffMenu.open = false;
+        staffMenu.querySelector<HTMLElement>("summary")?.focus();
+      }
+      return;
+    }
+    // Focus trap while the drawer is open (rest of page is inert).
+    if (e.key !== "Tab" || !drawerOpen() || !outlinePanel) return;
+    const focusable = [...outlinePanel.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), summary, [tabindex]:not([tabindex="-1"])')]
+      .filter((el) => el.getClientRects().length > 0);
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    else if (!outlinePanel.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+  });
+  // Staff menu closes on outside click (it lives in the sticky bar now,
+  // so a menu left open would follow the scroll).
+  document.addEventListener("click", (e) => {
+    if (staffMenu?.open && !staffMenu.contains(e.target as Node)) staffMenu.open = false;
+  });
+  // Leaving drawer mode (rotate/resize past the breakpoint) while open:
+  // drop backdrop/inert/scroll-lock; the desktop collapse choice is kept.
+  window.addEventListener("resize", () => {
+    if (drawerOpen() && !drawerMode()) closeDrawer(false);
+    syncToggle();
+  });
+  syncToggle();
   // ←/→ lesson navigation (never while typing or with modifiers).
   document.addEventListener("keydown", (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || drawerOpen()) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
     const link = e.key === "ArrowLeft"
@@ -247,24 +370,51 @@ const groups = [
         : null;
     if (link) location.href = link.href;
   });
+  // N4 video facade: swap in the real embed only on play.
+  document.querySelectorAll<HTMLElement>("[data-video-facade]").forEach((facade) => {
+    facade.addEventListener("click", () => {
+      const embed = facade.dataset.videoEmbed;
+      if (!embed) return;
+      const frame = document.createElement("iframe");
+      frame.src = `${embed}${embed.includes("?") ? "&" : "?"}autoplay=1`;
+      frame.title = facade.dataset.videoTitle ?? "Lesson video";
+      frame.allow = "autoplay; fullscreen; picture-in-picture";
+      frame.allowFullscreen = true;
+      frame.className = "lesson-video__frame";
+      facade.replaceWith(frame);
+      frame.focus();
+    });
+  });
   document.querySelectorAll("[data-lesson]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
       if (el.disabled) return;
-      el.disabled = true;
+      // Optimistic: done state flips in the click frame, rollback on fail.
+      const wasDone = el.classList.contains("on");
+      // One state, two renders (top + bottom): paint/disable all.
+      const siblings = [...document.querySelectorAll<HTMLButtonElement>(
+        `[data-lesson="${el.dataset.lesson}"]`)];
+      const paint = (done: boolean) => {
+        for (const b of siblings) {
+          b.classList.toggle("on", done);
+          b.title = done ? "Completed" : "Mark as done";
+          const lbl = b.querySelector("[data-done-label]");
+          if (lbl) lbl.textContent = b.title;
+          b.setAttribute("aria-pressed", String(done));
+        }
+        const check = document.querySelector(`[data-side-lesson="${el.dataset.lesson}"] [data-side-check]`);
+        if (check) check.textContent = done ? "✓ " : "";
+      };
+      paint(!wasDone);
+      siblings.forEach((b) => { b.disabled = true; });
       try {
-        const res = await fetch("/api/community/feed", {
+        const res = await api("/api/community/feed", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-          body: JSON.stringify({ action: "toggle-progress", lesson_id: el.dataset.lesson }),
+                    body: JSON.stringify({ action: "toggle-progress", lesson_id: el.dataset.lesson }),
         });
-        if (!res.ok) return;
+        if (!res.ok) { paint(wasDone); return; }
         const data = await res.json() as { done: boolean; pct: number };
-        el.classList.toggle("on", data.done);
-        el.title = data.done ? "Completed" : "Mark as done";
-        const lbl = el.querySelector("[data-done-label]");
-        if (lbl) lbl.textContent = el.title;
-        el.setAttribute("aria-pressed", String(data.done));
+        paint(data.done);
         // Progress bar + % and sidebar check update in place, no reload.
         const bar = document.querySelector("[data-progress-bar]");
         const fill = document.querySelector<HTMLElement>("[data-progress-fill]");
@@ -272,12 +422,12 @@ const groups = [
         if (fill) fill.style.width = `${data.pct}%`;
         if (label) label.textContent = `${data.pct}%`;
         bar?.setAttribute("aria-valuenow", String(data.pct));
-        const check = document.querySelector(
-          `[data-side-lesson="${el.dataset.lesson}"] [data-side-check]`,
-        );
-        if (check) check.textContent = data.done ? "✓ " : "";
+        const courseProgress = document.querySelector<HTMLElement>("[data-course-progress]");
+        if (courseProgress) {
+          courseProgress.textContent = `${courseProgress.dataset.progressPrefix ?? ""}${data.pct}% complete`;
+        }
       } finally {
-        el.disabled = false;
+        siblings.forEach((b) => { b.disabled = false; });
       }
     });
   });
@@ -285,14 +435,62 @@ const groups = [
 
 <style>
   .locked { text-align: center; padding: 28px 16px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; }
-  .locked img { width: 100%; max-width: none; aspect-ratio: 16/9; object-fit: cover; object-position: center; border-radius: 10px; filter: brightness(0.5); }
-  .locked a { display: inline-block; margin-top: 12px; padding: 10px 22px; border-radius: 8px; background: #f5c518; color: #1c1a18; font-weight: 750; font-size: 13px; text-decoration: none; }
-  .layout { display: grid; grid-template-columns: 240px 1fr; gap: 28px; align-items: start; }
-  @media (max-width: 760px) { .layout { grid-template-columns: 1fr; } .lesson { order: -1; } }
-  .staff-actions { display: flex; flex-direction: column; gap: 6px; margin: 0 0 14px; font-size: 13.5px; font-weight: 650; }
-  .staff-actions a { color: #2563eb; text-decoration: none; }
+  .locked a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; margin-top: 12px; padding: 10px 22px; border-radius: 8px; background: var(--color-highlight); color: #1c1a18; font-weight: 750; font-size: 13px; text-decoration: none; }
+  /* Sticky course bar: back and outline toggle at opposite ends, so
+     they can never overlap; title truncates between them. */
+  .coursebar { position: sticky; top: 8px; z-index: var(--z-sticky, 30); display: flex; align-items: center; gap: 10px; min-height: 56px; box-sizing: border-box; margin-bottom: 16px; padding: 6px 8px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; background: var(--color-surface); box-shadow: 0 6px 20px rgb(0 0 0 / 0.06); }
+  .coursebar :global(.back-btn) { flex: none; }
+  .coursebar__title { flex: 1; min-width: 0; }
+  .coursebar__title strong, .coursebar__title small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .coursebar__title strong { font-size: 15.5px; line-height: 1.25; }
+  .coursebar__title small { font-size: 12.5px; opacity: 0.6; }
+  .outline-toggle { flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 44px; box-sizing: border-box; padding: 0 14px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; }
+  .outline-toggle:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+  .outline-toggle[aria-expanded="true"] { background: color-mix(in srgb, currentColor 9%, transparent); }
+  .outline-toggle:focus-visible, .side__close:focus-visible { outline: 2px solid var(--color-highlight); outline-offset: 2px; }
+  @media (max-width: 360px) {
+    .coursebar { gap: 6px; }
+    .outline-toggle { padding: 0 12px; }
+    .outline-toggle span { display: none; }
+  }
+  .layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 28px; align-items: start; }
+  /* Desktop: full collapse (persisted); sidebar sticks under the bar
+     (8px offset + 56px bar + 8px gap) and scrolls internally. */
+  .course[data-outline-collapsed] .layout { grid-template-columns: minmax(0, 1fr); }
+  .course[data-outline-collapsed] .side { display: none; }
+  .side { position: sticky; top: 72px; max-height: calc(100dvh - 88px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-right: 4px; box-sizing: border-box; }
+  .side__head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .side__head h2 { flex: 1; min-width: 0; font-size: 16px; margin: 0; overflow-wrap: anywhere; }
+  .side__head small { font-size: 12.5px; font-weight: 500; opacity: 0.55; white-space: nowrap; }
+  .side__close { display: none; }
+  .outline-backdrop { display: none; }
+  .staff-menu { position: relative; flex: none; width: 44px; height: 44px; }
+  .staff-menu summary { width: 44px; height: 44px; display: grid; place-items: center; cursor: pointer; list-style: none; font-size: 22px; border-radius: 50%; }
+  .staff-menu summary::-webkit-details-marker { display: none; }
+  .staff-menu summary:hover, .staff-menu summary:focus-visible { background: color-mix(in srgb, currentColor 8%, transparent); }
+  .staff-menu__list { position: absolute; right: 0; top: calc(100% + 8px); z-index: var(--z-menu, 40); width: min(220px, calc(100vw - 32px)); min-width: min(180px, calc(100vw - 32px)); max-width: calc(100vw - 32px); box-sizing: border-box; padding: 6px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; background: var(--color-surface); box-shadow: 0 12px 32px rgb(0 0 0 / 0.14); display: flex; flex-direction: column; }
+  .staff-menu__list a { min-height: 44px; display: flex; align-items: center; padding: 0 12px; border-radius: 8px; color: inherit; text-decoration: none; font-size: 14px; font-weight: 600; }
+  .staff-menu__list a:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+  /* <=1024px: the same aside becomes a left drawer, closed by default in
+     pure CSS (visibility also removes it from tab order / a11y tree). */
+  @media (max-width: 1024px) {
+    .layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+    .course[data-outline-collapsed] .side { display: block; }
+    .side { position: fixed; top: 0; bottom: 0; left: 0; z-index: var(--z-drawer, 55); width: min(320px, 86vw); max-height: none; padding: 16px; padding-top: max(16px, env(safe-area-inset-top)); padding-left: max(16px, env(safe-area-inset-left)); background: var(--color-surface); box-shadow: 16px 0 40px rgb(0 0 0 / 0.18); transform: translateX(-105%); visibility: hidden; transition: transform 240ms ease, visibility 0s linear 240ms; }
+    .course[data-outline-open] .side { transform: none; visibility: visible; transition: transform 240ms ease; }
+    .outline-backdrop { display: block; position: fixed; inset: 0; z-index: calc(var(--z-drawer, 55) - 1); border: 0; padding: 0; background: var(--scrim); opacity: 0; visibility: hidden; transition: opacity 240ms ease, visibility 0s linear 240ms; cursor: pointer; }
+    .course[data-outline-open] .outline-backdrop { opacity: 1; visibility: visible; transition: opacity 240ms ease; }
+    .side__close { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%; background: color-mix(in srgb, currentColor 8%, transparent); color: inherit; font-size: 22px; line-height: 1; cursor: pointer; }
+    .bar { margin-bottom: 12px; }
+  }
+  /* Tablet drawer is wider than phone, never narrower. */
+  @media (min-width: 641px) and (max-width: 1024px) {
+    .side { width: clamp(320px, 42vw, 360px); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .side, .outline-backdrop { transition: none; }
+  }
   .back { font-size: 13px; font-weight: 600; color: inherit; opacity: 0.6; text-decoration: none; }
-  .side h2 { font-size: 19px; margin: 10px 0; }
   .bar { position: relative; height: 20px; border-radius: 999px; background: color-mix(in srgb, currentColor 10%, transparent); overflow: hidden; margin-bottom: 16px; }
   .bar span { position: absolute; inset: 0 auto 0 0; background: #3f5244; transition: width 200ms ease; }
   @media (prefers-reduced-motion: reduce) { .bar span { transition: none; } }
@@ -303,16 +501,11 @@ const groups = [
   details.group:not([open]) .group__title::before { content: "▸"; }
   .group__title span { flex: 1; }
   .group__title small { font-weight: 500; opacity: 0.55; }
-  .side__course { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
   .side__row { display: flex; align-items: center; gap: 2px; border-radius: 8px; }
   .side__row--nested { margin-left: 18px; }
   .side__row:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
-  .side__row.active { background: #f7ecc8; color: #1c1a18; font-weight: 600; }
+  .side__row.active { background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface)); color: var(--color-text); font-weight: 600; }
   .side__lesson { flex: 1; min-width: 0; display: block; padding: 10px; color: inherit; text-decoration: none; font-size: 14px; overflow-wrap: anywhere; }
-  .copy { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; font-size: 14px; opacity: 0.55; }
-  .copy:hover, .copy:focus-visible { opacity: 1; background: color-mix(in srgb, currentColor 9%, transparent); }
-  .group__title .copy { width: 36px; height: 36px; margin: -6px -8px -6px 0; }
-  .copy--head { margin-left: auto; }
   .lesson__pos { margin: 0 0 6px; font-size: 12.5px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; opacity: 0.55; }
   .prevnext { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 28px; }
   .prevnext__card { display: flex; flex-direction: column; gap: 3px; min-height: 64px; justify-content: center; padding: 12px 16px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
@@ -321,42 +514,46 @@ const groups = [
   .prevnext__card--empty { border: 0; }
   .prevnext__card small { font-size: 12px; font-weight: 650; opacity: 0.6; }
   .prevnext__lock { font-size: 11.5px; opacity: 0.65; }
-  @media (max-width: 560px) { .prevnext { grid-template-columns: 1fr; } .prevnext__card--empty { display: none; } .lesson { padding: 18px 16px; } }
-  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 60; margin: 0; padding: 10px 18px; border-radius: 999px; background: #1c1a18; color: #fbf9f5; font-size: 13.5px; font-weight: 650; box-shadow: 0 8px 28px rgb(0 0 0 / 0.25); }
+  @media (max-width: 640px) { .prevnext { grid-template-columns: 1fr; } .prevnext__card--empty { display: none; } .lesson { padding: 18px 16px; } }
   .lesson { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 24px; min-height: 300px; }
-  .lesson__head { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
+  .lesson__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: 10px 16px; }
+  .lesson__head h3 { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
   .lesson h3 { margin: 0 0 16px; font-size: 23px; }
-  .done { flex: none; display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px 7px 8px; border-radius: 999px; border: 1.5px solid color-mix(in srgb, currentColor 35%, transparent); background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: 13.5px; font-weight: 650; }
+  .done { flex: none; display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; gap: 8px; padding: 7px 14px 7px 8px; border-radius: 999px; border: 1.5px solid color-mix(in srgb, currentColor 35%, transparent); background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: 13.5px; font-weight: 650; }
   .done__check { width: 24px; height: 24px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 45%, transparent); display: grid; place-items: center; font-size: 13px; color: color-mix(in srgb, currentColor 45%, transparent); }
   .done:hover { border-color: #3f5244; }
   .done:hover .done__check { border-color: #3f5244; color: #3f5244; }
   .done.on { background: #3f5244; border-color: #3f5244; color: #fff; }
   .done.on .done__check { border-color: #fff; background: #fff; color: #3f5244; }
-  .lesson iframe { width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 12px; margin-bottom: 16px; }
+  /* N4 facade (block, 16/9) + the swapped-in frame share geometry. */
+  .lesson-video { display: block; position: relative; width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 12px; margin: 0 0 16px; padding: 0; overflow: hidden; background: #000; cursor: pointer; }
+  .lesson-video img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .lesson-video__play { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 44px; text-shadow: 0 2px 14px rgba(0,0,0,.65); }
+  .lesson-video:focus-visible { outline: 2px solid var(--color-highlight); outline-offset: 2px; }
+  .lesson-video__frame { display: block; width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 12px; margin-bottom: 16px; background: #000; }
+  .done-row { display: flex; justify-content: flex-end; margin-top: 24px; }
+  .done-row + .prevnext { margin-top: 14px; }
   .body { line-height: 1.7; max-width: 68ch; }
-  .body a.mention-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); background: color-mix(in srgb, currentColor 7%, transparent); font-weight: 600; text-decoration: none; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: baseline; }
-  .body a.mention-chip:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
-  .body img { max-width: 100%; border-radius: 10px; }
-  .body ul { list-style: disc; padding-left: 1.4em; }
-  .body ol { list-style: decimal; padding-left: 1.4em; }
-  .body blockquote { border-left: 3px solid color-mix(in srgb, currentColor 30%, transparent); margin-left: 0; padding-left: 1em; opacity: 0.85; }
+  /* Inner typography is rich-body.css only: scoped rules here
+     never matched set:html content (no Astro cid inside). */
   .plain { white-space: pre-wrap; }
-  .empty { opacity: 0.65; }
-  .lesson .body ul[data-type="taskList"] { list-style: none; padding-left: 0; }
-  .lesson .body ul[data-type="taskList"] li { display: flex; gap: 8px; align-items: flex-start; }
-  .lesson .body ul[data-type="taskList"] li > label { margin-top: 4px; }
-  .lesson .body table { border-collapse: collapse; width: 100%; }
-  .lesson .body th, .lesson .body td { border: 1px solid rgba(127,127,127,.4); padding: 6px 10px; text-align: left; }
   .side__lock { display: block; font-size: 11.5px; opacity: 0.65; margin-top: 2px; }
   .gate { position: relative; }
   .gate__preview { max-height: 340px; overflow: hidden; }
-  .gate__fade { height: 140px; margin-top: -140px; position: relative; background: linear-gradient(to bottom, transparent, var(--color-bg, #fbf9f5)); pointer-events: none; }
+  .gate__preview-wrap { position: relative; }
+  /* Fade anchored to the preview box: a short preview can no
+     longer pull the gradient over the content above it. */
+  .gate__fade { position: absolute; left: 0; right: 0; bottom: 0; height: min(140px, 100%); background: linear-gradient(to bottom, transparent, var(--color-bg, #fbf9f5)); pointer-events: none; }
   .gate__card { text-align: center; padding: 8px 16px 20px; }
   .gate__label { font-weight: 700; margin: 0 0 12px; }
-  .gate__cta { display: inline-block; min-height: 44px; padding: 12px 26px; border-radius: 8px; background: #f5c518; color: #1c1a18; font-weight: 750; font-size: 14px; text-decoration: none; }
+  .gate__cta { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; padding: 12px 26px; border-radius: 8px; background: var(--color-highlight); color: #1c1a18; font-weight: 750; font-size: 14px; text-decoration: none; }
   .gate__xp { position: relative; height: 20px; max-width: 320px; margin: 0 auto 14px; border-radius: 999px; background: color-mix(in srgb, currentColor 10%, transparent); overflow: hidden; }
   .gate__xp span { position: absolute; inset: 0 auto 0 0; background: #3f5244; }
   .gate__xp em { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11.5px; font-style: normal; font-weight: 650; mix-blend-mode: difference; color: #fff; }
-@media(max-width:760px){.side__lesson,.group__title{min-height:44px;display:flex;align-items:center;box-sizing:border-box}.lesson h1{font-size:23px;overflow-wrap:anywhere}.body{overflow-wrap:anywhere}.body pre{overflow-x:auto}}
-button[title^="Copy"]{opacity:0}*:hover>button[title^="Copy"],button[title^="Copy"]:focus-visible{opacity:1}
+@media(max-width:1024px){.group__title{min-height:44px;display:flex;align-items:center;box-sizing:border-box}
+/* Drawer lock row: title full width, lock label below it -- never
+   a flex item squeezing the title on the same line. */
+.side__lesson{min-height:44px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;box-sizing:border-box}
+.side__lesson-title{overflow-wrap:anywhere}
+.lesson__head h3{font-size:20px;overflow-wrap:anywhere}.body{overflow-wrap:anywhere}}
 </style>

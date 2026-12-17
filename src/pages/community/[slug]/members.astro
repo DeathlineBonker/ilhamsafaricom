@@ -3,38 +3,39 @@
 // divided rows, profile popup. No Online pill: there is no presence /
 // last-active data, and we do not fake it.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { communityNotFound } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
+import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
+import Avatar from "../../../components/community/Avatar.astro";
+import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { directoryCounts, listDirectory, type DirectoryFilter } from "../../../../plugins/community/src/gamification";
 import {
   TIER_LABELS, directoryRoleLabel, levelForPoints, levelTitle, pointsToNextLevel,
   type TierSlot, canReadInside } from "../../../../plugins/community/src/rules";
-import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
-import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
+import { cacheControlFor } from "../../../../plugins/community/src/seo";
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return communityNotFound();
-const user = Astro.locals.user;
-const memberStatus = user ? await ensureMember(community.id, user) : null;
+if (!community) return communityUnavailable();
+const user = viewerUser(Astro.locals);
+Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
+const snapshot = await memberSnapshot(Astro.locals, community);
+const memberStatus = snapshot.status;
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const isActiveMember = snapshot.isActiveMember;
 const q = (Astro.url.searchParams.get("q") ?? "").slice(0, 80);
 if (q) {
-  const rl = await checkRateLimit(await getEnv(), "search", clientIp(Astro.request));
+  const rl = await checkRateLimits(await getEnv(), "search", { userId: user?.id, ip: clientIp(Astro.request) });
   if (!rl.success) return tooManyRequests(rl.retryAfter);
 }
 const filter: DirectoryFilter = Astro.url.searchParams.get("t") === "admin" ? "admins" : "members";
 const pageParam = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
 const [counts, directory] = await Promise.all([directoryCounts(), listDirectory(q, filter, pageParam)]);
 const members = directory.members;
-const total = directory.total;
-const inviteUrl = new URL(`${COMMUNITY_PATH}/join`, Astro.url.origin).href;
-const initialsOf = (name: string) =>
-  (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
-const joined = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+const joined = longDate;
 const pillHref = (t: string, page = 1) => {
   const p = new URLSearchParams();
   if (t === "admin") p.set("t", "admin");
@@ -44,10 +45,10 @@ const pillHref = (t: string, page = 1) => {
   return `${COMMUNITY_PATH}/members${s ? `?${s}` : ""}`;
 };
 const filterKey = filter === "admins" ? "admin" : "members";
-const isStaff = (user?.role ?? 0) >= 20;
+const isStaff = isStaffRole(user?.role);
 ---
 
-<CommunityLayout title="Members" community={community} memberCount={counts.members}
+<CommunityLayout viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Members" community={community} memberCount={counts.members}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="members">
   <div class="toolbar">
     <nav class="pills" aria-label="Member filters">
@@ -58,32 +59,32 @@ const isStaff = (user?.role ?? 0) >= 20;
         Admins <span>{counts.admins}</span>
       </a>
     </nav>
-    <button type="button" class="invite" data-invite={inviteUrl}>INVITE</button>
+    <button type="button" class="invite" data-settings-open="invite">INVITE</button>
   </div>
   <form class="search" method="get">
     {filter === "admins" && <input type="hidden" name="t" value="admin" />}
-    <input type="search" name="q" value={q} placeholder="Search members" aria-label="Search members" />
+    <input class="cm-input" type="search" name="q" value={q} placeholder="Search members" aria-label="Search members" />
     
     {q && <a class="clear" href={pillHref(filter === "admins" ? "admin" : "members")}>Clear</a>}
   </form>
   {members.length === 0 ? (
-    <p class="empty">{q ? `No members match "${q}".` : "No members yet."}</p>
+    <p class="cm-empty">{q ? `No members match "${q}".` : "No members yet."}</p>
   ) : (
-    <div class="card">
+    <div class="cm-card">
       {members.map((m) => {
         const label = directoryRoleLabel(m.is_owner, m.staff_role);
         return (
           <button type="button" class="row" data-member={m.user_id}>
-            <span class="avatar">{initialsOf(m.display_name)}<i>{levelForPoints(m.points)}</i></span>
+            <Avatar name={m.display_name} avatarUrl={m.avatar_url} size={46} level={levelForPoints(m.points)} />
             <span class="row__main">
               <span class="row__name">
                 <strong>{m.display_name || "Member"}</strong>
                 {label && <span class="role">{label}</span>}
-                {m.is_owner === 1 && <span title="Owner">👑</span>}
+                {m.is_owner === 1 && <span class="crown" title="Owner">👑</span>}
               </span>
               {m.bio && <span class="row__bio">{m.bio}</span>}
               <small>
-                📅 Joined {joined(m.joined_at)} · {TIER_LABELS[m.tier as TierSlot] ?? m.tier}
+                📅 Joined <time datetime={m.joined_at} title={fullDateTime(m.joined_at)}>{joined(m.joined_at)}</time> · {TIER_LABELS[m.tier as TierSlot] ?? m.tier}
                 {" "}· Level {levelForPoints(m.points)} · {m.points} points
               </small>
             </span>
@@ -92,11 +93,11 @@ const isStaff = (user?.role ?? 0) >= 20;
       })}
     </div>
   )}
-  <p class="showing">Showing {members.length} of {total} users{directory.pages > 1 && <> · Page {directory.page} of {directory.pages}</>}</p>
-  {directory.pages > 1 && (
+  <p class="showing">Showing {members.length} users{directory.page > 1 && <> · Page {directory.page}</>}</p>
+  {(directory.page > 1 || directory.hasMore) && (
     <nav class="pager" aria-label="Member pages">
-      {directory.page > 1 && <a href={pillHref(filterKey, directory.page - 1)}>← Previous</a>}
-      {directory.page < directory.pages && <a href={pillHref(filterKey, directory.page + 1)}>Next →</a>}
+      {directory.page > 1 && <a href={pillHref(filterKey, directory.page - 1)} aria-label="Previous page">‹</a>}
+      {directory.hasMore && <a href={pillHref(filterKey, directory.page + 1)} aria-label="Next page">›</a>}
     </nav>
   )}
   {members.map((m) => {
@@ -106,7 +107,7 @@ const isStaff = (user?.role ?? 0) >= 20;
     return (
       <dialog class="profile" id={`member-${m.user_id}`} aria-label={m.display_name || "Member"}>
         <form method="dialog"><button class="profile__close" aria-label="Close">✕</button></form>
-        <span class="avatar avatar--lg">{initialsOf(m.display_name)}<i>{level}</i></span>
+        <span class="profile__avatar"><Avatar name={m.display_name} avatarUrl={m.avatar_url} size={72} level={level} /></span>
         <h2>{m.display_name || "Member"}{m.is_owner === 1 && <span title="Owner"> 👑</span>}</h2>
         {label && <p class="role">{label}</p>}
         <p class="profile__level">Level {level} - {levelTitle(level)}</p>
@@ -114,7 +115,7 @@ const isStaff = (user?.role ?? 0) >= 20;
           {m.points} points{toNext !== null && <> · {toNext} {toNext === 1 ? "point" : "points"} to level up</>}
         </p>
         <p class="profile__meta">
-          {TIER_LABELS[m.tier as TierSlot] ?? m.tier} · Joined {joined(m.joined_at)}
+          {TIER_LABELS[m.tier as TierSlot] ?? m.tier} · Joined <time datetime={m.joined_at} title={fullDateTime(m.joined_at)}>{joined(m.joined_at)}</time>
         </p>
         {m.bio && <p class="profile__bio">{m.bio}</p>}
         {isStaff && (
@@ -125,6 +126,14 @@ const isStaff = (user?.role ?? 0) >= 20;
                 {(["standard", "premium", "vip"] as const).map((slot) => (
                   <option value={slot} selected={m.tier === slot}>{TIER_LABELS[slot]}</option>
                 ))}
+              </select>
+            </label>
+            <label>
+              Duration
+              <select data-tier-duration={m.user_id} aria-label="Grant duration">
+                <option value="30" selected>30 days</option>
+                <option value="365">365 days</option>
+                <option value="lifetime">Lifetime</option>
               </select>
             </label>
             <a class="profile__manage" href={`${COMMUNITY_PATH}/manage#members/${m.user_id}`}>Manage member</a>
@@ -142,11 +151,12 @@ const isStaff = (user?.role ?? 0) >= 20;
 </CommunityLayout>
 
 <script>
+  import { api } from "../../../../plugins/community/src/member-api";
   document.querySelectorAll("[data-member]").forEach((el) => {
     el.addEventListener("click", () => {
       const dlg = document.getElementById(`member-${(el as HTMLElement).dataset.member}`) as HTMLDialogElement | null;
       dlg?.showModal();
-      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); }, { once: true });
+      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
     });
   });
   document.querySelectorAll("[data-tier-assign]").forEach((el) => {
@@ -157,21 +167,48 @@ const isStaff = (user?.role ?? 0) >= 20;
       // Confirm before changing a (possibly paid) tier — a stray click on
       // this instant-apply select must not silently grant/revoke access.
       const label = sel.options[sel.selectedIndex]?.text ?? sel.value;
-      if (!window.confirm(`Change this member's tier to ${label}?`)) {
+      const durSel = document.querySelector(`[data-tier-duration="${sel.dataset.tierAssign}"]`) as HTMLSelectElement | null;
+      const durationDays = durSel?.value === "lifetime" ? null : Number(durSel?.value ?? 30);
+      const durLabel = durationDays === null ? "lifetime" : `${durationDays} days`;
+      const { confirmDialog, choiceDialog } = await import("../../../../plugins/community/src/confirm-dialog");
+      // One honest semantics, matching the server (P0-B): Standard is
+      // scheduled at the current plan's expiry by default and paid
+      // access is kept until then; ending paid access now is a
+      // separate explicit choice. A scheduled paid plan behind the
+      // current one is never silently dropped (P0-A): scheduling
+      // Standard over it is refused by the server with an
+      // explanation, and "now" says it ends that plan too.
+      let mode: "scheduled" | "immediate" = "scheduled";
+      if (sel.value === "standard") {
+        const choice = await choiceDialog({
+          title: "Move this member to Standard?",
+          body: "By default Standard is scheduled when the current paid plan expires — paid access is kept until then. If a paid plan is already scheduled after that, scheduling Standard is refused so it is not lost. Ending paid access now also ends any scheduled paid plan.",
+          confirmLabel: "Schedule at expiry",
+          altLabel: "End paid access now",
+          altDanger: true,
+        });
+        if (choice === "cancel") { sel.value = previous; return; }
+        mode = choice === "alt" ? "immediate" : "scheduled";
+      } else if (!(await confirmDialog({
+        title: `Grant ${label} for ${durLabel}?`,
+        body: "Same plan extends from its expiry; a lower plan is scheduled after the current expiry. If this would drop a scheduled paid plan, the server refuses and explains instead of overwriting it.",
+        confirmLabel: "Confirm",
+      }))) {
         sel.value = previous;
         return;
       }
       sel.disabled = true;
       try {
-        const res = await fetch("/_emdash/api/plugins/community/tiers", {
+        const res = await api("/api/community/manage/tiers", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-          body: JSON.stringify({ action: "assign", user_id: sel.dataset.tierAssign, slot: sel.value }),
+                    body: JSON.stringify({ action: "assign", user_id: sel.dataset.tierAssign, slot: sel.value, duration_days: durationDays, mode }),
         });
         const doc = (await res.json().catch(() => null)) as { success?: boolean; error?: { message?: string } } | null;
         if (!res.ok || !doc?.success) throw new Error(doc?.error?.message || `Request failed (${res.status})`);
         previous = sel.value;
-        if (status) status.textContent = "Tier updated.";
+        if (status) status.textContent = sel.value !== "standard" ? "Tier updated."
+          : mode === "immediate" ? "Paid access ended — Standard now."
+          : "Standard scheduled at the current plan's expiry.";
       } catch (e) {
         sel.value = previous;
         if (status) status.textContent = e instanceof Error ? e.message : "Could not update tier.";
@@ -179,17 +216,6 @@ const isStaff = (user?.role ?? 0) >= 20;
         sel.disabled = false;
       }
     });
-  });
-  const invite = document.querySelector<HTMLButtonElement>("[data-invite]");
-  invite?.addEventListener("click", async () => {
-    const url = invite.dataset.invite ?? "";
-    try {
-      await navigator.clipboard.writeText(url);
-      invite.textContent = "LINK COPIED";
-    } catch {
-      window.prompt("Copy your invite link:", url);
-    }
-    setTimeout(() => { invite.textContent = "INVITE"; }, 2000);
   });
 </script>
 
@@ -200,36 +226,29 @@ const isStaff = (user?.role ?? 0) >= 20;
   .pill span { opacity: 0.65; font-weight: 500; margin-left: 2px; }
   .pill--active { background: #3f5244; border-color: #3f5244; color: #fbf9f5; }
   .pill--active span { opacity: 0.8; }
-  .invite { font: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0.04em; padding: 9px 20px; border-radius: 8px; border: 0; cursor: pointer; background: #f5c518; color: #1c1a18; flex: none; }
+  .invite { font: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0.04em; padding: 9px 20px; border-radius: 8px; border: 0; cursor: pointer; background: var(--color-highlight); color: #1c1a18; flex: none; }
   .search { display: flex; gap: 8px; align-items: center; margin-bottom: 16px; }
-  .search input[type="search"] { flex: 1; min-width: 0; font: inherit; padding: 10px 14px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; }
+  .search .cm-input { flex: 1; min-width: 0; } /* input skin: .cm-input primitive (D4) */
   .search button { font: inherit; font-weight: 650; padding: 10px 18px; border-radius: 10px; border: 0; cursor: pointer; background: #3f5244; color: #fbf9f5; }
-  .clear { color: inherit; opacity: 0.7; font-size: 14px; }
-  .empty { opacity: 0.65; }
-  .card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; overflow: hidden; }
+  .clear { color: inherit; opacity: 0.7; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 6px 10px; box-sizing: border-box; flex: none; }
+  /* card border/radius: .cm-card primitive (D4) */
   .row { display: flex; gap: 14px; align-items: flex-start; width: 100%; box-sizing: border-box; text-align: left; font: inherit; color: inherit; cursor: pointer; background: none; border: 0; padding: 16px; }
   .row + .row { border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
   .row:hover { background: color-mix(in srgb, currentColor 4%, transparent); }
   .row__main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
   .row__name { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; }
-  .row__name strong { font-size: 15.5px; overflow-wrap: anywhere; }
+  .row__name strong { font-size: 15.5px; overflow-wrap: anywhere; min-width: 0; }
+  .row__name .role, .row__name .crown { flex: none; }
   .role { color: #2563eb; font-size: 13px; font-weight: 600; }
   .row__bio { font-size: 14px; opacity: 0.82; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row__main small { opacity: 0.62; font-size: 12.5px; }
+  .row__main small { opacity: 0.62; font-size: 12.5px; text-wrap: pretty; }
   .pager { display: flex; justify-content: center; gap: 18px; margin-top: 12px; font-size: 14px; font-weight: 650; }
-  .pager a { color: #2563eb; text-decoration: none; }
+  .pager a { color: #2563eb; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; box-sizing: border-box; }
   .showing { text-align: center; opacity: 0.6; font-size: 13px; margin: 16px 0 0; }
-  .avatar { position: relative; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); flex: none; }
-  .avatar i { position: absolute; right: -5px; bottom: -5px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 10.5px; font-style: normal; display: grid; place-items: center; border: 2px solid var(--color-bg, #fff); }
-  .avatar--lg { width: 72px; height: 72px; font-size: 22px; }
-  .profile { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 30px 28px; width: min(420px, calc(100vw - 32px)); position: fixed; inset: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 32px); overflow-y: auto; text-align: center; }
-  .profile::backdrop { background: rgba(20,18,16,0.55); }
-  .profile .avatar { margin: 0 auto; }
-  .profile h2 { margin: 14px 0 2px; font-size: 21px; overflow-wrap: anywhere; }
+  .profile__avatar { display: flex; justify-content: center; }
+  /* .profile dialog base: CommunityLayout (C6 dedupe) */
   .profile .role { margin: 0; }
-  .profile__level { margin: 6px 0 0; color: #2563eb; font-weight: 650; font-size: 14.5px; }
-  .profile__meta { margin: 2px 0; font-size: 13.5px; opacity: 0.72; }
-  .profile__bio { font-size: 14.5px; line-height: 1.55; }
+  .profile__meta { text-wrap: pretty; }
   .profile__stats { display: flex; margin-top: 18px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); padding-top: 14px; }
   .profile__stats span { flex: 1; }
   .profile__stats span + span { border-left: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
@@ -238,12 +257,17 @@ const isStaff = (user?.role ?? 0) >= 20;
   .profile__staff { margin-top: 18px; padding-top: 14px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); display: flex; align-items: end; justify-content: center; gap: 10px; flex-wrap: wrap; }
   .profile__staff label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 650; text-align: left; }
   .profile__staff select { font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: none; color: inherit; }
-  .profile__manage { padding: 9px 16px; border-radius: 999px; background: #f5c518; color: #1c1a18; font-size: 13.5px; font-weight: 700; text-decoration: none; }
+  .profile__manage { padding: 9px 16px; border-radius: 999px; background: var(--color-highlight); color: #1c1a18; font-size: 13.5px; font-weight: 700; text-decoration: none; }
   .profile__tier-status { flex-basis: 100%; margin: 0; font-size: 12.5px; opacity: 0.7; min-height: 1em; }
-  .profile__close { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; cursor: pointer; }
-  @media (max-width: 480px) {
+  @media (max-width: 640px) {
     .row { padding: 14px 12px; gap: 11px; }
     .invite { padding: 9px 14px; }
   }
-@media(max-width:640px){.toolbar{flex-wrap:wrap}.pill{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.invite{min-height:44px}.profile{width:calc(100vw - 24px);padding:24px 18px}.profile__close{width:44px;height:44px}.pager a{display:inline-flex;align-items:center;min-height:44px}}
+@media(max-width:640px){
+.row__bio{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow:hidden;text-overflow:ellipsis}
+.profile__staff select{font-size:16px;min-height:44px}
+.profile__staff label{flex:1 1 120px}
+.profile__manage{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}
+.toolbar{flex-wrap:wrap}.pager a{display:inline-flex;align-items:center;min-height:44px}}
+@media(max-width:1024px){.pill{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.invite{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.profile__manage{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}}
 </style>

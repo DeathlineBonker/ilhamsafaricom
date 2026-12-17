@@ -1,220 +1,918 @@
 ---
-import { linkify, relativeTime, type CommentRow } from "../../../plugins/community/src/rules";
+import { COMMUNITY_PATH, isStaffRole } from "../../../plugins/community/src/constants";
+import { displayDate, fullDateTime } from "../../../plugins/community/src/dates";
+import type { CommentRow } from "../../../plugins/community/src/rules";
+import RichBody from "./RichBody.astro";
+import Avatar from "./Avatar.astro";
 
-interface Props { comments: CommentRow[]; canComment: boolean; postId: string; viewerName?: string; viewerId?: string; viewerRole?: number; postAuthorId?: string;
-  // Gate Stage 3: set when the comment minimum level locks this viewer.
-  commentLock?: { minLevel: number; level: number; points: number; pointsToGo: number } | null }
-const { comments, canComment, postId, viewerName = "", viewerId = "", viewerRole = 0, commentLock = null, postAuthorId = "" } = Astro.props;
-const canPin = viewerId !== "" && (viewerId === postAuthorId || viewerRole >= 20);
+// Comment thread contract C1–C8 (sdq-mobile-refined-uncrowded-comment-
+// session-contract §2): 2-level Skool thread, readable mobile indent,
+// Like+Reply only in the action row (the rest in a ⋯ menu), reply-to-
+// reply with @mention, icon-send composer with a 48px exact editor,
+// collapse long reply lists, honest total + in-modal pagination,
+// liked_by_me, a11y labels. One CSS definition per selector below.
+interface Props {
+  comments: CommentRow[]; canComment: boolean; postId: string;
+  postSlug?: string; totalComments?: number; totalThreads?: number;
+  shownThreads?: number; hasMore?: boolean; commentLimit?: number;
+  commentsPage?: number; highlightCommentId?: string | null;
+  viewerName?: string; viewerAvatarUrl?: string | null; viewerId?: string;
+  viewerRole?: number; postAuthorId?: string;
+  commentLock?: { minLevel: number; level: number; points: number; pointsToGo: number } | null;
+  mentionNames?: Record<string, string | null>;
+}
+const {
+  comments, canComment, postId, postSlug = postId,
+  totalComments = comments.length, totalThreads = 0, shownThreads = 0,
+  hasMore = false, commentLimit = 20, commentsPage = 20,
+  highlightCommentId = null, viewerName = "", viewerAvatarUrl = null,
+  viewerId = "", viewerRole = 0, commentLock = null, postAuthorId = "", mentionNames,
+} = Astro.props;
+const staff = isStaffRole(viewerRole);
+const canPin = viewerId !== "" && (viewerId === postAuthorId || staff);
 const top = comments.filter((c) => !c.parent_id);
-const replies = (id: string) => comments.filter((c) => c.parent_id === id);
-const initials = (n: string) => (n || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+const repliesOf = (id: string) => comments.filter((c) => c.parent_id === id);
+const nameOf = (c: CommentRow) => c.author_name || "Member";
+// C5: threads with >4 replies show the first 3 until expanded.
+const COLLAPSE_OVER = 4;
+const COLLAPSE_SHOW = 3;
+const menuFor = (c: CommentRow, isReply: boolean) => {
+  if (c.deleted_at) return [];
+  const own = viewerId !== "" && viewerId === c.author_id;
+  const items: { action: string; label: string; danger?: boolean }[] = [];
+  if (own) items.push({ action: "edit", label: "Edit" });
+  if (!isReply && canPin)
+    items.push({ action: "pin", label: c.pinned === 1 ? "Unpin" : "Pin" });
+  if (own || staff) items.push({ action: "delete", label: "Delete", danger: true });
+  if (staff && !own) items.push({ action: "hide", label: "Hide (moderation)" });
+  if (viewerId && !own) items.push({ action: "report", label: "Report" });
+  return items;
+};
+const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg>`;
 ---
 
-<section class="comments" data-post={postId}>
-  {top.map((c) => (
-    <div class="comment">
-      <span class="comment__avatar">{initials(c.author_name)}</span>
-      <div>
-        <strong>{c.author_name || "Member"}</strong> <span class="comment__time">{relativeTime(c.created_at)}</span>{c.pinned === 1 && <span class="comment__pinned">📌 Pinned</span>}
-        <p data-raw={c.deleted_at ? "" : c.body} set:html={c.deleted_at ? "This comment was deleted." : linkify(c.body, { youtube: true })} />
-        <button type="button" class="comment__meta comment__like" data-like-comment={c.id} aria-label="Like comment"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{c.like_count}</span></button>
-        {canComment && !c.deleted_at && (
-          <button class="comment__reply" data-reply={c.id} data-reply-name={c.author_name || "Member"} type="button">Reply</button>
-        )}
-        {viewerId === c.author_id && !c.deleted_at && <button class="comment__reply" data-edit-comment={c.id} type="button">Edit</button>}
-        {(viewerId === c.author_id || viewerRole >= 20) && !c.deleted_at && <button class="comment__reply" data-delete-comment={c.id} type="button">Delete</button>}
-        {canPin && !c.deleted_at && <button class="comment__reply" data-pin-comment={c.id} data-pinned={c.pinned === 1 ? "1" : "0"} type="button">{c.pinned === 1 ? "Unpin" : "Pin"}</button>}
-        {replies(c.id).map((r) => (
-          <div class="comment comment--reply">
-            <span class="comment__avatar">{initials(r.author_name)}</span>
-            <div>
-              <strong>{r.author_name || "Member"}</strong> <span class="comment__time">{relativeTime(r.created_at)}</span>
-              <p data-raw={r.deleted_at ? "" : r.body} set:html={r.deleted_at ? "This comment was deleted." : linkify(r.body, { youtube: true })} />
-              <button type="button" class="comment__meta comment__like" data-like-comment={r.id} aria-label="Like comment"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{r.like_count}</span></button>
-              {viewerId === r.author_id && !r.deleted_at && <button class="comment__reply" data-edit-comment={r.id} type="button">Edit</button>}
-              {(viewerId === r.author_id || viewerRole >= 20) && !r.deleted_at && <button class="comment__reply" data-delete-comment={r.id} type="button">Delete</button>}
+<section
+  class="comments" data-post={postId} data-post-slug={postSlug}
+  data-community-path={COMMUNITY_PATH}
+  data-total-comments={totalComments} data-total-threads={totalThreads}
+  data-shown-threads={shownThreads} data-has-more={hasMore ? "1" : "0"}
+  data-comment-limit={commentLimit} data-comments-page={commentsPage}
+  data-highlight-comment={highlightCommentId ?? undefined}
+  data-viewer-id={viewerId} data-viewer-name={viewerName}
+  data-viewer-avatar={viewerAvatarUrl ?? undefined}
+  data-viewer-role={viewerRole} data-post-author-id={postAuthorId}
+>
+  <RichBody body="" />
+  <h3 class="comments__head" tabindex="-1">
+    <span data-comment-count>{totalComments}</span>{" "}
+    <span data-comment-word>{totalComments === 1 ? "comment" : "comments"}</span>
+  </h3>
+  {totalComments > 0 && (
+    <button type="button" class="comments__latest" data-latest-comments hidden>
+      ↓ Latest comment
+    </button>
+  )}
+  <ol class="comment-list">
+    {top.map((c) => {
+      const replies = repliesOf(c.id);
+      const collapsed = replies.length > COLLAPSE_OVER;
+      const menu = menuFor(c, false);
+      return (
+        <li class="comment" data-comment-id={c.id} id={`comment-${c.id}`}>
+          <article class="comment__row" aria-label={`Comment by ${nameOf(c)}`} tabindex="-1">
+            <Avatar name={c.author_name} avatarUrl={c.author_avatar_url} size={32} />
+            <div class="comment__main">
+              <div class="comment__bubble">
+              <p class="comment__head">
+                <strong class="comment__name">{nameOf(c)}</strong>
+                <time class="comment__time" datetime={c.created_at} title={fullDateTime(c.created_at)}>{displayDate(c.created_at)}</time>
+                {c.pinned === 1 && <span class="comment__pinned">📌 Pinned</span>}
+              </p>
+              {c.deleted_at
+                ? <p class="comment__deleted">This comment was deleted.</p>
+                : <RichBody class="comment__body" youtube="facade" body={c.body} pt={c.body_pt} raw={viewerId !== "" && viewerId === c.author_id ? c.body : undefined} rawPt={viewerId !== "" && viewerId === c.author_id ? c.body_pt : undefined} mentionNames={mentionNames} />}
+              </div>
+              {!c.deleted_at && (
+                <div class="comment__actions">
+                  <button type="button" style="min-width:44px" class:list={["comment__action", "comment__like", { "is-liked": c.liked_by_me === 1 }]}
+                    data-like-comment={c.id} aria-pressed={c.liked_by_me === 1 ? "true" : "false"}
+                    aria-label={viewerId ? `${c.liked_by_me === 1 ? "Unlike" : "Like"} ${nameOf(c)}'s comment` : `Like ${nameOf(c)}'s comment — sign in first`}>
+                    <Fragment set:html={likeSvg} />
+                    <span data-like-count hidden={c.like_count === 0}>{c.like_count}</span>
+                  </button>
+                  {canComment && (
+                    <button type="button" style="min-width:44px" class="comment__action" data-reply={c.id}
+                      data-reply-to={c.id} data-reply-name={nameOf(c)}
+                      data-reply-author-id={c.author_id} data-reply-level="top"
+                      aria-label={`Reply to ${nameOf(c)}`}>Reply</button>
+                  )}
+                  {menu.length > 0 && (
+                    <details class="comment-menu">
+                      <summary aria-label={`More actions for ${nameOf(c)}'s comment`} aria-haspopup="menu">⋯</summary>
+                      <div class="comment-menu__pop" role="menu">
+                        {menu.map((item) => (
+                          <button type="button" role="menuitem"
+                            class:list={[{ "is-danger": item.danger }]}
+                            data-menu-action={item.action} data-comment-id={c.id}
+                            data-pinned={item.action === "pin" ? (c.pinned === 1 ? "1" : "0") : undefined}
+                          >{item.label}</button>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  ))}
+          </article>
+          {replies.length > 0 && (
+            <ol class="comment-replies" data-replies-for={c.id}>
+              {replies.map((r, i) => {
+                const rMenu = menuFor(r, true);
+                return (
+                  <li class="comment comment--reply" data-comment-id={r.id}
+                    id={`comment-${r.id}`} hidden={collapsed && i >= COLLAPSE_SHOW}>
+                    <article class="comment__row" aria-label={`Reply by ${nameOf(r)}`} tabindex="-1">
+                      <Avatar name={r.author_name} avatarUrl={r.author_avatar_url} size={28} />
+                      <div class="comment__main">
+                        <div class="comment__bubble">
+                        <p class="comment__head">
+                          <strong class="comment__name">{nameOf(r)}</strong>
+                          <time class="comment__time" datetime={r.created_at} title={fullDateTime(r.created_at)}>{displayDate(r.created_at)}</time>
+                        </p>
+                        {r.deleted_at
+                          ? <p class="comment__deleted">This comment was deleted.</p>
+                          : <RichBody class="comment__body" youtube="facade" body={r.body} pt={r.body_pt} raw={viewerId !== "" && viewerId === r.author_id ? r.body : undefined} rawPt={viewerId !== "" && viewerId === r.author_id ? r.body_pt : undefined} mentionNames={mentionNames} />}
+                        </div>
+                        {!r.deleted_at && (
+                          <div class="comment__actions">
+                            <button type="button" style="min-width:44px" class:list={["comment__action", "comment__like", { "is-liked": r.liked_by_me === 1 }]}
+                              data-like-comment={r.id} aria-pressed={r.liked_by_me === 1 ? "true" : "false"}
+                              aria-label={viewerId ? `${r.liked_by_me === 1 ? "Unlike" : "Like"} ${nameOf(r)}'s reply` : `Like ${nameOf(r)}'s reply — sign in first`}>
+                              <Fragment set:html={likeSvg} />
+                              <span data-like-count hidden={r.like_count === 0}>{r.like_count}</span>
+                            </button>
+                            {canComment && (
+                              <button type="button" style="min-width:44px" class="comment__action" data-reply={c.id}
+                                data-reply-to={r.id} data-reply-name={nameOf(r)}
+                                data-reply-author-id={r.author_id} data-reply-level="reply"
+                                aria-label={`Reply to ${nameOf(r)}`}>Reply</button>
+                            )}
+                            {rMenu.length > 0 && (
+                              <details class="comment-menu">
+                                <summary aria-label={`More actions for ${nameOf(r)}'s reply`} aria-haspopup="menu">⋯</summary>
+                                <div class="comment-menu__pop" role="menu">
+                                  {rMenu.map((item) => (
+                                    <button type="button" role="menuitem"
+                                      class:list={[{ "is-danger": item.danger }]}
+                                      data-menu-action={item.action} data-comment-id={r.id}
+                                    >{item.label}</button>
+                                  ))}
+                                </div>
+                              </details>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </article>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+          {collapsed && (
+            <button type="button" class="comment__more-replies" data-more-replies={c.id}
+              aria-expanded="false">
+              Show {replies.length - COLLAPSE_SHOW} more replies
+            </button>
+          )}
+        </li>
+      );
+    })}
+  </ol>
+  {hasMore && (
+    <button type="button" class="comments__more" data-more-comments>
+      Show more comments
+      <span class="comments__more-meta">({shownThreads} of {totalThreads} threads)</span>
+    </button>
+  )}
   {commentLock && (
     <section class="level-cta">
       <p><strong>Reach Level {commentLock.minLevel} to comment</strong> — you are Level {commentLock.level} with {commentLock.points} points, {commentLock.pointsToGo} to go.</p>
-      <p class="level-cta__actions"><a href="/community/sdq/quests">Do a quest</a><a href="/community/sdq/leaderboard">See levels</a></p>
+      <p class="level-cta__actions"><a href={`${COMMUNITY_PATH}/quests`}>Do a quest</a><a href={`${COMMUNITY_PATH}/leaderboard`}>See levels</a></p>
     </section>
   )}
   {canComment && (
     <form id="comment-form" data-post={postId} data-viewer={viewerName}>
       <input type="hidden" name="parent_id" />
-      <div data-wys data-name="body" data-enter-send data-hint data-label="Write a comment" data-placeholder="Write a comment — type / for commands, Enter to send"></div>
-      <span class="replying" hidden>Replying to <span class="replying__name"></span> <button type="button" id="reply-cancel">Cancel</button></span><button type="submit">Comment</button>
-      <span class="form-note" hidden></span>
+      <input type="hidden" name="reply_to_id" />
+      <span class="replying" hidden>
+        Replying to <strong class="replying__name"></strong>
+        <button type="button" id="reply-cancel" aria-label="Cancel reply">Cancel</button>
+      </span>
+      <span class="comment-form__avatar">
+        <Avatar name={viewerName || "You"} avatarUrl={viewerAvatarUrl} size={28} />
+      </span>
+      <div data-wys data-name="body" data-surface="comment" data-content-id={postId}
+        data-enter-send data-label="Write a comment"
+        data-placeholder="Write a comment…"></div>
+      <button type="submit" class="comment-form__send" aria-label="Send comment">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+      </button>
+      <span class="form-note" hidden role="status"></span>
     </form>
   )}
+  <span class="comments__live" aria-live="polite"></span>
 </section>
 
 <script>
-  import { initWysiwyg } from "../../../plugins/community/src/wysiwyg";
-  const form = document.getElementById("comment-form") as HTMLFormElement | null;
-  document.querySelectorAll("[data-reply]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (!form) return;
-      (form.elements.namedItem("parent_id") as HTMLInputElement).value =
-        (btn as HTMLElement).dataset.reply ?? "";
-      form.dataset.parent = (btn as HTMLElement).dataset.reply ?? "";
-      (form.querySelector(".replying") as HTMLElement).hidden = false;
-      (form.querySelector(".replying__name") as HTMLElement).textContent = (btn as HTMLElement).dataset.replyName ?? "";
-      editor?.focus();
-    });
-  });
-  document.getElementById("reply-cancel")?.addEventListener("click", () => {
-    if (!form) return;
-    (form.elements.namedItem("parent_id") as HTMLInputElement).value = "";
-    delete form.dataset.parent;
-    (form.querySelector(".replying") as HTMLElement).hidden = true;
-  });
-  document.querySelectorAll("[data-like-comment]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const el = btn as HTMLButtonElement;
-      if (el.disabled) return;
-      el.disabled = true;
-      const res = await fetch("/api/community/feed", {
-        method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "toggle-like", target_type: "comment", target_id: el.dataset.likeComment }),
-      });
-      const out = (await res.json().catch(() => null)) as { like_count?: number } | null;
-      if (res.ok && out) (el.querySelector("span") as HTMLElement).textContent = String(out.like_count);
-      el.disabled = false;
-    });
-  });
-  const editorEl = form?.querySelector("[data-wys]") as HTMLElement | null;
-  const editor = editorEl ? initWysiwyg(editorEl) : null;
-  let sending = false;
-  form?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (sending) return;
-    sending = true;
-    const submitBtn = form.querySelector("button[type=submit]") as HTMLButtonElement;
-    submitBtn.disabled = true;
-    const data = new FormData(form);
-    const note = form.querySelector(".form-note") as HTMLElement;
-    const res = await fetch("/api/community/feed", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-      body: JSON.stringify({
-        action: "create-comment",
-        post_id: form.dataset.post,
-        parent_id: data.get("parent_id") || undefined,
-        body: editor?.getText() ?? data.get("body"),
-      }),
-    });
-    const out = (await res.json().catch(() => ({}))) as { status?: string; error?: string };
-    if (res.ok && out.status === "published") {
-      const div = document.createElement("div");
-      div.className = form.dataset.parent ? "comment comment--reply" : "comment";
-      const who = document.createElement("strong");
-      who.textContent = form.dataset.viewer || "You";
-      const para = document.createElement("p");
-      para.textContent = editor?.getText() ?? String(data.get("body") ?? "");
-      const inner = document.createElement("div");
-      inner.appendChild(who); inner.appendChild(para);
-      div.appendChild(inner);
-      const parentBtn = form.dataset.parent
-        ? document.querySelector(`[data-reply="${form.dataset.parent}"]`) : null;
-      const parentEl = parentBtn?.closest(".comment")?.querySelector(":scope > div");
-      if (parentEl) parentEl.appendChild(div);
-      else form.parentNode?.insertBefore(div, form);
-      form.reset(); editor?.clear();
-      delete form.dataset.parent;
-      (form.querySelector(".replying") as HTMLElement).hidden = true;
-    } else {
-      note.hidden = false;
-      note.textContent = res.ok ? "Waiting for approval." : (out.error ?? "Failed.");
-      if (res.ok) { form.reset(); editor?.clear(); }
-    }
-    sending = false;
-    submitBtn.disabled = false;
-  });
+  import { initEditor } from "../../../plugins/community/src/editor-loader";
+  import type { Wysiwyg } from "../../../plugins/community/src/wysiwyg";
+  import { actionFeedback, reportWithReason } from "../../../plugins/community/src/postcard-actions";
+  import { renderBodyHtml } from "../../../plugins/community/src/portable";
+  import { api as memberApi, feedApi } from "../../../plugins/community/src/member-api";
+  import { clearMenuPosition, placeMenu } from "../../../plugins/community/src/menu-position";
+  import { pushEscape } from "../../../plugins/community/src/escape-stack";
 
-  document.querySelectorAll("[data-pin-comment]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const el = btn as HTMLButtonElement;
-      if (el.disabled) return;
-      el.disabled = true;
-      const res = await fetch("/api/community/feed", { method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "pin-comment", post_id: form?.dataset.post ?? document.querySelector("[data-post]")?.getAttribute("data-post"),
-          comment_id: el.dataset.pinned === "1" ? null : el.dataset.pinComment }) });
-      if (res.ok) location.reload(); else el.disabled = false;
+  // Perf Stage A/B + C1–C8: delegated once, optimistic, zero reload.
+  // Fragment scripts load a single time; document listeners + a
+  // MutationObserver serve every post opened afterwards.
+  const w = window as unknown as { __cmCommentsBound?: boolean };
+  if (!w.__cmCommentsBound) {
+    w.__cmCommentsBound = true;
+    const editors = new WeakMap<HTMLElement, Wysiwyg>();
+    const api = feedApi;
+    const invalidate = () => document.dispatchEvent(new CustomEvent("cm:post-invalidate"));
+    const LIKE_SVG = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg>`;
+
+    const sectionOf = (el: Element | null) =>
+      el?.closest<HTMLElement>(".comments") ?? null;
+    const announce = (section: HTMLElement | null, msg: string) => {
+      const live = section?.querySelector(".comments__live");
+      if (live) { live.textContent = ""; requestAnimationFrame(() => { live.textContent = msg; }); }
+    };
+    const bumpCount = (section: HTMLElement | null, delta: number) => {
+      if (!section) return;
+      const total = Math.max(0, Number(section.dataset.totalComments ?? 0) + delta);
+      section.dataset.totalComments = String(total);
+      const count = section.querySelector("[data-comment-count]");
+      const word = section.querySelector("[data-comment-word]");
+      if (count) count.textContent = String(total);
+      if (word) word.textContent = total === 1 ? "comment" : "comments";
+      const slug = section.dataset.postSlug;
+      if (slug) document.querySelectorAll<HTMLElement>(`article.post[data-post-href$="/feed/${CSS.escape(slug)}"]`).forEach((card) => {
+        const el = card.querySelector("[data-card-comment-count]");
+        if (el) el.textContent = String(total);
+        const last = card.querySelector<HTMLElement>("[data-card-last-comment]");
+        if (last && delta > 0) last.innerHTML = `New comment <time datetime="${new Date().toISOString()}">just now</time>`;
+      });
+    };
+    // Astro scoped styles key on data-astro-cid-*; client-built nodes
+    // must carry the section's cid or they render unstyled.
+    const stampCid = (root: HTMLElement, section: HTMLElement) => {
+      const attr = [...section.attributes].find((a) => a.name.startsWith("data-astro-cid"));
+      if (!attr) return;
+      root.setAttribute(attr.name, attr.value);
+      root.querySelectorAll("*").forEach((el) => el.setAttribute(attr.name, attr.value));
+    };
+    const initialsOf = (name: string) =>
+      (name || "?").split(" ").map((p) => p[0]).filter(Boolean).slice(0, 2).join("").toUpperCase() || "?";
+
+    // C7: one shared builder for optimistic nodes — full markup
+    // (avatar, actions, ⋯ menu), never the old naked name+body node.
+    const buildCommentNode = (section: HTMLElement, opts: {
+      id: string; isReply: boolean; rootId: string; bodyText: string; bodyPt: string;
+    }): { li: HTMLLIElement; body: HTMLElement } => {
+      const name = section.dataset.viewerName || "You";
+      const viewerId = section.dataset.viewerId ?? "";
+      const li = document.createElement("li");
+      li.className = opts.isReply ? "comment comment--reply" : "comment";
+      li.dataset.commentId = opts.id;
+      li.id = `comment-${opts.id}`;
+      const size = opts.isReply ? 28 : 32;
+      const avatar = document.createElement("span");
+      avatar.className = "cavatar";
+      avatar.setAttribute("aria-hidden", "true");
+      // Avatar.astro scoped styles don't reach client-built nodes;
+      // carry the critical geometry inline.
+      avatar.style.cssText = `width:${size}px;height:${size}px;font-size:${Math.max(8, Math.round(size * 0.34))}px;position:relative;display:grid;place-items:center;border-radius:50%;font-weight:700;line-height:1;background:color-mix(in srgb,currentColor 12%,transparent);flex:none;box-sizing:border-box`;
+      avatar.textContent = initialsOf(name);
+      const avatarUrl = section.dataset.viewerAvatar;
+      if (avatarUrl && avatarUrl.startsWith("https://")) {
+        const img = document.createElement("img");
+        img.src = avatarUrl; img.alt = ""; img.width = size; img.height = size;
+        img.loading = "lazy"; img.referrerPolicy = "no-referrer";
+        img.style.cssText = "position:absolute;inset:0;width:100%;height:100%;max-width:none;border-radius:50%;object-fit:cover;display:block";
+        img.addEventListener("error", () => img.remove());
+        avatar.appendChild(img);
+      }
+      const head = document.createElement("p");
+      head.className = "comment__head";
+      const strong = document.createElement("strong");
+      strong.className = "comment__name"; strong.textContent = name;
+      const time = document.createElement("time");
+      time.className = "comment__time";
+      time.dateTime = new Date().toISOString(); time.textContent = "just now";
+      head.appendChild(strong); head.appendChild(time);
+      const body = document.createElement("div");
+      body.className = "rich-body comment__body";
+      body.dataset.raw = opts.bodyText; body.dataset.rawPt = opts.bodyPt;
+      body.innerHTML = renderBodyHtml(opts.bodyText, opts.bodyPt);
+      const actions = document.createElement("div");
+      actions.className = "comment__actions";
+      const like = document.createElement("button");
+      like.type = "button"; like.className = "comment__action comment__like";
+      like.style.minWidth = "44px";
+      like.dataset.likeComment = opts.id;
+      like.setAttribute("aria-pressed", "false");
+      like.setAttribute("aria-label", `Like ${name}'s ${opts.isReply ? "reply" : "comment"}`);
+      like.innerHTML = `${LIKE_SVG}<span data-like-count hidden>0</span>`;
+      const reply = document.createElement("button");
+      reply.type = "button"; reply.className = "comment__action";
+      reply.style.minWidth = "44px";
+      reply.dataset.reply = opts.isReply ? opts.rootId : opts.id;
+      reply.dataset.replyTo = opts.id;
+      reply.dataset.replyName = name;
+      reply.dataset.replyAuthorId = viewerId;
+      reply.dataset.replyLevel = opts.isReply ? "reply" : "top";
+      reply.setAttribute("aria-label", `Reply to ${name}`);
+      reply.textContent = "Reply";
+      const menu = document.createElement("details");
+      menu.className = "comment-menu";
+      const summary = document.createElement("summary");
+      summary.setAttribute("aria-label",
+        `More actions for ${name}'s ${opts.isReply ? "reply" : "comment"}`);
+      summary.setAttribute("aria-haspopup", "menu");
+      summary.textContent = "⋯";
+      const pop = document.createElement("div");
+      pop.className = "comment-menu__pop"; pop.setAttribute("role", "menu");
+      for (const [action, label] of [["edit", "Edit"], ["delete", "Delete"]] as const) {
+        const item = document.createElement("button");
+        item.type = "button"; item.setAttribute("role", "menuitem");
+        if (action === "delete") item.className = "is-danger";
+        item.dataset.menuAction = action; item.dataset.commentId = opts.id;
+        item.textContent = label;
+        pop.appendChild(item);
+      }
+      menu.appendChild(summary); menu.appendChild(pop);
+      actions.appendChild(like); actions.appendChild(reply); actions.appendChild(menu);
+      const bubble = document.createElement("div");
+      bubble.className = "comment__bubble";
+      bubble.appendChild(head); bubble.appendChild(body);
+      const main = document.createElement("div");
+      main.className = "comment__main";
+      main.appendChild(bubble); main.appendChild(actions);
+      const article = document.createElement("article");
+      article.className = "comment__row"; article.tabIndex = -1;
+      article.setAttribute("aria-label", `${opts.isReply ? "Reply" : "Comment"} by ${name}`);
+      article.appendChild(avatar); article.appendChild(main);
+      li.appendChild(article);
+      stampCid(li, section);
+      return { li, body };
+    };
+    const retargetNode = (li: HTMLElement, id: string, rootId: string) => {
+      li.dataset.commentId = id;
+      li.id = `comment-${id}`;
+      li.querySelectorAll<HTMLElement>("[data-like-comment]")
+        .forEach((el) => { el.dataset.likeComment = id; });
+      li.querySelectorAll<HTMLElement>("[data-menu-action]")
+        .forEach((el) => { el.dataset.commentId = id; });
+      const reply = li.querySelector<HTMLElement>("[data-reply]");
+      if (reply) { reply.dataset.replyTo = id; if (reply.dataset.replyLevel === "top") reply.dataset.reply = id; else reply.dataset.reply = rootId; }
+    };
+    const highlightNode = (li: HTMLElement) => {
+      li.classList.remove("is-highlight");
+      void li.offsetWidth;
+      li.classList.add("is-highlight");
+      li.scrollIntoView({ block: "center", behavior: "smooth" });
+      setTimeout(() => li.classList.remove("is-highlight"), 2600);
+    };
+    const expandThread = (li: HTMLElement) => {
+      li.querySelectorAll<HTMLElement>(".comment-replies > li[hidden]")
+        .forEach((r) => { r.hidden = false; });
+      const btn = li.querySelector<HTMLButtonElement>("[data-more-replies]");
+      if (btn) { btn.setAttribute("aria-expanded", "true"); btn.textContent = "Show fewer replies"; }
+    };
+
+    const ensureEditor = async (form: HTMLFormElement) => {
+      const el = form.querySelector<HTMLElement>("[data-wys]");
+      if (!el) return null;
+      let editor = editors.get(el) ?? null;
+      if (!editor) { editor = await initEditor(el).catch(() => null); if (editor) editors.set(el, editor); }
+      return editor;
+    };
+    let replyEscape: (() => void) | null = null;
+    const clearReply = (form: HTMLFormElement) => {
+      (form.elements.namedItem("parent_id") as HTMLInputElement).value = "";
+      (form.elements.namedItem("reply_to_id") as HTMLInputElement).value = "";
+      delete form.dataset.parent;
+      delete form.dataset.replyTo;
+      (form.querySelector(".replying") as HTMLElement).hidden = true;
+      (form.querySelector(".replying__name") as HTMLElement).textContent = "";
+      replyEscape?.(); replyEscape = null;
+    };
+
+    // ⋯ menu: place fixed (escapes clipping), layered Escape, focus
+    // returns to the summary on close (C8).
+    let menuEscape: (() => void) | null = null;
+    const closeMenus = (except?: HTMLDetailsElement) => {
+      document.querySelectorAll<HTMLDetailsElement>(".comment-menu[open]")
+        .forEach((m) => { if (m !== except) m.open = false; });
+    };
+    document.addEventListener("toggle", (e) => {
+      const menu = e.target as HTMLDetailsElement;
+      if (!menu.classList?.contains("comment-menu")) return;
+      const pop = menu.querySelector<HTMLElement>(".comment-menu__pop");
+      const summary = menu.querySelector<HTMLElement>("summary");
+      if (!pop || !summary) return;
+      if (menu.open) {
+        closeMenus(menu);
+        // Lift content-visibility containment or the fixed popover
+        // clips to the comment box (paint containment).
+        const host = menu.closest<HTMLElement>(".comment-list > li.comment");
+        if (host) host.style.contentVisibility = "visible";
+        placeMenu(summary, pop, "end");
+        menuEscape?.();
+        menuEscape = pushEscape(() => {
+          if (!menu.open) return false;
+          menu.open = false;
+          summary.focus();
+        });
+      } else {
+        clearMenuPosition(pop);
+        const host = menu.closest<HTMLElement>(".comment-list > li.comment");
+        if (host) host.style.contentVisibility = "";
+        menuEscape?.(); menuEscape = null;
+      }
+    }, true);
+
+    const loadMoreComments = async (section: HTMLElement): Promise<boolean> => {
+      const btn = section.querySelector<HTMLButtonElement>("[data-more-comments]");
+      if (section.dataset.hasMore !== "1" || section.dataset.loadingMore) return false;
+      section.dataset.loadingMore = "1";
+      if (btn) btn.disabled = true;
+      try {
+        const limit = Number(section.dataset.commentLimit ?? 20)
+          + Number(section.dataset.commentsPage ?? 20);
+        const base = section.dataset.communityPath ?? "";
+        const slug = section.dataset.postSlug ?? "";
+        const res = await fetch(
+          `${base}?post=${encodeURIComponent(slug)}&partial=1&comments=${limit}`,
+          { headers: { "X-Partial": "post" } });
+        if (!res.ok) throw new Error("partial failed");
+        const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+        const fresh = doc.querySelector<HTMLElement>(".comments");
+        const list = section.querySelector(".comment-list");
+        if (!fresh || !list) return false;
+        let firstNew: HTMLElement | null = null;
+        fresh.querySelectorAll<HTMLElement>(".comment-list > li.comment").forEach((li) => {
+          const id = li.dataset.commentId;
+          if (id && !section.querySelector(`li[data-comment-id="${CSS.escape(id)}"]`)) {
+            const node = document.importNode(li, true);
+            list.appendChild(node);
+            firstNew ??= node;
+          }
+        });
+        section.dataset.commentLimit = fresh.dataset.commentLimit ?? String(limit);
+        section.dataset.hasMore = fresh.dataset.hasMore ?? "0";
+        section.dataset.shownThreads = fresh.dataset.shownThreads ?? "";
+        section.dataset.totalThreads = fresh.dataset.totalThreads ?? "";
+        if (btn) {
+          if (section.dataset.hasMore === "1") {
+            btn.disabled = false;
+            const meta = btn.querySelector(".comments__more-meta");
+            if (meta) meta.textContent =
+              `(${section.dataset.shownThreads} of ${section.dataset.totalThreads} threads)`;
+          } else {
+            btn.remove();
+            ((firstNew as HTMLElement | null)?.querySelector<HTMLElement>(".comment__row")
+              ?? section.querySelector<HTMLElement>(".comments__head"))
+              ?.focus({ preventScroll: true });
+          }
+        }
+        announce(section, "More comments loaded.");
+        return true;
+      } catch {
+        if (btn) btn.disabled = false;
+        return false;
+      } finally {
+        delete section.dataset.loadingMore;
+      }
+    };
+
+    // C8 deep link: ?comment=<id> scrolls + highlights, expanding a
+    // collapsed thread and paging in more threads until found.
+    // Latest pill (Skool): visible while the reader is scrolled away
+    // from the thread end; click pages in every remaining thread,
+    // scrolls to the newest comment and highlights it. The input
+    // sits in flow below that comment (Henry 2026-12-17: no
+    // floating bar), so landing on the latest comment puts the
+    // input right under it.
+    const syncLatestPill = () => {
+      const scroller = document.getElementById("cm-post-content");
+      const pill = document.querySelector<HTMLButtonElement>(
+        ".cm-postmodal-content [data-latest-comments]");
+      if (!scroller || !pill) return;
+      const away = scroller.scrollHeight - scroller.scrollTop
+        - scroller.clientHeight > 600;
+      pill.hidden = !away;
+    };
+    const initSection = (section: HTMLElement) => {
+      if (section.dataset.cmInit) return;
+      section.dataset.cmInit = "1";
+      const scroller = document.getElementById("cm-post-content");
+      if (scroller && !scroller.dataset.latestBound) {
+        scroller.dataset.latestBound = "1";
+        scroller.addEventListener("scroll", syncLatestPill, { passive: true });
+      }
+      requestAnimationFrame(syncLatestPill);
+      const targetId = section.dataset.highlightComment;
+      if (!targetId) return;
+      void (async () => {
+        // Direct-link render: the layout opens the modal after this
+        // script runs, so wait for the dialog before scrolling.
+        const dlg = section.closest<HTMLDialogElement>("dialog");
+        for (let wait = 0; dlg && !dlg.open && wait < 20; wait++)
+          await new Promise((r) => setTimeout(r, 100));
+        for (let page = 0; page < 12; page++) {
+          const li = section.querySelector<HTMLElement>(
+            `li[data-comment-id="${CSS.escape(targetId)}"]`);
+          if (li) {
+            const root = li.closest<HTMLElement>(".comment-list > li.comment");
+            if (root && li.hidden) expandThread(root);
+            highlightNode(li);
+            announce(section, "Highlighted the comment from your notification.");
+            return;
+          }
+          if (!(await loadMoreComments(section))) return;
+        }
+      })();
+    };
+    document.querySelectorAll<HTMLElement>(".comments").forEach(initSection);
+    new MutationObserver((mutations) => {
+      for (const m of mutations) for (const node of m.addedNodes) {
+        if (!(node instanceof HTMLElement)) continue;
+        if (node.classList.contains("comments")) initSection(node);
+        node.querySelectorAll?.<HTMLElement>(".comments").forEach(initSection);
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true });
+
+    document.addEventListener("click", async (e) => {
+      const target = e.target as HTMLElement;
+      const section = sectionOf(target);
+      const form = section?.querySelector<HTMLFormElement>("#comment-form")
+        ?? document.getElementById("comment-form") as HTMLFormElement | null;
+      if (!target.closest(".comment-menu")) closeMenus();
+
+      const moreReplies = target.closest<HTMLButtonElement>("[data-more-replies]");
+      if (moreReplies) {
+        const li = moreReplies.closest<HTMLElement>("li.comment");
+        const expanded = moreReplies.getAttribute("aria-expanded") === "true";
+        const replies = [...(li?.querySelectorAll<HTMLElement>(".comment-replies > li") ?? [])];
+        if (expanded) {
+          replies.forEach((r, i) => { r.hidden = i >= 3; });
+          moreReplies.setAttribute("aria-expanded", "false");
+          moreReplies.textContent = `Show ${replies.length - 3} more replies`;
+        } else if (li) expandThread(li);
+        return;
+      }
+      const moreComments = target.closest<HTMLButtonElement>("[data-more-comments]");
+      if (moreComments && section) { void loadMoreComments(section); return; }
+
+      const latestBtn = target.closest<HTMLButtonElement>("[data-latest-comments]");
+      if (latestBtn && section) {
+        latestBtn.disabled = true;
+        void (async () => {
+          // Page in every remaining thread first — "latest" must be
+          // the real newest comment, not the last loaded one.
+          for (let page = 0; page < 24 && section.dataset.hasMore === "1"; page++)
+            if (!(await loadMoreComments(section))) break;
+          const items = section.querySelectorAll<HTMLElement>(
+            ".comment-list > li.comment");
+          const last = items[items.length - 1];
+          if (last) {
+            const replies = [...last.querySelectorAll<HTMLElement>(
+              ".comment-replies > li")];
+            if (replies.some((r) => r.hidden)) expandThread(last);
+            highlightNode(replies[replies.length - 1] ?? last);
+          }
+          latestBtn.disabled = false;
+          syncLatestPill();
+        })();
+        return;
+      }
+
+      const replyBtn = target.closest<HTMLButtonElement>("[data-reply]");
+      if (replyBtn && form) {
+        (form.elements.namedItem("parent_id") as HTMLInputElement).value = replyBtn.dataset.reply ?? "";
+        (form.elements.namedItem("reply_to_id") as HTMLInputElement).value = replyBtn.dataset.replyTo ?? "";
+        form.dataset.parent = replyBtn.dataset.reply ?? "";
+        form.dataset.replyTo = replyBtn.dataset.replyTo ?? "";
+        (form.querySelector(".replying") as HTMLElement).hidden = false;
+        (form.querySelector(".replying__name") as HTMLElement).textContent = replyBtn.dataset.replyName ?? "";
+        replyEscape?.();
+        replyEscape = pushEscape(() => {
+          if (!form.dataset.replyTo) return false;
+          clearReply(form);
+          replyBtn.focus();
+        });
+        // Immediate visual response BEFORE the editor chunk loads:
+        // scroll the input into view in the tap frame (waiting on
+        // TipTap first read as "Reply does nothing" on mobile).
+        form.scrollIntoView({ block: "end", behavior: "smooth" });
+        // Focus synchronously in the tap frame (placeholder textbox
+        // or the live contenteditable): focus only after the TipTap
+        // download often fails to open the iOS keyboard.
+        const wysEl = form.querySelector<HTMLElement>("[data-wys]");
+        (wysEl?.querySelector<HTMLElement>("[contenteditable]") ?? wysEl)
+          ?.focus({ preventScroll: true });
+        const editor = await ensureEditor(form);
+        if (!editor) {
+          // Rejected editor chunk is not cached (editor-loader), so
+          // tapping Reply again retries — say so instead of silence.
+          const note = form.querySelector<HTMLElement>(".form-note");
+          if (note) { note.hidden = false; note.textContent = "Editor couldn't load. Tap Reply again to retry."; }
+          return;
+        }
+        // C3: replying to a reply prefills an @mention chip (empty
+        // editor only — a draft is never clobbered).
+        if (editor && replyBtn.dataset.replyLevel === "reply")
+          editor.insertMention({
+            id: replyBtn.dataset.replyAuthorId ?? "",
+            name: replyBtn.dataset.replyName ?? "",
+          });
+        form.scrollIntoView({ block: "end" });
+        editor?.focus();
+        return;
+      }
+      if (target.closest("#reply-cancel") && form) { clearReply(form); return; }
+
+      const likeBtn = target.closest<HTMLButtonElement>("[data-like-comment]");
+      if (likeBtn && !likeBtn.disabled) {
+        const span = likeBtn.querySelector<HTMLElement>("[data-like-count]");
+        const prev = Number(span?.textContent ?? 0);
+        const wasPressed = likeBtn.getAttribute("aria-pressed") === "true";
+        const paint = (count: number, pressed: boolean) => {
+          if (span) { span.textContent = String(count); span.hidden = count === 0; }
+          likeBtn.setAttribute("aria-pressed", pressed ? "true" : "false");
+          likeBtn.classList.toggle("is-liked", pressed);
+          const label = likeBtn.getAttribute("aria-label") ?? "";
+          likeBtn.setAttribute("aria-label",
+            label.replace(/^(Like|Unlike)/, pressed ? "Unlike" : "Like"));
+        };
+        paint(prev + (wasPressed ? -1 : 1), !wasPressed);
+        likeBtn.disabled = true;
+        try {
+          // Explicit timeout: settles into try/finally below, never
+          // a permanently disabled like button on a hung request.
+          const res = await memberApi("/api/community/feed", { method: "POST",
+            body: JSON.stringify({ action: "toggle-like", target_type: "comment", target_id: likeBtn.dataset.likeComment }),
+            signal: AbortSignal.timeout(15_000) }).catch(() => null);
+          const out = (await res?.clone().json().catch(() => null)) as { like_count?: number; liked?: boolean; error?: string } | null;
+          if (res?.ok && out?.like_count !== undefined) paint(out.like_count, !!out.liked);
+          else if (!res?.ok) { paint(prev, wasPressed); actionFeedback(res, out?.error || "Like failed. Try again."); }
+        } finally { likeBtn.disabled = false; }
+        return;
+      }
+
+      const menuItem = target.closest<HTMLButtonElement>("[data-menu-action]");
+      if (!menuItem || menuItem.disabled) return;
+      const action = menuItem.dataset.menuAction;
+      const commentId = menuItem.dataset.commentId ?? "";
+      const li = menuItem.closest<HTMLElement>("li.comment");
+      const menu = menuItem.closest<HTMLDetailsElement>(".comment-menu");
+      const summary = menu?.querySelector<HTMLElement>("summary") ?? null;
+      if (menu) menu.open = false;
+
+      if (action === "report") {
+        menuItem.disabled = true;
+        const ok = await reportWithReason("comment", commentId);
+        menuItem.textContent = ok ? "Reported" : "Report";
+        menuItem.disabled = ok;
+        summary?.focus();
+        return;
+      }
+      if (action === "pin" && li && section) {
+        const wasPinned = menuItem.dataset.pinned === "1";
+        const list = section.querySelector(".comment-list");
+        const prevIndex = li.dataset.prevIndex;
+        const applyPin = (pinned: boolean) => {
+          menuItem.dataset.pinned = pinned ? "1" : "0";
+          menuItem.textContent = pinned ? "Unpin" : "Pin";
+          li.querySelector(".comment__pinned")?.remove();
+          if (pinned) {
+            // One pinned comment per post: clear the previous holder.
+            section.querySelectorAll(".comment__pinned").forEach((b) => b.remove());
+            section.querySelectorAll<HTMLButtonElement>('[data-menu-action="pin"]')
+              .forEach((b) => { if (b !== menuItem) { b.dataset.pinned = "0"; b.textContent = "Pin"; } });
+            const badge = document.createElement("span");
+            badge.className = "comment__pinned"; badge.textContent = "📌 Pinned";
+            stampCid(badge, section);
+            li.querySelector(".comment__time")?.insertAdjacentElement("afterend", badge);
+            if (list && list.firstElementChild !== li) {
+              li.dataset.prevIndex = String([...list.children].indexOf(li));
+              list.insertBefore(li, list.firstElementChild);
+            }
+          } else if (list && prevIndex !== undefined) {
+            const ref = list.children[Math.min(Number(prevIndex), list.children.length - 1)];
+            if (ref && ref !== li) list.insertBefore(li, ref.nextSibling);
+            delete li.dataset.prevIndex;
+          }
+        };
+        applyPin(!wasPinned);
+        menuItem.disabled = true;
+        const res = await api({ action: "pin-comment",
+          post_id: section.dataset.post, comment_id: wasPinned ? null : commentId });
+        if (res?.ok) { invalidate(); announce(section, wasPinned ? "Comment unpinned." : "Comment pinned to the top."); }
+        else { applyPin(wasPinned); actionFeedback(res, "Pin failed."); }
+        menuItem.disabled = false;
+        summary?.focus();
+        return;
+      }
+      if (action === "edit" && li) {
+        const para = li.querySelector<HTMLElement>(".comment__body");
+        if (!para) return;
+        const host = li.closest<HTMLElement>(".comment-list > li.comment");
+        if (host) host.style.contentVisibility = "visible";
+        const original = para;
+        const wrap = document.createElement("div");
+        wrap.dataset.wys = ""; wrap.dataset.label = "Edit comment"; wrap.dataset.name = "body";
+        if (para.dataset.rawPt) wrap.dataset.pt = para.dataset.rawPt;
+        wrap.textContent = para.dataset.raw ?? para.textContent ?? "";
+        para.replaceWith(wrap);
+        wrap.dataset.surface = "comment-edit";
+        wrap.dataset.contentId = commentId;
+        const editEditor = await initEditor(wrap);
+        editEditor.focus();
+        const row = document.createElement("div");
+        row.className = "comment__edit-actions";
+        if (section) stampCid(row, section);
+        const saveBtn = document.createElement("button");
+        saveBtn.textContent = "Save"; saveBtn.type = "button";
+        saveBtn.className = "comment__edit-save";
+        const cancelBtn = document.createElement("button");
+        cancelBtn.textContent = "Cancel"; cancelBtn.type = "button";
+        row.appendChild(cancelBtn); row.appendChild(saveBtn);
+        wrap.insertAdjacentElement("afterend", row);
+        const restore = (html?: string, raw?: string, rawPt?: string) => {
+          const div = document.createElement("div");
+          div.className = "rich-body comment__body";
+          div.dataset.raw = raw ?? original.dataset.raw ?? "";
+          div.dataset.rawPt = rawPt ?? original.dataset.rawPt ?? "";
+          div.innerHTML = html ?? original.innerHTML;
+          if (section) stampCid(div, section);
+          wrap.replaceWith(div);
+          row.remove();
+          if (host) host.style.contentVisibility = "";
+          summary?.focus();
+        };
+        cancelBtn.addEventListener("click", () => restore(), { once: true });
+        saveBtn.addEventListener("click", async () => {
+          const next = editEditor.getText();
+          if (!next.trim()) { restore(); return; }
+          saveBtn.disabled = true; cancelBtn.disabled = true;
+          const bodyPt = wrap.querySelector<HTMLInputElement>("input[name=body_pt]")?.value ?? "";
+          const res = await api({ action: "edit-comment", comment_id: commentId, body: next, body_pt: bodyPt });
+          if (res?.ok) {
+            const out = (await res.clone().json().catch(() => null)) as { status?: string; body?: string; body_pt?: string; mention_names?: Record<string, string | null> } | null;
+            if (out?.status === "pending") { restore(); actionFeedback(res, "Your edit is waiting for moderator approval."); }
+            else {
+              restore(renderBodyHtml(out?.body ?? next, out?.body_pt ?? bodyPt, { mentionNames: out?.mention_names }), out?.body ?? next, out?.body_pt ?? bodyPt);
+              announce(section, "Comment updated.");
+            }
+            invalidate();
+          } else { restore(); actionFeedback(res, "Edit failed. Try again."); }
+        }, { once: true });
+        return;
+      }
+      if ((action === "delete" || action === "hide") && li && section) {
+        if (action === "delete") {
+          const { confirmDialog } = await import("../../../plugins/community/src/confirm-dialog");
+          if (!(await confirmDialog({ title: "Delete this comment?", confirmLabel: "Delete comment", danger: true }))) {
+            summary?.focus();
+            return;
+          }
+        }
+        const isTop = !li.classList.contains("comment--reply");
+        const hasReplies = !!li.querySelector(".comment-replies > li");
+        const parent = li.parentElement;
+        const nextSibling = li.nextElementSibling;
+        const bodyEl = li.querySelector<HTMLElement>(".comment__body");
+        const actionsEl = li.querySelector<HTMLElement>(".comment__actions");
+        // C7: deleting a top comment with replies leaves a placeholder
+        // so the replies keep their context; anything else is removed.
+        const placeholder = action === "delete" && isTop && hasReplies;
+        let deletedNote: HTMLElement | null = null;
+        if (placeholder && bodyEl) {
+          deletedNote = document.createElement("p");
+          deletedNote.className = "comment__deleted";
+          deletedNote.textContent = "This comment was deleted.";
+          stampCid(deletedNote, section);
+          bodyEl.replaceWith(deletedNote);
+          if (actionsEl) actionsEl.hidden = true;
+        } else li.remove();
+        const res = action === "delete"
+          ? await api({ action: "delete-comment", comment_id: commentId })
+          : await api({ action: "moderate", mod_action: "hide", target_type: "comment", target_id: commentId });
+        if (res?.ok) {
+          if (action === "delete") bumpCount(section, -1);
+          invalidate();
+          announce(section, action === "delete" ? "Comment deleted." : "Comment hidden.");
+          (section.querySelector<HTMLElement>(".comments__head"))?.focus({ preventScroll: true });
+        } else {
+          if (placeholder && deletedNote && bodyEl) {
+            deletedNote.replaceWith(bodyEl);
+            if (actionsEl) actionsEl.hidden = false;
+          } else if (parent) parent.insertBefore(li, nextSibling);
+          actionFeedback(res, action === "delete" ? "Delete failed." : "Hide failed.");
+          summary?.focus();
+        }
+      }
     });
-  });
-  document.querySelectorAll("[data-edit-comment]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const el = btn as HTMLButtonElement;
-      const para = el.closest(".comment")?.querySelector("p");
-      if (!para || el.disabled) return;
-      const wrap = document.createElement("div");
-      wrap.dataset.wys = ""; wrap.dataset.label = "Edit comment";
-      wrap.textContent = para.dataset.raw ?? para.textContent ?? "";
-      para.replaceWith(wrap);
-      const editEditor = initWysiwyg(wrap);
-      editEditor.focus();
-      const saveBtn = document.createElement("button"); saveBtn.textContent = "Save"; saveBtn.type = "button";
-      wrap.insertAdjacentElement("afterend", saveBtn);
-      const next = await new Promise<string>((resolve) => saveBtn.addEventListener("click", () => resolve(editEditor.getText()), { once: true }));
-      if (!next.trim()) { location.reload(); return; }
-      el.disabled = true; saveBtn.disabled = true;
-      const res = await fetch("/api/community/feed", { method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "edit-comment", comment_id: el.dataset.editComment, body: next }) });
-      if (res.ok) location.reload();
-      el.disabled = false;
+
+    document.addEventListener("submit", async (e) => {
+      const form = e.target as HTMLFormElement;
+      if (form.id !== "comment-form") return;
+      e.preventDefault();
+      if (form.dataset.sending) return;
+      const section = sectionOf(form);
+      if (!section) return;
+      form.dataset.sending = "1";
+      const submitBtn = form.querySelector<HTMLButtonElement>("button[type=submit]");
+      if (submitBtn) submitBtn.disabled = true;
+      const editor = await ensureEditor(form);
+      const data = new FormData(form);
+      const note = form.querySelector<HTMLElement>(".form-note");
+      const bodyText = editor?.getText() ?? String(data.get("body") ?? "");
+      const bodyPt = String(data.get("body_pt") ?? "");
+      const rootId = String(data.get("parent_id") ?? "");
+      const replyToId = String(data.get("reply_to_id") ?? "");
+      const isReply = !!rootId;
+      // Optimistic node from the shared builder, placed in its thread.
+      const { li, body: para } = buildCommentNode(section, {
+        id: `pending-${Date.now()}`, isReply, rootId, bodyText, bodyPt,
+      });
+      if (isReply) {
+        const root = section.querySelector<HTMLElement>(
+          `.comment-list > li[data-comment-id="${CSS.escape(rootId)}"]`);
+        if (root) {
+          let replies = root.querySelector<HTMLElement>(".comment-replies");
+          if (!replies) {
+            replies = document.createElement("ol");
+            replies.className = "comment-replies";
+            replies.dataset.repliesFor = rootId;
+            stampCid(replies, section);
+            root.appendChild(replies);
+          }
+          replies.appendChild(li);
+          expandThread(root);
+        } else section.querySelector(".comment-list")?.appendChild(li);
+      } else section.querySelector(".comment-list")?.appendChild(li);
+      li.scrollIntoView({ block: "nearest" });
+      const res = await api({ action: "create-comment", post_id: form.dataset.post,
+        parent_id: rootId || undefined, reply_to_id: replyToId || undefined,
+        body: bodyText, body_pt: bodyPt });
+      const out = (await res?.clone().json().catch(() => ({}))) as {
+        id?: string; status?: string; error?: string; body?: string; body_pt?: string;
+        parent_id?: string | null; mention_names?: Record<string, string | null>;
+      } | null;
+      if (res?.ok && out?.status === "published") {
+        if (out.id) retargetNode(li, out.id, out.parent_id ?? rootId);
+        if (out.body_pt) {
+          para.innerHTML = renderBodyHtml(out.body ?? bodyText, out.body_pt, { mentionNames: out.mention_names });
+          para.dataset.raw = out.body ?? bodyText; para.dataset.rawPt = out.body_pt;
+        }
+        bumpCount(section, 1);
+        announce(section, isReply ? "Reply posted." : "Comment posted.");
+        form.reset(); editor?.clear(); clearReply(form);
+        if (note) note.hidden = true;
+        invalidate();
+      } else if (res?.ok) {
+        // Saved but held (spam/AutoMod/raid): keep the author's own
+        // node visible, marked pending — removing it read as "not
+        // saved". It is not counted and not shown to anyone else
+        // until a moderator approves it.
+        if (out?.id) retargetNode(li, out.id, out.parent_id ?? rootId);
+        li.dataset.pending = "1";
+        const time = li.querySelector(".comment__time");
+        if (time) time.textContent = "Waiting for approval";
+        announce(section, "Comment saved, waiting for approval.");
+        form.reset(); editor?.clear(); clearReply(form);
+        if (note) note.hidden = true;
+        invalidate();
+      } else {
+        li.remove();
+        if (note) {
+          note.hidden = false;
+          note.textContent = out?.error ?? "Failed to save. Your text is still here — try again.";
+        }
+      }
+      delete form.dataset.sending;
+      if (submitBtn) submitBtn.disabled = false;
+      // Land at the thread end: latest comment + input bar at the
+      // modal bottom, no empty space below the bar.
+      if (res?.ok) form.scrollIntoView({ block: "end" });
     });
-  });
-  document.querySelectorAll("[data-delete-comment]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const el = btn as HTMLButtonElement;
-      if (el.disabled || !confirm("Delete this comment?")) return;
-      el.disabled = true;
-      const res = await fetch("/api/community/feed", { method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "delete-comment", comment_id: el.dataset.deleteComment }) });
-      if (res.ok) el.closest(".comment")?.remove(); else el.disabled = false;
-    });
-  });
+  }
 </script>
 
-<style>
-  .level-cta { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; padding: 16px 18px; }
-  .level-cta p { margin: 0; font-size: 14.5px; line-height: 1.55; }
-  .level-cta__actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px !important; }
-  .level-cta__actions a { padding: 10px 16px; min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; border-radius: 8px; background: #3f5244; color: #fbf9f5; font-weight: 650; font-size: 14px; text-decoration: none; }
-  .comments { margin-top: 28px; display: flex; flex-direction: column; gap: 18px; }
-  .comment { display: flex; gap: 10px; }
-  .comment--reply { margin-top: 14px; position: relative; }
-  .comment--reply::before { content: ""; position: absolute; left: -26px; top: -14px; bottom: 50%; width: 18px; border-left: 2px solid color-mix(in srgb, currentColor 16%, transparent); border-bottom: 2px solid color-mix(in srgb, currentColor 16%, transparent); border-bottom-left-radius: 10px; }
-  .comment__time { font-size: 12px; opacity: 0.55; margin-left: 6px; }
-  .comment__pinned { font-size: 11.5px; font-weight: 700; margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: #fdf3c4; color: #1c1a18; }
-  @media (max-width: 640px) {
-    .comments { gap: 20px; }
-    .comment__reply, .comment__like { min-height: 44px; display: inline-flex; align-items: center; }
-    #comment-form textarea { font-size: 16px; }
-    #comment-form button[type="submit"] { min-height: 48px; padding: 10px 22px; }
-  }
-  .comment__avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); flex: none; }
-  .comment strong { font-size: 14px; }
-  .comment p { margin: 3px 0; font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; }
-  .comment__meta { font-size: 12.5px; opacity: 0.65; }
-  .comment__like { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
-  .comment__like:hover { opacity: 1; }
-  .replying { font-size: 13px; opacity: 0.75; }
-  .replying button { background: none; border: 0; font: inherit; font-weight: 650; color: inherit; cursor: pointer; text-decoration: underline; }
-  .comment__reply { margin-left: 12px; background: none; border: 0; padding: 0; font-size: 12.5px; font-weight: 600; color: inherit; opacity: 0.65; cursor: pointer; }
-  #comment-form { display: flex; flex-direction: column; gap: 10px; }
-  #comment-form textarea { padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; font: inherit; }
-  #comment-form button[type="submit"] { align-self: flex-end; padding: 8px 18px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; background: #3f5244; color: #fbf9f5; } #comment-form button[type="submit"]:disabled { opacity: 0.55; }
-  .form-note { font-size: 13px; opacity: 0.75; }
-</style>
+<!-- Styles: src/styles/post-modal.css (contract A, global so the fetched fragment is styled on every surface). -->

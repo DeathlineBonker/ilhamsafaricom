@@ -1,0 +1,55 @@
+---
+// One render component for stored rich content (editor refine R1,
+// ED-26/31): Portable Text is the render source on every surface;
+// the plain body is only the legacy fallback for rows without PT.
+// excerpt={n} renders the structured inline excerpt (feed cards,
+// moderation queues) instead of the full body. Rendering with an
+// empty body renders nothing but still pulls in the shared
+// .rich-body stylesheet — used as a sentinel where client code
+// creates rich nodes later (optimistic comment/post) so their
+// typography is present from the first paint.
+import {
+  parsePortableText, renderBodyHtml, renderExcerptHtml,
+} from "../../../plugins/community/src/portable";
+import {
+  collectMemberMentions, mentionNameMap,
+} from "../../../plugins/community/src/member-mentions";
+import "../../styles/rich-body.css";
+
+interface Props {
+  body?: string;
+  pt?: string | null;
+  class?: string;
+  excerpt?: number;
+  // Raw plain + PT for edit-prefill (ED-28): the edit editor reads
+  // data-raw-pt (data-pt on the editor element) and falls back to
+  // data-raw plain text when PT is absent.
+  raw?: string;
+  rawPt?: string | null;
+  youtube?: "iframe" | "facade";
+  // Contract A: pre-batched mention labels for a whole surface (feed
+  // cards, modal post+comments) — one query per render instead of
+  // one per card/comment that mentions someone.
+  mentionNames?: Record<string, string | null>;
+}
+const { body = "", pt, class: cls, excerpt, raw, rawPt, youtube, mentionNames: batchedNames } = Astro.props;
+// ED-20: mention chips render live names; departed members plain text.
+const parsed = parsePortableText(pt);
+const mentionNames = batchedNames
+  ? new Map(Object.entries(batchedNames))
+  : parsed && collectMemberMentions(parsed).length
+    ? await mentionNameMap(parsed).catch(() => undefined)
+    : undefined;
+const html = excerpt
+  ? renderExcerptHtml(body, pt, excerpt, { mentionNames })
+  : renderBodyHtml(body, pt, { mentionNames, youtube });
+---
+
+{html && (
+  <div
+    class:list={["rich-body", cls]}
+    data-raw={raw}
+    data-raw-pt={rawPt || undefined}
+    set:html={html}
+  />
+)}

@@ -1,29 +1,30 @@
 ---
-import { levelForPoints, linkify, type PostRow } from "../../../plugins/community/src/rules";
-import ShareButton from "./ShareButton.astro";
+import { levelForPoints, postDisplay, type PostRow } from "../../../plugins/community/src/rules";
+import RichBody from "./RichBody.astro";
+import { displayDate, fullDateTime } from "../../../plugins/community/src/dates";
+import Avatar from "./Avatar.astro";
+import { firstMediaPreview } from "../../../plugins/community/src/portable";
 
-interface Props { post: PostRow; base: string; canPin?: boolean; shareable?: boolean; viewerId?: string; viewerRole?: number }
-const { post, base, canPin = false, shareable = false, viewerId = "", viewerRole = 0 } = Astro.props;
+interface Props { post: PostRow; base: string; canPin?: boolean; viewerId?: string; viewerRole?: number; mentionNames?: Record<string, string | null> }
+const { post, base, canPin = false, viewerId = "", viewerRole = 0, mentionNames } = Astro.props;
 const isAuthor = !!viewerId && viewerId === post.author_id;
 const canDelete = isAuthor || viewerRole >= 20;
 const href = `${base}/feed/${post.slug ?? post.id}`;
-const initialsOf = (name: string) =>
-  (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
-const initials = initialsOf(post.author_name);
-const rel = (() => { const m = Math.max(1, Math.round((Date.now() - new Date(post.created_at).getTime()) / 60000));
-  if (m < 60) return `${m}m`; const h = Math.round(m / 60); if (h < 24) return `${h}h`;
-  const d = Math.round(h / 24); return d < 7 ? `${d}d` : new Date(post.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" }); })();
-const commenters = (post.commenter_names ?? "").split("|").filter(Boolean).slice(0, 5);
-const ago = (iso: string) => {
-  const mins = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.round(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.round(hours / 24)}d ago`;
-};
+const rel = displayDate(post.created_at);
+const display = postDisplay(post.title, post.body);
+const commenterNames = (post.commenter_names ?? "").split("|").slice(0, 5);
+const commenterAvatars = (post.commenter_avatars ?? "").split("|");
+const commenters = commenterNames
+  .map((name, i) => ({ name, avatar_url: commenterAvatars[i] ?? "" }))
+  .filter((c) => c.name);
+const ago = displayDate;
+// display.body, not post.body: a legacy title that is itself a media
+// path/YouTube line is folded back into the body by postDisplay.
+const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
 ---
 
-<article class:list={["post", { "post--pinned": post.pinned === 1 }]}>
+<article class:list={["post", { "post--pinned": post.pinned === 1 }]} data-post-href={href}>
+  {viewerId && (
   <span class="post__menu">
       <button type="button" class="post__menu-btn" aria-label="Post actions" aria-haspopup="menu">···</button>
       <span class="post__menu-pop" role="menu" hidden>
@@ -35,92 +36,134 @@ const ago = (iso: string) => {
         {!isAuthor && <button type="button" role="menuitem" data-report-post={post.id}>Report</button>}
       </span>
     </span>
+  )}
   {post.pinned === 1 && <span class="post__pin"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 17v5M9 3h6l1 7 3 3H5l3-3 1-7Z"/></svg> Pinned</span>}
   <header class="post__head">
-    <button type="button" class="post__avatar" data-author={post.author_id} aria-label={`View ${post.author_name || "Member"} profile`}>{initials}<i title={`Level ${levelForPoints(post.author_points ?? 0)}`}>{levelForPoints(post.author_points ?? 0)}</i></button>
-    <span>
-      <button type="button" class="post__author" data-author={post.author_id}>{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</button>
-      <span class="post__meta"><a href={href}>{rel}</a>{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${base}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span>
+    {viewerId
+      ? <button type="button" class="post__avatar" data-author={post.author_id} aria-label={`View ${post.author_name || "Member"} profile`}><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={38} level={levelForPoints(post.author_points ?? 0)} /></button>
+      : <span class="post__avatar"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={38} level={levelForPoints(post.author_points ?? 0)} /></span>}
+    <span class="post__who">
+      {viewerId
+        ? <button type="button" class="post__author" data-author={post.author_id}>{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</button>
+        : <span class="post__author">{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</span>}
+      <span class="post__meta"><a href={href}><time datetime={post.created_at} title={fullDateTime(post.created_at)}>{rel}</time></a>{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${base}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span>
     </span>
   </header>
   <div class="post__main">
     <div class="post__text">
-      <a class="post__title" href={href}>{post.title}</a>
-      {post.body && <p class="post__body" set:html={linkify(post.body)} />}
+      <a class="post__title" href={href}>{display.title}</a>
+      <RichBody class="post__body" body={display.body} pt={display.body === post.body ? post.body_pt : undefined} excerpt={280} mentionNames={mentionNames} />
     </div>
-    {post.image_url && (
-      <a class="post__thumb" href={href} aria-label={post.title}>
-        <img src={post.image_url} alt="" width="264" height="264" loading="lazy" decoding="async" />
+    {preview && (
+      <a class="post__thumb" href={href} aria-label={display.title}>
+        <img src={preview.src} alt="" width="154" height="144" loading="lazy" decoding="async" />
+        {preview.video && <span class="post__play" aria-hidden="true"><svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span>}
       </a>
     )}
   </div>
   <footer class="post__foot">
-    <button type="button" class="post__count post__like" data-like-post={post.id} aria-label={`Like post, ${post.like_count} likes`} aria-pressed="false">
+    <button type="button" class:list={["post__count", "post__like", { "is-liked": post.liked_by_me === 1 }]} data-like-post={post.id} aria-label={`${post.liked_by_me === 1 ? "Unlike" : "Like"} post, ${post.like_count} likes`} aria-pressed={post.liked_by_me === 1 ? "true" : "false"}>
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg>
       <span data-like-count>{post.like_count}</span>
     </button>
-    {shareable && <ShareButton url={`${Astro.url.origin}${href}`} title={post.title} medium="post" label="Share" />}
     <a class="post__count" href={href}>
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z"/></svg>
-      {post.comment_count}
+      <span data-card-comment-count>{post.comment_count}</span>
     </a>
     {commenters.length > 0 && (
       <span class="post__commenters">
-        {commenters.map((name) => <span title={name}>{initialsOf(name)}</span>)}
+        {commenters.map((c) => <Avatar name={c.name} avatarUrl={c.avatar_url} size={24} title={c.name} />)}
       </span>
     )}
     {post.last_comment_at && (
-      <a class="post__new" href={href}>{Date.now() - new Date(post.last_comment_at).getTime() < 86400000 ? "New" : "Last"} comment {ago(post.last_comment_at)}</a>
+      <a class="post__new" data-card-last-comment href={href}>{Date.now() - new Date(post.last_comment_at).getTime() < 86400000 ? "New" : "Last"} comment <time datetime={post.last_comment_at} title={fullDateTime(post.last_comment_at)}>{ago(post.last_comment_at)}</time></a>
     )}
   </footer>
 </article>
 
 <style>
-  .post { position: relative; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 16px 18px; margin-bottom: 14px; }
+  .post { position: relative; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: var(--card-pad,20px); margin-bottom: var(--card-gap,12px); }
   .post--pinned { border-color: #d9a514; }
   .post__pin { position: absolute; top: 12px; right: 14px; font-size: 12px; font-weight: 650; opacity: 0.75; }
-  .post__head { display: flex; gap: 10px; align-items: center; }
-  .post__avatar { position: relative; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); flex: none; }
-  .post__avatar i { position: absolute; right: -6px; bottom: -6px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 10px; font-style: normal; display: grid; place-items: center; border: 2px solid var(--color-bg, #fff); }
-  .post__author { display: block; font-size: 14px; font-weight: 700; background: none; border: 0; padding: 0; font-family: inherit; color: inherit; cursor: pointer; text-align: left; }
+  .post__head { display: flex; gap: 10px; align-items: center; min-height: var(--control-h-sm,44px); }
+  .post__avatar { flex: none; }
+  .post__author { display: block; font-size: 15px; font-weight: 700; background: none; border: 0; padding: 0; font-family: inherit; color: inherit; cursor: pointer; text-align: left; }
   .post__author:hover { text-decoration: underline; text-underline-offset: 3px; }
-  button.post__avatar { border: 0; font-family: inherit; color: inherit; cursor: pointer; }
-  .post__meta { display: block; font-size: 12px; font-weight: 600; opacity: 0.6; }
+  button.post__avatar { border: 0; padding: 0; background: none; display: block; font-family: inherit; color: inherit; cursor: pointer; }
+  .post__meta { display: block; font-size: 13px; font-weight: 600; opacity: 0.6; }
   .post__meta a { color: inherit; text-decoration: none; }
   .post__meta a:hover { text-decoration: underline; text-underline-offset: 3px; }
-  .post__foot .share__btn { min-height: 36px; padding: 4px 12px; font-size: 13px; }
-  .post__title { display: block; margin-top: 12px; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; color: inherit; text-decoration: none; }
+  .post[data-post-href] { cursor: pointer; }
+  .post__title { display: block; margin-top: 12px; min-width: 0; font-size: 17px; line-height: 1.3; font-weight: 700; letter-spacing: -0.01em; color: inherit; text-decoration: none; }
   .post__title:hover { text-decoration: underline; text-underline-offset: 3px; }
-  .post__body { margin: 6px 0 0; font-size: 14.5px; line-height: 1.55; opacity: 0.85; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .post__body { margin: 6px 0 0; font-size: 15px; line-height: 1.55; opacity: 0.85; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .post__foot { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-top: 14px; font-size: 13.5px; }
   .post__count { display: inline-flex; gap: 6px; align-items: center; opacity: 0.75; color: inherit; text-decoration: none; }
-  .post__commenters { display: inline-flex; }
-  .post__commenters span { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 8.5px; font-weight: 700; background: color-mix(in srgb, currentColor 12%, transparent); border: 2px solid var(--color-bg, #fff); margin-left: -6px; }
-  .post__commenters span:first-child { margin-left: 0; }
+  .post__like { min-width: 44px; min-height: 44px; justify-content: center; box-sizing: border-box; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  .post__like.is-liked, .post__like[aria-pressed="true"] { color: #3f5244; opacity: 1; }
+  .post__like.is-liked svg, .post__like[aria-pressed="true"] svg { fill: currentColor; }
+  .post__commenters { display: inline-flex; --avatar-overlap: -6px; --avatar-ring: 2px solid var(--color-bg, #fff); }
   .post__menu { position: absolute; top: 8px; right: 10px; }
   .post--pinned .post__menu { right: 86px; }
   .post__menu-btn { background: none; border: 0; cursor: pointer; font-size: 18px; line-height: 1; padding: 6px 8px; color: inherit; opacity: 0.6; border-radius: 8px; }
   .post__menu-btn:hover { opacity: 1; background: color-mix(in srgb, currentColor 8%, transparent); }
-  .post__menu-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 150px; padding: 6px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); background: var(--color-bg, #fff); box-shadow: 0 10px 30px rgba(0,0,0,0.14); }
+  .post__menu-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 150px; max-height: calc(100dvh - 24px); overflow-y: auto; padding: 6px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); background: var(--color-bg, #fff); box-shadow: 0 10px 30px rgba(0,0,0,0.14); }
   .post__menu-pop[hidden] { display: none; }
   .post__menu-pop button, .post__menu-pop a { display: block; text-decoration: none; box-sizing: border-box; width: 100%; text-align: left; background: none; border: 0; cursor: pointer; font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 7px; color: inherit; }
   .post__menu-pop button:hover, .post__menu-pop a:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
   .post__menu-pop .post__menu-danger { color: #c0392b; }
-  .post__main { display: flex; gap: 16px; align-items: flex-start; }
+  /* Skool card preview: small right thumbnail beside title+excerpt,
+     card height unchanged; play pill only for video. */
+  .post__main { display: flex; gap: 15px; align-items: flex-start; }
   .post__text { flex: 1; min-width: 0; }
-  .post__thumb { flex: none; width: 132px; margin-top: 12px; }
-  .post__thumb img { width: 100%; max-width: none; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; display: block; }
-  .post__body a { color: #2563eb; word-break: break-all; }
+  .post__thumb { position: relative; flex: none; width: 77px; height: 72px; margin-top: 12px; }
+  .post__thumb img { width: 77px; height: 72px; max-width: none; object-fit: cover; border-radius: 8px; display: block; }
+  .post__play { position: absolute; inset: 0; margin: auto; width: 33px; height: 20px; display: grid; place-items: center; border-radius: 6px; background: rgba(0,0,0,0.55); color: #fff; pointer-events: none; }
+  .post__body a { word-break: break-word; }
   @media (max-width: 640px) {
-    .post { padding: 14px; margin-bottom: 12px; border-radius: 16px; }
-    .post__title { font-size: 17px; margin-top: 10px; }
-    .post__body { font-size: 14px; }
-    .post__thumb { width: 80px; margin-top: 10px; }
+    .post { padding: var(--card-pad,16px); margin-bottom: var(--card-gap,12px); border-radius: 16px; }
+    .post__title { font-size: 17px; }
+    .post__title { margin-top: 10px; }
+    .post__body { font-size: 15px; }
+    .post__thumb { width: 64px; height: 60px; margin-top: 10px; } .post__thumb img { width: 64px; height: 60px; }
     .post__main { gap: 12px; }
-    .post__foot { gap: 8px 14px; margin-top: 12px; }
-    .post__foot .share__btn { min-height: 44px; }
-    .post__count { min-height: 44px; }
-    .post__new { margin-left: 0; width: 100%; }
+    .post__foot { gap: 8px 14px; margin-top: 12px; flex-wrap: nowrap; }
+    .post__count { min-height: var(--control-h-sm,44px); }
+    .post__commenters { display: none; }
+    .post__new { margin-left: 0; flex: 1; min-width: 0; justify-content: flex-end; white-space: nowrap; overflow: hidden; }
   }
-  .post__new { margin-left: auto; font-size: 13px; color: #2563eb; text-decoration: none; }
+  .post__new { margin-left: auto; font-size: 13px; color: inherit; opacity:.65; text-decoration: none; } .post__new:hover{opacity:1;text-decoration:underline}
+
+  /* Responsive pass: 44px menu/avatar targets at every width; the head
+     reserves room so menu + Pinned never crowd author/crown. */
+  .post__menu{top:6px;right:6px}
+  .post__menu-btn{width:44px;height:44px;min-width:44px;min-height:44px;display:grid;place-items:center;padding:0;box-sizing:border-box}
+  .post__pin{top:19px;right:54px;white-space:nowrap;pointer-events:none}
+  .post--pinned .post__menu{right:6px}
+  .post__head{padding-right:52px;min-width:0}
+  .post--pinned .post__head{padding-right:132px}
+  .post__head>.post__who{min-width:0;flex:1 1 auto;text-align:left}
+  .post__head>.post__avatar{flex:none}
+  .post__author{max-width:100%;overflow-wrap:anywhere}
+  .post__meta{overflow-wrap:anywhere}
+  button.post__avatar{width:44px;height:44px;min-width:44px;min-height:44px;display:grid;place-items:center;flex:none;box-sizing:border-box}
+  .post__title,.post__body{overflow-wrap:anywhere}
+  .post__count{flex:none;white-space:nowrap}
+  button.post__count{border:0;font:inherit;cursor:pointer}
+  .post__menu-pop{max-width:calc(100vw - 24px);box-sizing:border-box}
+  .post__menu-pop button,.post__menu-pop a{display:flex;align-items:center;min-height:44px;box-sizing:border-box}
+  /* gap: inline-flex trims the space between the "Last comment" text node and <time> */
+  .post__new{display:inline-flex;align-items:center;gap:.35em;min-height:40px}
+  @media (max-width:640px){
+    .post__count{min-height:44px;padding:6px 12px;border-radius:999px;background:color-mix(in srgb,currentColor 7%,transparent);box-sizing:border-box}
+    .post__new{min-height:44px}
+  }
+  @media (max-width:360px){
+    .post{padding:var(--card-pad,12px)}
+    .post__thumb{width:56px;height:52px} .post__thumb img{width:56px;height:52px}
+    .post__main{gap:10px}
+    .post--pinned .post__head{padding-right:124px}
+    .post__pin{right:50px;font-size:11.5px}
+    .post__foot{gap:8px}
+  }
 </style>

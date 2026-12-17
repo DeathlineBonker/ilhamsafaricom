@@ -9,18 +9,32 @@ import { MediaPicker } from "./MediaPicker";
 import { WysiwygField } from "./WysiwygField";
 import { LessonEditor } from "../LessonEditor";
 import { TIER_LABELS, TIER_SLOTS, effectiveGateWithSource, gateLabel } from "../rules";
-import { coursePath, lessonPath, modulePath } from "../constants";
+import { COMMUNITY_PATH, coursePath, lessonPath, modulePath } from "../constants";
+import { parsePortableText, portableToTiptapJson, tiptapJsonToPortable } from "../portable";
+import { clearDraft, draftKey } from "../editor-drafts";
 import type { CourseRow, GateFields, LessonRow, ModuleRow } from "../rules";
 import {
   Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, WindowTabs,
   statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 
 interface CourseForm {
-  id: string; title: string; description: string;
-  required_tier: string; cover_url: string; status: string;
+  id: string; title: string; description: string; description_pt?: string;
+  gate_tier: string; cover_url: string; status: string;
 }
 const emptyCourse: CourseForm = {
-  id: "", title: "", description: "", required_tier: "premium", cover_url: "", status: "draft",
+  id: "", title: "", description: "", description_pt: "", gate_tier: "premium", cover_url: "", status: "draft",
+};
+// Lesson rich text is stored as Portable Text only (D6); the editor
+// speaks TipTap JSON, so convert at this boundary both ways.
+const lessonInitialJson = (bodyPt?: string): string => {
+  const pt = parsePortableText(bodyPt);
+  return pt ? JSON.stringify(portableToTiptapJson(pt)) : "";
+};
+const lessonBodyPt = (lessonJson: string): string => {
+  if (!lessonJson) return "";
+  // Throw, never "": a failed conversion sent as empty body_pt would
+  // overwrite the stored lesson with nothing (P0 data loss).
+  return JSON.stringify(tiptapJsonToPortable(JSON.parse(lessonJson)));
 };
 
 // Gate Stage 2: one-click gate control. Segmented Free·Members·Premium·VIP
@@ -117,11 +131,12 @@ function GateControl({ target, id, own, chain, sourceNames, busy, onSave }: {
   );
 }
 
-export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
+export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwner = false }: {
   notify: (msg: string) => void;
   selection: string;
   onSelect: (id: string) => void;
   onDirtyChange: (dirty: boolean) => void;
+  isOwner?: boolean;
 }) {
   // Gate Stage 4: copy canonical course/module/lesson link (absolute URL,
   // paste-ready for mentions/sharing). Clipboard fallback = prompt.
@@ -240,7 +255,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
   useEffect(() => {
     if (selected === "new" && !newOpened.current) {
       newOpened.current = true;
-      setForm({ ...emptyCourse });
+      setForm({ ...emptyCourse, gate_tier: isOwner ? emptyCourse.gate_tier : "member" });
       setFormSaved(JSON.stringify({ ...emptyCourse }));
     }
     if (selected !== "new") newOpened.current = false;
@@ -283,8 +298,8 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
   const openCourseForm = async (c: CourseRow | null) => {
     if (!(await guardDirty())) return;
     const next = c
-      ? { id: c.id, title: c.title, description: c.description, required_tier: c.required_tier, cover_url: c.cover_url, status: c.status }
-      : { ...emptyCourse };
+      ? { id: c.id, title: c.title, description: c.description, description_pt: c.description_pt ?? "", gate_tier: c.gate_tier ?? "member", cover_url: c.cover_url, status: c.status }
+      : { ...emptyCourse, gate_tier: isOwner ? emptyCourse.gate_tier : "member" };
     setForm(next);
     setFormSaved(JSON.stringify(next));
     if (c && c.id !== selected) onSelect(c.id);
@@ -323,8 +338,8 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     lessonCreatedId.current = "";
     setEditingLesson(lesson);
     const vals = lesson === "new"
-      ? ["", "", "", ""]
-      : [lesson.title, lesson.video_url, lesson.module_id ?? "", lesson.body_json ?? ""];
+      ? ["", "", modules[0]?.id ?? "", ""]
+      : [lesson.title, lesson.video_url, lesson.module_id ?? "", lessonInitialJson(lesson.body_pt)];
     [setLessonTitle, setLessonVideo, setLessonModule, setLessonJson].forEach((fn, i) => fn(vals[i]));
     setLessonSaved(JSON.stringify(vals));
   };
@@ -371,12 +386,30 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
   const saveLessonInner = async (keepOpen: boolean) => {
     if (!editingLesson || !selected) return;
     const existingId = editingLesson === "new" ? lessonCreatedId.current : editingLesson.id;
+    let bodyPt: string;
+    try { bodyPt = lessonBodyPt(lessonJson); }
+    catch {
+      setError("Lesson content could not be converted — nothing was saved. Copy your text, reload, and try again.");
+      return;
+    }
     const body = existingId
-      ? { action: "update-lesson", lesson_id: existingId, module_id: lessonModule || undefined, title: lessonTitle, body_json: lessonJson, video_url: lessonVideo }
-      : { action: "create-lesson", course_id: selected, module_id: lessonModule || undefined, title: lessonTitle, body_json: lessonJson, video_url: lessonVideo };
+      ? { action: "update-lesson", lesson_id: existingId, module_id: lessonModule || undefined, title: lessonTitle, body_pt: bodyPt, video_url: lessonVideo }
+      : { action: "create-lesson", course_id: selected, module_id: lessonModule || undefined, title: lessonTitle, body_pt: bodyPt, video_url: lessonVideo };
     const ok = await act(body, keepOpen ? undefined : "Lesson saved.");
     if (!ok) return;
-    try { localStorage.removeItem(`sdq-lesson-draft:${editingLesson === "new" ? `new:${selected}` : editingLesson.id}`); } catch { /* ignore */ }
+    // Clear the draft LessonEditor actually wrote (account-bound
+    // envelope key), plus the legacy unbound key. The old code
+    // removed only the legacy key, so a saved new-lesson draft
+    // resurrected on the next new lesson.
+    try {
+      const accountId = document.querySelector<HTMLElement>("[data-editor-account]")?.dataset.editorAccount ?? "anon";
+      clearDraft(localStorage, draftKey({
+        accountId, surface: "lesson",
+        contentId: editingLesson === "new" ? `new:${selected}` : editingLesson.id,
+        field: "body",
+      }));
+      localStorage.removeItem(`sdq-lesson-draft:${editingLesson === "new" ? `new:${selected}` : editingLesson.id}`);
+    } catch { /* ignore */ }
     setLessonSaved(JSON.stringify([lessonTitle, lessonVideo, lessonModule, lessonJson]));
     if (keepOpen) {
       // Remember the created id without remounting the editor mid-typing.
@@ -538,7 +571,8 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
               <button type="button" className="cm-ghost" onClick={() => void copyLink(coursePath(c.id))}>Copy course link</button>
               <button type="button" className="cm-ghost" disabled={!!busy} onClick={() => void act({
                 action: "update-course", course_id: c.id, title: c.title, description: c.description,
-                required_tier: c.required_tier, cover_url: c.cover_url,
+                description_pt: c.description_pt ?? "",
+                gate_tier: c.gate_tier ?? "member", cover_url: c.cover_url,
                 status: c.status === "published" ? "draft" : "published",
               }, c.status === "published" ? "Course unpublished." : "Course published.")}>
                 {c.status === "published" ? "Unpublish" : "Publish"}
@@ -562,9 +596,9 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
       ))}
       {pages > 1 && (
         <p className="cm-pager">
-          <button type="button" className="cm-ghost" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)}>← Prev</button>
+          <button type="button" className="cm-ghost" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)} aria-label="Previous page">‹</button>
           <span> Page {page} of {pages} · {total} courses </span>
-          <button type="button" className="cm-ghost" disabled={page >= pages || loading} onClick={() => setPage(page + 1)}>Next →</button>
+          <button type="button" className="cm-ghost" disabled={page >= pages || loading} onClick={() => setPage(page + 1)} aria-label="Next page">›</button>
         </p>
       )}
     </>
@@ -578,9 +612,11 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
       <input value={form.title} maxLength={200} autoFocus={!form.id}
         onChange={(e) => setForm({ ...form, title: e.target.value })} />
       <label>Description</label>
-      <WysiwygField label="Course description" placeholder="What will members learn? Type / for commands"
-        value={form.description} onChange={(description) => setForm({ ...form, description })} />
-      <MediaPicker label="Cover image" value={form.cover_url}
+      <WysiwygField surface="course-description" label="Course description" placeholder="What will members learn? Type / for commands"
+        value={form.description} valuePt={form.description_pt}
+        onChange={(description, description_pt) => setForm({ ...form, description, description_pt })} />
+      <MediaPicker label="Cover image" value={form.cover_url} bannerPreview
+        guidance="Recommended 1600×900 (16:9). Keep title/logo in the center band — the course-page banner crops top and bottom."
         onChange={(url) => setForm({ ...form, cover_url: url })} />
       <p className="cm-muted">Access gate lives on the Modules &amp; lessons tab — one place. Changes autosave; Publish makes it visible.</p>
     </div>
@@ -627,7 +663,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
       />
       {openGateLesson === l.id && (
         <GateControl target="lesson" id={l.id} own={l} chain={chain}
-          sourceNames={names} busy={!!busy} onSave={saveGate} />
+          sourceNames={names} busy={!!busy || !isOwner} onSave={saveGate} />
       )}
     </div>
     );
@@ -655,7 +691,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
     <div>
       <GateControl target="course" id={selectedCourse.id} own={selectedCourse}
         chain={[selectedCourse]} sourceNames={["course"]}
-        busy={!!busy} onSave={saveGate} />
+        busy={!!busy || !isOwner} onSave={saveGate} />
       <div className="cm-list-tools" style={{ marginTop: 0 }}>
         <input value={moduleTitle} placeholder="New module title" aria-label="New module title"
           onChange={(e) => setModuleTitle(e.target.value)}
@@ -752,7 +788,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
             {openGateModule === m.id && (
               <GateControl target="module" id={m.id} own={m}
                 chain={[selectedCourse, m]} sourceNames={["course", "module"]}
-                busy={!!busy} onSave={saveGate} />
+                busy={!!busy || !isOwner} onSave={saveGate} />
             )}
             {!collapsed && (<>
               {items.length > 0 ? items.map(lessonRow)
@@ -813,13 +849,13 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
           <GateControl target="lesson" id={editingLesson.id} own={editingLesson}
             chain={lessonChain(editingLesson).chain}
             sourceNames={lessonChain(editingLesson).names}
-            busy={!!busy} onSave={saveGate} />
+            busy={!!busy || !isOwner} onSave={saveGate} />
         </div>
       )}
       <label>Lesson content</label>
       <LessonEditor
         key={editingLesson === "new" ? `new:${selected}` : editingLesson.id}
-        initialJson={editingLesson === "new" ? "" : editingLesson.body_json ?? ""}
+        initialJson={editingLesson === "new" ? "" : lessonInitialJson(editingLesson.body_pt)}
         draftKey={editingLesson === "new" ? `new:${selected}` : editingLesson.id}
         onChange={setLessonJson}
       />
@@ -842,21 +878,20 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
 
   const windowFooter = editingLesson ? (
     <>
-      <span className="cm-foot-note">{lessonDirty ? "Autosaving…" : "Saved automatically"}</span>
+      <span className="cm-foot-note">{!lessonTitle.trim() ? "" : lessonDirty ? "Autosaving…" : "Saved automatically"}</span>
       <button type="button" disabled={!lessonTitle.trim() || !!busy} onClick={() => void saveLesson()}>
         Done
       </button>
     </>
   ) : form ? (
     <>
-      <span className="cm-foot-note">{formDirty ? "Autosaving…" : "Saved automatically"}</span>
+      <span className="cm-foot-note">{!form.title.trim() ? "" : formDirty ? "Autosaving…" : "Saved automatically"}</span>
       <button type="button" className="cm-ghost" disabled={!!busy} onClick={async () => {
         if (!formDirty || await ask({
           title: "Discard unsaved changes?", body: "Your edits here are not saved yet.",
           confirmLabel: "Discard changes", danger: true,
         })) {
-          if (form.id) setForm(JSON.parse(formSaved) as CourseForm);
-          else { setForm(null); onSelect(""); }
+          setForm(null); onSelect("");
         }
       }}>Cancel</button>
       {form.status === "published"
@@ -879,9 +914,10 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange }: {
       {dialog}
       <SectionHeader
         title="Classroom"
-        action={!form && (
+        action={!form && (<>
+          <a className="cm-ghost" href={`${COMMUNITY_PATH}/classroom`}>View classroom</a>
           <button type="button" className="cm-secondary" disabled={!!busy} onClick={() => void openCourseForm(null)}>New course</button>
-        )}
+        </>)}
       />
       {error && <p className="cm-error" role="alert">{error}</p>}
       {list}

@@ -1,28 +1,34 @@
 ---
 import ShareButton from "../../../components/community/ShareButton.astro";
+import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { shortDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
-import { communityNotFound } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { communityOwner, countMembers, getCommunityBySlug, membershipStatus } from "../../../../plugins/community/src/store";
-import { listTiers } from "../../../../plugins/community/src/tiers";
+import Avatar from "../../../components/community/Avatar.astro";
+import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
+import { communityOwner, countMembers, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { listOffers, listTiers } from "../../../../plugins/community/src/tiers";
 import { listReviews, type ReviewSort } from "../../../../plugins/community/src/reviews";
 import { cacheControlFor, communityJsonLd } from "../../../../plugins/community/src/seo";
-import { canReadPublic } from "../../../../plugins/community/src/rules";
+import { canReadPublic, joinPricePromise } from "../../../../plugins/community/src/rules";
+import RichBody from "../../../components/community/RichBody.astro";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return communityNotFound();
-const user = Astro.locals.user;
+if (!community) return communityUnavailable();
+const user = viewerUser(Astro.locals);
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
 const reviewSort: ReviewSort = Astro.url.searchParams.get("sort") === "recent" ? "recent" : "top";
-const memberStatus = user ? await membershipStatus(community.id, user.id) : null;
+// Sign-in IS joining: same membership doors as every surface, so
+// landing on About first still auto-joins a public, open community.
+const snapshot = await memberSnapshot(Astro.locals, community);
+const memberStatus = snapshot.status;
 const privateGate = !canReadPublic(community, user, memberStatus);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
-const [memberCount, tiers, reviewData, owner] = await Promise.all([countMembers(community.id), listTiers(), privateGate ? Promise.resolve({ reviews: [], average: 0, count: 0 }) : listReviews(false, reviewSort).catch(() => ({ reviews: [], average: 0, count: 0 })), privateGate ? Promise.resolve(null) : communityOwner().catch(() => null)]);
+const isActiveMember = snapshot.isActiveMember;
+const [memberCount, tiers, reviewData, owner, offers] = await Promise.all([countMembers(community.id), listTiers(), privateGate ? Promise.resolve({ reviews: [], average: 0, count: 0 }) : listReviews(false, reviewSort).catch(() => ({ reviews: [], average: 0, count: 0 })), privateGate ? Promise.resolve(null) : communityOwner().catch(() => null), listOffers(true).catch(() => [])]);
 const stars = (n: number) => "★".repeat(n) + "☆".repeat(5 - n);
-const standard = tiers.find((t) => t.slot === "standard");
-const priceLine = standard && standard.active === 1 ? (standard.price_label || "Free") : "Paid";
+const priceLine = joinPricePromise(tiers, offers);
 ---
 
 <CommunityLayout
@@ -32,10 +38,10 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
   isMember={isActiveMember}
   role={user?.role ?? 0}
   activeTab="about"
-  indexable={true}
+  indexable={community.visibility === "public"}
   jsonLd={privateGate ? null : communityJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}/about`, image: community.cover_url, memberCount, rating: reviewData.count ? { average: reviewData.average, count: reviewData.count } : null, reviews: reviewData.reviews.filter((r) => r.status === 'visible').map((r) => ({ author: r.author_name, rating: r.rating, body: r.body, datePublished: r.created_at })) })}
 >
-  <div class="about-card">
+  <div class="cm-card about-card">
     <div class="about-body">
     <h2>{community.name}</h2>
     {!privateGate && reviewData.count > 0 && (
@@ -45,17 +51,21 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
     <p class="about-meta">
       {community.visibility === "private" ? "Private" : "Public"} · {memberCount} member{memberCount === 1 ? "" : "s"}{!privateGate && ` · ${priceLine}`}
     </p>
-    {!privateGate && owner?.display_name && <p class="about-owner">By {owner.display_name} <span title="Owner">👑</span></p>}
-    {(user?.role ?? 0) >= 20 && (
-      <p class="about-meta">Visibility is {community.visibility === "private" ? "Private" : "Public"} — <a href={`${COMMUNITY_PATH}/manage#settings`}>change in Manage → Settings</a></p>
+    {!privateGate && owner?.display_name && <p class="about-owner"><Avatar name={owner.display_name} avatarUrl={owner.avatar_url} size={24} /> By {owner.display_name} <span title="Owner">👑</span></p>}
+    {isStaffRole(user?.role) && (
+      <p class="about-meta">Visibility is {community.visibility === "private" ? "Private" : "Public"} — <a href={`${COMMUNITY_PATH}/manage#settings`}>Manage settings</a></p>
     )}
-    {!privateGate && <p class="about">{community.description}</p>}
+    {!privateGate && <RichBody class="about" body={community.description} pt={community.description_pt} />}
     {!privateGate && <ShareButton url={`${Astro.url.origin}${COMMUNITY_PATH}/about`} title={community.name} medium="community" label="Share community" />}
-    {!user && <a class="join" href={`${COMMUNITY_PATH}/join`}>JOIN GROUP</a>}
+    {memberStatus === "banned" ? (
+      <p class="about-meta">Your membership is suspended. Contact the admin if you think this is a mistake.</p>
+    ) : !isActiveMember && (
+      <a class="join" href={user ? `${COMMUNITY_PATH}/join` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/about`)}`}>{memberStatus === "left" ? "REJOIN GROUP" : "JOIN GROUP"}</a>
+    )}
     </div>
   </div>
   {!privateGate && (
-    <section class="reviews">
+    <section class="reviews cm-card">
       <div class="reviews-head">
         <h3>{reviewData.count} review{reviewData.count === 1 ? "" : "s"}</h3>
         {reviewData.count > 1 && (
@@ -71,11 +81,11 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
       <div id="review-list">
       {reviewData.reviews.map((r, i) => (
         <article class="review" hidden={i >= 5}>
-          <span class="review-avatar">{(r.author_name || "M").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</span>
+          <Avatar name={r.author_name} avatarUrl={r.author_avatar_url} size={36} />
           <div>
             <p class="review-head"><strong>{r.author_name || "Member"}</strong> <span aria-label={`${r.rating} of 5`}>{stars(r.rating)}</span></p>
-            {r.body && <p class="review-body">{r.body}</p>}
-            <p class="review-date">{new Date(r.created_at).toLocaleDateString("en-GB", { month: "short", year: "numeric" })}</p>
+            <RichBody class="review-body" body={r.body} pt={r.body_pt} />
+            <p class="review-date"><time datetime={r.created_at} title={fullDateTime(r.created_at)}>{shortDate(r.created_at)}</time></p>
           </div>
         </article>
       ))}
@@ -90,7 +100,7 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
               <option value="3">★★★☆☆</option><option value="2">★★☆☆☆</option><option value="1">★☆☆☆☆</option>
             </select>
           </label>
-          <div data-wys data-name="body" data-hint data-label="Your review" data-placeholder="What has this community done for you?"></div>
+          <div data-wys data-name="body" data-surface="about" data-hint data-label="Your review" data-placeholder="What has this community done for you?"></div>
           <button type="submit">Post review</button>
           <p id="review-msg" role="status"></p>
         </form>
@@ -98,6 +108,9 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
     </section>
   )}
   <script>
+    import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
+    import { renderExcerptHtml } from "../../../../plugins/community/src/portable";
+    import { api } from "../../../../plugins/community/src/member-api";
     document.getElementById("write-review-open")?.addEventListener("click", (e) => {
       (e.currentTarget as HTMLElement).hidden = true;
       const form = document.getElementById("review-form") as HTMLFormElement;
@@ -112,18 +125,70 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
       e.preventDefault();
       const f = e.target as HTMLFormElement;
       const msg = document.getElementById("review-msg")!;
-      const res = await fetch("/api/community/feed", {
+      const submitBtn = f.querySelector<HTMLButtonElement>("button[type=submit]");
+      if (submitBtn?.disabled) return;
+      const data = new FormData(f);
+      const rating = Math.min(5, Math.max(1, Number(data.get("rating")) || 5));
+      const bodyText = String(data.get("body") ?? "").trim();
+      const bodyPt = String(data.get("body_pt") ?? "");
+      if (submitBtn) submitBtn.disabled = true;
+      msg.textContent = "Posting…";
+      const res = await api("/api/community/feed", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-        body: JSON.stringify({ action: "submit-review", rating: Number(new FormData(f).get("rating")), body: String(new FormData(f).get("body") ?? "") }),
-      });
-      if (res.ok) location.reload(); else msg.textContent = "Could not post review.";
+                body: JSON.stringify({ action: "submit-review", rating, body: bodyText, body_pt: bodyPt }),
+      }).catch(() => null);
+      if (!res?.ok) {
+        msg.textContent = "Could not post review.";
+        if (submitBtn) submitBtn.disabled = false;
+        return;
+      }
+      const out = (await res.clone().json().catch(() => ({}))) as { body?: string; body_pt?: string; mention_names?: Record<string, string | null> };
+      // Insert (or refresh, on resubmit) the review in place and close
+      // the form — no page reload. Author name/avatar are not known
+      // client-side, so the fresh card is labelled "You".
+      const list = document.getElementById("review-list");
+      const existing = list?.querySelector<HTMLElement>("[data-own-review]") ?? null;
+      const article = existing ?? document.createElement("article");
+      article.className = "review";
+      article.dataset.ownReview = "";
+      article.hidden = false;
+      article.replaceChildren();
+      const wrap = document.createElement("div");
+      const head = document.createElement("p");
+      head.className = "review-head";
+      const name = document.createElement("strong");
+      name.textContent = "You";
+      const starSpan = document.createElement("span");
+      starSpan.setAttribute("aria-label", `${rating} of 5`);
+      starSpan.textContent = "★".repeat(rating) + "☆".repeat(5 - rating);
+      head.appendChild(name); head.appendChild(document.createTextNode(" ")); head.appendChild(starSpan);
+      const body = document.createElement("div");
+      body.className = "review-body rich-body";
+      body.innerHTML = renderExcerptHtml(out.body ?? bodyText, out.body_pt ?? bodyPt, 1000, { mentionNames: out.mention_names });
+      const date = document.createElement("p");
+      date.className = "review-date";
+      date.textContent = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+      wrap.appendChild(head); wrap.appendChild(body); wrap.appendChild(date);
+      article.appendChild(wrap);
+      if (!existing && list) {
+        list.insertBefore(article, list.firstChild);
+        document.querySelector(".review-empty")?.remove();
+        const heading = document.querySelector(".reviews-head h3");
+        const n = parseInt(heading?.textContent ?? "", 10);
+        if (heading && Number.isFinite(n)) heading.textContent = `${n + 1} review${n + 1 === 1 ? "" : "s"}`;
+      }
+      f.hidden = true;
+      const prompt = document.getElementById("write-review-open") as HTMLElement | null;
+      if (prompt) prompt.hidden = false;
+      msg.textContent = "";
+      if (submitBtn) submitBtn.disabled = false;
+      actionFeedback(res, "Review posted.");
     });
   </script>
 </CommunityLayout>
 
 <style>
-  .about-card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; overflow: hidden; }
+  /* card border/radius: .cm-card primitive (D4) */
   .about-body { padding: 22px; }
   .about-cover { width: 100%; max-width: none; aspect-ratio: 16/9; object-fit: cover; object-position: center; display: block; border-radius: 12px; margin-top: 16px; }
   .about-rating { margin: 6px 0 0; font-size: 14.5px; font-weight: 600; }
@@ -132,27 +197,29 @@ const priceLine = standard && standard.active === 1 ? (standard.price_label || "
   .about-meta { margin: 8px 0 0; font-size: 14px; opacity: 0.7; }
   .about-owner { margin: 10px 0 0; font-size: 14px; font-weight: 600; }
   .about { font-size: 16px; line-height: 1.65; max-width: 62ch; }
-  .join { display: block; margin-top: 18px; padding: 13px; border-radius: 8px; background: #f5c518; color: #1c1a18; text-decoration: none; font-weight: 750; font-size: 14px; letter-spacing: 0.04em; text-align: center; }
-  .reviews { margin-top: 18px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 22px; }
+  .join { display: flex; align-items: center; justify-content: center; min-height: 48px; box-sizing: border-box; margin-top: 18px; padding: 13px; border-radius: 8px; background: var(--color-highlight); color: #1c1a18; text-decoration: none; font-weight: 750; font-size: 14px; letter-spacing: 0.04em; text-align: center; }
+  .reviews { margin-top: 18px; padding: 22px; } /* border/radius: .cm-card primitive */
   .reviews-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
   .reviews h3 { margin: 0; font-size: 18px; }
   .reviews-sort { display: flex; gap: 6px; }
   .reviews-sort a { padding: 6px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: inherit; text-decoration: none; background: color-mix(in srgb, currentColor 7%, transparent); }
   .reviews-sort a.is-active { background: #1c1a18; color: #fbf9f5; }
-  .write-prompt { display: block; width: 100%; text-align: left; padding: 12px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); color: inherit; opacity: 0.75; font: inherit; font-size: 14.5px; cursor: pointer; margin-bottom: 8px; }
+  .write-prompt { display: flex; align-items: center; min-height: 48px; box-sizing: border-box; width: 100%; text-align: left; padding: 12px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); color: inherit; opacity: 0.75; font: inherit; font-size: 14.5px; cursor: pointer; margin-bottom: 8px; }
   .review { display: flex; gap: 12px; }
+  .review > div { flex: 1; min-width: 0; }
   .review[hidden] { display: none; }
-  .review-avatar { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); flex: none; }
+  .about-owner { display: flex; align-items: center; gap: 8px; }
   .review-date { margin: 4px 0 0; font-size: 12.5px; opacity: 0.6; }
-  .see-more { display: block; width: 100%; margin-top: 14px; padding: 10px; border-radius: 8px; border: 0; background: color-mix(in srgb, currentColor 9%, transparent); color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
+  .see-more { display: flex; align-items: center; justify-content: center; min-height: 48px; box-sizing: border-box; width: 100%; margin-top: 14px; padding: 10px; border-radius: 8px; border: 0; background: color-mix(in srgb, currentColor 9%, transparent); color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
   #review-form[hidden] { display: none; }
   .avg { font-size: 14px; opacity: 0.75; font-weight: 600; }
   .review { padding: 10px 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
   .review-head { margin: 0; font-size: 14px; }
-  .review-body { margin: 4px 0 0; font-size: 15px; line-height: 1.55; }
+  .review-body { margin: 4px 0 0; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
   .review-empty { opacity: 0.65; font-size: 14px; }
   #review-form { display: grid; gap: 10px; margin-top: 16px; }
   #review-form select, #review-form textarea { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: transparent; color: inherit; font: inherit; }
-  #review-form button { justify-self: start; padding: 10px 18px; border-radius: 8px; border: 0; background: #3f5244; color: #fbf9f5; font-weight: 700; cursor: pointer; }
-@media(max-width:640px){.about-body,.reviews{padding:16px}.reviews-head{flex-wrap:wrap}.reviews-sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.review{min-width:0}.review-body{overflow-wrap:anywhere}}
+  #review-form button { justify-self: start; min-height: 44px; display: inline-flex; align-items: center; box-sizing: border-box; padding: 10px 18px; border-radius: 8px; border: 0; background: #3f5244; color: #fbf9f5; font-weight: 700; cursor: pointer; }
+@media(max-width:640px){.about-body,.reviews{padding:16px}.reviews-head{flex-wrap:wrap}.review{min-width:0}.review-body{overflow-wrap:anywhere}}
+@media(max-width:1024px){.reviews-sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}}
 </style>

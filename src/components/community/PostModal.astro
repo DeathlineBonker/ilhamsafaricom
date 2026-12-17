@@ -1,0 +1,310 @@
+---
+import { displayDate, fullDateTime } from "../../../plugins/community/src/dates";
+import ShareButton from "./ShareButton.astro";
+import CommentThread from "./CommentThread.astro";
+import Avatar from "./Avatar.astro";
+import { COMMUNITY_PATH, isStaffRole } from "../../../plugins/community/src/constants";
+import { isActiveMember as isActiveMemberOf } from "../../../plugins/community/src/identity";
+import { COMMENTS_PAGE, getPostForModal, listComments } from "../../../plugins/community/src/feed";
+import { mentionNamesRecord } from "../../../plugins/community/src/member-mentions";
+import "../../styles/post-modal.css";
+import RichBody from "./RichBody.astro";
+import { actionLevelAllowed, gateLabel, pointsToLevel, postDisplay, postGate, resolveGate } from "../../../plugins/community/src/rules";
+import { gateContext } from "../../../plugins/community/src/tiers";
+
+interface Props { postId: string; community: any; user: any; memberStatus: string | null; origin: string; edit?: boolean; commentLimit?: number; commentId?: string | null }
+const { postId, community, user, memberStatus, origin, edit, commentLimit: commentLimitProp, commentId = null } = Astro.props;
+const commentLimitEarly = Math.min(500, Math.max(COMMENTS_PAGE, commentLimitProp ?? COMMENTS_PAGE));
+// Parallel: post + gate together; comments need the post id, so they
+// follow. Viewer level/points come from gateContext — a separate
+// memberLevel query here was a duplicate round-trip per modal open.
+const [post, ctx] = await Promise.all([
+  getPostForModal(postId, user?.id ?? null),
+  gateContext(user?.id ?? null),
+]);
+if (!post || (post.status !== "published" && !isStaffRole(user?.role))) return;
+const isActiveMember = isActiveMemberOf(memberStatus, user?.role);
+const viewerLevel = user ? { level: ctx.level, points: ctx.points } : null;
+const gate = postGate(post);
+const gateResult = resolveGate(
+  [{ gate_tier: gate.tier, gate_level: gate.level, gate_mode: "custom" }],
+  { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
+    staff: isStaffRole(user?.role), override: ctx.overrides.has(`post:${post.id}`) });
+const postLocked = !gateResult.allowed && user?.id !== post.author_id;
+// Gate before comments (contract A): a locked post never renders the
+// thread, so fetching it first was pure waste on every locked open.
+const commentPage = postLocked
+  ? { comments: [], total: 0, totalComments: post.comment_count, hasMore: false }
+  : await listComments(post.id, commentLimitEarly, user?.id ?? null, post.comment_count);
+// One mention-label query for post + every comment (was one per
+// RichBody that mentions someone).
+const mentionNames = postLocked ? {} : await mentionNamesRecord(
+  [post.body_pt, ...commentPage.comments.map((c) => c.body_pt)]).catch(() => ({}));
+const commentLimit = commentLimitEarly;
+const comments = commentPage.comments;
+const commentMin = community.comment_min_level ?? 0;
+const canComment = !!user && !postLocked && !ctx.read_only && post.category_read_only !== 1
+  && actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, commentMin);
+const levelBlocked = !!user && !actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, commentMin);
+const commentLock = levelBlocked && viewerLevel
+  ? { minLevel: commentMin, level: viewerLevel.level, points: viewerLevel.points,
+      pointsToGo: pointsToLevel(viewerLevel.points, commentMin) }
+  : null;
+// Reply/comment must never vanish silently: when the plan or the
+// category is read-only (not level, not locked post, not signed
+// out — those have their own UI), say why above the thread.
+const commentReadOnlyNote = user && !postLocked && !canComment && !levelBlocked
+  ? ctx.read_only
+    ? { text: "Your current plan is read-only, so you can't comment or reply right now.", href: `${COMMUNITY_PATH}/plans`, link: "See plans" }
+    : post.category_read_only === 1
+      ? { text: "This category is read-only, so comments and replies are turned off here.", href: null, link: null }
+      : null
+  : null;
+const display = postDisplay(post.title, post.body);
+const date = displayDate(post.created_at);
+---
+
+<div class="cm-postmodal-content">
+  {post.status !== "published" && isStaffRole(user?.role) && (
+    <div class="pending-bar">
+      <strong>Waiting for moderation</strong>
+      <button type="button" class="pending-bar__approve" data-mod="approve" data-id={post.id}>Approve</button>
+      <button type="button" data-mod="hide" data-id={post.id}>Hide</button>
+      <button type="button" data-mod="trust" data-kind="member" data-id={post.author_id}>Trust author</button>
+    </div>
+  )}
+  <p class="meta meta--author"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={32} /><span><strong>{post.author_name || "Member"}</strong> · <time datetime={post.created_at} title={fullDateTime(post.created_at)}>{date}</time>{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${COMMUNITY_PATH}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span></p>
+  <div class="title-row">
+    <h2 class="title">{display.title}</h2>
+    {community.visibility !== "private" && post.status === "published" && gate.tier === "free" && <ShareButton url={`${origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`} title={display.title} medium="post" />}
+  </div>
+  {postLocked && (
+    <section class="pending-bar" aria-label="Locked post">
+      <p><strong>🔒 {gateLabel(gate)} only.</strong></p>
+      <a href={user ? `${COMMUNITY_PATH}/plans` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`}>{user ? "Upgrade" : "Join free"}</a>
+    </section>
+  )}
+  {!postLocked && post.image_url && <img class="post-image" src={post.image_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
+  {!postLocked && <RichBody class="body" youtube="facade" body={display.body} pt={display.body === post.body ? post.body_pt : undefined} mentionNames={mentionNames} />}
+  {user && user.id === post.author_id && (
+    <form id="edit-post" hidden data-post-id={post.id}>
+      <input name="title" value={display.title} maxlength="200" required aria-label="Post title" />
+      <div data-wys data-name="body" data-surface="post" data-pt={display.body === post.body ? post.body_pt : undefined} data-hint data-label="Post body" data-placeholder="Write…">{display.body}</div>
+      <div class="edit-post__row">
+        <button type="button" id="edit-post-cancel">Cancel</button>
+        <button type="submit">Save changes</button>
+      </div>
+      <span class="edit-post__note" hidden></span>
+    </form>
+  )}
+  <div class="post-actions">
+  {user ? (
+    <button id="like" data-post={post.id} type="button" style="min-width:44px;min-height:44px;justify-content:center" class:list={[{ "is-liked": post.liked_by_me === 1 }]} aria-pressed={post.liked_by_me === 1 ? "true" : "false"} aria-label={`${post.liked_by_me === 1 ? "Unlike" : "Like"} post, ${post.like_count} likes`}><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
+  ) : (<>
+    <button id="like" data-post={post.id} type="button" style="min-width:44px;min-height:44px;justify-content:center" aria-label="Like post — sign in first"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
+    {!postLocked && <span class="meta">· <a href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`}>Sign in to join the discussion</a></span>}
+  </>)}
+  {user && (user.id !== post.author_id || isStaffRole(user.role)) ? (
+  <details class="post-menu"><summary aria-label="Post actions">⋯</summary><div class="post-menu__pop">
+  {user?.id !== post.author_id && (
+    <button id="report-post" data-post={post.id} type="button">Report</button>
+  )}
+  {user && isStaffRole(user.role) && (
+    <button id="pin-post" data-post={post.id} data-pinned={post.pinned === 1 ? "1" : "0"} type="button">
+      {post.pinned === 1 ? "Unpin post" : "Pin post"}
+    </button>
+  )}
+  {user && user.id === post.author_id && (
+    <button id="edit-post-btn" type="button">Edit post</button>
+  )}
+  {user && (user.id === post.author_id || isStaffRole(user.role)) && (
+    <button id="delete-post" data-post={post.id} type="button">Delete post</button>
+  )}
+  </div></details>) : null}
+  </div>
+  {commentReadOnlyNote && (
+    <p class="meta" role="note">{commentReadOnlyNote.text}{commentReadOnlyNote.href && <> <a href={commentReadOnlyNote.href}>{commentReadOnlyNote.link}</a></>}</p>
+  )}
+  {!postLocked && <CommentThread comments={comments} canComment={canComment} commentLock={commentLock} postId={post.id} postSlug={post.slug ?? post.id} totalComments={commentPage.totalComments} totalThreads={commentPage.total} shownThreads={comments.filter((c) => !c.parent_id).length} hasMore={commentPage.hasMore} commentLimit={commentLimit} commentsPage={COMMENTS_PAGE} highlightCommentId={commentId} viewerName={user?.name ?? ""} viewerAvatarUrl={(user as { avatarUrl?: string | null } | null)?.avatarUrl ?? null} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} postAuthorId={post.author_id} mentionNames={mentionNames} />}
+  <dialog id="delete-dialog" class="delete-dialog" aria-label="Delete this post?">
+    <p><strong>Delete this post?</strong></p>
+    <p class="meta">This cannot be undone.</p>
+    <form method="dialog" class="delete-dialog__row">
+      <button value="cancel">Cancel</button>
+      <button value="delete" class="delete-dialog__danger">Delete post</button>
+    </form>
+  </dialog>
+</div>
+
+<script>
+  import { clearMenuPosition, placeMenu } from "../../../plugins/community/src/menu-position";
+  import { actionFeedback, reportWithReason, runOptimistic, syncPostLike, syncPostPin } from "../../../plugins/community/src/postcard-actions";
+  import { pushEscape } from "../../../plugins/community/src/escape-stack";
+  import { api as memberApi, feedApi } from "../../../plugins/community/src/member-api";
+  // Perf Stage A: delegated once. Fragment scripts load a single time;
+  // document listeners serve every post opened afterwards, so opening
+  // 10 posts adds zero listeners and never re-executes this module.
+  const w = window as unknown as { __cmPostModalBound?: boolean };
+  if (!w.__cmPostModalBound) {
+    w.__cmPostModalBound = true;
+    const invalidate = () => document.dispatchEvent(new CustomEvent("cm:post-invalidate"));
+    const api = feedApi;
+    let popMenuEscape: (() => void) | null = null;
+    document.addEventListener("toggle", (e) => {
+      const menu = e.target as HTMLDetailsElement;
+      if (!menu.classList?.contains("post-menu")) return;
+      const pop = menu.querySelector(".post-menu__pop") as HTMLElement | null;
+      const summary = menu.querySelector("summary") as HTMLElement | null;
+      if (!pop || !summary) return;
+      if (menu.open) {
+        placeMenu(summary, pop, "start");
+        // D3: layered Escape via the one stack — menu first, the
+        // native dialog cancel (modal close) only on the next press.
+        popMenuEscape?.();
+        popMenuEscape = pushEscape(() => {
+          if (!menu.open) return false;
+          menu.open = false;
+          summary.focus();
+        });
+      } else { clearMenuPosition(pop); popMenuEscape?.(); popMenuEscape = null; }
+    }, true);
+    document.addEventListener("click", async (e) => {
+      const target = e.target as HTMLElement;
+      const menu = document.querySelector<HTMLDetailsElement>(".cm-postmodal-content .post-menu");
+      if (menu?.open && !menu.contains(target)) menu.open = false;
+      const modBtn = target.closest<HTMLButtonElement>("[data-mod]");
+      if (modBtn && !modBtn.disabled) {
+        const bar = modBtn.closest<HTMLElement>(".pending-bar");
+        if (bar) bar.hidden = true;
+        modBtn.disabled = true;
+        const res = await api({ action: "moderate", mod_action: modBtn.dataset.mod,
+          target_type: modBtn.dataset.kind ?? "post", target_id: modBtn.dataset.id });
+        if (res?.ok) {
+          bar?.remove(); invalidate();
+          actionFeedback(res, modBtn.dataset.mod === "approve" ? "Approved — post is live."
+            : modBtn.dataset.mod === "hide" ? "Hidden." : "Author trusted.");
+        } else { if (bar) bar.hidden = false; modBtn.disabled = false; actionFeedback(res, "Moderation failed. Try again."); }
+        return;
+      }
+      if (target.closest("#edit-post-btn")) {
+        const form = document.getElementById("edit-post") as HTMLFormElement | null;
+        if (form) { form.hidden = !form.hidden; if (!form.hidden) form.querySelector("input")?.focus(); }
+        return;
+      }
+      if (target.closest("#edit-post-cancel")) {
+        const form = document.getElementById("edit-post") as HTMLFormElement | null;
+        if (form) form.hidden = true;
+        return;
+      }
+      const pinBtn = target.closest<HTMLButtonElement>("#pin-post");
+      if (pinBtn && !pinBtn.disabled) {
+        const postId = pinBtn.dataset.post ?? "";
+        const wasPinned = pinBtn.dataset.pinned === "1";
+        await runOptimistic({
+          apply: () => syncPostPin(postId, !wasPinned),
+          rollback: () => syncPostPin(postId, wasPinned),
+          request: () => api({ action: "pin-post", post_id: postId, pinned: !wasPinned }),
+          onOk: () => { invalidate(); },
+          failMessage: "Pin failed.",
+        });
+        return;
+      }
+      const likeBtn = target.closest<HTMLButtonElement>("#like");
+      if (likeBtn && !likeBtn.disabled) {
+        const postId = likeBtn.dataset.post ?? "";
+        const prev = Number(likeBtn.querySelector("span")?.textContent ?? 0);
+        const wasPressed = likeBtn.getAttribute("aria-pressed") === "true";
+        likeBtn.disabled = true;
+        try { await runOptimistic({
+          apply: () => syncPostLike(postId, { count: prev + (wasPressed ? -1 : 1), pressed: !wasPressed }),
+          rollback: () => syncPostLike(postId, { count: prev, pressed: wasPressed }),
+          // Explicit timeout: settles into try/finally, never a
+          // permanently disabled like button on a hung request.
+          request: () => memberApi("/api/community/feed", { method: "POST",
+            body: JSON.stringify({ action: "toggle-like", target_type: "post", target_id: postId }),
+            signal: AbortSignal.timeout(15_000) }).catch(() => null),
+          onOk: async (res) => {
+            const out = (await res.clone().json().catch(() => null)) as { like_count?: number; liked?: boolean } | null;
+            if (out?.like_count !== undefined)
+              syncPostLike(postId, { count: out.like_count, pressed: !!out.liked });
+            invalidate();
+          },
+          failMessage: "Like failed. Try again.",
+        }); } finally { likeBtn.disabled = false; }
+        return;
+      }
+      const reportBtn = target.closest<HTMLButtonElement>("#report-post");
+      if (reportBtn && !reportBtn.disabled) {
+        reportBtn.disabled = true;
+        const ok = await reportWithReason("post", reportBtn.dataset.post ?? "");
+        reportBtn.textContent = ok ? "Reported" : "Report";
+        reportBtn.disabled = ok;
+        return;
+      }
+      const del = target.closest<HTMLButtonElement>("#delete-post");
+      if (del && !del.disabled) {
+        const dlg = document.getElementById("delete-dialog") as HTMLDialogElement | null;
+        const confirmed = await new Promise<boolean>((resolve) => {
+          if (!dlg) return resolve(false);
+          dlg.showModal();
+          dlg.addEventListener("close", () => resolve(dlg.returnValue === "delete"), { once: true });
+        });
+        if (!confirmed) return;
+        del.disabled = true;
+        const res = await api({ action: "delete-post", post_id: del.dataset.post });
+        if (res?.ok) {
+          invalidate();
+          document.querySelectorAll(`[data-delete-post="${del.dataset.post}"]`)
+            .forEach((el) => el.closest(".post")?.remove());
+          (document.getElementById("cm-post-modal") as HTMLDialogElement | null)?.close();
+        } else { del.disabled = false; actionFeedback(res, "Delete failed."); }
+      }
+    });
+    document.addEventListener("submit", async (e) => {
+      const form = e.target as HTMLFormElement;
+      if (form.id !== "edit-post") return;
+      e.preventDefault();
+      const submit = form.querySelector("button[type=submit]") as HTMLButtonElement;
+      if (submit.disabled) return;
+      submit.disabled = true;
+      const data = new FormData(form);
+      const res = await api({ action: "edit-post", post_id: form.dataset.postId,
+        title: data.get("title"), body: data.get("body") ?? "", body_pt: data.get("body_pt") ?? "" });
+      if (res?.ok) {
+        const out = (await res.clone().json().catch(() => null)) as { status?: string } | null;
+        if (out?.status === "pending") actionFeedback(res, "Your edit is waiting for moderator approval.");
+        else {
+          // Update modal + feed card in place; no reload.
+          const title = String(data.get("title") ?? "");
+          const titleEl = document.querySelector(".cm-postmodal-content .title");
+          if (titleEl) titleEl.textContent = title;
+          document.querySelectorAll(`[data-delete-post="${form.dataset.postId}"]`)
+            .forEach((el) => { const t = el.closest(".post")?.querySelector(".post__title"); if (t) t.textContent = title; });
+          form.hidden = true;
+        }
+        invalidate();
+      } else {
+        const note = form.querySelector(".edit-post__note") as HTMLElement;
+        note.hidden = false; note.textContent = "Could not save. Try again.";
+      }
+      submit.disabled = false;
+    });
+    document.addEventListener("scroll", (e) => {
+      const menu = document.querySelector<HTMLDetailsElement>(".cm-postmodal-content .post-menu");
+      const pop = menu?.querySelector(".post-menu__pop");
+      if (menu?.open && !pop?.contains(e.target as Node)) menu.open = false;
+    }, true);
+    window.addEventListener("resize", () => {
+      const menu = document.querySelector<HTMLDetailsElement>(".cm-postmodal-content .post-menu");
+      if (menu?.open) menu.open = false;
+    });
+  }
+  // Direct-link / ?edit=1 first paint (fragment open handles edit too).
+  const editForm = document.getElementById("edit-post") as HTMLFormElement | null;
+  if (editForm && new URLSearchParams(location.search).get("edit") === "1") {
+    editForm.hidden = false;
+    editForm.querySelector("input")?.focus();
+  }
+</script>
+
+<!-- Styles: src/styles/post-modal.css (contract A, global so the fetched fragment is styled on every surface). -->

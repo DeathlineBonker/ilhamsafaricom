@@ -2,8 +2,11 @@
 // moderation queue (paginated), recent admin actions. No zero-flash:
 // values render only after load.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { longDate, dateTime } from "../dates";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
+import { postPath } from "../constants";
+import { renderBodyHtml, renderExcerptHtml } from "../portable";
 import type { AdminLogEntry, OverviewStats } from "../rules";
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, tierVariant, useConfirm, Skeleton } from "./ui";
 
@@ -14,16 +17,194 @@ interface QueueItem {
   author_name: string;
   title: string;
   excerpt: string;
+  excerpt_pt?: string;
+  mention_names?: Record<string, string | null>;
   category_label: string | null;
   post_id: string;
   post_title: string;
   created_at: string;
+  status: string;
+  hold_reason: string;
+  report_count: number;
+  report_weight: number;
+  reports: { id: string; reason: string; weight: number; reporter_name: string; created_at: string }[];
+  category_id?: string | null;
+  author_history?: { joined_at: string | null; trusted: number; approved_count: number;
+    posts_published: number; posts_hidden: number; comments_published: number;
+    comments_hidden: number; reports_received: number; sanctions: number; warnings: number };
 }
+interface HiddenItem { kind: "post" | "comment"; id: string; author_name: string; title: string;
+  excerpt: string; excerpt_pt?: string; mention_names?: Record<string, string | null>;
+  category_label: string | null; hold_reason: string; created_at: string }
+interface ReviewSignal { id: string; user_id: string; author_name: string;
+  signal_type: string; detail: string; created_at: string }
 interface Queue {
   items: QueueItem[];
   total: number;
   page: number;
   pages: number;
+  signals?: ReviewSignal[];
+}
+
+interface IdentityLinkRow {
+  person_id: string; provider: string; provider_user_id: string;
+  email_at_link: string; link_method: string; created_at: string;
+}
+interface IdentityStatus {
+  person_id: string; is_owner: boolean;
+  sessions: { emdash: boolean; better_auth: boolean; same_email: boolean | null };
+  links: IdentityLinkRow[];
+  conflicts?: { id: string; person_id: string | null; detail: string; created_at: string }[];
+}
+
+// Identity bridge panel (Tahap 3 §3.2): staff link their member
+// (Better Auth) session to their team (EmDash) identity once, in
+// this browser, with the same email on both doors. The owner also
+// sees link conflicts that need a manual merge and can approve a
+// link by hand (different emails, service accounts). No new page.
+function IdentityPanel({ notify }: { notify: (msg: string) => void }) {
+  const [status, setStatus] = useState<IdentityStatus | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [personId, setPersonId] = useState("");
+  const [provider, setProvider] = useState("better-auth");
+  const [providerUserId, setProviderUserId] = useState("");
+  const [email, setEmail] = useState("");
+  const [lookup, setLookup] = useState<IdentityLinkRow[] | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setStatus(await call<IdentityStatus>("identity", { action: "status" }));
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load identity status.");
+    }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  const act = async (body: Record<string, unknown>, done: string) => {
+    setBusy(true);
+    try {
+      await call("identity", body);
+      notify(done);
+      await load();
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Identity action failed.");
+    } finally { setBusy(false); }
+  };
+
+  if (!status && !error) return null;
+  const linked = new Set((status?.links ?? []).map((l) => l.provider));
+  const bothSessions = !!status?.sessions.emdash && !!status?.sessions.better_auth;
+  const alreadyLinked = linked.has("emdash") && linked.has("better-auth");
+  return (
+    <div className="cm-card">
+      <SectionHeader title="Team access link" />
+      {error && <p className="cm-error">{error}</p>}
+      {status && (
+        <>
+          <p className="cm-muted">
+            {alreadyLinked
+              ? "Your member and team accounts are linked. Manage works with your member sign-in alone."
+              : "Link your member sign-in to your team identity once, so Manage works without the team door. Both sessions must be active in this browser with the same email."}
+          </p>
+          <p className="cm-muted">
+            Team session: {status.sessions.emdash ? "active" : "not in this browser"} ·
+            {" "}Member session: {status.sessions.better_auth ? "active" : "not in this browser"}
+            {status.sessions.same_email === false
+              ? " · Emails differ — ask the owner to approve the link below."
+              : ""}
+          </p>
+          {(status.links ?? []).map((l) => (
+            <Row key={`${l.provider}:${l.provider_user_id}`}
+              title={l.provider === "better-auth" ? "Member account" : "Team account"}
+              badges={<Badge variant="neutral">{l.link_method}</Badge>}
+              meta={<>{l.provider_user_id}{l.email_at_link ? ` · ${l.email_at_link}` : ""} · linked {dateTime(l.created_at)}</>} />
+          ))}
+          {!alreadyLinked && (
+            <div className="cm-actions">
+              <button type="button" className="cm-secondary"
+                disabled={busy || !bothSessions || status.sessions.same_email !== true}
+                onClick={() => void act({ action: "link-my-team-access" }, "Team access linked.")}>
+                Link my team access
+              </button>
+            </div>
+          )}
+          {status.is_owner && (
+            <>
+              <SectionHeader title={<>Identity conflicts <span className="cm-muted">({status.conflicts?.length ?? 0})</span></>} />
+              {(status.conflicts?.length ?? 0) === 0
+                ? <EmptyState>No link conflicts waiting.</EmptyState>
+                : status.conflicts!.map((c) => (
+                  <Row key={c.id} title={c.detail}
+                    meta={<>{dateTime(c.created_at)}{c.person_id ? ` · person ${c.person_id}` : ""}</>} />
+                ))}
+              <p className="cm-muted">
+                Approve a link by hand for staff whose two doors use different
+                emails, or for a service account. This never merges two people
+                automatically — a conflicting account is refused.
+              </p>
+              <div className="cm-form-grid">
+                <div className="cm-field">
+                  <label>Person ID</label>
+                  <input value={personId} maxLength={200}
+                    onChange={(e) => setPersonId(e.target.value)} />
+                </div>
+                <div className="cm-field">
+                  <label>Door</label>
+                  <select value={provider} onChange={(e) => setProvider(e.target.value)}>
+                    <option value="better-auth">Member (Better Auth)</option>
+                    <option value="emdash">Team (EmDash)</option>
+                  </select>
+                </div>
+                <div className="cm-field">
+                  <label>Account ID on that door</label>
+                  <input value={providerUserId} maxLength={200}
+                    onChange={(e) => setProviderUserId(e.target.value)} />
+                </div>
+                <div className="cm-field">
+                  <label>Email (optional)</label>
+                  <input value={email} maxLength={320}
+                    onChange={(e) => setEmail(e.target.value)} />
+                </div>
+              </div>
+              <div className="cm-actions">
+                <button type="button" className="cm-secondary"
+                  disabled={busy || !personId.trim() || !providerUserId.trim()}
+                  onClick={() => void act({
+                    action: "owner-approved-link", person_id: personId.trim(),
+                    provider, provider_user_id: providerUserId.trim(),
+                    email: email.trim() || undefined,
+                  }, "Identity link approved.")}>
+                  Approve link
+                </button>
+                <button type="button" className="cm-ghost"
+                  disabled={busy || !personId.trim()}
+                  onClick={() => {
+                    setBusy(true);
+                    call<{ links: IdentityLinkRow[] }>("identity",
+                      { action: "links", person_id: personId.trim() })
+                      .then((r) => setLookup(r.links))
+                      .catch((e) => notify(e instanceof Error ? e.message : "Lookup failed."))
+                      .finally(() => setBusy(false));
+                  }}>
+                  Show links for person
+                </button>
+              </div>
+              {lookup && (lookup.length === 0
+                ? <EmptyState>No links for that person.</EmptyState>
+                : lookup.map((l) => (
+                  <Row key={`${l.provider}:${l.provider_user_id}`}
+                    title={l.provider === "better-auth" ? "Member account" : "Team account"}
+                    badges={<Badge variant="neutral">{l.link_method}</Badge>}
+                    meta={<>{l.provider_user_id}{l.email_at_link ? ` · ${l.email_at_link}` : ""} · linked {dateTime(l.created_at)}</>} />
+                )))}
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
 }
 
 export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
@@ -41,19 +222,37 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   const [log, setLog] = useState<{ entries: AdminLogEntry[]; total: number; page: number; pages: number } | null>(null);
   const [logFilter, setLogFilter] = useState("");
   const [reviewing, setReviewing] = useState<QueueItem | null>(null);
-  const [reviews, setReviews] = useState<{ id: string; author_name: string; rating: number; body: string; status: string }[]>([]);
+  const [hidden, setHidden] = useState<{ items: HiddenItem[]; total: number } | null>(null);
+  const [reason, setReason] = useState("");
+  const [reviews, setReviews] = useState<{ id: string; author_name: string; rating: number; body: string; body_pt?: string; status: string }[]>([]);
   const loadReviews = useCallback(async () => {
     try { const r = await call<{ reviews: typeof reviews }>("overview", { action: "reviews" }); setReviews(r.reviews); } catch { /* admin only */ }
   }, []);
   useEffect(() => { if (!moderatorOnly) void loadReviews(); }, [moderatorOnly, loadReviews]);
+  // MCP approval-request inbox (Henry amendment): AI/staff preview,
+  // owner approves here; staff see only their own requests.
+  const [approvals, setApprovals] = useState<{ id: string; action: string; summary: string; requested_by: string; expires_at: string }[]>([]);
+  const loadApprovals = useCallback(async () => {
+    try { const r = await call<{ approval_requests: typeof approvals }>("approvals", { action: "list", status: "pending" }); setApprovals(r.approval_requests ?? []); }
+    catch { setApprovals([]); }
+  }, []);
+  useEffect(() => { if (!moderatorOnly) void loadApprovals(); }, [moderatorOnly, loadApprovals]);
+  const decideApproval = async (id: string, decision: "approve" | "reject") => {
+    setBusy(true);
+    try { await call("approvals", { action: decision, id }); notify(decision === "approve" ? "Approved and executed." : "Rejected."); await loadApprovals(); }
+    catch (e) { notify(e instanceof Error ? e.message : "Approval failed."); }
+    finally { setBusy(false); }
+  };
   const queueRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async (page = 1, withStats = true) => {
     try {
       // Parallel (Stage 8 perf): queue + stats in one round trip window,
       // not sequential awaits.
-      const [q, st] = await Promise.all([
+      const [q, , st] = await Promise.all([
         call<Queue>("moderation", { page }),
+        call<{ items: HiddenItem[]; total: number }>("moderation", { action: "hidden", page: 1 })
+          .then(setHidden).catch(() => setHidden(null)),
         withStats && !moderatorOnly
           ? call<OverviewStats>("overview", {})
           : Promise.resolve(null),
@@ -76,7 +275,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   const moderate = async (action: string, targetType: string, targetId: string) => {
     setBusy(true);
     try {
-      await call("moderate", { action, target_type: targetType, target_id: targetId });
+      await call("moderate", { action, target_type: targetType, target_id: targetId, reason: reason || undefined });
       notify(action === "trust" ? "Author trusted; their queued items are approved." : "Done.");
       setReviewing(null);
       setChecked(new Set());
@@ -95,7 +294,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
     if (!items.length) return;
     setBusy(true);
     try {
-      const out = await call<{ count: number }>("moderate", { action, items });
+      const out = await call<{ count: number }>("moderate", { action, items, reason: reason || undefined });
       notify(`${action === "bulk-approve" ? "Approved" : "Hidden"} ${out.count} item${out.count === 1 ? "" : "s"}.`);
       setChecked(new Set());
       await load(queue?.page ?? 1);
@@ -121,38 +320,30 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   if (!stats && !moderatorOnly) return <div>{error ? <p className="cm-error">{error}</p> : <Skeleton label="Loading overview…" />}</div>;
   const stat = (value: number, label: string, tab: string) => (
     <button type="button" className="cm-stat" onClick={() => onNavigate?.(tab)} title={`Open ${label}`}>
-      <strong>{value}</strong><span>{label} →</span>
+      <strong>{value}</strong><span>{label}</span>
     </button>
   );
 
   return (
     <>
       {confirmDialog}
-      {stats && <div className="cm-card">
-        <div className="cm-stats">
-          {stat(stats.member_count, "Members", "members")}
-          {stat(stats.joined_30d, "Joined (30d)", "members")}
-          {stat(stats.waiting, "Moderation", "overview")}
-          {stat(stats.courses, `Courses · ${stats.courses_published} published`, "classroom")}
-          {stat(stats.active_invites, "Active invites", "plans")}
-        </div>
-        <div className="cm-actions">
-          {TIER_SLOTS.map((slot) => (
-            <Badge key={slot} variant={tierVariant(slot)}>
-              {TIER_LABELS[slot]} · {stats.tier_counts[slot] ?? 0}
-            </Badge>
+      {error && <p className="cm-error">{error}</p>}
+      {!moderatorOnly && approvals.length > 0 && (
+        <div className="cm-card">
+          <SectionHeader title={<>Approval requests <span className="cm-muted">({approvals.length})</span></>} />
+          <p className="cm-muted">AI/staff previews waiting for the owner. Nothing runs until approved.</p>
+          {approvals.map((a) => (
+            <Row key={a.id} title={a.summary}
+              badges={<Badge variant="neutral">{a.action}</Badge>}
+              meta={<>Requested by {a.requested_by} · expires {dateTime(a.expires_at)}</>}
+              actions={<>
+                <button type="button" className="cm-secondary" disabled={busy} onClick={() => void decideApproval(a.id, "approve")}>Approve &amp; execute</button>
+                <button type="button" className="cm-ghost" disabled={busy} onClick={() => void decideApproval(a.id, "reject")}>Reject</button>
+              </>} />
           ))}
         </div>
-        <p className="cm-muted" style={{ marginTop: 14 }}>
-          Visibility: <strong>{stats.visibility === "private" ? "Private" : "Public"}</strong>
-          {" — "}{stats.visibility === "private"
-            ? "only active members can see inside; search engines are blocked."
-            : "anyone can read the feed and About; both are indexable."}{" "}
-          <button type="button" className="cm-ghost" onClick={() => onNavigate?.("settings")}>Change in Settings →</button>
-        </p>
-        {error && <p className="cm-error">{error}</p>}
-      </div>}
-
+      )}
+      {!moderatorOnly && <IdentityPanel notify={notify} />}
       <div className="cm-card">
         <SectionHeader title={<>Moderation queue{queue ? <span className="cm-muted"> ({queue.total})</span> : ""}</>} />
         {queue && queue.total === 0 && <EmptyState>Nothing waiting.</EmptyState>}
@@ -172,6 +363,8 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
                 onClick={() => void bulkModerate("bulk-approve")}>Approve selected</button>
               <button type="button" className="cm-secondary" disabled={busy || !checked.size}
                 onClick={() => void bulkModerate("bulk-hide")}>Hide selected</button>
+              <input aria-label="Moderation reason (audit log)" placeholder="Reason (audit log)"
+                value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />
               <span className="cm-muted">Keys: j/k move · a approve · h hide</span>
             </div>
             <div ref={queueRef} tabIndex={0} onKeyDown={onQueueKey} aria-label="Moderation queue, keyboard shortcuts j k a h">
@@ -195,18 +388,27 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
                   badges={<>
                     <Badge variant="muted">{item.kind === "post" ? "Post" : "Comment"}</Badge>
                     {item.category_label && <Badge variant="neutral">{item.category_label}</Badge>}
+                    {item.report_count > 0 && <Badge variant="neutral">Reported ×{item.report_count} · weight {item.report_weight}</Badge>}
+                    {item.status === "hidden" && <Badge variant="muted">Auto-hidden</Badge>}
+                    {item.hold_reason && <Badge variant="muted">{item.hold_reason}</Badge>}
                   </>}
                   meta={<>
-                    {item.author_name || "Member"} · {item.created_at.slice(0, 16).replace("T", " ")}
+                    {item.author_name || "Member"} · {dateTime(item.created_at)}
                     {item.kind === "comment" && <> on “{item.post_title}”</>}
-                    {item.excerpt && item.excerpt !== item.title && <> — {item.excerpt}</>}
+                    {item.excerpt && item.excerpt !== item.title && <> — <span className="rich-body" dangerouslySetInnerHTML={{ __html: renderExcerptHtml(item.excerpt, item.excerpt_pt, 240, { mentionNames: item.mention_names }) }} /></>}
+                    {item.reports.length > 0 && <> · Reports: {item.reports.map((r) => `${r.reason} (${r.reporter_name || "member"})`).join(", ")}</>}
+                    {item.author_history && <> · History: {item.author_history.posts_published} posts, {item.author_history.comments_published} comments, {item.author_history.posts_hidden + item.author_history.comments_hidden} hidden, {item.author_history.reports_received} reports, {item.author_history.warnings} warnings{item.author_history.trusted ? ", trusted" : `, ${item.author_history.approved_count}/3 approvals`}</>}
                     {" · "}
-                    <a href={`/community/sdq/feed/${item.post_id}`} target="_blank" rel="noreferrer"
+                    <a href={postPath(item.post_id)} target="_blank" rel="noreferrer"
                       onClick={(e) => e.stopPropagation()}>View post ↗</a>
                   </>}
                   actions={<>
                     <button type="button" className="cm-ghost" disabled={busy}
-                      onClick={(e) => { e.stopPropagation(); void moderate("approve", item.kind, item.id); }}>Approve</button>
+                      onClick={(e) => { e.stopPropagation(); void moderate("approve", item.kind, item.id); }}>{item.status === "published" ? "Keep" : "Approve"}</button>
+                    {item.report_count > 0 && item.status === "published" && (
+                      <button type="button" className="cm-ghost" disabled={busy}
+                        onClick={(e) => { e.stopPropagation(); void moderate("dismiss", item.kind, item.id); }}>Dismiss reports</button>
+                    )}
                     <button type="button" className="cm-ghost" disabled={busy}
                       onClick={(e) => { e.stopPropagation(); void moderate("hide", item.kind, item.id); }}>Hide</button>
                     <button type="button" className="cm-ghost" disabled={busy}
@@ -220,12 +422,78 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
         {queue && queue.total > 20 && (
           <p className="cm-pager">
             <button type="button" className="cm-ghost" disabled={queue.page <= 1}
-              onClick={() => void load(queue.page - 1)}>← Prev</button>
+              onClick={() => void load(queue.page - 1)} aria-label="Previous page">‹</button>
             <span> Page {queue.page} of {queue.pages} </span>
             <button type="button" className="cm-ghost" disabled={queue.page >= queue.pages}
-              onClick={() => void load(queue.page + 1)}>Next →</button>
+              onClick={() => void load(queue.page + 1)} aria-label="Next page">›</button>
           </p>
         )}
+      </div>
+
+      {/* M4: moderation queue first; stats are secondary on mobile (and desktop). */}
+      {stats && <div className="cm-card">
+        <div className="cm-stats">
+          {stat(stats.member_count, "Members", "members")}
+          {stat(stats.joined_30d, "Joined (30d)", "members")}
+          {stat(stats.waiting, "Moderation", "overview")}
+          {stat(stats.courses, `Courses · ${stats.courses_published} published`, "classroom")}
+          {stat(stats.active_invites, "Active invites", "plans")}
+        </div>
+        <div className="cm-actions">
+          {TIER_SLOTS.map((slot) => (
+            <Badge key={slot} variant={tierVariant(slot)}>
+              {TIER_LABELS[slot]} · {stats.tier_counts[slot] ?? 0}
+            </Badge>
+          ))}
+        </div>
+        <p className="cm-muted" style={{ marginTop: 14 }}>
+          Visibility: <strong>{stats.visibility === "private" ? "Private" : "Public"}</strong>
+          {" — "}{stats.visibility === "private"
+            ? "only active members can see inside; search engines are blocked."
+            : "anyone can read the feed and About; both are indexable."}{" "}
+          <button type="button" className="cm-ghost" onClick={() => onNavigate?.("settings")}>Settings</button>
+        </p>
+      </div>}
+
+      {(queue?.signals?.length ?? 0) > 0 && (
+        <div className="cm-card">
+          <SectionHeader title={<>Identity review<span className="cm-muted"> ({queue!.signals!.length})</span></>} />
+          <p className="cm-muted">Ban-evasion signals (hashed email/IP match, join velocity). These members are not banned — their posts/comments hold until you dismiss. Ban from Members if the evidence convinces you.</p>
+          {queue!.signals!.map((sig) => (
+            <Row key={sig.id}
+              title={sig.author_name || "Member"}
+              badges={<Badge variant="muted">{sig.signal_type.replace(/_/g, " ")}</Badge>}
+              meta={<>{sig.detail} · {dateTime(sig.created_at)}</>}
+              actions={<>
+                <button type="button" className="cm-ghost" disabled={busy}
+                  onClick={() => onNavigate?.("members", sig.user_id)}>View member</button>
+                <button type="button" className="cm-secondary" disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await call("moderate", { action: "signal-dismiss", target_id: sig.id, reason: reason || undefined });
+                      notify("Signal dismissed — member's content publishes normally again.");
+                      await load(queue?.page ?? 1);
+                    } catch (e) { setError(e instanceof Error ? e.message : "Dismiss failed."); }
+                    finally { setBusy(false); }
+                  }}>Dismiss — member is fine</button>
+              </>} />
+          ))}
+        </div>
+      )}
+
+      <div className="cm-card">
+        <SectionHeader title={<>Hidden content{hidden ? <span className="cm-muted"> ({hidden.total})</span> : ""}</>} />
+        {hidden && hidden.total === 0 && <EmptyState>Nothing hidden.</EmptyState>}
+        {hidden?.items.map((item) => (
+          <Row key={`${item.kind}:${item.id}`} title={item.title || "(untitled)"}
+            badges={<><Badge variant="muted">{item.kind}</Badge>
+              {item.category_label && <Badge variant="neutral">{item.category_label}</Badge>}
+              {item.hold_reason && <Badge variant="muted">{item.hold_reason}</Badge>}</>}
+            meta={<>{item.author_name || "Member"} · {dateTime(item.created_at)}{item.excerpt && item.excerpt !== item.title ? <> — <span className="rich-body" dangerouslySetInnerHTML={{ __html: renderExcerptHtml(item.excerpt, item.excerpt_pt, 240, { mentionNames: item.mention_names }) }} /></> : null}</>}
+            actions={<button type="button" className="cm-ghost" disabled={busy}
+              onClick={() => void moderate("restore", item.kind, item.id)}>Restore</button>} />
+        ))}
       </div>
 
       {reviewing && (
@@ -234,7 +502,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
           onClose={() => setReviewing(null)}
           footer={<>
             <span className="cm-foot-note">
-              {reviewing.author_name || "Member"} · {reviewing.created_at.slice(0, 16).replace("T", " ")}
+              {reviewing.author_name || "Member"} · {dateTime(reviewing.created_at)}
             </span>
             <button type="button" className="cm-ghost" disabled={busy}
               onClick={() => void moderate("trust", "member", reviewing.author_id)}>
@@ -244,9 +512,15 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
               onClick={() => void moderate("hide", reviewing.kind, reviewing.id)}>
               Hide
             </button>
+            {reviewing.report_count > 0 && reviewing.status === "published" && (
+              <button type="button" className="cm-ghost" disabled={busy}
+                onClick={() => void moderate("dismiss", reviewing.kind, reviewing.id)}>
+                Dismiss reports
+              </button>
+            )}
             <button type="button" disabled={busy}
               onClick={() => void moderate("approve", reviewing.kind, reviewing.id)}>
-              Approve
+              {reviewing.status === "published" ? "Keep" : "Approve"}
             </button>
           </>}
         >
@@ -258,11 +532,17 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
           {reviewing.kind === "comment" && (
             <p className="cm-muted">On “{reviewing.post_title}”</p>
           )}
+          {reviewing.hold_reason && <p className="cm-muted">Held: {reviewing.hold_reason}</p>}
+          {reviewing.author_history && <p className="cm-muted">Author history: joined {reviewing.author_history.joined_at ? longDate(reviewing.author_history.joined_at) : "—"} · {reviewing.author_history.posts_published} published posts · {reviewing.author_history.comments_published} comments · {reviewing.author_history.posts_hidden + reviewing.author_history.comments_hidden} hidden · {reviewing.author_history.reports_received} reports received · {reviewing.author_history.sanctions} sanctions ({reviewing.author_history.warnings} warnings) · {reviewing.author_history.trusted ? "trusted" : `${reviewing.author_history.approved_count}/3 approvals`}</p>}
+          {reviewing.reports.length > 0 && (
+            <p className="cm-muted">Reports ({reviewing.report_count}, weight {reviewing.report_weight}):{" "}
+              {reviewing.reports.map((r) => `${r.reason} by ${r.reporter_name || "member"}`).join(" · ")}</p>
+          )}
           {reviewing.excerpt && reviewing.excerpt !== reviewing.title && (
-            <p style={{ lineHeight: 1.65, maxWidth: "68ch" }}>{reviewing.excerpt}</p>
+            <div className="rich-body" style={{ lineHeight: 1.65, maxWidth: "68ch" }} dangerouslySetInnerHTML={{ __html: renderBodyHtml(reviewing.excerpt, reviewing.excerpt_pt, { mentionNames: reviewing.mention_names }) }} />
           )}
           <p style={{ marginTop: 20 }}>
-            <a href={`/community/sdq/feed/${reviewing.post_id}`} target="_blank" rel="noreferrer">
+            <a href={postPath(reviewing.post_id)} target="_blank" rel="noreferrer">
               View post in community ↗
             </a>
           </p>
@@ -278,7 +558,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
             title={m.display_name || m.email}
             onClick={() => onNavigate?.("members", m.user_id)}
             badges={<Badge variant={tierVariant(m.tier)}>{TIER_LABELS[m.tier as keyof typeof TIER_LABELS] ?? m.tier}</Badge>}
-            meta={<>{m.email} · Joined {m.joined_at.slice(0, 10)} · click to manage</>}
+            meta={<>{m.email} · Joined {longDate(m.joined_at)} · click to manage</>}
           />
         ))}
       </div>}
@@ -291,7 +571,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
             <Row key={r.id}
               title={<>{"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)} {r.author_name || "Member"}</>}
               badges={r.status === "hidden" ? <Badge variant="muted">hidden</Badge> : undefined}
-              meta={<>{r.body || "—"}</>}
+              meta={r.body ? <span className="rich-body" dangerouslySetInnerHTML={{ __html: renderBodyHtml(r.body, r.body_pt, { mentionNames: (r as { mention_names?: Record<string, string | null> }).mention_names }) }} /> : "—"}
               actions={<button type="button" className="cm-ghost" disabled={busy}
                 onClick={async () => { setBusy(true); try { await call("overview", { action: "review-status", id: r.id, status: r.status === "hidden" ? "visible" : "hidden" }); await loadReviews(); notify("Review updated."); } finally { setBusy(false); } }}>
                 {r.status === "hidden" ? "Show" : "Hide"}</button>}
@@ -336,6 +616,10 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
               <option value="member.tier">Tier changes</option>
               <option value="course.">Course actions</option>
               <option value="invite.">Invite actions</option>
+              <option value="moderation.">Moderation</option>
+              <option value="settings.">Settings</option>
+              <option value="members.export">Exports (PII)</option>
+              <option value="moderator.">Moderator assignments</option>
             </select>
           </div>
           {log && log.entries.length === 0 && <EmptyState>No admin actions recorded.</EmptyState>}
@@ -343,16 +627,16 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
             <Row
               key={i}
               title={entry.action}
-              meta={<>{entry.actor_name} → {entry.target_name} · {entry.created_at.slice(0, 16).replace("T", " ")}</>}
+              meta={<>{entry.actor_name} → {entry.target_name} · {dateTime(entry.created_at)}{entry.detail ? <> · {entry.detail}</> : null}{entry.reason ? <> · Reason: {entry.reason}</> : null}</>}
             />
           ))}
           {log && log.total > 20 && (
             <p className="cm-pager">
               <button type="button" className="cm-ghost" disabled={log.page <= 1}
-                onClick={() => void loadLog(log.page - 1)}>← Prev</button>
+                onClick={() => void loadLog(log.page - 1)} aria-label="Previous page">‹</button>
               <span> Page {log.page} of {log.pages} </span>
               <button type="button" className="cm-ghost" disabled={log.page >= log.pages}
-                onClick={() => void loadLog(log.page + 1)}>Next →</button>
+                onClick={() => void loadLog(log.page + 1)} aria-label="Next page">›</button>
             </p>
           )}
         </div>

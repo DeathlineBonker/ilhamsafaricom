@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { type EmailMessageRecord, type InboxStats } from "./rules";
 import { EmailFrame } from "./email-frame";
+import pluginAdminCss from "../../../src/styles/plugin-admin.css?raw";
 
 const BASE = "/_emdash/api/plugins/email-inbox";
 const HEADERS = { "Content-Type": "application/json", "X-EmDash-Request": "1" };
@@ -327,7 +328,7 @@ main:has(.ei-root){padding:0 !important;overflow:hidden !important;}
 .ei-empty{padding: 40px 20px; text-align: center; color: var(--ei-muted); font-size: 13px;}
 .ei-error{color: var(--ei-red); padding: 10px 12px; font-size: 12.5px; border-bottom: 1px solid var(--ei-border); background: rgba(224,82,82,0.08);}
 
-@container (max-width: 820px){
+@container (max-width: 1024px){
   .ei-side{
     position: fixed;
     left: 0;
@@ -362,7 +363,7 @@ main:has(.ei-root){padding:0 !important;overflow:hidden !important;}
   .ei-reader[data-reading="true"]{display: flex;}
   .ei-reader-back{display: inline-flex;}
 }
-`;
+` + pluginAdminCss;
 
 function InboxAdmin() {
   const [rows, setRows] = useState<InboxRow[]>([]);

@@ -1,4 +1,5 @@
 ---
+import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
 import { Icon } from "astro-iconset/components";
 import {
 	getHreflangAlternates,
@@ -27,10 +28,15 @@ interface Props {
 	// App surfaces (community) hide the marketing header/footer and render
 	// their own slim shell, Skool pattern.
 	chrome?: boolean;
+	// Community surfaces opt out: a tags-only hint makes every page
+	// using this layout route-cacheable (2h provider default), which
+	// must not happen for per-member community renders. Community
+	// visitor caching is explicit routeRules only.
+	cacheHints?: boolean;
 	jsonLd?: Record<string, unknown> | null;
 }
 
-const { title, pageTitle, description, image, canonical, robots, content, chrome = true, jsonLd } = Astro.props;
+const { title, pageTitle, description, image, canonical, robots, content, chrome = true, jsonLd, cacheHints = true } = Astro.props;
 const currentLocale = Astro.currentLocale ?? "en";
 const [
 	settingsResult,
@@ -41,10 +47,12 @@ const [
 	alternates,
 ] = await Promise.all([
 	getSiteSettingsWithCacheHint(),
-	getMenuWithCacheHint("primary", { locale: currentLocale }),
-	getMenuWithCacheHint("footer_product", { locale: currentLocale }),
-	getMenuWithCacheHint("footer_company", { locale: currentLocale }),
-	getMenuWithCacheHint("footer_support", { locale: currentLocale }),
+	// Community surfaces render chrome={false}: menus never display,
+	// so don't pay 4 EmDash data calls per member render.
+	chrome ? getMenuWithCacheHint("primary", { locale: currentLocale }) : Promise.resolve({ data: null, cacheHint: null }),
+	chrome ? getMenuWithCacheHint("footer_product", { locale: currentLocale }) : Promise.resolve({ data: null, cacheHint: null }),
+	chrome ? getMenuWithCacheHint("footer_company", { locale: currentLocale }) : Promise.resolve({ data: null, cacheHint: null }),
+	chrome ? getMenuWithCacheHint("footer_support", { locale: currentLocale }) : Promise.resolve({ data: null, cacheHint: null }),
 	// hreflang alternates for this content entry (empty on custom pages).
 	// Also feeds the locale switcher: each alternate is the same page in
 	// the other locale, resolved by translation group.
@@ -55,7 +63,7 @@ const [
 		: Promise.resolve([]),
 ]);
 
-if (Astro.cache?.enabled) {
+if (cacheHints && Astro.cache?.enabled) {
 	for (const result of [
 		settingsResult,
 		menuResult,
@@ -63,7 +71,7 @@ if (Astro.cache?.enabled) {
 		footerCompanyResult,
 		footerSupportResult,
 	]) {
-		Astro.cache.set(result.cacheHint);
+		if (result.cacheHint) Astro.cache.set(result.cacheHint);
 	}
 }
 
@@ -81,23 +89,27 @@ const isButtonItem = (item: (typeof menuItems)[number]) =>
 	item.cssClasses?.split(WHITESPACE).includes("button") ?? false;
 // The header shows only the CTA buttons; every other link lives in the
 // burger panel, grouped by context (Site / Support / Tools).
-const siteLinks = menuItems.filter((item) => !isButtonItem(item));
+const isCommunityUrl=(url:string)=>url.startsWith("/community/");
+const siteLinks = menuItems.filter((item) => !isButtonItem(item) && !isCommunityUrl(item.url));
 const navButtons = menuItems.filter(isButtonItem);
 // CMS items pointing at the admin gate never appear as an audience entry;
 // the panel has exactly one door, owned by the community plugin (Slice 1).
 const supportLinks = (footerSupportResult.data?.items ?? []).filter(
 	(item) => !item.url.includes("/_emdash/"),
 );
-const userRole = (Astro.locals.user as { role?: number } | undefined)?.role ?? 0;
+const userRole = Astro.locals.viewer?.effectiveRole ?? 0;
 // External links from the Site footer column are the site's tools.
 const toolsLinks = (footerCompanyResult.data?.items ?? []).filter((item) =>
 	item.url.startsWith("http"),
 );
 
-const footerColumns = [footerProductResult, footerCompanyResult, footerSupportResult]
+const isId=currentLocale==="id";
+const ui=isId?{site:"Situs",community:"Komunitas",door:"Self Dev Quest",account:"Akun",tools:"Alat",social:"Media sosial",search:"Cari...",searchBtn:"Cari",searchLabel:"Cari di situs",signout:"Keluar",signoutFail:"Keluar gagal — kamu mungkin masih masuk. Coba lagi.",terms:"Ketentuan",privacy:"Privasi"}:{site:"Site",community:"Community",door:"Self Dev Quest",account:"Account",tools:"Tools",social:"Social media",search:"Search...",searchBtn:"Search",searchLabel:"Search the site",signout:"Sign out",signoutFail:"Sign out failed — you may still be signed in. Try again.",terms:"Terms",privacy:"Privacy"};
+// Footer order: Site first, then Services/Support, Community last (below).
+const footerColumns = [footerCompanyResult, footerProductResult, footerSupportResult]
 	.map((result) => ({
 		heading: result.data?.label,
-		items: (result.data?.items ?? []).filter((item) => !item.url.includes("/_emdash/")),
+		items: (result.data?.items ?? []).filter((item) => !item.url.includes("/_emdash/") && !isCommunityUrl(item.url)),
 	}))
 	.filter((column) => column.items.length > 0);
 
@@ -115,7 +127,7 @@ const pageCtx = createPublicPageContext({
 	siteName: siteTitle,
 });
 
-const isLoggedIn = !!Astro.locals.user;
+const isLoggedIn = !!Astro.locals.viewer;
 const hasMenuPanel =
 	siteLinks.length > 0 ||
 	navButtons.length > 0 ||
@@ -130,7 +142,7 @@ const wordmarkLength = [...siteTitle].length;
 <html lang={currentLocale}>
 	<head>
 		<meta charset="UTF-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
 		<title>{fullTitle}</title>
 		{
 			alternates.map((a) => (
@@ -217,17 +229,17 @@ const wordmarkLength = [...siteTitle].length;
 									class="panel-search__input"
 									type="search"
 									name="q"
-									placeholder="Search..."
-									aria-label="Search the site"
+									placeholder={ui.search}
+									aria-label={ui.searchLabel}
 									autocomplete="off"
 								/>
 								<button type="submit" class="panel-search__button">
-									Search
+									{ui.searchBtn}
 								</button>
 							</form>
 							<div class="panel__grid">
-								<nav class="panel__main" aria-label="Site">
-									<h2 class="panel__heading">Site</h2>
+								<nav class="panel__main" aria-label={ui.site}>
+									<h2 class="panel__heading">{ui.site}</h2>
 									<ul class="panel__list">
 										{siteLinks.map((item) => (
 											<NavMenuItem item={item} />
@@ -237,21 +249,16 @@ const wordmarkLength = [...siteTitle].length;
 								<div class="panel__side">
 									<section
 										class="panel__section"
-										aria-labelledby="panel-support-heading"
+										aria-labelledby="panel-community-heading"
 									>
-										<h2 id="panel-support-heading" class="panel__heading">
-											Support
-										</h2>
+										<h2 id="panel-community-heading" class="panel__heading">{ui.community}</h2>
 										<ul class="panel__list">
-											{supportLinks.map((item) => (
-												<NavMenuItem item={item} />
-											))}
 											<li class="panel__item">
 												<a
 													class="panel__link"
-													href={isLoggedIn ? "/community/sdq" : "/community/sdq/sign-in"}
+													href={isLoggedIn ? COMMUNITY_PATH : `${COMMUNITY_PATH}/sign-in`}
 												>
-													{isLoggedIn ? "Community" : "Sign In"}
+													{ui.door}
 												</a>
 											</li>
 											{userRole >= 20 && (
@@ -266,10 +273,11 @@ const wordmarkLength = [...siteTitle].length;
 											)}
 										{isLoggedIn && (
 											<li class="panel__item">
-												<form id="panel-signout">
+												<form id="panel-signout" data-member-session={Astro.locals.viewer?.member ? "1" : "0"}>
 													<button type="submit" class="panel__link panel__link--muted panel__signout">
-														Sign out
+														{ui.signout}
 													</button>
+													<p id="panel-signout-note" role="alert" hidden>{ui.signoutFail}</p>
 												</form>
 											</li>
 										)}
@@ -280,9 +288,7 @@ const wordmarkLength = [...siteTitle].length;
 											class="panel__section"
 											aria-labelledby="panel-tools-heading"
 										>
-											<h2 id="panel-tools-heading" class="panel__heading">
-												Tools
-											</h2>
+											<h2 id="panel-tools-heading" class="panel__heading">{ui.tools}</h2>
 											<ul class="panel__list">
 												{toolsLinks.map((item) => (
 													<NavMenuItem item={item} />
@@ -292,9 +298,9 @@ const wordmarkLength = [...siteTitle].length;
 									)}
 									<section
 										class="panel__section"
-										aria-label="Social media"
+										aria-label={ui.social}
 									>
-										<h2 class="panel__heading">Social media</h2>
+										<h2 class="panel__heading">{ui.social}</h2>
 										<SocialLinks />
 									</section>
 								</div>
@@ -330,7 +336,7 @@ const wordmarkLength = [...siteTitle].length;
 								)
 							}
 						</a>
-						{siteTagline && <p class="footer__tagline">{siteTagline}</p>}
+						{siteTagline && <p class="footer__tagline">{isId ? "Website dan sistem untuk kolaborasi manusia dan AI" : siteTagline}</p>}
 					</div>
 					{
 						footerColumns.map((column) => (
@@ -353,10 +359,14 @@ const wordmarkLength = [...siteTitle].length;
 							</div>
 						))
 					}
+					<div class="footer__column">
+						<h2 class="footer__heading">{ui.community}</h2>
+						<ul class="footer__links"><li><a href={isLoggedIn ? COMMUNITY_PATH : `${COMMUNITY_PATH}/sign-in`} class="footer__link">{ui.door}</a></li></ul>
+					</div>
 				</div>
 				<div class="footer__legal">
 					<p>&copy; {year} PT. ILHAM POLYMATH ORCHESTRA</p>
-					<p class="footer__terms"><a href={localizePath("/terms", currentLocale)}>Terms</a> · <a href={localizePath("/privacy", currentLocale)}>Privacy</a></p>
+					<p class="footer__terms"><a href={localizePath("/terms", currentLocale)}>{ui.terms}</a> · <a href={localizePath("/privacy", currentLocale)}>{ui.privacy}</a></p>
 					<SocialLinks />
 				</div>
 			</div>
@@ -578,6 +588,10 @@ const wordmarkLength = [...siteTitle].length;
 					display: flex;
 					flex-direction: column;
 					min-height: 100vh;
+					/* viewport-fit=cover: keep content clear of the notch /
+					   home indicator; env() is 0 on non-notched screens. */
+					padding-inline: var(--safe-left) var(--safe-right);
+					padding-bottom: var(--safe-bottom);
 					font-family: var(--font-body);
 					font-size: var(--font-size-base);
 					font-feature-settings: "cv11", "ss01";
@@ -1244,7 +1258,7 @@ const wordmarkLength = [...siteTitle].length;
 				position: sticky;
 				top: 0;
 				z-index: 50;
-				padding-block-start: 12px;
+				padding-block-start: max(12px, var(--safe-top));
 				padding-inline: var(--sheet-inset);
 				pointer-events: none;
 				transition: transform var(--transition-base);
@@ -1546,7 +1560,7 @@ const wordmarkLength = [...siteTitle].length;
 				pointer-events: none;
 			}
 
-			@media (max-width: 960px) {
+			@media (max-width: 1024px) {
 				.nav {
 					gap: 16px;
 					padding-inline-start: 20px;
@@ -1571,6 +1585,33 @@ const wordmarkLength = [...siteTitle].length;
 				}
 			}
 
+			/* Tablet ceiling (canonical scale): 44px targets + 16px
+			   inputs at <=1024, same as phone -- iPad-width screens are
+			   touch-first and iOS zooms sub-16px inputs there too. */
+			@media (max-width: 1024px) {
+				input:not([type="checkbox"]):not([type="radio"]),
+				select,
+				textarea {
+					font-size: var(--input-font-touch);
+					min-height: var(--tap-target);
+				}
+				.btn-sm,
+				.theme-btn,
+				.text-link {
+					min-height: var(--tap-target);
+				}
+				.theme-toggle,
+				.nav__menu-btn {
+					width: var(--tap-target);
+					height: var(--tap-target);
+				}
+				.footer__link {
+					display: inline-flex;
+					align-items: center;
+					min-height: var(--tap-target);
+				}
+			}
+
 			@media (forced-colors: active) {
 				.theme-btn[aria-pressed="true"] {
 					outline: 1px solid CanvasText;
@@ -1583,13 +1624,38 @@ const wordmarkLength = [...siteTitle].length;
 		</style>
 	
 <script>
+  import { clearIntentCookiesClient } from "../../plugins/community/src/intent";
+  // One honest logout behavior everywhere (same as CommunityLayout):
+  // one logout closes both doors (Tahap 3 §3.5) — member (Better
+  // Auth) session first when this page was rendered with one, then
+  // the team (EmDash) session. Only leave the page when both
+  // confirm; on any failure say so instead of pretending (retry is
+  // safe: signing out an already-closed door succeeds). Intent
+  // cookies are cleared server-side on the logout responses
+  // (middleware) + swept here best-effort.
   document.getElementById("panel-signout")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    await fetch("/_emdash/api/auth/logout?redirect=/", {
-      method: "POST",
-      headers: { "X-EmDash-Request": "1" },
-    }).catch(() => null);
-    location.href = "/";
+    const form = e.currentTarget as HTMLFormElement;
+    try {
+      if (form.dataset.memberSession === "1") {
+        const member = await fetch("/api/auth/sign-out", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        if (!member.ok && member.status !== 401 && member.status !== 403) throw new Error("member sign-out failed");
+      }
+      const res = await fetch("/_emdash/api/auth/logout?redirect=/", {
+        method: "POST",
+        headers: { "X-EmDash-Request": "1" },
+      });
+      if (!res.ok && res.status !== 401 && res.status !== 403) throw new Error("logout failed");
+      clearIntentCookiesClient();
+      location.href = "/";
+    } catch {
+      const note = document.getElementById("panel-signout-note");
+      if (note) note.hidden = false;
+    }
   });
 </script>
 </body>

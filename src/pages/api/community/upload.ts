@@ -3,10 +3,10 @@
 // Files land in the site's R2 MEDIA bucket under community/ and are served
 // by /api/community/media/<key>. Lesson content itself stays tier-gated;
 // image URLs are unguessable UUIDs.
+import { isStaffRole } from "../../../../plugins/community/src/constants";
 import type { APIRoute } from "astro";
-import { checkRateLimit, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
-
-const MAX_BYTES = 10 * 1024 * 1024;
+import { checkRateLimits, clientIp, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { UPLOAD_MAX_BYTES, UPLOAD_MAX_STAFF_BYTES } from "../../../../plugins/community/src/editor-upload";
 const TYPES: Record<string, string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
@@ -16,25 +16,28 @@ const TYPES: Record<string, string> = {
 };
 
 export const POST: APIRoute = async ({ request, locals }) => {
-  const user = (locals as { user?: { role?: number } }).user;
+  // Stage 2: CSRF first, then the canonical viewer (Better Auth
+  // member or EmDash staff) — never locals.user alone.
+  if (request.headers.get("X-EmDash-Request") !== "1") {
+    return Response.json({ success: false, error: { message: "CSRF" } }, { status: 403 });
+  }
+  const { viewerUser } = await import("../../../lib/identity");
+  const user = viewerUser(locals as never);
   if (!user) {
     return Response.json({ success: false, error: { message: "Sign in first" } }, { status: 401 });
   }
-  const isStaff = (user.role ?? 0) >= 20;
+  const isStaff = isStaffRole(user.role);
   // P0: banned/left/non-members cannot upload (staff exempt).
   if (!isStaff) {
     const { assertActiveMember } = await import("../../../../plugins/community/src/store");
     try {
-      await assertActiveMember({ id: (user as { id?: string }).id ?? "", role: user.role ?? 0 });
+      await assertActiveMember({ id: user.id, role: user.role });
     } catch {
       return Response.json({ success: false, error: { message: "Your membership is not active." } }, { status: 403 });
     }
   }
-  if (request.headers.get("X-EmDash-Request") !== "1") {
-    return Response.json({ success: false, error: { message: "CSRF" } }, { status: 403 });
-  }
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
-  const rl = await checkRateLimit(env, "upload", (user as { id?: string }).id ?? "unknown");
+  const rl = await checkRateLimits(env, "upload", { userId: user.id, ip: clientIp(request) });
   if (!rl.success) return tooManyRequests(rl.retryAfter);
   const form = await request.formData().catch(() => null);
   const file = form?.get("file");
@@ -48,8 +51,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
   if (!ext) {
     return Response.json({ success: false, error: { message: "Images only (png, jpg, webp, gif, svg)" } }, { status: 400 });
   }
-  if (file.size > (isStaff ? MAX_BYTES : 5 * 1024 * 1024)) {
-    return Response.json({ success: false, error: { message: "Max 10 MB" } }, { status: 400 });
+  const capBytes = isStaff ? UPLOAD_MAX_STAFF_BYTES : UPLOAD_MAX_BYTES;
+  if (file.size > capBytes) {
+    // Message must name the cap that actually applied (member 5 MB).
+    return Response.json({ success: false, error: { message: `Max ${Math.round(capBytes / 1024 / 1024)} MB` } }, { status: 400 });
   }
   const media = env.MEDIA as { put: (k: string, v: ArrayBuffer, o: unknown) => Promise<unknown> } | undefined;
   if (!media) {
@@ -60,7 +65,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   if (!matchesMagicBytes(new Uint8Array(bytes.slice(0, 512)), file.type)) {
     return Response.json({ success: false, error: { message: "File content does not match its image type" } }, { status: 400 });
   }
-  const userId = (user as { id?: string }).id ?? "unknown";
+  const userId = user.id;
   if (!isStaff) {
     const { uploadQuotaExceeded } = await import("../../../../plugins/community/src/uploads");
     if (await uploadQuotaExceeded(userId, file.size)) {
@@ -69,6 +74,11 @@ export const POST: APIRoute = async ({ request, locals }) => {
         { status: 429 },
       );
     }
+  }
+  // Community media only. Payment proof uploads go to the payment
+  // cashier's own door — purpose=proof is no longer accepted here.
+  if (form?.get("purpose") === "proof") {
+    return Response.json({ success: false, error: { message: "Payment proof is uploaded on the payment page." } }, { status: 400 });
   }
   const key = `community/${crypto.randomUUID()}.${ext}`;
   await media.put(key, bytes, { httpMetadata: { contentType: file.type } });

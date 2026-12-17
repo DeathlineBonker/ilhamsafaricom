@@ -1,7 +1,13 @@
 // Upload quota + orphan cleanup (P2). Every upload is recorded in
 // community_uploads; quota is per user per rolling day. Orphans are R2
 // objects under community/ older than the grace period that no content
-// row references (post image, course/event/community cover, lesson body).
+// row references. References are scanned in EVERY rich-content column
+// (ED-22): plain body/description AND Portable Text body_pt/
+// description_pt for posts, comments, reviews, quest submissions,
+// lessons, courses, events and quests — an image embedded in a body
+// must never be deleted as an orphan — plus covers and post image.
+// Payment proof is the cashier's (payment plugin owns its storage,
+// retention and deletion); this scan never reads payment tables.
 import { getDb } from "./store";
 
 export const MEMBER_DAILY_UPLOADS = 20;
@@ -12,6 +18,9 @@ export function isOrphan(
   key: string, referenced: Set<string>, uploadedAt: Date, now = new Date(),
 ): boolean {
   if (referenced.has(key)) return false;
+  // Private prefix = legacy payment proof (pre-cashier-service):
+  // payment owns it, community orphan cleanup never deletes it.
+  if (key.startsWith("community/private/")) return false;
   return now.getTime() - uploadedAt.getTime() > ORPHAN_GRACE_DAYS * 86400000;
 }
 
@@ -20,6 +29,51 @@ export function mediaKey(url: string): string | null {
   const m = url.match(/\/api\/community\/media\/(community\/[^\s"')]+)/);
   return m ? m[1] : null;
 }
+
+/**
+ * Every R2 key referenced in a stored text/PT-JSON value. Handles the
+ * JSON-escaped slash form (`\/api\/...`) too, so a PT column can never
+ * hide a reference from the orphan scan.
+ */
+export function extractMediaKeys(text: string): string[] {
+  const normalized = (text ?? "").replace(/\\\//g, "/");
+  return [...normalized.matchAll(/\/api\/community\/media\/(community\/[^\s"')\\]+)/g)]
+    .map((m) => m[1]);
+}
+
+/**
+ * Reference scan for orphan cleanup (ED-22): one query per column
+ * that can hold an uploaded-media URL. Text columns are LIKE-filtered
+ * so only rows mentioning media are read. Exported for tests — adding
+ * a rich-content column without adding it here reopens the data-loss
+ * hole this list exists to close.
+ */
+const mediaLike = (table: string, column: string) =>
+  `SELECT ${column} AS u FROM ${table} WHERE ${column} LIKE '%/api/community/media/%'`;
+export const ORPHAN_REFERENCE_QUERIES: string[] = [
+  "SELECT image_url AS u FROM community_posts WHERE image_url != ''",
+  mediaLike("community_posts", "body"),
+  mediaLike("community_posts", "body_pt"),
+  mediaLike("community_comments", "body"),
+  mediaLike("community_comments", "body_pt"),
+  mediaLike("community_reviews", "body"),
+  mediaLike("community_reviews", "body_pt"),
+  mediaLike("community_quest_submissions", "body"),
+  mediaLike("community_quest_submissions", "body_pt"),
+  mediaLike("community_lessons", "body"),
+  mediaLike("community_lessons", "body_pt"),
+  "SELECT cover_url AS u FROM community_courses WHERE cover_url != ''",
+  mediaLike("community_courses", "description"),
+  mediaLike("community_courses", "description_pt"),
+  "SELECT cover_url AS u FROM community_events WHERE cover_url != ''",
+  mediaLike("community_events", "description"),
+  mediaLike("community_events", "description_pt"),
+  mediaLike("community_quests", "description"),
+  mediaLike("community_quests", "description_pt"),
+  "SELECT cover_url AS u FROM community WHERE cover_url != ''",
+  mediaLike("community", "description"),
+  mediaLike("community", "description_pt"),
+];
 
 export async function uploadQuotaExceeded(userId: string, bytes: number): Promise<boolean> {
   const db = await getDb();
@@ -53,20 +107,10 @@ export async function cleanupOrphanUploads(dryRun = false): Promise<{
   const media = env.MEDIA as R2Like | undefined;
   if (!media) throw new Error("Media storage unavailable");
   const referenced = new Set<string>();
-  const queries = [
-    "SELECT image_url AS u FROM community_posts WHERE image_url != ''",
-    "SELECT cover_url AS u FROM community_courses WHERE cover_url != ''",
-    "SELECT cover_url AS u FROM community_events WHERE cover_url != ''",
-    "SELECT cover_url AS u FROM community WHERE cover_url != ''",
-    "SELECT body AS u FROM community_lessons WHERE body LIKE '%/api/community/media/%'",
-    "SELECT body_json AS u FROM community_lessons WHERE body_json LIKE '%/api/community/media/%'",
-  ];
-  for (const q of queries) {
+  for (const q of ORPHAN_REFERENCE_QUERIES) {
     const rows = await db.prepare(q).all<{ u: string }>();
     for (const r of rows.results ?? []) {
-      for (const match of r.u.matchAll(/\/api\/community\/media\/(community\/[^\s"')\\]+)/g)) {
-        referenced.add(match[1]);
-      }
+      for (const key of extractMediaKeys(r.u ?? "")) referenced.add(key);
     }
   }
   let scanned = 0, orphans = 0, deleted = 0, cursor: string | undefined;

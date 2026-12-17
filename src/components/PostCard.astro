@@ -31,7 +31,7 @@ const href = localizePath(`/posts/${entrySlug(post)}`, locale);
 const titleId = `post-${variant}-${entrySlug(post)}`;
 const title = post.data.title || "Untitled";
 const publishedAt = post.data.publishedAt ?? null;
-const readingTime = formatReadingTime(getReadingTime(post.data.content));
+const readingTime = formatReadingTime(getReadingTime(post.data.content), locale);
 const bylines = post.data.bylines ?? [];
 
 const sizes = {
@@ -393,7 +393,7 @@ const sizes = {
 		column-gap: var(--spacing-4);
 	}
 
-	@media (max-width: 900px) {
+	@media (max-width: 1024px) {
 		.post--feature {
 			grid-template-columns: minmax(0, 1fr);
 		}
@@ -407,7 +407,7 @@ const sizes = {
 		}
 	}
 
-	@media (max-width: 560px) {
+	@media (max-width: 640px) {
 		.post--row {
 			grid-template-columns: minmax(0, 1fr) 6rem;
 			gap: var(--spacing-4);
@@ -427,7 +427,7 @@ const sizes = {
 		}
 	}
 
-	@media (max-width: 400px) {
+	@media (max-width: 640px) {
 		.post--row {
 			grid-template-columns: minmax(0, 1fr) 4.5rem;
 			gap: var(--spacing-3);

@@ -1020,8 +1020,8 @@
       "items": [
         {
           "type": "custom",
-          "label": "Sign In",
-          "url": "/_emdash/admin/login"
+          "label": "Sign in",
+          "url": "/community/sdq/sign-in"
         }
       ]
     },
@@ -1185,7 +1185,7 @@
         {
           "type": "custom",
           "label": "Masuk",
-          "url": "/_emdash/admin/login"
+          "url": "/community/sdq/sign-in"
         }
       ]
     }
@@ -1604,8 +1604,8 @@
               "_type": "marketing_hero",
               "_version": 1,
               "_key": "contact-hero",
-              "headline": "Talk projects with Ilham Safari",
-              "subheadline": "Share what you need, from websites and automation to MVPs."
+              "headline": "Get hours back every week",
+              "subheadline": "Tell us the repetitive work eating your time — websites, automation, or an MVP — and get practical options and a sensible next step."
             },
             {
               "_type": "marketing_text",
@@ -1620,7 +1620,7 @@
                     {
                       "_type": "span",
                       "_key": "pt-90s",
-                      "text": "Share your project — tell me what you need, from websites and automation to MVPs.",
+                      "text": "Share your project: what outcome you want, what is slowing you down, and what success looks like for you.",
                       "marks": []
                     }
                   ],
@@ -2080,8 +2080,8 @@
               "_type": "marketing_hero",
               "_version": 1,
               "_key": "contact-hero",
-              "headline": "Bicara proyek dengan Ilham Safari",
-              "subheadline": "Ceritakan kebutuhan Anda, dari website dan otomatisasi hingga MVP."
+              "headline": "Dapatkan kembali berjam-jam setiap minggu",
+              "subheadline": "Ceritakan pekerjaan repetitif yang menyita waktumu — website, otomatisasi, atau MVP — dan dapatkan opsi praktis serta langkah berikutnya yang masuk akal"
             },
             {
               "_type": "marketing_text",
@@ -2096,7 +2096,7 @@
                     {
                       "_type": "span",
                       "_key": "pt-90s",
-                      "text": "Ceritakan proyek Anda — sampaikan kebutuhan Anda, dari website dan otomatisasi hingga MVP.",
+                      "text": "Ceritakan hasil yang kamu inginkan, apa yang memperlambatmu, dan seperti apa sukses bagimu.",
                       "marks": []
                     }
                   ],

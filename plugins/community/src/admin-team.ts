@@ -1,0 +1,309 @@
+// Contract 3: granular admin team. Owner > admin (EmDash role 50) >
+// staff (role 20, legacy global moderator) > assigned moderator
+// (global or one category). Money/PII stays owner/admin; moderation
+// is scoped; a category moderator can only act inside their category
+// and can only issue a short, reasoned, reversible ban.
+import { COMMUNITY_ID, COMMUNITY_PATH, isStaffRole } from "./constants";
+import { can, capabilityActorFromLegacy, isOwnerPerson } from "./capability";
+import { currentOwnerId, getDb, logAdmin } from "./store";
+import { notify } from "./notifications";
+
+export interface ActorContext {
+  userId: string;
+  role: number;
+  isOwner: boolean;
+  /** '' = global moderator; otherwise category ids. */
+  moderatorCategories: string[];
+}
+
+/** All predicates below delegate to the ONE capability table
+ *  (capability.ts); exported names/signatures stay for callers. */
+const capActor = (a: ActorContext) => capabilityActorFromLegacy(a);
+
+/** Owner/admin set — the same rows as member.exportPii in the table. */
+export const isAdminActor = (a: ActorContext) => can(capActor(a), "member.exportPii");
+/** Owner/admin/staff set — the same rows as gate.view in the table. */
+export const isStaffActor = (a: ActorContext) => can(capActor(a), "gate.view");
+
+/** Capability truth (C2): ONE table read by server handlers and sent
+ *  to Manage UI via summary.capabilities, so a button can never promise
+ *  what the server refuses. Setting an access gate is OWNER-only
+ *  (gate = paid-value authority; gate.free is owner-only too, parity
+ *  with the explicit gate.set routes); staff may only view/search. */
+export const canSetGate = (a: ActorContext) =>
+  can(capActor(a), "business.decide") && can(capActor(a), "gate.free");
+export const canViewGates = (a: ActorContext) => can(capActor(a), "gate.view");
+/** Classroom manager: owner/admin/Editor-40 (capability table). */
+export const canManageClassroom = (a: ActorContext) =>
+  can(capActor(a), "classroom.manage");
+/** Export contains member emails (PII): owner/admin only. */
+export const canExportPii = (a: ActorContext) => can(capActor(a), "member.exportPii");
+/** Payment desk (Tahap 4 §3.3): desk work = payment.markPaid row
+ *  (owner/admin/editor/staff); refund + cashier-settings edit are
+ *  owner identity only (payment.refund / business.decide rows). */
+export const canPaymentDesk = (a: ActorContext) =>
+  can(capActor(a), "payment.markPaid");
+export const canPaymentRefund = (a: ActorContext) =>
+  can(capActor(a), "payment.refund");
+export const canCashierSettings = (a: ActorContext) =>
+  can(capActor(a), "business.decide");
+export function capabilitiesFor(a: ActorContext) {
+  return {
+    canSetGate: canSetGate(a),
+    canViewGates: canViewGates(a),
+    canExportPii: canExportPii(a),
+    canManageClassroom: canManageClassroom(a),
+    canPaymentDesk: canPaymentDesk(a),
+    canPaymentRefund: canPaymentRefund(a),
+    canCashierSettings: canCashierSettings(a),
+  };
+}
+
+/** Henry decision: business settings are owner-only; operational
+ *  settings are team (staff) work. Business = identity/brand,
+ *  visibility/joining, gates, money promises (trial/quota/referral),
+ *  broadcast cadence. Operational = moderation machinery
+ *  (raid mode, watched words, AutoMod). */
+export const BUSINESS_SETTING_FIELDS = [
+  "name", "description", "description_pt", "cover_url",
+  "visibility", "join_mode", "posting_gate",
+  "comment_min_level", "leaderboard_min_level",
+  "trial_enabled", "trial_tier", "trial_days",
+  "quota_standard", "quota_premium", "quota_vip",
+  "referral_enabled", "referral_reward_days",
+  "broadcast_min_interval_hours",
+] as const;
+export const OPERATIONAL_SETTING_FIELDS = [
+  "raid_mode", "watched_words",
+  "automod_enabled", "automod_blocked_domains",
+  "automod_hold_shorteners", "automod_mention_limit",
+] as const;
+
+/** Business fields whose submitted value differs from current.
+ *  Resending the saved value (the settings form always does) is not
+ *  a change, so staff can save operational fields from the same form. */
+export function businessSettingChanges(
+  current: Record<string, unknown>, update: Record<string, unknown>,
+): string[] {
+  const boolFields = new Set(["trial_enabled", "referral_enabled"]);
+  // Stored-null defaults the settings form resends as concrete values.
+  const defaults: Record<string, unknown> = {
+    cover_url: "", description_pt: "", posting_gate: "first-post",
+    comment_min_level: 0, leaderboard_min_level: 0,
+    trial_tier: "premium", trial_days: 7,
+    quota_standard: 0, quota_premium: 0, quota_vip: 0,
+    referral_reward_days: 30, broadcast_min_interval_hours: 72,
+  };
+  return BUSINESS_SETTING_FIELDS.filter((field) => {
+    const next = update[field];
+    if (next === undefined) return false;
+    const cur = boolFields.has(field)
+      ? current[field] !== 0
+      : current[field] ?? defaults[field] ?? "";
+    return String(cur ?? "") !== String(next ?? "");
+  });
+}
+
+export const isModeratorActor = (a: ActorContext) =>
+  can(capActor(a), "moderation.queue");
+
+/** Category scope: staff/admin/owner global; assigned moderator only
+ *  global ('') or their category. Comments inherit the post category. */
+export function canModerateCategory(a: ActorContext, categoryId: string | null | undefined): boolean {
+  const actor = capActor(a);
+  if (!can(actor, "moderation.queue")) return false;
+  if (actor.role !== "moderator") return true; // staff+ are global
+  const scopes = actor.categoryScopes ?? [];
+  if (scopes.includes("")) return true;
+  return !!categoryId && scopes.includes(categoryId);
+}
+
+/** Limited moderator ban: max 7 days, reason required, never staff,
+ *  owner, or self. Admin/owner bans may be permanent. */
+export const MODERATOR_BAN_MAX_DAYS = 7;
+export function banLimitDays(a: ActorContext, requested?: number | null): number | null {
+  if (isAdminActor(a)) return requested ?? null;
+  if (!can(capActor(a), "member.ban")) throw new Error("Only moderators can ban members.");
+  const days = requested ?? MODERATOR_BAN_MAX_DAYS;
+  if (!Number.isFinite(days) || days <= 0 || days > MODERATOR_BAN_MAX_DAYS)
+    throw new Error(`Moderators can ban for at most ${MODERATOR_BAN_MAX_DAYS} days; ask an admin for longer.`);
+  return days;
+}
+
+export async function actorContext(
+  userId: string, role = 0, knownOwnerId?: string | null,
+): Promise<ActorContext> {
+  const db = await getDb();
+  const [ownerId, rows] = await Promise.all([
+    // Pages/layout already loaded the community row; don't re-read it.
+    knownOwnerId !== undefined ? Promise.resolve(knownOwnerId) : currentOwnerId(),
+    db.prepare(
+      `SELECT category_id FROM community_moderators
+       WHERE community_id = ? AND user_id = ?`,
+    ).bind(COMMUNITY_ID, userId)
+      .all<{ category_id: string }>()
+      .catch(() => ({ results: [] as { category_id: string }[] })),
+  ]);
+  return {
+    userId,
+    // Host role is the authority truth. The mirrored staff_role
+    // column is a display/record copy synced at login; taking
+    // max(host, mirror) kept granting staff/admin after the host
+    // role was downgraded. Every caller passes ctx.user.role.
+    role,
+    isOwner: isOwnerPerson(userId, ownerId),
+    // '' is the global-moderator assignment, not a missing value:
+    // a truthy filter silently dropped global moderators.
+    moderatorCategories: (rows.results ?? []).map((r) => r.category_id),
+  };
+}
+
+export async function listModerators() {
+  const db = await getDb();
+  const rows = await db.prepare(
+    `SELECT m.user_id, m.category_id, m.assigned_by, m.created_at,
+            COALESCE(p.display_name, '') AS display_name,
+            COALESCE(mem.email, '') AS email,
+            COALESCE(c.label, '') AS category_label
+     FROM community_moderators m
+     LEFT JOIN community_profiles p ON p.user_id = m.user_id
+     LEFT JOIN community_memberships mem
+       ON mem.community_id = m.community_id AND mem.user_id = m.user_id
+     LEFT JOIN community_categories c ON c.id = m.category_id
+     WHERE m.community_id = ? ORDER BY m.created_at ASC`,
+  ).bind(COMMUNITY_ID).all();
+  return rows.results ?? [];
+}
+
+/** Assign/remove a moderator. Admin/owner only: handing out power is
+ *  itself a privileged act and is audited with a reason. */
+export async function setModerator(
+  actor: ActorContext, userId: string, categoryId: string, assign: boolean, reason = "",
+) {
+  if (!isAdminActor(actor)) throw new Error("Only an admin or the owner can assign moderators.");
+  if (userId === actor.userId && !assign && !actor.isOwner)
+    throw new Error("You cannot remove your own moderator assignment.");
+  const db = await getDb();
+  const member = await db.prepare(
+    "SELECT status FROM community_memberships WHERE community_id = ? AND user_id = ?",
+  ).bind(COMMUNITY_ID, userId).first<{ status: string }>();
+  if (!member || member.status !== "active") throw new Error("Moderators must be active members.");
+  if (categoryId) {
+    const cat = await db.prepare("SELECT id FROM community_categories WHERE community_id = ? AND id = ?")
+      .bind(COMMUNITY_ID, categoryId).first();
+    if (!cat) throw new Error("Category not found.");
+  }
+  if (assign) {
+    await db.prepare(
+      `INSERT OR IGNORE INTO community_moderators
+         (community_id, user_id, category_id, assigned_by, created_at) VALUES (?, ?, ?, ?, ?)`,
+    ).bind(COMMUNITY_ID, userId, categoryId, actor.userId, new Date().toISOString()).run();
+  } else {
+    await db.prepare(
+      "DELETE FROM community_moderators WHERE community_id = ? AND user_id = ? AND category_id = ?",
+    ).bind(COMMUNITY_ID, userId, categoryId).run();
+  }
+  await logAdmin(actor.userId, assign ? "moderator.assign" : "moderator.remove",
+    userId, categoryId ? `category:${categoryId}` : "global", reason);
+  void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: assign ? "moderator_assigned" : "moderator_removed",
+    subject: assign ? "You are now a moderator" : "Moderator role removed",
+    body: assign ? `You were assigned as moderator${categoryId ? " for one category" : " (global)"}. Open Manage to review the queue.`
+      : "Your moderator assignment was removed." })).catch(() => {});
+  return listModerators();
+}
+
+// ---------- Warn / mute / timeout ----------
+
+export type SanctionKind = "warn" | "mute" | "timeout";
+export const SANCTION_DURATIONS: Record<SanctionKind, (number | null)[]> = {
+  warn: [null],
+  mute: [1, 24, 168],
+  timeout: [1, 24, 168],
+};
+
+/** Pure: is a sanction row active at `now`? */
+export function sanctionActive(
+  s: { expires_at: string | null; revoked_at: string | null }, now = new Date(),
+): boolean {
+  if (s.revoked_at) return false;
+  return !s.expires_at || new Date(s.expires_at).getTime() > now.getTime();
+}
+
+export async function activeSanctions(userId: string) {
+  const db = await getDb();
+  const rows = await db.prepare(
+    `SELECT id, kind, reason, actor, expires_at, revoked_at, created_at
+     FROM community_member_sanctions
+     WHERE community_id = ? AND user_id = ? AND revoked_at IS NULL
+       AND (expires_at IS NULL OR expires_at > ?)
+     ORDER BY created_at DESC`,
+  ).bind(COMMUNITY_ID, userId, new Date().toISOString())
+    .all<{ id: string; kind: SanctionKind; reason: string; actor: string; expires_at: string | null; revoked_at: string | null; created_at: string }>()
+    .catch(() => ({ results: [] as never[] }));
+  return rows.results ?? [];
+}
+
+/** Write gate: mute blocks posting/commenting; timeout also blocks
+ *  likes and quest submissions. Warn never blocks. Staff/owner exempt
+ *  from being sanctioned at all (enforced at issue time). */
+export async function assertNotSanctioned(userId: string, action: "write" | "interact"): Promise<void> {
+  const sanctions = await activeSanctions(userId);
+  const hit = sanctions.find((s) => s.kind === "timeout" || (action === "write" && s.kind === "mute"));
+  if (!hit) return;
+  const until = hit.expires_at ? ` until ${hit.expires_at.slice(0, 16).replace("T", " ")} UTC` : "";
+  throw new Error(hit.kind === "timeout"
+    ? `You are on a timeout${until}. ${hit.reason}`.trim()
+    : `You are muted${until}. ${hit.reason}`.trim());
+}
+
+export async function issueSanction(
+  actor: ActorContext, userId: string, kind: SanctionKind,
+  durationHours: number | null, reason: string,
+) {
+  if (!isModeratorActor(actor)) throw new Error("Only moderators can warn, mute, or timeout members.");
+  if (!reason.trim()) throw new Error("A reason is required so the member and audit log know why.");
+  if (!SANCTION_DURATIONS[kind].includes(durationHours))
+    throw new Error(`Choose a ${kind} duration: ${SANCTION_DURATIONS[kind].map((d) => d === null ? "record only" : `${d}h`).join(", ")}.`);
+  const ownerId = await currentOwnerId();
+  if (userId === ownerId) throw new Error("The community owner cannot be sanctioned.");
+  if (userId === actor.userId) throw new Error("You cannot sanction yourself.");
+  const db = await getDb();
+  const target = await db.prepare(
+    "SELECT status, staff_role FROM community_memberships WHERE community_id = ? AND user_id = ?",
+  ).bind(COMMUNITY_ID, userId).first<{ status: string; staff_role: number }>();
+  if (!target) throw new Error("Member not found.");
+  if (isStaffRole(target.staff_role) && !isAdminActor(actor))
+    throw new Error("Moderators cannot sanction staff; ask an admin.");
+  const id = crypto.randomUUID();
+  const expires = durationHours ? new Date(Date.now() + durationHours * 3600000).toISOString() : null;
+  await db.prepare(
+    `INSERT INTO community_member_sanctions
+       (id, community_id, user_id, kind, reason, actor, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(id, COMMUNITY_ID, userId, kind, reason.trim(), actor.userId, expires, new Date().toISOString()).run();
+  await logAdmin(actor.userId, `member.${kind}`, userId,
+    durationHours ? `${durationHours}h` : "record", reason.trim());
+  const label = kind === "warn" ? "You received a warning" : kind === "mute" ? "You are muted" : "You are on a timeout";
+  void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: `sanction_${kind}`,
+    subject: label, body: `${label}. Reason: ${reason.trim()}${expires ? ` Until ${expires.slice(0, 10)}.` : ""}` })).catch(() => {});
+  await notify(userId, actor.userId, "moderation",
+    `${label}: ${reason.trim()}${expires ? ` (until ${expires.slice(0, 10)})` : ""}`,
+    COMMUNITY_PATH).catch(() => {});
+  return { id, kind, expires_at: expires };
+}
+
+export async function revokeSanction(actor: ActorContext, sanctionId: string, reason = "") {
+  if (!isModeratorActor(actor)) throw new Error("Only moderators can lift sanctions.");
+  const db = await getDb();
+  const row = await db.prepare(
+    "SELECT user_id, kind FROM community_member_sanctions WHERE community_id = ? AND id = ? AND revoked_at IS NULL",
+  ).bind(COMMUNITY_ID, sanctionId).first<{ user_id: string; kind: string }>();
+  if (!row) throw new Error("Sanction not found or already lifted.");
+  await db.prepare(
+    "UPDATE community_member_sanctions SET revoked_at = ?, revoked_by = ? WHERE id = ?",
+  ).bind(new Date().toISOString(), actor.userId, sanctionId).run();
+  await logAdmin(actor.userId, `member.${row.kind}-lifted`, row.user_id, sanctionId, reason);
+  void import("./email").then((m) => m.notifyMemberMandatory({ userId: row.user_id, kind: "sanction_lifted",
+    subject: "Sanction lifted", body: `Your ${row.kind} was lifted. You can participate normally again.` })).catch(() => {});
+  return { ok: true };
+}

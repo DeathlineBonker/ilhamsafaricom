@@ -1,5 +1,7 @@
-// Community Manage shell (embedded in /community/sdq/manage): tabs + URL state (#tab or #tab/<selection>,
-// pushState so Back works) + dirty guard on tab switch. English only.
+// Community Manage shell (embedded in COMMUNITY_PATH/manage): a separate
+// workspace mode — grouped sidebar (not a second tab row under the member
+// tabs) + URL state (#tab or #tab/<selection>, pushState so Back works) +
+// dirty guard on tab switch. English only.
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { call } from "./admin/api";
 import { css } from "./admin/styles";
@@ -12,19 +14,13 @@ const ClassroomTab = lazy(() => import("./admin/ClassroomTab").then((m) => ({ de
 const EventsTab = lazy(() => import("./admin/EventsTab").then((m) => ({ default: m.EventsTab })));
 const QuestsTab = lazy(() => import("./admin/QuestsTab").then((m) => ({ default: m.QuestsTab })));
 const PlansTab = lazy(() => import("./admin/PlansTab").then((m) => ({ default: m.PlansTab })));
+const PaymentTab = lazy(() => import("./admin/PaymentTab").then((m) => ({ default: m.PaymentTab })));
+const ResourcesTab = lazy(() => import("./admin/ResourcesTab").then((m) => ({ default: m.ResourcesTab })));
 const SettingsTab = lazy(() => import("./admin/SettingsTab").then((m) => ({ default: m.SettingsTab })));
 import type { CommunitySummary } from "./rules";
-import { COMMUNITY_PATH } from "./constants";
-
-const TABS = [
-  ["overview", "Overview"],
-  ["members", "Members"],
-  ["classroom", "Classroom"],
-  ["events", "Events"],
-  ["quests", "Quests"],
-  ["plans", "Plans & Invites"],
-  ["settings", "Settings"],
-] as const;
+import { COMMUNITY_PATH, isStaffRole } from "./constants";
+import { MANAGE_TABS as TABS, visibleManageGroups } from "./manage-nav";
+import { showToast } from "./toast";
 
 function parseHash(): { tab: string; selection: string; params: string } {
   const [path, params = ""] = window.location.hash.replace("#", "").split("?");
@@ -36,13 +32,24 @@ function parseHash(): { tab: string; selection: string; params: string } {
   };
 }
 
-export function CommunityAdmin() {
+export function CommunityAdmin(props: {
+  communityName?: string;
+  roleLabel?: string;
+  pendingModeration?: number;
+  pendingQuests?: number;
+} = {}) {
   const [route, setRoute] = useState(parseHash);
   const [summary, setSummary] = useState<CommunitySummary | null>(null);
+  // Capability truth from server (admin-team.ts): gate-setting is
+  // owner-only; tabs disable gate controls from this, never role math.
+  const isOwner = summary?.capabilities?.canSetGate ?? (summary?.is_owner === true);
+  const isAdmin = summary?.is_admin === true;
+  const canExport = summary?.can_export === true;
+  // Assigned moderator (not staff/admin): Overview queue + Members only.
+  const assignedModerator = !!summary?.is_moderator && !isAdmin && !isStaffRole(summary?.viewer_role);
   // Role-aware tabs (audit M17): summary needs plugins:manage; an Editor
   // moderator only has comments:moderate, so probe and show Overview only.
   const [moderatorOnly, setModeratorOnly] = useState(false);
-  const [toast, setToast] = useState("");
   // Keep-alive (Stage 8 perf): visited tabs stay mounted (hidden) so
   // switching back never refetches. Per-tab selection/params are kept so a
   // hidden tab never receives another tab's selection.
@@ -56,10 +63,9 @@ export function CommunityAdmin() {
   const routeRef = useRef(route);
   routeRef.current = route;
   const [dialog, ask] = useConfirm();
-  const notify = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(""), 3200);
-  };
+  // One toast implementation (toast.ts, shared with member surfaces):
+  // popover top layer so confirmations paint above an open dialog.
+  const notify = (msg: string) => showToast(msg);
   const onDirtyChange = (dirty: boolean) => { dirtyRef.current = dirty; };
 
   const navigate = (tab: string, selection = "") => {
@@ -115,59 +121,106 @@ export function CommunityAdmin() {
 
   const slug = summary?.community.slug ?? "sdq";
   const tabProps = { notify, onDirtyChange };
+  // Classroom manager = Editor (40)+: hide the tab when the server
+  // capability says no (summary loaded); the route also 403s.
+  const canClassroom = summary?.capabilities?.canManageClassroom;
+  // Payment desk = team (staff+); hide when server capability says no.
+  const canPaymentDesk = summary?.capabilities?.canPaymentDesk;
+  useEffect(() => {
+    if (summary && canClassroom === false && routeRef.current.tab === "classroom")
+      navigate("overview");
+    if (summary && canPaymentDesk === false && routeRef.current.tab === "payment")
+      navigate("overview");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [summary, canClassroom, canPaymentDesk]);
+  const groups = visibleManageGroups((id) =>
+    id === "classroom" && canClassroom === false ? false
+    : id === "payment" && canPaymentDesk === false ? false
+    : assignedModerator ? (id === "overview" || id === "members") : !moderatorOnly || id === "overview");
+  const badgeFor = (id: string) =>
+    id === "overview" ? (props.pendingModeration ?? 0)
+    : id === "quests" ? (props.pendingQuests ?? 0) : 0;
   return (
     <div className="cm-root">
       <style>{css}</style>
       {dialog}
-      {toast && <p className="cm-toast" role="status">{toast}</p>}
-      <div className="cm-tabs" role="tablist">
-        {TABS.filter(([id]) => !moderatorOnly || id === "overview").map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={route.tab === id}
-            className={route.tab === id ? "cm-tab--on" : ""}
-            onClick={() => void setTab(id)}
-          >
-            {label}
-          </button>
+      <header className="cm-manage-head">
+        <a className="cm-manage-back" href={COMMUNITY_PATH}>← Back to community</a>
+        <div className="cm-manage-title">
+          <h1>{props.communityName ?? summary?.community.name ?? "Community"} <span>Manage</span></h1>
+          {props.roleLabel && <span className="cm-badge cm-badge--sage">{props.roleLabel}</span>}
+        </div>
+      </header>
+      <div className="cm-manage">
+      <nav className="cm-manage-nav" aria-label="Manage">
+        {groups.map((group) => (
+          <div className="cm-manage-group" key={group.label}>
+            <p className="cm-manage-group-label">{group.label}</p>
+            <div className="cm-manage-items" role="tablist" aria-label={group.label}>
+              {group.items.map(({ id, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={route.tab === id}
+                  className={route.tab === id ? "cm-manage-item cm-manage-item--on" : "cm-manage-item"}
+                  onClick={() => void setTab(id)}
+                >
+                  <span>{label}</span>
+                  {badgeFor(id) > 0 && (
+                    <span className="cm-manage-badge" aria-label={`${badgeFor(id)} waiting`}>{badgeFor(id)}</span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
         ))}
-      </div>
+      </nav>
+      <div className="cm-manage-main">
       <Suspense fallback={<Skeleton label="Loading tab…" />}>
       {visited.has("overview") && (
         <div hidden={route.tab !== "overview"}>
-          <OverviewTab notify={notify} moderatorOnly={moderatorOnly}
+          <OverviewTab notify={notify} moderatorOnly={moderatorOnly || assignedModerator}
             onNavigate={(tab, selection = "") => { dirtyRef.current = false; navigate(tab, selection); }} />
         </div>
       )}
       {visited.has("members") && (
         <div hidden={route.tab !== "members"}>
-          <MembersTab {...tabProps}
+          <MembersTab {...tabProps} isOwner={isOwner} isAdmin={isAdmin} canExport={canExport}
             selection={tabState.current.members?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
-      {visited.has("classroom") && (
+      {visited.has("classroom") && canClassroom !== false && (
         <div hidden={route.tab !== "classroom"}>
-          <ClassroomTab {...tabProps}
+          <ClassroomTab {...tabProps} isOwner={isOwner}
             selection={tabState.current.classroom?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
       {visited.has("events") && (
         <div hidden={route.tab !== "events"}>
-          <EventsTab {...tabProps}
+          <EventsTab {...tabProps} isOwner={isOwner}
             selection={tabState.current.events?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
       {visited.has("quests") && (
         <div hidden={route.tab !== "quests"}>
-          <QuestsTab {...tabProps}
+          <QuestsTab {...tabProps} isOwner={isOwner}
             selection={tabState.current.quests?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
       {visited.has("plans") && (
         <div hidden={route.tab !== "plans"}>
-          <PlansTab {...tabProps} params={tabState.current.plans?.params ?? ""} />
+          <PlansTab {...tabProps} isOwner={isOwner} params={tabState.current.plans?.params ?? ""} />
+        </div>
+      )}
+      {visited.has("payment") && canPaymentDesk !== false && (
+        <div hidden={route.tab !== "payment"}>
+          <PaymentTab {...tabProps} isOwner={isOwner} />
+        </div>
+      )}
+      {visited.has("access") && (
+        <div hidden={route.tab !== "access"}>
+          <ResourcesTab {...tabProps} isOwner={isOwner} />
         </div>
       )}
       {visited.has("settings") && (
@@ -176,13 +229,15 @@ export function CommunityAdmin() {
         </div>
       )}
       </Suspense>
+      </div>
+      </div>
     </div>
   );
 }
 
 // Slice 6: the CMS dashboard page is now only a signpost. Daily operations
 // live in the community Manage tab; CommunityAdmin stays exported because
-// /community/sdq/manage embeds it as an island.
+// COMMUNITY_PATH/manage embeds it as an island.
 export function CommunityDashboardNotice() {
   return (
     <div style={{ maxWidth: 560, margin: "48px auto", padding: "0 20px", fontFamily: "inherit" }}>
@@ -194,7 +249,7 @@ export function CommunityDashboardNotice() {
       <p style={{ marginTop: 20 }}>
         <a href={`${COMMUNITY_PATH}/manage`}
           style={{ display: "inline-block", padding: "11px 22px", borderRadius: 999,
-            background: "#f5c518", color: "#1c1a18", fontWeight: 700, textDecoration: "none" }}>
+            background: "var(--color-highlight)", color: "#1c1a18", fontWeight: 700, textDecoration: "none" }}>
           Manage in community
         </a>
       </p>

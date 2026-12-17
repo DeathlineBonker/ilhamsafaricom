@@ -8,6 +8,7 @@ import {
   MEMBERS_ROUTE,
   OVERVIEW_ROUTE,
   QUESTS_ROUTE,
+  RESOURCES_ROUTE,
   MODERATE_ROUTE,
   MODERATION_ROUTE,
   PLUGIN_ID,
@@ -24,26 +25,46 @@ import {
   membersInputSchema,
   moderationInputSchema,
   questInputSchema,
+  resourceInputSchema,
   summaryInputSchema,
   tierInputSchema,
   updateInputSchema,
-  validateCommunityUpdate,
-  canChangeCriticalSettings,
-  canSetGate,
-  criticalChanges,
 } from "./rules";
 
-const store = () => import("./store");
-const feed = () => import("./feed");
-const tiers = () => import("./tiers");
-const invites = () => import("./invites");
-const classroom = () => import("./classroom");
-const members = () => import("./members");
-const events = () => import("./events");
-const gamification = () => import("./gamification");
-const reviews = () => import("./reviews");
+import { memberReadRoutes, memberReadTools, writeRoutes, writeTools } from "./mcp/tools";
+import { registerCommunityPaymentHandler } from "./payment-adapter";
+
+/** Manage handlers live in ONE place (manage-routes.ts, Tahap 4
+ *  §3.1): this EmDash-admin door and the site door
+ *  (POST /api/community/manage/<route>) both delegate to
+ *  handleManageRoute(). What stays here is only the host door:
+ *  input schema + EmDash permission per route. The dispatch
+ *  re-checks the capability base gate, so a host permission can
+ *  only narrow, never widen, who reaches a handler. */
+const manageRoute = (route: string) => async (ctx: any) => {
+  const { handleManageRoute } = await import("./manage-routes");
+  return handleManageRoute(
+    route,
+    ctx.input ?? {},
+    {
+      id: String(ctx.user?.id ?? ""),
+      role: ctx.user?.role ?? 0,
+      email: ctx.user?.email ?? null,
+    },
+    {
+      // Absent ctx.email = email unavailable; the dispatch fails
+      // the email paths with the same message this door used to.
+      sendEmail: ctx.email ? (msg) => ctx.email.send(msg) : undefined,
+      url: typeof ctx.url === "function" ? (path) => ctx.url(path) : undefined,
+    },
+  );
+};
 
 export function createPlugin() {
+  // THE one declarative seller registration on the payment cashier
+  // (contract §4.2): onPaid/onRefund/onProofRejected declared here at
+  // plugin activation, nowhere else. Payment owns order/proof/email.
+  registerCommunityPaymentHandler();
   return definePlugin({
     id: PLUGIN_ID,
     version: PLUGIN_VERSION,
@@ -57,320 +78,121 @@ export function createPlugin() {
       },
       cron: async (event: any, ctx: any) => {
         if (event?.name !== "email-outbox-drain" || !ctx.email) return;
-        const { drainOutbox } = await import("./email");
+        const { drainOutbox, sweepTierExpiryReminders } = await import("./email");
+        // One-plan transitions (pending due / grace ended) materialize
+        // here every minute; reads also resolve them lazily/SQL-side.
+        await (await import("./tiers")).sweepPlanTransitions().catch(()=>0);
+        await sweepTierExpiryReminders().catch(()=>0);
+        const { sweepEventReminders } = await import("./email");
+        await sweepEventReminders().catch(()=>0);
         await drainOutbox((msg) => ctx.email.send(msg));
+        // A0 retention: hourly (minute 0), bounded batches, counts
+        // logged so queue/size trends are measured, not guessed.
+        if (new Date().getUTCMinutes() === 0) {
+          const pruned = await (await import("./retention")).sweepRetention().catch(() => null);
+          if (pruned) console.log(JSON.stringify({ event: "retention", scope: "community", pruned }));
+        }
       },
     },
     routes: {
       [SUMMARY_ROUTE]: {
         input: summaryInputSchema,
-        permission: "plugins:manage",
+        // Assigned (category) moderators are ordinary members in EmDash;
+        // handler enforces moderator/staff so they can reach Manage.
+        permission: "content:read",
         request: { body: "json" },
-        handler: async (ctx: any) => {
-          const st = await store();
-          const role = Math.max(ctx.user?.role ?? 0, ctx.user?.id ? await st.userStaffRole(String(ctx.user.id)) : 0);
-          return { ...(await st.getSummary()), viewer_role: role };
-        },
+        handler: manageRoute(SUMMARY_ROUTE),
       },
       [OVERVIEW_ROUTE]: {
         input: summaryInputSchema,
         permission: "plugins:manage",
         request: { body: "json" },
-        handler: async (ctx: any) =>
-          ctx.input?.action === "cleanup-orphans"
-            ? (await import("./uploads")).cleanupOrphanUploads(ctx.input?.dry_run === true)
-            : ctx.input?.action === "reviews"
-            ? (await reviews()).listReviews(true)
-            : ctx.input?.action === "review-status" && ctx.input?.id
-              ? (await reviews()).setReviewStatus(ctx.input.id, ctx.input.status === "hidden" ? "hidden" : "visible")
-              : ctx.input?.action === "log"
-            ? (await store()).adminLogPage(Number(ctx.input?.page ?? 1) || 1, String(ctx.input?.filter ?? ""))
-            : (await store()).overviewStats(),
+        handler: manageRoute(OVERVIEW_ROUTE),
       },
       [UPDATE_ROUTE]: {
         input: updateInputSchema,
-        permission: "plugins:manage",
+        // Operational settings are team work (staff 20); business
+        // settings are owner-only (Henry decision). Route permission
+        // is the member floor; handler enforces staff + owner split.
+        permission: "content:read",
         request: { body: "json" },
-        handler: async (ctx: any) => {
-          const update = validateCommunityUpdate(ctx.input);
-          const st = await store();
-          const current = (await st.getSummary()).community;
-          const critical = criticalChanges(current, update);
-          if (!Object.keys(critical).length) return st.updateCommunity(update);
-          // Visibility/joining: highest role only + emailed confirmation.
-          const role = Math.max(ctx.user?.role ?? 0, ctx.user?.id ? await st.userStaffRole(String(ctx.user.id)) : 0);
-          if (!canChangeCriticalSettings(role))
-            throw new Error("Only the community owner (Admin) can change visibility or joining.");
-          const email = String(ctx.user?.email ?? "");
-          if (!email) throw new Error("Your account has no email for confirmation.");
-          if (!ctx.email) throw new Error("Email is not configured yet. Set up Mailketing first.");
-          const token = await st.createSettingConfirmation(critical, String(ctx.user?.id ?? email), email);
-          const link = ctx.url(`/community/sdq/confirm-setting?token=${token}`);
-          const desc = Object.entries(critical).map(([k, v]) => `${k} -> ${v}`).join(", ");
-          await ctx.email.send({
-            to: email,
-            subject: "Confirm community setting change",
-            text: `Confirm this change (${desc}) within 30 minutes: ${link}\nIf you did not request it, ignore this email.`,
-            html: `<p>Confirm this change (<strong>${desc}</strong>) within 30 minutes.</p><p><a href="${link}">CONFIRM CHANGE</a></p><p>If you did not request it, ignore this email.</p>`,
-          });
-          // Non-critical fields save now; critical ones stay until confirmed.
-          const saved = await st.updateCommunity({ ...update, visibility: undefined, join_mode: undefined });
-          return { ...saved, pending_confirmation: critical };
-        },
+        handler: manageRoute(UPDATE_ROUTE),
       },
       // Moderation is Editor-level (comments:moderate): a moderator does not
       // need full plugin management to approve, hide, pin, or trust.
       [MODERATION_ROUTE]: {
         input: summaryInputSchema,
-        permission: "comments:moderate",
+        permission: "content:read",
         request: { body: "json" },
-        handler: async (ctx: any) => (await feed()).moderationQueue(Number(ctx.input?.page ?? 1) || 1),
+        handler: manageRoute(MODERATION_ROUTE),
       },
       [MODERATE_ROUTE]: {
         input: moderationInputSchema,
-        permission: "comments:moderate",
+        permission: "content:read",
         request: { body: "json" },
-        handler: async (ctx: { input: unknown }) => {
-          const i = moderationInputSchema.parse(ctx.input);
-          const f = await feed();
-          if ((i.action === "bulk-approve" || i.action === "bulk-hide") && i.items?.length)
-            return f.moderateBulk(i.action === "bulk-approve" ? "approve" : "hide", i.items);
-          if (i.target_type && i.target_id)
-            return f.moderate(i.action as never, i.target_type, i.target_id);
-          return { count: 0 };
-        },
+        handler: manageRoute(MODERATE_ROUTE),
       },
       [TIERS_ROUTE]: {
         input: tierInputSchema,
         permission: "plugins:manage",
         request: { body: "json" },
-        handler: async (ctx: any) => {
-          const i = tierInputSchema.parse(ctx.input);
-          const t = await tiers();
-          if (i.action === "update" && i.slot)
-            return t.updateTier(i.slot, i);
-          if (i.action === "assign" && i.slot && i.user_id)
-            return t.assignTier(i.user_id, i.slot, String(ctx.user?.id ?? ctx.user?.email ?? "admin"));
-          if ((i.action === "override" || i.action === "revoke") && i.user_id && i.resource_type && i.resource_id)
-            return t.setOverride(i.user_id, i.resource_type, i.resource_id, i.action === "override", String(ctx.user?.id ?? ctx.user?.email ?? "admin"));
-          return t.listTiers();
-        },
+        handler: manageRoute(TIERS_ROUTE),
       },
       [INVITES_ROUTE]: {
         input: inviteInputSchema,
         permission: "plugins:manage",
         request: { body: "json" },
-        handler: async (ctx: any) => {
-          const i = inviteInputSchema.parse(ctx.input);
-          const inv = await invites();
-          const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
-          if (i.action === "revoke" && i.id) {
-            const out = await inv.revokeInvite(i.id);
-            await (await members()).logAdmin(actor, "invite.revoke", i.id);
-            return out;
-          }
-          if (i.action === "bulk-revoke" && i.ids?.length) {
-            const out = await inv.bulkRevokeInvites(i.ids);
-            await (await members()).logAdmin(actor, "invite.bulk-revoke", `${out.count} invites`);
-            return out;
-          }
-          if (i.action === "resend" && i.id) {
-            const existing = await inv.getInvite(i.id);
-            if (!existing?.email) throw new Error("Only email invites can be resent");
-            if (existing.status !== "active") throw new Error("This invite is no longer active");
-            if (!ctx.email) throw new Error("Email is not configured yet. Set up Mailketing first.");
-            const link = ctx.url(`/community/sdq/join?invite=${existing.code}`);
-            await ctx.email.send({
-              to: existing.email,
-              subject: "You're invited to Self Dev Quest",
-              text: `Join Self Dev Quest: ${link}`,
-              html: `<p>You're invited to <strong>Self Dev Quest</strong>.</p><p><a href="${link}">JOIN NOW</a></p>`,
-            });
-            await (await members()).logAdmin(actor, "invite.resend", existing.email);
-            return { ok: true };
-          }
-          if (i.action === "create" || i.action === "email") {
-            const created = await inv.createInvite({
-              tier: i.tier ?? "standard",
-              email: i.action === "email" ? i.email : undefined,
-              max_uses: i.max_uses,
-              expires_days: i.expires_days,
-            });
-            if (i.action === "email" && i.email) {
-              try {
-                if (!ctx.email) throw new Error("Email is not configured yet. Set up Mailketing first.");
-                const link = ctx.url(`/community/sdq/join?invite=${created.code}`);
-                await ctx.email.send({
-                  to: i.email,
-                  subject: "You're invited to Self Dev Quest",
-                  text: `Join Self Dev Quest: ${link}`,
-                  html: `<p>You're invited to <strong>Self Dev Quest</strong>.</p><p><a href="${link}">JOIN NOW</a></p>`,
-                });
-              } catch (e) {
-                // No orphan invite when the email never left (audit M5).
-                await inv.revokeInvite(created.id);
-                throw e;
-              }
-            }
-            return inv.listInvites();
-          }
-          return inv.listInvites(i);
-        },
+        handler: manageRoute(INVITES_ROUTE),
       },
       [CLASSROOM_ROUTE]: {
         input: classroomInputSchema,
-        permission: "plugins:manage",
+        // Classroom manager = EmDash Editor (40): content:edit_any is
+        // the host permission at exactly that threshold (not
+        // plugins:manage Admin-50, not content:create Contributor-20).
+        // Handler re-checks the classroom.manage capability so the
+        // owner person passes on identity, not role alone.
+        permission: "content:edit_any",
         request: { body: "json" },
-        handler: async (ctx: any) => {
-          const i = classroomInputSchema.parse(ctx.input);
-          const c = await classroom();
-          if (i.action === "list-admin")
-            return c.listCoursesAdminPage({ search: i.search, status: i.status, tier: i.tier, page: i.page, page_size: i.page_size });
-          if (i.action === "get-course" && i.course_id) return c.getCourseAdmin(i.course_id);
-          if (i.action === "create-course" && i.title)
-            return c.createCourse({ title: i.title, description: i.description, required_tier: i.required_tier ?? "standard", cover_url: i.cover_url, status: i.status });
-          if (i.action === "update-course" && i.course_id && i.title)
-            return c.updateCourse(i.course_id, { title: i.title, description: i.description, required_tier: i.required_tier ?? "standard", cover_url: i.cover_url, status: i.status });
-          if (i.action === "delete-course" && i.course_id) return c.deleteCourse(i.course_id);
-          if (i.action === "bulk-courses" && i.ids?.length && i.bulk_action) {
-            const out = await c.bulkCourses(i.ids, i.bulk_action);
-            await (await members()).logAdmin(String(ctx.user?.id ?? ctx.user?.email ?? "admin"), `course.bulk-${i.bulk_action}`, `${out.count} courses`);
-            return out;
-          }
-          if (i.action === "duplicate-course" && i.course_id) {
-            const out = await c.duplicateCourse(i.course_id);
-            await (await members()).logAdmin(String(ctx.user?.id ?? ctx.user?.email ?? "admin"), "course.duplicate", i.course_id);
-            return out;
-          }
-          if (i.action === "duplicate-lesson" && i.lesson_id) {
-            const out = await c.duplicateLesson(i.lesson_id);
-            await (await members()).logAdmin(String(ctx.user?.id ?? ctx.user?.email ?? "admin"), "lesson.duplicate", i.lesson_id);
-            return out;
-          }
-          if (i.action === "gate.set" && i.target && i.target_id) {
-            // Staff only (route already requires plugins:manage; this is
-            // defense in depth so a member can never set a gate).
-            const st = await store();
-            const role = Math.max(ctx.user?.role ?? 0, ctx.user?.id ? await st.userStaffRole(String(ctx.user.id)) : 0);
-            if (!canSetGate(role)) throw new Error("Only staff can change access gates.");
-            const out = await c.setGate(i.target, i.target_id,
-              { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_mode: i.gate_mode },
-              i.apply_to_children === true);
-            await (await members()).logAdmin(
-              String(ctx.user?.id ?? ctx.user?.email ?? "admin"), "gate.set",
-              `${i.target}:${i.target_id}`, c.gateSetDetail(i.target, out, out.children_updated));
-            return out;
-          }
-          if (i.action === "resource-search") {
-            const st = await store();
-            const role = Math.max(ctx.user?.role ?? 0, ctx.user?.id ? await st.userStaffRole(String(ctx.user.id)) : 0);
-            if (!canSetGate(role)) throw new Error("Only staff can search resources.");
-            return c.searchResources(i.search ?? "");
-          }
-          if (i.action === "move-lesson-module" && i.lesson_id) return c.moveLessonModule(i.lesson_id, i.module_id ?? null);
-          if (i.action === "rename-module" && i.module_id && i.title) { await c.renameModule(i.module_id, i.title); return { id: i.module_id }; }
-          if (i.action === "delete-module" && i.module_id) { await c.deleteModule(i.module_id); return { id: i.module_id, deleted: true }; }
-          if (i.action === "reorder" && i.target && i.target_id && (i.direction || i.before_id !== undefined))
-            return i.direction
-              ? c.reorder(i.target, i.target_id, i.direction, i.course_id)
-              : c.moveBefore(i.target, i.target_id, i.before_id ?? null, i.course_id);
-          if (i.action === "create-lesson" && i.course_id && i.title)
-            return c.createLesson({ course_id: i.course_id, module_id: i.module_id, title: i.title, body: i.body, body_json: i.body_json, video_url: i.video_url });
-          if (i.action === "delete-lesson" && i.lesson_id) { await c.deleteLesson(i.lesson_id); return { id: i.lesson_id, deleted: true }; }
-          if (i.action === "create-module" && i.course_id && i.title) return c.createModule(i.course_id, i.title);
-          if (i.action === "list-modules" && i.course_id) return c.listModules(i.course_id);
-          if (i.action === "list-lessons" && i.course_id) return c.listLessons(i.course_id, null);
-          if (i.action === "update-lesson" && i.lesson_id && i.title) {
-            await c.updateLesson(i.lesson_id, { title: i.title, body_json: i.body_json, video_url: i.video_url, module_id: i.module_id });
-            return { id: i.lesson_id };
-          }
-          return { ok: false };
-        },
+        handler: manageRoute(CLASSROOM_ROUTE),
       },
       [EVENTS_ROUTE]: {
         input: eventInputSchema,
         permission: "plugins:manage",
         request: { body: "json" },
-        handler: async (ctx: any) => {
-          const i = eventInputSchema.parse(ctx.input);
-          const e = await events();
-          const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
-          if (i.action === "create") {
-            const out = await e.createEvent(i);
-            await (await members()).logAdmin(actor, "event.create", out.id);
-            return out;
-          }
-          if (i.action === "update" && i.id) return e.updateEvent(i.id, i);
-          if (i.action === "delete" && i.id) {
-            const out = await e.deleteEvent(i.id);
-            await (await members()).logAdmin(actor, "event.delete", i.id);
-            return out;
-          }
-          return e.listEventsAdmin();
-        },
+        handler: manageRoute(EVENTS_ROUTE),
       },
       [QUESTS_ROUTE]: {
         input: questInputSchema,
         permission: "plugins:manage",
         request: { body: "json" },
-        handler: async (ctx: any) => {
-          const i = questInputSchema.parse(ctx.input);
-          const g = await gamification();
-          const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
-          if (i.action === "create") {
-            const out = await g.createQuest(i);
-            await (await members()).logAdmin(actor, "quest.create", out.id);
-            return out;
-          }
-          if (i.action === "update" && i.id) return g.updateQuest(i.id, i);
-          if (i.action === "delete" && i.id) {
-            const out = await g.deleteQuest(i.id);
-            await (await members()).logAdmin(actor, "quest.delete", i.id);
-            return out;
-          }
-          if (i.action === "review" && i.submission_id && i.decision) {
-            const out = await g.reviewSubmission(actor, i.submission_id, i.decision, i.review_note ?? "");
-            await (await members()).logAdmin(actor, `quest.${i.decision}`, i.submission_id);
-            return out;
-          }
-          const [quests, submissions] = await Promise.all([
-            g.listQuestsAdmin(), g.listSubmissions("pending"),
-          ]);
-          return { quests, submissions };
-        },
+        handler: manageRoute(QUESTS_ROUTE),
       },
       [MEMBERS_ROUTE]: {
         input: membersInputSchema,
+        permission: "content:read",
+        request: { body: "json" },
+        handler: manageRoute(MEMBERS_ROUTE),
+      },
+      [RESOURCES_ROUTE]: {
+        input: resourceInputSchema,
         permission: "plugins:manage",
         request: { body: "json" },
-        handler: async (ctx: any) => {
-          const i = membersInputSchema.parse(ctx.input);
-          const m = await members();
-          const actor = String(ctx.user?.id ?? ctx.user?.email ?? "admin");
-          if (i.action === "detail" && i.user_id) return m.memberDetail(i.user_id);
-          if (i.action === "trusted" && i.user_id) return m.setTrusted(actor, i.user_id, i.trusted === true);
-          if (i.action === "status" && i.user_id && i.status) return m.setStatus(actor, i.user_id, i.status);
-          if (i.action === "export") return m.exportMembers(i);
-          if (i.action === "bulk" && i.bulk_action)
-            return m.bulkMembers(actor, { ids: i.ids, allFiltered: i.all_filtered, query: i, action: i.bulk_action, slot: i.slot });
-          return m.listMembers(i);
-        },
+        handler: manageRoute(RESOURCES_ROUTE),
       },
       [CATEGORIES_ROUTE]: {
         input: categoryInputSchema,
         permission: "plugins:manage",
         request: { body: "json" },
-        handler: async (ctx: { input: unknown }) => {
-          const i = categoryInputSchema.parse(ctx.input);
-          const f = await feed();
-          if (i.action === "create" && i.label) return f.createCategory(i.label);
-          if (i.action === "rename" && i.id && i.label) return f.renameCategory(i.id, i.label);
-          if (i.action === "reorder" && i.id && i.direction) return f.reorderCategory(i.id, i.direction);
-          if (i.action === "delete" && i.id) return f.deleteCategory(i.id);
-          return f.listCategories();
-        },
+        handler: manageRoute(CATEGORIES_ROUTE),
       },
+      // MCP tools: member read (Contract 1) + Stages 1-3 writes
+      // (member/staff/owner-sensitive). One thin private route per
+      // tool under mcp/<tool>; see src/mcp/tools.ts. Adding tools
+      // requires fresh admin consent + enable in EmDash.
+      ...memberReadRoutes(),
+      ...writeRoutes(),
     },
+    mcp: { tools: { ...memberReadTools(), ...writeTools() } },
   } as never);
 }
 export default createPlugin;

@@ -1,27 +1,65 @@
 ---
-// Manage (Admin-in-Community): the React admin, embedded as an island
-// inside the community — the one place daily operations happen. Staff only,
+// Manage (Admin-in-Community): the React admin in its own workspace mode —
+// focus layout hides the member tabs/rail, the shell inside provides the
+// grouped sidebar, role identity, and the one way back. Staff only,
 // enforced here server-side; plugin APIs re-check permissions on every call.
 // The CMS dashboard Community page is just a signpost here (Slice 6).
+//
+// Identity (Tahap 4 §3.2): Astro.locals.viewer (personId + effectiveRole
+// from the Tahap 3 identity bridge) wins, so staff signed in only through
+// Better Auth can open Manage — the same precedence the Manage data door
+// (src/pages/api/community/manage/[route].ts) already uses. Legacy
+// locals.user (EmDash session) is the fallback while the Better Auth flag
+// is dark / the resolver filled nothing. Flag-dark the middleware viewer
+// IS the legacy identity (personId = EmDash id, effectiveRole = EmDash
+// role), so behavior is identical to the pre-viewer gate. Rights are
+// unchanged: the capability table via actorContext/isModeratorActor
+// decides, classroom stays Editor 40.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { CommunityAdmin } from "../../../../plugins/community/src/admin";
-import { communityNotFound } from "../../../../plugins/community/src/notfound";
+import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { memberSnapshot, viewerUser } from "../../../lib/identity";
+import { actorContext, isModeratorActor, isStaffActor } from "../../../../plugins/community/src/admin-team";
+import { listCategories, moderationQueue, pendingCounts } from "../../../../plugins/community/src/feed";
+import { manageRoleLabel } from "../../../../plugins/community/src/manage-nav";
 
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return communityNotFound();
-const user = Astro.locals.user;
-if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in`);
-if ((user.role ?? 0) < 20) return Astro.redirect(COMMUNITY_PATH);
-await ensureMember(community.id, user);
+if (!community) return communityUnavailable();
+const user = viewerUser(Astro.locals);
+if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/manage`)}`);
+const actor = await actorContext(user.id, user.role ?? 0).catch(() => null);
+if (!actor || !isModeratorActor(actor)) return Astro.redirect(`${COMMUNITY_PATH}?notice=manage-staff`);
+await memberSnapshot(Astro.locals, community);
+
+// Header identity + sidebar queue badges, computed server-side so the
+// shell is truthful on first paint. Staff get global counts; an assigned
+// moderator gets their scoped queue total (quests tab is not theirs).
+const staff = isStaffActor(actor);
+const [pending, scopedQueue, categories] = await Promise.all([
+  staff ? pendingCounts().catch(() => ({ moderation: 0, quests: 0 })) : Promise.resolve(null),
+  staff ? Promise.resolve(null) : moderationQueue(1, actor).catch(() => null),
+  !staff && actor.moderatorCategories.length > 0
+    ? listCategories().catch(() => [])
+    : Promise.resolve([]),
+]);
+const categoryLabels = categories
+  .filter((c) => actor.moderatorCategories.includes(c.id))
+  .map((c) => c.label);
+const roleLabel = manageRoleLabel({
+  isOwner: actor.isOwner, role: actor.role,
+  moderatorCategories: actor.moderatorCategories, categoryLabels,
+});
 ---
 
 <CommunityLayout title="Manage" community={community} isMember={true}
-  role={user.role ?? 0} activeTab="manage" rail={false}>
-  <CommunityAdmin client:only="react">
+  role={user.role ?? 0} activeTab="manage" rail={false} focus={true}>
+  <CommunityAdmin client:only="react" communityName={community.name} roleLabel={roleLabel}
+    pendingModeration={pending?.moderation ?? scopedQueue?.total ?? 0}
+    pendingQuests={pending?.quests ?? 0}>
     <div slot="fallback" class="manage-skeleton" role="status" aria-label="Loading Manage…">
       <span class="manage-skeleton__tabs"></span>
       <span class="manage-skeleton__bar manage-skeleton__bar--title"></span>

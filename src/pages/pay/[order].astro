@@ -1,0 +1,28 @@
+---
+// Thin host route for the payment plugin's buyer page. EmDash plugins
+// cannot mount public pages, so this file only hands the order id, the
+// session user (if any) and the guest order token (?t= from the order
+// email) to payment's PayPage — authorization, order loading, method
+// selection, proof upload and status all live in plugins/payment.
+// Guests with a valid token pay without an account; signed-in buyers
+// use their session. No seller handler registration happens here.
+import Base from "../../layouts/Base.astro";
+import { viewerUser } from "../../lib/identity";
+import PayPage from "../../../plugins/payment/src/PayPage.astro";
+import { COMMUNITY_PATH } from "../../../plugins/community/src/constants";
+
+const user = viewerUser(Astro.locals);
+const guestToken = Astro.url.searchParams.get("t") ?? "";
+// Site sign-in door, shown by PayPage only when neither a session nor a
+// valid guest token authorizes the order.
+const signInHref = `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname)}`;
+---
+<Base title="Payment" chrome={false} cacheHints={false}>
+  <PayPage
+    orderId={Astro.params.order ?? ""}
+    guestToken={guestToken}
+    user={user ? { id: user.id, role: user.role } : null}
+    origin={Astro.url.origin}
+    signInHref={signInHref}
+  />
+</Base>

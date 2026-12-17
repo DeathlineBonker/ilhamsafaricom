@@ -3,54 +3,121 @@
 // Community / Classroom / Members result tabs. Same gates as the feed:
 // private community search needs active membership, nothing leaks.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import { memberSnapshot, viewerUser } from "../../../lib/identity";
 import PostCard from "../../../components/community/PostCard.astro";
-import { communityNotFound } from "../../../../plugins/community/src/notfound";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../plugins/community/src/constants";
-import { listPosts } from "../../../../plugins/community/src/feed";
-import { listCourses } from "../../../../plugins/community/src/classroom";
-import { listMembers } from "../../../../plugins/community/src/members";
-import { canReadPublic } from "../../../../plugins/community/src/rules";
-import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
-import { checkRateLimit, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
+import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
+import { hydrateSearchPosts, listPosts } from "../../../../plugins/community/src/feed";
+import { hydrateSearchCourses, searchCourses } from "../../../../plugins/community/src/classroom";
+import { hydrateSearchMembers, listMembers } from "../../../../plugins/community/src/members";
+import { readSearchCache, searchCacheKey, searchKvFromEnv, writeSearchCache } from "../../../../plugins/community/src/search-cache";
+import { cacheControlFor } from "../../../../plugins/community/src/seo";
+import { canReadPublic, gateLabel, resolveGate } from "../../../../plugins/community/src/rules";
+import { bodyExcerpt } from "../../../../plugins/community/src/portable";
+import { getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { gateContext } from "../../../../plugins/community/src/tiers";
 
+// NOTE: AsyncLocalStorage render instrumentation (PR #141) made this
+// route 404 in production Workers; do not re-add node:async_hooks here.
 const { slug } = Astro.params;
 if (slug !== COMMUNITY_SLUG) return communityNotFound();
 const community = await getCommunityBySlug(slug);
-if (!community) return communityNotFound();
-const user = Astro.locals.user;
-Astro.response.headers.set("Cache-Control", "private, no-store");
-const memberStatus = user ? await ensureMember(community.id, user, {}) : null;
+if (!community) return communityUnavailable();
+const user = viewerUser(Astro.locals);
+// Anonymous public search is edge-cacheable full-answer (route rule);
+// signed-in/private stays private via cacheControlFor + middleware.
+Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
+const snapshot = await memberSnapshot(Astro.locals, community);
+const memberStatus = snapshot.status;
 if (!canReadPublic(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
-const isActiveMember = memberStatus === "active" || (user?.role ?? 0) >= 20;
+const isActiveMember = snapshot.isActiveMember;
 const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
 const tabParam = Astro.url.searchParams.get("t");
 const tab = tabParam === "classroom" || tabParam === "members" ? tabParam : "community";
 if (q) {
-  const rl = await checkRateLimit(await getEnv(), "search", clientIp(Astro.request));
+  const rl = await checkRateLimits(await getEnv(), "search", { userId: user?.id, ip: clientIp(Astro.request) });
   if (!rl.success) return tooManyRequests(rl.retryAfter);
 }
-const needle = q.toLowerCase();
-const [feed, courses, members] = q
+const PER_PAGE = 20;
+const pageParam = Math.max(1, Math.min(500, Number(Astro.url.searchParams.get("page") ?? 1) || 1));
+const ctx = await gateContext(user?.id ?? null, { overrides: false });
+// Contract 4: FTS relevance + real pagination on every tab. Only the
+// active tab pays for its page; counts come from total-only queries.
+// Orchestrate step 1: hot-query IDs cached in KV 45s per audience;
+// hits re-hydrate through D1 gate clauses (see search-cache.ts).
+const viewer = { userId: user?.id, tier: ctx.tier, level: ctx.level,
+  activeMember: ctx.activeMember, staff: isStaffRole(user?.role) };
+const cacheKey = q ? searchCacheKey(q, tab, pageParam,
+  { activeMember: ctx.activeMember, userId: user?.id, tier: ctx.tier, level: ctx.level, staff: viewer.staff }) : null;
+const searchKv = cacheKey ? searchKvFromEnv(await getEnv().catch(() => null)) : null;
+const cached = await readSearchCache(searchKv, cacheKey);
+Astro.response.headers.set("X-Search-Cache",
+  !q ? "NOQUERY" : viewer.staff ? "BYPASS" : !searchKv ? "NOKV" : cached ? "HIT" : "MISS");
+const [feed, coursePage, members] = await (async () => !q
+  ? [{ posts: [], total: 0, hasMore: false }, { courses: [], total: 0, page: 1, pages: 1 },
+     { members: [], total: 0, page: 1, page_size: PER_PAGE }]
+  : cached
   ? await Promise.all([
-      listPosts(null, 1, 20, q),
-      listCourses(user?.id ?? null).then((cs) =>
-        cs.filter((c) => `${c.title} ${c.description}`.toLowerCase().includes(needle))),
-      isActiveMember
-        ? listMembers({ search: q, status: "active", page_size: 20 })
-        : Promise.resolve({ members: [], total: 0, page: 1, page_size: 20 }),
+      // Only the active tab renders; non-active totals come from cache.
+      tab === "community"
+        ? hydrateSearchPosts(cached.postIds, viewer)
+            .then((posts) => ({ posts, total: cached.feedTotal, hasMore: cached.feedHasMore }))
+        : Promise.resolve({ posts: [], total: cached.feedTotal, hasMore: cached.feedHasMore }),
+      tab === "classroom"
+        ? hydrateSearchCourses(cached.courseIds, user?.id ?? null)
+            .then((courses) => ({ courses, total: cached.courseTotal, page: pageParam,
+              pages: Math.max(1, Math.ceil(cached.courseTotal / PER_PAGE)) }))
+        : Promise.resolve({ courses: [], total: cached.courseTotal, page: pageParam,
+            pages: Math.max(1, Math.ceil(cached.courseTotal / PER_PAGE)) }),
+      tab === "members" && isActiveMember
+        ? hydrateSearchMembers(cached.memberIds)
+            .then((rows) => ({ members: rows, total: cached.memberTotal, page: pageParam, page_size: PER_PAGE }))
+        : Promise.resolve({ members: [], total: cached.memberTotal, page: pageParam, page_size: PER_PAGE }),
     ])
-  : [{ posts: [], total: 0 }, [], { members: [], total: 0, page: 1, page_size: 20 }];
-const counts = { community: feed.total, classroom: courses.length, members: members.total };
-const href = (t: string) => `${COMMUNITY_PATH}/search?q=${encodeURIComponent(q)}${t === "community" ? "" : `&t=${t}`}`;
+  : await Promise.all([
+      listPosts(null, tab === "community" ? pageParam : 1, PER_PAGE, q, "default",
+        viewer, { countOnly: tab !== "community" }),
+      searchCourses(user?.id ?? null, q, tab === "classroom" ? pageParam : 1, PER_PAGE,
+        { countOnly: tab !== "classroom" }),
+      isActiveMember
+        ? listMembers({ search: q, status: "active", page: tab === "members" ? pageParam : 1, page_size: PER_PAGE, countOnly: tab !== "members" })
+        : Promise.resolve({ members: [], total: 0, page: 1, page_size: PER_PAGE }),
+    ]).then(async (result) => {
+      const [f, c, m] = result;
+      // Cache write never blocks the response (waitUntil when present).
+      const write = writeSearchCache(searchKv, cacheKey, {
+        postIds: f.posts.map((p) => p.id), feedTotal: f.total, feedHasMore: f.hasMore,
+        courseIds: c.courses.map((x) => x.id), courseTotal: c.total,
+        memberIds: m.members.map((x) => x.user_id), memberTotal: m.total,
+      }).catch(() => null);
+      const ctxWait = (Astro.locals as { cfContext?: { waitUntil?: (p: Promise<unknown>) => void }; runtime?: { ctx?: { waitUntil?: (p: Promise<unknown>) => void } } }).cfContext
+        ?? (Astro.locals as { runtime?: { ctx?: { waitUntil?: (p: Promise<unknown>) => void } } }).runtime?.ctx;
+      if (ctxWait?.waitUntil) ctxWait.waitUntil(write); else void write;
+      return result;
+    })
+)();
+const courses = coursePage.courses;
+// N1: gated courses stay catalog-searchable, but the row must say so
+// (same resolveGate answer as the classroom grid).
+const courseGates = courses.map((c) => resolveGate([c],
+  { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
+    staff: isStaffRole(user?.role), override: false }));
+const counts = { community: feed.total, classroom: coursePage.total, members: members.total };
+const activeTotal = tab === "classroom" ? coursePage.total : tab === "members" ? members.total : feed.total;
+const pages = tab === "community" ? pageParam + (feed.hasMore ? 1 : 0) : Math.max(1, Math.ceil(activeTotal / PER_PAGE));
+const page = tab === "community" ? pageParam : Math.min(pageParam, pages);
+const href = (t: string, p = 1) =>
+  `${COMMUNITY_PATH}/search?q=${encodeURIComponent(q)}${t === "community" ? "" : `&t=${t}`}${p > 1 ? `&page=${p}` : ""}`;
 ---
-<CommunityLayout title="Search" community={community} isMember={isActiveMember} role={user?.role ?? 0} activeTab="none">
+<CommunityLayout gateCtx={ctx} viewerStatus={memberStatus} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Search" community={community} isMember={isActiveMember} role={user?.role ?? 0} activeTab="none" rail={false}>
   <form class="sr__form" method="get" role="search">
     <input type="search" name="q" value={q} placeholder="Search" aria-label="Search community" maxlength="100" autofocus />
     <button type="submit">Search</button>
   </form>
   {q && (
     <nav class="sr__tabs" aria-label="Search results">
-      <a href={href("community")} class:list={[{ "is-active": tab === "community" }]}>Community {counts.community}</a>
+      <a href={href("community")} class:list={[{ "is-active": tab === "community" }]}>Community {counts.community}{feed.hasMore ? "+" : ""}</a>
       <a href={href("classroom")} class:list={[{ "is-active": tab === "classroom" }]}>Classroom {counts.classroom}</a>
       {isActiveMember && <a href={href("members")} class:list={[{ "is-active": tab === "members" }]}>Members {counts.members}</a>}
     </nav>
@@ -58,31 +125,46 @@ const href = (t: string) => `${COMMUNITY_PATH}/search?q=${encodeURIComponent(q)}
   {!q && <p class="sr__empty">Search posts, courses{isActiveMember ? " and members" : ""}.</p>}
   {q && tab === "community" && (feed.posts.length === 0
     ? <p class="sr__empty">0 results for "{q}"</p>
-    : <div class="sr__list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={(user?.role ?? 0) >= 20} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />)}</div>)}
+    : <div class="sr__list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={isStaffRole(user?.role)} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} />)}</div>)}
   {q && tab === "classroom" && (courses.length === 0
     ? <p class="sr__empty">0 results for "{q}"</p>
-    : <div class="sr__list">{courses.map((c) => (
+    : <div class="sr__list">{courses.map((c, i) => (
         <a class="sr__row" href={`${COMMUNITY_PATH}/classroom/${c.id}`}>
-          <strong>{c.title}</strong><span>{c.description}</span>
+          <strong>{c.title}{!courseGates[i].allowed && <> 🔒 {gateLabel(courseGates[i].gate)}</>}</strong><span>{bodyExcerpt(c.description, c.description_pt, 160)}</span>
         </a>))}</div>)}
   {q && tab === "members" && isActiveMember && (members.members.length === 0
     ? <p class="sr__empty">0 results for "{q}"</p>
     : <div class="sr__list">{members.members.map((m) => (
-        <a class="sr__row" href={`${COMMUNITY_PATH}/members?q=${encodeURIComponent(m.display_name || m.email)}`}>
+        <a class="sr__row" href={m.display_name ? `${COMMUNITY_PATH}/members?q=${encodeURIComponent(m.display_name)}` : `${COMMUNITY_PATH}/members`}>
           <strong>{m.display_name || "Member"}</strong><span>{m.tier}</span>
         </a>))}</div>)}
+  {q && pages > 1 && (
+    <nav class="sr__pager" aria-label="Search pages">
+      {page > 1 && <a href={href(tab, page - 1)}>← Previous</a>}
+      <span>Page {page}{tab === "community" ? "" : ` of ${pages} · ${activeTotal} results`}</span>
+      {page < pages && <a href={href(tab, page + 1)}>Next →</a>}
+    </nav>
+  )}
   <style>
     .sr__form { display: flex; gap: 8px; margin-bottom: 16px; }
-    .sr__form input { flex: 1; min-width: 0; padding: 11px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; font: inherit; }
-    .sr__form button { padding: 11px 20px; border-radius: 999px; border: 0; background: #3f5244; color: #fbf9f5; font: inherit; font-weight: 650; cursor: pointer; }
-    .sr__tabs { display: flex; gap: 20px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); margin-bottom: 18px; }
-    .sr__tabs a { padding: 8px 2px; color: inherit; opacity: .6; text-decoration: none; font-weight: 600; }
+    .sr__form input { flex: 1; min-width: 0; min-height: 48px; box-sizing: border-box; padding: 11px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; font: inherit; }
+    .sr__form button { flex: none; min-height: 48px; box-sizing: border-box; padding: 11px 20px; border-radius: 999px; border: 0; background: #3f5244; color: #fbf9f5; font: inherit; font-weight: 650; cursor: pointer; }
+    .sr__tabs { display: flex; gap: 20px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; max-width: 100%; box-sizing: border-box; padding-right: 32px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); margin-bottom: 18px; -webkit-mask-image: linear-gradient(to right, black calc(100% - 32px), transparent); mask-image: linear-gradient(to right, black calc(100% - 32px), transparent); }
+    .sr__tabs a { flex: none; white-space: nowrap; display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; padding: 8px 2px; color: inherit; opacity: .6; text-decoration: none; font-weight: 600; }
     .sr__tabs a.is-active { opacity: 1; box-shadow: inset 0 -3px 0 currentColor; }
-    .sr__empty { opacity: .7; }
+    .sr__empty { opacity: .7; } .sr__pager { display:flex; gap:16px; align-items:center; margin:16px 0; flex-wrap:wrap; } .sr__pager a { min-height:44px; display:inline-flex; align-items:center; }
     .sr__list { display: flex; flex-direction: column; gap: 12px; }
-    .sr__row { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; color: inherit; text-decoration: none; }
-    .sr__row span { opacity: .65; font-size: 14px; }
+    .sr__row { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 56px; min-width: 0; box-sizing: border-box; padding: 14px 16px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; color: inherit; text-decoration: none; }
+    .sr__row strong, .sr__row span { overflow-wrap: anywhere; } .sr__row span { opacity: .65; font-size: 14px; }
   @media(max-width:640px){.sr__tabs{overflow-x:auto;flex-wrap:nowrap}.sr__tabs a{white-space:nowrap;min-height:44px;display:inline-flex;align-items:center;box-sizing:border-box}.sr__form button{min-height:44px}}
+    .sr__tabs::-webkit-scrollbar { display: none; }
+    .sr__form input, .sr__form button { min-height: 48px; }
+    @media (max-width: 360px) {
+      .sr__form { gap: 6px; }
+      .sr__form button { padding: 11px 14px; }
+      .sr__tabs { gap: 16px; }
+      .sr__row { padding: 12px 14px; }
+    }
 </style>
 </CommunityLayout>
 <script>
