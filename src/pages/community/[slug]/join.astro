@@ -8,7 +8,7 @@ import AuthCard from "../../../components/community/AuthCard.astro";
 import { communityNotFound, communityUnavailable } from "../../../../plugins/community/src/notfound";
 import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins/community/src/constants";
 import { peekInvite, redeemInvite } from "../../../../plugins/community/src/invites";
-import { banRecord, ensureMember, getCommunityBySlug, isMember, membershipStatus, reactivateIfLeft } from "../../../../plugins/community/src/store";
+import { banRecord, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug, isMember, membershipStatus, reactivateIfLeft } from "../../../../plugins/community/src/store";
 import { TIER_LABELS } from "../../../../plugins/community/src/rules";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { turnstileConfig, verifyTurnstile, raidJoinDecision } from "../../../../plugins/community/src/turnstile";
@@ -89,7 +89,9 @@ if (Astro.request.method === "POST") {
   const mayJoin = already || isStaffRole(user.role)
     || (raid === "allow" && (community.join_mode !== "invite" || inviteOk));
   if (!mayJoin) return Astro.redirect(`${COMMUNITY_PATH}/about?notice=join-unavailable`);
-  const status = await ensureMember(community.id, user, { explicitJoin: true, raidVerified });
+  const gate = await membershipGate(community.id, user.id, { explicitJoin: true });
+  const status = await joinCommunity(community.id, user, { explicitJoin: true, raidVerified }, gate);
+  await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
   if (status === "banned") return Astro.redirect(`${COMMUNITY_PATH}/join`);
   if (status === "raid-paused") return Astro.redirect(`${COMMUNITY_PATH}/about?notice=join-unavailable`);
   await reactivateIfLeft(user.id);

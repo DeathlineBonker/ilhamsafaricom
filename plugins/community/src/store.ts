@@ -77,7 +77,7 @@ export interface MemberIdentity {
   role?: number;
   // Profile photo from the auth provider. EmDash locals.user carries
   // `avatarUrl` (Google `picture`); other spellings are read defensively
-  // by avatarUrlFromIdentity(). Every ensureMember caller passes
+  // by avatarUrlFromIdentity(). Every membership-door caller passes
   // locals.user straight through, so sync happens centrally here.
   avatarUrl?: string | null;
   avatar_url?: string | null;
@@ -119,24 +119,47 @@ export async function assertActiveMember(user: { id: string; role?: number }): P
     throw new Error("Your membership is not active.");
 }
 
-// Idempotent membership creation, gated (P0): login/opening a tab
-// NEVER auto-joins, public or private. A membership row is created
-// only on the explicit JOIN GROUP click (explicitJoin, the /join flow
-// after invite/raid validation) — plus one declared exception: staff
-// roles are ensured so Manage/admin surfaces work without a
-// join click. Returns the membership status, or null when no
-// membership was created. Never reactivates a banned/left row.
-export async function ensureMember(
-  communityId: string,
-  user: MemberIdentity,
-  opts: { explicitJoin?: boolean; raidVerified?: boolean } = {},
-): Promise<string | null> {
-  const db = await getDb();
-  // One query for everything the steady-state path needs: membership,
-  // ban tombstone, owner claim state, staff_role, stored avatar. The
-  // old shape paid banRecord + 2-3 no-op writes on EVERY page render,
-  // which is pure queue time on single-threaded D1 under concurrency.
-  const row = await db.prepare(
+// Membership lifecycle, split into four named doors (Tahap 3 §3.4).
+// Login/opening a tab NEVER auto-joins, public or private. A
+// membership row is created only on the explicit JOIN GROUP click
+// (explicitJoin, the /join flow after invite/raid validation) — plus
+// one declared exception: staff roles are ensured so Manage/admin
+// surfaces work without a join click. Callers compose the doors in
+// order — membershipGate, syncMemberProfile + claimOwnerIfUnset,
+// joinCommunity — passing the gate result through, so the
+// steady-state path stays ONE query and zero writes (the old single
+// function paid banRecord + 2-3 no-op writes on EVERY page render,
+// pure queue time on single-threaded D1). Never reactivates a
+// banned/left row; joinCommunity is the only membership creator.
+
+export interface MembershipSnapshot {
+  visibility: string;
+  join_mode: string;
+  owner_user_id: string | null;
+  status: string | null;
+  staff_role: number | null;
+  ban_kind: string | null;
+  profile_avatar: string | null;
+  has_profile: number;
+}
+
+export interface MembershipGateResult {
+  /** Effective status: "banned"/"removed" tombstone wins over the
+   *  membership row; null when no membership (or no community row). */
+  status: string | null;
+  /** True when a ban/removed tombstone blocks sync/claim/join.
+   *  A removed tombstone does not block an explicitJoin gate: the
+   *  join door deletes it, exactly as the old single function did. */
+  blocked: boolean;
+  snapshot: MembershipSnapshot | null;
+}
+
+/** One query for everything the steady-state path needs: membership,
+ *  ban tombstone, owner claim state, staff_role, stored avatar. */
+async function loadMembershipSnapshot(
+  db: D1DatabaseLike, communityId: string, personId: string,
+): Promise<MembershipSnapshot | null> {
+  return db.prepare(
     `SELECT c.visibility, c.join_mode, c.owner_user_id, m.status AS status,
             m.staff_role AS staff_role, b.kind AS ban_kind,
             p.avatar_url AS profile_avatar, (p.user_id IS NOT NULL) AS has_profile
@@ -146,24 +169,74 @@ export async function ensureMember(
        AND (b.expires_at IS NULL OR b.expires_at > ?)
      LEFT JOIN community_profiles p ON p.user_id = ?
      WHERE c.id = ?`,
-  ).bind(user.id, user.id, new Date().toISOString(), user.id, communityId)
-    .first<{ visibility: string; join_mode: string; owner_user_id: string | null;
-      status: string | null; staff_role: number | null; ban_kind: string | null;
-      profile_avatar: string | null; has_profile: number }>();
-  if (!row) return null;
-  if (row.ban_kind === "ban") return "banned";
-  if (row.ban_kind === "removed" && !opts.explicitJoin) return "removed";
-  if (row.ban_kind === "removed" && opts.explicitJoin) {
-    await db.prepare("DELETE FROM community_bans WHERE community_id = ? AND user_id = ?")
-      .bind(communityId, user.id).run();
-  }
-  const now = new Date().toISOString();
-  // Sync the Google/provider photo into community_profiles.avatar_url:
-  // insert for a new profile, update only when we have a non-empty,
-  // changed, https-validated URL (never blank out a stored photo, never
-  // touch a member-edited display_name on conflict).
+  ).bind(personId, personId, new Date().toISOString(), personId, communityId)
+    .first<MembershipSnapshot>();
+}
+
+function gateFromSnapshot(
+  snapshot: MembershipSnapshot | null,
+  opts: { explicitJoin?: boolean },
+): MembershipGateResult {
+  if (!snapshot) return { status: null, blocked: false, snapshot: null };
+  if (snapshot.ban_kind === "ban")
+    return { status: "banned", blocked: true, snapshot };
+  if (snapshot.ban_kind === "removed" && !opts.explicitJoin)
+    return { status: "removed", blocked: true, snapshot };
+  return { status: snapshot.status, blocked: false, snapshot };
+}
+
+/** Status + ban gate for page render. Read-only: never creates a
+ *  membership, never writes. Pass the result to the other doors so
+ *  they reuse this snapshot instead of re-querying. */
+export async function membershipGate(
+  communityId: string,
+  personId: string,
+  opts: { explicitJoin?: boolean } = {},
+): Promise<MembershipGateResult> {
+  const db = await getDb();
+  return gateFromSnapshot(
+    await loadMembershipSnapshot(db, communityId, personId), opts);
+}
+
+/** Sync the Google/provider photo into community_profiles.avatar_url
+ *  (insert for a new profile, update only on a non-empty, changed,
+ *  https-validated URL — never blank a stored photo, never touch a
+ *  member-edited display_name on conflict) and keep the legacy
+ *  staff_role mirror truthful. The mirror is not authority (Tahap 2
+ *  capability table reads the live role); it is still written because
+ *  SQL surfaces (admin counts) read it. Existing members only, and
+ *  only when something actually differs — steady state zero writes.
+ *  `gate` must come from membershipGate for the same community/person. */
+export async function syncMemberProfile(
+  communityId: string,
+  user: MemberIdentity,
+  gate?: MembershipGateResult,
+): Promise<void> {
+  const g = gate ?? (await membershipGate(communityId, user.id));
+  const row = g.snapshot;
+  if (!row || g.blocked || !row.status) return;
   const avatarUrl = avatarUrlFromIdentity(user);
-  const profileUpsert = db.prepare(
+  const syncStaffRole = user.role !== undefined && row.staff_role !== user.role;
+  const syncProfile = !row.has_profile
+    || (avatarUrl !== "" && row.profile_avatar !== avatarUrl);
+  if (!syncStaffRole && !syncProfile) return;
+  const db = await getDb();
+  const writes: Promise<unknown>[] = [];
+  if (syncStaffRole) {
+    writes.push(db.prepare(
+      "UPDATE community_memberships SET staff_role = ? WHERE community_id = ? AND user_id = ? AND staff_role <> ?",
+    ).bind(user.role, communityId, user.id, user.role).run());
+  }
+  if (syncProfile) {
+    writes.push(profileUpsert(db, user, avatarUrl, new Date().toISOString()).run());
+  }
+  await Promise.all(writes);
+}
+
+function profileUpsert(
+  db: D1DatabaseLike, user: MemberIdentity, avatarUrl: string, now: string,
+) {
+  return db.prepare(
     `INSERT INTO community_profiles (user_id, display_name, avatar_url, updated_at)
      VALUES (?, ?, ?, ?)
      ON CONFLICT(user_id) DO UPDATE SET
@@ -171,38 +244,59 @@ export async function ensureMember(
      WHERE excluded.avatar_url <> ''
        AND community_profiles.avatar_url <> excluded.avatar_url`,
   ).bind(user.id, user.name ?? "", avatarUrl, now);
-  if (row.status) {
-    // Existing member (any status): keep staff_role/profile truthful
-    // only, and only write when something actually differs — the
-    // steady state is zero writes per render.
-    const writes: Promise<unknown>[] = [];
-    // Claim explicit ownership if unset (fresh DB): first active
-    // member to arrive becomes owner; atomic, never overwrites.
-    if (row.status === "active" && isAdminRole(user.role) && !row.owner_user_id) {
-      writes.push(db.prepare(
-        "UPDATE community SET owner_user_id = ? WHERE id = ? AND owner_user_id IS NULL",
-      ).bind(user.id, communityId).run());
-    }
-    if (user.role !== undefined && row.staff_role !== user.role) {
-      writes.push(db.prepare(
-        "UPDATE community_memberships SET staff_role = ? WHERE community_id = ? AND user_id = ? AND staff_role <> ?",
-      ).bind(user.role, communityId, user.id, user.role).run());
-    }
-    if (!row.has_profile || (avatarUrl !== "" && row.profile_avatar !== avatarUrl)) {
-      writes.push(profileUpsert.run());
-    }
-    if (writes.length) await Promise.all(writes);
-    return row.status;
-  }
+}
+
+/** Claim explicit ownership if unset (fresh DB): first active admin
+ *  member to arrive becomes owner; atomic, never overwrites. Only
+ *  the fresh-install path — an unset owner with an existing active
+ *  admin membership, or the admin joinCommunity just created. */
+export async function claimOwnerIfUnset(
+  communityId: string,
+  user: MemberIdentity,
+  gate?: MembershipGateResult,
+): Promise<void> {
+  const g = gate ?? (await membershipGate(communityId, user.id));
+  const row = g.snapshot;
+  if (!row || g.blocked || row.status !== "active"
+    || !isAdminRole(user.role) || row.owner_user_id) return;
+  const db = await getDb();
+  await db.prepare(
+    "UPDATE community SET owner_user_id = ? WHERE id = ? AND owner_user_id IS NULL",
+  ).bind(user.id, communityId).run();
+}
+
+/** The only membership creator: explicit JOIN click, or the staff
+ *  ensure exception. Idempotent — an existing row returns its status
+ *  untouched (sync/claim are their own doors), banned/removed return
+ *  their tombstone status, a non-member who may not create returns
+ *  null. Raid mode pauses NEW joins (existing members/staff
+ *  unaffected) unless the join door verified a Turnstile token
+ *  (Contract 4). Welcome email queued, deduped, best-effort. */
+export async function joinCommunity(
+  communityId: string,
+  user: MemberIdentity,
+  opts: { explicitJoin?: boolean; raidVerified?: boolean } = {},
+  gate?: MembershipGateResult,
+): Promise<string | null> {
+  const g = gate ?? (await membershipGate(communityId, user.id, opts));
+  const row = g.snapshot;
+  if (!row) return null;
+  if (row.ban_kind === "ban") return "banned";
+  if (row.ban_kind === "removed" && !opts.explicitJoin) return "removed";
   const mayCreate = opts.explicitJoin || isStaffRole(user.role); // no silent auto-join: explicit JOIN click (staff ensure for Manage)
-  if (!mayCreate) return null;
-  // Raid mode pauses NEW joins (existing members/staff unaffected),
-  // unless the join door verified a Turnstile token (Contract 4).
+  if (!row.status && !mayCreate) return null;
+  const db = await getDb();
+  if (row.ban_kind === "removed" && opts.explicitJoin) {
+    await db.prepare("DELETE FROM community_bans WHERE community_id = ? AND user_id = ?")
+      .bind(communityId, user.id).run();
+  }
+  if (row.status) return row.status;
   if (!isStaffRole(user.role) && !opts.raidVerified) {
     const raid = await db.prepare("SELECT raid_mode FROM community WHERE id = ?")
       .bind(communityId).first<{ raid_mode: number }>().catch(() => null);
     if (raid?.raid_mode === 1) return "raid-paused";
   }
+  const now = new Date().toISOString();
   const flagged = await db.prepare(
     "SELECT id FROM community_review_signals WHERE community_id = ? AND user_id = ? AND status = 'open' LIMIT 1",
   ).bind(communityId, user.id).first<{ id: string }>().catch(() => null);
@@ -211,11 +305,14 @@ export async function ensureMember(
       `INSERT OR IGNORE INTO community_memberships (id, community_id, user_id, email, status, joined_at, staff_role, evasion_review)
        VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
     ).bind(`${communityId}:${user.id}`, communityId, user.id, user.email ?? "", now, user.role ?? 0, flagged ? 1 : 0).run(),
-    profileUpsert.run(),
+    profileUpsert(db, user, avatarUrlFromIdentity(user), now).run(),
   ]);
-  if (isAdminRole(user.role)) await db.prepare(
-    "UPDATE community SET owner_user_id = ? WHERE id = ? AND owner_user_id IS NULL",
-  ).bind(user.id, communityId).run();
+  // The row just created is active; claim against that fact, not the
+  // pre-join snapshot (whose status was null).
+  await claimOwnerIfUnset(communityId, user, {
+    status: "active", blocked: false,
+    snapshot: { ...row, status: "active" },
+  });
   // Phase 2 welcome email (queued, deduped per member, best-effort).
   void import("./email").then((m) => m.sendWelcome(user)).catch(() => {});
   return "active";
@@ -533,8 +630,8 @@ export async function viewerMembership(userId: string) {
   ).bind(COMMUNITY_ID, userId).first<{ tier: string; tier_expires_at: string|null; joined_at: string; status: string; onboarded_at: string|null; staff_role: number; is_owner: number }>();
 }
 
-// Leave group (Settings modal): status='left' sticks because ensureMember
-// never reactivates an existing row; posts/progress are kept, tier resets.
+// Leave group (Settings modal): status='left' sticks because
+// joinCommunity never reactivates an existing row; posts/progress are kept, tier resets.
 // Owner cannot leave their own community. Rejoin is explicit via /join.
 export async function leaveCommunity(userId: string): Promise<{ ok: boolean; error?: string }> {
   const me = await viewerMembership(userId);

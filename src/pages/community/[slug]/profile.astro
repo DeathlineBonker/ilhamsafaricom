@@ -8,7 +8,7 @@ import { COMMUNITY_PATH, COMMUNITY_SLUG, isStaffRole } from "../../../../plugins
 import { TIER_LABELS, avatarUrlFromIdentity, type TierSlot } from "../../../../plugins/community/src/rules";
 import { memberActivityCounts, memberLevel } from "../../../../plugins/community/src/gamification";
 import { memberTier } from "../../../../plugins/community/src/tiers";
-import { countMembers, ensureMember, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
+import { countMembers, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug, viewerMembership } from "../../../../plugins/community/src/store";
 import { referralStats } from "../../../../plugins/community/src/referral";
 
 const { slug } = Astro.params;
@@ -17,7 +17,9 @@ const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
 const user = Astro.locals.user;
 if (!user) return Astro.redirect(`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/profile`)}`);
-const memberStatus = await ensureMember(community.id, user);
+const gate = await membershipGate(community.id, user.id);
+await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
+const memberStatus = await joinCommunity(community.id, user, {}, gate);
 const isActiveMember = memberStatus === "active" || isStaffRole(user.role);
 const referral = isActiveMember ? await referralStats(user.id).catch(() => null) : null;
 const referralLink = referral?.code ? `${Astro.url.origin}${COMMUNITY_PATH}/join?ref=${referral.code}` : "";

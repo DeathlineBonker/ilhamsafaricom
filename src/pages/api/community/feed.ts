@@ -22,7 +22,7 @@ import {
   editPostSchema,
   toggleLikeSchema,
 } from "../../../../plugins/community/src/rules";
-import { ensureMember, leaveCommunity, makeDefer } from "../../../../plugins/community/src/store";
+import { claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, leaveCommunity, makeDefer } from "../../../../plugins/community/src/store";
 import { logAdmin } from "../../../../plugins/community/src/members";
 import { toggleProgress } from "../../../../plugins/community/src/classroom";
 import { setRsvp } from "../../../../plugins/community/src/events";
@@ -77,9 +77,9 @@ export const POST: APIRoute = async ({ locals, request }) => {
   // mutation response; falls back to fire-and-forget off-Workers.
   const defer = makeDefer(locals);
   try {
-    // Moderation is staff work on existing members; ensureMember is a
-    // write per request and not needed there.
-    // Stage D: for non-staff, ensureMember never creates a membership
+    // Moderation is staff work on existing members; the membership
+    // doors are a write per request and not needed there.
+    // Stage D: for non-staff, joinCommunity never creates a membership
     // on this path (creation needs explicitJoin or staff role — the
     // join door owns first-time members), so actions whose handler
     // already assertActiveMember gain nothing from it but a serial
@@ -89,8 +89,11 @@ export const POST: APIRoute = async ({ locals, request }) => {
       "create-post", "create-comment", "toggle-like", "edit-post",
       "edit-comment", "report-content", "member-search",
     ].includes(body.action);
-    if (body.action !== "moderate" && !assertCovered)
-      await ensureMember(COMMUNITY_ID, user);
+    if (body.action !== "moderate" && !assertCovered) {
+      const gate = await membershipGate(COMMUNITY_ID, user.id);
+      await Promise.all([syncMemberProfile(COMMUNITY_ID, user, gate), claimOwnerIfUnset(COMMUNITY_ID, user, gate)]);
+      await joinCommunity(COMMUNITY_ID, user, {}, gate);
+    }
     if (body.action === "member-search") {
       // @mention suggestion (ED-18): active members only, public fields
       // only, gated inside searchMembers. Query is capped server-side.

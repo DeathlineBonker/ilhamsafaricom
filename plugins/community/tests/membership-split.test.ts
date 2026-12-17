@@ -1,0 +1,95 @@
+// Tahap 3 §3.4 guards: ensureMember split into four named doors
+// (membershipGate / syncMemberProfile / claimOwnerIfUnset /
+// joinCommunity), behavior identical, old name dead. Source guards
+// pin the split's shape; parity of outcomes is the composition
+// order every caller follows (gate -> sync+claim -> join, gate
+// result passed through so steady state stays one query).
+// @ts-ignore bun:test types are not installed in this repo
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+
+const src = (p: string) =>
+  readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
+
+const store = src("plugins/community/src/store.ts");
+const slice = (from: string, to: string) =>
+  store.slice(store.indexOf(from), store.indexOf(to));
+
+const CALLERS = [
+  "plugins/community/src/payment-adapter.ts",
+  "plugins/community/src/schema.ts",
+  "src/pages/api/community/feed.ts",
+  "src/pages/api/community/plan.ts",
+  "src/pages/community/[slug]/calendar.astro",
+  "src/pages/community/[slug]/checkout.astro",
+  "src/pages/community/[slug]/classroom/[course].astro",
+  "src/pages/community/[slug]/classroom/index.astro",
+  "src/pages/community/[slug]/index.astro",
+  "src/pages/community/[slug]/join.astro",
+  "src/pages/community/[slug]/leaderboard.astro",
+  "src/pages/community/[slug]/manage.astro",
+  "src/pages/community/[slug]/members.astro",
+  "src/pages/community/[slug]/plans.astro",
+  "src/pages/community/[slug]/profile.astro",
+  "src/pages/community/[slug]/quests.astro",
+  "src/pages/community/[slug]/search.astro",
+];
+
+describe("membership doors (Tahap 3 §3.4)", () => {
+  test("four named doors exported, old name dead in store + callers", () => {
+    for (const name of ["membershipGate", "syncMemberProfile",
+      "claimOwnerIfUnset", "joinCommunity"])
+      expect(store).toContain(`export async function ${name}(`);
+    expect(store).not.toContain("ensureMember");
+    for (const f of CALLERS) expect(src(f), f).not.toContain("ensureMember");
+  });
+
+  test("membershipGate is read-only", () => {
+    const gate = slice("export async function membershipGate(",
+      "export async function syncMemberProfile(");
+    expect(gate).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/);
+    expect(gate).toContain("loadMembershipSnapshot");
+  });
+
+  test("joinCommunity is the only membership creator + welcome sender", () => {
+    expect(store.match(/INSERT OR IGNORE INTO community_memberships/g))
+      .toHaveLength(1);
+    const join = slice("export async function joinCommunity(",
+      "export async function isMember(");
+    expect(join).toContain("INSERT OR IGNORE INTO community_memberships");
+    expect(join).toContain("sendWelcome");
+    expect(join).toContain("raid-paused");
+    expect(store.match(/sendWelcome/g)).toHaveLength(1);
+  });
+
+  test("owner claim is one atomic site, never overwrites", () => {
+    // One claim site (transferOwnership's update is a different door).
+    expect(store.match(/owner_user_id IS NULL/g)).toHaveLength(1);
+    const claim = slice("export async function claimOwnerIfUnset(",
+      "export async function joinCommunity(");
+    expect(claim).toContain("owner_user_id IS NULL");
+    expect(claim).toContain('row.status !== "active"');
+  });
+
+  test("login never auto-joins: creation needs explicitJoin or staff", () => {
+    expect(store).toContain("NEVER auto-joins");
+    expect(store).toContain("declared exception: staff");
+    expect(store).toContain(
+      "const mayCreate = opts.explicitJoin || isStaffRole(user.role)");
+    // Only the join door passes explicitJoin; page/API callers do not.
+    for (const f of CALLERS.filter((f) => !f.endsWith("join.astro")))
+      expect(src(f), f).not.toContain("explicitJoin: true");
+    expect(src("src/pages/community/[slug]/join.astro"))
+      .toContain("explicitJoin: true");
+  });
+
+  test("callers compose gate before join, passing the gate through", () => {
+    for (const f of CALLERS.filter((f) => !f.endsWith("schema.ts"))) {
+      const s = src(f);
+      expect(s.indexOf("membershipGate("), f)
+        .toBeLessThan(s.indexOf("joinCommunity("));
+      expect(s, f).toContain("syncMemberProfile(");
+      expect(s, f).toContain("claimOwnerIfUnset(");
+    }
+  });
+});

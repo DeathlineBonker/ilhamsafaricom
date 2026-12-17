@@ -165,7 +165,10 @@ describe("middleware consume + logout", () => {
       const s = src(layout);
       expect(s).toContain('if (!res.ok) throw new Error("logout failed")');
       expect(s).toContain("clearIntentCookiesClient()");
-      expect(s).toContain("still signed in");
+      // Tahap 3 §3.5: one logout closes both doors; partial
+      // failure wording is honest ("may still be signed in").
+      expect(s).toContain('fetch("/api/auth/sign-out"');
+      expect(s).toContain("may still be signed in");
     }
     expect(src("src/layouts/Base.astro")).not.toContain(".catch(() => null)");
   });

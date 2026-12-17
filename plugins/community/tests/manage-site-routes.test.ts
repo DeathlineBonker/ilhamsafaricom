@@ -30,11 +30,11 @@ const owner = actor({ role: 10, isOwner: true });
 const MODERATOR_ROUTES = ["summary", "moderation", "moderate", "members"];
 const STAFF_ROUTES = [
   "overview", "update", "categories", "tiers", "invites",
-  "classroom", "events", "quests", "resources", "approvals",
+  "classroom", "events", "quests", "resources", "approvals", "identity",
 ];
 
 describe("manage site routes: access table", () => {
-  test("all 13 plugin Manage routes + approvals inbox have a site-door base gate", () => {
+  test("all 13 plugin Manage routes + approvals inbox + identity bridge have a site-door base gate", () => {
     expect([...MANAGE_ROUTES].sort()).toEqual(
       [...MODERATOR_ROUTES, ...STAFF_ROUTES].sort());
     for (const r of MODERATOR_ROUTES)

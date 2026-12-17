@@ -11,7 +11,7 @@ import { directoryCounts, listDirectory, type DirectoryFilter } from "../../../.
 import {
   TIER_LABELS, directoryRoleLabel, levelForPoints, levelTitle, pointsToNextLevel,
   type TierSlot, canReadInside } from "../../../../plugins/community/src/rules";
-import { ensureMember, getCommunityBySlug } from "../../../../plugins/community/src/store";
+import { claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, getCommunityBySlug } from "../../../../plugins/community/src/store";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
 import { cacheControlFor } from "../../../../plugins/community/src/seo";
@@ -21,7 +21,12 @@ const community = await getCommunityBySlug(slug);
 if (!community) return communityUnavailable();
 const user = Astro.locals.user;
 Astro.response.headers.set("Cache-Control", cacheControlFor(community.visibility, !!user));
-const memberStatus = user ? await ensureMember(community.id, user) : null;
+let memberStatus: string | null = null;
+if (user) {
+  const gate = await membershipGate(community.id, user.id);
+  await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
+  memberStatus = await joinCommunity(community.id, user, {}, gate);
+}
 if (!canReadInside(community, user, memberStatus)) return Astro.redirect(`${COMMUNITY_PATH}/about`);
 const isActiveMember = memberStatus === "active" || isStaffRole(user?.role);
 const q = (Astro.url.searchParams.get("q") ?? "").slice(0, 80);

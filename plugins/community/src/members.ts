@@ -6,6 +6,7 @@ import { effectiveTierExpirySql, effectiveTierSql, ownerUserIdSql } from "./sche
 import { requireExplicitDuration, type MemberDetail, type MemberListResult, type MemberRow, type TierSlot } from "./rules";
 import { grantEntitlement, revokeTier } from "./tiers";
 import { activeSanctions, banLimitDays, isAdminActor, isModeratorActor, type ActorContext } from "./admin-team";
+import { revokeBetterAuthSessionsForPerson, revokeBetterAuthSessionsForPersons } from "./identity";
 
 // Re-exported for existing importers; implementation lives in store.ts
 // (tiers.ts logs grants through it without an import cycle).
@@ -202,7 +203,7 @@ export async function setTrusted(actor: string, userId: string, trusted: boolean
 // (feed.ts checks status) and lose tier access (tiers.ts checks status).
 // Ban vs Remove semantics (audit C4):
 // - banned: membership kept with status='banned'; cannot post/comment/use tier,
-//   cannot rejoin (ensureMember INSERT OR IGNORE keeps the ban) until unbanned.
+//   cannot rejoin (membership doors INSERT OR IGNORE keeps the ban) until unbanned.
 // - removed: membership + overrides deleted; the person may join again later
 //   as a fresh Standard member. Posts/comments/progress history are kept.
 export async function setStatus(actor: string, userId: string, status: string, opts: { hideContent?: boolean; purgeContent?: boolean; reason?: string; banDays?: number | null; actorContext?: ActorContext } = {}): Promise<MemberDetail | null> {
@@ -226,6 +227,10 @@ export async function setStatus(actor: string, userId: string, status: string, o
   if (status === "removed") {
     await writeTombstone(actor, userId, "removed", !!opts.hideContent, opts.reason ?? "");
     if (opts.hideContent || opts.purgeContent) await hideMemberContent(userId, !!opts.purgeContent);
+    // Tahap 3 §3.5: removal kills the member-door sessions at once
+    // (ba_session rows of the linked ba_user; unban/rejoin signs in
+    // fresh). EmDash staff session is the internal door, untouched.
+    await revokeBetterAuthSessionsForPerson(userId, actor);
     await db.prepare("DELETE FROM community_overrides WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
     await db.prepare("DELETE FROM community_entitlement_grants WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
     await db.prepare("DELETE FROM community_memberships WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
@@ -240,6 +245,10 @@ export async function setStatus(actor: string, userId: string, status: string, o
     const expiresAt = days ? new Date(Date.now() + days * 86400000).toISOString() : null;
     await writeTombstone(actor, userId, "ban", !!opts.hideContent, opts.reason ?? "", expiresAt);
     if (opts.hideContent || opts.purgeContent) await hideMemberContent(userId, !!opts.purgeContent);
+    // Tahap 3 §3.5: ban revokes Better Auth sessions immediately;
+    // the next request with that cookie is anonymous. Unban does
+    // not resurrect them.
+    await revokeBetterAuthSessionsForPerson(userId, actor);
   }
   if (status === "active") {
     await db.prepare("DELETE FROM community_bans WHERE community_id = ? AND user_id = ?")
@@ -368,6 +377,8 @@ export async function bulkMembers(
         opts.action === "ban" && opts.banDays ? new Date(Date.now() + opts.banDays * 86400000).toISOString() : null);
       if (opts.hideContent) await hideMemberContent(id);
     }
+    // Same session revoke as single ban/remove (Tahap 3 §3.5).
+    await revokeBetterAuthSessionsForPersons(ids, actor);
   }
   for (const part of chunks(ids)) {
     const ph = part.map(() => "?").join(",");
