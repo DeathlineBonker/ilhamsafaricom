@@ -18,6 +18,13 @@ import d1SessionDriver, {
  * is `d1Binding`, never `binding` -- the Cloudflare adapter injects
  * the SESSION KV object into a `binding` option per request, which
  * broke every fresh login; the injection is simulated below.
+ * 2026-12-17 (hello@, staging logs): B0 diagnostics refactored the
+ * driver to this.getItemInner/this.setItemInner, but unstorage calls
+ * driver methods UNBOUND (asyncCall(driver.setItem, ...)), so persist
+ * threw "Cannot read properties of undefined (reading
+ * 'setItemInner')" and the OAuth callback 404'd after last_login_at
+ * updated, with no session row written. Driver methods are closures
+ * now; the unbound call is simulated below.
  */
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -189,6 +196,29 @@ describe("D1 session driver", () => {
 	test("missing binding fails loudly, never silently unauthenticated", async () => {
 		const driver = createD1SessionDriver(async () => undefined as never);
 		await expect(driver.getItem("sess-1")).rejects.toThrow(/d1Binding "DB"/);
+	});
+
+	test("unstorage calls driver methods unbound: no this, persist works", async () => {
+		// Astro session storage wraps the driver in unstorage, which
+		// invokes asyncCall(driver.setItem, key, value) -- the method
+		// reference alone, receiver undefined. Simulate exactly that:
+		// destructure every method and call it bare, as persist does
+		// after session.regenerate() + set() in the OAuth callback.
+		const { db, rows } = fakeD1();
+		const driver = createD1SessionDriver(async () => db);
+		const { getItem, setItem, hasItem, removeItem } = driver;
+		await setItem("sess-1", '[{"user":1}]');
+		expect(rows.size).toBe(1);
+		expect(await getItem("sess-1")).toBe('[{"user":1}]');
+		expect(await hasItem("sess-1")).toBe(true);
+		await removeItem("sess-1");
+		expect(await getItem("sess-1")).toBeNull();
+		// And the source must never reintroduce a this-method call.
+		const driverSource = readFileSync(
+			new URL("../../../src/lib/d1-session-driver.ts", import.meta.url),
+			"utf8",
+		);
+		expect(driverSource).not.toMatch(/this\.(getItem|setItem|hasItem|removeItem)/);
 	});
 
 	test("adapter injection: non-string binding (SESSION KV) ignored, d1Binding resolves D1", async () => {
