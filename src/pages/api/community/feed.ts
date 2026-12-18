@@ -35,33 +35,30 @@ import { searchMembers } from "../../../../plugins/community/src/member-mentions
 import { getPrefs, updatePrefs } from "../../../../plugins/community/src/email";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { actorContext, assertNotSanctioned, isModeratorActor } from "../../../../plugins/community/src/admin-team";
+import { apiFail, apiResult, csrfGuard } from "../../../lib/api";
 
 export const prerender = false;
 
+// Mutations are never shared-cached; tags name what a purge should
+// drop (Cache-Tag on the public pages). No Cache API middleware.
+const HEADERS = {
+  "Cache-Control": "private, no-store",
+  "Cache-Tag": "community,community-feed",
+  "X-Cache-Invalidate": "community,community-feed",
+};
 const json = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      "Content-Type": "application/json",
-      // Mutations are never shared-cached; tags name what a purge should
-      // drop (Cache-Tag on the public pages). s-maxage bounds staleness
-      // even when no purge runs. No Cache API middleware (PR #134 404).
-      "Cache-Control": "private, no-store",
-      "Cache-Tag": "community,community-feed",
-      "X-Cache-Invalidate": "community,community-feed",
-    },
-  });
+  apiResult(data as { ok?: boolean; error?: string }, status, HEADERS);
+const fail = (message: string, status: number) => apiFail(message, status, { headers: HEADERS });
 
 export const POST: APIRoute = async ({ locals, request }) => {
   const user = viewerUser(locals);
-  if (!user) return json({ error: "Sign in first" }, 401);
-  if (request.headers.get("X-EmDash-Request") !== "1") {
-    return json({ error: "Missing required header" }, 403);
-  }
+  if (!user) return fail("Sign in first", 401);
+  const denied = csrfGuard(request, HEADERS);
+  if (denied) return denied;
   const body = (await request.json().catch(() => null)) as
     | { action?: string }
     | null;
-  if (!body?.action) return json({ error: "Missing action" }, 400);
+  if (!body?.action) return fail("Missing action", 400);
   // P0 rate limits: likes and member search get their own buckets,
   // everything else is a write. Search must not starve (or be starved
   // by) posting: typing @name fires several debounced searches.
@@ -146,66 +143,66 @@ export const POST: APIRoute = async ({ locals, request }) => {
     }
     if (body.action === "toggle-progress") {
       const lessonId = (body as { lesson_id?: string }).lesson_id;
-      if (!lessonId) return json({ error: "Missing lesson_id" }, 400);
+      if (!lessonId) return fail("Missing lesson_id", 400);
       return json(await toggleProgress(author, lessonId));
     }
     if (body.action === "delete-post") {
       const postId = (body as { post_id?: string }).post_id;
-      if (!postId) return json({ error: "Missing post_id" }, 400);
+      if (!postId) return fail("Missing post_id", 400);
       const ok = await deletePost(user.id, user.role ?? 10, postId);
       return json({ ok }, ok ? 200 : 403);
     }
     if (body.action === "pin-post") {
       const postId = (body as { post_id?: string }).post_id;
-      if (!postId) return json({ error: "Missing post_id" }, 400);
+      if (!postId) return fail("Missing post_id", 400);
       const pinned = (body as { pinned?: boolean }).pinned === true;
       const ok = await setPinned(user.role ?? 10, postId, pinned, user.id, String((body as any).reason ?? ""));
       return json({ ok, pinned }, ok ? 200 : 403);
     }
     if (body.action === "pin-comment") {
       const b = body as { post_id?: string; comment_id?: string | null };
-      if (!b.post_id) return json({ error: "Missing post_id" }, 400);
+      if (!b.post_id) return fail("Missing post_id", 400);
       const ok = await setPinnedComment(author, b.post_id, b.comment_id ?? null);
       return json({ ok }, ok ? 200 : 403);
     }
     if (body.action === "edit-comment") {
       const b = body as { comment_id?: string; body?: string; body_pt?: string };
-      if (!b.comment_id || !b.body) return json({ error: "Missing comment" }, 400);
+      if (!b.comment_id || !b.body) return fail("Missing comment", 400);
       const out = await editComment(user.id, b.comment_id, b.body, user.role ?? 10, b.body_pt, { defer });
       return json(out, out.ok ? 200 : 403);
     }
     if (body.action === "delete-comment") {
       const commentId = (body as { comment_id?: string }).comment_id;
-      if (!commentId) return json({ error: "Missing comment_id" }, 400);
+      if (!commentId) return fail("Missing comment_id", 400);
       const ok = await deleteComment(user.id, user.role ?? 10, commentId);
       return json({ ok }, ok ? 200 : 403);
     }
     if (body.action === "rsvp-event") {
       const b = body as { event_id?: string; status?: string };
       if (!b.event_id || (b.status !== "going" && b.status !== "not_going"))
-        return json({ error: "Missing event or status" }, 400);
+        return fail("Missing event or status", 400);
       return json(await setRsvp(user.id, user.role ?? 10, b.event_id, b.status));
     }
     if (body.action === "withdraw-quest") {
       const b = body as { submission_id?: string };
-      if (!b.submission_id) return json({ error: "Missing submission_id" }, 400);
+      if (!b.submission_id) return fail("Missing submission_id", 400);
       return json(await withdrawQuest(author, b.submission_id));
     }
     if (body.action === "submit-quest") {
       if (!canRoleNumber(user.role, "gate.view")) await assertNotSanctioned(user.id, "interact");
       const b = body as { quest_id?: string; body?: string; body_pt?: string; link_url?: string };
-      if (!b.quest_id) return json({ error: "Missing quest_id" }, 400);
+      if (!b.quest_id) return fail("Missing quest_id", 400);
       return json(await submitQuest(author, b.quest_id, b.body ?? "", b.link_url ?? "", b.body_pt));
     }
     if (body.action === "moderate") {
       // Slice 4: staff moderation in place (feed/post page), same backend
       // as the Manage queue. Server-side role check, never trust the UI.
       const actorCtx = await actorContext(user.id, user.role ?? 0);
-      if (!isModeratorActor(actorCtx)) return json({ error: "Moderators only" }, 403);
+      if (!isModeratorActor(actorCtx)) return fail("Moderators only", 403);
       const b = body as { mod_action?: string; target_type?: string; target_id?: string; reason?: string };
       if (!["approve", "hide", "trust", "restore", "dismiss"].includes(b.mod_action ?? "")
         || !["post", "comment", "member"].includes(b.target_type ?? "") || !b.target_id)
-        return json({ error: "Missing moderation target" }, 400);
+        return fail("Missing moderation target", 400);
       // skipQueue: the client updates optimistically and discards the
       // queue — recomputing it was most of the approve latency.
       await moderate(b.mod_action as never, b.target_type as never, b.target_id, user.id,
@@ -213,10 +210,10 @@ export const POST: APIRoute = async ({ locals, request }) => {
       return json({ ok: true });
     }
     if (body.action === "review-quest") {
-      if (!canRoleNumber(user.role, "moderation.queue")) return json({ error: "Staff only" }, 403);
+      if (!canRoleNumber(user.role, "moderation.queue")) return fail("Staff only", 403);
       const b = body as { submission_id?: string; decision?: string; note?: string };
       if (!b.submission_id || (b.decision !== "approved" && b.decision !== "rejected"))
-        return json({ error: "Missing submission or decision" }, 400);
+        return fail("Missing submission or decision", 400);
       const out = await reviewSubmission(user.id, b.submission_id, b.decision, String(b.note ?? "").slice(0, 1000));
       // Audit log entry behind waitUntil: still written, no longer
       // serial after the review write (audit §6).
@@ -226,16 +223,16 @@ export const POST: APIRoute = async ({ locals, request }) => {
     if (body.action === "report-content") {
       const b = body as { target_type?: string; target_id?: string; reason?: string };
       if ((b.target_type !== "post" && b.target_type !== "comment") || !b.target_id)
-        return json({ error: "Missing report target" }, 400);
+        return fail("Missing report target", 400);
       return json(await reportContent(author, b.target_type, b.target_id, String(b.reason ?? ""), { defer }));
     }
     if (body.action === "mark-notifications-read") {
       return json(await markAllRead(user.id));
     }
-    return json({ error: "Unknown action" }, 400);
+    return fail("Unknown action", 400);
   } catch (e) {
     // P1-13: DB/driver/Zod internals never reach the client.
     const message = safeErrorMessage(e, "Request failed. Try again shortly.");
-    return json({ error: message }, message.startsWith("Request failed") ? 500 : 400);
+    return fail(message, message.startsWith("Request failed") ? 500 : 400);
   }
 };

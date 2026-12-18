@@ -10,6 +10,7 @@
 import { OptionsRepository } from "emdash";
 import { getDb } from "emdash/runtime";
 import type { APIRoute } from "astro";
+import { apiFail, apiOk, csrfGuard } from "../../lib/api";
 import { LABELS_OPTIONS_KEY } from "../../../plugins/connected-apps/src/constants";
 import {
   asLabels,
@@ -35,16 +36,9 @@ const ADMIN_ROLE = 50;
 type Db = Awaited<ReturnType<typeof getDb>>;
 type ApiContext = Parameters<APIRoute>[0];
 
-function json(body: unknown, status: number): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
-
-function error(code: string, message: string, status: number): Response {
-  return json({ success: false, error: { code, message } }, status);
-}
+const json = (data: unknown, status: number): Response => apiOk(data, status);
+const error = (code: string, message: string, status: number): Response =>
+  apiFail(message, status, { code });
 
 export const prerender = false;
 
@@ -60,12 +54,7 @@ function adminError({
   if (user.role < ADMIN_ROLE) {
     return error("FORBIDDEN", "Only an admin can manage connected apps.", 403);
   }
-  // Same CSRF convention as EmDash API routes: the admin client sends
-  // `X-EmDash-Request: 1` (see `apiFetch` in `emdash/plugin-utils`).
-  if (request.headers.get("X-EmDash-Request") !== "1") {
-    return error("CSRF_REJECTED", "Missing required header.", 403);
-  }
-  return null;
+  return csrfGuard(request);
 }
 
 async function parseJsonBody(
@@ -149,7 +138,7 @@ export const GET: APIRoute = async ({ locals, request }) => {
   const store = await loadStore(db, new OptionsRepository(db));
   const connections = buildConnections(store.tokens, store.clients, store.users, new Date());
   const groups = groupByAccount(mergeLabels(connections, store.labels));
-  return json({ success: true, data: { groups } }, 200);
+  return json({ groups }, 200);
 };
 
 export const PUT: APIRoute = async ({ locals, request }) => {
@@ -174,7 +163,7 @@ export const PUT: APIRoute = async ({ locals, request }) => {
   const connections = buildConnections(store.tokens, store.clients, store.users, new Date());
   const updated = mergeLabels(connections, labels).find((c) => c.id === input.value.id);
   if (!updated) return error("NOT_FOUND", "Connection not found.", 404);
-  return json({ success: true, data: { connection: updated } }, 200);
+  return json({ connection: updated }, 200);
 };
 
 export const DELETE: APIRoute = async ({ locals, request }) => {
@@ -194,7 +183,7 @@ export const DELETE: APIRoute = async ({ locals, request }) => {
 
   await revokeByHashes(db, [hash]);
   await removeLabels(options, store.labels, [input.value.id]);
-  return json({ success: true, data: { revoked: input.value.id } }, 200);
+  return json({ revoked: input.value.id }, 200);
 };
 
 export const POST: APIRoute = async ({ locals, request }) => {
@@ -217,5 +206,5 @@ export const POST: APIRoute = async ({ locals, request }) => {
   const revoked = await revokeByHashes(db, hashes);
   const ids = hashes.map((h) => connectionId(h));
   await removeLabels(options, store.labels, ids);
-  return json({ success: true, data: { revoked, ids } }, 200);
+  return json({ revoked, ids }, 200);
 };

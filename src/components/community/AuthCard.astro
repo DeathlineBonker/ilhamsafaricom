@@ -59,6 +59,7 @@ const callbackURL = `${COMMUNITY_PATH}/sign-in`;
     <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer is:inline></script>
   )}
   <script>
+    import { apiFetch } from "../../lib/api";
     const form = document.querySelector("[data-magic-form]") as HTMLFormElement | null;
     const memberAuth = form?.dataset.memberAuth === "1";
     const callbackURL = form?.dataset.callback || "";
@@ -66,9 +67,8 @@ const callbackURL = `${COMMUNITY_PATH}/sign-in`;
     googleBtn?.addEventListener("click", async () => {
       googleBtn.disabled = true;
       try {
-        const res = await fetch("/api/auth/sign-in/social", {
+        const res = await apiFetch("/api/auth/sign-in/social", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ provider: "google", callbackURL,
             errorCallbackURL: `${callbackURL}?error=google` }),
         });
@@ -94,10 +94,9 @@ const callbackURL = `${COMMUNITY_PATH}/sign-in`;
         // to this page; intent landing runs server-side there.
         const captcha = form.querySelector<HTMLInputElement>(
           '[name="cf-turnstile-response"]')?.value ?? "";
-        const res = await fetch("/api/auth/sign-in/magic-link", {
+        const res = await apiFetch("/api/auth/sign-in/magic-link", {
           method: "POST",
-          headers: { "Content-Type": "application/json",
-            ...(captcha ? { "x-captcha-response": captcha } : {}) },
+          headers: { ...(captcha ? { "x-captcha-response": captcha } : {}) },
           body: JSON.stringify({ email, callbackURL,
             newUserCallbackURL: callbackURL,
             errorCallbackURL: `${callbackURL}?error=magic-link` }),
@@ -112,9 +111,8 @@ const callbackURL = `${COMMUNITY_PATH}/sign-in`;
       // accounts, signup/request mails new ones; the other stays
       // silent. Both answer generically, so the copy below neither
       // promises a mail nor reveals whether the account exists.
-      const send = (path: string) => fetch(path, {
+      const send = (path: string) => apiFetch(path, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
         body: JSON.stringify({ email }),
       });
       const results = await Promise.allSettled([

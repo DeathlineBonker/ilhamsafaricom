@@ -171,7 +171,7 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
 
 <script>
   import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
-  import { api } from "../../../../plugins/community/src/member-api";
+  import { api, memberJson, readEnvelope } from "../../../../plugins/community/src/member-api";
   // Global billing toggle: one period decision, every card updates.
   const periodBtns = [...document.querySelectorAll<HTMLButtonElement>("[data-period-btn]")];
   const setPeriod = (period: string) => {
@@ -207,12 +207,11 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
   };
   periodBtns.forEach((b) => b.addEventListener("click", () => setPeriod(b.dataset.periodBtn ?? "monthly")));
   const postPayment = async (body: Record<string, unknown>) => {
-    const res = await api("/api/community/plan", { method: "POST", body: JSON.stringify(body) });
-    return { res, out: (await res.json().catch(() => ({}))) as {
-      error?: string;
+    const out = await memberJson<{
       plan?: { tier?: string; expires_at?: string | null; pending_tier?: string | null; pending_starts_at?: string | null };
       tier?: string; tier_expires_at?: string | null;
-    } };
+    }>("/api/community/plan", { method: "POST", body: JSON.stringify(body) });
+    return { ok: out.ok, error: out.error, out: out.data ?? {} };
   };
   // In-place plan state: cards are identifiable by slot, so downgrade /
   // trial / cancel repaint banners and buttons instead of reloading.
@@ -244,18 +243,18 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
     if (choice === "cancel") return;
     if (choice === "confirm") {
       btn.disabled = true;
-      const { res, out } = await postPayment({ action: "schedule-downgrade", downgrade_mode: "scheduled" });
-      if (res.ok) {
+      const { ok, error, out } = await postPayment({ action: "schedule-downgrade", downgrade_mode: "scheduled" });
+      if (ok) {
         const from = fmtDay(out.plan?.pending_starts_at);
         setCardStatus("standard", from ? `Scheduled · from ${from}` : "Scheduled");
-        actionFeedback(res, from ? `Downgrade scheduled — Standard starts ${from}.` : "Downgrade scheduled.");
-      } else { btn.disabled = false; actionFeedback(null, out.error ?? "Could not schedule downgrade."); }
+        actionFeedback(null, from ? `Downgrade scheduled — Standard starts ${from}.` : "Downgrade scheduled.");
+      } else { btn.disabled = false; actionFeedback(null, error ?? "Could not schedule downgrade."); }
       return;
     }
     if (!(await confirmDialog({ title: "Downgrade to Standard NOW?", body: "Your remaining paid time is forfeited. This cannot be undone.", confirmLabel: "Downgrade now", danger: true }))) return;
     btn.disabled = true;
-    const { res, out } = await postPayment({ action: "schedule-downgrade", downgrade_mode: "immediate" });
-    if (res.ok) {
+    const { ok, error, out } = await postPayment({ action: "schedule-downgrade", downgrade_mode: "immediate" });
+    if (ok) {
       setCardStatus("standard", "Current plan");
       ["premium", "vip"].forEach((slot) => {
         const status = cardFor(slot)?.querySelector("[data-plan-status]");
@@ -265,8 +264,8 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
         }
       });
       document.querySelector("[data-pending-foot]")?.remove();
-      actionFeedback(res, "You're now on Standard.");
-    } else { btn.disabled = false; actionFeedback(null, out.error ?? "Could not downgrade."); }
+      actionFeedback(null, "You're now on Standard.");
+    } else { btn.disabled = false; actionFeedback(null, error ?? "Could not downgrade."); }
   });
   const downgradeBtn = document.getElementById("downgrade-standard") as HTMLButtonElement | null;
   if (downgradeBtn) bindDowngrade(downgradeBtn);
@@ -286,8 +285,8 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
     const btn = e.currentTarget as HTMLButtonElement;
     if (btn.disabled) return;
     btn.disabled = true;
-    const { res, out } = await postPayment({ action: "cancel-pending" });
-    if (res.ok) {
+    const { ok, error, out } = await postPayment({ action: "cancel-pending" });
+    if (ok) {
       const foot = document.querySelector<HTMLElement>("[data-pending-foot]");
       if (foot) foot.textContent = "Scheduled change cancelled. Your current plan continues.";
       ["standard", "premium", "vip"].forEach((slot) => {
@@ -298,10 +297,10 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
         // checkout form returns on the next natural load).
         if (slot === "standard") addDowngradeButton(); else status.remove();
       });
-      actionFeedback(res, "Scheduled change cancelled.");
+      actionFeedback(null, "Scheduled change cancelled.");
     } else {
       const m = document.getElementById("pending-msg");
-      if (m) m.textContent = out.error ?? "Could not cancel.";
+      if (m) m.textContent = error ?? "Could not cancel.";
       btn.disabled = false;
     }
   });
@@ -311,8 +310,8 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
     if (btn.disabled) return;
     btn.disabled = true;
     if (msg) msg.textContent = "Starting…";
-    const { res, out } = await postPayment({ action: "start-trial" });
-    if (res.ok) {
+    const { ok, error, out } = await postPayment({ action: "start-trial" });
+    if (ok) {
       const tier = out.tier ?? "";
       const label = tier === "vip" ? "VIP" : "Premium";
       const until = fmtDay(out.tier_expires_at);
@@ -323,10 +322,10 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
         setCtaLabel(tier, "Extend");
         addDowngradeButton();
       }
-      actionFeedback(res, `${label} trial started.`);
+      actionFeedback(null, `${label} trial started.`);
     } else {
       btn.disabled = false;
-      if (msg) msg.textContent = out.error ?? "Trial unavailable.";
+      if (msg) msg.textContent = error ?? "Trial unavailable.";
     }
   });
   document.getElementById("leave-open")?.addEventListener("click", async () => {
@@ -346,7 +345,7 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
     });
     if (res.ok) location.href = location.pathname.split("/").slice(0, 3).join("/") + "/about";
     else {
-      const out = (await res.json().catch(() => ({}))) as { error?: string };
+      const out = await readEnvelope(res);
       document.getElementById("leave-msg")!.textContent = out.error ?? "Could not leave.";
       btn.disabled = false;
     }

@@ -36,13 +36,18 @@ describe("stage 1: lesson PT never silently empties", () => {
     const tab = src("plugins/community/src/admin/ClassroomTab.tsx");
     expect(tab).not.toContain("catch { return \"\"; }");
     expect(tab).toContain("nothing was saved");
-    expect(src("plugins/community/src/LessonEditor.tsx"))
-      .toContain("CharacterCount.configure({ limit: EDITOR_PROFILES.lesson.maxChars })");
+    // Kontrak G: the lesson hard cap lives in the one core.
+    expect(src("plugins/community/src/wysiwyg.ts"))
+      .toContain('CharacterCount.configure(profile.name === "lesson"');
   });
   test("slash menu mounts inside the dialog (top layer), not body", () => {
+    // Kontrak G: core menus mount in the dialog container; the
+    // LessonEditor skin has no menu DOM of its own.
+    const wys = src("plugins/community/src/wysiwyg.ts");
+    expect(wys).toContain('root.closest("dialog")');
     const editor = src("plugins/community/src/LessonEditor.tsx");
-    expect(editor).toContain('closest?.("dialog")');
-    expect(editor).not.toContain("document.body.appendChild(el)");
+    expect(editor).not.toContain("document.body.appendChild");
+    expect(editor).not.toContain("Suggestion");
   });
   test("bell popover is viewport-clamped via placeMenu", () => {
     const layout = src("src/layouts/CommunityLayout.astro");

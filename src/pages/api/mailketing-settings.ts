@@ -1,5 +1,6 @@
 import { getPluginSetting } from "emdash";
 import type { APIRoute } from "astro";
+import { apiFail, apiOk, csrfGuard } from "../../lib/api";
 import { PLUGIN_ID, SETTINGS_KEYS } from "../../../plugins/mailketing/src/constants";
 import { sendViaMailketing } from "../../../plugins/mailketing/src/mailer";
 import { validateTestEmailInput } from "../../../plugins/mailketing/src/settings";
@@ -7,16 +8,9 @@ import { validateTestEmailInput } from "../../../plugins/mailketing/src/settings
 // EmDash RBAC: role 50 is Admin. Only admins may send a test email.
 const ADMIN_ROLE = 50;
 
-function json(body: unknown, status: number): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
-
-function error(code: string, message: string, status: number): Response {
-  return json({ success: false, error: { code, message } }, status);
-}
+const json = (data: unknown, status: number): Response => apiOk(data, status);
+const error = (code: string, message: string, status: number): Response =>
+  apiFail(message, status, { code });
 
 export const prerender = false;
 
@@ -28,11 +22,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
   if (user.role < ADMIN_ROLE) {
     return error("FORBIDDEN", "Only an admin can send a test email.", 403);
   }
-  // Same CSRF convention as EmDash API routes: the admin client sends
-  // `X-EmDash-Request: 1` (see `apiFetch` in `emdash/plugin-utils`).
-  if (request.headers.get("X-EmDash-Request") !== "1") {
-    return error("CSRF_REJECTED", "Missing required header.", 403);
-  }
+  const denied = csrfGuard(request);
+  if (denied) return denied;
 
   let body: unknown;
   try {
@@ -76,7 +67,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
         defaultFromName: (fromName as string | undefined) || "Ilham Safari",
       },
     );
-    return json({ success: true, data: { messageId: result.messageId ?? null } }, 200);
+    return json({ messageId: result.messageId ?? null }, 200);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to send test email.";
     return error("SEND_FAILED", message, 502);

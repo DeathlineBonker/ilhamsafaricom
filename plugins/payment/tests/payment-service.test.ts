@@ -397,9 +397,11 @@ describe("P2/P5 lifecycle guards", () => {
     }));
     expect(ok.status).toBe(200);
     const body = await ok.json() as any;
-    expect(body.order.method).toBe("bank-transfer");
-    expect(body.order.provider).toBeUndefined(); // buyer never sees the provider
-    expect(body.redirect).toBeNull();
+    // Kontrak G envelope: {success, data:{order, redirect}}.
+    expect(body.success).toBe(true);
+    expect(body.data.order.method).toBe("bank-transfer");
+    expect(body.data.order.provider).toBeUndefined(); // buyer never sees the provider
+    expect(body.data.redirect).toBeNull();
     const row = await getOrder(created.orderId);
     expect(row?.provider).toBe("moota");
     expect(row!.unique_code).toBeGreaterThanOrEqual(1);

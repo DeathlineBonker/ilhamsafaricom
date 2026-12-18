@@ -1,9 +1,13 @@
-// One member-facing API client (D2): every browser call to the
-// community member endpoints goes through here so the endpoint paths
-// and the X-EmDash-Request header have a single owner. Signature
-// mirrors fetch(path, init) and returns the raw Response — callers
-// keep their own ok/status/error handling, exactly as with the
-// hand-rolled fetch() calls this replaces.
+// Typed member door over the one API foundation (src/lib/api.ts,
+// Kontrak G §3a): endpoint paths are allowlisted here; fetch/CSRF/
+// timeout/envelope/sign-out live in the foundation, never re-rolled.
+import { apiFetch, apiJson, type ApiInit, type ApiResult } from "../../../src/lib/api";
+
+export {
+  CSRF_HEADER, apiFetch, apiJson, envelopeMessage, readEnvelope, signOutBothDoors,
+  type ApiEnvelope, type ApiResult,
+} from "../../../src/lib/api";
+
 export type CommunityApiPath =
   | "/api/community/feed"
   | "/api/community/plan"
@@ -14,14 +18,15 @@ export type CommunityApiPath =
   | "/api/community/manage/tiers"
   | "/api/community/manage/events";
 
-export function api(path: CommunityApiPath, init: RequestInit = {}): Promise<Response> {
-  const headers = new Headers(init.headers);
-  headers.set("X-EmDash-Request", "1");
-  if (typeof init.body === "string" && !headers.has("Content-Type"))
-    headers.set("Content-Type", "application/json");
-  // A hung request must not lock like/send buttons forever.
-  const signal = init.signal ?? AbortSignal.timeout(20_000);
-  return fetch(path, { ...init, headers, signal });
+export function api(path: CommunityApiPath, init: ApiInit = {}): Promise<Response> {
+  return apiFetch(path, init);
+}
+
+/** Envelope-parsed member call: {ok,status,data,error}, never throws. */
+export function memberJson<T>(
+  path: CommunityApiPath, init: ApiInit = {}, fallback?: string,
+): Promise<ApiResult<T>> {
+  return apiJson<T>(path, init, fallback);
 }
 
 /** Feed action shorthand: POST /api/community/feed, null on network

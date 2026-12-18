@@ -193,16 +193,18 @@ describe("editor refine defects: alt panel + slash viewport", () => {
       .toBeLessThan(mw.indexOf("shift({ padding: 8 })"));
     expect(mw).toContain("menuMaxHeight(availableHeight)");
     expect(wys).not.toContain("Math.max(160, Math.min(340, availableHeight))");
+    // Kontrak G: lesson slash is the core menu (one flip owner);
+    // the LessonEditor skin carries no menu positioning of its own.
     const lesson = src("plugins/community/src/LessonEditor.tsx");
-    expect(lesson).toContain("flipUp");
-    expect(lesson).toContain("el.style.maxHeight");
+    expect(lesson).not.toContain("flipUp");
+    expect(lesson).toContain("initWysiwyg");
   });
   test("slash menu flips on first open, not after painting clipped", () => {
     const wys = src("plugins/community/src/wysiwyg.ts");
     // onStart items are empty until items() resolves; without the
     // seed the first position fits an empty menu below the cursor
     // and the full list paints clipped at the bottom edge.
-    expect(wys).toContain('initialItems: filterSlashCommands("", richProfile)');
+    expect(wys).toContain('initialItems: filterSlashCommands("", profile.name)');
     expect(filterSlashCommands("", false).length).toBeGreaterThan(0);
     // Single padded flip: plugin default flip must not prepend an
     // unpadded one ahead of floatingMiddleware (slash + mention).
@@ -216,7 +218,8 @@ describe("editor refine defects: alt panel + slash viewport", () => {
     expect(wys).toContain('const isImage = editor.isActive("image")');
     // Refreshed on update/selection/content-replace, not selection only.
     expect(wys.match(/refreshAltPanel\(\)/g)?.length).toBeGreaterThanOrEqual(5);
+    // Kontrak G: one alt panel (core) serves lesson too.
     const lesson = src("plugins/community/src/LessonEditor.tsx");
-    expect(lesson).toContain('{editor.isActive("image") && (');
+    expect(lesson).not.toContain("lesson-image-alt");
   });
 });

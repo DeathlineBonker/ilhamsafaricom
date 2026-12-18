@@ -354,7 +354,9 @@ describe("mobile/tablet like+reply+bar (Henry 2026-12-17)", () => {
     expect(mediaCss).not.toContain("--kb-inset");
   });
   test("hung request cannot lock buttons; toast never eats taps", () => {
-    expect(memberApi).toContain("AbortSignal.timeout");
+    // Kontrak G: timeout lives in the one foundation member-api wraps.
+    expect(memberApi).toContain("src/lib/api");
+    expect(read("../../../src/lib/api.ts")).toContain("AbortSignal.timeout");
     expect(toast).toContain("pointer-events:none");
     expect(comment).toContain("finally { likeBtn.disabled = false; }");
   });

@@ -152,7 +152,7 @@ const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner });
 </CommunityLayout>
 
 <script>
-  import { api } from "../../../../plugins/community/src/member-api";
+  import { memberJson } from "../../../../plugins/community/src/member-api";
   import { openDialog } from "../../../../plugins/community/src/dialog";
   document.querySelectorAll("[data-member]").forEach((el) => {
     el.addEventListener("click", () => {
@@ -200,12 +200,11 @@ const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner });
       }
       sel.disabled = true;
       try {
-        const res = await api("/api/community/manage/tiers", {
+        const out = await memberJson("/api/community/manage/tiers", {
           method: "POST",
-                    body: JSON.stringify({ action: "assign", user_id: sel.dataset.tierAssign, slot: sel.value, duration_days: durationDays, mode }),
+          body: JSON.stringify({ action: "assign", user_id: sel.dataset.tierAssign, slot: sel.value, duration_days: durationDays, mode }),
         });
-        const doc = (await res.json().catch(() => null)) as { success?: boolean; error?: { message?: string } } | null;
-        if (!res.ok || !doc?.success) throw new Error(doc?.error?.message || `Request failed (${res.status})`);
+        if (!out.ok) throw new Error(out.error || `Request failed (${out.status})`);
         previous = sel.value;
         if (status) status.textContent = sel.value !== "standard" ? "Tier updated."
           : mode === "immediate" ? "Paid access ended — Standard now."

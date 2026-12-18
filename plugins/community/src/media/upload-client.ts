@@ -7,6 +7,7 @@ import {
   UPLOAD_KIND_LABEL, uploadCapBytes, uploadSpecForMime,
 } from "./registry";
 import type { UploadKind, UploadedMedia } from "./model";
+import { CSRF_HEADER, envelopeMessage } from "../member-api";
 
 export const UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
 export function validateUploadFile(
@@ -52,7 +53,7 @@ export const xhrUploadTransport: UploadTransport = (file, onProgress, meta) =>
   new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/community/upload");
-    xhr.setRequestHeader("X-EmDash-Request", "1");
+    xhr.setRequestHeader(CSRF_HEADER, "1");
     xhr.withCredentials = true;
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(Math.min(1, e.loaded / e.total));
@@ -64,7 +65,7 @@ export const xhrUploadTransport: UploadTransport = (file, onProgress, meta) =>
         onProgress(1);
         resolve(doc.data);
       } else {
-        reject(new Error(doc?.error?.message || `Upload failed (${xhr.status}). Try again.`));
+        reject(new Error(envelopeMessage(doc, `Upload failed (${xhr.status}). Try again.`)));
       }
     };
     xhr.onerror = () => reject(new Error("Upload failed — check your connection and try again."));

@@ -17,20 +17,13 @@ import {
   type ManageEmailMessage,
 } from "../../../../../plugins/community/src/manage-routes";
 import { resolveSessionIdentities, viewerUser } from "../../../../lib/identity";
+import { apiFail, apiOk, csrfGuard } from "../../../../lib/api";
 
 export const prerender = false;
 
-const json = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      "Content-Type": "application/json",
-      "Cache-Control": "private, no-store",
-    },
-  });
-
+const HEADERS = { "Cache-Control": "private, no-store" };
 const fail = (status: number, message: string) =>
-  json({ success: false, error: { message } }, status);
+  apiFail(message, status, { headers: HEADERS });
 
 /** Mailketing seam, same as src/pages/api/contact.ts and member-auth:
  *  getPluginSetting decrypts the mailketing plugin's secret settings,
@@ -66,15 +59,8 @@ async function sendEmailViaMailketing(msg: ManageEmailMessage): Promise<void> {
 }
 
 export const POST: APIRoute = async ({ locals, params, request }) => {
-  // CSRF: same-origin Origin (when sent) + the X-EmDash-Request
-  // header convention every community site route uses. A cross-site
-  // form/fetch cannot set the header without a CORS preflight, and
-  // a forged Origin never matches the request URL origin.
-  const origin = request.headers.get("Origin");
-  if (origin && origin !== new URL(request.url).origin)
-    return fail(403, "Cross-origin request refused.");
-  if (request.headers.get("X-EmDash-Request") !== "1")
-    return fail(403, "Missing required header.");
+  const denied = csrfGuard(request, HEADERS);
+  if (denied) return denied;
 
   const actor = viewerUser(locals as never);
   const actorUser: ManageActorUser | null = actor
@@ -98,7 +84,7 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
         return { emdashUser: sessions.emdashUser, baUser: sessions.baUser };
       },
     });
-    return json({ success: true, data });
+    return apiOk(data, 200, HEADERS);
   } catch (e) {
     if (e instanceof ManageRouteError) return fail(e.status, e.message);
     const { status, message } = manageErrorMessage(e);

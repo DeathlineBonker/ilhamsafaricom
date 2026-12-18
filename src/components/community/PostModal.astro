@@ -135,7 +135,7 @@ const date = displayDate(post.created_at);
   import { clearMenuPosition, placeMenu, wireMenuLayer } from "../../../plugins/community/src/menu-position";
   import { actionFeedback, reportWithReason, runOptimistic, syncPostLike, syncPostPin } from "../../../plugins/community/src/postcard-actions";
   import { closeDialog } from "../../../plugins/community/src/dialog";
-  import { api as memberApi, feedApi } from "../../../plugins/community/src/member-api";
+  import { api as memberApi, feedApi, readEnvelope } from "../../../plugins/community/src/member-api";
   // Perf Stage A: delegated once. Fragment scripts load a single time;
   // document listeners serve every post opened afterwards, so opening
   // 10 posts adds zero listeners and never re-executes this module.
@@ -215,7 +215,7 @@ const date = displayDate(post.created_at);
             body: JSON.stringify({ action: "toggle-like", target_type: "post", target_id: postId }),
             signal: AbortSignal.timeout(15_000) }).catch(() => null),
           onOk: async (res) => {
-            const out = (await res.clone().json().catch(() => null)) as { like_count?: number; liked?: boolean } | null;
+            const { data: out } = await readEnvelope<{ like_count?: number; liked?: boolean }>(res);
             if (out?.like_count !== undefined)
               syncPostLike(postId, { count: out.like_count, pressed: !!out.liked });
             invalidate();
@@ -257,7 +257,7 @@ const date = displayDate(post.created_at);
       const res = await api({ action: "edit-post", post_id: form.dataset.postId,
         title: data.get("title"), body: data.get("body") ?? "", body_pt: data.get("body_pt") ?? "" });
       if (res?.ok) {
-        const out = (await res.clone().json().catch(() => null)) as { status?: string } | null;
+        const { data: out } = await readEnvelope<{ status?: string }>(res);
         if (out?.status === "pending") actionFeedback(res, "Your edit is waiting for moderator approval.");
         else {
           // Update modal + feed card in place; no reload.

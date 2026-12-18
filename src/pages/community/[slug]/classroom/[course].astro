@@ -268,7 +268,7 @@ const groups = [
 </CommunityLayout>
 
 <script>
-  import { api } from "../../../../../plugins/community/src/member-api";
+  import { api, readEnvelope } from "../../../../../plugins/community/src/member-api";
   import { pushEscape } from "../../../../../plugins/community/src/escape-stack";
   import { wireMenuLayer } from "../../../../../plugins/community/src/menu-position";
   // Outline: one aside, two modes. <=1024px CSS makes it a fixed drawer
@@ -409,7 +409,8 @@ const groups = [
                     body: JSON.stringify({ action: "toggle-progress", lesson_id: el.dataset.lesson }),
         });
         if (!res.ok) { paint(wasDone); return; }
-        const data = await res.json() as { done: boolean; pct: number };
+        const { data } = await readEnvelope<{ done: boolean; pct: number }>(res);
+        if (!data) { paint(wasDone); return; }
         paint(data.done);
         // Progress bar + % and sidebar check update in place, no reload.
         const bar = document.querySelector("[data-progress-bar]");

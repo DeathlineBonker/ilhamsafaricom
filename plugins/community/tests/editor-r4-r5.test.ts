@@ -43,7 +43,7 @@ describe("ED-35 explicit profiles aligned with PT allowlist", () => {
     expect(EDITOR_PROFILES.member.maxChars).toBe(10_000);
     expect(editorProfile("nope").name).toBe("member");
     expect(editorProfile("admin").host).toBe("wysiwyg");
-    expect(editorProfile("lesson").host).toBe("lesson-react");
+    expect(editorProfile("lesson").host).toBe("wysiwyg");
   });
   test("downgrade warnings instead of silent loss", () => {
     const rich = pt("## Title\n\n- [x] done");
@@ -51,12 +51,13 @@ describe("ED-35 explicit profiles aligned with PT allowlist", () => {
     expect(warnings.join(" ")).toContain("Headings");
     expect(warnings.join(" ")).toContain("Checklists");
     expect(downgradeWarnings(rich, EDITOR_PROFILES.lesson)).toEqual([]);
-    // Table in vanilla core warns even at lesson profile.
+    // Table/task are lossless at lesson profile (skin injects the
+    // nodes into the one core, Kontrak G); poorer profiles warn.
     const table: PortableText = [{ _type: "table", _key: "t1", rows: [
       { _key: "r1", cells: [{ _key: "c1", markDefs: [], children: [
         { _type: "span", _key: "s1", text: "A", marks: [] }] }] }] }];
-    expect(downgradeWarnings(table, EDITOR_PROFILES.lesson, "wysiwyg").length).toBe(1);
-    expect(downgradeWarnings(table, EDITOR_PROFILES.lesson, "lesson-react")).toEqual([]);
+    expect(downgradeWarnings(table, EDITOR_PROFILES.lesson)).toEqual([]);
+    expect(downgradeWarnings(table, EDITOR_PROFILES.admin).length).toBe(1);
   });
   test("char count near/over (ED-38)", () => {
     expect(charCountState(100, EDITOR_PROFILES.member).near).toBe(false);

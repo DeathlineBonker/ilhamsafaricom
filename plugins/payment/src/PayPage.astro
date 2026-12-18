@@ -239,6 +239,7 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
   </section>
 )}
 <script>
+  import { apiJson } from "../../../src/lib/api";
   const box = document.querySelector<HTMLElement>(".pay");
   // N3: copy account number / exact total (raw digits) instead of
   // retyping across the bank app -- a wrong digit also breaks
@@ -269,12 +270,10 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
     ? { ...body, guest_token: guestToken }
     : body;
   const post = async (body: Record<string, unknown>) => {
-    const res = await fetch("/api/payment", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
-      body: JSON.stringify(withToken(body)),
+    const out = await apiJson<any>("/api/payment", {
+      method: "POST", body: JSON.stringify(withToken(body)),
     });
-    return { res, data: (await res.json().catch(() => ({}))) as any };
+    return { ok: out.ok, data: out.data ?? {}, error: out.error };
   };
   const selectBtn = document.getElementById("pay-select") as HTMLButtonElement | null;
   selectBtn?.addEventListener("click", async () => {
@@ -283,10 +282,10 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
     if (!method) { status.textContent = "Choose a payment method first."; return; }
     selectBtn.disabled = true; status.textContent = "Preparing payment…";
     try {
-      const { res, data } = await post({ action: "select-method", order_id: box.dataset.order, method });
-      if (res.ok && data.redirect) { location.href = data.redirect; return; }
-      if (res.ok) { location.reload(); return; }
-      status.textContent = data.error ?? "Could not prepare payment. Try again shortly.";
+      const { ok, data, error } = await post({ action: "select-method", order_id: box.dataset.order, method });
+      if (ok && data.redirect) { location.href = data.redirect; return; }
+      if (ok) { location.reload(); return; }
+      status.textContent = error ?? "Could not prepare payment. Try again shortly.";
     } catch { status.textContent = "Could not prepare payment. Try again shortly."; }
     selectBtn.disabled = false;
   });
@@ -295,9 +294,9 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
     if (!box || !status) return;
     checkBtn.disabled = true; status.textContent = "Checking…";
     try {
-      const { data } = await post({ action: "check-order", order_id: box.dataset.order });
+      const { data, error } = await post({ action: "check-order", order_id: box.dataset.order });
       if (data.order?.status === "paid") { location.reload(); return; }
-      status.textContent = data.check_error ?? data.error
+      status.textContent = data.check_error ?? error
         ?? "Not confirmed yet. Bank mutations can take a few minutes — try again shortly.";
     } catch { status.textContent = "Check failed. Try again shortly."; }
     checkBtn.disabled = false;
@@ -318,19 +317,16 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
       form.append("order_id", box.dataset.order ?? "");
       if (guestToken) form.append("guest_token", guestToken);
       form.append("file", file);
-      const up = await fetch("/api/payment", { method: "POST", headers: { "X-EmDash-Request": "1" }, body: form });
-      const upData = await up.json().catch(() => ({})) as {
-        ok?: boolean; order?: unknown; proof_url?: string;
-        data?: { url?: string }; error?: string | { message?: string };
-      };
-      const upError = typeof upData.error === "string" ? upData.error : upData.error?.message;
-      if (!up.ok || upData.ok === false) throw new Error(upError ?? "Upload failed");
-      const proofUrl = upData.proof_url ?? upData.data?.url;
-      if (!upData.order && proofUrl) {
-        const { res, data } = await post({ action: "submit-proof", order_id: box.dataset.order, proof_url: proofUrl });
-        if (!res.ok || !data.ok) throw new Error(data.error ?? "Submit failed");
-      } else if (!upData.order && !proofUrl) {
-        throw new Error(upError ?? "Upload failed");
+      // Proof upload can be slow on mobile data: longer timeout.
+      const up = await apiJson<{ order?: unknown; proof_url?: string }>(
+        "/api/payment", { method: "POST", body: form, timeoutMs: 120_000 }, "Upload failed");
+      if (!up.ok || !up.data) throw new Error(up.error ?? "Upload failed");
+      const proofUrl = up.data.proof_url;
+      if (!up.data.order && proofUrl) {
+        const { ok, error } = await post({ action: "submit-proof", order_id: box.dataset.order, proof_url: proofUrl });
+        if (!ok) throw new Error(error ?? "Submit failed");
+      } else if (!up.data.order && !proofUrl) {
+        throw new Error(up.error ?? "Upload failed");
       }
       status.textContent = "Proof submitted \u2713 Admin notified \u2014 your purchase activates after confirmation.";
       setTimeout(() => location.reload(), 1200);

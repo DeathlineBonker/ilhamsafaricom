@@ -14,13 +14,9 @@
 // the complete list; anything else handling Escape is a bug):
 // - wysiwyg.ts editor panels + suggestion menu: capture phase inside
 //   the editor, form/menu first, never the surrounding dialog.
-// - LessonEditor.tsx video/link inline toolbar inputs: cancels the
-//   inline form only.
 // - SettingsTab/ClassroomTab rename inputs: cancels inline rename.
-// - admin/ResourcePicker.tsx search input: closes the picker; file
-//   outside Kontrak F §4, migration owed with its next contract.
-// - media/viewer.ts: own keydown (Escape/arrows); file outside
-//   Kontrak F §4 exact list, migration owed — geometry untouched.
+// (Kontrak G: media/viewer + admin/ResourcePicker migrated onto
+// this stack — no longer exceptions.)
 export type EscapeHandler = () => boolean | void;
 
 const stack: EscapeHandler[] = [];

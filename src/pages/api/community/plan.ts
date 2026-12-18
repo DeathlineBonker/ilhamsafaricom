@@ -9,18 +9,19 @@ import { claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile } f
 import { TIER_SLOTS, safeErrorMessage, type TierSlot } from "../../../../plugins/community/src/rules";
 import { createCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../lib/ratelimit";
+import { apiFail, apiOk, csrfGuard } from "../../../lib/api";
 
 export const prerender = false;
-const json = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+const json = (data: unknown, status = 200) => apiOk(data, status);
+const fail = (message: string, status: number) => apiFail(message, status);
 
 export const POST: APIRoute = async ({ locals, request }) => {
   const user = viewerUser(locals);
-  if (!user) return json({ error: "Sign in first" }, 401);
-  if (request.headers.get("X-EmDash-Request") !== "1")
-    return json({ error: "Missing required header" }, 403);
+  if (!user) return fail("Sign in first", 401);
+  const denied = csrfGuard(request);
+  if (denied) return denied;
   let body: { action?: string; tier?: string; offer_id?: string; downgrade_mode?: string };
-  try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+  try { body = await request.json(); } catch { return fail("Invalid JSON", 400); }
   const gate = await membershipGate(COMMUNITY_ID, user.id);
   await Promise.all([syncMemberProfile(COMMUNITY_ID, user, gate), claimOwnerIfUnset(COMMUNITY_ID, user, gate)]);
   await joinCommunity(COMMUNITY_ID, user, {}, gate);
@@ -29,7 +30,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const rl = await checkRateLimits(await getEnv(), "createOrder", { userId: user.id, ip: clientIp(request) });
       if (!rl.success) return tooManyRequests(rl.retryAfter);
       if (!(TIER_SLOTS as readonly string[]).includes(body.tier ?? ""))
-        return json({ error: "Unknown plan" }, 400);
+        return fail("Unknown plan", 400);
       // No method here: community sells the product, payment's page
       // (/pay/<id>) is where the buyer chooses how to pay.
       const order = await createCommunityOrder(user, body.tier as TierSlot, undefined, body.offer_id,
@@ -53,9 +54,9 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const expiry = await claimTrial(user.id);
       return json({ ok: true, tier: cfg.tier, tier_expires_at: expiry });
     }
-    return json({ error: "Unknown action" }, 400);
+    return fail("Unknown action", 400);
   } catch (e) {
     const message = safeErrorMessage(e, "Could not complete that. Try again shortly.");
-    return json({ error: message }, message.startsWith("Could not complete") ? 500 : 400);
+    return fail(message, message.startsWith("Could not complete") ? 500 : 400);
   }
 };

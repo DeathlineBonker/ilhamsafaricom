@@ -156,18 +156,18 @@ describe("manage site routes: callers switched, plugin door stays", () => {
     expect(memberApi).toContain('"/api/community/manage/events"');
     expect(memberApi).not.toContain("/_emdash/api/plugins/community");
     expect(src("src/pages/community/[slug]/members.astro"))
-      .toContain('api("/api/community/manage/tiers"');
+      .toContain('memberJson("/api/community/manage/tiers"');
     expect(src("src/pages/community/[slug]/calendar.astro"))
-      .toContain('api("/api/community/manage/events"');
+      .toContain('memberJson<any>("/api/community/manage/events"');
   });
 
   test("site route: origin + header + viewer/legacy identity + envelope", () => {
     const route = src("src/pages/api/community/manage/[route].ts");
-    expect(route).toContain('request.headers.get("Origin")');
-    expect(route).toContain('request.headers.get("X-EmDash-Request") !== "1"');
+    // Kontrak G: one csrfGuard (Origin + header) in src/lib/api.ts.
+    expect(route).toContain("csrfGuard(request, HEADERS)");
     expect(route).toContain("viewerUser(locals");
     expect(route).toContain("fail(401");
-    expect(route).toContain("{ success: true, data }");
+    expect(route).toContain("apiOk(data, 200, HEADERS)");
     expect(route).toContain("sendViaMailketing");
   });
 
