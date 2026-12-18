@@ -81,9 +81,17 @@ export async function recordReferral(codeRaw: string, referredId: string): Promi
      WHERE community_id = ? AND referral_code = ? AND status = 'active'`,
   ).bind(COMMUNITY_ID, code).first<{ user_id: string }>().catch(() => null);
   if (!referrer || referrer.user_id === referredId) return false; // anti self-referral
-  // Staff exclusion by LIVE role (Kontrak D), never the mirror.
-  if (referrer.user_id === s.ownerId
-    || canRoleNumber(await liveEmDashRoleForPerson(referrer.user_id, db), "gate.view")) return false;
+  // Staff exclusion by LIVE role (Kontrak D), never the mirror —
+  // on BOTH sides: a staff/owner sharer earns nothing, and a
+  // staff/owner account arriving through a member's link is team
+  // onboarding, not a referred friend who might pay.
+  if (referrer.user_id === s.ownerId || referredId === s.ownerId) return false;
+  const [referrerRole, referredRole] = await Promise.all([
+    liveEmDashRoleForPerson(referrer.user_id, db),
+    liveEmDashRoleForPerson(referredId, db),
+  ]);
+  if (canRoleNumber(referrerRole, "gate.view")
+    || canRoleNumber(referredRole, "gate.view")) return false;
   const inserted = await db.prepare(
     `INSERT OR IGNORE INTO community_referrals
        (id, community_id, referrer_id, referred_id, status, created_at)
@@ -98,7 +106,43 @@ export async function recordReferral(codeRaw: string, referredId: string): Promi
   return true;
 }
 
+/** Attribution is due only for a genuinely new member: no
+ *  membership row existed before this auto-join (preStatus null —
+ *  active/left/banned/removed rows are people who were already
+ *  here) and the join actually landed active. Pure so every
+ *  auto-join door applies the identical rule. */
+export function referralAttributionDue(input: {
+  code?: string | null;
+  preStatus: string | null;
+  postStatus: string | null;
+}): boolean {
+  return !!normalizeReferralCode(input.code)
+    && input.preStatus === null
+    && input.postStatus === "active";
+}
+
+/** The auto-join doors' attribution (Stage 5): sign-in IS joining,
+ *  so a signed-in friend may become a member on ANY surface
+ *  (snapshot, feed/plan API) without ever passing /join. Those
+ *  doors hand the 30-day sdq_ref cookie code here with the
+ *  pre/post membership status; only a brand-new active member is
+ *  recorded, as 'pending' — joining alone never pays a reward.
+ *  Best-effort by contract of the callers (catch -> false): a
+ *  referral failure must never break joining. */
+export async function recordReferralOnAutoJoin(input: {
+  code?: string | null;
+  userId: string;
+  preStatus: string | null;
+  postStatus: string | null;
+}): Promise<boolean> {
+  if (!referralAttributionDue(input)) return false;
+  return recordReferral(input.code!, input.userId);
+}
+
 /** Pay the reward when the referred member's first paid order confirms.
+ *  This is the ONLY reward trigger: attribution/joining/trial grant
+ *  nothing; fulfillment of a paid Premium/VIP order (payment-
+ *  adapter onPaid) is the single caller.
  *  Atomic claim (pending -> rewarded) makes fulfillment retries safe;
  *  a failed grant reverts to pending so the next retry can pay it. */
 export async function rewardReferral(buyerId: string, purchased: TierSlot, orderId: string): Promise<boolean> {

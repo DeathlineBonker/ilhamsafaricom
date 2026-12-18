@@ -52,7 +52,20 @@ export const POST: APIRoute = async ({ locals, request }) => {
   try { body = await request.json(); } catch { return fail("Invalid JSON", 400); }
   const gate = await membershipGate(COMMUNITY_ID, user.id);
   await Promise.all([syncMemberProfile(COMMUNITY_ID, user, gate), claimOwnerIfUnset(COMMUNITY_ID, user, gate)]);
-  await joinCommunity(COMMUNITY_ID, user, {}, gate);
+  const postStatus = await joinCommunity(COMMUNITY_ID, user, {}, gate);
+  // Stage 5: attribute BEFORE any order is created in this request,
+  // so a friend who signs in (intent expired), lands on Plans and
+  // pays is still the sharer's pending referral when fulfillment
+  // rewards it. Only when this request created the membership;
+  // joining/order creation alone pays no reward.
+  if ((locals as { referralCode?: string }).referralCode) {
+    const { recordReferralOnAutoJoin } = await import(
+      "../../../../plugins/community/src/referral");
+    await recordReferralOnAutoJoin({
+      code: (locals as { referralCode?: string }).referralCode,
+      userId: user.id, preStatus: gate.status, postStatus,
+    }).catch(() => false);
+  }
   try {
     if (body.action === "create-order") {
       const rl = await checkRateLimits(await getEnv(), "createOrder", { userId: user.id, ip: clientIp(request) });

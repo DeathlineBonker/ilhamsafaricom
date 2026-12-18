@@ -47,9 +47,10 @@ describe("C1 MCP write rate limit (§3.4)", () => {
     expect(write).toContain("await rateGate(c, kind)");
     expect(write).toContain('await memberGate(c, ctx, "like")');
     expect(write.match(/await memberGate\(c, ctx\)/g)).toHaveLength(6);
-    // 6 generic staff writes + 15 classroom writes (Editor gate);
-    // both gates pass the same burst brake.
-    expect(write.match(/await staffGate\(c, ctx\)/g)).toHaveLength(6);
+    // 5 generic staff writes + moderate (Stage 5 moderation.queue
+    // gate, explicit rateGate) + 15 classroom writes (Editor gate);
+    // every gate passes the same burst brake.
+    expect(write.match(/await staffGate\(c, ctx\)/g)).toHaveLength(5);
     expect(write.match(/await classroomGate\(c, ctx\)/g)).toHaveLength(15);
     const sensitive = src("plugins/community/src/mcp/sensitive.ts");
     expect(sensitive.match(/await rateGate\(c\)/g)).toHaveLength(2);

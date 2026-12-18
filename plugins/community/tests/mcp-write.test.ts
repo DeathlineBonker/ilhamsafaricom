@@ -69,24 +69,16 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     expect(plugin).toContain("...memberReadTools(), ...writeTools()");
   });
 
-  test("permission levels: read member, create staff, edit_any Editor classroom, plugins:manage owner", () => {
-    // Host RBAC: Subscriber 10 / Contributor 20 (= staff) / Editor 40
-    // (= classroom manager, Henry 2026-12-17) / Admin 50. Handlers
-    // enforce active-member / staff / classroom.manage / owner on top.
-    for (const t of STAGE1)
-      expect(writePermissions[t as keyof typeof writePermissions])
+  test("permission floor: content:read for all, capability handler decides (Stage 5)", () => {
+    // Host gate is numeric EmDash role only: it cannot express a
+    // category moderator (member role) or the owner person (any
+    // role). content:create/edit_any/plugins:manage blocked them
+    // before the handler. Floor is Subscriber; handlers enforce
+    // active-member / moderation.queue / gate.view /
+    // classroom.manage / per-action capability / owner person.
+    for (const t of [...STAGE1, ...STAGE2, ...CLASSROOM, ...STAGE3])
+      expect(writePermissions[t as keyof typeof writePermissions], t)
         .toBe("content:read");
-    for (const t of STAGE2.filter((x) => x !== "create_course"))
-      expect(writePermissions[t as keyof typeof writePermissions])
-        .toBe("content:create");
-    for (const t of ["create_course", ...CLASSROOM])
-      expect(writePermissions[t as keyof typeof writePermissions])
-        .toBe("content:edit_any");
-    // Preview is content:read (moderator ban/mute preview, §9.3);
-    // the handler enforces the per-action capability. Confirm
-    // (owner token) stays Admin.
-    expect(writePermissions.preview_sensitive_action).toBe("content:read");
-    expect(writePermissions.confirm_sensitive_action).toBe("plugins:manage");
     const routes = writeRoutes() as Record<string, any>;
     expect(Object.keys(routes)).toHaveLength(32);
     for (const [route, def] of Object.entries(routes)) {
@@ -338,10 +330,10 @@ describe("mcp token-scope defense", () => {
     expect(() => assertWriteScope(
       { tokenScopes: ["content:write", "mcp:tools:community"] }, "member"))
       .not.toThrow();
-    // Staff authority is the host role (content:create route +
-    // handler), so the holdable write scope is content:write;
-    // owner-sensitive needs an admin-class scope. plugins:manage is
-    // a route permission, never a token scope.
+    // Host write scope a token can hold is content:write;
+    // owner-sensitive needs an admin-class scope. Community
+    // personal tokens carry community:write (all levels, handler
+    // capability decides) / community:read (never writes).
     expect(() => assertWriteScope(
       { tokenScopes: ["content:write"] }, "staff")).not.toThrow();
     expect(() => assertWriteScope(
@@ -350,6 +342,12 @@ describe("mcp token-scope defense", () => {
     expect(() => assertWriteScope({ tokenScopes: ["admin"] }, "staff")).not.toThrow();
     expect(() => assertWriteScope(
       { scopes: "settings:manage mcp:tools:community" }, "owner")).not.toThrow();
+    for (const level of ["member", "staff", "owner"] as const) {
+      expect(() => assertWriteScope(
+        { tokenScopes: ["community:write"] }, level)).not.toThrow();
+      expect(() => assertWriteScope(
+        { tokenScopes: ["community:read"] }, level)).toThrow();
+    }
   });
 });
 
@@ -410,9 +408,11 @@ describe("mcp classroom Editor tools (P0-C)", () => {
     expect(w).toContain("statusChange && gateNeedsOwnerConfirm(existing)");
     // Every classroom write goes through the classroom gate (Editor
     // 40+ / owner) + write rate limit; remaining staff writes keep
-    // staffGate; admin reads re-check classroom.manage.
+    // staffGate except moderate (Stage 5: moderation.queue so
+    // assigned moderators can moderate their category); admin
+    // reads re-check classroom.manage.
     expect(w.match(/await classroomGate\(c, ctx\)/g)).toHaveLength(1 + 14);
-    expect(w.match(/await staffGate\(c, ctx\)/g)).toHaveLength(6);
+    expect(w.match(/await staffGate\(c, ctx\)/g)).toHaveLength(5);
     expect(w).toContain("assertClassroomManagerCaller(c)");
     const mr = src("plugins/community/src/mcp/member-read.ts");
     expect(mr.match(/await assertClassroomManagerCaller\(c\)/g)).toHaveLength(2);

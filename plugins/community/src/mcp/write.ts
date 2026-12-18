@@ -6,8 +6,7 @@
 // body text is converted to Portable Text inside the domain layer
 // (normalizeRichBody); body_pt may be supplied instead/as well.
 // Every write is audit-logged as mcp.<tool> with detail via=mcp.
-import { actorContext } from "../admin-team";
-import { canRoleNumber, isOwnerPerson } from "../capability";
+import { can, canRoleNumber, capabilityActorFromLegacy, isOwnerPerson } from "../capability";
 import {
   createCourse, createLesson, createModule, deleteCourse, deleteLesson,
   deleteModule, duplicateCourse, duplicateLesson, gateSetDetail,
@@ -204,17 +203,32 @@ export const memberWriteHandlers = {
 
 export type MemberWriteTool = keyof typeof memberWriteHandlers;
 
-// ---------- Stage 2: staff writes (permission content:create) ----------
+// ---------- Stage 2: staff writes (capability gate.view) ----------
 
 export const staffWriteHandlers = {
   async moderate(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    // moderation.queue, not staff-only (Stage 5): assigned
+    // moderators moderate inside their category; the domain
+    // (feed.moderate + actorContext) enforces the category scope.
+    // Write-scope level "member": a moderator is a member-role
+    // person and can never hold a staff-class host scope; the
+    // capability check below is the authority either way.
+    assertWriteScope(ctx, "member");
+    // Actor from the resolved caller (moderator categories loaded
+    // at caller resolution on both doors), no second lookup.
+    const actor = {
+      userId: c.userId, role: c.role,
+      isOwner: isOwnerPerson(c.personId, c.community?.owner_user_id),
+      moderatorCategories: c.moderatorCategories ?? [],
+    };
+    if (!can(capabilityActorFromLegacy(actor), "moderation.queue"))
+      fail("FORBIDDEN", "Moderators and staff only.");
     const { action, target_type: targetType, target_id: targetId } = input;
     if (action === "trust" && targetType !== "member")
       fail("INVALID_INPUT", "trust applies to a member target.");
     if (action !== "trust" && targetType === "member")
       fail("INVALID_INPUT", `${action} applies to a post or comment target.`);
-    const actor = await actorContext(c.userId, c.role);
+    await rateGate(c);
     await moderate(action, targetType, targetId, c.userId,
       { skipQueue: true, reason: reasonOf(input), actorContext: actor });
     await auditMcp(c, "moderate", `${targetType}:${targetId}`, reasonOf(input));
@@ -296,7 +310,7 @@ export const staffWriteHandlers = {
 
 export type StaffWriteTool = keyof typeof staffWriteHandlers;
 
-// ---------- P0-C: classroom writes (permission content:edit_any) ----------
+// ---------- P0-C: classroom writes (capability classroom.manage) ----------
 // Classroom managers (Editor >=40 / owner) manage course/module/
 // lesson content. Paid/level gate decisions and status transitions
 // on a paid-gated course are owner-class: the owner runs them

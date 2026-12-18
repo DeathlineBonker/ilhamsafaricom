@@ -7,6 +7,7 @@ import {
 import { mediaAccessAllowed, mediaHeaders } from "../src/media/registry";
 import { clientIp, RATE_LIMITS } from "../src/ratelimit";
 import { inviteCode } from "../src/invites";
+import { referralCookieOptions, intentCookieOptions } from "../src/intent";
 
 const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
 
@@ -48,8 +49,10 @@ describe("P1-8 invite redeem + code", () => {
   test("new codes are 12 chars from the unambiguous alphabet", () => {
     for (let i = 0; i < 50; i++) expect(inviteCode()).toMatch(/^[abcdefghjkmnpqrstuvwxyz23456789]{12}$/);
   });
-  test("invite cookie is Secure on https", () => {
-    expect(src("src/pages/community/[slug]/join.astro")).toContain('secure: Astro.url.protocol === "https:"');
+  test("invite/referral cookies are Secure on https", () => {
+    expect(referralCookieOptions(true).secure).toBe(true);
+    expect(referralCookieOptions(false).secure).toBe(false);
+    expect(intentCookieOptions(true).secure).toBe(true);
   });
 });
 

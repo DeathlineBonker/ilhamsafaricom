@@ -59,6 +59,29 @@ const joinedLabel = viewer?.joined_at
         <p class="referral__stats">{referral.joined} joined through your link · {referral.paying} paying · {referral.daysEarned} reward days earned</p>
       </section>
     )}
+    {isActiveMember && (
+      <section class="mcp-tokens" aria-label="AI access (MCP)">
+        <h2>AI access (MCP)</h2>
+        <p>Connect your AI assistant to this community. It acts as you, inside your role — nothing more. Create a token, then point your MCP client at <code id="mcp-endpoint">/api/community/mcp</code> with header <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+        <div class="mcp-tokens__row">
+          <input id="mcp-label" maxlength="80" placeholder="Label, e.g. Claude" aria-label="Token label" />
+          <select id="mcp-scope" aria-label="Token scope">
+            <option value="read">Read only</option>
+            <option value="write">Read + write</option>
+          </select>
+          <button type="button" id="mcp-create">Create token</button>
+        </div>
+        <div id="mcp-new" hidden>
+          <p><strong>Copy this token now — it is shown once:</strong></p>
+          <div class="mcp-tokens__row">
+            <input id="mcp-new-token" readonly aria-label="New MCP token" />
+            <button type="button" id="mcp-copy">Copy</button>
+          </div>
+        </div>
+        <ul id="mcp-list" class="mcp-tokens__list"></ul>
+        <p id="mcp-status" role="status"></p>
+      </section>
+    )}
     <nav class="profile-card__links" aria-label="Profile">
       <a href={`${COMMUNITY_PATH}/notifications`}>Notifications</a>
       {tier === "premium"
@@ -68,7 +91,68 @@ const joinedLabel = viewer?.joined_at
     </nav>
   </section>
 </CommunityLayout>
-<script is:inline>
+<script>
+  // @ts-nocheck -- browser DOM script, checked by build + live test
+  import { apiJson } from "../../../lib/api";
+  // MCP tokens (Stage 5): list/create/revoke own tokens via the
+  // one API owner (src/lib/api.ts).
+  (function () {
+    var list = document.getElementById("mcp-list");
+    if (!list) return;
+    var status = document.getElementById("mcp-status");
+    var endpointEl = document.getElementById("mcp-endpoint");
+    function call(method, body) {
+      return apiJson("/api/community/mcp-tokens", {
+        method: method,
+        body: body ? JSON.stringify(body) : undefined,
+      }, "Request failed. Try again.").then(function (r) {
+        return { ok: r.ok, data: r.data, error: r.error };
+      });
+    }
+    function render(tokens) {
+      list.innerHTML = "";
+      tokens.forEach(function (t) {
+        var li = document.createElement("li");
+        var state = t.revoked_at ? "revoked" : (new Date(t.expires_at) <= new Date() ? "expired" : "active");
+        li.textContent = t.label + " · " + t.scope + " · " + state + " · expires " + new Date(t.expires_at).toLocaleDateString();
+        if (state === "active") {
+          var btn = document.createElement("button");
+          btn.type = "button"; btn.textContent = "Revoke";
+          btn.addEventListener("click", function () {
+            call("DELETE", { id: t.id }).then(load).catch(function () { status.textContent = "Could not revoke. Try again."; });
+          });
+          li.appendChild(document.createTextNode(" "));
+          li.appendChild(btn);
+        }
+        list.appendChild(li);
+      });
+      if (!tokens.length) list.innerHTML = "<li>No tokens yet.</li>";
+    }
+    function load() {
+      return call("GET").then(function (r) {
+        if (!r.ok) { status.textContent = "Could not load tokens."; return; }
+        if (endpointEl) endpointEl.textContent = r.data.endpoint;
+        render(r.data.tokens);
+      }).catch(function () { status.textContent = "Could not load tokens."; });
+    }
+    document.getElementById("mcp-create")?.addEventListener("click", function () {
+      var label = document.getElementById("mcp-label").value;
+      var scope = document.getElementById("mcp-scope").value;
+      call("POST", { label: label, scope: scope }).then(function (r) {
+        if (!r.ok) { status.textContent = r.error || "Could not create token."; return; }
+        document.getElementById("mcp-new").hidden = false;
+        document.getElementById("mcp-new-token").value = r.data.token;
+        status.textContent = "";
+        load();
+      }).catch(function () { status.textContent = "Could not create token."; });
+    });
+    document.getElementById("mcp-copy")?.addEventListener("click", async function (e) {
+      var input = document.getElementById("mcp-new-token");
+      try { await navigator.clipboard.writeText(input.value); e.target.textContent = "Copied"; }
+      catch { input.select(); document.execCommand("copy"); e.target.textContent = "Copied"; }
+    });
+    load();
+  })();
   document.getElementById("referral-copy")?.addEventListener("click", async (e) => {
     const input = document.getElementById("referral-link");
     try { await navigator.clipboard.writeText(input.value); e.target.textContent = "Copied"; }
@@ -98,6 +182,17 @@ const joinedLabel = viewer?.joined_at
   .referral__row button { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 0;
     background: #111; color: #fff; font-weight: 700; cursor: pointer; }
   .referral__stats { opacity: 0.72; margin-top: 10px !important; }
+  .mcp-tokens { width: 100%; margin-top: 28px; text-align: left; }
+  .mcp-tokens h2 { font-size: 17px; margin: 0 0 6px; }
+  .mcp-tokens p { font-size: 14px; line-height: 1.5; margin: 0 0 12px; overflow-wrap: anywhere; }
+  .mcp-tokens code { font-size: 12.5px; overflow-wrap: anywhere; }
+  .mcp-tokens__row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .mcp-tokens__row input, .mcp-tokens__row select { flex: 1; min-width: 120px; min-height: 44px; padding: 0 12px; border-radius: 10px;
+    border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: transparent; color: inherit; font-size: 16px; }
+  .mcp-tokens__row button, .mcp-tokens__list button { min-height: 44px; padding: 0 16px; border-radius: 10px; border: 0;
+    background: #111; color: #fff; font-weight: 700; cursor: pointer; }
+  .mcp-tokens__list { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.6; }
+  .mcp-tokens__list button { min-height: 32px; padding: 0 10px; font-size: 13px; }
   .profile-card__links { width: 100%; margin-top: 28px; display: flex; flex-direction: column; }
   .profile-card__links a { display: flex; align-items: center; justify-content: center; min-height: 48px;
     border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);

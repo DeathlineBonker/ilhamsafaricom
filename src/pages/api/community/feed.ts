@@ -37,6 +37,24 @@ import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../
 import { actorContext, assertNotSanctioned, isModeratorActor } from "../../../../plugins/community/src/admin-team";
 import { apiFail, apiResult, csrfGuard } from "../../../lib/api";
 
+// Stage 5: this API auto-joins signed-in members, so it is also a
+// referral-attribution door — a friend whose first signed-in action
+// lands here (cached shell / deep link, intent long expired) is
+// attributed from the 30-day cookie middleware put in locals, only
+// when this request created the membership. Pending only; reward
+// waits for their first paid order. Best-effort, never blocks.
+async function attributeAutoJoin(
+  locals: { referralCode?: string }, userId: string,
+  preStatus: string | null, postStatus: string | null,
+): Promise<void> {
+  if (!locals.referralCode) return;
+  const { recordReferralOnAutoJoin } = await import(
+    "../../../../plugins/community/src/referral");
+  await recordReferralOnAutoJoin({
+    code: locals.referralCode, userId, preStatus, postStatus,
+  }).catch(() => false);
+}
+
 export const prerender = false;
 
 // Mutations are never shared-cached; tags name what a purge should
@@ -91,7 +109,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
     if (body.action !== "moderate" && !assertCovered) {
       const gate = await membershipGate(COMMUNITY_ID, user.id);
       await Promise.all([syncMemberProfile(COMMUNITY_ID, user, gate), claimOwnerIfUnset(COMMUNITY_ID, user, gate)]);
-      await joinCommunity(COMMUNITY_ID, user, {}, gate);
+      const postStatus = await joinCommunity(COMMUNITY_ID, user, {}, gate);
+      await attributeAutoJoin(locals, user.id, gate.status, postStatus);
     } else if (assertCovered) {
       // Better Auth first-write: a member can reach the composer from
       // a cached shell / deep link before any surface load ran the
@@ -100,8 +119,10 @@ export const POST: APIRoute = async ({ locals, request }) => {
       // snapshot; join only when there is no row and no tombstone
       // (banned/left/private still fail in the handler, untouched).
       const gate = await membershipGate(COMMUNITY_ID, user.id);
-      if (!gate.status && !gate.blocked)
-        await joinCommunity(COMMUNITY_ID, user, {}, gate);
+      if (!gate.status && !gate.blocked) {
+        const postStatus = await joinCommunity(COMMUNITY_ID, user, {}, gate);
+        await attributeAutoJoin(locals, user.id, gate.status, postStatus);
+      }
     }
     if (body.action === "member-search") {
       // @mention suggestion (ED-18): active members only, public fields

@@ -21,6 +21,13 @@ export const INTENT_TTL_SECONDS = 30 * 60;
 export const LEGACY_RETURN_TO_COOKIE = "sdq_return_to";
 export const LEGACY_INVITE_COOKIE = "sdq_invite";
 export const REFERRAL_COOKIE_NAME = "sdq_ref";
+/** Referral attribution window: 30 days. Deliberately far longer
+ *  than the 30-minute sign-in intent — a friend may open the invite
+ *  link, think it over, and only sign in days later. The intent
+ *  cookie expiring must never lose the attribution, so every
+ *  signed-in landing / auto-join door folds this cookie back in
+ *  (foldReferralCookie) instead of trusting intent.ref alone. */
+export const REFERRAL_TTL_SECONDS = 30 * 24 * 60 * 60;
 export const SSO_RETURN_COOKIE = "mcp_sso_return";
 /** Every cookie that carries one person's intent: cleared on logout so
  *  the next person on a shared device inherits nothing. */
@@ -96,6 +103,21 @@ export function mergeIntent(base: SignInIntent, override: SignInIntent): SignInI
   return { ...base, ...override };
 }
 
+/** Fold the 30-day referral cookie into an intent whose 30-minute
+ *  cookie may already have expired. A ref already in the intent
+ *  (fresh link / live intent cookie) wins — the newest invite the
+ *  person actually opened is the attribution; the long-lived
+ *  cookie only fills the gap the expired intent left. Junk cookie
+ *  values are dropped by the same validation as ?ref=. */
+export function foldReferralCookie(
+  intent: SignInIntent,
+  cookieValue: string | null | undefined,
+): SignInIntent {
+  if (intent.ref) return intent;
+  const ref = normalizeRefCode(cookieValue);
+  return ref ? { ...intent, ref } : intent;
+}
+
 export function intentToParams(intent: SignInIntent): URLSearchParams {
   const params = new URLSearchParams();
   if (intent.returnTo) params.set("returnTo", intent.returnTo);
@@ -144,6 +166,15 @@ export function decodeIntent(value: string | null | undefined): SignInIntent {
 export function intentCookieOptions(secure: boolean) {
   return {
     path: "/", maxAge: INTENT_TTL_SECONDS,
+    httpOnly: true, sameSite: "lax" as const, secure,
+  };
+}
+
+/** Astro.cookies.set options for the referral cookie (one shape,
+ *  so join/sign-in can never drift on lifetime or flags). */
+export function referralCookieOptions(secure: boolean) {
+  return {
+    path: "/", maxAge: REFERRAL_TTL_SECONDS,
     httpOnly: true, sameSite: "lax" as const, secure,
   };
 }

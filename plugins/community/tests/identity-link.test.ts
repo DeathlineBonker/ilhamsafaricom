@@ -76,19 +76,20 @@ const gateStub = async () => ({
   pending_tier: null, pending_starts_at: null,
 }) as any;
 
-describe("schema v37 identity tables", () => {
-  test("links + auth audit tables exist, version stamped 37", async () => {
+describe("schema v38 identity + mcp token tables", () => {
+  test("links + auth audit + mcp token tables exist, version stamped 38", async () => {
     const { raw } = await freshDb();
-    expect(SCHEMA_VERSION).toBe(37);
+    expect(SCHEMA_VERSION).toBe(38);
     const tables = (raw.query(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'community_%'",
     ).all() as any[]).map((r) => r.name);
     expect(tables).toContain("community_identity_links");
     expect(tables).toContain("community_auth_audit");
+    expect(tables).toContain("community_mcp_tokens");
     const version = raw.query(
       "SELECT value FROM community_schema_meta WHERE key = 'schema_version'",
     ).get() as any;
-    expect(version.value).toBe("37");
+    expect(version.value).toBe("38");
   });
 });
 

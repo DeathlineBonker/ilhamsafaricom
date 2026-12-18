@@ -13,8 +13,9 @@ import { COMMUNITY_PATH, SUBSCRIBER_ROLE } from "../plugins/community/src/consta
 import { cacheHeadersFor } from "../plugins/community/src/seo";
 import {
   INTENT_COOKIE, INTENT_COOKIE_NAMES, LEGACY_INVITE_COOKIE,
-  LEGACY_RETURN_TO_COOKIE, SSO_RETURN_COOKIE, clearCookieHeader,
-  decideLanding, decodeIntent, hasIntent, mergeIntent,
+  LEGACY_RETURN_TO_COOKIE, REFERRAL_COOKIE_NAME, SSO_RETURN_COOKIE,
+  clearCookieHeader, decideLanding, decodeIntent, foldReferralCookie,
+  hasIntent, mergeIntent, normalizeRefCode,
   validateInviteCode, validateReturnTo, type SignInIntent,
 } from "../plugins/community/src/intent";
 import { resolveViewer } from "./lib/identity";
@@ -68,6 +69,15 @@ async function b0Fingerprint(value: string | undefined): Promise<string | null> 
 
 export const onRequest = defineMiddleware(async (context, next) => {
   const { pathname } = context.url;
+  // Stage 5: carry the 30-day referral cookie into locals so EVERY
+  // signed-in auto-join door (member snapshot on any community
+  // surface, feed/plan API) can attribute a brand-new member even
+  // when they never pass /join and the 30-minute intent is long
+  // gone. Normalized here once; recordReferral re-validates.
+  const referralCode = normalizeRefCode(
+    context.cookies.get(REFERRAL_COOKIE_NAME)?.value);
+  if (referralCode)
+    (context.locals as { referralCode?: string }).referralCode = referralCode;
   const user = (context.locals as { user?: { role?: number; disabled?: boolean } }).user;
   // B2 parallel identity (contract §3): fill locals.viewer beside the
   // legacy locals.user; no page depends on it yet and behavior is
@@ -140,12 +150,23 @@ export const onRequest = defineMiddleware(async (context, next) => {
     if (legacyReturn) legacy.returnTo = legacyReturn;
     const legacyInvite = validateInviteCode(context.cookies.get(LEGACY_INVITE_COOKIE)?.value);
     if (legacyInvite) legacy.invite = legacyInvite;
-    const intent = mergeIntent(legacy,
-      decodeIntent(context.cookies.get(INTENT_COOKIE)?.value));
+    // Stage 5: fold the 30-day referral cookie in — the 30-minute
+    // intent expiring (slow inbox, thinking it over for days) must
+    // not lose attribution. A non-member then routes to /join?ref=
+    // for attribution instead of auto-joining unattributed on the
+    // landing surface (which would lock them in as "already a
+    // member" forever). The referral cookie is consumed with the
+    // intent: /join carries the code in its URL and re-sets/deletes
+    // the cookie itself, while an existing member/staff landing
+    // must not keep a stale code alive for the next sign-in.
+    const intent = foldReferralCookie(
+      mergeIntent(legacy,
+        decodeIntent(context.cookies.get(INTENT_COOKIE)?.value)),
+      context.cookies.get(REFERRAL_COOKIE_NAME)?.value);
     if (hasIntent(intent)) {
       const target = decideLanding({ role: viewer?.effectiveRole ?? user?.role, status: "unknown", intent });
       const headers = new Headers();
-      for (const name of [INTENT_COOKIE, LEGACY_RETURN_TO_COOKIE, LEGACY_INVITE_COOKIE])
+      for (const name of [INTENT_COOKIE, LEGACY_RETURN_TO_COOKIE, LEGACY_INVITE_COOKIE, REFERRAL_COOKIE_NAME])
         headers.append("Set-Cookie", clearCookieHeader(name, secure));
       if (target && target.split("?")[0] !== pathname) {
         headers.set("Location", target);
@@ -154,7 +175,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
       // Already where the intent points (or nowhere to go): clear the
       // cookies on the normal response instead of looping.
       const response = await next();
-      for (const name of [INTENT_COOKIE, LEGACY_RETURN_TO_COOKIE, LEGACY_INVITE_COOKIE])
+      for (const name of [INTENT_COOKIE, LEGACY_RETURN_TO_COOKIE, LEGACY_INVITE_COOKIE, REFERRAL_COOKIE_NAME])
         response.headers.append("Set-Cookie", clearCookieHeader(name, secure));
       return response;
     }

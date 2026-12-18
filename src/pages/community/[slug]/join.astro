@@ -20,7 +20,7 @@ import { recordJoinSignal } from "../../../../plugins/community/src/evasion";
 import { normalizeReferralCode, recordReferral, REFERRAL_COOKIE } from "../../../../plugins/community/src/referral";
 import {
   INTENT_COOKIE, LEGACY_INVITE_COOKIE, encodeIntent, intentCookieOptions,
-  intentFromParams, intentToParams,
+  intentFromParams, intentToParams, referralCookieOptions,
 } from "../../../../plugins/community/src/intent";
 
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { snapshot: false, bundle: false, gate: false, cache: "private", headers: Astro.response.headers });
@@ -38,8 +38,8 @@ const planLabel = planParam ? TIER_LABELS[planParam] : null;
 // Simple referral attribution: ?ref=CODE, remembered across sign-in.
 const refCode = intent.ref
   || normalizeReferralCode(Astro.cookies.get(REFERRAL_COOKIE)?.value);
-if (refCode) Astro.cookies.set(REFERRAL_COOKIE, refCode, { path: "/", maxAge: 60*60*24*30,
-  httpOnly: true, sameSite: "lax", secure: Astro.url.protocol === "https:" });
+if (refCode) Astro.cookies.set(REFERRAL_COOKIE, refCode,
+  referralCookieOptions(Astro.url.protocol === "https:"));
 if (refCode && !intent.ref) intent.ref = refCode;
 // Cutover: Better Auth viewer is signed in here too; personId is the
 // canonical identity every membership call below is keyed by.
@@ -119,8 +119,13 @@ if (autoProcess) {
   if (status === "raid-paused") return Astro.redirect(`${COMMUNITY_PATH}/about?notice=join-unavailable`);
   await reactivateIfLeft(user.id);
   if (invite && inviteOk) await redeemInvite(invite, user);
-  // Only a genuinely new member is attributed (one count, ever).
-  if (!already && refCode) await recordReferral(refCode, user.id).catch(() => false);
+  // Only a genuinely new member is attributed (one count, ever):
+  // no membership row and no ban/removal tombstone existed before
+  // this join. `already` (active) alone was not enough — a member
+  // who had LEFT rejoining through a friend's link was counted as
+  // a brand-new referral.
+  if (preStatus === null && !preBan && refCode)
+    await recordReferral(refCode, user.id).catch(() => false);
   Astro.cookies.delete(INTENT_COOKIE, { path: "/" });
   Astro.cookies.delete(LEGACY_INVITE_COOKIE, { path: "/" });
   Astro.cookies.delete(REFERRAL_COOKIE, { path: "/" });
@@ -139,10 +144,14 @@ if (alreadyMember) {
     await redeemInvite(invite, user);
     Astro.cookies.delete(LEGACY_INVITE_COOKIE, { path: "/" });
     Astro.cookies.delete(INTENT_COOKIE, { path: "/" });
+    Astro.cookies.delete(REFERRAL_COOKIE, { path: "/" });
     return Astro.redirect(paidTarget || returnTo || `${COMMUNITY_PATH}?notice=already-member`);
   }
   // Paid intent survives: a member who clicked Join Premium goes to
-  // checkout for that offer, not dropped on the feed.
+  // checkout for that offer, not dropped on the feed. An existing
+  // member is never attributed, so the referral cookie dies here
+  // instead of lingering for a later sign-in on this browser.
+  Astro.cookies.delete(REFERRAL_COOKIE, { path: "/" });
   return Astro.redirect(paidTarget || returnTo || `${COMMUNITY_PATH}?notice=already-member`);
 }
 const inviteOnly = community.join_mode === "invite" && !invite && !staff;
