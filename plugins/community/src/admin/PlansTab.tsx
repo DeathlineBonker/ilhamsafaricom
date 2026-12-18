@@ -255,7 +255,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
                     onChange={(e) => patch(tier.slot, { active: e.target.checked ? 1 : 0 })} />
                   {" "}{tier.slot === "standard" ? "Always on (free plan)" : "Sell this plan (shown on the plans page)"}
                 </label>
-                {tier.slot !== "standard" && tier.active !== 1 && <p className="cm-muted">Not sold: hidden from Plans, checkout, trial, and new invites. Existing members keep their access (grandfathered). Annual/lifetime appear only while an offer for that period exists.</p>}
+                {tier.slot !== "standard" && tier.active !== 1 && <p className="cm-muted">Not sold: hidden from Plans, checkout, and new invites. Existing members keep their access (grandfathered). Annual/lifetime appear only while an offer for that period exists.</p>}
                 {tier.slot !== "standard" && (<div>
                   <label>Access offers (owner only)</label>
                   {offers.filter(o=>o.tier===tier.slot).length===0 && <p className="cm-muted">No offers yet — add duration + price below. Members cannot buy this plan until an offer exists.</p>}

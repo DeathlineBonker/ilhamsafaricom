@@ -39,8 +39,16 @@ export function installMediaViewer(root: Document = document) {
     document.documentElement.style.overflow = ""; trigger?.focus();
   };
   const step = (d: number) => { index = (index + d + gallery.length) % gallery.length; show(); };
+  // LT-17: swap membuang viewer ini; tutup resmi supaya Escape
+  // stack + scroll-lock tidak bocor ke halaman berikutnya.
+  root.addEventListener("astro:before-swap", () => {
+    if (viewer.isConnected && !viewer.hidden) close();
+  });
 
   root.addEventListener("click", (e) => {
+    // LT-17: sesudah router swap viewer lama detached; handler
+    // dokumennya harus diam, viewer halaman baru yang bekerja.
+    if (!viewer.isConnected) return;
     const t = e.target as HTMLElement;
     const facade = t.closest?.("[data-media-facade]") as HTMLAnchorElement | null;
     if (facade) {
@@ -82,6 +90,7 @@ export function installMediaViewer(root: Document = document) {
     else if (t.closest("[data-media-viewer-next]")) step(1);
   });
   root.addEventListener("keydown", (e) => {
+    if (!viewer.isConnected) return;
     if (viewer.hidden) return;
     if (e.key === "ArrowLeft") step(-1);
     else if (e.key === "ArrowRight") step(1);

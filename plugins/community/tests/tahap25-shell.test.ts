@@ -7,6 +7,9 @@ const post = readFileSync("src/pages/community/[slug]/feed/[post].astro", "utf8"
 const members = readFileSync("src/pages/community/[slug]/members.astro", "utf8");
 const search = readFileSync("src/pages/community/[slug]/search.astro", "utf8");
 const plans = readFileSync("src/pages/community/[slug]/plans.astro", "utf8");
+const shellApi = readFileSync("src/pages/api/community/shell.ts", "utf8");
+const notifications = readFileSync("plugins/community/src/notifications.ts", "utf8");
+const planApi = readFileSync("src/pages/api/community/plan.ts", "utf8");
 
 describe("tahap 2.5 shell modal/rail Skool pattern", () => {
   test("MR-01/MR-02 rail static (not sticky), container wide 1280", () => {
@@ -17,7 +20,7 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
 
   test("post native modal: no post page, slug redirects to feed+modal", () => {
     expect(layout).toContain('id="cm-post-modal"');
-    expect(layout).toContain("history.pushState({ cmPost: href, seq }");
+    expect(layout).toContain("history.pushState({ ...history.state, cmPost: href, seq }");
     expect(layout).toContain('addEventListener("popstate"');
     expect(layout).toContain("partial=1");
     expect(layout).not.toContain("<iframe");
@@ -52,6 +55,33 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
   test("media viewer replaces lightbox (R2)", () => {
     expect(layout).toContain("<MediaViewer />");
     expect(layout.toLowerCase()).not.toContain("lightbox");
+  });
+
+  test("LT-13 header right margin + bell prefetch/cache/skeleton/error", () => {
+    expect(layout).toContain(".cm__head-right{display:flex;align-items:center;gap:8px;margin-left:auto}");
+    expect(layout).toContain('class="cm__bell-skeleton"');
+    expect(layout).not.toContain('<li class="cm__bell-empty">Loading…</li>');
+    expect(layout).toContain('retry.textContent = "Retry"');
+    expect(layout).not.toContain("bellLoaded");
+    // server bell door: LIMIT 12, no COUNT, honest failure
+    expect(shellApi).toContain("bellNotifications(user.id, 12)");
+    expect(shellApi).not.toContain("listNotifications");
+    const bellFn = notifications.slice(notifications.indexOf("export async function bellNotifications"),
+      notifications.indexOf("export async function listNotifications"));
+    expect(bellFn).not.toContain("COUNT");
+  });
+
+  test("LT-17.1 idle-warm 7 tabs off, hover intent stays", () => {
+    expect(layout).not.toContain('document.querySelectorAll<HTMLAnchorElement>("a.cm__tab")');
+  });
+
+  test("LT-14 Plans clean: no trial, no LEAVE duplicate; Settings leave stays", () => {
+    expect(plans).not.toContain("LEAVE GROUP");
+    expect(plans).not.toContain("leave-open");
+    expect(plans).not.toContain("trial-btn");
+    expect(plans).not.toContain("start-trial");
+    expect(planApi).not.toContain("start-trial");
+    expect(layout).toContain("Any paid plan access ends when you leave.");
   });
 
   test("search and plans stay pages (Skool), tabbed search results", () => {

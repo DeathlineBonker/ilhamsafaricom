@@ -12,6 +12,7 @@ import {
 import { EmDashBodyEnd, EmDashBodyStart, EmDashHead } from "emdash/ui";
 import { createPublicPageContext } from "emdash/page";
 import { Font } from "astro:assets";
+import { ClientRouter } from "astro:transitions";
 import { localizePath } from "../utils/locale";
 import { resolveSiteIdentity } from "../utils/site";
 import LocaleSwitch from "../components/LocaleSwitch.astro";
@@ -37,9 +38,13 @@ interface Props {
 	// visitor caching is explicit routeRules only.
 	cacheHints?: boolean;
 	jsonLd?: Record<string, unknown> | null;
+	// LT-17 opsi B pilot: ClientRouter hanya permukaan community
+	// (CommunityLayout yang memutuskan); marketing/auth/pay/admin
+	// tidak pernah memasangnya, jadi keluar ke sana = full reload.
+	clientRouter?: boolean;
 }
 
-const { title, pageTitle, description, image, canonical, robots, content, chrome = true, jsonLd, cacheHints = true } = Astro.props;
+const { title, pageTitle, description, image, canonical, robots, content, chrome = true, jsonLd, cacheHints = true, clientRouter = false } = Astro.props;
 const currentLocale = Astro.currentLocale ?? "en";
 const [
 	settingsResult,
@@ -152,7 +157,8 @@ const wordmarkLength = [...siteTitle].length;
 ---
 
 <!doctype html>
-<html lang={currentLocale}>
+<!-- LT-17: swap instan tanpa animasi VT (rasa Skool, dialog tidak flicker). -->
+<html lang={currentLocale} transition:animate={clientRouter ? "none" : undefined}>
 	<head>
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
@@ -163,6 +169,7 @@ const wordmarkLength = [...siteTitle].length;
 			))
 		}
 		<EmDashHead page={pageCtx} />
+		{clientRouter && <ClientRouter fallback="swap" />}
 		{jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />}
 		<Font cssVariable="--font-body" preload />
 		<Font cssVariable="--font-display" preload={[{ style: "normal" }]} />

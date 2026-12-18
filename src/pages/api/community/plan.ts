@@ -1,6 +1,6 @@
 // Community product door: plan actions the community plugin owns —
 // create an order for a tier (payment then owns method selection at
-// /pay/<id>), trial, scheduled downgrade, cancel pending. Payment
+// /pay/<id>), scheduled downgrade, cancel pending. Payment
 // actions on an existing order live at /api/payment.
 import type { APIRoute } from "astro";
 import { viewerUser } from "../../../lib/identity";
@@ -92,12 +92,6 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const { cancelPendingPlan } = await import("../../../../plugins/community/src/tiers");
       const plan = await cancelPendingPlan(user.id, user.id);
       return json({ ok: true, plan });
-    }
-    if (body.action === "start-trial") {
-      const { claimTrial, trialSettings } = await import("../../../../plugins/community/src/tiers");
-      const cfg = await trialSettings();
-      const expiry = await claimTrial(user.id);
-      return json({ ok: true, tier: cfg.tier, tier_expires_at: expiry });
     }
     return fail("Unknown action", 400);
   } catch (e) {

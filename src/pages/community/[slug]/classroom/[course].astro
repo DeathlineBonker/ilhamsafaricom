@@ -141,9 +141,9 @@ const groups = [
         <details class="staff-menu" data-staff-menu>
           <summary aria-label="Course actions" title="Course actions">⋯</summary>
           <div class="staff-menu__list">
-            <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}`}>Edit course</a>
-            <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}/new`}>Add lesson</a>
-            {current && <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}/${current.id}`}>Edit lesson</a>}
+            <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}`} data-astro-reload>Edit course</a>
+            <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}/new`} data-astro-reload>Add lesson</a>
+            {current && <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}/${current.id}`} data-astro-reload>Edit lesson</a>}
           </div>
         </details>
       )}
@@ -162,7 +162,7 @@ const groups = [
     <div class="locked">
       <p class="locked__label"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(courseGate.gate)}</p>
       <h2>{course.title}</h2>
-      {cta && <a href={cta.href}>{cta.label.toUpperCase()}</a>}
+      {cta && <a href={cta.href} data-astro-reload={/\/(sign-in|join|checkout|manage)([/?#]|$)/.test(cta.href) ? true : undefined}>{cta.label.toUpperCase()}</a>}
     </div>
   )}
   {showLayout && (
@@ -229,7 +229,7 @@ const groups = [
                   {deny?.startsWith("level:") && (
                     <div class="gate__xp"><span style={`width:${levelPct}%`}></span><em>{ctx.points} / {levelTarget} XP</em></div>
                   )}
-                  {cta && <a class="gate__cta" href={cta.href}>{cta.label}</a>}
+                  {cta && <a class="gate__cta" href={cta.href} data-astro-reload={/\/(sign-in|join|checkout|manage)([/?#]|$)/.test(cta.href) ? true : undefined}>{cta.label}</a>}
                 </div>
               </div>
             )}
@@ -272,6 +272,11 @@ const groups = [
   import { api, readEnvelope } from "../../../../../plugins/community/src/member-api";
   import { pushEscape } from "../../../../../plugins/community/src/escape-stack";
   import { wireMenuLayer } from "../../../../../plugins/community/src/menu-position";
+  import { onPageLoad } from "../../../../../plugins/community/src/page-init";
+  import { navigate } from "astro:transitions/client";
+  // LT-17: re-wire elemen halaman ini tiap astro:page-load
+  // (script module tidak jalan ulang sesudah router swap).
+  onPageLoad(() => {
   // Outline: one aside, two modes. <=1024px CSS makes it a fixed drawer
   // (closed by default, pure CSS); above that it is a sticky sidebar the
   // toggle collapses fully, persisted in localStorage. CSS owns the
@@ -339,7 +344,7 @@ const groups = [
   });
   outlineBackdrop?.addEventListener("click", () => closeDrawer());
   outlineClose?.addEventListener("click", () => closeDrawer());
-  document.addEventListener("keydown", (e) => {
+  const onDrawerKeydown = (e: KeyboardEvent) => {
     // Escape: drawer + staff menu register on the one stack.
     // Focus trap while the drawer is open (rest of page is inert).
     if (e.key !== "Tab" || !drawerOpen() || !outlinePanel) return;
@@ -352,7 +357,8 @@ const groups = [
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     else if (!outlinePanel.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
-  });
+  };
+  document.addEventListener("keydown", onDrawerKeydown);
   // Staff menu: one menu wiring (outside click / Escape).
   let unwireStaff: (() => void) | null = null;
   staffMenu?.addEventListener("toggle", () => {
@@ -365,13 +371,14 @@ const groups = [
   });
   // Leaving drawer mode (rotate/resize past the breakpoint) while open:
   // drop backdrop/inert/scroll-lock; the desktop collapse choice is kept.
-  window.addEventListener("resize", () => {
+  const onCourseResize = () => {
     if (drawerOpen() && !drawerMode()) closeDrawer(false);
     syncToggle();
-  });
+  };
+  window.addEventListener("resize", onCourseResize);
   syncToggle();
   // ←/→ lesson navigation (never while typing or with modifiers).
-  document.addEventListener("keydown", (e) => {
+  const onLessonKeydown = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey || drawerOpen()) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
@@ -380,8 +387,11 @@ const groups = [
       : e.key === "ArrowRight"
         ? document.querySelector<HTMLAnchorElement>("[data-next-lesson]")
         : null;
-    if (link) location.href = link.href;
-  });
+    // LT-17: pindah lesson tanpa refresh penuh (router aktif di
+    // permukaan community); navigate jatuh ke reload bila perlu.
+    if (link) void navigate(link.href);
+  };
+  document.addEventListener("keydown", onLessonKeydown);
   document.querySelectorAll("[data-lesson]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;
@@ -428,6 +438,14 @@ const groups = [
         siblings.forEach((b) => { b.disabled = false; });
       }
     });
+  });
+  return () => {
+    document.removeEventListener("keydown", onDrawerKeydown);
+    document.removeEventListener("keydown", onLessonKeydown);
+    window.removeEventListener("resize", onCourseResize);
+    unwireStaff?.(); unwireStaff = null;
+    if (drawerOpen()) closeDrawer(false);
+  };
   });
 </script>
 

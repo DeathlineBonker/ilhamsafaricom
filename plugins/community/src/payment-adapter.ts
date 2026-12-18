@@ -431,7 +431,7 @@ export async function fulfillCommunityOrder(order: ConfirmedOrder, actor = "paym
 
 /** Refund: remove only what this order granted. The grant ledger is
  *  replayed without this order (tiers.refundGrant), so earlier paid
- *  time, trial/referral grants and later purchases survive and the
+ *  time, other grants and later purchases survive and the
  *  refunded time does not — in both the latest-grant and the
  *  superseded-grant cases. The refund EMAIL is the cashier's;
  *  community keeps only the in-app product notice. Idempotent:

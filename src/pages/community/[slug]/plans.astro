@@ -5,9 +5,9 @@ import { communityPageContext } from "../../../../plugins/community/src/page-con
 import { longDate } from "../../../../plugins/community/src/dates";
 import { COMMUNITY_PATH, tierRank } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
-import { PLAN_PERIODS, TIER_LABELS, annualFreeMonths, availablePlanPeriods, planBenefitLines, priceWithPeriod, soldPlanSlots, trialConfigFrom, visiblePlanSlots, type PlanPeriodKey } from "../../../../plugins/community/src/rules";
+import { PLAN_PERIODS, TIER_LABELS, annualFreeMonths, availablePlanPeriods, planBenefitLines, priceWithPeriod, soldPlanSlots, visiblePlanSlots, type PlanPeriodKey } from "../../../../plugins/community/src/rules";
 import { countMembers } from "../../../../plugins/community/src/store";
-import { listOffers, listTiers, memberEntitlement, trialClaimed } from "../../../../plugins/community/src/tiers";
+import { listOffers, listTiers, memberEntitlement } from "../../../../plugins/community/src/tiers";
 import { planBenefits } from "../../../../plugins/community/src/resources";
 import { checkoutDecision, previewCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
 
@@ -19,11 +19,10 @@ const { community, user, memberStatus, isActiveMember, isOwner, bundle: viewer, 
 // auto-joins); signed-in carries it through /join auto-process to
 // checkout — no JOIN GROUP confirmation either way.
 const planDoor = user ? "join" : "sign-in";
-const [memberCount, tiers, offers, trialUsed, benefits] = await Promise.all([
+const [memberCount, tiers, offers, benefits] = await Promise.all([
   countMembers(community.id),
   listTiers(),
   listOffers(true).catch(() => []),
-  user ? trialClaimed(user.id).catch(() => true) : Promise.resolve(true),
   planBenefits().catch(() => null),
 ]);
 // Entitlement resolves from the bundle plan row: no second load.
@@ -37,9 +36,9 @@ const planLabel = plan
 const joinedLabel = viewer?.joined_at
   ? longDate(viewer.joined_at)
   : "";
-// Leave group lives here (the rail Settings popup is gone); invite
-// lives on Members (INVITE). The owner cannot leave.
-const canLeave = isActiveMember && !!viewer && viewer.is_owner !== 1;
+// Leave group lives in Settings -> Membership only (LT-14: the
+// Plans duplicate is deleted, Skool pattern). Invite lives on
+// Members (INVITE).
 // Owner decides the ladder: retired paid slots disappear (existing
 // members on one keep their card, grandfathered), and a billing
 // period is offered only while some sold slot has an offer for it.
@@ -68,7 +67,6 @@ const annualSavings = soldSlots.filter(slot=>offerFor(slot,"annual"))
     return m&&a?annualFreeMonths(m.price_idr,a.price_idr):0; });
 const freeMonths = annualSavings.length ? Math.min(...annualSavings) : 0;
 const annualBadge = freeMonths>=0.5 ? `${freeMonths % 1 ? freeMonths.toFixed(1) : freeMonths} months free` : "";
-const trialCfg = trialConfigFrom(community, tiers);
 // CTA names the action + tier (rebuild contract §2.2): "Extend
 // Premium", "Join Premium", "Upgrade to VIP", "Downgrade to Premium".
 const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend ${TIER_LABELS[slot]}`
@@ -111,7 +109,7 @@ if (user && isActiveMember && plan) {
 >
   <div class="plans-head">
     <h2 class="plans-title">Plans</h2>
-    {canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) && <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#plans`}>Edit plans</a>}
+    {canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) && <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#plans`} data-astro-reload>Edit plans</a>}
   </div>
   {PERIODS.length > 1 && <div class="billing-toggle" role="group" aria-label="Billing period">
     {PERIODS.map((period, i) => (
@@ -135,7 +133,7 @@ if (user && isActiveMember && plan) {
           {benefitLines(tier).map((b) => <li>✓ {b}</li>)}
         </ul>
         {user && isActiveMember && soldSlots.includes(tier.slot) && plan?.pending_tier !== tier.slot && tierOffers(tier.slot).length > 0 && (
-          <form class="plan__offer-form" method="get" action={`${COMMUNITY_PATH}/checkout`} data-plan-form={tier.slot}>
+          <form class="plan__offer-form" method="get" action={`${COMMUNITY_PATH}/checkout`} data-plan-form={tier.slot} data-astro-reload>
             <input type="hidden" name="tier" value={tier.slot} />
             <input type="hidden" name="offer" value={offerFor(tier.slot, defaultPeriod)?.id ?? ""} data-offer-input />
             {PERIODS.map((period) => (
@@ -157,7 +155,7 @@ if (user && isActiveMember && plan) {
         ) : user && isActiveMember ? null : tier.slot !== "standard" && !offers.some(o=>o.tier===tier.slot&&o.price_idr>0) ? (
           <span class="plan__current" title="This plan is not on sale yet">Coming soon</span>
         ) : (
-          <a class="plan__join" data-join-cta={tier.slot}
+          <a class="plan__join" data-join-cta={tier.slot} data-astro-reload
              data-join-monthly={offerFor(tier.slot, "monthly") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "monthly")!.id}` : ""}
              data-join-annual={offerFor(tier.slot, "annual") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "annual")!.id}` : ""}
              data-join-lifetime={offerFor(tier.slot, "lifetime") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "lifetime")!.id}` : ""}
@@ -169,30 +167,20 @@ if (user && isActiveMember && plan) {
       </div>
     ))}
   </div>
-  {trialCfg.enabled && user && isActiveMember && current === "standard" && !trialUsed && viewer?.is_owner !== 1 && (
-    <div class="plans-foot"><button type="button" id="trial-btn" class="plan__join">Try {TIER_LABELS[trialCfg.tier]} free · {trialCfg.days} days</button> <span id="trial-msg" role="status"></span></div>
-  )}
   {user && isActiveMember && plan?.pending_tier && (
     <p class="plans-foot" data-pending-foot>{TIER_LABELS[plan.pending_tier]} starts {longDate(plan.pending_starts_at!)}.
       <button type="button" id="cancel-pending" class="plan__join">Cancel</button>
       <span id="pending-msg" role="status"></span></p>
   )}
-    {canLeave && (
-    <section class="leave" aria-label="Leave group">
-      <button type="button" class="leave__btn" id="leave-open">LEAVE GROUP</button>
-      <div id="leave-confirm" hidden>
-        <p>Leave? You can rejoin anytime.</p>
-        <button type="button" class="leave__yes" id="leave-yes">Leave</button>
-        <button type="button" class="leave__cancel" id="leave-no">Cancel</button>
-        <p id="leave-msg" role="status"></p>
-      </div>
-    </section>
-  )}
 </CommunityLayout>
 
 <script>
   import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
-  import { api, memberJson, readEnvelope } from "../../../../plugins/community/src/member-api";
+  import { memberJson } from "../../../../plugins/community/src/member-api";
+  import { onPageLoad } from "../../../../plugins/community/src/page-init";
+  // LT-17: re-wire elemen halaman ini tiap astro:page-load
+  // (script module tidak jalan ulang sesudah router swap).
+  onPageLoad(() => {
   // Global billing toggle: one period decision, every card updates.
   const periodBtns = [...document.querySelectorAll<HTMLButtonElement>("[data-period-btn]")];
   const setPeriod = (period: string) => {
@@ -254,12 +242,11 @@ if (user && isActiveMember && plan) {
   const postPayment = async (body: Record<string, unknown>) => {
     const out = await memberJson<{
       plan?: { tier?: string; expires_at?: string | null; pending_tier?: string | null; pending_starts_at?: string | null };
-      tier?: string; tier_expires_at?: string | null;
     }>("/api/community/plan", { method: "POST", body: JSON.stringify(body) });
     return { ok: out.ok, error: out.error, out: out.data ?? {} };
   };
   // In-place plan state: cards are identifiable by slot, so downgrade /
-  // trial / cancel repaint banners and buttons instead of reloading.
+  // cancel repaints banners and buttons instead of reloading.
   const fmtDay = (iso?: string | null) => iso
     ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(new Date(iso)) : "";
   const cardFor = (slot: string) => document.querySelector<HTMLElement>(`[data-plan-slot="${slot}"]`);
@@ -349,51 +336,6 @@ if (user && isActiveMember && plan) {
       btn.disabled = false;
     }
   });
-  document.getElementById("trial-btn")?.addEventListener("click", async (e) => {
-    const btn = e.currentTarget as HTMLButtonElement;
-    const msg = document.getElementById("trial-msg");
-    if (btn.disabled) return;
-    btn.disabled = true;
-    if (msg) msg.textContent = "Starting…";
-    const { ok, error, out } = await postPayment({ action: "start-trial" });
-    if (ok) {
-      const tier = out.tier ?? "";
-      const label = tier === "vip" ? "VIP" : "Premium";
-      const until = fmtDay(out.tier_expires_at);
-      btn.textContent = `Trial active · ${label}${until ? ` until ${until}` : ""}`;
-      if (msg) msg.textContent = "Enjoy.";
-      if (tier) {
-        setCardStatus(tier, `Current plan${until ? ` · until ${until} · no auto-renew` : ""}`);
-        setCtaLabel(tier, `Extend ${label}`);
-        addDowngradeButton();
-      }
-      actionFeedback(null, `${label} trial started.`);
-    } else {
-      btn.disabled = false;
-      if (msg) msg.textContent = error ?? "Trial unavailable.";
-    }
-  });
-  document.getElementById("leave-open")?.addEventListener("click", async () => {
-    const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
-    if (await confirmDialog({ title: "Leave this group?", body: "Your posts and progress are kept.", confirmLabel: "Leave group", danger: true }))
-      document.getElementById("leave-yes")?.click();
-  });
-  document.getElementById("leave-no")?.addEventListener("click", () => {
-    (document.getElementById("leave-confirm") as HTMLElement).hidden = true;
-  });
-  document.getElementById("leave-yes")?.addEventListener("click", async (e) => {
-    const btn = e.currentTarget as HTMLButtonElement;
-    btn.disabled = true;
-    const res = await api("/api/community/feed", {
-      method: "POST",
-            body: JSON.stringify({ action: "leave-community" }),
-    });
-    if (res.ok) location.href = location.pathname.split("/").slice(0, 3).join("/") + "/about";
-    else {
-      const out = await readEnvelope(res);
-      document.getElementById("leave-msg")!.textContent = out.error ?? "Could not leave.";
-      btn.disabled = false;
-    }
   });
 </script>
 
@@ -427,12 +369,6 @@ if (user && isActiveMember && plan) {
   .plan__cta:disabled, .plan__join[aria-disabled="true"] { opacity:.45; cursor:not-allowed; pointer-events:none; }
   .plan__cta { border:0; cursor:pointer; font:inherit; white-space:nowrap; }
   .plan__join { display:inline-flex; align-items:center; justify-content:center; min-height:48px; box-sizing:border-box; text-align: center; padding: 10px 16px; border-radius: 8px; font-size: 13px; font-weight: 750; text-decoration: none; background: var(--color-highlight); color: #1c1a18; }
-  .leave { max-width: 1080px; margin: 28px auto 0; box-sizing: border-box; padding-top: 20px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
-  .leave__btn { padding: 10px 2px; border: 0; background: none; color: #c0392b; font: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0.03em; cursor: pointer; }
-  #leave-confirm p { font-size: 14.5px; }
-  .leave__yes { padding: 10px 16px; border-radius: 8px; border: 0; background: #c0392b; color: #fff; font: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0.03em; cursor: pointer; }
-  .leave__cancel { margin-left: 8px; padding: 10px 16px; border-radius: 8px; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
-  #leave-msg { color: #c0392b; }
 @media(max-width:640px){
   .plans{grid-template-columns:minmax(0,1fr)}
   .plans:has(> .plan:nth-child(2):last-child){grid-template-columns:minmax(0,1fr)}
@@ -442,7 +378,7 @@ if (user && isActiveMember && plan) {
   .billing-toggle__btn{flex:1;justify-content:center;padding:8px 4px;font-size:13px;gap:5px;min-height:44px}
   .billing-toggle__btn[data-period-btn="annual"]{flex:1.55}
   .billing-toggle__badge{font-size:10px;padding:2px 5px;white-space:nowrap}
-  .plan{padding:18px}.leave__btn,.leave__yes,.leave__cancel{min-height:44px}.plan__join,.plan__current{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}.staff-btn{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}}
+  .plan{padding:18px}.plan__join,.plan__current{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}.staff-btn{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}}
   .plan .plan__join, .plan .plan__cta, .plan .plan__current { width: 100%; min-height: 48px; }
   .plans-foot .plan__join { min-height: 48px; }
   @media (max-width: 360px) {

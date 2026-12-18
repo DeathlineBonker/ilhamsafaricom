@@ -8,7 +8,6 @@ import {
   TIER_SLOTS, assertPendingPaidPlanKept, dailyPrice, levelForPoints, offerDailyPrice,
   pendingPaidPlanWarning,
   planTransition, replayPlanGrants, requireExplicitDuration, requireOfferDuration, resolvePlan,
-  trialConfigFrom,
   tierRank,
   type OfferRow, type PlanState, type PlanTransition, type ResolvedPlan,
   type TierRow, type TierSlot,
@@ -223,7 +222,7 @@ export interface GrantResult extends ResolvedPlan {
 
 /**
  * THE one grant door. Every path that gives paid access — payment
- * fulfillment, invite redeem, admin assign, bulk tier, trial — goes
+ * fulfillment, invite redeem, admin assign, bulk tier — goes
  * through here and applies the one-plan transition (extend / upgrade
  * with credit / scheduled downgrade) plus a ledger row. sourceRef
  * (e.g. payment order id) makes retries idempotent.
@@ -391,7 +390,7 @@ export async function revokeTier(userId: string, actor = "admin",
 
 /** Refund one grant (payment order): mark only that ledger row
  *  revoked, then rebuild the plan by replaying the surviving grants.
- *  Earlier paid time / trial / referral / later purchases survive;
+ *  Earlier paid time / old grants / referral / later purchases survive;
  *  the refunded order's time does not. Idempotent: refunding an
  *  already-revoked grant replays the same surviving set. */
 export async function refundGrant(
@@ -416,39 +415,6 @@ export async function refundGrant(
     + `${plan.expires_at ? ` until ${plan.expires_at.slice(0, 10)}` : ""}`
     + `${plan.pending_tier ? ` then ${plan.pending_tier}` : ""}`);
   return plan;
-}
-
-export async function trialClaimed(userId: string) {
-  const db = await getDb();
-  return !!(await db.prepare("SELECT 1 AS x FROM community_trial_claims WHERE user_id = ?").bind(userId).first());
-}
-
-export async function trialSettings(): Promise<{enabled:boolean;tier:TierSlot;days:number}> {
-  const db = await getDb();
-  const row = await db.prepare("SELECT trial_enabled, trial_tier, trial_days FROM community WHERE id = ?")
-    .bind(COMMUNITY_ID).first<{trial_enabled:number;trial_tier:string;trial_days:number}>().catch(()=>null);
-  return trialConfigFrom(row ?? {}, await listTiers());
-}
-/** Trial: owner-configured tier/days (default Premium 7), once. */
-export async function claimTrial(userId: string) {
-  const cfg = await trialSettings();
-  if (!cfg.enabled) throw new Error("Trial is not available");
-  const slot = cfg.tier, days = cfg.days;
-  const { plan, active } = await materializePlan(userId);
-  if (!active || plan.tier !== "standard" || plan.pending_tier)
-    throw new Error("Trial is for Standard members");
-  const db = await getDb();
-  const r: any = await db.prepare(
-    "INSERT OR IGNORE INTO community_trial_claims (user_id, tier, claimed_at) VALUES (?, ?, ?)",
-  ).bind(userId, slot, new Date().toISOString()).run();
-  if (!(r?.meta?.changes ?? r?.changes)) throw new Error("Trial already used");
-  try {
-    const grant = await grantEntitlement(userId, slot, days, "trial", "trial", { sourceRef: `trial:${userId}` });
-    return grant.grant_expires_at;
-  } catch (e) {
-    await db.prepare("DELETE FROM community_trial_claims WHERE user_id = ?").bind(userId).run();
-    throw e;
-  }
 }
 
 /** The member's one active plan (pending + grace included). */

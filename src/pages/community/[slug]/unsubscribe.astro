@@ -32,7 +32,7 @@ if (Astro.request.method === "POST") {
   failed = !done;
 }
 ---
-<CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} title="Unsubscribe" community={community} isMember={false} role={0} activeTab="none" rail={false}>
+<CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} title="Unsubscribe" community={community} isMember={false} role={0} activeTab="none" rail={false} router={false}>
   <section class="unsub">
     <h2>Unsubscribe</h2>
     {done ? (

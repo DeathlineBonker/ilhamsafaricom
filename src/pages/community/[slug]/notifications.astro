@@ -80,6 +80,10 @@ const ago = displayDate;
   <script>
     import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
     import { api } from "../../../../plugins/community/src/member-api";
+    import { onPageLoad } from "../../../../plugins/community/src/page-init";
+    // LT-17: re-wire elemen halaman ini tiap astro:page-load
+    // (script module tidak jalan ulang sesudah router swap).
+    onPageLoad(() => {
     document.querySelectorAll("[data-pref]").forEach((el) => {
       el.addEventListener("change", async () => {
         const input = el as HTMLInputElement;
@@ -135,6 +139,7 @@ const ago = displayDate;
         btn.textContent = prevText;
         actionFeedback(res, "Could not mark notifications read.");
       }
+    });
     });
   </script>
   <style>

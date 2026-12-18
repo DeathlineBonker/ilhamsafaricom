@@ -62,7 +62,7 @@ export function chunkBinds<T>(items: T[], size = BIND_CHUNK): T[][] {
 export async function getCommunityBySlug(slug: string): Promise<Community | null> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, trial_enabled, trial_tier, trial_days, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, owner_user_id FROM community WHERE slug = ?")
+    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, owner_user_id FROM community WHERE slug = ?")
     .bind(slug)
     .first<Community>();
   return community ? withDerivedGate(community) : null;
@@ -388,7 +388,7 @@ export async function countMembers(communityId: string): Promise<number> {
 export async function getSummary(): Promise<CommunitySummary> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, trial_enabled, trial_tier, trial_days, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, owner_user_id FROM community WHERE id = ?")
+    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, owner_user_id FROM community WHERE id = ?")
     .bind(COMMUNITY_ID)
     .first<Community>();
   if (!community) throw new Error("Community is not set up yet");
@@ -413,8 +413,6 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
       `UPDATE community SET name = ?, description = ?, description_pt = ?,
          visibility = COALESCE(?, visibility), cover_url = COALESCE(?, cover_url),
          join_mode = COALESCE(?, join_mode),
-         trial_enabled = COALESCE(?, trial_enabled), trial_tier = COALESCE(?, trial_tier),
-         trial_days = COALESCE(?, trial_days),
          quota_standard = COALESCE(?, quota_standard), quota_premium = COALESCE(?, quota_premium),
          quota_vip = COALESCE(?, quota_vip), referral_enabled = COALESCE(?, referral_enabled),
          referral_reward_days = COALESCE(?, referral_reward_days), watched_words = COALESCE(?, watched_words),
@@ -432,8 +430,6 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
     .bind(
       update.name, rich.body, rich.body_pt, update.visibility ?? null, update.cover_url ?? null,
       update.join_mode ?? null,
-      update.trial_enabled === undefined ? null : update.trial_enabled ? 1 : 0,
-      update.trial_tier ?? null, update.trial_days ?? null,
       update.quota_standard ?? null, update.quota_premium ?? null, update.quota_vip ?? null,
       update.referral_enabled === undefined ? null : update.referral_enabled ? 1 : 0,
       update.referral_reward_days ?? null,

@@ -124,7 +124,7 @@ if (notice) {
 
 {notice ? (
   <AuthCard community={community} heading="Sign in" notice={notice} memberAuth={memberAuth} turnstileSiteKey={turnstileSiteKey}>
-    <p style="margin:0;text-align:center"><a href={`${COMMUNITY_PATH}/sign-in`}>Sign in</a></p>
+    <p style="margin:0;text-align:center"><a href={`${COMMUNITY_PATH}/sign-in`} data-astro-reload>Sign in</a></p>
   </AuthCard>
 ) : (
   <AuthCard community={community} heading="Sign in" memberAuth={memberAuth} turnstileSiteKey={turnstileSiteKey} />

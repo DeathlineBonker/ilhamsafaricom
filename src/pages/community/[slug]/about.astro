@@ -51,14 +51,14 @@ const priceLine = joinPricePromise(tiers, offers);
     </p>
     {!privateGate && owner?.display_name && <p class="about-owner"><Avatar name={owner.display_name} avatarUrl={owner.avatar_url} size={24} /> By {owner.display_name} <span title="Owner">👑</span></p>}
     {canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) && (
-      <p class="about-meta">Visibility is {community.visibility === "private" ? "Private" : "Public"} — <a href={`${COMMUNITY_PATH}/manage#settings`}>Manage settings</a></p>
+      <p class="about-meta">Visibility is {community.visibility === "private" ? "Private" : "Public"} — <a href={`${COMMUNITY_PATH}/manage#settings`} data-astro-reload>Manage settings</a></p>
     )}
     {!privateGate && <RichBody class="about" body={community.description} pt={community.description_pt} />}
     {!privateGate && <ShareButton url={`${Astro.url.origin}${COMMUNITY_PATH}/about`} title={community.name} medium="community" label="Share community" />}
     {memberStatus === "banned" ? (
       <p class="about-meta">Your membership is suspended. Contact the admin if you think this is a mistake.</p>
     ) : !isActiveMember && (
-      <a class="join" href={user ? `${COMMUNITY_PATH}/join` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/about`)}`}>{memberStatus === "left" ? "REJOIN GROUP" : !user ? "Sign in" : "JOIN GROUP"}</a>
+      <a class="join" href={user ? `${COMMUNITY_PATH}/join` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/about`)}`} data-astro-reload>{memberStatus === "left" ? "REJOIN GROUP" : !user ? "Sign in" : "JOIN GROUP"}</a>
     )}
     </div>
   </div>
@@ -109,6 +109,10 @@ const priceLine = joinPricePromise(tiers, offers);
     import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
     import { renderExcerptHtml } from "../../../../plugins/community/src/portable";
     import { api, readEnvelope } from "../../../../plugins/community/src/member-api";
+    import { onPageLoad } from "../../../../plugins/community/src/page-init";
+    // LT-17: re-wire elemen halaman ini tiap astro:page-load
+    // (script module tidak jalan ulang sesudah router swap).
+    onPageLoad(() => {
     document.getElementById("write-review-open")?.addEventListener("click", (e) => {
       (e.currentTarget as HTMLElement).hidden = true;
       const form = document.getElementById("review-form") as HTMLFormElement;
@@ -182,6 +186,7 @@ const priceLine = joinPricePromise(tiers, offers);
       msg.textContent = "";
       if (submitBtn) submitBtn.disabled = false;
       actionFeedback(res, "Review posted.");
+    });
     });
   </script>
 </CommunityLayout>

@@ -36,7 +36,7 @@ const statusLabel: Record<string, string> = {
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="quests" rail={false}>
   {canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) && (
     <div class="staff-bar">
-      <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#quests`}>Manage quests</a>
+      <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#quests`} data-astro-reload>Manage quests</a>
     </div>
   )}
   {reviewQueue.length > 0 && (
@@ -57,7 +57,7 @@ const statusLabel: Record<string, string> = {
       ))}
     </section>
   )}
-  {quests.length === 0 && <p class="cm-empty">No quests yet.{canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) ? <> <a href={`${COMMUNITY_PATH}/manage#quests`}>Create the first quest</a></> : " Check back soon — new challenges land here."}</p>}
+  {quests.length === 0 && <p class="cm-empty">No quests yet.{canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) ? <> <a href={`${COMMUNITY_PATH}/manage#quests`} data-astro-reload>Create the first quest</a></> : " Check back soon — new challenges land here."}</p>}
   <div class="list">
     {quests.map((q, i) => (
       <article class="quest cm-card">
@@ -78,7 +78,7 @@ const statusLabel: Record<string, string> = {
         {q.my_status === "rejected" && q.my_note && <p class="quest__note">Mentor: {q.my_note}</p>}
         {q.my_status === "approved" && q.my_note && <p class="quest__note">Mentor: {q.my_note}</p>}
         {!user ? (
-          <a class="quest__cta" href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/quests`)}`}>Join to start</a>
+          <a class="quest__cta" href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/quests`)}`} data-astro-reload>Join to start</a>
         ) : !unlocked[i] ? (
           <a class="quest__cta quest__cta--locked" href={`${COMMUNITY_PATH}/plans`}>
             Unlock with {gateLabel(gateOf(q))}
@@ -104,6 +104,10 @@ const statusLabel: Record<string, string> = {
 <script>
   import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
   import { api, readEnvelope } from "../../../../plugins/community/src/member-api";
+  import { onPageLoad } from "../../../../plugins/community/src/page-init";
+  // LT-17: re-wire elemen halaman ini tiap astro:page-load
+  // (script module tidak jalan ulang sesudah router swap).
+  onPageLoad(() => {
   document.querySelectorAll<HTMLFormElement>("[data-review-form]").forEach((form) => {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -234,6 +238,7 @@ const statusLabel: Record<string, string> = {
         btn.disabled = false;
       }
     });
+  });
   });
 </script>
 

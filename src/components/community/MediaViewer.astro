@@ -13,5 +13,8 @@ import "../../styles/media.css";
 </div>
 <script>
   import { installMediaViewer } from "../../../plugins/community/src/media/viewer";
-  installMediaViewer();
+  import { onPageLoad } from "../../../plugins/community/src/page-init";
+  // LT-17: viewer adalah elemen baru sesudah swap; install ulang
+  // per halaman (handler lama diam via isConnected guard).
+  onPageLoad(() => installMediaViewer());
 </script>

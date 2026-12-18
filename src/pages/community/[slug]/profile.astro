@@ -85,7 +85,7 @@ const joinedLabel = viewer?.joined_at
     <nav class="profile-card__links" aria-label="Profile">
       <a href={`${COMMUNITY_PATH}/notifications`}>Notifications</a>
       {tier === "premium"
-        ? <a href={checkoutPath("vip")}>Upgrade to VIP</a>
+        ? <a href={checkoutPath("vip")} data-astro-reload>Upgrade to VIP</a>
         : <a href={`${COMMUNITY_PATH}/plans`}>{tier === "vip" ? "Your plan" : "Upgrade plan"}</a>}
       <a href={`${COMMUNITY_PATH}/leaderboard`}>Leaderboards</a>
     </nav>
@@ -94,6 +94,10 @@ const joinedLabel = viewer?.joined_at
 <script>
   // @ts-nocheck -- browser DOM script, checked by build + live test
   import { apiJson } from "../../../lib/api";
+  import { onPageLoad } from "../../../../plugins/community/src/page-init";
+  // LT-17: re-wire elemen halaman ini tiap astro:page-load
+  // (script module tidak jalan ulang sesudah router swap).
+  onPageLoad(() => {
   // MCP tokens (Stage 5): list/create/revoke own tokens via the
   // one API owner (src/lib/api.ts).
   (function () {
@@ -157,6 +161,7 @@ const joinedLabel = viewer?.joined_at
     const input = document.getElementById("referral-link");
     try { await navigator.clipboard.writeText(input.value); e.target.textContent = "Copied"; }
     catch { input.select(); document.execCommand("copy"); e.target.textContent = "Copied"; }
+  });
   });
 </script>
 

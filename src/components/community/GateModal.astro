@@ -15,6 +15,10 @@ interface Props {
   progress?: { value: number; max: number; text: string } | null;
 }
 const { id, title, body, ctaLabel, ctaHref, secondaryLabel, secondaryHref, label, image, progress } = Astro.props;
+// LT-17: CTA ke pintu sensitif (sign-in/join/checkout/manage/pay)
+ // full reload; CTA antar-tab (plans/leaderboard) ikut router.
+const reloadCta = /\/(sign-in|join|checkout|manage)([/?#]|$)|^\/pay\//.test(ctaHref);
+const reloadSecondary = secondaryHref ? /\/(sign-in|join|checkout|manage)([/?#]|$)|^\/pay\//.test(secondaryHref) : false;
 const pct = progress && progress.max > 0
   ? Math.min(100, Math.round((progress.value / progress.max) * 100)) : 0;
 ---
@@ -37,8 +41,8 @@ const pct = progress && progress.max > 0
     </div>
   )}
   <div class="gate-modal__foot">
-    <a class="gate-modal__cta" href={ctaHref}>{ctaLabel.toUpperCase()}</a>
-    {secondaryLabel && secondaryHref && <a class="gate-modal__secondary" href={secondaryHref}>{secondaryLabel}</a>}
+    <a class="gate-modal__cta" href={ctaHref} data-astro-reload={reloadCta ? true : undefined}>{ctaLabel.toUpperCase()}</a>
+    {secondaryLabel && secondaryHref && <a class="gate-modal__secondary" href={secondaryHref} data-astro-reload={reloadSecondary ? true : undefined}>{secondaryLabel}</a>}
   </div>
   <form method="dialog"><button class="gate-modal__close" aria-label="Close">✕</button></form>
 </dialog>

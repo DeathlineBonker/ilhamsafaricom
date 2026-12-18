@@ -219,7 +219,7 @@ describe("mobile/tablet like+reply+bar (Henry 2026-12-17)", () => {
     const apply = layout.slice(layout.indexOf("const applyFragment"),
       layout.indexOf("const warm = warmPostHtml"));
     const awaitAt = apply.indexOf("await runFragmentScripts(doc)");
-    const swapAt = apply.indexOf("postContent.replaceChildren(frag)");
+    const swapAt = apply.indexOf("content.replaceChildren(frag)");
     expect(awaitAt).toBeGreaterThanOrEqual(0);
     expect(awaitAt).toBeLessThan(swapAt);
     expect(apply.indexOf('throw new Error("fragment scripts failed")'))
