@@ -421,6 +421,7 @@ const wordmarkLength = [...siteTitle].length;
 		</script>
 
 		<script>
+			import { pushEscape } from "../../plugins/community/src/escape-stack";
 			const header = document.querySelector<HTMLElement>(".site-header");
 			const menuButton =
 				header?.querySelector<HTMLButtonElement>(".nav__menu-btn");
@@ -448,9 +449,17 @@ const wordmarkLength = [...siteTitle].length;
 			document.fonts?.ready.then(fitHeaderCta);
 
 			if (header && menuButton && menuPanel) {
+				let popMenuEscape: (() => void) | null = null;
 				const setOpen = (open: boolean) => {
 					menuButton.setAttribute("aria-expanded", String(open));
 					menuPanel.hidden = !open;
+					// Header menu is a popup layer: Escape via the one stack.
+					popMenuEscape?.(); popMenuEscape = null;
+					if (open) popMenuEscape = pushEscape(() => {
+						if (menuPanel.hidden) return false;
+						setOpen(false);
+						menuButton.focus();
+					});
 					// Put the keyboard where the search is, but only on devices
 					// with a fine pointer — on touch screens focusing would
 					// pop the on-screen keyboard over the panel.
@@ -502,11 +511,6 @@ const wordmarkLength = [...siteTitle].length;
 					}
 				});
 
-				document.addEventListener("keydown", (event) => {
-					if (event.key !== "Escape" || menuPanel.hidden) return;
-					setOpen(false);
-					menuButton.focus();
-				});
 
 				header.addEventListener("focusout", (event) => {
 					if (
@@ -600,7 +604,7 @@ const wordmarkLength = [...siteTitle].length;
 				body {
 					display: flex;
 					flex-direction: column;
-					min-height: 100vh;
+					min-height: 100dvh;
 					/* viewport-fit=cover: keep content clear of the notch /
 					   home indicator; env() is 0 on non-notched screens. */
 					padding-inline: var(--safe-left) var(--safe-right);

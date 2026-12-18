@@ -7,10 +7,20 @@
 // handler returns false to decline (e.g. a native <dialog> opened
 // above it should get the native cancel instead); any other return
 // claims the key — preventDefault stops the native dialog cancel, so
-// exactly one layer closes per press. Layers that never register
-// (native dialogs, editor-internal panels/menus in wysiwyg.ts, which
-// handle Escape in capture phase inside the editor) keep their
-// existing behavior untouched.
+// exactly one layer closes per press. Dialogs register through
+// dialog.ts, menus through wireMenuLayer (menu-position.ts).
+//
+// Registered NON-popup / capture-phase handlers (Kontrak F §3.5 —
+// the complete list; anything else handling Escape is a bug):
+// - wysiwyg.ts editor panels + suggestion menu: capture phase inside
+//   the editor, form/menu first, never the surrounding dialog.
+// - LessonEditor.tsx video/link inline toolbar inputs: cancels the
+//   inline form only.
+// - SettingsTab/ClassroomTab rename inputs: cancels inline rename.
+// - admin/ResourcePicker.tsx search input: closes the picker; file
+//   outside Kontrak F §4, migration owed with its next contract.
+// - media/viewer.ts: own keydown (Escape/arrows); file outside
+//   Kontrak F §4 exact list, migration owed — geometry untouched.
 export type EscapeHandler = () => boolean | void;
 
 const stack: EscapeHandler[] = [];

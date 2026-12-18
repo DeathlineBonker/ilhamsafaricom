@@ -418,7 +418,7 @@ function injectStyles() {
 .wys__shortcuts{margin:0;display:grid;grid-template-columns:auto 1fr;gap:8px 14px;font-size:13.5px}
 .wys__shortcuts dt{font-weight:700;white-space:nowrap}
 .wys__shortcuts dd{margin:0;opacity:.75}
-.wys__bubble{position:fixed;z-index:85;display:flex;gap:2px;padding:4px;border-radius:11px;background:var(--color-bg,#fbf9f5);color:var(--color-text,inherit);border:1px solid color-mix(in srgb,currentColor 18%,transparent);box-shadow:0 10px 28px rgba(20,18,16,.2)}
+.wys__bubble{position:fixed;z-index:85;display:flex;gap:2px;max-width:calc(100vw - 16px);overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding:4px;border-radius:11px;background:var(--color-bg,#fbf9f5);color:var(--color-text,inherit);border:1px solid color-mix(in srgb,currentColor 18%,transparent);box-shadow:0 10px 28px rgba(20,18,16,.2)}
 .wys__bubble button{min-width:44px;min-height:44px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-size:14.5px;cursor:pointer;display:grid;place-items:center;padding:0 10px}
 .wys__bubble button:hover{background:color-mix(in srgb,currentColor 8%,transparent)}
 .wys__bubble button.is-active{background:color-mix(in srgb,currentColor 14%,transparent);font-weight:750}

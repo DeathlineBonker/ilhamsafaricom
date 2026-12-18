@@ -134,7 +134,7 @@ const callbackURL = `${COMMUNITY_PATH}/sign-in`;
      whole card must sit inside 100dvh on phone and desktop — no scroll
      to reach Google / email actions. Compact by default; roomier only
      when the viewport is tall enough to afford it. */
-  .auth__back{max-width:1240px;margin:0 auto;padding:8px 20px 0;font-size:13.5px;font-weight:600}
+  .auth__back{max-width:1240px;margin:0 auto;padding:max(8px,env(safe-area-inset-top,0px)) 20px 0;font-size:13.5px;font-weight:600}
   .auth__back :global(.back-btn){width:44px;height:44px;min-width:44px;min-height:44px}
   .auth{display:grid;place-items:center;padding:12px 20px 20px;box-sizing:border-box}
   .auth__card{width:100%;max-width:min(400px,calc(100vw - 24px));box-sizing:border-box;border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:16px;overflow:hidden}
@@ -174,7 +174,7 @@ const callbackURL = `${COMMUNITY_PATH}/sign-in`;
     }
   /* Short landscape phones: drop the cover, keep every action visible. */
   @media(orientation:landscape) and (max-height:500px){
-    .auth__back{padding-top:4px}
+    .auth__back{padding-top:max(4px,env(safe-area-inset-top,0px))}
     .auth{padding:4px 20px 12px}
     .auth__cover{display:none}
       .auth__body{padding:14px 24px;gap:8px}

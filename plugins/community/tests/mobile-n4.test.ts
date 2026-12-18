@@ -13,6 +13,7 @@ const calendar = read("../../../src/pages/community/[slug]/calendar.astro");
 const course = read("../../../src/pages/community/[slug]/classroom/[course].astro");
 const profile = read("../../../src/pages/community/[slug]/profile.astro");
 const wysiwyg = read("../src/wysiwyg.ts");
+const dialog = read("../src/dialog.ts");
 
 describe("N4 landscape layer", () => {
   test("landscape phone gets two-class dialogs + sticky tabs + 44px tabs", () => {
@@ -20,19 +21,19 @@ describe("N4 landscape layer", () => {
     expect(block).toContain("@media (orientation:landscape) and (max-height:500px)");
     // Dialog geometry lives in the two-class owner (contract refine §3),
     // which covers short landscape with the same treatment as <=640.
-    const owner = layout.slice(layout.indexOf("Mobile modal two classes"));
+    const owner = dialog.slice(dialog.indexOf("DIALOG_SHEET_CSS"));
     expect(owner).toContain("(orientation:landscape) and (max-height:500px)");
-    expect(owner).toContain(":global(.cm dialog){");
-    expect(owner).toContain("border-radius:16px 16px 0 0 !important");
+    expect(owner).toContain(":is(.cm dialog.cm-sheet");
+    expect(owner).toContain("border-radius:16px 16px 0 0");
     expect(block).toContain(".cm__tabs{position:sticky");
     expect(block).toContain(".cm__tab{min-height:44px}");
   });
 
   test("account menu is capped and scrolls (Sign out reachable)", () => {
     expect(layout).toContain(
-      ".cm__me-menu{max-height:calc(100dvh - 76px);overflow-y:auto",
+      ".cm__me-menu{max-height:calc(var(--vvh,100dvh) - 76px);overflow-y:auto",
     );
-    expect(layout).toContain(".cm__me-menu{max-height:calc(100dvh - 64px)}");
+    expect(layout).toContain(".cm__me-menu{max-height:calc(var(--vvh,100dvh) - 64px)}");
   });
 });
 

@@ -8,7 +8,7 @@ import { tierRank } from "../constants";
 import { canRoleNumber } from "../capability";
 import type { CourseRow, MemberDetail, MemberListResult } from "../rules";
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
-import { pushEscape } from "../escape-stack";
+import { closeDialog, openDialog } from "../dialog";
 
 /** Display label from the live role; never drives a decision.
  *  Show/hide decisions come from summary.capabilities via props. */
@@ -48,15 +48,15 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
   // was two confusing buttons. target: single member or bulk selection.
   const [removing, setRemoving] = useState<null | { bulk: boolean }>(null);
   const removeDialogRef = useRef<HTMLDialogElement>(null);
-  // Native <dialog> (stage 7, last div-dialog): top layer above the
-  // EditorWindow, ::backdrop, focus trap. Escape registers on the one
-  // stack above the window so one press closes only this dialog.
+  // One dialog wiring (dialog.ts): top layer above the EditorWindow,
+  // Escape/backdrop request removal-cancel (veto default close;
+  // unmount cleanup closes), one press closes only this dialog.
   useEffect(() => {
     if (!removing) return;
     const dlg = removeDialogRef.current;
-    if (dlg && !dlg.open) dlg.showModal();
-    const popEscape = pushEscape(() => setRemoving(null));
-    return () => { popEscape(); if (dlg?.open) dlg.close(); };
+    if (!dlg) return;
+    openDialog(dlg, { onRequestClose: () => { setRemoving(null); return false; } });
+    return () => closeDialog(dlg);
   }, [removing]);
   const [removeMode, setRemoveMode] = useState<"remove" | "ban">("remove");
   const [hideContent, setHideContent] = useState(true);
@@ -651,9 +651,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
       )}
 
       {removing && (
-        <dialog ref={removeDialogRef} className="cm-dialog" aria-label="Remove member"
-          onCancel={(e) => { e.preventDefault(); setRemoving(null); }}
-          onClick={(e) => { if (e.target === e.currentTarget) setRemoving(null); }}>
+        <dialog ref={removeDialogRef} className="cm-dialog cm-sheet" aria-label="Remove member">
             <h3>{removing.bulk
               ? `Remove ${selectedCount} member${selectedCount === 1 ? "" : "s"}?`
               : `Remove ${detail?.display_name || detail?.email || "this member"}?`}</h3>

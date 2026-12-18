@@ -339,7 +339,7 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
   });
 </script>
 <style>
-  .pay{max-width:560px;margin:0 auto;padding:32px 16px 64px;box-sizing:border-box}
+  .pay{max-width:560px;margin:0 auto;padding:max(32px,calc(12px + env(safe-area-inset-top,0px))) 16px 64px;box-sizing:border-box}
   .pay-eyebrow{text-transform:uppercase;letter-spacing:.12em;font-size:12px;opacity:.6;margin:0}
   .pay-title{font-size:26px;font-weight:700;letter-spacing:-.02em;margin:6px 0 0}
   .pay-period{opacity:.7;margin:4px 0 0;font-size:14px}
@@ -376,7 +376,7 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
   .pay label:has(input[type=file]){display:block;margin:12px 0}
   .pay input[type=file]{display:block;width:100%;box-sizing:border-box;min-height:44px;margin-top:8px;font-size:16px}
   @media (max-width:640px){
-    .pay{padding:20px 12px calc(48px + env(safe-area-inset-bottom,0px))}
+    .pay{padding:max(20px,calc(8px + env(safe-area-inset-top,0px))) 12px calc(48px + env(safe-area-inset-bottom,0px))}
     .pay-title{font-size:22px}
     .pay-card{padding:18px 16px;border-radius:12px}
     .pay-btn{width:100%}
@@ -387,7 +387,7 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
   /* 360 layer: same values as checkout's .co-* skin (stage 10 parity;
      Pay previously stopped at 640 while checkout tightened further). */
   @media (max-width:360px){
-    .pay{padding-top:16px}
+    .pay{padding-top:max(16px,calc(8px + env(safe-area-inset-top,0px)))}
     .pay-title{font-size:21px}
     .pay-card{padding:16px 12px;border-radius:12px}
     .pay-method{padding:12px 10px;gap:10px;border-radius:10px}

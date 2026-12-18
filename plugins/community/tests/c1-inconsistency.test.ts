@@ -121,7 +121,11 @@ describe("C1 toast above dialog + Escape layered (§2.4/§2.10)", () => {
     expect(css).toContain("dialog.cm-dialog::backdrop");
     expect(css).not.toContain(".cm-window-backdrop");
     expect(css).not.toContain(".cm-dialog-backdrop"); // remove-member native (stage 7)
-    expect(ui).toContain("showModal()");
+    // Kontrak F slice 1: showModal lives only in dialog.ts; Manage
+    // opens through openDialog, confirm is the shared confirmDialog.
+    expect(ui).toContain("openDialog(dlg");
+    expect(ui).toContain("confirmDialog(r)");
+    expect(ui).not.toContain("showModal");
     expect(ui).not.toContain('role="dialog"');
     // Manage toast is the shared toast.ts implementation (stage 7):
     // popover top layer, else it hides under an open native dialog.
@@ -137,8 +141,10 @@ describe("C1 toast above dialog + Escape layered (§2.4/§2.10)", () => {
     expect(css).toContain("dialog.cm-window{padding:0;position:fixed;left:50%;top:50%;right:auto;bottom:auto;translate:-50% -50%;margin:0}");
   });
   test("Escape closes PostModal/share menu only, not the dialog", () => {
-    expect(src("src/components/community/PostModal.astro")).toContain("pushEscape");
-    expect(src("src/components/community/ShareButton.astro")).toContain("pushEscape");
+    // Kontrak F slice 1: both menus register via wireMenuLayer
+    // (escape-stack under it); behavior in dialog-primitives-f.
+    expect(src("src/components/community/PostModal.astro")).toContain("wireMenuLayer");
+    expect(src("src/components/community/ShareButton.astro")).toContain("wireMenuLayer");
   });
 });
 
@@ -146,7 +152,8 @@ describe("C1 confirm downgrade 3-choice, no alert/native confirm (§2.2)", () =>
   test("choiceDialog: alt is a button, Escape/backdrop are cancel", () => {
     const dlg = src("plugins/community/src/confirm-dialog.ts");
     expect(dlg).toContain('alt?.addEventListener("click", () => done("alt"))');
-    expect(dlg).toContain('dlg.addEventListener("cancel", (e) => { e.preventDefault(); done("cancel"); });');
+    // Escape/backdrop = cancel via the one dialog wiring.
+    expect(dlg).toContain('openDialog(dlg, { onRequestClose: () => { done("cancel"); return false; } });');
     const plans = src("src/pages/community/[slug]/plans.astro");
     expect(plans).toContain("choiceDialog(");
     expect(plans).toContain('if (choice === "cancel") return;');

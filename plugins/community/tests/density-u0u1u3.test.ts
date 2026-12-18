@@ -23,7 +23,7 @@ describe("U0 density tokens + touch rule", () => {
     expect(layout).toContain("@media (max-width:640px){.cm{--gutter:16px;--card-pad:16px}}");
     expect(layout).toContain("@media (max-width:360px){.cm{--gutter:12px;--card-pad:12px}}");
     // Shell padding + sticky tabs ride the gutter token, not literals.
-    expect(layout).toContain("padding-left:max(var(--gutter,20px),var(--safe-left,0px))");
+    expect(layout).toContain("padding-left:var(--gutter,20px)");
     expect(layout).toContain("margin-inline:calc(-1 * var(--gutter,16px))");
   });
 

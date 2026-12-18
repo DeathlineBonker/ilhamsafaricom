@@ -1,0 +1,184 @@
+// Kontrak F slice 1: ONE owner for opening/closing every <dialog>
+// (member + Manage). Surfaces own their content and geometry (CSS);
+// this module owns the wiring that used to be hand-assembled per
+// surface: showModal, backdrop-close, Escape via escape-stack (only
+// the topmost layer closes per press), native-cancel interception,
+// focus returning to the opener, and body scroll-lock (refcounted,
+// so nested dialogs unlock only when the last one closes).
+//
+// Slice 2: this module also owns dialog GEOMETRY (one sheet owner,
+// was three: CommunityLayout block, confirm-dialog injected CSS,
+// admin/styles). Every <dialog> carries cm-sheet (short decision:
+// bottom sheet on phone/short landscape, centered above) or cm-work
+// (fullscreen work surface on phone/short landscape; Manage window
+// fullscreen already at tablet). Surfaces own size/appearance only.
+// The class in the selector (.cm dialog.cm-sheet) outranks Astro
+// scoped surface rules, which is what lets the geometry drop every
+// !important the old owners needed. DIALOG_SHEET_CSS is delivered by
+// CommunityLayout (member), admin/styles (Manage, both hosts), and
+// confirm-dialog itself when standalone in the EmDash admin host.
+//
+// Owner-controlled close: pass onRequestClose and return false to
+// veto — the owner then closes itself (React unmount, dirty guard,
+// confirm resolution) via closeDialog. Returning nothing accepts the
+// default close. backdropClose:false keeps backdrop clicks inert
+// (editors with unsaved work); Escape still requests close.
+import { pushEscape } from "./escape-stack";
+
+export type DialogCloseReason = "escape" | "backdrop" | "cancel";
+
+export interface OpenDialogOptions {
+  onRequestClose?: (reason: DialogCloseReason) => boolean | void;
+  onClose?: () => void;
+  backdropClose?: boolean;
+  /** Element focus returns to on close. Default: the element focused
+   *  at open time. false = owner restores focus itself. */
+  returnFocus?: HTMLElement | false | null;
+  scrollLock?: boolean;
+}
+
+interface DialogState {
+  popEscape: () => void;
+  onClick: (e: MouseEvent) => void;
+  onCancel: (e: Event) => void;
+  onCloseEvent: () => void;
+  returnFocus: HTMLElement | null;
+  locked: boolean;
+  onClose?: () => void;
+}
+
+const states = new WeakMap<HTMLDialogElement, DialogState>();
+let lockCount = 0;
+let prevOverflow = "";
+
+function lockScroll(): void {
+  if (lockCount++ === 0) {
+    prevOverflow = document.body.style.overflow ?? "";
+    document.body.style.overflow = "hidden";
+  }
+}
+
+function unlockScroll(): void {
+  if (--lockCount === 0) document.body.style.overflow = prevOverflow;
+}
+
+function cleanup(dlg: HTMLDialogElement): void {
+  const state = states.get(dlg);
+  if (!state) return;
+  states.delete(dlg);
+  state.popEscape();
+  dlg.removeEventListener("click", state.onClick);
+  dlg.removeEventListener("cancel", state.onCancel);
+  dlg.removeEventListener("close", state.onCloseEvent);
+  if (state.locked) unlockScroll();
+  state.onClose?.();
+  if (state.returnFocus?.isConnected) state.returnFocus.focus();
+}
+
+/** Open a dialog through the one wiring. Returns false when the
+ *  dialog is already open (callers may open unconditionally). */
+export function openDialog(dlg: HTMLDialogElement, opts: OpenDialogOptions = {}): boolean {
+  if (!dlg || dlg.open) return false;
+  installViewportSync();
+  const active = document.activeElement as HTMLElement | null;
+  const returnFocus = opts.returnFocus === false
+    ? null
+    : opts.returnFocus ?? (active && active !== document.body ? active : null);
+  const requestClose = (reason: DialogCloseReason) => {
+    if (opts.onRequestClose?.(reason) === false) return;
+    closeDialog(dlg);
+  };
+  const state: DialogState = {
+    // Registered before showModal so a layer opened above this
+    // dialog later (menu, confirm) sits above it on the stack.
+    popEscape: pushEscape(() => {
+      if (!dlg.open) return false;
+      requestClose("escape");
+    }),
+    onClick: (e) => {
+      if (opts.backdropClose !== false && e.target === dlg) requestClose("backdrop");
+    },
+    // Native Escape also fires cancel; the stack handler above
+    // claims the keydown first, so this is the fallback path.
+    onCancel: (e) => { e.preventDefault(); requestClose("cancel"); },
+    // Close paths that bypass closeDialog (form method="dialog",
+    // a surface calling dlg.close()) still release lock/focus.
+    onCloseEvent: () => cleanup(dlg),
+    returnFocus,
+    locked: opts.scrollLock !== false,
+    onClose: opts.onClose,
+  };
+  states.set(dlg, state);
+  dlg.addEventListener("click", state.onClick);
+  dlg.addEventListener("cancel", state.onCancel);
+  dlg.addEventListener("close", state.onCloseEvent);
+  if (state.locked) lockScroll();
+  dlg.showModal();
+  return true;
+}
+
+/** Close through the one wiring: releases Escape registration,
+ *  scroll-lock and focus synchronously. Safe when already closed. */
+export function closeDialog(dlg: HTMLDialogElement | null | undefined, returnValue?: string): void {
+  if (!dlg) return;
+  if (dlg.open) dlg.close(returnValue);
+  cleanup(dlg);
+}
+
+/** Keyboard/viewport owner (was CommunityLayout-only, so Manage and
+ *  calendar dialogs in other hosts measured 100dvh and hid their
+ *  Save foot behind the iOS keyboard on tablet — M-01). iOS Safari
+ *  dvh does not shrink for the virtual keyboard: --vvh = visible
+ *  height, --kb-inset = layout-viewport strip the keyboard covers,
+ *  so a bottom sheet/fullscreen work dialog can sit on top of it.
+ *  Android Chrome resizes content, landing as inset 0 + shorter
+ *  --vvh. No-op without visualViewport: CSS falls back to 100dvh. */
+let viewportSyncInstalled = false;
+export function installViewportSync(): void {
+  if (viewportSyncInstalled || typeof window === "undefined") return;
+  const vv = window.visualViewport;
+  if (!vv) return;
+  viewportSyncInstalled = true;
+  const sync = () => {
+    const rootEl = document.documentElement;
+    rootEl.style.setProperty("--vvh", `${Math.round(vv.height)}px`);
+    const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+    rootEl.style.setProperty("--kb-inset", `${inset}px`);
+  };
+  vv.addEventListener("resize", sync);
+  vv.addEventListener("scroll", sync);
+  sync();
+}
+
+/** The one dialog geometry. Desktop/tablet centered appearance stays
+ *  with each surface; only the sheet/work treatment + the two
+ *  JS-built dialogs (confirm, report — no surface stylesheet) live
+ *  here. Safe-area vars fall back to env() outside .cm. */
+export const DIALOG_SHEET_CSS = `
+dialog.cm-confirm{position:fixed;left:50%;top:50%;translate:-50% -50%;margin:0;width:min(420px,calc(100vw - 32px));max-height:calc(var(--vvh,100dvh) - 32px);overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;border:0;border-radius:16px;padding:24px;background:var(--color-bg,#fbf9f5);color:inherit;box-shadow:0 24px 64px rgb(0 0 0/.28)}
+.cm-confirm__row{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin-top:20px}
+.cm-confirm__row button{min-height:44px}
+dialog.cm-report{height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);overflow-y:auto;box-sizing:border-box;border:1px solid rgb(0 0 0/.15);border-radius:16px;padding:20px;max-width:min(400px,calc(100vw - 32px));width:100%;background:var(--color-bg,#fbf9f5);color:inherit}
+@media(max-width:1024px){
+.cm-root dialog.cm-work{left:0;right:0;top:auto;bottom:var(--kb-inset,0px);translate:none;margin:0;width:100dvw;max-width:100dvw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);border:0;border-radius:0}
+}
+@media(max-width:640px),(orientation:landscape) and (max-height:500px){
+:is(.cm dialog.cm-sheet,.cm-root dialog.cm-sheet,dialog.cm-confirm){left:0;right:0;bottom:var(--kb-inset,0px);top:auto;translate:none;margin:0;width:100dvw;max-width:100dvw;height:fit-content;max-height:calc(var(--vvh,100dvh) - max(12px,var(--safe-top,env(safe-area-inset-top,0px))));border-radius:16px 16px 0 0}
+:is(.cm dialog.cm-sheet:not(.gate-modal):not(.cm-report),.cm-root dialog.cm-sheet,dialog.cm-confirm){padding-bottom:max(24px,calc(12px + var(--safe-bottom,env(safe-area-inset-bottom,0px))))}
+:is(.cm dialog.cm-work,.cm-root dialog.cm-work){left:0;right:0;top:auto;bottom:var(--kb-inset,0px);translate:none;margin:0;width:100dvw;max-width:100dvw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);border:0;border-radius:0;padding-bottom:0}
+.cm dialog.cm__post-modal{overflow:hidden}
+.cm dialog.cm__settings[open]{display:flex;flex-direction:column}
+.cm dialog .composer-dialog__head{padding-top:max(18px,var(--safe-top,0px))}
+.cm dialog .event-modal__close{top:max(12px,var(--safe-top,0px))}
+.cm dialog.event-editor{padding-top:max(24px,var(--safe-top,0px));padding-bottom:max(24px,calc(12px + var(--safe-bottom,0px)))}
+.cm dialog .event-modal__foot,.cm dialog .gate-modal__foot{padding-bottom:max(24px,calc(12px + var(--safe-bottom,0px)))}
+.cm dialog.cm-report{max-height:calc(var(--vvh,100dvh)*.85)}
+.cm dialog.cm-report>button:last-child{position:sticky;bottom:0;width:100%;min-height:52px;background:var(--color-bg,#fbf9f5);padding-bottom:max(12px,var(--safe-bottom,0px))}
+.cm dialog.gate-modal .gate-modal__cover{height:150px;overflow:hidden}
+.cm dialog.gate-modal .gate-modal__cover img{height:100%;object-fit:cover}
+:is(.cm-confirm__row,.cm-root .cm-dialog .cm-actions){flex-direction:column;flex-wrap:nowrap;align-items:stretch}
+:is(.cm-confirm__row,.cm-root .cm-dialog .cm-actions) button{width:100%;min-height:52px;margin:0;flex:none}
+.cm-confirm__ok{order:1}
+.cm-confirm__alt{order:2}
+.cm-confirm__cancel{order:3}
+}`;

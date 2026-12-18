@@ -22,6 +22,7 @@ import Avatar from "../components/community/Avatar.astro";
 import MediaViewer from "../components/community/MediaViewer.astro";
 import "../styles/post-modal.css";
 import "../styles/share-button.css";
+import { DIALOG_SHEET_CSS } from "../../plugins/community/src/dialog";
 import { avatarUrlFromIdentity } from "../../plugins/community/src/rules";
 
 interface Props {
@@ -138,6 +139,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 ---
 
 <Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.description} image={isPrivate ? community.cover_url || null : image || community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false}>
+  <style is:global id="cm-sheet-css" set:html={DIALOG_SHEET_CSS}></style>
   <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} data-tab={activeTab} data-editor-account={personId ?? "anon"} data-community-base={base}>
     {!focus && (
     <div class="cm__head">
@@ -265,7 +267,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     </div>
     )}
     {isMember && (
-    <dialog id="cm-settings" class="cm__settings" aria-label="Settings">
+    <dialog id="cm-settings" class="cm__settings cm-work" aria-label="Settings">
       <button type="button" class="cm__dialog-x" data-settings-close aria-label="Close settings">×</button>
       <nav class="cm__settings-nav" aria-label="Settings sections">
         <button type="button" data-settings-tab="invite" aria-pressed="true">Invite</button>
@@ -296,7 +298,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       </div>
     </dialog>
     )}
-    <dialog id="cm-post-modal" class="cm__post-modal" aria-label="Post">
+    <dialog id="cm-post-modal" class="cm__post-modal cm-work" aria-label="Post">
       <button type="button" class="cm__dialog-x cm__dialog-x--outside" data-post-close aria-label="Close post">×</button>
       <div id="cm-post-content"><slot name="postmodal" /></div>
     </dialog>
@@ -308,42 +310,25 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // dynamic-imports the editor chunk on first editor intent
   // (hover/focus/click on an editor or its open trigger).
   import { installLazyEditors } from "../../plugins/community/src/editor-loader";
-  import { pushEscape } from "../../plugins/community/src/escape-stack";
+  import { closeDialog, installViewportSync, openDialog } from "../../plugins/community/src/dialog";
+  import { showToast } from "../../plugins/community/src/toast";
   import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
   import { clearIntentCookiesClient } from "../../plugins/community/src/intent";
   import { api } from "../../plugins/community/src/member-api";
-  import { placeMenu, clearMenuPosition } from "../../plugins/community/src/menu-position";
+  import { placeMenu, clearMenuPosition, wireMenuLayer } from "../../plugins/community/src/menu-position";
   installLazyEditors();
-  // N3 keyboard owner (one listener for every community sheet):
-  // iOS Safari dvh does not shrink for the virtual keyboard, so
-  // sheets measured in dvh hide their footer actions behind it.
-  // --vvh = visible height; --kb-inset = layout-viewport strip the
-  // keyboard covers, so a bottom sheet can sit on top of it.
-  // Android Chrome resizes content (interactive-widget in Base),
-  // which lands here as inset 0 + a shorter --vvh. No-op without
-  // visualViewport: CSS falls back to 100dvh.
-  const vv = window.visualViewport;
-  if (vv) {
-    const syncViewport = () => {
-      const rootEl = document.documentElement;
-      rootEl.style.setProperty("--vvh", `${Math.round(vv.height)}px`);
-      const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
-      rootEl.style.setProperty("--kb-inset", `${inset}px`);
-    };
-    vv.addEventListener("resize", syncViewport);
-    vv.addEventListener("scroll", syncViewport);
-    syncViewport();
-    // Keyboard open/close shrinks --vvh (and the post dialog with
-    // it): if the comment editor holds focus, re-pin the in-flow
-    // form to the new visible bottom instead of leaving it below
-    // the shrunken scrollport, behind the keyboard (tablet P1).
-    vv.addEventListener("resize", () => {
-      const form = document.getElementById("comment-form");
-      if (!form || !form.contains(document.activeElement)) return;
-      if (!(document.getElementById("cm-post-modal") as HTMLDialogElement | null)?.open) return;
-      requestAnimationFrame(() => form.scrollIntoView({ block: "end" }));
-    });
-  }
+  // Keyboard owner lives in dialog.ts (installViewportSync: --vvh /
+  // --kb-inset for every sheet, Manage and calendar included, M-01).
+  installViewportSync();
+  // Keyboard open/close shrinks --vvh (and the post dialog with it):
+  // if the comment editor holds focus, re-pin the in-flow form to
+  // the new visible bottom instead of leaving it behind the keyboard.
+  window.visualViewport?.addEventListener("resize", () => {
+    const form = document.getElementById("comment-form");
+    if (!form || !form.contains(document.activeElement)) return;
+    if (!(document.getElementById("cm-post-modal") as HTMLDialogElement | null)?.open) return;
+    requestAnimationFrame(() => form.scrollIntoView({ block: "end" }));
+  });
   document.getElementById("cm-signout")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const note = document.querySelector(".cm__signout-note") as HTMLElement | null;
@@ -370,20 +355,18 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       if (note) { note.hidden = false; note.textContent = "Sign out failed — you may still be signed in. Try again."; }
     }
   });
-  // Close the account menu on outside click / Escape.
+  // Account menu: one menu wiring (outside click / Escape). A
+  // dialog opened above it registers later on the Escape stack, so
+  // it claims the press first — no dialog[open] guard needed.
   const me = document.querySelector<HTMLDetailsElement>(".cm__me");
-  document.addEventListener("click", (e) => {
-    if (me?.open && !me.contains(e.target as Node)) me.open = false;
-  });
-  // D3: Escape via the one stack; decline while a native dialog is
-  // open above so the dialog keeps its native cancel.
+  let unwireMe: (() => void) | null = null;
   me?.addEventListener("toggle", () => {
-    if (!me.open) return;
-    const pop = pushEscape(() => {
-      if (!me.open || document.querySelector("dialog[open]")) return false;
-      me.open = false;
-    });
-    me.addEventListener("toggle", () => { if (!me.open) pop(); }, { once: true });
+    if (me.open) {
+      unwireMe?.();
+      unwireMe = wireMenuLayer({ root: me, isOpen: () => me.open,
+        onClose: () => { me.open = false; },
+        focusOnEscape: me.querySelector<HTMLElement>("summary") });
+    } else { unwireMe?.(); unwireMe = null; }
   });
   // Tabs: keep the active tab visible and fade the edge that can scroll.
   const tabs = document.querySelector<HTMLElement>(".cm__tabs");
@@ -432,12 +415,21 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   const placeBell = () => {
     if (bell?.open && bellPop && bellBtn) placeMenu(bellBtn, bellPop, "end");
   };
+  let unwireBell: (() => void) | null = null;
   bell?.addEventListener("toggle", () => {
-    if (bell.open) { placeBell(); void loadBell(); }
-    else if (bellPop) clearMenuPosition(bellPop);
+    if (bell.open) {
+      placeBell(); void loadBell();
+      // One menu wiring: outside click / Escape / scroll-resize
+      // (fixed popover must not detach from the bell).
+      unwireBell?.();
+      unwireBell = wireMenuLayer({ root: bell, isOpen: () => bell.open,
+        onClose: () => { bell.open = false; },
+        closeOnScrollResize: true, focusOnEscape: bellBtn });
+    } else {
+      if (bellPop) clearMenuPosition(bellPop);
+      unwireBell?.(); unwireBell = null;
+    }
   });
-  addEventListener("resize", () => { if (bell?.open) bell.open = false; });
-  addEventListener("scroll", () => { if (bell?.open) bell.open = false; }, { passive: true });
   let settingsLoaded = false;
   const loadSettings = async () => {
     if (settingsLoaded) return; settingsLoaded = true;
@@ -459,17 +451,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       input.disabled = false;
     });
   };
-  document.addEventListener("click", (e) => {
-    if (bell?.open && !bell.contains(e.target as Node)) bell.open = false;
-  });
-  bell?.addEventListener("toggle", () => {
-    if (!bell.open) return;
-    const pop = pushEscape(() => {
-      if (!bell.open || document.querySelector("dialog[open]")) return false;
-      bell.open = false;
-    });
-    bell.addEventListener("toggle", () => { if (!bell.open) pop(); }, { once: true });
-  });
   document.querySelector("[data-bell-read]")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget as HTMLButtonElement;
     btn.disabled = true;
@@ -494,16 +475,15 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       showSettingsTab((el as HTMLElement).dataset.settingsOpen || "invite");
       void loadSettings();
       if (me) me.open = false;
-      settings?.showModal();
+      if (settings) openDialog(settings, { returnFocus: el as HTMLElement });
     }));
   settings?.querySelectorAll("[data-settings-tab]").forEach((b) =>
     b.addEventListener("click", () => showSettingsTab((b as HTMLElement).dataset.settingsTab || "invite")));
-  settings?.querySelector("[data-settings-close]")?.addEventListener("click", () => settings.close());
-  settings?.addEventListener("click", (e) => { if (e.target === settings) settings.close(); });
-  document.getElementById("cm-invite-copy")?.addEventListener("click", async (e) => {
+  settings?.querySelector("[data-settings-close]")?.addEventListener("click", () => closeDialog(settings));
+  document.getElementById("cm-invite-copy")?.addEventListener("click", async () => {
     const input = document.getElementById("cm-invite-link") as HTMLInputElement | null;
     if (!input) return;
-    try { await navigator.clipboard.writeText(input.value); (e.currentTarget as HTMLElement).textContent = "Copied"; }
+    try { await navigator.clipboard.writeText(input.value); showToast("Invite link copied"); }
     catch { input.select(); }
   });
   settings?.querySelectorAll("[data-cm-pref]").forEach((el) =>
@@ -681,7 +661,9 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     } else {
       postContent.replaceChildren(postSkeleton());
     }
-    if (!postModal.open) postModal.showModal();
+    // One dialog wiring; geometry unchanged, focus return stays
+    // with the close handler below (postTrigger).
+    openDialog(postModal, { returnFocus: false });
     history.pushState({ cmPost: href, seq }, "", href);
     postPushed = true;
     if (warm) return true;
@@ -808,7 +790,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
         .forEach((a) => warm(new URL(a.href, location.href).pathname));
     });
   })();
-  const closePost = () => { if (postModal?.open) postModal.close(); };
+  const closePost = () => closeDialog(postModal);
   let expectedPopstates = 0;
   postModal?.addEventListener("close", () => {
     openSeq++;
@@ -825,7 +807,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       if (key === slug || key.startsWith(`${slug}&`)) postCache.delete(key);
   });
   postModal?.querySelector("[data-post-close]")?.addEventListener("click", closePost);
-  postModal?.addEventListener("click", (e) => { if (e.target === postModal) closePost(); });
   addEventListener("popstate", () => {
     // A popstate we caused by closing must not close a post opened
     // immediately after (close A -> open B race).
@@ -834,7 +815,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       if (postModal?.open && currentPostHref) history.replaceState(history.state, "", currentPostHref);
       return;
     }
-    if (postModal?.open) { postPushed = false; postModal.close(); }
+    if (postModal?.open) { postPushed = false; closeDialog(postModal); }
   });
   // Card body clicks arrive here from postcard-actions: same modal,
   // same fragment, never a document navigation.
@@ -856,7 +837,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // and put the slug URL back in the address bar.
   if (postModal && postContent?.querySelector(".cm-postmodal-content")) {
     const slug = new URLSearchParams(location.search).get("post");
-    postModal.showModal();
+    openDialog(postModal, { returnFocus: false });
     directPost = true;
     if (slug) { currentPostHref = `${communityBase}/feed/${slug}`; history.replaceState({ cmPost: slug }, "", currentPostHref); }
   }
@@ -1074,7 +1055,8 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm__head{gap:10px}
     .cm__identity{flex:1 1 auto;min-width:0}
     .cm__head-right{flex:0 1 auto;min-width:0}
-    .cm__search{flex:0 1 auto;min-width:0}
+    .cm__identity{flex:0 1 auto}
+    .cm__search{flex:0 1 300px;min-width:0;margin-left:auto}
     .cm__search input{width:100%;max-width:520px;box-sizing:border-box}
   }
   @media (max-width:640px){
@@ -1189,9 +1171,9 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
      without a notch/home indicator, so desktop geometry is unchanged.
      Full-screen post/composer and the settings sheet keep their
      scrollable content clear of the home indicator. */
-  .cm{padding-top:max(18px,var(--safe-top,0px));padding-left:max(var(--gutter,20px),var(--safe-left,0px));padding-right:max(var(--gutter,20px),var(--safe-right,0px));padding-bottom:calc(96px + var(--safe-bottom,0px))}
+  .cm{padding-top:max(18px,var(--safe-top,0px));padding-left:var(--gutter,20px);padding-right:var(--gutter,20px);padding-bottom:96px}
   @media (max-width:640px){
-    .cm{padding-top:max(20px,var(--safe-top,0px));padding-left:max(var(--gutter,16px),var(--safe-left,0px));padding-right:max(var(--gutter,16px),var(--safe-right,0px));padding-bottom:calc(64px + var(--safe-bottom,0px))}
+    .cm{padding-top:max(20px,var(--safe-top,0px));padding-left:var(--gutter,16px);padding-right:var(--gutter,16px);padding-bottom:64px}
     /* No safe-bottom padding on #cm-post-content: the comment
        form (and the locked-post content padding) already carry
        it once — here it double-counted as an empty strip below
@@ -1199,13 +1181,13 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm__settings-body{padding-bottom:calc(24px + var(--safe-bottom,0px))}
   }
   @media (max-width:360px){
-    .cm{padding-left:max(var(--gutter,12px),var(--safe-left,0px));padding-right:max(var(--gutter,12px),var(--safe-right,0px))}
+    .cm{padding-left:var(--gutter,12px);padding-right:var(--gutter,12px)}
   }
   /* Re-assert the tighter tops the safe-area shorthand above would
      otherwise flatten (focus pages, short landscape, sticky tabs). */
   .cm--focus{padding-top:max(28px,var(--safe-top,0px))}
   @media (orientation:landscape) and (max-height:500px){
-    .cm{padding-top:max(10px,var(--safe-top,0px));padding-bottom:calc(40px + var(--safe-bottom,0px))}
+    .cm{padding-top:max(10px,var(--safe-top,0px));padding-bottom:40px}
     .cm--focus{padding-top:max(14px,var(--safe-top,0px))}
   }
   @media (max-width:640px){.cm__tabs{top:var(--safe-top,0px)}:global(.cm [id]){scroll-margin-top:calc(56px + var(--safe-top,0px))}}
@@ -1231,8 +1213,9 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
        16px input rule on tablet; restate at the source scope.
        Account menu can never run past the viewport (Sign out
        was cut off in short landscape). */
+    .cm__tabs{position:sticky;top:var(--safe-top,0px);z-index:var(--cm-z-sticky);background:var(--color-bg,#fbf9f5)}
     .cm__search input{font-size:16px}
-    .cm__me-menu{max-height:calc(100dvh - 76px);overflow-y:auto;overscroll-behavior:contain}
+    .cm__me-menu{max-height:calc(var(--vvh,100dvh) - 76px);overflow-y:auto;overscroll-behavior:contain}
   }
   @media (min-width:641px) and (max-width:1024px){
     /* Tablet cap: reading surfaces (feed/members/leaderboard and
@@ -1260,79 +1243,25 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm__tabs{position:sticky;top:var(--safe-top,0px);z-index:var(--cm-z-sticky);
       background:var(--color-bg,#fbf9f5);margin-inline:-20px;padding-inline:20px;scroll-padding-inline:20px}
     .cm__tab{min-height:44px}
-    .cm__me-menu{max-height:calc(100dvh - 64px)}
+    .cm__me-menu{max-height:calc(var(--vvh,100dvh) - 64px)}
   }
 
   @media(max-width:1024px){
     :global(.cm dialog.cm__post-modal){left:0;right:0;top:auto;bottom:var(--kb-inset,0px);translate:none}
   }
 
-  /* Mobile modal two classes (contract refine §3, Henry 2026-12-16):
-     ONE geometry owner for every community dialog on phone (and short
-     landscape, same treatment). Work dialogs (post, composer,
-     fullscreen 100dvw x var(--vvh), radius 0, no gap/background --
-     safe-area becomes header/footer padding inside, close X sits in
-     the header, never floating over a backdrop strip. Short decisions
-     (confirm, delete, profile, points), the report picker, and the
-     gate are bottom sheets hugging their content. !important because
-     per-surface/inline dialog styles must not re-center, shrink, or
-     full-screen either class. Desktop/tablet geometry untouched. */
+  /* Dialog sheet/work geometry: one owner, DIALOG_SHEET_CSS in
+     dialog.ts (cm-sheet/cm-work classes). What stays here is shell
+     surface detail inside the fullscreen work dialogs. */
   @media (max-width:640px), (orientation:landscape) and (max-height:500px){
-    /* Sheet class (default): hug content, backdrop strip visible. */
-    :global(.cm dialog){
-      left:0 !important;right:0 !important;bottom:var(--kb-inset,0px) !important;top:auto !important;
-      translate:none !important;margin:0 !important;
-      width:100dvw !important;max-width:100dvw !important;height:fit-content !important;
-      max-height:calc(var(--vvh,100dvh) - max(12px,var(--safe-top,0px))) !important;
-      border-radius:16px 16px 0 0 !important;
-    }
-    :global(.cm dialog:not(.gate-modal):not([aria-label="Report content"]):not(.cm__post-modal):not(.composer-dialog):not(.cm__settings):not(.event-modal):not(.event-editor):not(.cm-window)){
-      padding-bottom:max(24px,calc(12px + var(--safe-bottom,0px))) !important;
-    }
-    /* Work class: fullscreen, zero gap, opaque surface. */
-    :global(.cm dialog.cm__post-modal),:global(.cm dialog.composer-dialog),
-    :global(.cm dialog.cm__settings),:global(.cm dialog.event-modal),
-    :global(.cm dialog.event-editor),:global(.cm dialog.cm-window){
-      top:0 !important;bottom:0 !important;
-      width:100dvw !important;max-width:100dvw !important;
-      height:var(--vvh,100dvh) !important;max-height:var(--vvh,100dvh) !important;
-      border:0 !important;border-radius:0 !important;
-      padding-bottom:0 !important;
-    }
-    /* Post modal: dialog itself never scrolls; #cm-post-content is
-       the ONE scroll owner (nested dialog+content scrolling made
-       touch scroll stick and hide content on phone). */
-    :global(.cm dialog.cm__post-modal){overflow:hidden !important}
+    /* Post modal: #cm-post-content is the ONE scroll owner (nested
+       dialog+content scrolling made touch scroll stick on phone). */
     #cm-post-content{overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}
     /* Settings fills the screen: nav pinned, body scrolls the rest. */
-    :global(.cm dialog.cm__settings[open]){display:flex !important;flex-direction:column}
     .cm__settings-nav{padding-top:max(18px,var(--safe-top,0px));flex:none}
     .cm__settings-body{flex:1 1 auto;min-height:0;max-height:none}
     /* Close X inside the fullscreen header area, clear of the notch. */
     .cm__dialog-x{top:max(10px,var(--safe-top,0px));right:max(12px,var(--safe-right,0px))}
     .cm__dialog-x--outside{top:max(10px,var(--safe-top,0px));right:max(10px,var(--safe-right,0px));box-shadow:none}
-    :global(.cm .composer-dialog__head){padding-top:max(18px,var(--safe-top,0px)) !important}
-    :global(.cm .event-modal__close){top:max(12px,var(--safe-top,0px)) !important}
-    :global(.cm dialog.event-editor){padding-top:max(24px,var(--safe-top,0px)) !important;padding-bottom:max(24px,calc(12px + var(--safe-bottom,0px))) !important}
-    :global(.cm .event-modal__foot){padding-bottom:max(24px,calc(12px + var(--safe-bottom,0px))) !important}
-    /* Report picker sheet: cap ~85% of visible height, list scrolls
-       inside, Cancel sticky at the sheet bottom. */
-    :global(.cm dialog[aria-label="Report content"]){
-      max-height:calc(var(--vvh,100dvh)*.85) !important;
-    }
-    :global(.cm dialog[aria-label="Report content"] > button:last-child){
-      position:sticky;bottom:0;width:100%;min-height:52px !important;
-      background:var(--color-bg,#fbf9f5);
-      padding-bottom:max(12px,var(--safe-bottom,0px)) !important;
-    }
-    /* Gate sheet: cover cut to a short banner so the CTA (sticky
-       foot) is always visible without scrolling. */
-    :global(.cm .gate-modal__cover){height:150px;overflow:hidden}
-    :global(.cm .gate-modal__cover img){height:100% !important;object-fit:cover !important}
-    /* Delete confirm sheet: stacked full-width buttons, danger on
-       top, Cancel quiet below (same order as confirm-dialog). */
-    :global(.cm .delete-dialog__row){flex-direction:column !important}
-    :global(.cm .delete-dialog__row button){width:100%;min-height:52px !important}
-    :global(.cm .delete-dialog__danger){order:-1}
   }
 </style>

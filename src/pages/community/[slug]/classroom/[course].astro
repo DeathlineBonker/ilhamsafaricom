@@ -269,6 +269,8 @@ const groups = [
 
 <script>
   import { api } from "../../../../../plugins/community/src/member-api";
+  import { pushEscape } from "../../../../../plugins/community/src/escape-stack";
+  import { wireMenuLayer } from "../../../../../plugins/community/src/menu-position";
   // Outline: one aside, two modes. <=1024px CSS makes it a fixed drawer
   // (closed by default, pure CSS); above that it is a sticky sidebar the
   // toggle collapses fully, persisted in localStorage. CSS owns the
@@ -284,6 +286,7 @@ const groups = [
   const drawerMode = () => !!outlinePanel && getComputedStyle(outlinePanel).position === "fixed";
   const drawerOpen = () => !!courseRoot?.hasAttribute("data-outline-open");
   let lockedScroll: { html: string; body: string } | null = null;
+  let popDrawerEscape: (() => void) | null = null;
   const setInert = (on: boolean) => {
     document.querySelectorAll<HTMLElement>("[data-coursebar], [data-lesson-section]")
       .forEach((el) => { (el as HTMLElement & { inert: boolean }).inert = on; });
@@ -303,6 +306,9 @@ const groups = [
     document.body.style.overflow = "hidden";
     outlineClose?.focus();
     setInert(true);
+    // Drawer is a popup layer: Escape via the one stack.
+    popDrawerEscape?.();
+    popDrawerEscape = pushEscape(() => { if (drawerOpen()) closeDrawer(); });
     syncToggle();
   };
   const closeDrawer = (returnFocus = true) => {
@@ -316,6 +322,7 @@ const groups = [
       document.body.style.overflow = lockedScroll.body;
       lockedScroll = null;
     }
+    popDrawerEscape?.(); popDrawerEscape = null;
     if (returnFocus) outlineToggle?.focus();
     syncToggle();
   };
@@ -332,14 +339,7 @@ const groups = [
   outlineBackdrop?.addEventListener("click", () => closeDrawer());
   outlineClose?.addEventListener("click", () => closeDrawer());
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      if (drawerOpen()) { closeDrawer(); return; }
-      if (staffMenu?.open) {
-        staffMenu.open = false;
-        staffMenu.querySelector<HTMLElement>("summary")?.focus();
-      }
-      return;
-    }
+    // Escape: drawer + staff menu register on the one stack.
     // Focus trap while the drawer is open (rest of page is inert).
     if (e.key !== "Tab" || !drawerOpen() || !outlinePanel) return;
     const focusable = [...outlinePanel.querySelectorAll<HTMLElement>(
@@ -352,10 +352,15 @@ const groups = [
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     else if (!outlinePanel.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
   });
-  // Staff menu closes on outside click (it lives in the sticky bar now,
-  // so a menu left open would follow the scroll).
-  document.addEventListener("click", (e) => {
-    if (staffMenu?.open && !staffMenu.contains(e.target as Node)) staffMenu.open = false;
+  // Staff menu: one menu wiring (outside click / Escape).
+  let unwireStaff: (() => void) | null = null;
+  staffMenu?.addEventListener("toggle", () => {
+    if (staffMenu.open) {
+      unwireStaff?.();
+      unwireStaff = wireMenuLayer({ root: staffMenu, isOpen: () => staffMenu.open,
+        onClose: () => { staffMenu.open = false; },
+        focusOnEscape: staffMenu.querySelector<HTMLElement>("summary") });
+    } else { unwireStaff?.(); unwireStaff = null; }
   });
   // Leaving drawer mode (rotate/resize past the breakpoint) while open:
   // drop backdrop/inert/scroll-lock; the desktop collapse choice is kept.
@@ -429,7 +434,7 @@ const groups = [
   .locked a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; margin-top: 12px; padding: 10px 22px; border-radius: 8px; background: var(--color-highlight); color: #1c1a18; font-weight: 750; font-size: 13px; text-decoration: none; }
   /* Sticky course bar: back and outline toggle at opposite ends, so
      they can never overlap; title truncates between them. */
-  .coursebar { position: sticky; top: 8px; z-index: var(--z-sticky, 30); display: flex; align-items: center; gap: 10px; min-height: 56px; box-sizing: border-box; margin-bottom: 16px; padding: 6px 8px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; background: var(--color-surface); box-shadow: 0 6px 20px rgb(0 0 0 / 0.06); }
+  .coursebar { position: sticky; top: max(8px, env(safe-area-inset-top, 0px)); z-index: var(--z-sticky, 30); display: flex; align-items: center; gap: 10px; min-height: 56px; box-sizing: border-box; margin-bottom: 16px; padding: 6px 8px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; background: var(--color-surface); box-shadow: 0 6px 20px rgb(0 0 0 / 0.06); }
   .coursebar :global(.back-btn) { flex: none; }
   .coursebar__title { flex: 1; min-width: 0; }
   .coursebar__title strong, .coursebar__title small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -467,7 +472,7 @@ const groups = [
   @media (max-width: 1024px) {
     .layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
     .course[data-outline-collapsed] .side { display: block; }
-    .side { position: fixed; top: 0; bottom: 0; left: 0; z-index: var(--z-drawer, 55); width: min(320px, 86vw); max-height: none; padding: 16px; padding-top: max(16px, env(safe-area-inset-top)); padding-left: max(16px, env(safe-area-inset-left)); background: var(--color-surface); box-shadow: 16px 0 40px rgb(0 0 0 / 0.18); transform: translateX(-105%); visibility: hidden; transition: transform 240ms ease, visibility 0s linear 240ms; }
+    .side { position: fixed; top: 0; bottom: 0; left: 0; z-index: var(--z-drawer, 55); width: min(320px, 86vw); max-height: none; padding: 16px; padding-top: max(16px, env(safe-area-inset-top)); padding-left: max(16px, env(safe-area-inset-left)); padding-bottom: max(16px, env(safe-area-inset-bottom)); background: var(--color-surface); box-shadow: 16px 0 40px rgb(0 0 0 / 0.18); transform: translateX(-105%); visibility: hidden; transition: transform 240ms ease, visibility 0s linear 240ms; }
     .course[data-outline-open] .side { transform: none; visibility: visible; transition: transform 240ms ease; }
     .outline-backdrop { display: block; position: fixed; inset: 0; z-index: calc(var(--z-drawer, 55) - 1); border: 0; padding: 0; background: var(--scrim); opacity: 0; visibility: hidden; transition: opacity 240ms ease, visibility 0s linear 240ms; cursor: pointer; }
     .course[data-outline-open] .outline-backdrop { opacity: 1; visibility: visible; transition: opacity 240ms ease; }

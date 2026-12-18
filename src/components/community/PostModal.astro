@@ -129,20 +129,12 @@ const date = displayDate(post.created_at);
     <p class="meta" role="note">{commentReadOnlyNote.text}{commentReadOnlyNote.href && <> <a href={commentReadOnlyNote.href}>{commentReadOnlyNote.link}</a></>}</p>
   )}
   {!postLocked && <CommentThread comments={comments} canComment={canComment} commentLock={commentLock} postId={post.id} postSlug={post.slug ?? post.id} totalComments={commentPage.totalComments} totalThreads={commentPage.total} shownThreads={comments.filter((c) => !c.parent_id).length} hasMore={commentPage.hasMore} commentLimit={commentLimit} commentsPage={COMMENTS_PAGE} highlightCommentId={commentId} viewerName={user?.name ?? ""} viewerAvatarUrl={(user as { avatarUrl?: string | null } | null)?.avatarUrl ?? null} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={viewerIsOwner} postAuthorId={post.author_id} mentionNames={mentionNames} />}
-  <dialog id="delete-dialog" class="delete-dialog" aria-label="Delete this post?">
-    <p><strong>Delete this post?</strong></p>
-    <p class="meta">This cannot be undone.</p>
-    <form method="dialog" class="delete-dialog__row">
-      <button value="cancel">Cancel</button>
-      <button value="delete" class="delete-dialog__danger">Delete post</button>
-    </form>
-  </dialog>
 </div>
 
 <script>
-  import { clearMenuPosition, placeMenu } from "../../../plugins/community/src/menu-position";
+  import { clearMenuPosition, placeMenu, wireMenuLayer } from "../../../plugins/community/src/menu-position";
   import { actionFeedback, reportWithReason, runOptimistic, syncPostLike, syncPostPin } from "../../../plugins/community/src/postcard-actions";
-  import { pushEscape } from "../../../plugins/community/src/escape-stack";
+  import { closeDialog } from "../../../plugins/community/src/dialog";
   import { api as memberApi, feedApi } from "../../../plugins/community/src/member-api";
   // Perf Stage A: delegated once. Fragment scripts load a single time;
   // document listeners serve every post opened afterwards, so opening
@@ -152,7 +144,7 @@ const date = displayDate(post.created_at);
     w.__cmPostModalBound = true;
     const invalidate = () => document.dispatchEvent(new CustomEvent("cm:post-invalidate"));
     const api = feedApi;
-    let popMenuEscape: (() => void) | null = null;
+    let unwireMenu: (() => void) | null = null;
     document.addEventListener("toggle", (e) => {
       const menu = e.target as HTMLDetailsElement;
       if (!menu.classList?.contains("post-menu")) return;
@@ -161,20 +153,16 @@ const date = displayDate(post.created_at);
       if (!pop || !summary) return;
       if (menu.open) {
         placeMenu(summary, pop, "start");
-        // D3: layered Escape via the one stack — menu first, the
-        // native dialog cancel (modal close) only on the next press.
-        popMenuEscape?.();
-        popMenuEscape = pushEscape(() => {
-          if (!menu.open) return false;
-          menu.open = false;
-          summary.focus();
-        });
-      } else { clearMenuPosition(pop); popMenuEscape?.(); popMenuEscape = null; }
+        // One menu wiring: outside click / Escape (menu first, the
+        // post modal only on the next press) / scroll-resize.
+        unwireMenu?.();
+        unwireMenu = wireMenuLayer({ root: menu, isOpen: () => menu.open,
+          onClose: () => { menu.open = false; },
+          closeOnScrollResize: true, focusOnEscape: summary });
+      } else { clearMenuPosition(pop); unwireMenu?.(); unwireMenu = null; }
     }, true);
     document.addEventListener("click", async (e) => {
       const target = e.target as HTMLElement;
-      const menu = document.querySelector<HTMLDetailsElement>(".cm-postmodal-content .post-menu");
-      if (menu?.open && !menu.contains(target)) menu.open = false;
       const modBtn = target.closest<HTMLButtonElement>("[data-mod]");
       if (modBtn && !modBtn.disabled) {
         const bar = modBtn.closest<HTMLElement>(".pending-bar");
@@ -246,20 +234,15 @@ const date = displayDate(post.created_at);
       }
       const del = target.closest<HTMLButtonElement>("#delete-post");
       if (del && !del.disabled) {
-        const dlg = document.getElementById("delete-dialog") as HTMLDialogElement | null;
-        const confirmed = await new Promise<boolean>((resolve) => {
-          if (!dlg) return resolve(false);
-          dlg.showModal();
-          dlg.addEventListener("close", () => resolve(dlg.returnValue === "delete"), { once: true });
-        });
-        if (!confirmed) return;
+        const { confirmDialog } = await import("../../../plugins/community/src/confirm-dialog");
+        if (!(await confirmDialog({ title: "Delete this post?", body: "This cannot be undone.", confirmLabel: "Delete post", danger: true }))) return;
         del.disabled = true;
         const res = await api({ action: "delete-post", post_id: del.dataset.post });
         if (res?.ok) {
           invalidate();
           document.querySelectorAll(`[data-delete-post="${del.dataset.post}"]`)
             .forEach((el) => el.closest(".post")?.remove());
-          (document.getElementById("cm-post-modal") as HTMLDialogElement | null)?.close();
+          closeDialog(document.getElementById("cm-post-modal") as HTMLDialogElement | null);
         } else { del.disabled = false; actionFeedback(res, "Delete failed."); }
       }
     });
@@ -291,15 +274,6 @@ const date = displayDate(post.created_at);
         note.hidden = false; note.textContent = "Could not save. Try again.";
       }
       submit.disabled = false;
-    });
-    document.addEventListener("scroll", (e) => {
-      const menu = document.querySelector<HTMLDetailsElement>(".cm-postmodal-content .post-menu");
-      const pop = menu?.querySelector(".post-menu__pop");
-      if (menu?.open && !pop?.contains(e.target as Node)) menu.open = false;
-    }, true);
-    window.addEventListener("resize", () => {
-      const menu = document.querySelector<HTMLDetailsElement>(".cm-postmodal-content .post-menu");
-      if (menu?.open) menu.open = false;
     });
   }
   // Direct-link / ?edit=1 first paint (fragment open handles edit too).

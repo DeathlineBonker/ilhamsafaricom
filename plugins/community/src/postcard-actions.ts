@@ -3,8 +3,8 @@
 // so every card menu behaves the same, pinned or not.
 import { COMMUNITY_PATH } from "./constants";
 import { api } from "./member-api";
-import { clearMenuPosition, placeMenu } from "./menu-position";
-import { pushEscape } from "./escape-stack";
+import { clearMenuPosition, placeMenu, wireMenuLayer } from "./menu-position";
+import { closeDialog, openDialog } from "./dialog";
 import { showToast } from "./toast";
 async function postAction(body: Record<string, unknown>): Promise<Response | null> {
   // Explicit timeout (member-api also defaults one): a hung like
@@ -46,8 +46,8 @@ export const REPORT_REASON_OPTIONS: [string, string][] = [
 export function pickReportReason(): Promise<string | null> {
   return new Promise((resolve) => {
     const dialog = document.createElement("dialog");
+    dialog.className = "cm-report cm-sheet";
     dialog.setAttribute("aria-label", "Report content");
-    dialog.style.cssText = "height:fit-content;max-height:calc(100dvh - 32px);overflow-y:auto;box-sizing:border-box;border:1px solid rgb(0 0 0/.15);border-radius:16px;padding:20px;max-width:min(400px,calc(100vw - 32px));width:100%";
     const title = document.createElement("h3");
     title.textContent = "Report to moderators";
     title.style.cssText = "margin:0 0 6px;font-size:17px";
@@ -55,23 +55,25 @@ export function pickReportReason(): Promise<string | null> {
     sub.textContent = "Why are you reporting this?";
     sub.style.cssText = "margin:0 0 14px;font-size:14px;opacity:.7";
     dialog.appendChild(title); dialog.appendChild(sub);
+    const done = (value: string | null) => { closeDialog(dialog); dialog.remove(); resolve(value); };
     const list = document.createElement("div");
     list.style.cssText = "display:flex;flex-direction:column;gap:8px";
     for (const [value, label] of REPORT_REASON_OPTIONS) {
       const btn = document.createElement("button");
       btn.type = "button"; btn.textContent = label;
       btn.style.cssText = "min-height:44px;text-align:left;padding:10px 14px;border-radius:10px;border:1px solid rgb(0 0 0/.15);background:transparent;font:inherit;cursor:pointer";
-      btn.addEventListener("click", () => { dialog.close(); dialog.remove(); resolve(value); });
+      btn.addEventListener("click", () => done(value));
       list.appendChild(btn);
     }
     const cancel = document.createElement("button");
     cancel.type = "button"; cancel.textContent = "Cancel";
     cancel.style.cssText = "min-height:44px;margin-top:12px;padding:10px 14px;border:0;background:transparent;font:inherit;font-weight:650;cursor:pointer";
-    cancel.addEventListener("click", () => { dialog.close(); dialog.remove(); resolve(null); });
+    cancel.addEventListener("click", () => done(null));
     dialog.appendChild(list); dialog.appendChild(cancel);
-    dialog.addEventListener("cancel", () => { dialog.remove(); resolve(null); });
     (document.querySelector(".cm") ?? document.body).appendChild(dialog);
-    dialog.showModal();
+    // One dialog wiring: Escape/backdrop = cancel (veto default
+    // close so done resolves exactly once).
+    openDialog(dialog, { onRequestClose: () => { done(null); return false; } });
   });
 }
 
@@ -197,18 +199,16 @@ export function initPostCardActions(): void {
       else clearMenuPosition(pop);
     });
   });
-  document.addEventListener("click", () => closeAll());
-  // D3: Escape via the one stack; decline when no card menu is open so
-  // a dialog above/below keeps its native cancel.
-  pushEscape(() => {
-    if (!document.querySelector(".post__menu-pop:not([hidden])")) return false;
-    closeAll();
+  // One menu wiring (wireMenuLayer): outside click / Escape /
+  // scroll-resize close; declines Escape when no card menu is open
+  // so a dialog above/below keeps its own layer.
+  wireMenuLayer({
+    isOpen: () => !!document.querySelector(".post__menu-pop:not([hidden])"),
+    isOutside: (t) => !(t as HTMLElement).closest?.(".post__menu-pop"),
+    onClose: () => closeAll(),
+    closeOnScrollResize: true,
+    closeOnInsideClick: true,
   });
-  // A fixed menu must not detach from its trigger on scroll/resize.
-  document.addEventListener("scroll", (e) => {
-    if (!(e.target as HTMLElement)?.closest?.(".post__menu-pop")) closeAll();
-  }, true);
-  window.addEventListener("resize", () => closeAll());
   document.querySelectorAll("[data-pin-post]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const el = btn as HTMLButtonElement;

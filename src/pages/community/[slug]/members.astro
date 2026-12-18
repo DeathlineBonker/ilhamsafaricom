@@ -106,7 +106,7 @@ const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner });
     const level = levelForPoints(m.points);
     const toNext = pointsToNextLevel(m.points);
     return (
-      <dialog class="profile" id={`member-${m.user_id}`} aria-label={m.display_name || "Member"}>
+      <dialog class="profile cm-sheet" id={`member-${m.user_id}`} aria-label={m.display_name || "Member"}>
         <form method="dialog"><button class="profile__close" aria-label="Close">✕</button></form>
         <span class="profile__avatar"><Avatar name={m.display_name} avatarUrl={m.avatar_url} size={72} level={level} /></span>
         <h2>{m.display_name || "Member"}{m.is_owner === 1 && <span title="Owner"> 👑</span>}</h2>
@@ -153,11 +153,11 @@ const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner });
 
 <script>
   import { api } from "../../../../plugins/community/src/member-api";
+  import { openDialog } from "../../../../plugins/community/src/dialog";
   document.querySelectorAll("[data-member]").forEach((el) => {
     el.addEventListener("click", () => {
       const dlg = document.getElementById(`member-${(el as HTMLElement).dataset.member}`) as HTMLDialogElement | null;
-      dlg?.showModal();
-      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+      if (dlg) openDialog(dlg, { returnFocus: el as HTMLElement });
     });
   });
   document.querySelectorAll("[data-tier-assign]").forEach((el) => {
