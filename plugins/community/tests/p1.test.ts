@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
-  inviteRedeemAllowed, questWithdrawAllowed, safeErrorMessage,
+  inviteRedeemAllowed, safeErrorMessage,
 } from "../src/rules";
 import { mediaAccessAllowed, mediaHeaders } from "../src/media/registry";
 import { clientIp, RATE_LIMITS } from "../src/ratelimit";
@@ -54,12 +54,6 @@ describe("P1-8 invite redeem + code", () => {
 });
 
 describe("P1-9 quest withdraw", () => {
-  test("owner + pending only", () => {
-    expect(questWithdrawAllowed({ user_id: "u1", status: "pending" }, "u1")).toBe(true);
-    expect(questWithdrawAllowed({ user_id: "u1", status: "approved" }, "u1")).toBe(false);
-    expect(questWithdrawAllowed({ user_id: "u1", status: "pending" }, "u2")).toBe(false);
-    expect(questWithdrawAllowed(null, "u1")).toBe(false);
-  });
   test("review claim + withdraw are atomic guarded writes; points snapshot", () => {
     const g = src("plugins/community/src/gamification.ts");
     expect(g).toContain("WHERE id = ? AND status = 'pending'");

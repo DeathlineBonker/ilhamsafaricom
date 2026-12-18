@@ -1,6 +1,6 @@
 // @ts-ignore bun:test types not installed
 import { describe, expect, test } from "bun:test";
-import { robotsFor, robotsTxt, communityJsonLd, cacheControlFor, llmsTxt, postJsonLd, feedJsonLd, DISCOVERY_CACHE_CONTROL, AI_CRAWLERS } from "../src/seo";
+import { robotsFor, robotsTxt, communityJsonLd, cacheControlFor, llmsTxt, feedJsonLd, DISCOVERY_CACHE_CONTROL, AI_CRAWLERS } from "../src/seo";
 
 describe("seo visibility", () => {
   test("public indexable has no robots restriction", () => {
@@ -56,10 +56,7 @@ describe("AEO/GEO discovery", () => {
     const priv = llmsTxt("https://x.com", { ...c, visibility: "private" }, [{ title: "Hello", url: "https://x.com/community/sdq/feed/1" }]);
     expect(priv).not.toContain("SDQ"); expect(priv).not.toContain("/community/");
   });
-  test("post/feed json-ld carry discussion signals", () => {
-    const post = postJsonLd({ title: "T", body: "a\n b", url: "https://x.com/p", author: "A", datePublished: "2026-01-01", commentCount: 3, likeCount: 2 });
-    expect(post["@type"]).toBe("DiscussionForumPosting");
-    expect(post.commentCount).toBe(3); expect(post.text).toBe("a b");
+  test("feed json-ld carries discussion signals", () => {
     const feed = feedJsonLd({ name: "SDQ", description: "d", url: "https://x.com/community/sdq", posts: [{ title: "T", url: "https://x.com/p" }] });
     expect((feed.mainEntity as { numberOfItems: number }).numberOfItems).toBe(1);
   });

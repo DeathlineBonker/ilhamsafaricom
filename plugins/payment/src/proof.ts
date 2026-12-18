@@ -35,10 +35,6 @@ export function isProofKey(key: string): boolean {
     && KEY_RE.test(key.slice(key.lastIndexOf("/") + 1))
     && !key.includes("..");
 }
-export function isLegacyProofKey(key: string): boolean {
-  return key.startsWith(LEGACY_PROOF_PREFIX);
-}
-
 /** Canonical stored/served URL for a proof key (host route forwards to
  *  handlePaymentRequest, which authorizes before serving bytes). */
 export function proofUrlForKey(key: string): string {

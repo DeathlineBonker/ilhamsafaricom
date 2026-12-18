@@ -130,8 +130,8 @@ export async function resolveCallerIdentity(input: {
 }
 
 /** Resolve the caller from ctx.user only. Host role is the authority
- *  truth; the mirrored staff_role column never raises it (a downgraded
- *  host role must lose staff/admin immediately, mirror or not).
+ *  truth; no mirror raises it (a downgraded host role must
+ *  lose staff/admin immediately).
  *  Identity comes only from the host; never from tool input. */
 export async function resolveCaller(ctx: any): Promise<Caller> {
   const user = ctx?.user;

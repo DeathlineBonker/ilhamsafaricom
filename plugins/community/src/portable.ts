@@ -31,8 +31,6 @@
 import { MEDIA_PATH_RE } from "./richtext";
 import { legacyToMedia, MEDIA_KINDS, MEDIA_LIMITS, type MediaBlock } from "./media/model";
 import { recognizeEmbed, renderMediaHtml, renderMediaEmailHtml, mediaPreview, mediaPlain, isSafeMediaSrc, kindFromSrc } from "./media/registry";
-export type PortableMediaBlock = MediaBlock;
-
 export type PortableProfile = "member" | "admin" | "lesson";
 export type PortableStyle = "normal" | "h2" | "h3" | "blockquote";
 export type PortableListItem = "bullet" | "number" | "task";
@@ -118,7 +116,6 @@ const MAX_LABEL = 200;
 const MAX_ID = 128;
 const MAX_ALT = 300;
 const KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const VIDEO_ID_RE = /^[\w-]{11}$/;
 const CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
 // ---------------------------------------------------------------------------
@@ -1626,17 +1623,6 @@ export function verifyPortableBackfill(
     if (report.problemIds.length < 50) report.problemIds.push(row.id);
   }
   return report;
-}
-
-/** Parse + validate stored PT JSON; null when absent/invalid. */
-export function parsePortableJsonForProfile(
-  ptJson: string | null | undefined, profile: PortableProfile = "lesson",
-): PortableText | null {
-  if (!ptJson || !ptJson.trim()) return null;
-  try {
-    const v = validatePortableText(JSON.parse(ptJson), profile);
-    return v.ok ? v.value : null;
-  } catch { return null; }
 }
 
 // ---------------------------------------------------------------------------

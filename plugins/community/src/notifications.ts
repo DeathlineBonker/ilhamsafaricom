@@ -78,7 +78,6 @@ export async function markAllRead(userId: string): Promise<{ ok: true }> {
 export const REPORT_REASONS = [
   "spam", "harassment", "hate", "sexual", "violence", "misinformation", "other",
 ] as const;
-export type ReportReason = (typeof REPORT_REASONS)[number];
 export const AUTO_HIDE_WEIGHT = 5;
 
 /** Pure: reporter weight. Staff report alone can auto-hide; trusted and
@@ -125,8 +124,8 @@ export async function reportContent(
   if (target.author_id === reporter.id) throw new Error("You cannot report your own content");
   const [existing, me] = await Promise.all([existingP, meP]);
   if (existing) return { ok: true, already: true };
-  // Kontrak D: live reporter role only — never max() with the
-  // staff_role mirror (a downgraded staff kept auto-hide weight).
+  // Kontrak D: live reporter role only — never max() with a
+  // mirror (a downgraded staff kept auto-hide weight).
   const weight = reportWeight({
     role: reporter.role ?? 0,
     trusted: me?.trusted === 1, points: me?.points_total ?? 0,
@@ -169,12 +168,3 @@ export async function reportContent(
   return { ok: true, auto_hidden: autoHidden };
 }
 
-export async function openReportCount(): Promise<number> {
-  try {
-    const db = await getDb();
-    const row = await db.prepare(
-      "SELECT COUNT(*) AS n FROM community_reports WHERE community_id = ? AND status = 'open'",
-    ).bind(COMMUNITY_ID).first<{ n: number }>();
-    return row?.n ?? 0;
-  } catch { return 0; }
-}

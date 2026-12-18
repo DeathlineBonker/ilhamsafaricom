@@ -1,7 +1,7 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import { checkSpam, countLinks } from "../src/spam";
-import { isOrphan, mediaKey } from "../src/uploads";
+import { isOrphan } from "../src/uploads";
 
 describe("checkSpam", () => {
   const now = new Date("2026-12-12T00:00:00Z");
@@ -30,9 +30,5 @@ describe("orphan cleanup", () => {
   test("grace period protects fresh uploads", () => {
     expect(isOrphan("community/a.png", new Set(), new Date("2026-12-11"), now)).toBe(false);
     expect(isOrphan("community/a.png", new Set(), new Date("2026-11-01"), now)).toBe(true);
-  });
-  test("mediaKey extracts", () => {
-    expect(mediaKey("/api/community/media/community/x.png")).toBe("community/x.png");
-    expect(mediaKey("https://example.com/x.png")).toBeNull();
   });
 });

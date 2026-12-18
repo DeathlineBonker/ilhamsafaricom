@@ -78,11 +78,6 @@ export const BUSINESS_SETTING_FIELDS = [
   "referral_enabled", "referral_reward_days",
   "broadcast_min_interval_hours",
 ] as const;
-export const OPERATIONAL_SETTING_FIELDS = [
-  "raid_mode", "watched_words",
-  "automod_enabled", "automod_blocked_domains",
-  "automod_hold_shorteners", "automod_mention_limit",
-] as const;
 
 /** Business fields whose submitted value differs from current.
  *  Resending the saved value (the settings form always does) is not
@@ -138,8 +133,7 @@ export function banLimitDays(a: ActorContext, requested?: number | null): number
 }
 
 /** Who is protected from a ban/remove/sanction by this actor
- *  (Kontrak D §9.3), by LIVE authority — never the staff_role
- *  mirror: non-owner staff+ cannot touch live team (staff+);
+ *  (Kontrak D §9.3), by LIVE authority — never a mirror: non-owner staff+ cannot touch live team (staff+);
  *  moderators additionally cannot touch other moderators. The
  *  owner may act on anyone except the owner themself (callers
  *  already refuse owner/self targets). */
@@ -202,9 +196,8 @@ export async function actorContext(
   ]);
   return {
     userId,
-    // Host role is the authority truth. The mirrored staff_role
-    // column is display-only (Kontrak D); taking max(host, mirror)
-    // kept granting staff/admin after a downgrade. Callers pass the
+    // Host role is the authority truth (Kontrak D); a stale
+    // mirror kept granting staff/admin after a downgrade. Callers pass the
     // live effective role.
     role,
     isOwner: isOwnerPerson(userId, ownerId),
@@ -276,14 +269,6 @@ export const SANCTION_DURATIONS: Record<SanctionKind, (number | null)[]> = {
   mute: [1, 24, 168],
   timeout: [1, 24, 168],
 };
-
-/** Pure: is a sanction row active at `now`? */
-export function sanctionActive(
-  s: { expires_at: string | null; revoked_at: string | null }, now = new Date(),
-): boolean {
-  if (s.revoked_at) return false;
-  return !s.expires_at || new Date(s.expires_at).getTime() > now.getTime();
-}
 
 export async function activeSanctions(userId: string) {
   const db = await getDb();

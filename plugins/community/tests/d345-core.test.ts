@@ -1,7 +1,6 @@
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { escapeDepth, pushEscape } from "../src/escape-stack";
 import {
   draftKey, loadJsonDraft, pruneDrafts, saveJsonDraft, type DraftStorage,
 } from "../src/editor-drafts";
@@ -10,16 +9,6 @@ const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 const src = (p: string) => read(`../../../${p}`);
 
 describe("D3 escape stack one owner", () => {
-  test("register/unregister keeps depth; layers stack in order", () => {
-    const base = escapeDepth();
-    const popA = pushEscape(() => {});
-    const popB = pushEscape(() => {});
-    expect(escapeDepth()).toBe(base + 2);
-    popB(); popB(); // idempotent
-    expect(escapeDepth()).toBe(base + 1);
-    popA();
-    expect(escapeDepth()).toBe(base);
-  });
   test("menus/dialogs register instead of own keydown listeners", () => {
     for (const p of [
       "plugins/community/src/postcard-actions.ts",

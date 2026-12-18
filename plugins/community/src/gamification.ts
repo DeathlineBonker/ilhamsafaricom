@@ -424,16 +424,6 @@ export async function reviewSubmission(
   return { id: submissionId, status: decision };
 }
 
-/** Total points for one member (self card, even outside top 10). */
-export async function memberPoints(userId: string): Promise<number> {
-  const db = await getDb();
-  const row = await db.prepare(
-    `SELECT points_total AS points FROM community_memberships
-     WHERE user_id = ? AND community_id = ?`,
-  ).bind(userId, COMMUNITY_ID).first<{ points: number }>();
-  return row?.points ?? 0;
-}
-
 /** % of active members at each level 1-9 (Skool ladder). Kontrak B:
  *  bucketed in SQL by LEVEL_THRESHOLDS (one row per level) instead
  *  of reading every member's points into JS; shared-cached 300s. */

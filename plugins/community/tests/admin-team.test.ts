@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   banLimitDays, canExportPii, canModerateCategory, isAdminActor,
-  isModeratorActor, isStaffActor, sanctionActive, SANCTION_DURATIONS,
+  isModeratorActor, isStaffActor, SANCTION_DURATIONS,
   MODERATOR_BAN_MAX_DAYS, type ActorContext,
 } from "../src/admin-team";
 import { SCHEMA_VERSION } from "../src/schema";
@@ -62,13 +62,6 @@ describe("Contract 3 admin team & audit", () => {
     expect(SANCTION_DURATIONS.timeout).toEqual([1, 24, 168]);
   });
 
-  test("sanctionActive: revoked/expired inactive, open-ended active", () => {
-    const now = new Date("2026-12-15T00:00:00Z");
-    expect(sanctionActive({ expires_at: null, revoked_at: null }, now)).toBe(true);
-    expect(sanctionActive({ expires_at: "2026-12-16T00:00:00Z", revoked_at: null }, now)).toBe(true);
-    expect(sanctionActive({ expires_at: "2026-12-14T00:00:00Z", revoked_at: null }, now)).toBe(false);
-    expect(sanctionActive({ expires_at: null, revoked_at: "2026-12-14T00:00:00Z" }, now)).toBe(false);
-  });
 
   test("input schemas carry reason + sanction/moderator/restore actions", () => {
     const m = membersInputSchema.parse({

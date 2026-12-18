@@ -1,7 +1,7 @@
 // @ts-ignore bun:test types are not installed in this repo
 import { describe, expect, test } from "bun:test";
 import {
-  actionLevelAllowed, directoryRoleLabel, isDirectoryAdmin, levelForPoints,
+  actionLevelAllowed, directoryRoleLabel, levelForPoints,
   levelGateMessage, levelProgress, levelTitle, normalizeMinLevel,
   pointsToLevel, pointsToNextLevel, questInputSchema, safeErrorMessage,
   summarizeUnlocks,
@@ -44,11 +44,6 @@ describe("directory admin label (Skool parity B)", () => {
     expect(directoryRoleLabel(0, 50)).toBe("(Admin)");
     expect(directoryRoleLabel(0, 10)).toBeNull();
     expect(directoryRoleLabel(0, 0)).toBeNull();
-  });
-  test("admins filter membership", () => {
-    expect(isDirectoryAdmin(1, 0)).toBe(true);
-    expect(isDirectoryAdmin(0, 20)).toBe(true);
-    expect(isDirectoryAdmin(0, 10)).toBe(false);
   });
 });
 

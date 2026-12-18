@@ -17,7 +17,7 @@ import {
 } from "../src/editor-drafts";
 import { cleanPastedHtml } from "../src/editor-paste";
 import {
-  uploadImageWithRetry, uploadImages, validateImageFile,
+  uploadMediaWithRetry, uploadImages, validateImageFile,
 } from "../src/media/upload-client";
 import { publicComment, publicCourse, publicPost } from "../src/mcp/guard";
 import { renderEmail } from "../src/email";
@@ -143,7 +143,7 @@ describe("ED-23 upload validation/retry/multi", () => {
   });
   test("retry then success; server verdict not retried", async () => {
     let calls = 0;
-    const url = await uploadImageWithRetry(file("a.png"), {
+    const url = (await uploadMediaWithRetry(file("a.png"), {
       sleep: async () => {},
       transport: async (_f, onProgress) => {
         calls++;
@@ -151,11 +151,11 @@ describe("ED-23 upload validation/retry/multi", () => {
         if (calls < 3) throw new Error("network");
         return "/api/community/media/community/x.png";
       },
-    });
+    })).url;
     expect(url).toContain("x.png");
     expect(calls).toBe(3);
     let verdictCalls = 0;
-    await expect(uploadImageWithRetry(file("a.png"), {
+    await expect(uploadMediaWithRetry(file("a.png"), {
       sleep: async () => {},
       transport: async () => { verdictCalls++; throw new Error("Daily upload limit reached (20 files / 50 MB)"); },
     })).rejects.toThrow("Daily upload limit");

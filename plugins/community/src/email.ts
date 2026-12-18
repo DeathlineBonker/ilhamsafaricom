@@ -250,7 +250,7 @@ async function activeMembers(excludeUserId?: string): Promise<Recipient[]> {
 async function staffMembers(excludeUserId?: string): Promise<Recipient[]> {
   const db = await getDb();
   // Kontrak D: recipients by LIVE EmDash role (+ explicit owner,
-  // who may hold no staff role), never the staff_role mirror — a
+  // who may hold no staff role), never a mirror — a
   // downgraded staff stops receiving admin alerts at once.
   const ids = new Set(await liveStaffPersonIds(db));
   const ownerId = await currentOwnerId(db).catch(() => null);
@@ -552,14 +552,6 @@ export async function drainOutbox(send: SendFn, limit = DRAIN_BATCH): Promise<{ 
     }
   }
   return { sent, failed, retried };
-}
-
-export async function outboxStats() {
-  const db = await getDb();
-  const rows = await db.prepare(
-    "SELECT status, COUNT(*) AS n FROM community_email_outbox WHERE community_id = ? GROUP BY status",
-  ).bind(COMMUNITY_ID).all<{ status: string; n: number }>();
-  return Object.fromEntries((rows.results ?? []).map((r) => [r.status, r.n]));
 }
 
 /** H-7 / H-1 plan expiry reminders (one active plan): remind on the

@@ -3,7 +3,7 @@
 // catches new kinds, old uploaders never return.
 // @ts-ignore bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import {
   matchesMagicBytes, mediaAccessAllowed, mediaHeaders, parseRange,
   sanitizeDownloadName, uploadAccept, uploadCapBytes, uploadSpecForMime,
@@ -127,5 +127,23 @@ describe("deleted duplicate systems stay dead", () => {
     expect(serve).toContain("parseRange");
     // Gate is checked before serve() processes any range.
     expect(serve.indexOf("mediaAccessAllowed")).toBeLessThan(serve.lastIndexOf("return serve("));
+  });
+});
+
+describe("deletion wave 2 dead code stays dead", () => {
+  test("dead exports and staff_role mirror do not return", () => {
+    const dead = ["parsePortableJsonForProfile","PortableMediaBlock","unregisterApprovalExecutor",
+      "memberPoints","outboxStats","overrideIds","SHORTCUTS","wysiwygOf","OPERATIONAL_SETTING_FIELDS",
+      "openReportCount","ReportReason","GateSetResponse","EffectiveEntitlement","OFFER_DURATIONS",
+      "EMBED_PROVIDERS","isMediaLike","UPLOAD_ACCEPT","isLegacyProofKey","canCancelPaymentOrder",
+      "questWithdrawAllowed","confirmationUsable","truncateTextPreview","truncateTiptapPreview",
+      "isDirectoryAdmin","canChangeCriticalSettings","postJsonLd","movedOrder","mediaKey",
+      "sanctionActive","uploadImageWithRetry","UPLOAD_MAX_STAFF_BYTES","escapeDepth","staff_role"];
+    const roots = ["../src", "../../payment/src", "../../../src"];
+    const walk = (dir: URL): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? walk(new URL(e.name + "/", dir))
+        : /\.(ts|tsx|astro)$/.test(e.name) ? [readFileSync(new URL(e.name, dir), "utf8")] : []);
+    const all = roots.flatMap((r) => walk(new URL(r + "/", import.meta.url))).join("\n");
+    for (const name of dead) expect(all).not.toMatch(new RegExp("\\b" + name + "\\b"));
   });
 });

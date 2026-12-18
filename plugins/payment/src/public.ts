@@ -13,7 +13,7 @@
 import {
   canRefundPaymentOrder, isPaymentTeam, normalizeMethodInput,
   normalizeStoredMethodProvider, parseMetadata, parseSnapshot,
-  publicOrderView, registerSeller, safePaymentError,
+  payPath as basePayPath, publicOrderView, registerSeller, safePaymentError,
   type ConfirmedOrder, type OrderMethod, type OrderStatus, type PaymentActor,
   type PaymentMethodInput, type ProductSnapshot, type SellerHandlers,
 } from "./api";
@@ -76,7 +76,7 @@ export {
 
 /** Pay page path; appends the guest token when given. */
 export function payPath(orderId: string, guestToken?: string | null): string {
-  const base = `/pay/${encodeURIComponent(orderId)}`;
+  const base = basePayPath(orderId);
   return guestToken ? `${base}?t=${encodeURIComponent(guestToken)}` : base;
 }
 

@@ -112,11 +112,6 @@ export function getApprovalExecutor(
   return executors.get(action);
 }
 
-/** Test-only: drop a registration made by a test. */
-export function unregisterApprovalExecutor(action: string): void {
-  executors.delete(action);
-}
-
 async function resolveExecutor(
   action: string, deps: ApprovalDeps,
 ): Promise<ApprovalExecutor> {
