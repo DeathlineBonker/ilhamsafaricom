@@ -23,6 +23,7 @@ export interface CashierOrderInfo {
   expires_at?: string | null;
   paid_at?: string | null;
   source_plugin?: string | null;
+  proof_reject_reason?: string | null;
 }
 
 export interface CashierMessage { to: string; subject: string; html: string; text: string }
@@ -112,7 +113,7 @@ const COPY: Record<CashierEmailKind, { subject: (t: string) => string; heading: 
   "proof-rejected": {
     subject: (t) => `Payment proof not accepted — ${t}`,
     heading: "Payment proof not accepted",
-    body: (o) => `Proof for ${formatIdr(o.total)} was not accepted. Upload a clear proof of the exact total.`,
+    body: (o) => `Proof for ${formatIdr(o.total)} was not accepted.${o.proof_reject_reason ? ` ${o.proof_reject_reason}` : " Upload a clear proof of the exact total."}`,
     cta: "Upload new proof",
   },
   paid: {

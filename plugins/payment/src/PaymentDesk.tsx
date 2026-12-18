@@ -256,8 +256,8 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, conf
               {" · "}{o.method === "unselected" ? "method not chosen"
                 : o.method !== "bank-transfer" ? `${o.method} (legacy hosted, dormant)`
                 : o.provider === "moota" ? "bank transfer (auto-verification)" : "bank transfer (manual)"}
-              {" · "}{dateTime(o.created_at)}
-              {o.claimed_at ? " · buyer claimed paid" : ""}
+              {" · order "}{dateTime(o.created_at)}
+              {o.claimed_at ? ` · proof submitted ${dateTime(o.claimed_at)}` : ""}
               {o.fulfillment_error ? ` · ${o.fulfillment_error}` : ""}
               {o.proof_url && <>{" · "}<a href={o.proof_url} target="_blank" rel="noreferrer">View proof</a></>}
             </p>
@@ -309,7 +309,11 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, conf
             {settings.bankConfigured ? "configured" : "not configured — checkout refuses new orders until it is"}.
             {" "}Moota {settings.mootaConfigured
               ? "connected (automatic confirmation)"
-              : "not connected (proof upload + Mark paid still work)"}.
+              : settings.secretsSet.apiToken
+                ? "token saved but webhook secret missing — polling check works, webhook will be refused until the secret is saved"
+                : settings.secretsSet.webhookSecret
+                  ? "webhook secret saved but access token missing — webhook can confirm, polling check cannot"
+                  : "not connected (proof upload + Mark paid still work)"}.
             Credentials are write-only and never shown back.
           </p>
           <div className="cm-field">
@@ -330,16 +334,26 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, conf
             {secretField("Moota webhook secret", "webhookSecret")}
           </div>
           <p className="cm-muted">
-            Webhook URL for Moota: <code>/api/payment</code> on this site
-            (POST, Signature header verified).
+            Webhook URL to paste into Moota:{" "}
+            <code>{typeof window !== "undefined" ? window.location.origin : ""}/api/payment</code>{" "}
+            (POST, Signature header verified against the webhook secret
+            above — the same secret must be set in Moota).
           </p>
           <div className="cm-actions">
             <button type="button" disabled={!!busy} onClick={() => void saveSettings()}>
               {busy === "settings" ? "Saving…" : "Save cashier settings"}
             </button>
-            <button type="button" className="cm-ghost" disabled={!!busy}
+            <button type="button" className="cm-ghost"
+              disabled={!!busy || settingsDirty
+                || !!secrets.apiToken.trim() || !!secrets.webhookSecret.trim()}
+              title={settingsDirty || secrets.apiToken.trim() || secrets.webhookSecret.trim()
+                ? "Save cashier settings first — the test checks the saved token, not unsaved edits"
+                : undefined}
               onClick={() => void deskCall("test-connection")}>
-              {busy === "test-connection" ? "Testing…" : "Test Moota connection"}
+              {busy === "test-connection" ? "Testing…"
+                : settingsDirty || secrets.apiToken.trim() || secrets.webhookSecret.trim()
+                  ? "Save first, then test Moota"
+                  : "Test Moota connection"}
             </button>
           </div>
         </div>

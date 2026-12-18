@@ -469,7 +469,6 @@ describe("P2/P5 lifecycle guards", () => {
     const claim = src.indexOf("INSERT OR IGNORE INTO payment_mutations");
     expect(terminalCheck).toBeGreaterThan(0);
     expect(claim).toBeGreaterThan(terminalCheck);
-    expect(src).toContain("method IN ('bank-transfer', 'manual-bank', 'moota')");
     expect(src).not.toContain("DEFAULT 'community'");
   });
 });

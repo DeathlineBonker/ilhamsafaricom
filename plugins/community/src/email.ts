@@ -319,6 +319,25 @@ async function activeMembers(excludeUserId?: string): Promise<Recipient[]> {
   return (rows.results ?? []).filter((r) => r.user_id !== excludeUserId);
 }
 
+/** One inbox, one alert: liveStaffPersonIds returns BOTH the EmDash
+ *  id and the linked person_id for one human, and each can hold an
+ *  active membership with the same email — without this, the owner
+ *  got the proof email twice (Stage 4 live, 15:35 + 15:38) and the
+ *  bell on both persons. The explicit owner's row wins so bell +
+ *  prefs land on the owner person. */
+export function dedupeStaffRecipients(
+  rows: Recipient[], ownerId?: string | null,
+): Recipient[] {
+  const byEmail = new Map<string, Recipient>();
+  for (const r of rows) {
+    const key = r.email.trim().toLowerCase();
+    if (!key) continue;
+    const kept = byEmail.get(key);
+    if (!kept || (ownerId && r.user_id === ownerId)) byEmail.set(key, r);
+  }
+  return [...byEmail.values()];
+}
+
 async function staffMembers(excludeUserId?: string): Promise<Recipient[]> {
   const db = await getDb();
   // Kontrak D: recipients by LIVE EmDash role (+ explicit owner,
@@ -338,7 +357,7 @@ async function staffMembers(excludeUserId?: string): Promise<Recipient[]> {
     ).bind(COMMUNITY_ID, ...part).all<Recipient>();
     out.push(...(rows.results ?? []));
   }
-  return out;
+  return dedupeStaffRecipients(out, ownerId);
 }
 
 /** Email audience = the gate owner's answer for an active member

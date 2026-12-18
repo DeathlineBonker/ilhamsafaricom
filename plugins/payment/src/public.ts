@@ -436,6 +436,11 @@ export async function updateCashierSettings(
     }
     if (url.protocol !== "https:" && url.protocol !== "http:")
       throw new Error(`${key} must start with https:// or http://.`);
+    // The Moota access token is sent to apiBase as a Bearer header:
+    // plain http would leak it (localhost dev excepted).
+    if (key === "apiBase" && url.protocol !== "https:"
+        && url.hostname !== "localhost" && url.hostname !== "127.0.0.1")
+      throw new Error("apiBase must start with https:// (the Moota token is sent there).");
     values[key] = key === "siteOrigin" ? url.origin : values[key].replace(/\/$/, "");
   }
   if (patch.bankTransferEnabled !== undefined)

@@ -1219,11 +1219,15 @@ export async function adminRejectProof(
       `No proof-rejected handler registered for seller "${order.source_plugin}" — proof rejection blocked. Register onProofRejected via registerSeller first.`);
   // Dispatch with the pre-clear order so handlers can dedupe per proof.
   await dispatchProofReject(confirmedOrderFromRow(order), actor);
+  const rejectReason =
+    "Upload a clearer proof showing the exact total, date and destination account.";
   await db.prepare("UPDATE payment_orders SET proof_url = NULL, claimed_at = NULL, proof_reject_reason = ? WHERE id = ?")
-    .bind("Proof was not accepted — upload a clearer proof showing the exact total, date and destination account.", id).run();
+    .bind(`Proof was not accepted — ${rejectReason.charAt(0).toLowerCase()}${rejectReason.slice(1)}`, id).run();
   await deleteProof(await getProofMedia(), order.proof_url);
   await logPaymentAudit(db, order, actor, "order.proof-rejected");
-  await enqueueCashier(db, "proof-rejected", order, {
+  // AC-14: the reason goes in the email too, not only on /pay.
+  await enqueueCashier(db, "proof-rejected",
+    { ...order, proof_reject_reason: rejectReason }, {
     dedupeSuffix: order.claimed_at ?? order.proof_url,
   });
   return getOrder(id);
