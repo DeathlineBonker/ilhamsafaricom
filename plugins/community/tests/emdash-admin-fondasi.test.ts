@@ -29,6 +29,14 @@ describe("EmDash admin tanpa intervensi community", () => {
     expect(mw).toContain("status: 403");
     expect(mw).not.toContain("Go to the community");
   });
+
+  test("403 copy names admin account or this deployment's email domain", () => {
+    // Domain follows the hostname (dev.example.com -> example.com),
+    // never a hardcoded domain, so a copy for another client is correct.
+    expect(mw).toContain("sign in with the admin account or an @${teamDomain} email account");
+    expect(mw).toContain("context.url.hostname.split");
+    expect(mw).not.toContain("@ilhamsafari.com");
+  });
 });
 
 describe("stale session cookie self-heal", () => {
