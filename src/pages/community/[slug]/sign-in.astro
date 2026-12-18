@@ -34,10 +34,7 @@ const emdashUser = Astro.locals.user; // EmDash door presence only; never a comm
 // sign-in card below, not a redirect into the community.
 const viewer = Astro.locals.viewer;
 const personId = viewer?.personId;
-// Switch account: show the current member account and let the person
-// sign out of the member door only, then sign in as someone else.
-const switchAccount = Astro.url.searchParams.get("switch") === "1";
-if (personId && !switchAccount) {
+if (personId) {
   // Stage 5: the 30-minute intent may be long expired while the
   // 30-day referral cookie still holds the invite. Fold it in
   // BEFORE the auto-join below, or this door creates the
@@ -121,20 +118,6 @@ if (notice) {
 }
 ---
 
-{switchAccount && viewer ? (
-  <div style="max-width:420px;margin:24px auto 0;text-align:center">
-    <p style="margin:0 0 8px">Signed in as <strong>{viewer.email}</strong></p>
-    <button type="button" id="switch-account" style="min-height:44px;padding:0 20px;border-radius:999px;cursor:pointer">Switch account</button>
-    <p style="margin:8px 0 0"><a href={COMMUNITY_PATH} data-astro-reload>Continue as {viewer.email}</a></p>
-  </div>
-  <script>
-    import { signOutMemberOnly } from "../../../lib/api";
-    document.getElementById("switch-account")?.addEventListener("click", async () => {
-      await signOutMemberOnly().catch(() => null);
-      window.location.href = window.location.pathname;
-    });
-  </script>
-) : null}
 {notice ? (
   <AuthCard community={community} heading="Sign in" notice={notice} memberAuth={memberAuth} turnstileSiteKey={turnstileSiteKey}>
     <p style="margin:0;text-align:center"><a href={`${COMMUNITY_PATH}/sign-in`} data-astro-reload>Sign in</a></p>

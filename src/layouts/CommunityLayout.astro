@@ -199,7 +199,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
             {showUpgrade && <a href={`${base}/plans`}>Upgrade plan</a>}
             {canManage && <a href={`${base}/manage`} data-astro-reload>Manage community{(pending.moderation + pending.quests) > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation + pending.quests} waiting for the team`}>{pending.moderation + pending.quests}</span>}</a>}
             <a href="/" data-astro-reload>Back to ilhamsafari.com</a>
-            <a href={`${base}/sign-in?switch=1`} data-astro-reload>Switch account</a>
             <form id="cm-signout" data-member-session={Astro.locals.viewer?.member ? "1" : "0"}><button type="submit">Sign out</button><p class="cm__signout-note" role="alert" hidden></p></form>
           </div>
         </details>
@@ -992,19 +991,16 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__tab--active { opacity: 1; font-weight: 700; box-shadow: inset 0 -3px 0 currentColor; }
   /* LT-17 pending: feedback seketika saat klik tab (tab-nav.ts
      memasang .cm__tab--pending + html.cm-nav-pending sampai
-     astro:after-swap). Spinner di tab tujuan + bar atas + konten
+     astro:after-swap). Bar atas + konten
      meredup setelah jeda singkat; klik tab kedua diblokir JS. */
   .cm__tab:active { opacity: 1; }
   .cm__tab--pending { opacity: 1; font-weight: 700; box-shadow: inset 0 -3px 0 currentColor; }
-  .cm__tab--pending::after { content: ""; display: inline-block; width: 12px; height: 12px; margin-left: 7px; vertical-align: -1px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; animation: cm-tab-spin 0.7s linear infinite; }
-  @keyframes cm-tab-spin { to { transform: rotate(360deg); } }
   .cm__tabs[aria-busy="true"] .cm__tab { cursor: progress; }
   :global(html.cm-nav-pending)::before { content: ""; position: fixed; inset: 0 auto auto 0; height: 3px; width: 40%; z-index: 2147483000; background: var(--color-text, #1c1a18); opacity: 0.75; animation: cm-nav-bar 1.1s ease-in-out infinite; pointer-events: none; }
   @keyframes cm-nav-bar { 0% { transform: translateX(-100%);} 100% { transform: translateX(350%);} }
   .cm__main { transition: opacity 0.15s ease 0.12s; }
   :global(html.cm-nav-pending) .cm__main { opacity: 0.55; }
   @media (prefers-reduced-motion: reduce) {
-    .cm__tab--pending::after { animation: none; }
     :global(html.cm-nav-pending)::before { animation: none; width: 100%; }
     .cm__main { transition: none; }
   }

@@ -92,14 +92,6 @@ export async function signOutBothDoors(opts: {
   if (failed) throw new Error("sign-out incomplete — you may still be signed in");
 }
 
-/** Switch account: close ONLY the member (Better Auth) door; the
- *  EmDash team session stays untouched. Throws on real failure. */
-export async function signOutMemberOnly(): Promise<void> {
-  const res = await apiFetch("/api/auth/sign-out", { method: "POST", body: "{}" });
-  if (!(res.ok || res.status === 401 || res.status === 403))
-    throw new Error("switch account incomplete — you may still be signed in");
-}
-
 // --- Server side: the same envelope + the one CSRF guard. ---
 
 export function apiOk<T>(data: T, status = 200, headers: Record<string, string> = {}): Response {

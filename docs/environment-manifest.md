@@ -106,6 +106,6 @@ shows a Staging badge).
 Workflow green **and** parity test green **and** post-deploy machine
 verification green **and** the login matrix visually verified in the
 owner's Chrome (anonymous, owner, member, staff, subscriber, both
-session-mismatch directions, switch account, sign-out both doors,
+session-mismatch directions, sign-out both doors,
 reload persistence — identical list on staging and production).
 A page rendering is never, by itself, green.

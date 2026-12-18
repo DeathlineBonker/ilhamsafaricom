@@ -234,7 +234,8 @@ describe("cutover: Better Auth community door (flag on)", () => {
   test("sign-in/join recognize Better Auth viewer; staff land Manage", () => {
     expect(signIn).toContain("Astro.locals.viewer");
     expect(signIn).toContain("viewer?.personId");
-    expect(signIn).toContain("Switch account");
+    expect(signIn).not.toContain("Switch account");
+    expect(signIn).not.toContain("switch=1");
   });
 });
 
