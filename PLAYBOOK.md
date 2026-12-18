@@ -37,7 +37,7 @@ npm run typecheck  # astro check
 - Workflow deploy staging: `.github/workflows/deploy-staging.yml` — jalan saat push ke `main` + manual.
   Urutan: checkout → install (`npm ci`) → typecheck → build → apply migrasi D1 → sync secrets → `wrangler deploy --env staging` (retry 3x untuk error 10021).
 - Workflow deploy production: `.github/workflows/deploy-production.yml` — pola sama, env production. Muse yang menjalankan deploy production setelah staging terbukti jalan; owner tidak perlu menekan tombol apa pun.
-- Secrets GitHub yang dibutuhkan: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `EMDASH_AUTH_SECRET`, `EMDASH_ENCRYPTION_KEY`, `EMDASH_PREVIEW_SECRET`, `EMDASH_OAUTH_GOOGLE_CLIENT_ID`, `EMDASH_OAUTH_GOOGLE_CLIENT_SECRET`, `EMDASH_TURNSTILE_SECRET_KEY`.
+- Secrets GitHub yang dibutuhkan: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `EMDASH_AUTH_SECRET`, `EMDASH_ENCRYPTION_KEY`, `EMDASH_PREVIEW_SECRET`, `EMDASH_OAUTH_GOOGLE_CLIENT_ID`, `EMDASH_OAUTH_GOOGLE_CLIENT_SECRET`, `BETTER_AUTH_SECRET`, `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `COMMUNITY_HASH_SECRET` (daftar lengkap: `docs/environment-manifest.md`).
 - Perhatian: kondisi `if:` di workflow harus menyebut repo ini (`ilhamsafaricom`), bukan repo lama.
 
 ## 4. Provisioning (Cloudflare)
@@ -45,8 +45,8 @@ npm run typecheck  # astro check
 - Worker staging: `ilhamsafaricom-staging`; Worker production: `ilhamsafaricom-production`.
 - D1: `ilhamsafaricom-staging` / `ilhamsafaricom-production`. R2: `ilhamsafaricom-staging-media` / `ilhamsafaricom-production-media`.
 - Nama di `wrangler.jsonc` harus sama dengan yang diprovision. Deploy pertama membuat D1 + R2 otomatis.
-- Secrets Worker (staging + production): `EMDASH_AUTH_SECRET`, `EMDASH_ENCRYPTION_KEY`, `EMDASH_PREVIEW_SECRET`, `EMDASH_OAUTH_GOOGLE_CLIENT_ID/SECRET`, `EMDASH_TURNSTILE_SECRET_KEY`, `MAILKETING_API_TOKEN`, `MAILKETING_FROM_EMAIL`, `MAILKETING_FROM_NAME`.
-- Passkey terikat ke hostname saat setup — set `EMDASH_SITE_URL` + domain custom SEBELUM wizard setup. Wizard setup terbuka untuk siapa saja yang sampai duluan — selesaikan langsung setelah deploy pertama.
+- Secrets hidup di GitHub Environment (staging + production), disinkronkan workflow saat deploy — tidak pernah dipasang tangan di Cloudflare. Daftar wajib: `docs/environment-manifest.md` §2. Token Mailketing adalah plugin settings di admin EmDash, bukan env secret.
+- Passkey terikat ke hostname saat setup — custom domain dinyatakan di `wrangler.jsonc` sebelum wizard setup. Wizard setup terbuka untuk siapa saja yang sampai duluan — selesaikan langsung setelah deploy pertama.
 - DNS `dev.ilhamsafari.com` dan `ilhamsafari.com` TIDAK dipindah sampai staging terbukti jalan dan owner menyetujui.
 
 ## 5. E2E test

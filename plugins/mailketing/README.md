@@ -9,7 +9,8 @@ Zero-patch, edge-native transactional email delivery via the Mailketing API v2 f
 - Detailed error messages extracted on HTTP 4xx/5xx responses.
 
 ## Configuration
-Set environment variables or Cloudflare secrets:
-- `MAILKETING_API_TOKEN`: Required Bearer token from Mailketing Dashboard → Settings → API Email.
-- `MAILKETING_FROM_EMAIL`: Default sender email (domain must be verified in Mailketing).
-- `MAILKETING_FROM_NAME`: Default sender display name (e.g. "Ilham Safari").
+Plugin settings in the EmDash admin (Mailketing plugin), per
+environment — no env secrets:
+- API token: Bearer token from Mailketing Dashboard → Settings → API Email.
+- From email: sender email (domain must be verified in Mailketing).
+- From name: sender display name (e.g. "Ilham Safari").

@@ -28,13 +28,16 @@ const intent = mergeIntent(
   decodeIntent(Astro.cookies.get(INTENT_COOKIE)?.value),
   intentFromParams(Astro.url.searchParams),
 );
-const emdashUser = Astro.locals.user; // EmDash door presence only (admin landing)
-// Cutover: a Better Auth session (locals.viewer, filled by middleware
-// when MEMBER_AUTH_ENABLED=1) is signed in at THIS door even without
-// an EmDash session. personId is the canonical community identity.
+const emdashUser = Astro.locals.user; // EmDash door presence only; never a community sign-in by itself
+// Community sign-in is the Better Auth member session only
+// (locals.viewer). An EmDash admin session alone sees the member
+// sign-in card below, not a redirect into the community.
 const viewer = Astro.locals.viewer;
-const personId = viewer?.personId ?? emdashUser?.id;
-if (personId) {
+const personId = viewer?.personId;
+// Switch account: show the current member account and let the person
+// sign out of the member door only, then sign in as someone else.
+const switchAccount = Astro.url.searchParams.get("switch") === "1";
+if (personId && !switchAccount) {
   // Stage 5: the 30-minute intent may be long expired while the
   // 30-day referral cookie still holds the invite. Fold it in
   // BEFORE the auto-join below, or this door creates the
@@ -68,12 +71,12 @@ if (personId) {
       .catch(() => status);
   }
   let landing = decideLanding({
-    role: viewer?.effectiveRole ?? emdashUser?.role,
+    role: viewer?.effectiveRole,
     status: ban?.kind === "ban" || status === "banned" ? "banned"
       : status === "active" || status === "left" ? status : null,
     intent,
   });
-  if (landing === "/_emdash/admin" && !emdashUser)
+  if (landing === "/_emdash/admin")
     landing = `${COMMUNITY_PATH}/manage`;
   Astro.cookies.delete(INTENT_COOKIE, { path: "/" });
   Astro.cookies.delete(REFERRAL_COOKIE, { path: "/" });
@@ -84,9 +87,7 @@ if (personId) {
 const authEnv = await getEnv().catch(() => ({} as Record<string, unknown>));
 const memberAuth = authEnv.MEMBER_AUTH_ENABLED === "1";
 const turnstileSiteKey = typeof authEnv.TURNSTILE_SITE_KEY === "string" && authEnv.TURNSTILE_SITE_KEY.trim()
-  ? authEnv.TURNSTILE_SITE_KEY.trim()
-  : typeof authEnv.EMDASH_TURNSTILE_SITE_KEY === "string" && authEnv.EMDASH_TURNSTILE_SITE_KEY.trim()
-    ? authEnv.EMDASH_TURNSTILE_SITE_KEY.trim() : null;
+  ? authEnv.TURNSTILE_SITE_KEY.trim() : null;
 // Anonymous: remember intent across the auth round trip. Referral
 // keeps its own 30-day cookie (attribution outlives one sign-in).
 if (hasIntent(intent)) {
@@ -122,6 +123,20 @@ if (notice) {
 }
 ---
 
+{switchAccount && viewer ? (
+  <div style="max-width:420px;margin:24px auto 0;text-align:center">
+    <p style="margin:0 0 8px">Signed in as <strong>{viewer.email}</strong></p>
+    <button type="button" id="switch-account" style="min-height:44px;padding:0 20px;border-radius:999px;cursor:pointer">Switch account</button>
+    <p style="margin:8px 0 0"><a href={COMMUNITY_PATH} data-astro-reload>Continue as {viewer.email}</a></p>
+  </div>
+  <script>
+    import { signOutMemberOnly } from "../../../lib/api";
+    document.getElementById("switch-account")?.addEventListener("click", async () => {
+      await signOutMemberOnly().catch(() => null);
+      window.location.href = window.location.pathname;
+    });
+  </script>
+) : null}
 {notice ? (
   <AuthCard community={community} heading="Sign in" notice={notice} memberAuth={memberAuth} turnstileSiteKey={turnstileSiteKey}>
     <p style="margin:0;text-align:center"><a href={`${COMMUNITY_PATH}/sign-in`} data-astro-reload>Sign in</a></p>

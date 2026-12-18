@@ -74,8 +74,8 @@ function testEnv(DB: unknown, overrides: Record<string, unknown> = {}): MemberAu
 		MEMBER_AUTH_ENABLED: "1",
 		BETTER_AUTH_SECRET: TEST_SECRET,
 		BETTER_AUTH_URL: ORIGIN,
-		MEMBER_GOOGLE_CLIENT_ID: "dummy-google-client-id",
-		MEMBER_GOOGLE_CLIENT_SECRET: "dummy-google-client-secret",
+		EMDASH_OAUTH_GOOGLE_CLIENT_ID: "dummy-google-client-id",
+		EMDASH_OAUTH_GOOGLE_CLIENT_SECRET: "dummy-google-client-secret",
 		TURNSTILE_SECRET_KEY: "dummy-turnstile-secret",
 		...overrides,
 	};

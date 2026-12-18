@@ -70,7 +70,7 @@ describe("community surfaces read the viewer, not locals.user", () => {
     expect(read("src/pages/api/community/upload.ts")).toContain("viewerUser(locals");
     const mw = read("src/middleware.ts");
     expect(mw).toContain("loggedIn: signedIn");
-    expect(mw).toContain("viewer?.effectiveRole ?? user?.role");
+    expect(mw).toContain("const signedIn = !!viewer;");
   });
   test("snapshot is the one composition door", () => {
     // Kontrak I: import binding, not a source string — removing the
