@@ -58,7 +58,7 @@ const priceLine = joinPricePromise(tiers, offers);
     {memberStatus === "banned" ? (
       <p class="about-meta">Your membership is suspended. Contact the admin if you think this is a mistake.</p>
     ) : !isActiveMember && (
-      <a class="join" href={user ? `${COMMUNITY_PATH}/join` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/about`)}`}>{memberStatus === "left" ? "REJOIN GROUP" : "JOIN GROUP"}</a>
+      <a class="join" href={user ? `${COMMUNITY_PATH}/join` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/about`)}`}>{memberStatus === "left" ? "REJOIN GROUP" : !user ? "Sign in" : "JOIN GROUP"}</a>
     )}
     </div>
   </div>

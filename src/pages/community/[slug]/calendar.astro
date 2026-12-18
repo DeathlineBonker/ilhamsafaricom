@@ -120,9 +120,9 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
           </div>
         ))}
       </div>
-      {/* U3 one list on phone: grid view shows this agenda only
-          (grid hidden <=640); list view shows the event cards.
-          Never both lists for the same events. */}
+      {/* LT-03 (Henry 2026-12-18): grid view = month grid at
+          every width + this agenda below it (also when empty);
+          list view shows the event cards. */}
       <section class="cal-agenda" aria-label={`Events in ${monthLabel}`}>
         <h3>{monthLabel}</h3>
         {monthEvents.length === 0 ? <p class="cm-empty">No events this month.</p> : monthEvents.map(({ e, i }) => (
@@ -612,8 +612,9 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
     .cal-month { font-size: 14px; gap: 5px; white-space: nowrap; }
     .cal-toggle a { width: 31px; }
     .cal-tz { white-space: nowrap; }
-    .cal-cell { min-height: 64px; padding: 4px; }
-    .cal-chip { font-size: 10px; padding: 1px 3px; }
+    .cal-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+    .cal-cell { min-height: 64px; padding: 4px; min-width: 0; }
+    .cal-chip { font-size: 10px; padding: 1px 3px; max-width: 100%; box-sizing: border-box; }
     .cal-dow { padding: 6px 4px; font-size: 11px; }
   }
   .cm-empty { margin: 18px 2px 4px; } /* opacity: .cm-empty primitive (D4) */
@@ -680,9 +681,8 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   @media (max-width: 640px) {
     .cal-head { grid-template-columns: 1fr auto; }
     .cal-head__center { order: 3; grid-column: 1 / -1; align-items: center; }
-    /* M5: unlabeled dot grid above the readable agenda helps no one
-       on phone -- agenda only; grid returns >640. */
-    .cal-grid { display: none; }
+    /* LT-03: month grid stays on phone (empty month too);
+       agenda below it carries the readable event list. */
     .cal-agenda { display: block; margin-top: 16px; }
     .cal-agenda h3 { margin: 0 0 8px; font-size: 15px; }
     .cal-agenda__item { display: flex; flex-direction: column; gap: 1px; width: 100%; min-height: var(--control-h-sm,44px); box-sizing: border-box; text-align: left; padding: 9px 2px; border: 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); background: none; color: inherit; font: inherit; cursor: pointer; }

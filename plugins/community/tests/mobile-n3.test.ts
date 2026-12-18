@@ -77,7 +77,9 @@ describe("N3 visitor sticky join bar", () => {
     expect(layout).toContain('activeTab !== "plans"');
     expect(layout).toContain("/\\/(plans|checkout|join|sign-in)\\/?$/");
     expect(layout).toContain('class="cm__join-bar"');
-    expect(layout).toContain('hasLeft ? "REJOIN GROUP" : "JOIN GROUP"');
+    // LT-05 anon join-bar label (Sign in, REJOIN kept): guarded in
+    // one-sign-in-door-s2.test.ts on the same layout source;
+    // duplicate removed (guard I).
   });
 
   test("phone-only fixed bar with safe-area + content room", () => {

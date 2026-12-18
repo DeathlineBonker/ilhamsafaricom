@@ -2,8 +2,9 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
-// S2 sweep guard: one Sign in door for anon everywhere. Contextual
-// funnel labels (Join free / JOIN GROUP) may stay, but anon must land
+// S2 sweep guard: one Sign in door for anon everywhere. LT-05
+// (Henry 2026-12-18): anon CTA labels say Sign in too (sign-in IS
+// joining); JOIN GROUP remains only the signed-in /join step. Anon lands
 // on /sign-in (sign-in auto-joins); /join auto-processes signed-in,
 // referral/invite links, and the SEO JoinAction. S1 core files
 // (AuthCard, sign-in, join, middleware, checkout anon intent) are
@@ -54,6 +55,16 @@ describe("S2 one sign-in door sweep", () => {
     expect(layout).toContain("const personaHref = `${base}/sign-in?returnTo=");
     expect(layout).toContain('aria-label="Sign in" title="Sign in"');
     expect(layout).toContain("href={shellUser ? `${base}/join` : personaHref}");
+    // LT-05 labels: rail + join-bar anon = Sign in, REJOIN kept.
+    expect(layout).toContain('!shellUser ? joinPrice ? `Sign in · ${joinPrice}` : "Sign in"');
+    expect(layout).toContain('hasLeft ? "REJOIN GROUP" : shellUser ? "JOIN GROUP" : "Sign in"');
+    // About anon label (absence form, guard I): anon must never be
+    // offered JOIN GROUP (LT-05 regression), in either ternary shape.
+    const about = src("src/pages/community/[slug]/about.astro");
+    expect(about).not.toContain('!user ? "JOIN GROUP"');
+    expect(about).not.toContain(
+      'memberStatus === "left" ? "REJOIN GROUP" : "JOIN GROUP"',
+    );
     // Referral links stay /join (invite link, not an auth door).
     expect(layout).toContain("/join?ref=");
   });

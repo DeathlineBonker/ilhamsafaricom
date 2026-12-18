@@ -77,11 +77,18 @@ describe("M4 Manage mobile", () => {
 });
 
 describe("M5 calendar / leaderboard / homepage / blog", () => {
-  test("calendar: 2-row head only <=640, agenda not dot grid on phone, 92px thumb row", () => {
+  test("calendar: 2-row head only <=640, grid + agenda on phone (LT-03), 92px thumb row", () => {
     expect(calendar).not.toMatch(
       /@media \(max-width: 1024px\) \{\s*\.cal-head \{ grid-template-columns: 1fr auto; \}/,
     );
-    expect(calendar).toContain(".cal-grid { display: none; }");
+    // Guard flipped 2026-12-18 (LT-03): Henry rejected agenda-only
+    // phone calendar; month grid shows even when empty.
+    expect(calendar).not.toContain(".cal-grid { display: none; }");
+    // Agenda phone rule must WIN the cascade: its display:block rule
+    // sits after the desktop display:none rule (order guard, guard I).
+    expect(calendar.indexOf(".cal-agenda { display: none; }")).toBeLessThan(
+      calendar.indexOf(".cal-agenda { display: block;"),
+    );
     expect(calendar).toContain(".event__thumb{flex:0 0 92px}");
     expect(calendar).not.toContain(".event{flex-direction:column");
   });

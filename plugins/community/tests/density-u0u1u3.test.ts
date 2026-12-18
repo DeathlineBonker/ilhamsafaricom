@@ -1,6 +1,6 @@
 // Density U0/U1/U3 basics (uncrowded contract section 1): one token
-// owner on the community shell, 44px for controls only, compact rail
-// strip on phone, Share out of the feed card, full-width Next pager,
+// owner on the community shell, 44px for controls only, complete rail
+// on phone (LT-02), Share out of the feed card, full-width Next pager,
 // segmented leaderboard + collapsed ladder, one calendar list.
 // Grep contracts only; phone geometry still needs device screenshots.
 // @ts-ignore bun:test types are not in this project tsconfig
@@ -31,7 +31,9 @@ describe("U0 density tokens + touch rule", () => {
     expect(layout).not.toContain(
       ":global(.cm a),:global(.cm button),:global(.cm summary){min-height:44px",
     );
-    expect(layout).toContain(":global(.cm button:not(.post__author)");
+    // :global(.cm button:not(.post__author) 44px layer: guarded in
+    // stage7-10-responsive.test.ts with the longer @media form on the
+    // same layout source; duplicate removed (guard I).
     expect(layout).toContain(':global(.cm [role="menuitem"])');
     expect(layout).toContain(":global(.cm a.cm-pill)");
     // Pill: visual 40, hit area extended to 44.
@@ -41,13 +43,25 @@ describe("U0 density tokens + touch rule", () => {
 });
 
 describe("U1 shell + feed", () => {
-  test("rail phone is a compact strip: no duplicate identity", () => {
-    expect(layout).toContain(
+  test("rail complete at every width: pruning strip gone (LT-02)", () => {
+    // Guard flipped 2026-12-18: Henry rejected the pruned rail
+    // (U1 strip); full rail below content, same as desktop.
+    expect(layout).not.toContain(
       ".cm__rail .cm__card-name,.cm__rail .cm__card-url,.cm__rail .cm__card-desc,.cm__rail .cm__avatars{display:none}",
     );
-    expect(layout).toContain(".cm__rail .cm__upgrade{flex:1 1 160px;margin:0;min-height:var(--control-h)}");
-    // Join bar no longer repeats the community name a third time.
-    expect(layout).toContain("{joinPrice && <span class=\"cm__join-bar-text\">{joinPrice}</span>}");
+    expect(layout).not.toContain(".cm__rail .cm__cover,.cm__rail .cm__board{display:none}");
+    expect(layout).not.toContain(
+      ".cm__rail .cm__cover,.cm__rail .cm__board,.cm__rail .cm__avatars,.cm__rail .cm__card-desc{display:none}",
+    );
+    expect(layout).not.toContain(".cm__rail .cm__settings-btn{display:none}");
+    expect(layout).not.toContain(".cm__card-url{display:none}");
+    expect(layout).not.toContain(".cm__rail .cm__upgrade{flex:1 1 160px");
+    // Join bar no longer repeats the community name a third time
+    // (absence form, guard I): no name/card-name inside the bar.
+    const joinBar = layout.slice(layout.indexOf('class="cm__join-bar"'));
+    const bar = joinBar.slice(0, joinBar.indexOf("</div>"));
+    expect(bar).not.toContain("community.name");
+    expect(bar).not.toContain("cm__card-name");
   });
 
   test("Share is out of the feed card, still in the post modal", () => {
@@ -85,8 +99,9 @@ describe("U3 list surfaces", () => {
     );
   });
 
-  test("calendar phone: exactly one event list", () => {
-    // Grid view -> agenda only (grid hidden); list view -> cards.
+  test("calendar phone: month grid + one agenda list (LT-03)", () => {
+    // Grid view -> grid at every width + agenda; list view -> cards.
+    expect(calendar).not.toContain(".cal-grid { display: none; }");
     expect(calendar).toContain('class="cal-agenda"');
     expect(calendar).toContain('class="up-list"');
     expect(calendar).toContain("padding: var(--card-pad,20px)");
