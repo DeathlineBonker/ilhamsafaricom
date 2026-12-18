@@ -1,7 +1,7 @@
 // Access matrix (v17): every resource x tier on one screen. Audience
 // + level per resource, bulk apply to a selection, and the derived
 // plan benefits that members will actually see on Plans.
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS, planBenefitLines, soldPlanSlots } from "../rules";
 import type { DerivedBenefits, ResourceGateRow, ResourceKind, TierRow, TierSlot } from "../rules";
@@ -30,19 +30,30 @@ export function ResourcesTab({ notify, isOwner = false }: {
   const [data, setData] = useState<ResourceList | null>(null);
   const [tiers, setTiers] = useState<TierRow[]>([]);
   const [error, setError] = useState("");
+  const [tiersError, setTiersError] = useState("");
   const [search, setSearch] = useState("");
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [bulkAudience, setBulkAudience] = useState("premium");
   const [bulkLevel, setBulkLevel] = useState(0);
   const [busy, setBusy] = useState(false);
 
+  const loadTiers = useCallback(async () => {
+    try {
+      const r = await call<{ tiers: TierRow[] }>("tiers", { action: "list" });
+      setTiers(r.tiers);
+      setTiersError("");
+    } catch (e) {
+      setTiersError(`Could not load plans for benefit preview${
+        e instanceof Error ? ` (${e.message})` : ""}.`);
+    }
+  }, []);
+
   useEffect(() => {
     void call<ResourceList>("resources", { action: "list" })
       .then(setData)
       .catch(() => setError("Could not load resources."));
-    void call<{ tiers: TierRow[] }>("tiers", { action: "list" })
-      .then((r) => setTiers(r.tiers)).catch(() => {});
-  }, []);
+    void loadTiers();
+  }, [loadTiers]);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -92,6 +103,8 @@ export function ResourcesTab({ notify, isOwner = false }: {
         </p>
         {!isOwner && <p className="cm-muted">Access gates are owner-only — you can view them here, but changing who can open paid value needs the community owner.</p>}
         {error && <p className="cm-error">{error}</p>}
+        {tiersError && <p className="cm-error">{tiersError}{" "}
+          <button type="button" className="cm-ghost" onClick={() => void loadTiers()}>Retry</button></p>}
         {!data && !error && <Skeleton label="Loading resources…" />}
         {data && (
           <>

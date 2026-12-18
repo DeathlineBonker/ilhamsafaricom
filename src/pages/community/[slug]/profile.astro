@@ -5,7 +5,7 @@ import { communityPageContext } from "../../../../plugins/community/src/page-con
 import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
-import { TIER_LABELS, avatarUrlFromIdentity, levelProgress, type TierSlot } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, avatarUrlFromIdentity, levelProgress, parseLevelConfig, type TierSlot } from "../../../../plugins/community/src/rules";
 import { memberActivityCounts } from "../../../../plugins/community/src/gamification";
 import { countMembers } from "../../../../plugins/community/src/store";
 import { referralStats } from "../../../../plugins/community/src/referral";
@@ -23,7 +23,7 @@ const [memberCount, activity] = await Promise.all([
   memberActivityCounts(user.id).catch(() => ({ posts: 0, comments: 0 })),
 ]);
 // Level + tier from the bundle (layout gate materializes the plan).
-const level = levelProgress(viewer?.status === "active" ? viewer.points : 0);
+const level = levelProgress(viewer?.status === "active" ? viewer.points : 0, parseLevelConfig(community.level_config));
 const tier = viewer?.tier ?? "standard";
 const name = user.name || user.email || "Member";
 const joinedLabel = viewer?.joined_at

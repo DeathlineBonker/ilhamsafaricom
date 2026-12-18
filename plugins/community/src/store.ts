@@ -2,7 +2,7 @@
 // Astro pages and plugin routes both go through here; no SQL anywhere else.
 import { COMMUNITY_ID, COMMUNITY_SLUG } from "./constants";
 import { canRoleNumber } from "./capability";
-import { autoJoinAllowed, avatarUrlFromIdentity, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
+import { autoJoinAllowed, avatarUrlFromIdentity, levelConfigJson, parseLevelConfig, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate, type LevelConfig } from "./rules";
 import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
 import { normalizeRichBody } from "./portable";
 import { purgeShared, sharedCached } from "./shared-cache";
@@ -71,10 +71,24 @@ export function communityCachePart(slug: string = COMMUNITY_SLUG): string {
 export async function getCommunityBySlug(slug: string): Promise<Community | null> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, owner_user_id FROM community WHERE slug = ?")
+    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, level_config, owner_user_id FROM community WHERE slug = ?")
     .bind(slug)
     .first<Community>();
   return community ? withDerivedGate(community) : null;
+}
+/** Stage 8 slice 2: THE door for the owner's level config. Shared-
+ *  cached like other viewer-independent parts; updateCommunity purges
+ *  "level-config" (+ distribution/community) on save, TTL backstops.
+ *  Empty/corrupt stored value = defaults (parseLevelConfig). A
+ *  dbOverride (tests) reads that database directly, uncached. */
+export async function getLevelConfig(dbOverride?: D1DatabaseLike): Promise<LevelConfig> {
+  const load = async () => {
+    const db = dbOverride ?? (await getDb());
+    const row = await db.prepare("SELECT level_config FROM community WHERE id = ?")
+      .bind(COMMUNITY_ID).first<{ level_config: string }>().catch(() => null);
+    return parseLevelConfig(row?.level_config);
+  };
+  return dbOverride ? load() : sharedCached("level-config", load);
 }
 export function withDerivedGate(c: Community): Community {
   const gate = c.posting_gate ?? "first-post";
@@ -398,7 +412,7 @@ export async function countMembers(communityId: string): Promise<number> {
 export async function getSummary(): Promise<CommunitySummary> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, owner_user_id FROM community WHERE id = ?")
+    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, level_config, owner_user_id FROM community WHERE id = ?")
     .bind(COMMUNITY_ID)
     .first<Community>();
   if (!community) throw new Error("Community is not set up yet");
@@ -435,6 +449,7 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
          automod_blocked_domains = COALESCE(?, automod_blocked_domains),
          automod_hold_shorteners = COALESCE(?, automod_hold_shorteners),
          automod_mention_limit = COALESCE(?, automod_mention_limit),
+         level_config = COALESCE(?, level_config),
          updated_at = ? WHERE id = ?`,
     )
     .bind(
@@ -452,16 +467,18 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
       update.automod_blocked_domains ?? null,
       update.automod_hold_shorteners === undefined ? null : update.automod_hold_shorteners ? 1 : 0,
       update.automod_mention_limit ?? null,
+      update.level_config === undefined ? null : levelConfigJson(update.level_config),
       new Date().toISOString(), COMMUNITY_ID,
     )
     .run();
   const after = await getSummary();
   // Owner changed community settings: derived shared parts (quota
   // benefit lines, rail, join price) purge now, TTL is backstop.
-  await purgeShared(["plan-benefits", "rail", "join-price", communityCachePart()]).catch(() => {});
+  await purgeShared(["plan-benefits", "rail", "join-price", "level-config", "level-distribution", communityCachePart()]).catch(() => {});
+  const shown = (k: string, v: unknown) => k === "level_config" ? levelConfigJson(v) : String(v ?? "");
   const changed = Object.entries(update)
-    .filter(([k, v]) => k !== "reason" && k !== "description_pt" && v !== undefined && String(before[k] ?? "") !== String(v))
-    .map(([k, v]) => `${k}: ${String(before[k] ?? "")} -> ${String(v)}`);
+    .filter(([k, v]) => k !== "reason" && k !== "description_pt" && v !== undefined && shown(k, before[k]) !== shown(k, v))
+    .map(([k, v]) => `${k}: ${shown(k, before[k])} -> ${shown(k, v)}`);
   if (changed.length) await logAdmin(actor, "settings.update", COMMUNITY_ID, changed.join("; ").slice(0, 1000), reason);
   return after;
 }

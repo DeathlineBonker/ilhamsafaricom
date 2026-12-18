@@ -67,12 +67,25 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
   const [modCategory, setModCategory] = useState("");
   const [categories, setCategories] = useState<{ id: string; label: string }[]>([]);
   const [moderators, setModerators] = useState<{ user_id: string; category_id: string; display_name: string; category_label: string }[]>([]);
-  useEffect(() => {
-    void call<{ moderators: typeof moderators }>("members", { action: "moderators" })
-      .then((r) => setModerators(r.moderators)).catch(() => undefined);
-    if (isAdmin) void call<{ id: string; label: string }[]>("categories", { action: "list" })
-      .then(setCategories).catch(() => undefined);
+  const [teamError, setTeamError] = useState("");
+  const loadTeam = useCallback(async () => {
+    const failures: string[] = [];
+    try {
+      const r = await call<{ moderators: typeof moderators }>(
+        "members", { action: "moderators" });
+      setModerators(r.moderators);
+    } catch { failures.push("moderator list"); }
+    if (isAdmin) {
+      try {
+        setCategories(await call<{ id: string; label: string }[]>(
+          "categories", { action: "list" }));
+      } catch { failures.push("category list"); }
+    }
+    setTeamError(failures.length
+      ? `Could not load ${failures.join(" and ")} — moderator assignment may be incomplete.`
+      : "");
   }, [isAdmin]);
+  useEffect(() => { void loadTeam(); }, [loadTeam]);
   const filterDetailsRef = useRef<HTMLDetailsElement>(null);
   // M4: secondary filters start collapsed on phone only (one-time
   // mount check; resizing never overrides the user's toggle).
@@ -336,6 +349,8 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
           value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} style={{ flex: 1 }} />
       </div>
       {error && <p className="cm-error">{error}</p>}
+      {teamError && <p className="cm-error">{teamError}{" "}
+        <button type="button" className="cm-ghost" onClick={() => void loadTeam()}>Retry</button></p>}
       {!isOwner && <p className="cm-muted">Tier grants are owner-only — you can moderate members, but changing paid access needs the community owner.</p>}
       {selectedCount > 0 && (
         <div className="cm-bulkbar">
@@ -474,8 +489,19 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                 {detail.trusted ? "Remove trust" : "Trust member"}
               </button>
               {detail.tier !== "standard" && (
-                <button type="button" className="cm-danger" disabled={!!busy}
-                  disabled={!isOwner} title={!isOwner ? "Owner only" : undefined} onClick={async () => { if (await ask({title:"Revoke paid access?",body:"Tier returns to Standard immediately (refund is manual).",confirmLabel:"Revoke access",danger:true})) { await call("tiers",{action:"revoke-tier",user_id:detail.user_id}); notify("Access revoked."); } }}>
+                <button type="button" className="cm-danger" disabled={!!busy || !isOwner}
+                  title={!isOwner ? "Owner only" : undefined} onClick={async () => {
+                    if (!(await ask({title:"Revoke paid access?",body:"Tier returns to Standard immediately (refund is manual).",confirmLabel:"Revoke access",danger:true}))) return;
+                    try {
+                      await call("tiers",{action:"revoke-tier",user_id:detail.user_id});
+                      notify("Access revoked.");
+                      setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
+                      void load();
+                    } catch (e) {
+                      const m = e instanceof Error ? e.message : "Could not revoke access.";
+                      setError(m); notify(m);
+                    }
+                  }}>
                   Revoke plan
                 </button>
               )}
@@ -521,6 +547,8 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
               </button>
             </div>
             <h4>Moderator assignment</h4>
+            {teamError && <p className="cm-error">{teamError}{" "}
+              <button type="button" className="cm-ghost" onClick={() => void loadTeam()}>Retry</button></p>}
             <p className="cm-muted">
               {(detail.moderator_categories ?? []).length
                 ? `Moderator for: ${(detail.moderator_categories ?? []).map((c) => c === "" ? "all categories (global)" : (categories.find((x) => x.id === c)?.label ?? c)).join(", ")}`
@@ -535,18 +563,28 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                 </select>
                 <button type="button" className="cm-secondary" disabled={!!busy}
                   onClick={async () => {
-                    const r = await call<{ moderators: typeof moderators }>("members",
-                      { action: "moderator", user_id: detail.user_id, category_id: modCategory, assign: true, reason: reason || undefined });
-                    setModerators(r.moderators); notify("Moderator assigned.");
-                    setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
+                    try {
+                      const r = await call<{ moderators: typeof moderators }>("members",
+                        { action: "moderator", user_id: detail.user_id, category_id: modCategory, assign: true, reason: reason || undefined });
+                      setModerators(r.moderators); notify("Moderator assigned.");
+                      setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
+                    } catch (e) {
+                      const m = e instanceof Error ? e.message : "Could not assign moderator.";
+                      setError(m); notify(m);
+                    }
                   }}>Assign moderator</button>
                 {(detail.moderator_categories ?? []).map((c) => (
                   <button key={c || "global"} type="button" className="cm-ghost" disabled={!!busy}
                     onClick={async () => {
-                      const r = await call<{ moderators: typeof moderators }>("members",
-                        { action: "moderator", user_id: detail.user_id, category_id: c, assign: false, reason: reason || undefined });
-                      setModerators(r.moderators); notify("Moderator removed.");
-                      setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
+                      try {
+                        const r = await call<{ moderators: typeof moderators }>("members",
+                          { action: "moderator", user_id: detail.user_id, category_id: c, assign: false, reason: reason || undefined });
+                        setModerators(r.moderators); notify("Moderator removed.");
+                        setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
+                      } catch (e) {
+                        const m = e instanceof Error ? e.message : "Could not remove moderator.";
+                        setError(m); notify(m);
+                      }
                     }}>Remove {c === "" ? "global" : (categories.find((x) => x.id === c)?.label ?? c)}</button>
                 ))}
               </div>

@@ -11,7 +11,7 @@ import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { directoryCounts, listDirectory, type DirectoryFilter } from "../../../../plugins/community/src/gamification";
 import {
-  TIER_LABELS, directoryRoleLabel, levelForPoints, levelTitle, pointsToNextLevel,
+  TIER_LABELS, directoryRoleLabel, levelForPoints, levelTitle, parseLevelConfig, pointsToNextLevel,
   type TierSlot } from "../../../../plugins/community/src/rules";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
@@ -39,6 +39,7 @@ const pillHref = (t: string, page = 1) => {
 };
 const filterKey = filter === "admins" ? "admin" : "members";
 const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner });
+const levelConfig = parseLevelConfig(community.level_config);
 ---
 
 <CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Members" community={community} memberCount={counts.members}
@@ -76,7 +77,7 @@ const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner });
         const label = directoryRoleLabel(m.is_owner, m.live_role);
         return (
           <button type="button" class="row" data-member={m.user_id}>
-            <Avatar name={m.display_name} avatarUrl={m.avatar_url} size={46} level={levelForPoints(m.points)} />
+            <Avatar name={m.display_name} avatarUrl={m.avatar_url} size={46} level={levelForPoints(m.points, levelConfig)} />
             <span class="row__main">
               <span class="row__name">
                 <strong>{m.display_name || "Member"}</strong>
@@ -86,7 +87,7 @@ const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner });
               {m.bio && <span class="row__bio">{m.bio}</span>}
               <small>
                 📅 Joined <time datetime={m.joined_at} title={fullDateTime(m.joined_at)}>{joined(m.joined_at)}</time> · {TIER_LABELS[m.tier as TierSlot] ?? m.tier}
-                {" "}· Level {levelForPoints(m.points)} · {m.points} points
+                {" "}· Level {levelForPoints(m.points, levelConfig)} · {m.points} points
               </small>
             </span>
           </button>
@@ -103,15 +104,15 @@ const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner });
   )}
   {members.map((m) => {
     const label = directoryRoleLabel(m.is_owner, m.live_role);
-    const level = levelForPoints(m.points);
-    const toNext = pointsToNextLevel(m.points);
+    const level = levelForPoints(m.points, levelConfig);
+    const toNext = pointsToNextLevel(m.points, levelConfig);
     return (
       <dialog class="profile cm-sheet" id={`member-${m.user_id}`} aria-label={m.display_name || "Member"}>
         <form method="dialog"><button class="profile__close" aria-label="Close">✕</button></form>
         <span class="profile__avatar"><Avatar name={m.display_name} avatarUrl={m.avatar_url} size={72} level={level} /></span>
         <h2>{m.display_name || "Member"}{m.is_owner === 1 && <span title="Owner"> 👑</span>}</h2>
         {label && <p class="role">{label}</p>}
-        <p class="profile__level">Level {level} - {levelTitle(level)}</p>
+        <p class="profile__level">Level {level} - {levelTitle(level, levelConfig)}</p>
         <p class="profile__meta">
           {m.points} points{toNext !== null && <> · {toNext} {toNext === 1 ? "point" : "points"} to level up</>}
         </p>

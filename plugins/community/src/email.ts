@@ -4,10 +4,10 @@ import { longDate } from "./dates";
 // (one row per recipient) and drained in bounded batches by the EmDash
 // cron hook. Nothing here sends synchronously inside a member request.
 import { COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_PATH } from "./constants";
-import { currentOwnerId, getDb } from "./store";
+import { currentOwnerId, getDb, getLevelConfig } from "./store";
 import { liveStaffPersonIds } from "./identity";
 import { effectiveTierSql } from "./schema";
-import { effectiveGateAllows, gateForResource, levelForPoints } from "./rules";
+import { effectiveGateAllows, gateForResource, levelForPoints, levelTitle } from "./rules";
 import { parsePortableText, renderPortableEmailHtml, truncatePortable } from "./portable";
 
 export type EmailCategory = "announcements" | "quests" | "events" | "comments" | "level_up" | "admin_alerts" | "welcome" | "transactional";
@@ -380,14 +380,17 @@ async function gatedMembers(excludeUserId: string | undefined, gateTier?: string
   // Effective tier, never the raw column: an expired/pending/grace plan
   // must not receive gated content (announcement, category mail, event
   // reminder join_url) just because m.tier still says premium/vip.
-  const rows = await db.prepare(
-    `SELECT m.user_id, m.email, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier,
-            m.points_total
-     FROM community_memberships m
-     WHERE m.community_id = ? AND m.status = 'active' AND m.email <> ''`,
-  ).bind(COMMUNITY_ID).all<Recipient & { tier: string; points_total: number }>();
+  const [rows, levelConfig] = await Promise.all([
+    db.prepare(
+      `SELECT m.user_id, m.email, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier,
+              m.points_total
+       FROM community_memberships m
+       WHERE m.community_id = ? AND m.status = 'active' AND m.email <> ''`,
+    ).bind(COMMUNITY_ID).all<Recipient & { tier: string; points_total: number }>(),
+    getLevelConfig(),
+  ]);
   return (rows.results ?? []).filter((r) => r.user_id !== excludeUserId
-    && emailGateAllows(gateTier, gateLevel, r.tier, levelForPoints(r.points_total ?? 0)));
+    && emailGateAllows(gateTier, gateLevel, r.tier, levelForPoints(r.points_total ?? 0, levelConfig)));
 }
 
 export async function notifyPlanActive(opts: { userId: string; email: string; tierLabel: string; orderId?: string; origin?: string; scheduled?: boolean }) {
@@ -950,13 +953,14 @@ export async function notifyAdminAlert(opts: {
     dedupePrefix: opts.dedupeKey ?? `${opts.kind}:${crypto.randomUUID()}` });
 }
 export async function notifyLevelUp(userId: string, level: number) {
-  const email = await emailForUser(userId);
+  const [email, levelConfig] = await Promise.all([emailForUser(userId), getLevelConfig()]);
   if (!email) return 0;
+  const title = levelTitle(level, levelConfig);
   return enqueueEmails({ kind: "level_up", category: "level_up",
     recipients: [{ user_id: userId, email }],
     content: { subject: `You reached Level ${level} in ${COMMUNITY_NAME}`,
-      heading: `Level ${level} unlocked`,
-      body: `You reached Level ${level}. Anything gated at this level is now open to you. Keep creating — progress here is earned, never bought.`,
+      heading: `Level ${level} - ${title} unlocked`,
+      body: `You reached Level ${level} - ${title}. Anything gated at this level is now open to you. Keep creating — progress here is earned, never bought.`,
       ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH },
     dedupePrefix: `level-up:${userId}:${level}` });
 }

@@ -11,7 +11,7 @@ import { hydrateSearchPosts, listPosts } from "../../../../plugins/community/src
 import { hydrateSearchCourses, searchCourses } from "../../../../plugins/community/src/classroom";
 import { hydrateSearchMembers, listMembers } from "../../../../plugins/community/src/members";
 import { readSearchCache, searchCacheKey, searchKvFromEnv, writeSearchCache } from "../../../../plugins/community/src/search-cache";
-import { gateLabel, resolveGate } from "../../../../plugins/community/src/rules";
+import { gateLabel, parseLevelConfig, resolveGate } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../plugins/community/src/portable";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
@@ -115,7 +115,7 @@ const href = (t: string, p = 1) =>
   {!q && <p class="sr__empty">Search posts, courses{isActiveMember ? " and members" : ""}.</p>}
   {q && tab === "community" && (feed.posts.length === 0
     ? <p class="sr__empty">0 results for "{q}"</p>
-    : <div class="sr__list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={canRoleNumber(user?.role, "gate.view", { isOwner: isOwner })} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={isOwner} />)}</div>)}
+    : <div class="sr__list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={canRoleNumber(user?.role, "gate.view", { isOwner: isOwner })} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={isOwner} levelConfig={parseLevelConfig(community.level_config)} />)}</div>)}
   {q && tab === "classroom" && (courses.length === 0
     ? <p class="sr__empty">0 results for "{q}"</p>
     : <div class="sr__list">{courses.map((c, i) => (

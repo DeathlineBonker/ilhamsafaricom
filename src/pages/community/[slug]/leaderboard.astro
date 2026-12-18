@@ -8,7 +8,7 @@ import Avatar from "../../../components/community/Avatar.astro";
 import { avatarUrlFromIdentity } from "../../../../plugins/community/src/rules";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { leaderboard, levelDistribution, levelUnlocks } from "../../../../plugins/community/src/gamification";
-import { LEVEL_THRESHOLDS, LEVEL_TITLES, actionLevelAllowed, levelProgress, pointsToLevel } from "../../../../plugins/community/src/rules";
+import { actionLevelAllowed, levelProgress, parseLevelConfig, pointsToLevel } from "../../../../plugins/community/src/rules";
 import { countMembers } from "../../../../plugins/community/src/store";
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "inside", cache: "public", headers: Astro.response.headers });
 if (pageCtx.response) return pageCtx.response;
@@ -16,7 +16,8 @@ if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
 const { community, user, memberStatus, isActiveMember, isOwner, bundle, gateCtx } = pageCtx;
 // One wave: boards load with the rest; the level gate still decides
 // whether they render (below-gate viewers never see rankings).
-const me = levelProgress(bundle?.status === "active" ? bundle.points : 0);
+const levelConfig = parseLevelConfig(community.level_config);
+const me = levelProgress(bundle?.status === "active" ? bundle.points : 0, levelConfig);
 const [memberCount, dist, unlocks, week, month, all] = await Promise.all([
   countMembers(community.id),
   levelDistribution(),
@@ -83,11 +84,11 @@ const updated = fullDateTime(new Date().toISOString());
   {!boardAllowed ? (
     <section class="card cm-card gate-cta">
       <h2>Reach Level {boardMin} to see the leaderboards</h2>
-      <p>You are Level {myLevel} with {me.points} points — {pointsToLevel(me.points, boardMin)} points to go.
+      <p>You are Level {myLevel} with {me.points} points — {pointsToLevel(me.points, boardMin, levelConfig)} points to go.
         Earn points from likes on your posts, finished lessons, and approved quests.</p>
       <span class="self__bar" role="progressbar" aria-valuenow={ringPct} aria-valuemin="0" aria-valuemax="100"
         aria-label={`Progress to Level ${boardMin}`}>
-        <span style={`width:${Math.min(100, Math.round((me.points / Math.max(1, LEVEL_THRESHOLDS[boardMin - 1])) * 100))}%`}></span>
+        <span style={`width:${Math.min(100, Math.round((me.points / Math.max(1, levelConfig.thresholds[boardMin - 1])) * 100))}%`}></span>
       </span>
       <p class="gate-cta__actions">
         <a href={`${COMMUNITY_PATH}/quests`}>Do a quest</a>
@@ -132,7 +133,7 @@ const updated = fullDateTime(new Date().toISOString());
   <details class="card cm-card ladder-card" open>
     <summary class="ladder-card__title">Levels</summary>
     <ol class="ladder">
-      {LEVEL_TITLES.map((title, i) => (
+      {levelConfig.titles.map((title, i) => (
         <li class:list={[{ "ladder--on": user && myLevel >= i + 1 }]}>
           <span class="ladder__badge">{user && myLevel >= i + 1 ? i + 1 : "🔒"}</span>
           <span class="ladder__main"><strong>Level {i + 1} - {title}</strong>
@@ -148,8 +149,8 @@ const updated = fullDateTime(new Date().toISOString());
     <p>Points are earned when other members like your posts and comments (1 like = 1 point),
       when you finish a lesson (+2), and when a mentor approves your quest submission.</p>
     <ul>
-      {LEVEL_THRESHOLDS.slice(1).map((t, i) => (
-        <li><span>Level {i + 2} - {LEVEL_TITLES[i + 1]}</span><strong>{t.toLocaleString("en-US")} points</strong></li>
+      {levelConfig.thresholds.slice(1).map((t, i) => (
+        <li><span>Level {i + 2} - {levelConfig.titles[i + 1]}</span><strong>{t.toLocaleString("en-US")} points</strong></li>
       ))}
     </ul>
     <form method="dialog"><button class="points__ok">OK</button></form>

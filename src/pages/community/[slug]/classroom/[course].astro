@@ -6,7 +6,7 @@ import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_PATH, coursePath, lessonPath } from "../../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../../plugins/community/src/capability";
 import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, mentionLocks, orderedLessons } from "../../../../../plugins/community/src/classroom";
-import { LEVEL_THRESHOLDS, gateLabel, resolveGate, linkify } from "../../../../../plugins/community/src/rules";
+import { gateLabel, parseLevelConfig, resolveGate, linkify } from "../../../../../plugins/community/src/rules";
 import { checkoutPath } from "../../../../../plugins/community/src/intent";
 import { MEDIA_PATH_RE, kindFromSrc, recognizeEmbed, renderMediaHtml } from "../../../../../plugins/community/src/media/registry";
 import {
@@ -108,7 +108,7 @@ const cta = deny === "login" ? { label: "Sign in", href: `${COMMUNITY_PATH}/sign
   : deny === "tier:vip" ? { label: "Upgrade to VIP", href: checkoutPath("vip") }
   : deny ? { label: `Reach Level ${currentGate.gate.level}`, href: `${COMMUNITY_PATH}/leaderboard` }
   : null;
-const levelTarget = LEVEL_THRESHOLDS[currentGate.gate.level - 1] ?? 0;
+const levelTarget = parseLevelConfig(community.level_config).thresholds[currentGate.gate.level - 1] ?? 0;
 const levelPct = levelTarget ? Math.min(100, Math.round((ctx.points / levelTarget) * 100)) : 100;
 // Same order as admin: modules (sections) first in sort_order, then
 // top-level lessons outside any module (Skool allows both), labeled.

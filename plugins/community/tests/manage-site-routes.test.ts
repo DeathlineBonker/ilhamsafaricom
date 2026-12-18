@@ -131,15 +131,23 @@ describe("manage site routes: dispatch authz (fake actor, no DB)", () => {
       { resolveActor: resolve(assignedModerator) })).rejects.toThrow();
   });
 
-  test("moderator moderate with no target is a no-op success (allowed path)", async () => {
-    await expect(handleManageRoute("moderate", { action: "approve" }, user,
-      { resolveActor: resolve(assignedModerator) })).resolves.toEqual({ count: 0 });
+  test("moderator moderate with no target is an honest error, not a no-op success", async () => {
+    // Stage 8 slice 1: a known mutation missing fields must not
+    // answer success the UI would toast as done.
+    const err = (await handleManageRoute("moderate", { action: "approve" }, user,
+      { resolveActor: resolve(assignedModerator) }).catch((e) => e)) as ManageRouteError;
+    expect(err).toBeInstanceOf(ManageRouteError);
+    expect(err.status).toBe(400);
+    expect(err.message).toContain("Missing required field(s) for approve: target_type, target_id");
   });
 
-  test("Editor classroom fallthrough succeeds; staff/Author classroom is 403; tiers money stays owner-only", async () => {
+  test("Editor classroom unknown action errors honestly; staff/Author classroom is 403; tiers money stays owner-only", async () => {
     const editor = actor({ role: 40 });
-    await expect(handleManageRoute("classroom", { action: "list" }, { ...user, role: 40 },
-      { resolveActor: resolve(editor) })).resolves.toEqual({ ok: false });
+    const err0 = (await handleManageRoute("classroom", { action: "list" }, { ...user, role: 40 },
+      { resolveActor: resolve(editor) }).catch((e) => e)) as ManageRouteError;
+    expect(err0).toBeInstanceOf(ManageRouteError);
+    expect(err0.status).toBe(400);
+    expect(err0.message).toContain("Unknown classroom action: list");
     for (const [role, a] of [[20, staff], [30, actor({ role: 30 })]] as const) {
       const err = (await handleManageRoute("classroom", { action: "list" },
         { ...user, role }, { resolveActor: resolve(a) }).catch((e) => e)) as ManageRouteError;
@@ -302,6 +310,113 @@ describe("manage dispatch: one implementation, two doors (Tahap 4 §3.1)", () =>
       ).toEqual(
         { status: (viaDispatch as ManageRouteError).status,
           message: (viaDispatch as Error).message });
+    }
+  });
+});
+
+describe("manage jujur (Stage 8 slice 1): missing fields / unknown action never fall through to list", () => {
+  const resolve = (ctx: ActorContext) => async () => ctx;
+  const user = { id: "u1", role: 10, email: "u1@example.com" };
+  const editor = actor({ role: 40 });
+
+  // One known mutation per route with its required field(s) missing.
+  // Validation runs before any domain/DB call, so no DB is needed:
+  // the honest 400 itself proves nothing was saved or listed.
+  const CASES: [string, Record<string, unknown>, ActorContext, string][] = [
+    ["overview", { action: "review-status" }, staff, "id, status"],
+    ["moderate", { action: "bulk-hide" }, assignedModerator, "items"],
+    ["moderate", { action: "signal-dismiss" }, staff, "target_id"],
+    ["tiers", { action: "update" }, owner, "slot"],
+    ["tiers", { action: "offer-upsert", slot: "premium" }, owner, "price_idr"],
+    ["tiers", { action: "offer-delete" }, owner, "offer_id"],
+    ["tiers", { action: "revoke-tier" }, owner, "user_id"],
+    ["tiers", { action: "assign", slot: "premium" }, owner, "user_id"],
+    ["tiers", { action: "override", user_id: "u2" }, owner, "resource_type, resource_id"],
+    ["invites", { action: "revoke" }, staff, "id"],
+    ["invites", { action: "bulk-revoke", ids: [] }, staff, "ids"],
+    ["invites", { action: "resend" }, staff, "id"],
+    ["invites", { action: "email", tier: "premium" }, owner, "email"],
+    ["classroom", { action: "create-course" }, editor, "title"],
+    ["classroom", { action: "update-course", course_id: "c1" }, editor, "title"],
+    ["classroom", { action: "delete-course" }, editor, "course_id"],
+    ["classroom", { action: "bulk-courses", ids: ["c1"] }, editor, "bulk_action"],
+    ["classroom", { action: "gate.set", target: "course" }, owner, "target_id"],
+    ["classroom", { action: "create-lesson", course_id: "c1" }, editor, "title"],
+    ["classroom", { action: "reorder", target: "lesson", target_id: "l1" }, editor, "direction"],
+    ["events", { action: "create" }, staff, "title"],
+    ["events", { action: "update", title: "X" }, staff, "id"],
+    ["events", { action: "delete" }, staff, "id"],
+    ["quests", { action: "create" }, staff, "title"],
+    ["quests", { action: "update", title: "X" }, staff, "id"],
+    ["quests", { action: "delete" }, staff, "id"],
+    ["quests", { action: "review", submission_id: "s1" }, staff, "decision"],
+    ["members", { action: "detail" }, staff, "user_id"],
+    ["members", { action: "moderator", user_id: "u2" }, staff, "assign"],
+    ["members", { action: "sanction", user_id: "u2" }, staff, "sanction_kind"],
+    ["members", { action: "sanction-lift" }, staff, "sanction_id"],
+    ["members", { action: "trusted", user_id: "u2" }, staff, "trusted"],
+    ["members", { action: "status", user_id: "u2" }, staff, "status"],
+    ["members", { action: "bulk" }, staff, "bulk_action"],
+    ["members", { action: "bulk", bulk_action: "trust" }, staff, "ids"],
+    ["members", { action: "transfer-owner" }, owner, "user_id"],
+    ["resources", { action: "set", kind: "course" }, owner, "id"],
+    ["resources", { action: "bulk-set", items: [] }, owner, "items"],
+    ["categories", { action: "create" }, staff, "label"],
+    ["categories", { action: "rename", id: "c1" }, staff, "label"],
+    ["categories", { action: "reorder", id: "c1" }, staff, "direction"],
+    ["categories", { action: "delete" }, staff, "id"],
+    ["categories", { action: "slowmode", id: "c1" }, staff, "slowmode_seconds"],
+  ];
+
+  test("every route: known mutation missing fields -> 400 naming the fields, never a list", async () => {
+    for (const [route, body, ctx, fields] of CASES) {
+      const err = (await handleManageRoute(route, body, user,
+        { resolveActor: resolve(ctx) }).catch((e) => e)) as ManageRouteError;
+      expect(err, `${route} ${String(body.action)}`).toBeInstanceOf(ManageRouteError);
+      expect(err.status, `${route} ${String(body.action)}`).toBe(400);
+      expect(err.message, `${route} ${String(body.action)}`)
+        .toContain(`Missing required field(s) for ${String(body.action)}: ${fields}`);
+      expect(err.message).toContain("Nothing was saved.");
+    }
+  });
+
+  test("unknown action on passthrough routes -> 400, not stats/queue", async () => {
+    for (const [route, ctx] of [["overview", staff], ["moderation", assignedModerator]] as const) {
+      const err = (await handleManageRoute(route, { action: "bogus" }, user,
+        { resolveActor: resolve(ctx) }).catch((e) => e)) as ManageRouteError;
+      expect(err, route).toBeInstanceOf(ManageRouteError);
+      expect(err.status, route).toBe(400);
+      expect(err.message, route).toContain(`Unknown ${route} action: bogus`);
+    }
+  });
+
+  test("offer price 0 is rejected visibly before any save", async () => {
+    const err = (await handleManageRoute("tiers",
+      { action: "offer-upsert", slot: "premium", duration_days: 30, price_idr: 0 },
+      user, { resolveActor: resolve(owner) }).catch((e) => e)) as ManageRouteError;
+    expect(err).toBeInstanceOf(ManageRouteError);
+    expect(err.status).toBe(400);
+    expect(err.message).toContain("Offer price must be above Rp0");
+  });
+
+  test("UI guard: ClassroomTab checks ok===false before any success toast", () => {
+    const tab = src("plugins/community/src/admin/ClassroomTab.tsx");
+    const act = tab.slice(tab.indexOf("const act ="));
+    expect(act.indexOf("out.ok === false")).toBeGreaterThan(-1);
+    expect(act.indexOf("out.ok === false")).toBeLessThan(act.indexOf("notify(msg)"));
+  });
+
+  test("UI guard: no swallowed load/search catch left in the slice-1 tabs", () => {
+    for (const f of [
+      "plugins/community/src/admin/PlansTab.tsx",
+      "plugins/community/src/admin/MembersTab.tsx",
+      "plugins/community/src/admin/OverviewTab.tsx",
+      "plugins/community/src/admin/ResourcesTab.tsx",
+      "plugins/payment/src/PaymentDesk.tsx",
+    ]) {
+      const text = src(f);
+      expect(text, f).not.toContain(".catch(() => {})");
+      expect(text, f).not.toContain(".catch(() => undefined)");
     }
   });
 });

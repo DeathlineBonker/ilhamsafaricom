@@ -11,7 +11,7 @@ import PostModal from "../../../components/community/PostModal.astro";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
-import { TIER_LABELS, actionLevelAllowed, effectiveGateAllows, gateForResource, paidBypassesPostingLevelGate, levelForPoints, levelTitle, pointsToLevel, pointsToNextLevel, LEVEL_THRESHOLDS, type TierSlot, postDisplay } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, actionLevelAllowed, effectiveGateAllows, gateForResource, paidBypassesPostingLevelGate, levelForPoints, levelTitle, parseLevelConfig, pointsToLevel, pointsToNextLevel, type TierSlot, postDisplay } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../plugins/community/src/portable";
 import RichBody from "../../../components/community/RichBody.astro";
 import { countMembers, makeDefer } from "../../../../plugins/community/src/store";
@@ -117,7 +117,8 @@ const postMin = community.post_min_level ?? 0;
 const canPost = !user || paidBypassesPostingLevelGate(ctx.tier, ctx.read_only) || actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, postMin);
 // Skool gate pattern: composer always visible; locked states open a modal.
 const levelLocked = !!user && isActiveMember && !canPost && !!viewerLevel;
-const levelTarget = LEVEL_THRESHOLDS[postMin - 1] ?? 0;
+const levelConfig = parseLevelConfig(community.level_config);
+const levelTarget = levelConfig.thresholds[postMin - 1] ?? 0;
 const composerGate = privateGate ? null
   : levelLocked ? "level"
   : user && isActiveMember && ctx.read_only ? "grace"
@@ -186,7 +187,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
         <GateModal id="gate-level" title={`Posting unlocks at Level ${postMin}`}
           body={`You need ${levelTarget} points to post in this community. Help people out in the comments. When they like your comment, you'll get a point. ${levelTarget} points unlocks posts.`}
           progress={{ value: viewerLevel.points, max: levelTarget,
-            text: `Level ${viewerLevel.level} · ${viewerLevel.points} of ${levelTarget} points — ${pointsToLevel(viewerLevel.points, postMin)} to go` }}
+            text: `Level ${viewerLevel.level} · ${viewerLevel.points} of ${levelTarget} points — ${pointsToLevel(viewerLevel.points, postMin, levelConfig)} to go` }}
           ctaLabel="Check level on leaderboards" ctaHref={`${COMMUNITY_PATH}/leaderboard`}
           secondaryLabel="Or upgrade to post now" secondaryHref={`${COMMUNITY_PATH}/plans`} />
       )}
@@ -282,7 +283,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
       </nav>
     </details>
   </div>
-  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={staff} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={viewerIsOwner} mentionNames={feedMentionNames} />)}</div>
+  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={staff} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={viewerIsOwner} mentionNames={feedMentionNames} levelConfig={levelConfig} />)}</div>
   {privateGate ? (
     <p class="cm-empty">This community is private. {user ? <a href={`${COMMUNITY_PATH}/join`} data-astro-reload>Join</a> : <a href={`${COMMUNITY_PATH}/sign-in`} data-astro-reload>Sign in</a>} to see inside.</p>
   ) : feed.posts.length === 0 && <p class="cm-empty">{q ? `No posts match “${q}”.` : "No posts yet — write the first one above."}</p>}
@@ -300,14 +301,14 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
     </nav>
   )}
   {user && authors.map((post) => {
-    const level = levelForPoints(post.author_points ?? 0);
-    const toNext = pointsToNextLevel(post.author_points ?? 0);
+    const level = levelForPoints(post.author_points ?? 0, levelConfig);
+    const toNext = pointsToNextLevel(post.author_points ?? 0, levelConfig);
     return (
       <dialog class="profile cm-sheet" id={`author-${post.author_id}`} aria-label={post.author_name || "Member"}>
         <form method="dialog"><button class="profile__close" aria-label="Close">✕</button></form>
         <Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={72} level={level} class="profile__avatar-img" />
         <h2>{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</h2>
-        <p class="profile__level">Level {level} - {levelTitle(level)}</p>
+        <p class="profile__level">Level {level} - {levelTitle(level, levelConfig)}</p>
         <p class="profile__meta">{post.author_points ?? 0} points{toNext !== null && <> · {toNext} {toNext === 1 ? "point" : "points"} to level up</>}</p>
         <p class="profile__meta">{TIER_LABELS[(post.author_tier ?? "standard") as TierSlot] ?? post.author_tier}{post.author_joined_at && <> · Joined {longDate(post.author_joined_at)}</>}</p>
         {post.author_bio && <p class="profile__bio">{post.author_bio}</p>}

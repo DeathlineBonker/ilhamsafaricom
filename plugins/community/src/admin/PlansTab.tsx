@@ -39,6 +39,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
   const [search, setSearch] = useState(initial.get("q") ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [derivedError, setDerivedError] = useState("");
   const [revoking, setRevoking] = useState("");
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [copied, setCopied] = useState("");
@@ -71,6 +72,18 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
     }
   }, [filterStatus, search]);
 
+  const loadDerived = useCallback(async () => {
+    try {
+      const r = await call<{ benefits: Record<TierSlot, DerivedBenefits> }>(
+        "resources", { action: "list" });
+      setDerived(r.benefits);
+      setDerivedError("");
+    } catch (e) {
+      setDerivedError(`Could not load system benefits preview${
+        e instanceof Error ? ` (${e.message})` : ""} — manual benefits still show.`);
+    }
+  }, []);
+
   useEffect(() => {
     void call<{ tiers: TierRow[]; offers: OfferRow[] }>("tiers", { action: "list" })
       .then(({ tiers: rows, offers }) => {
@@ -79,9 +92,8 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
         setSaved(Object.fromEntries(rows.map((t) => [t.slot, JSON.stringify(t)])));
       })
       .catch(() => setError("Could not load plans."));
-    void call<{ benefits: Record<TierSlot, DerivedBenefits> }>("resources", { action: "list" })
-      .then((r) => setDerived(r.benefits)).catch(() => {});
-  }, []);
+    void loadDerived();
+  }, [loadDerived]);
   useEffect(() => {
     const t = window.setTimeout(() => void loadInvites(), search ? 300 : 0);
     return () => window.clearTimeout(t);
@@ -158,6 +170,8 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
         <SectionHeader title="Plans" />
         {!isOwner && <p className="cm-muted">Plans, offers, and paid invites are owner-only — you can view them here, but changing prices or granting paid access needs the community owner.</p>}
         {error && <p className="cm-error">{error}</p>}
+        {derivedError && <p className="cm-error">{derivedError}{" "}
+          <button type="button" className="cm-ghost" onClick={() => void loadDerived()}>Retry</button></p>}
         {tiers.length === 0 && <Skeleton label="Loading plans…" />}
         {tiers.map((tier) => {
           const dirty = saved[tier.slot] !== JSON.stringify(tier);
@@ -261,7 +275,15 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
                   {offers.filter(o=>o.tier===tier.slot).length===0 && <p className="cm-muted">No offers yet — add duration + price below. Members cannot buy this plan until an offer exists.</p>}
                   {offers.filter(o=>o.tier===tier.slot).map(o=>(
                     <p key={o.id}>{o.duration_days===null?"Lifetime":`${o.duration_days} days`} · {formatIdr(o.price_idr)} {o.active?"":"(inactive)"}
-                    {o.active===1 && <button type="button" className="cm-ghost" onClick={async()=>{const r=await call<any>("tiers",{action:"offer-delete",offer_id:o.id});setOffers(r.offers);}}>Deactivate</button>}</p>
+                    {o.active===1 && <button type="button" className="cm-ghost" onClick={async()=>{
+                      try {
+                        const r=await call<any>("tiers",{action:"offer-delete",offer_id:o.id});
+                        setOffers(r.offers); setError(""); notify("Offer deactivated.");
+                      } catch (e) {
+                        const m=e instanceof Error?e.message:"Could not deactivate offer.";
+                        setError(m); notify(m);
+                      }
+                    }}>Deactivate</button>}</p>
                   ))}
                   <label>Period</label>
                   <select aria-label="Offer period" value={offerDays} onChange={e=>setOfferDays(e.target.value)}>
@@ -270,11 +292,21 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
                     <option value="lifetime">Lifetime</option>
                   </select>
                   <label>Price (IDR)</label>
-                  <input aria-label="Offer price IDR" type="number" min={0} step={1000} value={offerPrice} onChange={e=>setOfferPrice(Math.max(0,Math.floor(Number(e.target.value)||0)))} />
+                  <input aria-label="Offer price IDR" type="number" min={1} step={1000} value={offerPrice} onChange={e=>setOfferPrice(Math.max(0,Math.floor(Number(e.target.value)||0)))} />
                   <button type="button" className="cm-ghost" onClick={async()=>{
-                    const d = offerDays==="lifetime" ? null : Number(offerDays);
-                    const r=await call<any>("tiers",{action:"offer-upsert",slot:tier.slot,duration_days:d,price_idr:offerPrice,active:true});
-                    setOffers(r.offers); notify("Offer saved.");}}>Save offer</button>
+                    if (offerPrice <= 0) {
+                      const m="Offer price must be above Rp0 — enter a price, or deactivate the offer instead. Nothing was saved.";
+                      setError(m); notify(m); return;
+                    }
+                    try {
+                      const d = offerDays==="lifetime" ? null : Number(offerDays);
+                      const r=await call<any>("tiers",{action:"offer-upsert",slot:tier.slot,duration_days:d,price_idr:offerPrice,active:true});
+                      setOffers(r.offers); setError(""); notify("Offer saved.");
+                    } catch (e) {
+                      const m=e instanceof Error?e.message:"Could not save offer.";
+                      setError(m); notify(m);
+                    }
+                  }}>Save offer</button>
                 </div>)}
                 {dirty && tierError(tier) && <p className="cm-error">{tierError(tier)}</p>}
               </div>

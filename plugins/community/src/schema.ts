@@ -283,7 +283,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 38;
+export const SCHEMA_VERSION = 39;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1286,6 +1286,10 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
          last_used_at TEXT, created_at TEXT NOT NULL)`,
       "CREATE INDEX IF NOT EXISTS idx_mcp_tokens_person ON community_mcp_tokens (community_id, person_id, created_at)",
     ]) await db.prepare(statement).run();
+    // v39 (Stage 8 slice 2, level opsi A): owner-editable level
+    // titles/thresholds as JSON text on the community row. Additive;
+    // empty = code defaults, so existing rows keep current behaviour.
+    await addColumn("community", "level_config", "level_config TEXT NOT NULL DEFAULT ''");
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

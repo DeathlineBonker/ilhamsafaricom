@@ -10,7 +10,7 @@ import { COMMENTS_PAGE, getPostForModal, listComments } from "../../../plugins/c
 import { mentionNamesRecord } from "../../../plugins/community/src/member-mentions";
 import "../../styles/post-modal.css";
 import RichBody from "./RichBody.astro";
-import { actionLevelAllowed, gateLabel, pointsToLevel, postDisplay, postGate, resolveEffectiveGate } from "../../../plugins/community/src/rules";
+import { actionLevelAllowed, gateLabel, parseLevelConfig, pointsToLevel, postDisplay, postGate, resolveEffectiveGate } from "../../../plugins/community/src/rules";
 import { gateContext } from "../../../plugins/community/src/tiers";
 import { checkoutPath } from "../../../plugins/community/src/intent";
 
@@ -52,7 +52,7 @@ const canComment = !!user && !postLocked && !ctx.read_only && post.category_read
 const levelBlocked = !!user && !actionLevelAllowed(user.role ?? 0, viewerLevel?.level ?? 1, commentMin);
 const commentLock = levelBlocked && viewerLevel
   ? { minLevel: commentMin, level: viewerLevel.level, points: viewerLevel.points,
-      pointsToGo: pointsToLevel(viewerLevel.points, commentMin) }
+      pointsToGo: pointsToLevel(viewerLevel.points, commentMin, parseLevelConfig(community.level_config)) }
   : null;
 // Reply/comment must never vanish silently: when the plan or the
 // category is read-only (not level, not locked post, not signed

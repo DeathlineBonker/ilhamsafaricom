@@ -1,13 +1,13 @@
 ---
-import { levelForPoints, postDisplay, type PostRow } from "../../../plugins/community/src/rules";
+import { DEFAULT_LEVEL_CONFIG, levelForPoints, postDisplay, type LevelConfig, type PostRow } from "../../../plugins/community/src/rules";
 import RichBody from "./RichBody.astro";
 import { displayDate, fullDateTime } from "../../../plugins/community/src/dates";
 import Avatar from "./Avatar.astro";
 import { firstMediaPreview } from "../../../plugins/community/src/portable";
 import { canRoleNumber } from "../../../plugins/community/src/capability";
 
-interface Props { post: PostRow; base: string; canPin?: boolean; viewerId?: string; viewerRole?: number; viewerIsOwner?: boolean; mentionNames?: Record<string, string | null> }
-const { post, base, canPin = false, viewerId = "", viewerRole = 0, viewerIsOwner = false, mentionNames } = Astro.props;
+interface Props { post: PostRow; base: string; canPin?: boolean; viewerId?: string; viewerRole?: number; viewerIsOwner?: boolean; mentionNames?: Record<string, string | null>; levelConfig?: LevelConfig }
+const { post, base, canPin = false, viewerId = "", viewerRole = 0, viewerIsOwner = false, mentionNames, levelConfig = DEFAULT_LEVEL_CONFIG } = Astro.props;
 const isAuthor = !!viewerId && viewerId === post.author_id;
 const canDelete = isAuthor || canRoleNumber(viewerRole, "gate.view", { isOwner: viewerIsOwner });
 const href = `${base}/feed/${post.slug ?? post.id}`;
@@ -41,8 +41,8 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
   {post.pinned === 1 && <span class="post__pin"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 17v5M9 3h6l1 7 3 3H5l3-3 1-7Z"/></svg> Pinned</span>}
   <header class="post__head">
     {viewerId
-      ? <button type="button" class="post__avatar" data-author={post.author_id} aria-label={`View ${post.author_name || "Member"} profile`}><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={38} level={levelForPoints(post.author_points ?? 0)} /></button>
-      : <span class="post__avatar"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={38} level={levelForPoints(post.author_points ?? 0)} /></span>}
+      ? <button type="button" class="post__avatar" data-author={post.author_id} aria-label={`View ${post.author_name || "Member"} profile`}><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={38} level={levelForPoints(post.author_points ?? 0, levelConfig)} /></button>
+      : <span class="post__avatar"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={38} level={levelForPoints(post.author_points ?? 0, levelConfig)} /></span>}
     <span class="post__who">
       {viewerId
         ? <button type="button" class="post__author" data-author={post.author_id}>{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</button>
