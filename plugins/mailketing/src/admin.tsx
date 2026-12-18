@@ -25,6 +25,7 @@ const css = `
 .mk-status{display:inline-block;font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px;margin-left:8px;vertical-align:middle}
 .mk-status--ok{background:rgba(30,132,73,.15);color:#1e8449}
 .mk-status--off{background:rgba(192,57,43,.12);color:#c0392b}
+.mk-status--warn{background:rgba(183,121,31,.15);color:#b7791f}
 .mk-root label{display:block;font-size:13px;font-weight:600;margin:16px 0 4px}
 .mk-root input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid rgba(127,127,127,.45);background:transparent;color:inherit;font:inherit}
 .mk-row{display:flex;gap:10px;align-items:center;margin-top:18px;flex-wrap:wrap}
@@ -52,6 +53,10 @@ function MailketingSettingsPage() {
   const [testing, setTesting] = React.useState(false);
   const [testResult, setTestResult] = React.useState("");
   const [testError, setTestError] = React.useState("");
+  // Honest status: a saved token proves nothing. Only a test email that
+  // travelled the EmDash pipeline (same door as the outboxes) proves
+  // provider selection + credentials + transport together.
+  const [pipelineProven, setPipelineProven] = React.useState(false);
 
   React.useEffect(() => {
     void (async () => {
@@ -86,6 +91,7 @@ function MailketingSettingsPage() {
       setTokenSet(data.secretsSet.apiToken ?? false);
       setApiToken("");
       setSaved(true);
+      setPipelineProven(false);
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : "Could not save. Try again.");
     } finally {
@@ -96,15 +102,17 @@ function MailketingSettingsPage() {
   const sendTest = async () => {
     setTesting(true); setTestResult(""); setTestError("");
     try {
-      const data = await parseApiResponse<{ messageId?: string | null }>(
+      const data = await parseApiResponse<{ messageId?: string | null; via?: string }>(
         await apiFetch(TEST_API, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ to: testTo.trim() }),
         }),
       );
-      setTestResult(`Sent to ${testTo.trim()}${data.messageId ? ` (ID: ${data.messageId})` : ""}`);
+      setPipelineProven(data.via === "pipeline");
+      setTestResult(`Sent to ${testTo.trim()} via the email pipeline${data.messageId ? ` (ID: ${data.messageId})` : ""}`);
     } catch (e) {
+      setPipelineProven(false);
       setTestError(e instanceof Error ? e.message : "Could not send. Check the token and sender.");
     } finally {
       setTesting(false);
@@ -116,8 +124,8 @@ function MailketingSettingsPage() {
       <style>{css}</style>
       <h1>
         Mailketing
-        <span className={`mk-status ${tokenSet ? "mk-status--ok" : "mk-status--off"}`}>
-          {tokenSet ? "Connected" : "Not connected"}
+        <span className={`mk-status ${pipelineProven ? "mk-status--ok" : tokenSet ? "mk-status--warn" : "mk-status--off"}`}>
+          {pipelineProven ? "Pipeline proven ✓" : tokenSet ? "Credentials saved — not yet proven" : "Not configured"}
         </span>
       </h1>
       <p className="mk-muted">Transactional email through Mailketing. Paste credentials once.</p>
@@ -161,7 +169,7 @@ function MailketingSettingsPage() {
 
       <div className="mk-card">
         <h2>Test email</h2>
-        <p className="mk-muted">Send one email with the saved credentials.</p>
+        <p className="mk-muted">Sends through the EmDash email pipeline — the same door the community and payment outboxes use. Success proves the provider is selected in Settings → Email and the credentials work; a saved token alone proves neither.</p>
         <label htmlFor="mk-to">Recipient</label>
         <input id="mk-to" type="email" value={testTo} placeholder="you@example.com"
           onChange={(e) => setTestTo(e.target.value)} />

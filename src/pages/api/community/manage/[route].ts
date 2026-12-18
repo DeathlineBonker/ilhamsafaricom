@@ -26,37 +26,33 @@ const HEADERS = { "Cache-Control": "private, no-store" };
 const fail = (status: number, message: string) =>
   apiFail(message, status, { headers: HEADERS });
 
-/** Mailketing seam, same as src/pages/api/contact.ts and member-auth:
- *  getPluginSetting decrypts the mailketing plugin's secret settings,
- *  sendViaMailketing is the transport. Unconfigured = the same clear
- *  error the plugin door gave when ctx.email was missing; the
- *  setting-confirmation / invite-email paths surface it unchanged. */
-async function sendEmailViaMailketing(msg: ManageEmailMessage): Promise<void> {
-  const [{ getPluginSetting }, { PLUGIN_ID, SETTINGS_KEYS }, { sendViaMailketing }] =
-    await Promise.all([
-      import("emdash"),
-      import("../../../../../plugins/mailketing/src/constants"),
-      import("../../../../../plugins/mailketing/src/mailer"),
-    ]);
-  const [apiToken, fromEmail, fromName] = await Promise.all([
-    getPluginSetting(PLUGIN_ID, SETTINGS_KEYS.apiToken),
-    getPluginSetting(PLUGIN_ID, SETTINGS_KEYS.fromEmail),
-    getPluginSetting(PLUGIN_ID, SETTINGS_KEYS.fromName),
-  ]);
-  if (
-    typeof apiToken !== "string" || !apiToken.trim() ||
-    typeof fromEmail !== "string" || !fromEmail.trim()
-  )
-    throw new Error("Email is not configured yet. Set up Mailketing first.");
-  await sendViaMailketing(
-    { to: msg.to, subject: msg.subject, text: msg.text, html: msg.html },
-    {
-      apiToken,
-      defaultFromEmail: fromEmail,
-      defaultFromName:
-        typeof fromName === "string" && fromName.trim() ? fromName : "Ilham Safari",
-    },
-  );
+/** Mailketing one site door (sendSiteEmail): EmDash pipeline when
+ *  locals carry it, declared direct fallback inside the transport
+ *  plugin. No caller reads settings or imports the mailer. */
+async function sendEmailViaMailketing(locals: unknown, msg: ManageEmailMessage): Promise<void> {
+  const { sendSiteEmail } = await import(
+    "../../../../../plugins/mailketing/src/index");
+  await sendSiteEmail(locals, { to: msg.to, subject: msg.subject, text: msg.text, html: msg.html }, "community");
+}
+
+/** Slice B: status cron terdaftar untuk panel kesehatan email owner.
+ *  Dibaca di site door (plugin dilarang membaca tabel core EmDash,
+ *  guard A0). Tabel belum ada/kolom tak dikenal = null apa adanya. */
+async function cronStatus(): Promise<Record<string, boolean | null>> {
+  const unknown = { "email-outbox-drain": null, "payment-cashier": null };
+  try {
+    const { getDb } = await import("emdash/runtime");
+    const db = await getDb() as unknown as {
+      prepare: (sql: string) => { all: <T>() => Promise<{ results?: T[] }> };
+    };
+    const rows = await db.prepare("SELECT * FROM _emdash_cron_tasks LIMIT 100")
+      .all<Record<string, unknown>>();
+    const text = (rows.results ?? []).map((r) => JSON.stringify(r)).join("\n");
+    return {
+      "email-outbox-drain": text.includes("email-outbox-drain"),
+      "payment-cashier": text.includes("payment-cashier"),
+    };
+  } catch { return unknown; }
 }
 
 export const POST: APIRoute = async ({ locals, params, request }) => {
@@ -75,7 +71,8 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
 
   try {
     const data = await handleManageRoute(params.route ?? "", body, actorUser, {
-      sendEmail: sendEmailViaMailketing,
+      sendEmail: (msg) => sendEmailViaMailketing(locals, msg),
+      cronStatus,
       url: (path) => new URL(path, request.url).href,
       // Identity link ceremony (Tahap 3 §3.2): raw door sessions,
       // resolved server-side only when the identity route asks.
