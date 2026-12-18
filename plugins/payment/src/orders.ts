@@ -60,6 +60,7 @@ export interface Order {
   mutation_id: string | null; created_at: string; expires_at: string; paid_at: string | null;
   provider_invoice_id?: string | null; provider_invoice_url?: string | null;
   proof_url?: string | null; claimed_at?: string | null;
+  proof_reject_reason?: string | null;
   offer_id?: string | null; duration_days?: number | null;
 }
 
@@ -150,7 +151,7 @@ const getDb = async () => {
        fulfillment_attempts INTEGER NOT NULL DEFAULT 0,
        fulfillment_next_at TEXT, fulfillment_claimed_at TEXT,
        provider_invoice_id TEXT, provider_invoice_url TEXT,
-       proof_url TEXT, claimed_at TEXT,
+       proof_url TEXT, claimed_at TEXT, proof_reject_reason TEXT,
        guest_token_hash TEXT, guest_token_expires_at TEXT,
        mutation_id TEXT, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, paid_at TEXT)`,
   ).run();
@@ -191,6 +192,7 @@ const getDb = async () => {
     ["buyer_name", "TEXT NOT NULL DEFAULT ''"],
     ["proof_url", "TEXT"],
     ["claimed_at", "TEXT"],
+    ["proof_reject_reason", "TEXT"],
     ["guest_token_hash", "TEXT"],
     ["guest_token_expires_at", "TEXT"],
   ] as const) if (!names.has(name)) {
@@ -985,7 +987,7 @@ export async function submitPaymentProof(
     throw new Error("Proof image not found. Upload it again.");
   const claimedAt = new Date().toISOString();
   const canonical = proofUrlForKey(key);
-  await db.prepare("UPDATE payment_orders SET proof_url = ?, claimed_at = ? WHERE id = ?")
+  await db.prepare("UPDATE payment_orders SET proof_url = ?, claimed_at = ?, proof_reject_reason = NULL WHERE id = ?")
     .bind(canonical, claimedAt, id).run();
   if (order.proof_url && proofKeyFromUrl(order.proof_url) !== key)
     await deleteProof(media, order.proof_url);
@@ -1141,7 +1143,8 @@ export async function adminRejectProof(
       `No proof-rejected handler registered for seller "${order.source_plugin}" — proof rejection blocked. Register onProofRejected via registerSeller first.`);
   // Dispatch with the pre-clear order so handlers can dedupe per proof.
   await dispatchProofReject(confirmedOrderFromRow(order), actor);
-  await db.prepare("UPDATE payment_orders SET proof_url = NULL, claimed_at = NULL WHERE id = ?").bind(id).run();
+  await db.prepare("UPDATE payment_orders SET proof_url = NULL, claimed_at = NULL, proof_reject_reason = ? WHERE id = ?")
+    .bind("Proof was not accepted — upload a clearer proof showing the exact total, date and destination account.", id).run();
   await deleteProof(await getProofMedia(), order.proof_url);
   await logPaymentAudit(db, order, actor, "order.proof-rejected");
   await enqueueCashier(db, "proof-rejected", order, {

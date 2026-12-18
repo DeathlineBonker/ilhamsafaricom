@@ -5,8 +5,8 @@ const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url
 describe("manual loop + notifications", () => {
   test("proof is cashier-owned; community upload refuses purpose=proof", () => {
     expect(src("plugins/payment/src/PayPage.astro")).toContain("I have paid — submit proof");
-    expect(src("plugins/community/src/admin/PaymentTab.tsx")).toContain("View proof");
-    expect(src("plugins/community/src/admin/PaymentTab.tsx")).toContain("Confirm payment received");
+    expect(src("plugins/payment/src/PaymentDesk.tsx")).toContain("View proof");
+    expect(src("plugins/payment/src/PaymentDesk.tsx")).toContain("Confirm payment received");
     const up = src("src/pages/api/community/upload.ts");
     expect(up).not.toContain("community/private/proof/");
     expect(up).toContain("Payment proof is uploaded on the payment page.");

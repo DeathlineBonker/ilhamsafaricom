@@ -55,7 +55,7 @@ describe("payment boundary stage 1+2", () => {
     expect(constants).not.toContain("ADMIN_PAGES");
     expect(constants).toContain("DORMANT_GATEWAY_SETTINGS_SCHEMA");
     // The surviving desk: team actions + owner refund/settings, no gateway.
-    const tab = src("plugins/community/src/admin/PaymentTab.tsx");
+    const tab = src("plugins/payment/src/PaymentDesk.tsx");
     for (const label of ["Mark paid", "Reject proof", "Refund + revoke", "Cashier settings"])
       expect(tab).toContain(label);
     for (const name of ["Xendit", "Mayar", "Stripe", "SingaPay"])
@@ -132,5 +132,23 @@ describe("LT-04 pay one screen (Henry 18 Des)", () => {
       expect(card).not.toContain("pay-bank");
       expect(card).not.toContain("accountNumber");
     }
+  });
+});
+
+describe("payment best practice generik (Henry 18 Des)", () => {
+  test("public door narrow: no seller kitchen exports", () => {
+    const pub = src("plugins/payment/src/public.ts");
+    expect(pub).not.toContain("Backward-compat exports");
+    expect(pub).not.toContain("export {\n  createOrderForProduct");
+    expect(pub).not.toContain("export {\n  checkPayments");
+  });
+  test("desk owned by payment, community mounts thin", () => {
+    const tab = src("plugins/community/src/admin/PaymentTab.tsx");
+    expect(tab).not.toContain("Mark paid");
+    expect(tab.split("\n").length).toBeLessThan(30);
+  });
+  test("dummy shop staging-only seller", () => {
+    const shop = src("src/pages/dummy-shop.astro");
+    expect(shop).not.toContain("plugins/community");
   });
 });

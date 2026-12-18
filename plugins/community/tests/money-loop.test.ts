@@ -9,7 +9,7 @@ describe("money loop stage 2", () => {
     expect(co.match(/id="pay-paid"/g)?.length).toBe(2); // pending + expired
   });
   test("reject proof: cashier emails buyer; community only nudges in-app", () => {
-    expect(src("plugins/community/src/admin/PaymentTab.tsx")).toContain("Reject proof");
+    expect(src("plugins/payment/src/PaymentDesk.tsx")).toContain("Reject proof");
     // Cashier email is payment's — community email.ts sends none of it.
     const e = src("plugins/community/src/email.ts");
     expect(e).not.toContain("notifyProofRejected");
@@ -26,7 +26,7 @@ describe("money loop stage 2", () => {
     const a = src("plugins/community/src/payment-adapter.ts");
     expect(a).toContain("refundCommunityOrder");
     expect(a).toContain("refundGrant(grant.userId"); // replay: later purchase + earlier time untouched
-    expect(src("plugins/community/src/admin/PaymentTab.tsx")).toContain("Refund + revoke");
+    expect(src("plugins/payment/src/PaymentDesk.tsx")).toContain("Refund + revoke");
   });
   test("plan-active email per activation (order-keyed dedupe)", () => {
     expect(src("plugins/community/src/email.ts")).toContain("plan-active:${opts.orderId");

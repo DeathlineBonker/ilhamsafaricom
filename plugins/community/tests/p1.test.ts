@@ -109,7 +109,7 @@ describe("P1-7/10/14 flow wiring", () => {
     const orders = src("plugins/payment/src/orders.ts");
     expect(orders).toContain("method !== \"unselected\" && !isHostedMethod(method) && !settings.bankConfigured");
     expect(orders).toContain("status IN ('pending', 'expired')");
-    expect(src("plugins/community/src/admin/PaymentTab.tsx")).toContain("Mark paid (recovery)");
+    expect(src("plugins/payment/src/PaymentDesk.tsx")).toContain("Mark paid (recovery)");
   });
   test("left member gets Rejoin, banned gets suspended note", () => {
     const layout = src("src/layouts/CommunityLayout.astro");

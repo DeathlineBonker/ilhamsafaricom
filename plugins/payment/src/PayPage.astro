@@ -6,12 +6,17 @@
 // selection, exact total, bank details, proof upload and status all live
 // here, not in the seller. Proof uploads go to payment's own endpoint
 // (/api/payment), never to a selling plugin.
+//
+// Slice 3d (AC-05..AC-17): at most four blocks on a phone — summary
+// (product + duration from the snapshot), exact total + live countdown,
+// transfer instructions, proof/CTA — benefits below. One primary CTA.
 import {
   availableMethods, isBankTransferMethod, isPaymentTeam, parseMethodPrefs,
   parseSnapshot, resolveReturnUrl, type PaymentMethod,
 } from "./api";
 import { buyerPaymentSettings, getOrder, selectOrderMethod, type Order } from "./orders";
-import { verifyGuestToken } from "./public";
+import { verifyGuestToken } from "./orders";
+import { PROOF_MAX_BYTES } from "./proof";
 import { formatIdr } from "./format";
 
 interface Props {
@@ -60,9 +65,16 @@ const view: Order | null = authorized ? order : null;
 
 const snapshot = view ? parseSnapshot(view.product_snapshot) : null;
 const title = snapshot?.title ?? view?.product_title ?? "Purchase";
-// Neutral display lines; legacy snapshots carry them as benefits.
-const benefits: string[] =
+// Snapshot display lines are seller-owned: period/duration first, then
+// what is included (legacy snapshots derive them from benefits +
+// periodLabel). Payment never invents a duration: the summary line is
+// periodLabel when present, else the first display line; the rest are
+// the benefits shown below the card.
+const displayLines: string[] =
   (snapshot as any)?.displayLines ?? snapshot?.benefits ?? [];
+const summaryLine: string | undefined =
+  snapshot?.periodLabel ?? displayLines[0];
+const benefits: string[] = displayLines.filter((b) => b !== summaryLine);
 const description: string | undefined = snapshot?.description;
 // GW0: one buyer method — bank transfer. How confirmation happens is
 // a system detail (order.provider), never a buyer choice or label.
@@ -74,13 +86,25 @@ const expiresLabel = view ? new Date(view.expires_at).toLocaleString("en-GB", {
   timeZone: "Asia/Makassar", day: "numeric", month: "short", year: "numeric",
   hour: "2-digit", minute: "2-digit",
 }) + " WITA" : "";
+// Server-rendered first countdown value so the first screen is never
+// blank; the client script then ticks it every second (AC-10).
+const remainingMs = view ? new Date(view.expires_at).getTime() - Date.now() : 0;
+const fmtCountdown = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${Math.floor(s / 3600)}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`;
+};
+const proofMaxMb = Math.round(PROOF_MAX_BYTES / 1024 / 1024);
 const returnHref = view ? resolveReturnUrl(view, origin) : "/";
 ---
 {view ? (
-<section class="pay" data-order={view.id} data-guest-token={guestToken || undefined}>
+<section class="pay" data-order={view.id} data-guest-token={guestToken || undefined}
+  data-expires-at={view.status === "pending" && !view.proof_url ? view.expires_at : undefined}
+  data-return-href={returnHref}>
+  {/* Block 1 — summary: product + duration, first screen (AC-05/07). */}
   <p class="pay-eyebrow">Payment</p>
   <h1 class="pay-title">{title}</h1>
-  {snapshot?.periodLabel && <p class="pay-period">{snapshot.periodLabel}</p>}
+  {summaryLine && <p class="pay-period">{summaryLine}</p>}
   {description && <p class="pay-period">{description}</p>}
   {view.status === "paid" && (
     <div class="pay-card">
@@ -113,106 +137,173 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
 
   {view.status === "expired" && (
     <div class="pay-card">
-      <p><strong>This order expired.</strong></p>
+      <p class="pay-state-title">This order expired.</p>
       {bankMethod ? (<>
         <p class="pay-note">Already transferred {formatIdr(view.total)}? Do <strong>not</strong> transfer
           again.{autoConfirm
             ? " Late transfers are matched automatically for 72 hours after expiry — tap check below."
             : ""} You can also upload your proof here and the admin can activate this same order.</p>
-        {autoConfirm && <button class="pay-btn" id="pay-check" type="button">I already paid — check now</button>}
-        {view.proof_url && <p class="pay-note">Proof submitted ✓ — waiting for admin confirmation. You can replace it below.</p>}
-        <label class="pay-note">Transfer proof image
-          <input type="file" id="pay-proof" accept="image/png,image/jpeg,image/webp" /></label>
-        <button class="pay-btn" id="pay-paid" type="button">I have paid — submit proof</button>
+        {view.proof_url && <p class="pay-note"><strong>Proof submitted ✓</strong> — waiting for admin confirmation. You can replace it below.</p>}
+        <div class="pay-drop" data-max-bytes={PROOF_MAX_BYTES}>
+          <input type="file" id="pay-proof" class="pay-file-input"
+            accept="image/png,image/jpeg,image/webp,image/gif" />
+          <button type="button" class="pay-drop__zone">
+            <strong>Tap to choose your transfer proof</strong>
+            <span>or drag the image here · JPG, PNG, WebP or GIF · max {proofMaxMb} MB</span>
+          </button>
+          <div class="pay-drop__preview" hidden>
+            <img class="pay-drop__img" alt="Transfer proof preview" />
+            <p class="pay-drop__meta"><strong class="pay-drop__name"></strong><span class="pay-drop__size"></span></p>
+            <div class="pay-drop__actions">
+              <button type="button" class="pay-copy pay-drop__replace">Replace</button>
+              <button type="button" class="pay-copy pay-drop__remove">Remove</button>
+            </div>
+          </div>
+          <p class="pay-drop__error" role="alert" hidden></p>
+        </div>
+        <button class="pay-btn pay-btn--ghost" id="pay-paid" type="button">I have paid — submit proof</button>
+        {autoConfirm && <button class="pay-btn pay-btn--ghost" id="pay-check" type="button">I already paid — check now</button>}
       </>) : (
         <p class="pay-note">Not paid yet? Start again from the seller's page to create a new order.</p>
       )}
       <p class="pay-status" id="pay-status" role="status"></p>
+      <a class="pay-btn" href={returnHref}>Create a new invoice</a>
       <a class="pay-link" href={returnHref}>Back</a>
     </div>
   )}
 
   {view.status === "pending" && (
     <div class="pay-card">
-      {/* LT-04 hierarchy: summary (exact total) -> transfer instructions
-          -> one primary CTA -> benefits below -> small Back. */}
-      <div class="pay-amount-row">
-        <p class="pay-amount">{formatIdr(view.method === "unselected" ? view.amount_idr : view.total)}</p>
-        {bankMethod && <button type="button" class="pay-copy" data-copy={String(view.total)} aria-label="Copy exact total">Copy total</button>}
-      </div>
-      {view.proof_url
-        ? <p class="pay-note"><strong>Proof submitted ✓</strong> — waiting for admin confirmation. Do not transfer again.</p>
-        : <p class="pay-note">Pay by <strong>{expiresLabel}</strong>.</p>}
-
-      {bankMethod && !view.proof_url && (
-        bank.configured ? (
-          <>
-            <dl class="pay-bank">
-              <div><dt>Bank</dt><dd>{bank.name}</dd></div>
-              <div><dt>Account number</dt><dd class="pay-bank__acct"><span>{bank.accountNumber}</span><button type="button" class="pay-copy" data-copy={bank.accountNumber} aria-label="Copy account number">Copy</button></dd></div>
-              <div><dt>Account name</dt><dd>{bank.accountName}</dd></div>
-            </dl>
-            <p class="pay-note pay-code">{formatIdr(view.amount_idr)} + unique code {view.unique_code} — transfer the exact total so it matches automatically.</p>
-          </>
-        ) : <p class="pay-error">Bank account is not configured yet. Contact the admin before paying.</p>
-      )}
-
-      {hosted && (
+      {view.proof_url ? (
         <>
-          <p class="pay-note">Pay securely online; your purchase activates automatically after payment.</p>
-          {view.provider_invoice_url
-            ? <a class="pay-btn" href={view.provider_invoice_url}>Pay now</a>
-            : <p class="pay-error">Invoice is being prepared — refresh shortly.</p>}
+          {/* AC-13: proof in — transfer instructions disappear so the
+              buyer is never told to transfer twice. */}
+          <p class="pay-state-title">Proof submitted ✓</p>
+          <p class="pay-note"><strong>Waiting for admin confirmation.</strong>
+            Do not transfer again. The admin has been notified; your purchase
+            activates as soon as the payment is confirmed and we email you
+            the result.</p>
         </>
-      )}
-
-      {/* Method choice only when there is a real choice (>1 live).
-          One live method was already prepared server-side above. */}
-      {!view.proof_url && view.method === "unselected" && methods.length > 1 && (
-        <>
-          <p class="pay-label">Payment method</p>
-          <div class="pay-methods" role="radiogroup" aria-label="Payment method">
-            {methods.map((m) => (
-              <label class="pay-method">
-                <input type="radio" name="pay-method" value={m.id} checked={view.method === m.id} />
-                <span><strong>{m.label}</strong><small>{m.detail}</small></span>
-              </label>
-            ))}
+      ) : (
+        <div id="pay-live">
+          {/* Block 2 — exact total (largest number) + live countdown. */}
+          <p class="pay-total-label">{bankMethod ? "Transfer exactly" : "Total"}</p>
+          <div class="pay-amount-row">
+            <p class="pay-amount">{formatIdr(view.method === "unselected" ? view.amount_idr : view.total)}</p>
+            {bankMethod && <button type="button" class="pay-copy" data-copy={String(view.total)} aria-label="Copy exact total">Copy total</button>}
           </div>
-          <button class="pay-btn" id="pay-select" type="button">Continue to payment</button>
-        </>
-      )}
-      {view.method === "unselected" && methods.length === 1 && (
-        <p class="pay-error">Payment instructions could not be prepared — refresh this page. Do not transfer yet.</p>
-      )}
-      {view.method === "unselected" && methods.length === 0 && (
-        <p class="pay-error">No payment method is configured yet. Contact the admin before paying.</p>
-      )}
-
-      {bankMethod && (
-        <>
-          {autoConfirm && (
-            <button class="pay-btn" id="pay-check" type="button">I have paid — check now</button>
+          {bankMethod && (
+            <p class="pay-note pay-code">{formatIdr(view.amount_idr)} + unique code {view.unique_code} — the exact total matches your transfer automatically.</p>
           )}
-          <label class="pay-note">{view.proof_url ? "Replace transfer proof" : autoConfirm ? "Not confirmed automatically? Upload your transfer proof" : "After transferring, upload your transfer proof"}
-            <input type="file" id="pay-proof" accept="image/png,image/jpeg,image/webp" /></label>
-          <button class={autoConfirm ? "pay-btn pay-btn--ghost" : "pay-btn"} id="pay-paid" type="button">I have paid — submit proof</button>
-        </>
+          <p class="pay-countdown">
+            <span>Pay within <strong id="pay-countdown" aria-live="off">{fmtCountdown(remainingMs)}</strong></span>
+            <span class="pay-countdown__by">Pay by <strong>{expiresLabel}</strong></span>
+          </p>
+
+          {/* Block 3 — transfer instructions, copy per field. */}
+          {bankMethod && (
+            bank.configured ? (
+              <dl class="pay-bank">
+                <div><dt>Bank</dt><dd>{bank.name}</dd></div>
+                <div><dt>Account number</dt><dd class="pay-bank__acct"><span>{bank.accountNumber}</span><button type="button" class="pay-copy" data-copy={bank.accountNumber} aria-label="Copy account number">Copy</button></dd></div>
+                <div><dt>Account name</dt><dd>{bank.accountName}</dd></div>
+              </dl>
+            ) : <p class="pay-error">Bank account is not configured yet. Contact the admin before paying.</p>
+          )}
+
+          {hosted && (
+            <>
+              <p class="pay-note">Pay securely online; your purchase activates automatically after payment.</p>
+              {view.provider_invoice_url
+                ? <a class="pay-btn" href={view.provider_invoice_url}>Pay now</a>
+                : <p class="pay-error">Invoice is being prepared — refresh shortly.</p>}
+            </>
+          )}
+
+          {/* Method choice only when there is a real choice (>1 live).
+              One live method was already prepared server-side above. */}
+          {view.method === "unselected" && methods.length > 1 && (
+            <>
+              <p class="pay-label">Payment method</p>
+              <div class="pay-methods" role="radiogroup" aria-label="Payment method">
+                {methods.map((m) => (
+                  <label class="pay-method">
+                    <input type="radio" name="pay-method" value={m.id} checked={view.method === m.id} />
+                    <span><strong>{m.label}</strong><small>{m.detail}</small></span>
+                  </label>
+                ))}
+              </div>
+              <button class="pay-btn" id="pay-select" type="button">Continue to payment</button>
+            </>
+          )}
+          {view.method === "unselected" && methods.length === 1 && (
+            <p class="pay-error">Payment instructions could not be prepared — refresh this page. Do not transfer yet.</p>
+          )}
+          {view.method === "unselected" && methods.length === 0 && (
+            <p class="pay-error">No payment method is configured yet. Contact the admin before paying.</p>
+          )}
+
+          {view.method !== "unselected" && methods.length > 1 && (
+            <details class="pay-change">
+              <summary>Change payment method</summary>
+              <div class="pay-methods" role="radiogroup" aria-label="Payment method">
+                {methods.map((m) => (
+                  <label class="pay-method">
+                    <input type="radio" name="pay-method" value={m.id} checked={view.method === m.id} />
+                    <span><strong>{m.label}</strong><small>{m.detail}</small></span>
+                  </label>
+                ))}
+              </div>
+              <button class="pay-btn pay-btn--ghost" id="pay-select" type="button">Use this method</button>
+            </details>
+          )}
+        </div>
       )}
-      {!view.proof_url && view.method !== "unselected" && methods.length > 1 && (
-        <details class="pay-change">
-          <summary>Change payment method</summary>
-          <div class="pay-methods" role="radiogroup" aria-label="Payment method">
-            {methods.map((m) => (
-              <label class="pay-method">
-                <input type="radio" name="pay-method" value={m.id} checked={view.method === m.id} />
-                <span><strong>{m.label}</strong><small>{m.detail}</small></span>
-              </label>
-            ))}
+      {/* Block 4 — proof dropzone + CTA. One render for both pending
+          states: primary while unpaid, secondary replace while waiting
+          for confirmation. Hidden with the instructions at expiry. */}
+      {bankMethod && (
+        <div id="pay-proof-block">
+          {view.proof_reject_reason && !view.proof_url && (
+            <p class="pay-error" role="alert">{view.proof_reject_reason}</p>)}
+          <p class="pay-label">{view.proof_url
+            ? "Sent the wrong image? Replace your proof"
+            : autoConfirm
+              ? "After transferring, upload your proof (or tap check below)"
+              : "After transferring, upload your transfer proof"}</p>
+          <div class="pay-drop" data-max-bytes={PROOF_MAX_BYTES}>
+            <input type="file" id="pay-proof" class="pay-file-input"
+              accept="image/png,image/jpeg,image/webp,image/gif" />
+            <button type="button" class="pay-drop__zone">
+              <strong>{view.proof_url ? "Tap to choose a new proof image" : "Tap to choose your transfer proof"}</strong>
+              <span>or drag the image here · JPG, PNG, WebP or GIF · max {proofMaxMb} MB</span>
+            </button>
+            <div class="pay-drop__preview" hidden>
+              <img class="pay-drop__img" alt="Transfer proof preview" />
+              <p class="pay-drop__meta"><strong class="pay-drop__name"></strong><span class="pay-drop__size"></span></p>
+              <div class="pay-drop__actions">
+                <button type="button" class="pay-copy pay-drop__replace">Replace</button>
+                <button type="button" class="pay-copy pay-drop__remove">Remove</button>
+              </div>
+            </div>
+            <p class="pay-drop__error" role="alert" hidden></p>
           </div>
-          <button class="pay-btn" id="pay-select" type="button">Use this method</button>
-        </details>
+          <button class={view.proof_url ? "pay-btn pay-btn--ghost" : "pay-btn"} id="pay-paid" type="button">I have paid — submit proof</button>
+          {autoConfirm && (
+            <button class="pay-btn pay-btn--ghost" id="pay-check" type="button">{view.proof_url ? "Check confirmation now" : "I have paid — check now"}</button>
+          )}
+        </div>
       )}
+      {/* AC-11: countdown reaching zero swaps to this honest expired
+          state in place — no manual refresh, instructions gone. */}
+      <div id="pay-expired-live" hidden>
+        <p class="pay-state-title">This order expired.</p>
+        <p class="pay-note">The payment window for this invoice has closed, so
+          do <strong>not</strong> transfer to it. Create a new invoice to pay.
+          Already transferred before it expired? Do not transfer again —
+          contact the admin with your proof and this page link.</p>
+        <a class="pay-btn" href={returnHref}>Create a new invoice</a>
+      </div>
       <p class="pay-status" id="pay-status" role="status"></p>
       <a class="pay-link" href={returnHref}>Back</a>
     </div>
@@ -243,9 +334,9 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
 <script>
   import { apiJson } from "../../../src/lib/api";
   const box = document.querySelector<HTMLElement>(".pay");
-  // N3: copy account number / exact total (raw digits) instead of
-  // retyping across the bank app -- a wrong digit also breaks
-  // automatic matching. Clipboard API with a legacy fallback.
+  // Copy account number / exact total (raw digits) instead of retyping
+  // across the bank app -- a wrong digit also breaks automatic
+  // matching. Clipboard API with a legacy fallback.
   document.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const text = btn.dataset.copy ?? "";
@@ -277,6 +368,36 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
     });
     return { ok: out.ok, data: out.data ?? {}, error: out.error };
   };
+
+  // AC-10/11: live countdown from the server expiry. At zero the pay
+  // instructions are replaced by the expired state without a refresh,
+  // and proof submit is blocked for this invoice.
+  let expiredLive = false;
+  const countdownEl = document.getElementById("pay-countdown");
+  const expiresAt = box?.dataset.expiresAt ? Date.parse(box.dataset.expiresAt) : NaN;
+  if (countdownEl && Number.isFinite(expiresAt)) {
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const tick = () => {
+      const ms = expiresAt - Date.now();
+      if (ms <= 0) {
+        expiredLive = true;
+        countdownEl.textContent = "0:00:00";
+        document.getElementById("pay-live")?.setAttribute("hidden", "");
+        document.getElementById("pay-proof-block")?.setAttribute("hidden", "");
+        document.getElementById("pay-expired-live")?.removeAttribute("hidden");
+        if (status) status.textContent = "";
+        clearInterval(timer);
+        return;
+      }
+      const s = Math.floor(ms / 1000);
+      countdownEl.textContent =
+        `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
+      countdownEl.classList.toggle("pay-countdown__urgent", ms < 10 * 60_000);
+    };
+    const timer = setInterval(tick, 1000);
+    tick();
+  }
+
   const selectBtn = document.getElementById("pay-select") as HTMLButtonElement | null;
   selectBtn?.addEventListener("click", async () => {
     const method = (document.querySelector('input[name="pay-method"]:checked') as HTMLInputElement | null)?.value;
@@ -293,7 +414,7 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
   });
   const checkBtn = document.getElementById("pay-check") as HTMLButtonElement | null;
   checkBtn?.addEventListener("click", async () => {
-    if (!box || !status) return;
+    if (!box || !status || expiredLive) return;
     checkBtn.disabled = true; status.textContent = "Checking…";
     try {
       const { data, error } = await post({ action: "check-order", order_id: box.dataset.order });
@@ -303,12 +424,98 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
     } catch { status.textContent = "Check failed. Try again shortly."; }
     checkBtn.disabled = false;
   });
+
+  // AC-12: proof dropzone — tap or drag, preview + name/size,
+  // replace/remove, type/size errors before any upload. The selected
+  // file is held here (not only in the input) so drag-and-drop works
+  // the same as the picker on every browser.
+  const drop = document.querySelector<HTMLElement>(".pay-drop");
+  const fileInput = document.getElementById("pay-proof") as HTMLInputElement | null;
+  let proofFile: File | null = null;
+  let previewUrl = "";
+  const PROOF_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+  const dropError = (msg: string) => {
+    const el = drop?.querySelector<HTMLElement>(".pay-drop__error");
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = !msg;
+  };
+  const fmtSize = (bytes: number) => bytes < 1024 * 1024
+    ? `${Math.max(1, Math.round(bytes / 1024))} KB`
+    : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  const setProofFile = (file: File | null) => {
+    const zone = drop?.querySelector<HTMLElement>(".pay-drop__zone");
+    const preview = drop?.querySelector<HTMLElement>(".pay-drop__preview");
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = ""; }
+    proofFile = null;
+    if (!file) {
+      if (fileInput) fileInput.value = "";
+      if (zone) zone.hidden = false;
+      if (preview) preview.hidden = true;
+      return;
+    }
+    const maxBytes = Number(drop?.dataset.maxBytes ?? 0) || 5 * 1024 * 1024;
+    const extOk = /\.(png|jpe?g|webp|gif)$/i.test(file.name);
+    if (!PROOF_TYPES.includes(file.type) && !extOk) {
+      dropError("That file is not an image. Choose a JPG, PNG, WebP or GIF proof image.");
+      if (fileInput) fileInput.value = "";
+      return;
+    }
+    if (file.size === 0) {
+      dropError("That file is empty. Choose your transfer proof image again.");
+      if (fileInput) fileInput.value = "";
+      return;
+    }
+    if (file.size > maxBytes) {
+      dropError(`Proof image is too large (${fmtSize(file.size)}, max ${fmtSize(maxBytes)}). Choose a smaller image.`);
+      if (fileInput) fileInput.value = "";
+      return;
+    }
+    dropError("");
+    proofFile = file;
+    previewUrl = URL.createObjectURL(file);
+    const img = drop?.querySelector<HTMLImageElement>(".pay-drop__img");
+    if (img) img.src = previewUrl;
+    const name = drop?.querySelector<HTMLElement>(".pay-drop__name");
+    if (name) name.textContent = file.name;
+    const size = drop?.querySelector<HTMLElement>(".pay-drop__size");
+    if (size) size.textContent = fmtSize(file.size);
+    if (zone) zone.hidden = true;
+    if (preview) preview.hidden = false;
+  };
+  if (drop && fileInput) {
+    drop.querySelector(".pay-drop__zone")?.addEventListener("click", () => fileInput.click());
+    drop.querySelector(".pay-drop__replace")?.addEventListener("click", () => fileInput.click());
+    drop.querySelector(".pay-drop__remove")?.addEventListener("click", () => setProofFile(null));
+    fileInput.addEventListener("change", () => setProofFile(fileInput.files?.[0] ?? null));
+    for (const ev of ["dragenter", "dragover"] as const)
+      drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("pay-drop--over"); });
+    for (const ev of ["dragleave", "drop"] as const)
+      drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("pay-drop--over"); });
+    drop.addEventListener("drop", (e) => {
+      const file = (e as DragEvent).dataTransfer?.files?.[0];
+      if (file) setProofFile(file);
+    });
+  }
+
   const paidBtn = document.getElementById("pay-paid") as HTMLButtonElement | null;
+  let submitting = false;
   paidBtn?.addEventListener("click", async () => {
-    const file = (document.getElementById("pay-proof") as HTMLInputElement | null)?.files?.[0];
-    if (!box || !status) return;
-    if (!file) { status.textContent = "Choose your transfer proof image first."; return; }
-    paidBtn.disabled = true; status.textContent = "Uploading proof…";
+    if (!box || !status || submitting || expiredLive) return;
+    const file = proofFile ?? fileInput?.files?.[0] ?? null;
+    if (!file) {
+      dropError("Choose your transfer proof image first.");
+      status.textContent = "Choose your transfer proof image first.";
+      drop?.querySelector<HTMLElement>(".pay-drop__zone")?.focus();
+      return;
+    }
+    // No double submit: one upload at a time, controls locked until
+    // the server answers (success reloads into the waiting state).
+    submitting = true;
+    paidBtn.disabled = true;
+    paidBtn.setAttribute("aria-busy", "true");
+    drop?.querySelectorAll("button").forEach((b) => { (b as HTMLButtonElement).disabled = true; });
+    status.textContent = "Uploading proof…";
     try {
       // Proof belongs to payment: upload straight to payment's own
       // endpoint, authorized by session or guest token. The handler
@@ -330,29 +537,44 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
       } else if (!up.data.order && !proofUrl) {
         throw new Error(up.error ?? "Upload failed");
       }
-      status.textContent = "Proof submitted \u2713 Admin notified \u2014 your purchase activates after confirmation.";
+      status.textContent = "Proof submitted ✓ Waiting for admin confirmation — we email you the result. Do not transfer again.";
       setTimeout(() => location.reload(), 1200);
-    } catch (e) { status.textContent = e instanceof Error ? e.message : "Submit failed. Try again."; }
+      return; // stay locked until reload: never a second submit
+    } catch (e) {
+      status.textContent = `${e instanceof Error ? e.message : "Submit failed."} Your proof image is still selected — tap submit to try again.`;
+    }
+    submitting = false;
     paidBtn.disabled = false;
+    paidBtn.removeAttribute("aria-busy");
+    drop?.querySelectorAll("button").forEach((b) => { (b as HTMLButtonElement).disabled = false; });
   });
 </script>
 <style>
-  .pay{max-width:560px;margin:0 auto;padding:max(32px,calc(12px + env(safe-area-inset-top,0px))) 16px 64px;box-sizing:border-box}
+  .pay{max-width:560px;margin:0 auto;padding:max(24px,calc(12px + env(safe-area-inset-top,0px))) 16px 64px;box-sizing:border-box}
   .pay-eyebrow{text-transform:uppercase;letter-spacing:.12em;font-size:12px;opacity:.6;margin:0}
-  .pay-title{font-size:26px;font-weight:700;letter-spacing:-.02em;margin:6px 0 0}
-  .pay-period{opacity:.7;margin:4px 0 0;font-size:14px}
+  .pay-title{font-size:24px;font-weight:700;letter-spacing:-.02em;margin:4px 0 0}
+  .pay-period{opacity:.75;margin:2px 0 0;font-size:15px;font-weight:600}
   .pay-benefits{list-style:none;padding:0;margin:4px 0 0;line-height:1.9;font-size:14px}
   .pay-benefits-wrap{margin-top:20px}
   .pay-benefits-title{font-weight:700;font-size:14px;margin:0}
   .pay-code{margin:0}
-  .pay-change{margin-top:20px;border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);padding-top:6px}
+  .pay-change{margin-top:16px;border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);padding-top:6px}
   .pay-change summary{display:flex;align-items:center;min-height:44px;cursor:pointer;font-weight:650;font-size:14px}
-  .pay-card{border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;padding:20px;margin-top:16px;box-sizing:border-box}
-  .pay-amount{font-size:clamp(28px,8vw,34px);font-weight:800;margin:0 0 8px;letter-spacing:-.02em;overflow-wrap:anywhere}
-  .pay-amount-row{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap}
+  .pay-card{border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;padding:20px;margin-top:14px;box-sizing:border-box}
+  .pay-state-title{font-size:20px;font-weight:800;margin:0 0 6px}
+  .pay-total-label{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;opacity:.65;margin:0}
+  /* AC-08: exact total is the largest number on the screen. */
+  .pay-amount{font-size:clamp(34px,10vw,42px);font-weight:800;margin:2px 0 4px;letter-spacing:-.02em;overflow-wrap:anywhere;line-height:1.1}
+  .pay-amount-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
   .pay-amount-row .pay-amount{flex:1;min-width:0}
+  .pay-countdown{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;margin:12px 0 0;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,currentColor 6%,transparent);font-size:14px}
+  .pay-countdown strong{font-variant-numeric:tabular-nums}
+  #pay-countdown{font-size:18px}
+  .pay-countdown__urgent{color:#c0392b}
+  .pay-countdown__by{opacity:.8}
   .pay-copy{flex:none;display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border-radius:8px;border:1px solid color-mix(in srgb,currentColor 25%,transparent);background:none;color:inherit;font:inherit;font-size:13.5px;font-weight:700;cursor:pointer;box-sizing:border-box}
   .pay-copy:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
+  .pay-copy:disabled{opacity:.5}
   .pay-bank__acct{display:flex;align-items:center;gap:10px;justify-content:flex-end;flex-wrap:wrap}
   .pay-label{font-weight:700;margin:18px 0 8px}
   .pay-methods{display:grid;gap:10px;margin-bottom:16px}
@@ -363,8 +585,8 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
   .pay-method span{flex:1;min-width:0}.pay-method strong{display:block;overflow-wrap:anywhere}
   .pay-method small{display:block;opacity:.7;margin-top:2px;line-height:1.5;overflow-wrap:anywhere}
   .pay-note{font-size:14px;opacity:.85;line-height:1.6}
-  .pay-bank{display:grid;gap:10px;margin:14px 0 10px}
-  .pay-bank div{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent);padding-bottom:8px}
+  .pay-bank{display:grid;gap:8px;margin:14px 0 4px}
+  .pay-bank div{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent);padding-bottom:8px}
   .pay-bank dt{opacity:.65;font-size:13px;flex:0 0 auto}
   .pay-bank dd{margin:0;font-weight:700;text-align:right;overflow-wrap:anywhere}
   .pay-btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;box-sizing:border-box;text-align:center;padding:12px 22px;border-radius:8px;border:0;cursor:pointer;font-size:14px;font-weight:750;text-decoration:none;background:var(--color-highlight,#e8b34b);color:#1c1a18;font:inherit;margin:8px 0}
@@ -372,18 +594,36 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
   .pay-btn--ghost{background:none;border:1px solid color-mix(in srgb,currentColor 30%,transparent);color:inherit}
   .pay-paid{font-size:22px;font-weight:800;color:#1e8449;margin:0 0 6px}
   .pay-error{color:#c0392b;font-weight:600}
-  .pay-status{font-size:13px;opacity:.75}
-  .pay-link{display:inline-flex;align-items:center;min-height:44px;margin-top:12px;font-size:14px}
+  .pay-status{font-size:13px;opacity:.85;min-height:1.2em}
+  .pay-link{display:inline-flex;align-items:center;min-height:44px;margin-top:8px;font-size:14px}
   .pay label:has(input[type=file]){display:block;margin:12px 0}
   .pay input[type=file]{display:block;width:100%;box-sizing:border-box;min-height:44px;margin-top:8px;font-size:16px}
+  /* Dropzone (AC-12/16): the native input is never the visible control. */
+  .pay-drop{margin:0 0 4px}
+  .pay input[type=file].pay-file-input{position:absolute;width:1px;height:1px;min-height:0;margin:0;opacity:0;overflow:hidden}
+  .pay-drop__zone{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:100%;min-height:96px;box-sizing:border-box;padding:18px 14px;border:1.5px dashed color-mix(in srgb,currentColor 35%,transparent);border-radius:12px;background:color-mix(in srgb,currentColor 4%,transparent);color:inherit;font:inherit;cursor:pointer;text-align:center}
+  .pay-drop__zone strong{font-size:15px}
+  .pay-drop__zone span{font-size:13px;opacity:.7;line-height:1.5}
+  .pay-drop__zone:focus-visible{outline:2px solid var(--color-highlight,#b7791f);outline-offset:2px}
+  .pay-drop--over .pay-drop__zone{border-color:var(--color-highlight,#b7791f);background:color-mix(in srgb,currentColor 9%,transparent)}
+  .pay-drop__preview{display:flex;gap:14px;align-items:center;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:12px;padding:12px;box-sizing:border-box}
+  .pay-drop__preview[hidden],.pay-drop__zone[hidden]{display:none}
+  .pay-drop__img{width:72px;height:72px;flex:0 0 auto;object-fit:cover;border-radius:8px;background:color-mix(in srgb,currentColor 8%,transparent)}
+  .pay-drop__meta{flex:1;min-width:0;margin:0;font-size:13.5px;line-height:1.5}
+  .pay-drop__name{display:block;overflow-wrap:anywhere}
+  .pay-drop__size{opacity:.7}
+  .pay-drop__actions{display:flex;flex-direction:column;gap:8px;flex:none}
+  .pay-drop__error{color:#c0392b;font-weight:600;font-size:13.5px;line-height:1.5;margin:8px 0 0}
   @media (max-width:640px){
-    .pay{padding:max(20px,calc(8px + env(safe-area-inset-top,0px))) 12px calc(48px + env(safe-area-inset-bottom,0px))}
+    .pay{padding:max(16px,calc(8px + env(safe-area-inset-top,0px))) 12px calc(48px + env(safe-area-inset-bottom,0px))}
     .pay-title{font-size:22px}
     .pay-card{padding:18px 16px;border-radius:12px}
     .pay-btn{width:100%}
-    .pay-bank div{flex-direction:column;gap:2px}
+    .pay-bank div{flex-direction:column;align-items:flex-start;gap:2px}
     .pay-bank dd{text-align:left}
     .pay-bank__acct{justify-content:flex-start}
+    .pay-drop__preview{flex-wrap:wrap}
+    .pay-drop__actions{flex-direction:row}
   }
   /* 360 layer: same values as checkout's .co-* skin (stage 10 parity;
      Pay previously stopped at 640 while checkout tightened further). */
