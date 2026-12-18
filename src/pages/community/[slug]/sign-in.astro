@@ -76,8 +76,6 @@ if (personId && !switchAccount) {
       : status === "active" || status === "left" ? status : null,
     intent,
   });
-  if (landing === "/_emdash/admin")
-    landing = `${COMMUNITY_PATH}/manage`;
   Astro.cookies.delete(INTENT_COOKIE, { path: "/" });
   Astro.cookies.delete(REFERRAL_COOKIE, { path: "/" });
   return Astro.redirect(landing ?? COMMUNITY_PATH);

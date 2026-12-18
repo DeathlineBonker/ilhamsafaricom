@@ -237,7 +237,7 @@ export function decideLanding(input: {
     if (paidPlan(intent)) return checkoutTarget(intent);
     if (intent.returnTo) return intent.returnTo;
     if (intent.join) return COMMUNITY_PATH;
-    return "/_emdash/admin";
+    return `${COMMUNITY_PATH}/manage`;
   }
   if (input.status === "active") {
     if (intent.invite) return joinTarget(intent);

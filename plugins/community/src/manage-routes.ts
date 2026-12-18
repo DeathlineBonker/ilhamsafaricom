@@ -28,6 +28,7 @@
 // ctx.user.role. actorContext() then adds owner + assigned-moderator
 // categories from the DB. No email-as-id or "admin" fallback: a door
 // without a person id is 401, never a synthetic actor.
+import { canRoleNumber } from "./capability";
 import {
   CATEGORIES_ROUTE,
   CLASSROOM_ROUTE,
@@ -169,38 +170,35 @@ export interface ManageRouteDef {
   /** Input schema parsed ONCE in dispatch; absent = raw body
    *  (identity/payment-desk validate their own action payloads). */
   input?: { parse: (input: unknown) => any };
-  /** EmDash plugin-door host permission (can only narrow the base
-   *  gate). Absent = website-only; `websiteOnly` says why. */
-  pluginPermission?: string;
+  /** Why this route is website-only (all Manage routes are; the
+   *  field records the specific reason where it is not obvious). */
   websiteOnly?: string;
 }
 
-/** THE Manage route registry: 15 routes. The plugin door registers
- *  the 13 with pluginPermission; the site door serves all 15.
- *  Adding a route = one entry here + one switch case; neither door
- *  keeps its own list. */
+/** THE Manage route registry: 15 routes, one door (the site route).
+ *  Adding a route = one entry here + one switch case. */
 export const MANAGE_ROUTE_REGISTRY = {
   // Assigned (category) moderators are ordinary members in EmDash;
   // the base gate enforces moderator/staff so they can reach Manage.
-  [SUMMARY_ROUTE]: { access: "moderator", input: summaryInputSchema, pluginPermission: "content:read" },
-  [OVERVIEW_ROUTE]: { access: "staff", input: summaryInputSchema, pluginPermission: "plugins:manage" },
+  [SUMMARY_ROUTE]: { access: "moderator", input: summaryInputSchema },
+  [OVERVIEW_ROUTE]: { access: "staff", input: summaryInputSchema },
   // Operational settings are team work (staff 20); business settings
   // are owner-only inside the handler. Host permission is the member
   // floor; the base gate enforces staff.
-  [UPDATE_ROUTE]: { access: "staff", input: updateInputSchema, pluginPermission: "content:read" },
-  [MODERATION_ROUTE]: { access: "moderator", input: summaryInputSchema, pluginPermission: "content:read" },
-  [MODERATE_ROUTE]: { access: "moderator", input: moderationInputSchema, pluginPermission: "content:read" },
-  [CATEGORIES_ROUTE]: { access: "staff", input: categoryInputSchema, pluginPermission: "plugins:manage" },
-  [TIERS_ROUTE]: { access: "staff", input: tierInputSchema, pluginPermission: "plugins:manage" },
-  [INVITES_ROUTE]: { access: "staff", input: inviteInputSchema, pluginPermission: "plugins:manage" },
+  [UPDATE_ROUTE]: { access: "staff", input: updateInputSchema },
+  [MODERATION_ROUTE]: { access: "moderator", input: summaryInputSchema },
+  [MODERATE_ROUTE]: { access: "moderator", input: moderationInputSchema },
+  [CATEGORIES_ROUTE]: { access: "staff", input: categoryInputSchema },
+  [TIERS_ROUTE]: { access: "staff", input: tierInputSchema },
+  [INVITES_ROUTE]: { access: "staff", input: inviteInputSchema },
   // Classroom manager = EmDash Editor (40): content:edit_any is the
   // host permission at exactly that threshold; the base gate
   // re-checks classroom.manage so the owner passes on identity.
-  [CLASSROOM_ROUTE]: { access: "classroom", input: classroomInputSchema, pluginPermission: "content:edit_any" },
-  [MEMBERS_ROUTE]: { access: "moderator", input: membersInputSchema, pluginPermission: "content:read" },
-  [EVENTS_ROUTE]: { access: "staff", input: eventInputSchema, pluginPermission: "plugins:manage" },
-  [QUESTS_ROUTE]: { access: "staff", input: questInputSchema, pluginPermission: "plugins:manage" },
-  [RESOURCES_ROUTE]: { access: "staff", input: resourceInputSchema, pluginPermission: "plugins:manage" },
+  [CLASSROOM_ROUTE]: { access: "classroom", input: classroomInputSchema },
+  [MEMBERS_ROUTE]: { access: "moderator", input: membersInputSchema },
+  [EVENTS_ROUTE]: { access: "staff", input: eventInputSchema },
+  [QUESTS_ROUTE]: { access: "staff", input: questInputSchema },
+  [RESOURCES_ROUTE]: { access: "staff", input: resourceInputSchema },
   // Identity bridge (Tahap 3 §3.2): the link ceremony needs the raw
   // Better Auth + EmDash door sessions, which only the site door can
   // resolve server-side; the plugin host door has no BA session.
@@ -259,10 +257,30 @@ export async function handleManageRoute(
   const actor = deps.resolveActor
     ? await deps.resolveActor(user)
     : await actorContext(user.id, user.role);
-  if (!canAccessManageRoute(route, actor))
-    throw new ManageRouteError(403, DENIED_MESSAGE[route] ?? "Staff only.");
-
-  // Validated once, here, for both doors (registry input schema).
+  if (!canAccessManageRoute(route, actor)) {
+    const body = (input ?? {}) as any;
+    // Ceremony exception, narrow: an unlinked team member (member
+    // session role 10 + live EmDash staff session, same email) may
+    // read own link status and link — otherwise the person who
+    // needs the ceremony is locked out of it. Proof is possession
+    // of BOTH sessions + live staff role, never email alone.
+    // Owner-approved/links/conflicts stay behind the staff gate.
+    const action = String(body.action ?? "status");
+    let ceremony = false;
+    if (route === "identity" && (action === "status" || action === "link-my-team-access")
+        && deps.resolveIdentitySessions) {
+      const sessions = await deps.resolveIdentitySessions().catch(() => ({} as ManageIdentitySessions));
+      const em = sessions.emdashUser, ba = sessions.baUser;
+      if (em?.id && ba?.id && canRoleNumber(em.role, "gate.view")) {
+        const idn = await identity();
+        ceremony = idn.normalizeEmail(em.email) !== ""
+          && idn.normalizeEmail(em.email) === idn.normalizeEmail(ba.email);
+      }
+    }
+    if (!ceremony)
+      throw new ManageRouteError(403, DENIED_MESSAGE[route] ?? "Staff only.");
+  }
+  // Validated once, here (registry input schema).
   const body = (def.input ? def.input.parse(input ?? {}) : (input ?? {})) as any;
   const url = deps.url ?? ((path: string) => path);
   const sendEmail = deps.sendEmail;

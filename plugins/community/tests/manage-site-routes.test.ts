@@ -40,7 +40,7 @@ const STAFF_ROUTES = [
 const CLASSROOM_ROUTES = ["classroom"];
 
 describe("manage site routes: access table", () => {
-  test("all 15 registry routes (13 plugin + identity + payment desk) have a base gate; approvals dead", () => {
+  test("all 15 registry routes have a base gate; approvals dead", () => {
     expect([...MANAGE_ROUTES].sort()).toEqual(
       [...MODERATOR_ROUTES, ...STAFF_ROUTES, ...CLASSROOM_ROUTES].sort());
     for (const r of MODERATOR_ROUTES)
@@ -50,12 +50,9 @@ describe("manage site routes: access table", () => {
     expect(MANAGE_ROUTE_ACCESS.classroom).toBe("classroom");
     expect(MANAGE_ROUTES).toHaveLength(15);
     expect(MANAGE_ROUTES).not.toContain("approvals" as never);
-    // Website-only exceptions carry a written reason; every other
-    // route carries the plugin-door host permission.
-    for (const [route, def] of Object.entries(MANAGE_ROUTE_REGISTRY) as [string, ManageRouteDef][]) {
-      if (def.pluginPermission) expect(def.websiteOnly, route).toBeUndefined();
-      else expect(def.websiteOnly?.length, route).toBeGreaterThan(20);
-    }
+    // One door only: no plugin-door permission anywhere.
+    for (const def of Object.values(MANAGE_ROUTE_REGISTRY) as ManageRouteDef[])
+      expect((def as any).pluginPermission).toBeUndefined();
     expect(MANAGE_ROUTE_REGISTRY.identity.websiteOnly).toContain("both door sessions");
     expect(MANAGE_ROUTE_REGISTRY["payment-desk"].websiteOnly).toContain("Cashier desk");
   });
@@ -173,7 +170,7 @@ describe("manage site routes: dispatch authz (fake actor, no DB)", () => {
   });
 });
 
-describe("manage site routes: callers switched, plugin door stays", () => {
+describe("manage site routes: one door", () => {
   test("admin api BASE is the site door, no plugin BASE", () => {
     const api = src("plugins/community/src/admin/api.ts");
     expect(api).toContain('const BASE = "/api/community/manage"');
@@ -203,7 +200,7 @@ describe("manage site routes: callers switched, plugin door stays", () => {
     expect(route).not.toContain("sendViaMailketing");
   });
 
-  test("plugin door is built from the registry, no second route list", () => {
+  test("plugin host registers no Manage routes", () => {
     const plugin = src("plugins/community/src/plugin.ts");
     // Kontrak I: registry-built door is proven by behaviour below
     // (exact non-MCP route set + host permission per route + anon
@@ -225,92 +222,17 @@ describe("manage site routes: callers switched, plugin door stays", () => {
   });
 });
 
-describe("manage dispatch: one implementation, two doors (Tahap 4 §3.1)", () => {
-  const PLUGIN_ROUTES = [
-    "summary", "overview", "update", "moderation", "moderate", "tiers",
-    "invites", "classroom", "events", "quests", "members", "resources",
-    "categories",
-  ];
-  // Host permission per plugin route, exactly as before delegation.
-  const HOST_PERMISSION: Record<string, string> = {
-    summary: "content:read", overview: "plugins:manage",
-    update: "content:read", moderation: "content:read",
-    moderate: "content:read", tiers: "plugins:manage",
-    invites: "plugins:manage", classroom: "content:edit_any",
-    events: "plugins:manage", quests: "plugins:manage",
-    members: "content:read", resources: "plugins:manage",
-    categories: "plugins:manage",
-  };
-
-  test("handler logic lives in manage-routes.ts only; plugin.ts delegates", () => {
+describe("manage dispatch: one implementation, one door", () => {
+  test("handler logic lives in manage-routes.ts only; plugin host has no Manage routes", async () => {
     const plugin = src("plugins/community/src/plugin.ts");
-    const dispatch = src("plugins/community/src/manage-routes.ts");
     const site = src("src/pages/api/community/manage/[route].ts");
-    // Site door calls the dispatch (Astro route, string wiring).
-    // Plugin-door delegation is proven by behaviour below: anon
-    // handler == dispatch for all 13 routes (Kontrak I).
     expect(site).toContain("handleManageRoute(");
-    expect(site).toContain("plugins/community/src/manage-routes");
-    // No handler bodies left in plugin.ts: no domain calls, no
-    // authorization/business-rule strings, no lazy domain loaders.
-    for (const marker of [
-      "getSummary(", "overviewStats(", "updateCommunity(",
-      "moderationQueue(", "hiddenContent(", "listTiers(",
-      "createInvite(", "createCourse(", "createEvent(",
-      "createQuest(", "listMembers(", "listResources(",
-      "createCategory(", "businessSettingChanges(", "logAdmin(",
-      "Only the community owner", "actorContext(",
-      // (cron legitimately imports ./tiers for the plan sweep)
-      'import("./store")', 'import("./feed")',
-      'import("./classroom")', 'import("./members")',
-      'import("./admin-team")',
-    ]) expect(plugin, marker).not.toContain(marker);
-    // The dispatch is where those bodies live. (businessSettingChanges(
-    // in dispatch is locked in audit2/referral; "Only the community
-    // owner" answers are behaviour-proven in authority-proof + the
-    // dispatch authz suite above — exact duplicates, Kontrak I.)
-    for (const marker of [
-      "getSummary(", "listTiers(", "createCourse(", "listMembers(",
-    ]) expect(dispatch, marker).toContain(marker);
-    // Every plugin Manage route is one registry-built delegation;
-    // the permission each carries is behaviour-proven next test.
-    expect(plugin.match(/handler: manageRoute\(/g)).toHaveLength(1);
-  });
-
-  test("plugin door keeps exact host permission per route", async () => {
+    for (const marker of ["getSummary(", "listTiers(", "createCourse(", "listMembers("])
+      expect(plugin, marker).not.toContain(marker);
     const { createPlugin } = await import("../src/plugin");
     const routes = (createPlugin() as any).routes;
-    // Exact Manage set on the plugin door (MCP routes aside): no
-    // second/hand-added route list can hide beside the registry.
-    expect(Object.keys(routes).filter((r) => !r.startsWith("mcp/")).sort())
-      .toEqual([...PLUGIN_ROUTES].sort());
-    for (const r of PLUGIN_ROUTES)
-      expect(routes[r]?.permission, r).toBe(HOST_PERMISSION[r]);
-    // identity/payment-desk are website-only (registry reasons);
-    // approvals is dead on both doors.
-    expect(routes.approvals).toBeUndefined();
-    expect(routes.identity).toBeUndefined();
-    expect(routes["payment-desk"]).toBeUndefined();
-    // No second zod at the host door.
-    for (const r of PLUGIN_ROUTES) expect(routes[r]?.input, r).toBeUndefined();
-  });
-
-  test("response parity fixture: plugin handler == dispatch (anon, all 13)", async () => {
-    const { createPlugin } = await import("../src/plugin");
-    const routes = (createPlugin() as any).routes;
-    for (const r of PLUGIN_ROUTES) {
-      const viaPlugin = await routes[r].handler({ input: {}, user: null })
-        .catch((e: unknown) => e);
-      const viaDispatch = await handleManageRoute(r, {}, null)
-        .catch((e: unknown) => e);
-      expect(viaPlugin, r).toBeInstanceOf(ManageRouteError);
-      expect(
-        { status: (viaPlugin as ManageRouteError).status,
-          message: (viaPlugin as Error).message }, r,
-      ).toEqual(
-        { status: (viaDispatch as ManageRouteError).status,
-          message: (viaDispatch as Error).message });
-    }
+    // Only MCP routes remain on the plugin host.
+    expect(Object.keys(routes).filter((r) => !r.startsWith("mcp/"))).toEqual([]);
   });
 });
 

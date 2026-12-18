@@ -53,8 +53,8 @@ describe("intent validation (one owner)", () => {
 
 describe("landing table", () => {
   const paid = { plan: "premium" as const, offer: "o1" };
-  test("staff: admin by default, intent wins", () => {
-    expect(decideLanding({ role: 50, status: null, intent: {} })).toBe("/_emdash/admin");
+  test("staff: Manage by default, intent wins", () => {
+    expect(decideLanding({ role: 50, status: null, intent: {} })).toBe("/community/sdq/manage");
     expect(decideLanding({ role: 20, status: "active", intent: { returnTo: "/community/sdq/manage" } }))
       .toBe("/community/sdq/manage");
     expect(decideLanding({ role: 20, status: null, intent: paid }))
@@ -234,7 +234,7 @@ describe("cutover: Better Auth community door (flag on)", () => {
   test("sign-in/join recognize Better Auth viewer; staff land Manage", () => {
     expect(signIn).toContain("Astro.locals.viewer");
     expect(signIn).toContain("viewer?.personId");
-    expect(signIn).toContain("`${COMMUNITY_PATH}/manage`");
+    expect(signIn).toContain("Switch account");
   });
 });
 
@@ -318,7 +318,7 @@ describe("5a: viewer sweep — one pattern, every community surface", () => {
       viewer: { personId: "p1", effectiveRole: 20 } as never,
       user: { id: "legacy", role: 50, email: "a@b.c", name: "L" } as never,
     });
-    expect(both).toMatchObject({ id: "p1", role: 20, email: "a@b.c" });
+    expect(both).toMatchObject({ id: "p1", role: 20, email: "" });
     expect(viewerUser({ user: { id: "legacy", role: 50 } as never }))
       .toBeNull();
     expect(viewerUser({})).toBeNull();

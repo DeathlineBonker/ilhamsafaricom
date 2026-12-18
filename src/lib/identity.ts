@@ -155,10 +155,10 @@ export function viewerUser(
 	if (viewer?.personId) {
 		return {
 			id: viewer.personId,
-			email: viewer.email ?? locals?.user?.email ?? "",
-			name: viewer.name ?? locals?.user?.name ?? "",
+			email: viewer.email ?? "",
+			name: viewer.name ?? "",
 			role: viewer.effectiveRole ?? 0,
-			avatarUrl: viewer.avatarUrl ?? locals?.user?.avatarUrl ?? null,
+			avatarUrl: viewer.avatarUrl ?? null,
 		};
 	}
 	// No EmDash fallback: without a resolved member viewer there is
