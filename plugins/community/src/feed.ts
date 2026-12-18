@@ -627,7 +627,7 @@ async function mentionRecipients(
 async function notifyStoredMentions(opts: {
   actorId: string; body_pt: string | null; kind: "post" | "comment";
   href: string; contentKey: string; gate: { tier: string; level: number };
-  postId?: string; defer?: DeferFn;
+  postId?: string; defer?: DeferFn; excludeIds?: string[];
 }): Promise<void> {
   // With a defer context the whole resolve+notify chain leaves the
   // response path; without one it is awaited as before.
@@ -641,9 +641,76 @@ async function notifyStoredMentions(opts: {
   try {
     ids = collectMemberMentions(JSON.parse(opts.body_pt)).map((m) => m.id);
   } catch { return; }
-  const recipients = await mentionRecipients([...new Set(ids)], opts.gate, opts.postId);
+  const exclude = new Set(opts.excludeIds ?? []);
+  const recipients = await mentionRecipients(
+    [...new Set(ids)].filter((id) => !exclude.has(id)), opts.gate, opts.postId);
   await notifyMentions({ actorId: opts.actorId, memberIds: recipients,
     kind: opts.kind, href: opts.href, contentKey: opts.contentKey });
+}
+
+/** Pure: who gets a bell for a comment that just became visible.
+ *  One definition for create-published and approve-pending (Stage 7):
+ *  the post author, plus the answered comment's author when different.
+ *  Never the comment author themself. Unit-tested. */
+export function commentRecipientBells(input: {
+  authorId: string; postAuthorId: string;
+  parentAuthorId?: string | null; hasParent?: boolean;
+}): { userId: string; text: string }[] {
+  const out: { userId: string; text: string }[] = [];
+  if (input.postAuthorId && input.postAuthorId !== input.authorId)
+    out.push({ userId: input.postAuthorId,
+      text: input.hasParent ? "replied in your post" : "commented on your post" });
+  if (input.hasParent && input.parentAuthorId
+    && input.parentAuthorId !== input.authorId
+    && input.parentAuthorId !== input.postAuthorId)
+    out.push({ userId: input.parentAuthorId, text: "replied to your comment" });
+  return out;
+}
+
+/** Bell + pref-gated email to a comment's recipients. Runs when the
+ *  comment becomes visible: at create when published immediately, or
+ *  at moderation approve/trust when it was held pending (Stage 7 —
+ *  pending comments used to notify nobody on approval). Bell and
+ *  email dedupe keys make a replay a no-op. */
+async function notifyCommentRecipients(opts: {
+  commentId: string; authorId: string; postId: string; postSlug?: string | null;
+  postAuthorId: string; parentAuthorId?: string | null; hasParent?: boolean;
+  defer?: DeferFn;
+}): Promise<void> {
+  const href = `${COMMUNITY_PATH}/feed/${opts.postSlug ?? opts.postId}?comment=${opts.commentId}`;
+  const bells = commentRecipientBells(opts);
+  if (bells.length)
+    await sideEffect(opts, (async () => {
+      for (const b of bells)
+        await notify(b.userId, opts.authorId, "comment", b.text, href,
+          { dedupeKey: `comment-recipient:${opts.commentId}` });
+    })());
+  if (opts.postAuthorId && opts.postAuthorId !== opts.authorId)
+    fireSide(opts, import("./email").then(async (m) => {
+      const email = await m.emailForUser(opts.postAuthorId);
+      if (email)
+        await m.enqueueEmails({ kind: "comment", category: "comments",
+          recipients: [{ user_id: opts.postAuthorId, email }],
+          content: { subject: "New comment on your post", heading: "New comment",
+            body: "Someone commented on your post.", ctaLabel: "Read it",
+            ctaPath: `${COMMUNITY_PATH}/feed/${opts.postId}` },
+          dedupePrefix: `comment:${opts.commentId}` });
+    }));
+}
+
+/** Pref-gated new-post email to category subscribers, when the post
+ *  becomes visible (create-published or approve/trust of a pending
+ *  post). Dedupe prefix in notifyCategorySubscribers is per post. */
+function notifyPostCategoryRecipients(opts: {
+  postId: string; slug: string; title: string; categorySlug?: string | null;
+  authorId: string; gateTier?: string | null; gateLevel?: number;
+  origin?: string; defer?: DeferFn;
+}): void {
+  if (!opts.categorySlug) return;
+  fireSide(opts, import("./email").then((m) => m.notifyCategorySubscribers({
+    postId: opts.postId, slug: opts.slug, title: opts.title,
+    categorySlug: opts.categorySlug as string, authorId: opts.authorId,
+    gateTier: opts.gateTier, gateLevel: opts.gateLevel, origin: opts.origin })));
 }
 
 /** Stage 4 daily post quota (owner-set per tier, 0 = unlimited).
@@ -780,13 +847,11 @@ export async function createPost(
       broadcast = await email.broadcastAnnouncement(bOpts);
     }
   }
-  if (status === "published" && !input.email_members && !opts.suppressCategoryEmail) {
-    fireSide(opts, import("./email").then((m) => m.notifyCategorySubscribers({
-      postId: id, slug, title: input.title,
+  if (status === "published" && !input.email_members && !opts.suppressCategoryEmail)
+    notifyPostCategoryRecipients({ postId: id, slug, title: input.title,
       categorySlug: input.category_slug, authorId: author.id,
-      gateTier: categoryGateTier,
-      gateLevel: categoryGateLevel, origin: input.origin })));
-  }
+      gateTier: categoryGateTier, gateLevel: categoryGateLevel,
+      origin: input.origin, defer: opts.defer });
   if (status === "published" && rich.memberIds.length) {
     await sideEffect(opts, (async () => {
       const recipients = await mentionRecipients(rich.memberIds, {
@@ -904,13 +969,10 @@ export async function createComment(
     // C8: comment notifications deep-link to the comment itself
     // (?comment=<id> scrolls + highlights in the post modal).
     const commentHref = `${COMMUNITY_PATH}/feed/${post.slug ?? input.post_id}?comment=${id}`;
+    await notifyCommentRecipients({ commentId: id, authorId: author.id,
+      postId: input.post_id, postSlug: post.slug, postAuthorId: post.author_id,
+      parentAuthorId: replyToAuthorId, hasParent: !!parentId, defer: opts.defer });
     await sideEffect(opts, (async () => {
-      await notify(post.author_id, author.id, "comment",
-        parentId ? "replied in your post" : "commented on your post",
-        commentHref);
-      if (parentId && replyToAuthorId && replyToAuthorId !== post.author_id)
-        await notify(replyToAuthorId, author.id, "comment", "replied to your comment",
-          commentHref);
       if (rich.memberIds.length) {
         const gate = postGate(post);
         // The @mention prefilled for a reply-to-reply must not double-
@@ -924,16 +986,6 @@ export async function createComment(
           contentKey: `comment:${id}` });
       }
     })());
-    fireSide(opts, import("./email").then(async (m) => {
-      const email = await m.emailForUser(post.author_id);
-      if (email && post.author_id !== author.id)
-        await m.enqueueEmails({ kind: "comment", category: "comments",
-          recipients: [{ user_id: post.author_id, email }],
-          content: { subject: "New comment on your post", heading: "New comment",
-            body: "Someone commented on your post.", ctaLabel: "Read it",
-            ctaPath: `${COMMUNITY_PATH}/feed/${input.post_id}` },
-          dedupePrefix: `comment:${id}` });
-    }));
   }
   if (status === "pending")
     fireSide(opts, import("./email").then((m) => m.notifyAdminAlert({ type: "queue", kind: "queue_pending",
@@ -1330,13 +1382,16 @@ export async function moderate(
     // but never resurrects auto-hidden reported content. Held mentions
     // notify only now that the content is published (ED-19).
     const heldPosts = (await db.prepare(
-      `SELECT p.id, p.slug, p.body_pt, p.gate_tier, p.gate_level,
+      `SELECT p.id, p.slug, p.title, p.body_pt, p.gate_tier, p.gate_level,
+              c.slug AS category_slug,
               c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
          FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id
         WHERE p.community_id = ? AND p.author_id = ? AND p.status = 'pending'`,
     ).bind(COMMUNITY_ID, targetId).all<any>().catch(() => ({ results: [] as any[] }))).results ?? [];
     const heldComments = (await db.prepare(
-      `SELECT cm.id, cm.post_id, cm.body_pt, p.gate_tier, p.gate_level,
+      `SELECT cm.id, cm.post_id, cm.parent_id, cm.body_pt, p.gate_tier, p.gate_level,
+              p.author_id AS post_author_id, p.slug AS post_slug,
+              (SELECT author_id FROM community_comments WHERE id = cm.parent_id) AS parent_author_id,
               c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
          FROM community_comments cm JOIN community_posts p ON p.id = cm.post_id
          LEFT JOIN community_categories c ON c.id = p.category_id
@@ -1344,32 +1399,70 @@ export async function moderate(
     ).bind(COMMUNITY_ID, targetId).all<any>().catch(() => ({ results: [] as any[] }))).results ?? [];
     await db.prepare("UPDATE community_posts SET status = 'published', hold_reason = '', updated_at = ? WHERE community_id = ? AND author_id = ? AND status = 'pending'").bind(now(), COMMUNITY_ID, targetId).run();
     await db.prepare("UPDATE community_comments SET status = 'published', hold_reason = '' WHERE community_id = ? AND author_id = ? AND status = 'pending'").bind(COMMUNITY_ID, targetId).run();
-    for (const held of heldPosts)
+    for (const held of heldPosts) {
       await notifyStoredMentions({ actorId: targetId, body_pt: held.body_pt,
         kind: "post", href: `${COMMUNITY_PATH}/feed/${held.slug ?? held.id}`,
         contentKey: `post:${held.id}`, defer: opts.defer, postId: held.id,
         gate: postGate(held) });
-    for (const held of heldComments)
+      // Stage 7: pending post approved via trust — category
+      // subscribers get the same pref-gated email as a fresh post.
+      const gate = postGate(held);
+      notifyPostCategoryRecipients({ postId: held.id, slug: held.slug ?? held.id,
+        title: held.title ?? "", categorySlug: held.category_slug,
+        authorId: targetId, gateTier: gate.tier, gateLevel: gate.level,
+        defer: opts.defer });
+    }
+    for (const held of heldComments) {
       await notifyStoredMentions({ actorId: targetId, body_pt: held.body_pt,
         kind: "comment", href: `${COMMUNITY_PATH}/feed/${held.post_id}?comment=${held.id}`,
-        contentKey: `comment:${held.id}`, gate: postGate(held), postId: held.post_id, defer: opts.defer });
+        contentKey: `comment:${held.id}`, gate: postGate(held), postId: held.post_id, defer: opts.defer,
+        excludeIds: [held.post_author_id, held.parent_author_id].filter(Boolean) });
+      // Stage 7: pending comment approved via trust — post/parent
+      // authors get the bell + email they missed while it was held.
+      await notifyCommentRecipients({ commentId: held.id, authorId: targetId,
+        postId: held.post_id, postSlug: held.post_slug,
+        postAuthorId: held.post_author_id, parentAuthorId: held.parent_author_id,
+        hasParent: !!held.parent_id, defer: opts.defer });
+    }
+    // Stage 7: the author themself hears their queued content was
+    // approved (single approve already bells + emails the author;
+    // trust used to publish silently). One summary, deduped per batch.
+    const heldCount = heldPosts.length + heldComments.length;
+    if (heldCount) {
+      const firstHeldId = heldPosts[0]?.id ?? heldComments[0]?.id;
+      const text = `You are now a trusted member — your queued ${heldCount === 1 ? "item was" : `${heldCount} items were`} approved and ${heldCount === 1 ? "is" : "are"} now visible.`;
+      await sideEffect(opts, notify(targetId, actor, "moderation", text,
+        `${COMMUNITY_PATH}/feed`, { dedupeKey: `trust-approve:${firstHeldId}:${heldCount}` }));
+      fireSide(opts, (async () => {
+        const { notifyModerationDecision } = await import("./email");
+        const m = await db.prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?")
+          .bind(targetId, COMMUNITY_ID).first<{ email: string }>().catch(() => null);
+        if (m?.email) await notifyModerationDecision({ userId: targetId, email: m.email,
+          decision: text, eventKey: `trust-approve:${firstHeldId}:${heldCount}` });
+      })());
+    }
     await logAdmin(actor, "moderation.trust", targetId, "", opts.reason ?? "");
   } else if (targetType === "post" || targetType === "comment") {
     const table = targetType === "post" ? "community_posts" : "community_comments";
     const row = await db.prepare(
       targetType === "post"
-        ? `SELECT p.author_id, p.status, p.slug, p.id AS post_id, p.category_id,
-                  p.body_pt, p.gate_tier, p.gate_level,
+        ? `SELECT p.author_id, p.status, p.slug, p.title, p.id AS post_id, p.category_id,
+                  p.body_pt, p.gate_tier, p.gate_level, c.slug AS category_slug,
                   c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
              FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id
             WHERE p.id = ?`
-        : `SELECT cm.author_id, cm.status, cm.post_id, p.category_id, cm.body_pt,
+        : `SELECT cm.author_id, cm.status, cm.post_id, cm.parent_id, p.category_id, cm.body_pt,
+                  p.author_id AS post_author_id, p.slug,
+                  (SELECT author_id FROM community_comments WHERE id = cm.parent_id) AS parent_author_id,
                   p.gate_tier, p.gate_level,
                   c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
              FROM community_comments cm JOIN community_posts p ON p.id = cm.post_id
              LEFT JOIN community_categories c ON c.id = p.category_id
             WHERE cm.id = ?`,
     ).bind(targetId).first<{ author_id: string; status: string; slug?: string | null;
+      title?: string | null; category_slug?: string | null;
+      parent_id?: string | null; post_author_id?: string | null;
+      parent_author_id?: string | null;
       post_id: string; category_id?: string | null; body_pt?: string | null;
       gate_tier?: string | null; gate_level?: number | null;
       category_gate_tier?: string | null; category_gate_level?: number | null }>();
@@ -1388,7 +1481,8 @@ export async function moderate(
           `Your ${targetType} was restored and is visible again.`, href));
         await notifyStoredMentions({ actorId: row.author_id, body_pt: row.body_pt ?? null,
           kind: targetType, href, contentKey: `${targetType}:${targetId}`,
-          gate: postGate(row), postId: row.post_id, defer: opts.defer });
+          gate: postGate(row), postId: row.post_id, defer: opts.defer,
+          excludeIds: [row.post_author_id, row.parent_author_id].filter(Boolean) as string[] });
       }
     } else if (action === "dismiss") {
       // Keep content as-is; reports are reviewed and closed.
@@ -1417,10 +1511,28 @@ export async function moderate(
         }
       }
       // Held content approved: mentions notify now, not while pending.
-      if (action === "approve" && row && row.status === "pending")
+      // Stage 7: the content's recipients too — a pending comment's
+      // post/parent authors (bell + pref email) and a pending post's
+      // category subscribers (pref email) were skipped at create and
+      // used to hear nothing on approval. Author bell/email below.
+      if (action === "approve" && row && row.status === "pending") {
         await notifyStoredMentions({ actorId: row.author_id, body_pt: row.body_pt ?? null,
           kind: targetType, href, contentKey: `${targetType}:${targetId}`,
-          gate: postGate(row), postId: row.post_id, defer: opts.defer });
+          gate: postGate(row), postId: row.post_id, defer: opts.defer,
+          excludeIds: [row.post_author_id, row.parent_author_id].filter(Boolean) as string[] });
+        if (targetType === "comment" && row.post_author_id)
+          await notifyCommentRecipients({ commentId: targetId, authorId: row.author_id,
+            postId: row.post_id, postSlug: row.slug,
+            postAuthorId: row.post_author_id, parentAuthorId: row.parent_author_id,
+            hasParent: !!row.parent_id, defer: opts.defer });
+        if (targetType === "post") {
+          const gate = postGate(row);
+          notifyPostCategoryRecipients({ postId: targetId, slug: row.slug ?? targetId,
+            title: row.title ?? "", categorySlug: row.category_slug,
+            authorId: row.author_id, gateTier: gate.tier, gateLevel: gate.level,
+            defer: opts.defer });
+        }
+      }
       if (row && row.status !== status) {
         const text = action === "approve"
           ? `Your ${targetType} was approved and is now visible.`

@@ -9,7 +9,7 @@ import { isActiveMember as isActiveMemberOf } from "../../plugins/community/src/
 import Base from "./Base.astro";
 import type { Community } from "../../plugins/community/src/rules";
 import { listOffers, listTiers, type GateContext } from "../../plugins/community/src/tiers";
-import { canReadInside, joinPricePromise } from "../../plugins/community/src/rules";
+import { actionLevelAllowed, canReadInside, joinPricePromise } from "../../plugins/community/src/rules";
 import { checkoutPath } from "../../plugins/community/src/intent";
 import { makeDefer, railData, type ViewerBundle } from "../../plugins/community/src/store";
 import { leaderboard } from "../../plugins/community/src/gamification";
@@ -71,11 +71,23 @@ const defer = makeDefer(Astro.locals);
 // page ritual (communityPageContext) and passed in — the layout
 // fallback self-computation died in Kontrak E slice 1.
 const bundle = viewerBundleProp;
+// Stage 7 slice C: the rail board obeys the same leaderboard level
+// gate as the Leaderboards page and MCP get_leaderboard. It used to
+// render for every viewer, leaking rankings to below-level members
+// (and, on private/invite rails, to people who cannot open the
+// Leaderboards tab at all). Owner/staff bypass, same as the page.
+const railViewerIsOwner = !!viewerIsOwner || bundle?.is_owner === 1
+  || (!!community.owner_user_id && community.owner_user_id === personId);
+const railBoardAllowed = rail
+  && (railViewerIsOwner
+    || canReadInside(community, shellUser, viewerStatusProp ?? bundle?.status ?? null))
+  && (railViewerIsOwner
+    || actionLevelAllowed(effectiveRole, gateCtx.level, community.leaderboard_min_level ?? 0));
 const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, railJoinPrice] = await Promise.all([
   // Rail + board are identical for every viewer: shared KV cache
   // TTL 300s instead of D1 statements per member render.
   rail ? sharedCached("rail", () => railData(memberCount), undefined, { waitUntil: defer }) : Promise.resolve(null),
-  rail ? leaderboard("30d", 5).catch(() => []) : Promise.resolve([]),
+  railBoardAllowed ? leaderboard("30d", 5).catch(() => []) : Promise.resolve([]),
   Promise.resolve(gateCtx),
   Promise.resolve(viewerStatusProp !== undefined
     ? { status: viewerStatusProp, is_owner: viewerIsOwner ? 1 : 0,
@@ -192,8 +204,9 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
         </details>
       )}
       {!shellUser && !hasLeft && !isBanned && (
-        <a class="cm__persona" href={personaHref} data-astro-reload aria-label="Sign in" title="Sign in">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
+        <a class="cm__persona" href={personaHref} data-astro-reload>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
+          <span>Sign in</span>
         </a>
       )}
       </div>
@@ -246,12 +259,12 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
               </a>
             )}
             {showUpgrade && <a class="cm__upgrade cm__upgrade--member" href={viewerTier === "premium" ? checkoutPath("vip") : `${base}/plans`} data-astro-reload={viewerTier === "premium" ? true : undefined}>{upgradeLabel}</a>}
-            {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "REJOIN GROUP" : !shellUser ? joinPrice ? `Sign in · ${joinPrice}` : "Sign in" : joinPrice ? `JOIN GROUP · ${joinPrice}` : "JOIN GROUP"}</a>}
+            {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "REJOIN GROUP" : !shellUser ? "Sign in" : joinPrice ? `JOIN GROUP · ${joinPrice}` : "JOIN GROUP"}</a>}
             {isMember && !showUpgrade && <button type="button" class="cm__upgrade" data-settings-open="invite">INVITE MEMBERS</button>}
             {isMember && <button type="button" class="cm__settings-btn" data-settings-open="invite">SETTINGS</button>}
             </div>
           </div>
-          {railBoard.length > 0 && (
+          {railBoardAllowed && railBoard.length > 0 && (
             <div class="cm__card cm__board">
               <p class="cm__board-title">Leaderboard (30-day)</p>
               <ol>
@@ -268,7 +281,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 
     {showJoinBar && (
     <div class="cm__join-bar">
-      {joinPrice && <span class="cm__join-bar-text">{joinPrice}</span>}
+      {shellUser && joinPrice && <span class="cm__join-bar-text">{joinPrice}</span>}
       <a class="cm__join-bar-btn" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "REJOIN GROUP" : shellUser ? "JOIN GROUP" : "Sign in"}</a>
     </div>
     )}
@@ -951,7 +964,9 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__stats-line strong{font-size:15px}
   
   .cm__manage { margin-left: 10px; font-size: 13px; color: inherit; opacity: 0.65; }
-  .cm__persona{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex:none;border-radius:50%;border:1px solid color-mix(in srgb,currentColor 22%,transparent);color:inherit;text-decoration:none;box-sizing:border-box}
+  /* LT-08: visible "Sign in" label beside the icon (pill, 44px tall
+     at every width; identity truncates on phones, label never hides). */
+  .cm__persona{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:44px;padding:0 14px;flex:none;border-radius:999px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);color:inherit;font-size:14px;font-weight:600;white-space:nowrap;text-decoration:none;box-sizing:border-box}
   .cm__persona:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
   .cm__persona:focus-visible{outline:2px solid var(--color-highlight);outline-offset:2px}
   .cm__join { padding: 8px 18px; border-radius: 8px; background:#1c1a18; text-decoration: none; font-weight: 600; font-size: 14px; }

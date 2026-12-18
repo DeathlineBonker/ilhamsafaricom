@@ -402,6 +402,12 @@ export async function reviewSubmission(
   ).bind(submissionId, COMMUNITY_ID)
     .first<{ quest_id: string; user_id: string; status: string; points: number }>();
   if (!sub) throw new Error("Submission not found");
+  // Stage 7: nobody reviews their own submission — a staff/mentor
+  // member must not approve themself and mint quest points. Checked
+  // here, the one door both review routes (Manage + feed API) call,
+  // before the atomic claim so no status/points/email move.
+  if (reviewerId && reviewerId === sub.user_id)
+    throw new Error("You cannot review your own quest submission; ask another mentor.");
   if (sub.status !== "pending") throw new Error("Submission already reviewed");
   // P1-9 atomic claim: the pending guard lives in the UPDATE, so two
   // mentors deciding at once cannot both win — the loser gets a clear
