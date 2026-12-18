@@ -9,8 +9,9 @@ all belong to payment. The seller owns the product, its price, who may
 buy it, fulfillment (grant tier / issue ticket / activate license) and
 product email (e.g. "plan active").
 
-Import **only** the public door — `plugins/payment/src/index.ts`
-(re-exporting `src/public.ts`). Deep-importing `src/orders.ts`,
+Import **only** the public door — `plugins/payment/src/public.ts`.
+`src/index.ts` is the build-time EmDash descriptor (astro.config.mjs
+only); runtime/seller code must never import it. Deep-importing `src/orders.ts`,
 `src/api.ts` or `src/providers/*`, or reading the `payment_orders`
 table from another plugin, is a boundary violation. Provider secrets
 are never exported.
@@ -24,7 +25,7 @@ moves. Refund/reject without a registered handler is an explicit
 error, never a silent no-op.
 
 ```ts
-import { registerSeller } from "../../payment/src/index";
+import { registerSeller } from "../../payment/src/public";
 
 registerSeller("my-plugin", {
   // Required. MUST be idempotent: payment retries until it succeeds
@@ -51,7 +52,7 @@ admin until it succeeds or parks visibly.
 ## Create an order
 
 ```ts
-import { createOrder } from "../../payment/src/index";
+import { createOrder } from "../../payment/src/public";
 
 const { orderId, payUrl, status, expiresAt, guestToken } = await createOrder({
   seller: "my-plugin",              // your sourcePlugin id
@@ -102,7 +103,7 @@ stage: not offered to buyers, not enable-able in admin.
 ## Read your orders
 
 ```ts
-import { getSellerOrder, listSellerOrders } from "../../payment/src/index";
+import { getSellerOrder, listSellerOrders } from "../../payment/src/public";
 
 const one = await getSellerOrder("my-plugin", orderId);   // or null
 const mine = await listSellerOrders("my-plugin", {

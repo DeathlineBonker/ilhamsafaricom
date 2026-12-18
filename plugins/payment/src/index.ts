@@ -1,16 +1,11 @@
-// Payment plugin entry: EmDash descriptor + the one public seller API.
-//
-// Selling plugins import ONLY from here (or ./public, which this file
-// re-exports): createOrder, registerSeller, payPath, getSellerOrder,
-// listSellerOrders, handlePaymentRequest, and the public types. Deep
-// imports of ./orders, ./api or ./providers by a seller are a boundary
-// violation — payment owns orders, methods, proof, order emails,
-// webhooks, expiry and audit; the seller declares a product snapshot
-// and receives onPaid/onRefund callbacks (see ../README.md).
+// Build-time descriptor, registered in astro.config.mjs `plugins: []`.
+// Worker/seller code must never import this file — the seller door is
+// ./public.ts (createOrder, registerSeller, payPath, getSellerOrder,
+// listSellerOrders, handlePaymentRequest, public types); shared values
+// live in constants.ts. Guard: tests/descriptor-fence.test.ts.
 import { PLUGIN_ID, PLUGIN_VERSION } from "./constants";
-export { PLUGIN_ID, PLUGIN_VERSION } from "./constants";
-export * from "./public";
 
+export { PLUGIN_ID, PLUGIN_VERSION } from "./constants";
 export const paymentDescriptor = {
   id: PLUGIN_ID,
   version: PLUGIN_VERSION,
