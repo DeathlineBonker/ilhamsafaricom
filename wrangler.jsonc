@@ -135,6 +135,17 @@
 			// zone Redirect Rule; workers.dev stays off so the host-only
 			// session cookie can never be minted on a second hostname.
 			"workers_dev": false,
+			// env blocks do not inherit durable_objects/exports/triggers
+			// (same Stage 0 lesson as staging): without these the
+			// production deploy drops the rooms DO and the
+			// every-minute cron (email outbox + payment cashier).
+			"durable_objects": {
+				"bindings": [{ "name": "EMDASH_ROOMS", "class_name": "EmDashRoom" }],
+			},
+			"exports": {
+				"EmDashRoom": { "type": "durable-object", "storage": "sqlite" },
+			},
+			"triggers": { "crons": ["* * * * *"] },
 			// Member auth dark (B1): flag stays "0" in production until the
 			// production deploy contract turns it on; secret names at top.
 			"vars": {
@@ -160,6 +171,7 @@
 				{
 					"binding": "DB",
 					"database_name": "ilhamsafaricom-production",
+					"database_id": "b9fe6e3f-cb2e-4f26-b555-af75fd76d875",
 				},
 			],
 			"r2_buckets": [
