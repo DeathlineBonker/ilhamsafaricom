@@ -19,6 +19,7 @@ import {
 } from "../../../../../plugins/community/src/manage-routes";
 import { resolveSessionIdentities, viewerUser } from "../../../../lib/identity";
 import { apiFail, apiOk, csrfGuard } from "../../../../lib/api";
+import { registerDummyShopSeller } from "../../../../lib/dummy-shop-seller";
 
 export const prerender = false;
 
@@ -69,6 +70,9 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
   if (body === null || typeof body !== "object" || Array.isArray(body))
     return fail(400, "Invalid JSON body.");
 
+  // AC-18: desk mark-paid/reject/refund for a dummy-shop order must
+  // find its handler in this isolate (registration is in-memory).
+  if (params.route === "payment-desk") registerDummyShopSeller();
   try {
     const data = await handleManageRoute(params.route ?? "", body, actorUser, {
       sendEmail: (msg) => sendEmailViaMailketing(locals, msg),

@@ -120,6 +120,10 @@ const showSummaryLines = !!view &&
 // Server-rendered first countdown value so the first screen is never
 // blank; the client script then ticks it every second (AC-10).
 const remainingMs = view ? new Date(view.expires_at).getTime() - Date.now() : 0;
+const fmtDeadline = (iso: string) => new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Makassar", day: "numeric", month: "short",
+  hour: "2-digit", minute: "2-digit", hour12: false,
+}).format(new Date(iso)) + " WITA";
 const fmtCountdown = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000));
   const p = (n: number) => String(n).padStart(2, "0");
@@ -148,6 +152,7 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
           <p class="chk-meta" id="chk-meta">
             {bankMethod && <>incl. code {view.unique_code} · </>}
             pay within <strong id="chk-countdown">{fmtCountdown(remainingMs)}</strong>
+            {" · before "}{fmtDeadline(view.expires_at)}
           </p>
         </>
       )}
@@ -216,7 +221,7 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
               never told to transfer twice (AC-13). Replacing the proof
               is one tap away, not a permanent block. */}
           <h2 class="chk-state chk-state--ok">Proof received ✓</h2>
-          <p class="chk-note">Once confirmed.</p>
+          <p class="chk-note">We email you once it is confirmed. Do not pay again.</p>
           <div class="chk-textrow">
             {autoConfirm && (
               <button type="button" class="chk-textbtn" id="chk-check">Check confirmation</button>

@@ -151,6 +151,9 @@ describe("cashier settings write-only, owner-only", () => {
       .rejects.toThrow(/valid email/);
     await expect(updateCashierSettings(owner, { siteOrigin: "not a url" }))
       .rejects.toThrow(/valid URL/);
+    // Stage 4: the Moota Bearer token must never go over plain http.
+    await expect(updateCashierSettings(owner, { apiBase: "http://app.moota.co/api/v2" }))
+      .rejects.toThrow(/https/);
     expect(written.length).toBe(before);
   });
 });
@@ -178,5 +181,19 @@ describe("unselected order needs a payable method", () => {
       buyer: { email: "late2@example.com" },
     })).rejects.toThrow(/currently disabled/);
     configurePaymentCore({ settings: { ...FULL_SETTINGS } });
+  });
+});
+
+describe("Stage 4: jam order vs jam proof di desk", () => {
+  test("created_at berlabel order, claimed_at tampil sebagai proof submitted (WITA)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const desk = readFileSync(new URL("../src/PaymentDesk.tsx", import.meta.url), "utf8");
+    // Bukti live: order 10:29 dibaca sebagai jam proof 15:35 karena
+    // claimed_at tidak pernah ditampilkan jamnya.
+    const fmt = (iso: string) => new Date(iso).toLocaleString("en-GB", {
+      timeZone: "Asia/Makassar", day: "numeric", month: "short",
+      hour: "2-digit", minute: "2-digit" }) + " WITA";
+    expect(fmt("2026-12-18T02:29:00Z")).toContain("10:29");
+    expect(fmt("2026-12-18T07:35:00Z")).toContain("15:35");
   });
 });

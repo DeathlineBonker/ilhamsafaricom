@@ -198,3 +198,19 @@ describe("slice B drainOutbox", () => {
     expect(get("s1").status).toBe("pending");
   });
 });
+
+describe("Stage 4: staff alert satu inbox satu email", () => {
+  test("EmDash id + person_id se-email = satu penerima, baris owner menang", async () => {
+    const { dedupeStaffRecipients } = await import("../src/email");
+    const out = dedupeStaffRecipients([
+      { user_id: "emdash-owner", email: "Owner@Example.com" },
+      { user_id: "owner-person", email: "owner@example.com" },
+      { user_id: "staff-1", email: "staff@example.com" },
+      { user_id: "staff-1-dup", email: " STAFF@example.com " },
+    ], "owner-person");
+    expect(out).toEqual([
+      { user_id: "owner-person", email: "owner@example.com" },
+      { user_id: "staff-1", email: "staff@example.com" },
+    ]);
+  });
+});

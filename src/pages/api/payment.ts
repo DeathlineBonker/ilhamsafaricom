@@ -14,6 +14,7 @@ import { handlePaymentRequest } from "../../../plugins/payment/src/public";
 import { checkRateLimit, checkRateLimits, clientIp, getEnv } from "../../lib/ratelimit";
 import { viewerUser } from "../../lib/identity";
 import { canRoleNumber, isOwnerPerson } from "../../../plugins/community/src/capability";
+import { registerDummyShopSeller } from "../../lib/dummy-shop-seller";
 
 export const prerender = false;
 
@@ -38,6 +39,9 @@ export function paymentUserFor(
 }
 
 const adapt: APIRoute = async ({ locals, request }) => {
+  // AC-18: a Moota webhook / check for a dummy-shop order must find
+  // its handler in this isolate, not only in the shop page's.
+  registerDummyShopSeller();
   const user = viewerUser(locals as never);
   // Owner lookup only for a signed-in viewer (webhooks/guest links
   // skip it). A lookup failure fails closed to "not owner" — buyer,

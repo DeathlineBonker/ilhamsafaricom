@@ -3,15 +3,12 @@
 // staging-only shop selling one workshop ticket through payment's
 // public door, proving any plugin can sell without community.
 // Production hostname = 404, no hint.
-import { createOrder, registerSeller } from "../../plugins/payment/src/public";
+import { createOrder } from "../../plugins/payment/src/public";
+import { registerDummyShopSeller } from "../lib/dummy-shop-seller";
 const host = new URL(Astro.request.url).hostname;
 const staging = host.startsWith("dev.") || host === "localhost" || host === "127.0.0.1";
 if (!staging) return new Response("Not found", { status: 404 });
-registerSeller("dummy-shop", {
-  onPaid: async () => {},
-  onRefund: async () => {},
-  onProofRejected: async () => {},
-});
+registerDummyShopSeller();
 let payUrl = "";
 let error = "";
 if (Astro.request.method === "POST") {

@@ -160,6 +160,18 @@ describe("payment best practice generik (Henry 18 Des)", () => {
   test("dummy shop staging-only seller", () => {
     const shop = src("src/pages/dummy-shop.astro");
     expect(shop).not.toContain("plugins/community");
+    // Stage 4 AC-18: registration is in-memory per isolate, so every
+    // door that can dispatch a dummy order registers the handler —
+    // shop page (create), Manage desk (mark-paid/reject/refund),
+    // /api/payment (Moota webhook/check). Page-only registration
+    // left desk mark-paid blocked in a fresh isolate.
+  });
+  test("stage4 AC-10/13/14: deadline with tz, proof next step, reject reason in email", () => {
+    const mail = renderCashierEmail("proof-rejected",
+      { id: "o1", total: 50000, product_title: "Premium",
+        proof_reject_reason: "Upload a clearer proof showing the exact total, date and destination account." },
+      { payUrl: "https://shop.example/pay/o1" });
+    expect(mail.text).toContain("clearer proof showing the exact total");
   });
 });
 
