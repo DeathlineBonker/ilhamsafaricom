@@ -10,7 +10,6 @@ describe("manual loop + notifications", () => {
     const up = src("src/pages/api/community/upload.ts");
     expect(up).not.toContain("community/private/proof/");
     expect(up).toContain("Payment proof is uploaded on the payment page.");
-    expect(src("plugins/community/src/email.ts")).not.toContain("notifyPaymentProof");
   });
   test("member plan email + quest/moderation/category mail", () => {
     expect(src("plugins/community/src/payment-adapter.ts")).toContain("notifyPlanActive");

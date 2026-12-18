@@ -539,6 +539,28 @@ export async function notifyQuestSubmission(opts: {
   });
 }
 
+export async function staffRecipients(excludeUserId?: string): Promise<Recipient[]> {
+  return staffMembers(excludeUserId);
+}
+
+/** Stage 3 (LT-11): toggle admin_payments hidup — proof masuk
+ *  mengabari owner+staff yang bisa mark-paid, digerbang pref itu. */
+export async function notifyAdminPaymentProof(opts: {
+  orderId: string; totalIdr: number; buyerName?: string; eventKey: string; origin?: string;
+}) {
+  return enqueueEmails({
+    kind: "payment_proof", category: "admin_alerts", adminType: "payments",
+    recipients: await staffMembers(),
+    content: {
+      subject: `[${COMMUNITY_NAME}] Payment proof submitted`,
+      heading: "Payment proof submitted",
+      body: `${opts.buyerName || "A member"} submitted transfer proof for Rp${opts.totalIdr.toLocaleString("id-ID")} (order ${opts.orderId}). Open Manage Payment to view the proof and mark paid or reject.`,
+      ctaLabel: "Open Manage Payment", ctaPath: `${COMMUNITY_PATH}/manage#payment`,
+    },
+    origin: opts.origin, dedupePrefix: `payment-proof:${opts.orderId}:${opts.eventKey}`,
+  });
+}
+
 export async function notifyReport(opts: {
   reportKey: string; targetType: string; reporterId: string; origin?: string; categoryId?: string | null;
 }) {

@@ -16,7 +16,7 @@ import { fetchMutations, matchMutations, type Mutation } from "./moota";
 import {
   availableMethods, parseMethodPrefs, canCancelOrder, canRefundOrder, canRetryFulfillment,
   canMarkPaid, canRefundPaymentOrder, canRejectProof, hasSellerHandler,
-  bankProviderFor, confirmedOrderFromRow, dedupeDecision, dispatchConfirmation, dispatchProofReject, dispatchRefund, isBankTransferMethod, isHostedMethod,
+  bankProviderFor, confirmedOrderFromRow, dedupeDecision, dispatchConfirmation, dispatchProofReject, dispatchProofSubmitted, dispatchRefund, resolveSellerAlertEmails, resolveSellerAlertPath, isBankTransferMethod, isHostedMethod,
   namespacedDedupeKey, normalizeCreateOrderInput, normalizeMethodInput, normalizeStoredMethodProvider, nullableId, orderDescription,
   uniqueCodeFor, payPath, type CreateOrderInput, type DormantGatewayId, type FulfillmentStatus,
   type OrderMethod, type OrderStatus, type PaymentActor, type PaymentMethodInput,
@@ -505,20 +505,32 @@ async function cashierPayUrl(order: Order, guestToken?: string): Promise<string>
   const path = payPath(order.id) + (guestToken ? `?t=${encodeURIComponent(guestToken)}` : "");
   return origin ? `${origin.replace(/\/$/, "")}${path}` : path;
 }
-async function alertRecipients(): Promise<string[]> {
+async function alertRecipients(seller = ""): Promise<string[]> {
   const raw = coreDeps.alertEmails
     ?? (await paymentSettings().catch(() => null))?.alertEmails ?? "";
   const list = Array.isArray(raw) ? raw : String(raw).split(",");
-  return [...new Set(list.map((e) => e.trim().toLowerCase()).filter((e) => e.includes("@")))];
+  const configured = [...new Set(list.map((e) => e.trim().toLowerCase()).filter((e) => e.includes("@")))];
+  if (configured.length) return configured;
+  // Stage 3 fallback (LT-11): empty setting must never mean silence —
+  // ask the seller who can mark paid (owner/staff).
+  const fallback = seller ? await resolveSellerAlertEmails(seller) : [];
+  return [...new Set(fallback.map((e) => e.trim().toLowerCase()).filter((e) => e.includes("@")))];
 }
 async function enqueueCashier(
   db: any, kind: CashierEmailKind, order: Order,
   opts: { guestToken?: string; dedupeSuffix?: string; toAlerts?: boolean } = {},
 ): Promise<void> {
   try {
-    const payUrl = await cashierPayUrl(order, opts.guestToken);
+    let payUrl = await cashierPayUrl(order, opts.guestToken);
     if (opts.toAlerts) {
-      for (const recipient of await alertRecipients())
+      // Alert CTA goes to the seller desk, never the buyer /pay page.
+      const deskPath = resolveSellerAlertPath(order.source_plugin);
+      if (deskPath) {
+        let origin = coreDeps.origin ?? "";
+        if (!origin) origin = (await paymentSettings().catch(() => null))?.siteOrigin ?? "";
+        payUrl = origin ? `${origin.replace(/\/$/, "")}${deskPath}` : deskPath;
+      }
+      for (const recipient of await alertRecipients(order.source_plugin))
         await enqueueCashierEmail(db, { kind, order, recipient, payUrl, dedupeSuffix: opts.dedupeSuffix });
     } else if (order.email) {
       await enqueueCashierEmail(db, {
@@ -982,6 +994,7 @@ async function markPaid(db: any, order: Order, mutationId: string | null, actor:
   await logPaymentAudit(db, paidOrder, actor, "order.paid",
     mutationId ? `mutation ${mutationId}` : "no mutation (admin/provider)");
   await enqueueCashier(db, "paid", paidOrder);
+  await enqueueCashier(db, "paid-alert", paidOrder, { toAlerts: true });
   await runFulfillment(db, paidOrder, actor);
   return true;
 }
@@ -1014,7 +1027,22 @@ export async function submitPaymentProof(
   await logPaymentAudit(db, order, userId ?? "guest", "order.proof-submitted");
   const fresh = rowToOrder(await db.prepare("SELECT * FROM payment_orders WHERE id = ?").bind(id).first());
   await enqueueCashier(db, "proof-received", fresh, { dedupeSuffix: claimedAt });
-  await enqueueCashier(db, "proof-alert", fresh, { toAlerts: true, dedupeSuffix: claimedAt });
+  // Stage 3: seller bell/inbox event owns the human alert when the
+  // seller declares one (community: bell + admin_payments email) —
+  // payment proof-alert email then stays off, never double. Sellers
+  // without the handler keep the cashier alert email + fallback.
+  let sellerAlerted = false;
+  try {
+    sellerAlerted = await dispatchProofSubmitted(confirmedOrderFromRow(fresh), userId ?? "guest");
+  } catch (e) {
+    console.error(JSON.stringify({ event: "proof_submitted_handler_failed",
+      order_id: id, seller: fresh.source_plugin,
+      error: e instanceof Error ? e.message : String(e) }));
+    await logPaymentAudit(db, fresh, "system", "order.proof-alert-failed",
+      e instanceof Error ? e.message.slice(0, 200) : "handler failed").catch(() => {});
+  }
+  if (!sellerAlerted)
+    await enqueueCashier(db, "proof-alert", fresh, { toAlerts: true, dedupeSuffix: claimedAt });
   return fresh;
 }
 
