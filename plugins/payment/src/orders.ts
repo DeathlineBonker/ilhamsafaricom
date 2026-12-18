@@ -5,7 +5,7 @@
 import { encryptPluginSetting, getPluginSetting, resolvePluginEncryptionKeys } from "emdash";
 import { DORMANT_GATEWAY_SETTINGS_KEYS, EXPIRY_WARNING_HOURS, FULFILLMENT_CLAIM_STALE_MINUTES, FULFILLMENT_MAX_ATTEMPTS, LATE_PAYMENT_GRACE_HOURS, LIVE_SETTINGS_KEYS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS, SETTINGS_SCHEMA } from "./constants";
 import {
-  drainCashierEmails, enqueueCashierEmail, ensureCashierEmailTable, listCashierEmails, sweepCashierEmailRetention,
+  cashierOutboxStatus, drainCashierEmails, enqueueCashierEmail, ensureCashierEmailTable, listCashierEmails, requeueCashierOutbox, sweepCashierEmailRetention,
   MANUAL_REFUND_COPY, type CashierEmailKind, type EmailTransport,
 } from "./email";
 import {
@@ -534,6 +534,14 @@ export async function drainCashierEmailQueue(
   const db = await getDb();
   if (!send) return { sent: 0, failed: 0, retried: 0, queued: true };
   return { ...(await drainCashierEmails(db, send, opts)), queued: false };
+}
+// Slice B host door: status outbox + requeue owner untuk permukaan
+// Manage. Payment tetap pemilik tabelnya; seller tidak membaca tabel.
+export async function cashierEmailOutboxStatus() {
+  return cashierOutboxStatus(await getDb());
+}
+export async function requeueCashierEmailOutbox(id?: string): Promise<number> {
+  return requeueCashierOutbox(await getDb(), id);
 }
 export async function listOrderCashierEmails(orderId: string, limit = 100) {
   return listCashierEmails(await getDb(), orderId, limit);

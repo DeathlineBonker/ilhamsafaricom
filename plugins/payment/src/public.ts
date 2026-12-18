@@ -22,7 +22,8 @@ import {
   adminRetryFulfillment, applyMutations,
   checkPayments, configurePaymentCore, createOrderForProduct,
   DORMANT_GATEWAYS,
-  drainCashierEmailQueue, getOrder, getOrderForBuyer, getSellerOrderRow,
+  cashierEmailOutboxStatus, drainCashierEmailQueue, getOrder, getOrderForBuyer, getSellerOrderRow,
+  requeueCashierEmailOutbox,
   listOrders, listSellerOrderRows, paymentSettings, paymentSiteOrigin,
   selectOrderMethod,
   setCashierEmailTransport, submitPaymentProof, testConnection,
@@ -48,8 +49,9 @@ export { safePaymentError } from "./api";
 // Host wiring only: core injection + cron sweeps. Sellers never call
 // these; they register + createOrder + read their own orders.
 export {
-  configurePaymentCore, drainCashierEmailQueue, expireOrdersSweep,
-  retryFulfillmentQueue, setCashierEmailTransport,
+  cashierEmailOutboxStatus, configurePaymentCore, drainCashierEmailQueue,
+  expireOrdersSweep, requeueCashierEmailOutbox, retryFulfillmentQueue,
+  setCashierEmailTransport,
 } from "./orders";
 
 /** Pay page path; appends the guest token when given. */

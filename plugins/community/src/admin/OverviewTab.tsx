@@ -207,6 +207,97 @@ function IdentityPanel({ notify }: { notify: (msg: string) => void }) {
   );
 }
 
+// Email health panel (slice B, kontrak tulang §3.5): owner-only
+// surface — the route 403s non-owners and the panel stays hidden.
+// Shows pending/sent/failed/stale per outbox, oldest pending age,
+// last drain, cron registration, and the exact held/relevant lists
+// (gerbang §8) before the first drain sends anything.
+interface OutboxStatusView {
+  counts: Record<string, number>;
+  oldestPendingAgeHours: number | null;
+  lastDrain: { started_at: string; sent: number; failed: number; retried: number; stale: number } | null;
+  held: { id: string; kind: string; email: string; status: string; attempts: number; created_at: string; last_error: string | null }[];
+  relevantOld: { id: string; kind: string; email: string; created_at: string }[];
+}
+interface EmailStatusView {
+  community: OutboxStatusView;
+  payment: OutboxStatusView | null;
+  cron: Record<string, boolean | null>;
+}
+function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
+  const [status, setStatus] = useState<EmailStatusView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    try {
+      setStatus(await call<EmailStatusView>("overview", { action: "email-status" }));
+    } catch { setStatus(null); /* non-owner: panel tidak tampil */ }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const requeue = async (scope: string, id?: string) => {
+    setBusy(true);
+    try {
+      const out = await call<{ requeued: number }>("overview",
+        { action: "email-requeue", scope, id });
+      notify(`Requeued ${out.requeued} email${out.requeued === 1 ? "" : "s"} (${scope}).`);
+      await load();
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Requeue failed.");
+    } finally { setBusy(false); }
+  };
+  if (!status) return null;
+  const block = (label: string, scope: string, s: OutboxStatusView | null) => (
+    <div key={scope}>
+      <p className="cm-muted">
+        <strong>{label}</strong>: pending {s?.counts.pending ?? "—"} · sending{" "}
+        {s?.counts.sending ?? "—"} · sent {s?.counts.sent ?? "—"} · failed{" "}
+        {s?.counts.failed ?? "—"} · stale {s?.counts.stale ?? "—"}
+        {s?.oldestPendingAgeHours != null
+          ? ` · oldest pending ${s.oldestPendingAgeHours}h` : ""}
+        {s?.lastDrain
+          ? ` · last drain ${dateTime(s.lastDrain.started_at)} (sent ${s.lastDrain.sent}, failed ${s.lastDrain.failed}, retried ${s.lastDrain.retried}, stale ${s.lastDrain.stale})`
+          : " · no drain recorded yet"}
+      </p>
+      {(s?.relevantOld.length ?? 0) > 0 && (
+        <p className="cm-muted">
+          Still relevant, will send on next drain:{" "}
+          {s!.relevantOld.map((r) => `${r.kind} → ${r.email} (${dateTime(r.created_at)})`).join("; ")}
+        </p>
+      )}
+      {(s?.held ?? []).map((r) => (
+        <Row key={r.id}
+          title={`${r.status} · ${r.kind} → ${r.email}`}
+          meta={`${dateTime(r.created_at)} · attempts ${r.attempts}${r.last_error ? ` · ${r.last_error}` : ""}`}
+          actions={
+            <button type="button" className="cm-secondary" disabled={busy}
+              onClick={() => void requeue(scope, r.id)}>Requeue</button>
+          } />
+      ))}
+      {((s?.counts.failed ?? 0) + (s?.counts.stale ?? 0)) > 0 && (
+        <button type="button" className="cm-secondary" disabled={busy}
+          onClick={() => void requeue(scope)}>
+          Requeue all failed/stale ({label})
+        </button>
+      )}
+    </div>
+  );
+  const cronText = (name: string) => status.cron[name] === null
+    ? "unknown (cron table unreadable)"
+    : status.cron[name] ? "registered" : "NOT registered";
+  return (
+    <div className="cm-card">
+      <SectionHeader title="Email outbox health" />
+      <p className="cm-muted">
+        Cron email-outbox-drain: {cronText("email-outbox-drain")} ·
+        {" "}payment-cashier: {cronText("payment-cashier")}. Non-transactional
+        mail older than 48h is held as stale, never sent blindly; payment
+        and transactional mail stays relevant.
+      </p>
+      {block("Community", "community", status.community)}
+      {block("Payment", "payment", status.payment)}
+    </div>
+  );
+}
+
 export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   notify: (msg: string) => void;
   moderatorOnly?: boolean;
@@ -315,6 +406,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
       {confirmDialog}
       {error && <p className="cm-error">{error}</p>}
       {!moderatorOnly && <IdentityPanel notify={notify} />}
+      {!moderatorOnly && <EmailHealthPanel notify={notify} />}
       <div className="cm-card">
         <SectionHeader title={<>Moderation queue{queue ? <span className="cm-muted"> ({queue.total})</span> : ""}</>} />
         {queue && queue.total === 0 && <EmptyState>Nothing waiting.</EmptyState>}

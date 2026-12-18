@@ -50,7 +50,67 @@ export function backoffMinutes(attempts: number): number {
   return Math.min(60, 5 * 2 ** Math.max(0, attempts - 1));
 }
 export const MAX_ATTEMPTS = 5;
-export const DRAIN_BATCH = 50;
+/** Slice B (kontrak tulang §3.3): timeout berjenjang di bawah hook
+ *  cron EmDash 5 detik. Latensi Mailketing belum terukur live, jadi
+ *  batch kecil terukur-aman dulu: 5/menit = 300/jam, naikkan hanya
+ *  sesudah latensi nyata terbukti. Kiriman baru tidak dimulai lewat
+ *  deadline drain; satu kiriman dibatasi SEND_TIMEOUT_MS, jadi drain
+ *  berhenti sebelum hook membunuhnya di tengah claim. */
+export const DRAIN_BATCH = 5;
+export const SEND_TIMEOUT_MS = 2000;
+export const DRAIN_BUDGET_MS = 2500;
+/** Gerbang antrean lama (keputusan Henry §8): non-transaksional
+ *  >48 jam ditandai 'stale', tidak dikirim membabi buta pada drain
+ *  pertama. Transaksional (plan/moderasi) + payment tetap relevan. */
+export const STALE_AFTER_MS = 48 * 3600 * 1000;
+
+export type EmailErrorClass = "permanent" | "transient";
+/** Permanen = retry tidak akan menolong sampai sebab diperbaiki
+ *  owner (token salah, alamat invalid, belum dikonfigurasi): parkir
+ *  'failed' sekali, jangan bakar retry. Transien (timeout, jaringan,
+ *  408/429/5xx, tak dikenal) retry backoff, tidak langsung failed. */
+export function classifyEmailError(e: unknown): EmailErrorClass {
+  const err = e as { status?: unknown; statusCode?: unknown; code?: unknown } | null;
+  const message = e instanceof Error ? e.message : String(e ?? "");
+  const http = [err?.status, err?.statusCode, err?.code]
+    .map((v) => (typeof v === "number" ? v : NaN)).find((v) => v >= 100 && v < 600)
+    ?? Number(message.match(/\bHTTP\s+(\d{3})\b/i)?.[1] ?? NaN);
+  if (http === 408 || http === 429 || http >= 500) return "transient";
+  if ([400, 401, 403, 404, 410, 422].includes(http)) return "permanent";
+  if (/invalid[^.]{0,40}(e-?mail|recipient|address)|recipient[^.]{0,40}invalid|e-?mail[^.]{0,40}(required|is required)|not configured|token is required|unauthori[sz]ed|forbidden|invalid token|sender email[^.]{0,40}required/i.test(message))
+    return "permanent";
+  return "transient";
+}
+/** messageId apa adanya dari hasil transport (mailer mengembalikan
+ *  { messageId } bila Mailketing memberi message_id). Pipeline
+ *  ctx.email yang tidak mengembalikan apa-apa = null, tidak dikarang. */
+export function extractMessageId(result: unknown): string | null {
+  if (!result || typeof result !== "object") return null;
+  const r = result as Record<string, unknown>;
+  for (const key of ["messageId", "message_id", "id"]) {
+    const v = r[key];
+    if (typeof v === "string" && v.trim()) return v.trim().slice(0, 200);
+    if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  }
+  const data = r.data as Record<string, unknown> | undefined;
+  if (data && typeof data === "object") return extractMessageId(data);
+  return null;
+}
+class SendTimeoutError extends Error {
+  constructor(ms: number) { super(`send timed out after ${ms}ms; delivery unknown`); }
+}
+/** Balapan timeout: hasil akhir kiriman tak diketahui, jadi pemanggil
+ *  TIDAK retry seketika (anti duplikasi) — baris tetap 'sending' dan
+ *  reclaim basi yang menaikkan attempts. */
+async function sendWithTimeout<T>(send: () => Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      send(),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new SendTimeoutError(ms)), ms); }),
+    ]);
+  } finally { if (timer) clearTimeout(timer); }
+}
 
 export const escapeHtml = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -232,7 +292,19 @@ export async function enqueueEmails(opts: {
       ).bind(crypto.randomUUID(), COMMUNITY_ID, r.user_id, r.email, opts.kind, opts.category,
         rendered.subject, rendered.html, rendered.text,
         `${opts.dedupePrefix}:${r.user_id}`, nowIso(), nowIso()).run() as { meta?: { changes?: number } };
-      queued += res.meta?.changes ?? 0;
+      if (res.meta?.changes) { queued += res.meta.changes; continue; }
+      // Dedupe tidak mengunci selamanya (kontrak §3.6): pemicu yang
+      // sama sesudah baris parkir failed/stale menghidupkan baris itu
+      // dengan isi segar, bukan tertelan INSERT OR IGNORE. Baris
+      // pending/sending/sent tetap no-op (anti duplikasi).
+      const revived = await db.prepare(
+        `UPDATE community_email_outbox
+            SET status = 'pending', attempts = 0, scheduled_at = ?, claimed_at = NULL,
+                last_error = NULL, email = ?, subject = ?, html = ?, text = ?
+          WHERE community_id = ? AND dedupe_key = ? AND status IN ('failed', 'stale')`,
+      ).bind(nowIso(), r.email, rendered.subject, rendered.html, rendered.text,
+        COMMUNITY_ID, `${opts.dedupePrefix}:${r.user_id}`).run() as { meta?: { changes?: number } };
+      queued += revived.meta?.changes ?? 0;
     }
     return queued;
   } catch { return 0; }
@@ -486,72 +558,224 @@ export async function notifyReport(opts: {
 // ---------- Drain (cron) ----------
 
 export type SendFn = (msg: { to: string; subject: string; html: string; text: string }) => Promise<unknown>;
+export interface DrainResult { sent: number; failed: number; retried: number; stale: number; timedOut: number }
+
+/** Migrasi aditif aman slice B: message_id per baris + log drain
+ *  terakhir. Idempoten (cek pragma), tanpa bump schema version —
+ *  kolom baru nullable, baris lama tidak disentuh. */
+export async function ensureCommunityOutboxColumns(db: any): Promise<void> {
+  const cols = await db.prepare("PRAGMA table_info(community_email_outbox)").all()
+    .catch(() => ({ results: [] as any[] }));
+  const names = new Set((cols.results ?? []).map((c: any) => String(c.name)));
+  if (names.size && !names.has("message_id"))
+    await db.prepare("ALTER TABLE community_email_outbox ADD COLUMN message_id TEXT").run();
+  await db.prepare(
+    `CREATE TABLE IF NOT EXISTS community_email_drain_log (
+       id TEXT PRIMARY KEY, started_at TEXT NOT NULL, finished_at TEXT NOT NULL,
+       sent INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
+       retried INTEGER NOT NULL DEFAULT 0, stale INTEGER NOT NULL DEFAULT 0)`,
+  ).run();
+}
+
+/** Alert gagal lewat bell + log, BUKAN email yang sama-sama macet
+ *  (kontrak §3.5). Best-effort: bell gagal tidak menggagalkan drain. */
+async function alertOutboxFailed(row: { id: string; kind: string }, message: string): Promise<void> {
+  console.error(JSON.stringify({ event: "email_outbox_failed", scope: "community",
+    outbox_id: row.id, kind: row.kind, error: message }));
+  try {
+    const recipients = await staffMembers();
+    const { notify } = await import("./notifications");
+    for (const r of recipients)
+      await notify(r.user_id, "system", "system",
+        `Email delivery failing (${row.kind}): ${message}`.slice(0, 300),
+        `${COMMUNITY_PATH}/manage#overview`,
+        { dedupeKey: `outbox-failed:${row.id}` });
+  } catch { /* log di atas tetap jadi bukti */ }
+}
 
 /** Send a bounded batch, one recipient per call. Each row is claimed
  *  atomically (pending -> sending) so overlapping cron runs never
- *  double-send; failures retry with backoff, then park as failed. */
+ *  double-send; failures retry with backoff, then park as failed.
+ *  Slice B: gerbang basi >48 jam sebelum kirim apa pun, deadline
+ *  drain + timeout per kiriman di bawah hook 5 detik, error permanen
+ *  parkir sekali, timeout tak-diketahui tidak di-retry seketika. */
 export const OUTBOX_RECLAIM_MINUTES = 15;
-export async function drainOutbox(send: SendFn, limit = DRAIN_BATCH): Promise<{ sent: number; failed: number; retried: number }> {
-  const db = await getDb();
-  // Reclaim rows stuck in 'sending' (isolate died mid-send): without
-  // this they never send and never fail. A send that actually landed
-  // before the crash may duplicate once — the honest tradeoff vs
-  // silently losing transactional mail forever.
-  const staleBefore = new Date(Date.now() - OUTBOX_RECLAIM_MINUTES * 60000).toISOString();
-  await db.prepare(
+export async function drainOutbox(
+  send: SendFn, limit = DRAIN_BATCH,
+  opts: { db?: any; now?: Date; sendTimeoutMs?: number; budgetMs?: number } = {},
+): Promise<DrainResult> {
+  const db = opts.db ?? await getDb();
+  const startedAt = opts.now ?? new Date();
+  const sendTimeoutMs = opts.sendTimeoutMs ?? SEND_TIMEOUT_MS;
+  const budgetMs = opts.budgetMs ?? DRAIN_BUDGET_MS;
+  await ensureCommunityOutboxColumns(db);
+  // Gerbang §8 SEBELUM drain pertama/kiriman mana pun: antrean
+  // non-transaksional >48 jam ditandai basi (terlihat di status,
+  // bisa di-requeue owner), bukan dikirim membabi buta. Daftar
+  // persisnya dibaca owner lewat emailStatus() sebelum drain jalan.
+  const staleCutoff = new Date(startedAt.getTime() - STALE_AFTER_MS).toISOString();
+  const staleRes = await db.prepare(
+    `UPDATE community_email_outbox
+        SET status = 'stale', last_error = 'stale >48h; held by first-drain gate'
+      WHERE community_id = ? AND status = 'pending' AND category <> 'transactional'
+        AND created_at <= ?`,
+  ).bind(COMMUNITY_ID, staleCutoff).run() as { meta?: { changes?: number } };
+  const stale = staleRes.meta?.changes ?? 0;
+  if (stale) console.log(JSON.stringify({ event: "email_outbox_stale_held", scope: "community", stale }));
+  // Reclaim rows stuck in 'sending' (isolate died / send timed out
+  // with unknown outcome): attempts naik, jadi baris beracun tetap
+  // parkir failed sesudah MAX_ATTEMPTS, tidak berputar selamanya.
+  const staleBefore = new Date(startedAt.getTime() - OUTBOX_RECLAIM_MINUTES * 60000).toISOString();
+  const reclaimedFailed = await db.prepare(
     `UPDATE community_email_outbox SET status = 'failed', attempts = attempts + 1,
         last_error = 'stuck in sending; reclaimed as failed'
       WHERE community_id = ? AND status = 'sending' AND attempts + 1 >= ?
-        AND COALESCE(claimed_at, scheduled_at) <= ?`,
-  ).bind(COMMUNITY_ID, MAX_ATTEMPTS, staleBefore).run().catch(() => {});
+        AND COALESCE(claimed_at, scheduled_at) <= ? RETURNING id, kind`,
+  ).bind(COMMUNITY_ID, MAX_ATTEMPTS, staleBefore).all().catch(() => ({ results: [] as any[] }));
   await db.prepare(
     `UPDATE community_email_outbox SET status = 'pending', attempts = attempts + 1,
         last_error = 'stuck in sending; reclaimed', scheduled_at = ?, claimed_at = NULL
       WHERE community_id = ? AND status = 'sending'
         AND COALESCE(claimed_at, scheduled_at) <= ?`,
-  ).bind(nowIso(), COMMUNITY_ID, staleBefore).run().catch(() => {});
+  ).bind(startedAt.toISOString(), COMMUNITY_ID, staleBefore).run().catch(() => {});
+  let sent = 0, failed = 0, retried = 0, timedOut = 0;
+  for (const row of reclaimedFailed.results ?? []) {
+    failed++;
+    await alertOutboxFailed(row, "stuck in sending; reclaimed as failed");
+  }
   const rows = await db.prepare(
     `SELECT id, email, subject, html, text, attempts, kind FROM community_email_outbox
      WHERE community_id = ? AND status = 'pending' AND scheduled_at <= ?
      ORDER BY created_at ASC LIMIT ?`,
-  ).bind(COMMUNITY_ID, nowIso(), limit)
-    .all<{ id: string; email: string; subject: string; html: string; text: string; attempts: number; kind: string }>();
-  let sent = 0, failed = 0, retried = 0;
+  ).bind(COMMUNITY_ID, startedAt.toISOString(),
+    Math.min(DRAIN_BATCH, Math.max(1, limit)))
+    .all();
   for (const row of rows.results ?? []) {
+    // Deadline: jangan mulai kiriman yang tidak muat di hook.
+    if (Date.now() - startedAt.getTime() > budgetMs) break;
     const claim = await db.prepare(
       "UPDATE community_email_outbox SET status = 'sending', claimed_at = ? WHERE id = ? AND status = 'pending'",
-    ).bind(nowIso(), row.id).run() as { meta?: { changes?: number } };
+    ).bind(new Date().toISOString(), row.id).run() as { meta?: { changes?: number } };
     if (!claim.meta?.changes) continue;
     try {
-      await send({ to: row.email, subject: row.subject, html: row.html, text: row.text });
+      const result = await sendWithTimeout(
+        () => send({ to: row.email, subject: row.subject, html: row.html, text: row.text }),
+        sendTimeoutMs);
       await db.prepare(
-        "UPDATE community_email_outbox SET status = 'sent', sent_at = ? WHERE id = ?",
-      ).bind(nowIso(), row.id).run();
+        `UPDATE community_email_outbox
+            SET status = 'sent', sent_at = ?, message_id = ?, last_error = NULL
+          WHERE id = ? AND status = 'sending'`,
+      ).bind(new Date().toISOString(), extractMessageId(result), row.id).run();
       sent++;
     } catch (e) {
-      const attempts = row.attempts + 1;
       const message = e instanceof Error ? e.message.slice(0, 300) : "send failed";
-      if (attempts >= MAX_ATTEMPTS) {
+      if (e instanceof SendTimeoutError) {
+        // Hasil tak diketahui: biarkan 'sending', reclaim basi yang
+        // menaikkan attempts. Retry seketika = risiko duplikat.
+        timedOut++; retried++;
+        console.error(JSON.stringify({ event: "email_send_timeout_unknown", scope: "community",
+          outbox_id: row.id, kind: row.kind }));
+        continue;
+      }
+      const attempts = row.attempts + 1;
+      if (classifyEmailError(e) === "permanent" || attempts >= MAX_ATTEMPTS) {
         await db.prepare(
           "UPDATE community_email_outbox SET status = 'failed', attempts = ?, last_error = ? WHERE id = ?",
         ).bind(attempts, message, row.id).run();
         failed++;
-        if (row.kind !== "system_alert")
-          void notifyAdminAlert({ type: "system", kind: "system_alert",
-            subject: "Email delivery failing",
-            body: `An email (${row.kind}) failed after ${MAX_ATTEMPTS} attempts: ${message}. Check the Mailketing token/settings.`,
-            dedupeKey: `outbox-failed:${row.id}` }).catch(() => {});
+        await alertOutboxFailed(row, message);
       } else {
         await db.prepare(
           `UPDATE community_email_outbox SET status = 'pending', attempts = ?,
-             last_error = ?, scheduled_at = ? WHERE id = ?`,
+             last_error = ?, scheduled_at = ?, claimed_at = NULL WHERE id = ?`,
         ).bind(attempts, message,
           new Date(Date.now() + backoffMinutes(attempts) * 60000).toISOString(), row.id).run();
         retried++;
       }
     }
   }
-  return { sent, failed, retried };
+  const result = { sent, failed, retried, stale, timedOut };
+  await db.prepare(
+    `INSERT INTO community_email_drain_log (id, started_at, finished_at, sent, failed, retried, stale)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(crypto.randomUUID(), startedAt.toISOString(), new Date().toISOString(),
+    sent, failed, retried, stale).run().catch(() => {});
+  return result;
+}
+
+/** Requeue owner: baris failed/stale kembali pending, attempts nol.
+ *  id kosong = semua failed+stale community. Dedupe_key tetap —
+ *  baris yang sama hidup lagi, tidak ada baris ganda. */
+export async function requeueCommunityOutbox(
+  opts: { db?: any; id?: string } = {},
+): Promise<number> {
+  const db = opts.db ?? await getDb();
+  await ensureCommunityOutboxColumns(db);
+  const res = opts.id
+    ? await db.prepare(
+        `UPDATE community_email_outbox
+            SET status = 'pending', attempts = 0, scheduled_at = ?,
+                claimed_at = NULL, last_error = NULL
+          WHERE community_id = ? AND id = ? AND status IN ('failed', 'stale')`,
+      ).bind(nowIso(), COMMUNITY_ID, opts.id).run()
+    : await db.prepare(
+        `UPDATE community_email_outbox
+            SET status = 'pending', attempts = 0, scheduled_at = ?,
+                claimed_at = NULL, last_error = NULL
+          WHERE community_id = ? AND status IN ('failed', 'stale')`,
+      ).bind(nowIso(), COMMUNITY_ID).run();
+  return (res as { meta?: { changes?: number } }).meta?.changes ?? 0;
+}
+
+export interface OutboxStatus {
+  counts: Record<string, number>;
+  oldestPendingAt: string | null;
+  oldestPendingAgeHours: number | null;
+  lastDrain: { started_at: string; sent: number; failed: number; retried: number; stale: number } | null;
+  /** Daftar persis gerbang §8: baris basi + failed, cap 50. */
+  held: { id: string; kind: string; email: string; status: string; attempts: number; created_at: string; last_error: string | null }[];
+  /** Baris pending >48 jam yang MASIH relevan (transaksional) dan
+   *  akan terkirim drain berikutnya — daftar persis sebelum drain. */
+  relevantOld: { id: string; kind: string; email: string; created_at: string }[];
+}
+
+/** Status outbox community untuk permukaan owner di Manage. */
+export async function communityOutboxStatus(dbArg?: any): Promise<OutboxStatus> {
+  const db = dbArg ?? await getDb();
+  await ensureCommunityOutboxColumns(db);
+  const countRows = await db.prepare(
+    `SELECT status, COUNT(*) AS n, MIN(created_at) AS oldest
+       FROM community_email_outbox WHERE community_id = ? GROUP BY status`,
+  ).bind(COMMUNITY_ID).all();
+  const counts: Record<string, number> = { pending: 0, sending: 0, sent: 0, failed: 0, stale: 0 };
+  let oldestPendingAt: string | null = null;
+  for (const r of countRows.results ?? []) {
+    counts[r.status] = Number(r.n);
+    if (r.status === "pending") oldestPendingAt = r.oldest;
+  }
+  const lastDrain = await db.prepare(
+    `SELECT started_at, sent, failed, retried, stale FROM community_email_drain_log
+      ORDER BY started_at DESC LIMIT 1`,
+  ).first().catch(() => null);
+  const held = await db.prepare(
+    `SELECT id, kind, email, status, attempts, created_at, last_error
+       FROM community_email_outbox
+      WHERE community_id = ? AND status IN ('failed', 'stale')
+      ORDER BY created_at ASC LIMIT 50`,
+   ).bind(COMMUNITY_ID).all();
+  const relevantOld = await db.prepare(
+    `SELECT id, kind, email, created_at FROM community_email_outbox
+      WHERE community_id = ? AND status = 'pending' AND category = 'transactional'
+        AND created_at <= ? ORDER BY created_at ASC LIMIT 50`,
+  ).bind(COMMUNITY_ID, new Date(Date.now() - STALE_AFTER_MS).toISOString())
+    .all();
+  return {
+    counts, oldestPendingAt,
+    oldestPendingAgeHours: oldestPendingAt
+      ? Math.round((Date.now() - new Date(oldestPendingAt).getTime()) / 360000) / 10 : null,
+    lastDrain: lastDrain ?? null,
+    held: held.results ?? [], relevantOld: relevantOld.results ?? [],
+  };
 }
 
 /** H-7 / H-1 plan expiry reminders (one active plan): remind on the

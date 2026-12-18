@@ -191,7 +191,8 @@ describe("manage site routes: callers switched, plugin door stays", () => {
     // manage-viewer-gate.test.ts (exact duplicate, Kontrak I).
     expect(route).toContain("fail(401");
     expect(route).toContain("apiOk(data, 200, HEADERS)");
-    expect(route).toContain("sendViaMailketing");
+    expect(route).toContain("sendSiteEmail");
+    expect(route).not.toContain("sendViaMailketing");
   });
 
   test("plugin door is built from the registry, no second route list", () => {

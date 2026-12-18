@@ -22,7 +22,18 @@ describe("A0 seam: two getDb doors only", () => {
   test("env.DB appears only in community store.ts and payment orders.ts", () => {
     const hits = [...tsFiles("plugins/community/src"), ...tsFiles("plugins/payment/src")]
       .filter((f) => read(f).includes("env.DB"));
-    expect(hits.sort()).toEqual(["plugins/community/src/store.ts", "plugins/payment/src/orders.ts"]);
+    // Named exception (kontrak tulang cron/email §3.1): each plugin.ts
+    // boot self-heal upserts its one row in EmDash's CORE cron table
+    // (_emdash_cron_tasks) because EmDash has no boot hook and
+    // plugin:activate fires only on first install. That is the core
+    // book, not app data — it must not go through the app getDb doors
+    // (and payment's door is unexported). No other env.DB anywhere.
+    expect(hits.sort()).toEqual([
+      "plugins/community/src/plugin.ts",
+      "plugins/community/src/store.ts",
+      "plugins/payment/src/orders.ts",
+      "plugins/payment/src/plugin.ts",
+    ]);
   });
   test("no JOIN/FROM into EmDash core tables", () => {
     for (const f of [...tsFiles("plugins/community/src"), ...tsFiles("plugins/payment/src")]) {

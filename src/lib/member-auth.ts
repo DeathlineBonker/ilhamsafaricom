@@ -79,8 +79,9 @@ export interface MagicLinkEmail {
 }
 
 export interface MemberAuthDeps {
-	/** Test seam / transport override. Default: Mailketing via the same
-	 *  seam the contact form already uses (see sendMagicLinkViaMailketing). */
+	/** Test seam / transport override. Default: the Mailketing plugin's
+	 *  one site door (sendSiteEmail — pipeline when locals carry it,
+	 *  declared direct fallback on anonymous routes). */
 	sendMagicLink?: (data: MagicLinkEmail) => Promise<void>;
 	/** Workers waitUntil (locals.cfContext), wired to
 	 *  advanced.backgroundTasks when the route can provide it. */
@@ -123,45 +124,29 @@ function canonicalBaseUrl(env: MemberAuthEnv): { baseURL: string; origin: string
 }
 
 /**
- * Default magic-link transport: Mailketing through the seam that already
- * exists in this repo — `getPluginSetting` from "emdash" (public export,
- * decrypts the plugin's secret settings) + `sendViaMailketing` from the
- * mailketing plugin, exactly as src/pages/api/contact.ts and the payment
- * plugin already send mail from site routes. No new transport invented.
- * What remains [spike]: a live send from this route on staging (needs the
- * flag on + migration applied; not claimed by B1 code alone).
+ * Default magic-link transport: the Mailketing plugin's one site door
+ * (sendSiteEmail in plugins/mailketing/src/index.ts). When the request
+ * locals carry the EmDash email pipeline it sends through the exclusive
+ * email:deliver hook with source "system" (EmDash skips before/after
+ * hooks for system mail, so no plugin hook can see or rewrite the
+ * token link); anonymous magic-link requests get partial locals with
+ * no pipeline, and the door's declared direct fallback sends with the
+ * same plugin settings. No caller reads Mailketing settings or imports
+ * the mailer itself anymore (kontrak tulang cron/email §3.2).
  *
  * Failure is loud but leak-free: log + throw a category only. The email
  * address, magic-link URL, and token never reach logs or errors.
  */
-export async function sendMagicLinkViaMailketing(data: MagicLinkEmail): Promise<void> {
-	let apiToken: unknown;
-	let fromEmail: unknown;
-	let fromName: unknown;
+export async function sendMagicLinkViaMailketing(
+	data: MagicLinkEmail,
+	locals?: unknown,
+): Promise<void> {
+	const { sendSiteEmail, SiteEmailNotConfiguredError } = await import(
+		"../../plugins/mailketing/src/index"
+	);
 	try {
-		const [{ getPluginSetting }, { PLUGIN_ID, SETTINGS_KEYS }] = await Promise.all([
-			import("emdash"),
-			import("../../plugins/mailketing/src/constants"),
-		]);
-		[apiToken, fromEmail, fromName] = await Promise.all([
-			getPluginSetting(PLUGIN_ID, SETTINGS_KEYS.apiToken),
-			getPluginSetting(PLUGIN_ID, SETTINGS_KEYS.fromEmail),
-			getPluginSetting(PLUGIN_ID, SETTINGS_KEYS.fromName),
-		]);
-	} catch {
-		console.error("[member-auth] magic-link email: settings unavailable");
-		throw new Error("member-auth: magic-link email transport unavailable");
-	}
-	if (
-		typeof apiToken !== "string" || !apiToken.trim() ||
-		typeof fromEmail !== "string" || !fromEmail.trim()
-	) {
-		console.error("[member-auth] magic-link email: transport not configured");
-		throw new Error("member-auth: magic-link email transport not configured");
-	}
-	const { sendViaMailketing } = await import("../../plugins/mailketing/src/mailer");
-	try {
-		await sendViaMailketing(
+		await sendSiteEmail(
+			locals,
 			{
 				to: data.email,
 				subject: "Your Self Dev Quest sign-in link / Tautan masuk Self Dev Quest",
@@ -185,15 +170,14 @@ export async function sendMagicLinkViaMailketing(data: MagicLinkEmail): Promise<
 					"Kalau kamu tidak meminta ini, abaikan email ini.",
 				].join("\n"),
 			},
-			{
-				apiToken,
-				defaultFromEmail: fromEmail,
-				defaultFromName:
-					typeof fromName === "string" && fromName.trim() ? fromName : "Ilham Safari",
-			},
+			"system",
 		);
-	} catch {
-		// Mailketing error detail can echo recipient/provider data; log the
+	} catch (err) {
+		if (err instanceof SiteEmailNotConfiguredError) {
+			console.error("[member-auth] magic-link email: transport not configured");
+			throw new Error("member-auth: magic-link email transport not configured");
+		}
+		// Provider error detail can echo recipient data; log the
 		// category only (contract §11.8) and fail the request loudly.
 		console.error("[member-auth] magic-link email: send failed");
 		throw new Error("member-auth: magic-link email send failed");
@@ -435,6 +419,10 @@ export async function handleMemberAuthRequest(
 			);
 		const auth = createMemberAuth(env!, {
 			...deps,
+			// Bind locals so the magic-link door can use the EmDash email
+			// pipeline when this request carries it.
+			sendMagicLink:
+				deps.sendMagicLink ?? ((data) => sendMagicLinkViaMailketing(data, locals)),
 			waitUntil: deps.waitUntil ?? waitUntilFromLocals(locals),
 		});
 		return await auth.handler(request);

@@ -534,3 +534,15 @@ export async function handlePaymentDesk(
     throw new Error(desk.safePaymentError(e, "Payment desk request failed. Try again shortly."));
   }
 }
+
+/** Slice B: status outbox payment + requeue owner lewat pintu publik
+ *  payment (host door). Community tetap tidak membaca tabel payment;
+ *  otorisasi owner ditegakkan pemanggil di manage-routes. */
+export async function cashierEmailStatus() {
+  const desk = await import("../../payment/src/public");
+  return desk.cashierEmailOutboxStatus();
+}
+export async function requeueCashierEmail(id?: string): Promise<number> {
+  const desk = await import("../../payment/src/public");
+  return desk.requeueCashierEmailOutbox(id);
+}

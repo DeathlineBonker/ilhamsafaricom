@@ -125,6 +125,10 @@ export interface ManageRouteDeps {
   url?: (path: string) => string;
   /** Test seam: resolve owner/moderator context without the DB. */
   resolveActor?: (user: ManageActorUser) => Promise<ActorContext>;
+  /** Slice B: status cron terdaftar dibaca site door dari tabel host
+   *  (guard A0: plugin tidak membaca tabel core EmDash). Absent =
+   *  belum terbukti (null), bukan dikarang. */
+  cronStatus?: () => Promise<Record<string, boolean | null>>;
 }
 
 export class ManageRouteError extends Error {
@@ -379,6 +383,38 @@ export async function handleManageRoute(
       // additionally keeps its plugins:manage host permission.
       const actorId = user.id;
       const reason = String(body.reason ?? "");
+      // Slice B status outbox owner (kontrak tulang §3.5/§3.6):
+      // pending/sent/failed/stale per outbox, umur tertua, drain
+      // terakhir, cron terdaftar, daftar persis gerbang §8 sebelum
+      // drain pertama. Owner saja; requeue failed/stale owner saja.
+      if (body.action === "email-status" || body.action === "email-requeue") {
+        if (!actor.isOwner)
+          throw new ManageRouteError(403, "Only the community owner can view email outbox status.");
+        const email = await import("./email");
+        const adapter = await import("./payment-adapter");
+        if (body.action === "email-requeue") {
+          const scope = String(body.scope ?? "");
+          const id = typeof body.id === "string" && body.id ? body.id.slice(0, 100) : undefined;
+          const requeued = scope === "payment"
+            ? await adapter.requeueCashierEmail(id)
+            : scope === "community"
+              ? await email.requeueCommunityOutbox({ id })
+              : (() => { throw new ManageRouteError(400, "Scope must be community or payment."); })();
+          return { ok: true, scope, requeued };
+        }
+        const [community, payment] = await Promise.all([
+          email.communityOutboxStatus(),
+          adapter.cashierEmailStatus().catch(() => null),
+        ]);
+        // Cron terdaftar apa adanya dari tabel host; tabel/kolom tak
+        // dikenal = null (belum terbukti), bukan dikarang "connected".
+        const cron = deps.cronStatus
+          ? await deps.cronStatus().catch(() => ({
+              "email-outbox-drain": null, "payment-cashier": null,
+            }))
+          : { "email-outbox-drain": null, "payment-cashier": null };
+        return { community, payment, cron };
+      }
       if (body.action === "cleanup-orphans") {
         const out = await (await import("./uploads")).cleanupOrphanUploads(body.dry_run === true);
         if (!out.dry_run) await (await members()).logAdmin(actorId, "storage.cleanup-orphans", `${out.deleted} files`, `scanned ${out.scanned}`, reason);

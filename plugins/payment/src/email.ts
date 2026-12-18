@@ -26,7 +26,61 @@ export interface CashierOrderInfo {
 }
 
 export interface CashierMessage { to: string; subject: string; html: string; text: string }
-export type EmailTransport = (msg: CashierMessage) => Promise<void>;
+/** Transport boleh mengembalikan hasil mailer ({ messageId } bila
+ *  Mailketing memberi message_id); pipeline ctx.email yang tidak
+ *  mengembalikan apa-apa dicatat apa adanya sebagai null. */
+export type EmailTransport = (msg: CashierMessage) => Promise<unknown>;
+
+/** Slice B (kontrak tulang §3.3): timeout berjenjang di bawah hook
+ *  cron 5 detik, batch kecil terukur-aman (latensi belum terukur
+ *  live): 5/menit, deadline mulai-kiriman, timeout per kiriman.
+ *  Helper kecil ini sengaja lokal — payment tidak mengimpor
+ *  community, dua plugin tetap mandiri. */
+export const CASHIER_DRAIN_BATCH = 5;
+export const CASHIER_SEND_TIMEOUT_MS = 2000;
+export const CASHIER_DRAIN_BUDGET_MS = 2500;
+export const CASHIER_RECLAIM_MINUTES = 10;
+
+export type CashierErrorClass = "permanent" | "transient";
+/** Permanen (token/alamat/konfigurasi) parkir failed sekali, tidak
+ *  membakar retry; transien (408/429/5xx/jaringan/tak dikenal)
+ *  retry backoff, tidak langsung failed. */
+export function classifyCashierError(e: unknown): CashierErrorClass {
+  const err = e as { status?: unknown; statusCode?: unknown; code?: unknown } | null;
+  const message = e instanceof Error ? e.message : String(e ?? "");
+  const http = [err?.status, err?.statusCode, err?.code]
+    .map((v) => (typeof v === "number" ? v : NaN)).find((v) => v >= 100 && v < 600)
+    ?? Number(message.match(/\bHTTP\s+(\d{3})\b/i)?.[1] ?? NaN);
+  if (http === 408 || http === 429 || http >= 500) return "transient";
+  if ([400, 401, 403, 404, 410, 422].includes(http)) return "permanent";
+  if (/invalid[^.]{0,40}(e-?mail|recipient|address)|recipient[^.]{0,40}invalid|e-?mail[^.]{0,40}(required|is required)|not configured|token is required|unauthori[sz]ed|forbidden|invalid token|sender email[^.]{0,40}required/i.test(message))
+    return "permanent";
+  return "transient";
+}
+export function extractCashierMessageId(result: unknown): string | null {
+  if (!result || typeof result !== "object") return null;
+  const r = result as Record<string, unknown>;
+  for (const key of ["messageId", "message_id", "id"]) {
+    const v = r[key];
+    if (typeof v === "string" && v.trim()) return v.trim().slice(0, 200);
+    if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  }
+  const data = r.data as Record<string, unknown> | undefined;
+  if (data && typeof data === "object") return extractCashierMessageId(data);
+  return null;
+}
+class CashierSendTimeoutError extends Error {
+  constructor(ms: number) { super(`send timed out after ${ms}ms; delivery unknown`); }
+}
+async function sendWithTimeout<T>(send: () => Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      send(),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new CashierSendTimeoutError(ms)), ms); }),
+    ]);
+  } finally { if (timer) clearTimeout(timer); }
+}
 
 /** Honest refund copy (Henry decision): refund is bookkeeping + seller
  *  revoke; no provider refund call exists, money returns manually. */
@@ -133,6 +187,19 @@ export async function ensureCashierEmailTable(db: any): Promise<void> {
   await db.prepare(
     "CREATE INDEX IF NOT EXISTS idx_payment_email_outbox_due ON payment_email_outbox (status, scheduled_at)",
   ).run();
+  // Slice B migrasi aditif aman: message_id per baris + log drain
+  // terakhir. Idempoten via pragma, kolom nullable, baris lama utuh.
+  const cols = await db.prepare("PRAGMA table_info(payment_email_outbox)").all()
+    .catch(() => ({ results: [] as any[] }));
+  const names = new Set((cols.results ?? []).map((c: any) => String(c.name)));
+  if (names.size && !names.has("message_id"))
+    await db.prepare("ALTER TABLE payment_email_outbox ADD COLUMN message_id TEXT").run();
+  await db.prepare(
+    `CREATE TABLE IF NOT EXISTS payment_email_drain_log (
+       id TEXT PRIMARY KEY, started_at TEXT NOT NULL, finished_at TEXT NOT NULL,
+       sent INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
+       retried INTEGER NOT NULL DEFAULT 0, stale INTEGER NOT NULL DEFAULT 0)`,
+  ).run();
 }
 
 /** Enqueue one cashier email. Dedupe key makes transition replays
@@ -160,50 +227,97 @@ export async function enqueueCashierEmail(db: any, input: {
      VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)`,
   ).bind(crypto.randomUUID(), input.order.id, input.kind, recipient,
     rendered.subject, rendered.html, rendered.text, dedupe, now, now).run();
-  return (res.meta?.changes ?? 0) > 0;
+  if ((res.meta?.changes ?? 0) > 0) return true;
+  // Dedupe tidak mengunci selamanya (kontrak §3.6): transisi uang
+  // yang sama sesudah baris parkir failed menghidupkan baris itu
+  // dengan isi segar. Pending/sending/sent tetap no-op.
+  const revived = await db.prepare(
+    `UPDATE payment_email_outbox
+        SET status = 'pending', attempts = 0, scheduled_at = ?,
+            claimed_at = NULL, last_error = NULL,
+            subject = ?, html = ?, text = ?
+      WHERE dedupe_key = ? AND status = 'failed'`,
+  ).bind(now, rendered.subject, rendered.html, rendered.text, dedupe).run();
+  return (revived.meta?.changes ?? 0) > 0;
 }
 
 export const CASHIER_EMAIL_MAX_ATTEMPTS = 5;
 
 /** Drain due outbox rows through the injected transport (ctx.email).
- *  Claim is atomic per row; stale 'sending' rows are reclaimed. */
+ *  Claim is atomic per row; stale 'sending' rows are reclaimed with
+ *  attempts naik. Payment/order email selalu relevan (keputusan
+ *  Henry §8): tidak ada gerbang basi >48 jam di outbox ini.
+ *  Alert gagal = log keras + permukaan status owner, bukan email. */
 export async function drainCashierEmails(
   db: any, transport: EmailTransport,
-  opts: { limit?: number; now?: Date } = {},
-): Promise<{ sent: number; failed: number; retried: number }> {
+  opts: { limit?: number; now?: Date; sendTimeoutMs?: number; budgetMs?: number } = {},
+): Promise<{ sent: number; failed: number; retried: number; stale: number; timedOut: number }> {
   await ensureCashierEmailTable(db);
-  const now = opts.now ?? new Date();
-  const stale = new Date(now.getTime() - 10 * 60_000).toISOString();
+  const startedAt = opts.now ?? new Date();
+  const sendTimeoutMs = opts.sendTimeoutMs ?? CASHIER_SEND_TIMEOUT_MS;
+  const budgetMs = opts.budgetMs ?? CASHIER_DRAIN_BUDGET_MS;
+  const staleBefore = new Date(startedAt.getTime() - CASHIER_RECLAIM_MINUTES * 60_000).toISOString();
+  let sent = 0, failed = 0, retried = 0, timedOut = 0;
+  // Reclaim basi dulu: attempts naik; yang habis parkir failed.
+  const reclaimedFailed = await db.prepare(
+    `UPDATE payment_email_outbox SET status = 'failed', attempts = attempts + 1,
+        last_error = 'stuck in sending; reclaimed as failed'
+      WHERE status = 'sending' AND claimed_at IS NOT NULL AND claimed_at < ?
+        AND attempts + 1 >= ? RETURNING id, kind`,
+  ).bind(staleBefore, CASHIER_EMAIL_MAX_ATTEMPTS).all().catch(() => ({ results: [] as any[] }));
+  for (const row of reclaimedFailed.results ?? []) {
+    failed++;
+    console.error(JSON.stringify({ event: "email_outbox_failed", scope: "payment",
+      outbox_id: row.id, kind: row.kind, error: "stuck in sending; reclaimed as failed" }));
+  }
+  await db.prepare(
+    `UPDATE payment_email_outbox SET status = 'pending', attempts = attempts + 1,
+        last_error = 'stuck in sending; reclaimed', scheduled_at = ?, claimed_at = NULL
+      WHERE status = 'sending' AND claimed_at IS NOT NULL AND claimed_at < ?`,
+  ).bind(startedAt.toISOString(), staleBefore).run().catch(() => {});
   const rows = await db.prepare(
     `SELECT * FROM payment_email_outbox
-      WHERE (status = 'pending' AND scheduled_at <= ?)
-         OR (status = 'sending' AND claimed_at IS NOT NULL AND claimed_at < ?)
+      WHERE status = 'pending' AND scheduled_at <= ?
       ORDER BY created_at ASC LIMIT ?`,
-  ).bind(now.toISOString(), stale, Math.min(100, Math.max(1, opts.limit ?? 25))).all();
-  let sent = 0, failed = 0, retried = 0;
+  ).bind(startedAt.toISOString(),
+    Math.min(CASHIER_DRAIN_BATCH, Math.max(1, opts.limit ?? CASHIER_DRAIN_BATCH))).all();
   for (const row of rows.results ?? []) {
+    if (Date.now() - startedAt.getTime() > budgetMs) break;
     const claim = await db.prepare(
       `UPDATE payment_email_outbox SET status = 'sending', claimed_at = ?
-        WHERE id = ? AND (status = 'pending'
-          OR (status = 'sending' AND claimed_at IS NOT NULL AND claimed_at < ?))`,
-    ).bind(now.toISOString(), row.id, stale).run();
+        WHERE id = ? AND status = 'pending'`,
+    ).bind(new Date().toISOString(), row.id).run();
     if ((claim.meta?.changes ?? 0) === 0) continue;
     try {
-      await transport({ to: row.recipient, subject: row.subject, html: row.html, text: row.text });
+      const result = await sendWithTimeout(
+        () => transport({ to: row.recipient, subject: row.subject, html: row.html, text: row.text }),
+        sendTimeoutMs);
       await db.prepare(
-        "UPDATE payment_email_outbox SET status = 'sent', sent_at = ?, last_error = NULL WHERE id = ?",
-      ).bind(new Date().toISOString(), row.id).run();
+        `UPDATE payment_email_outbox
+            SET status = 'sent', sent_at = ?, message_id = ?, last_error = NULL
+          WHERE id = ? AND status = 'sending'`,
+      ).bind(new Date().toISOString(), extractCashierMessageId(result), row.id).run();
       sent++;
     } catch (e) {
-      const attempts = (row.attempts ?? 0) + 1;
       const message = (e instanceof Error ? e.message : String(e)).slice(0, 500);
-      if (attempts >= CASHIER_EMAIL_MAX_ATTEMPTS) {
+      if (e instanceof CashierSendTimeoutError) {
+        // Hasil tak diketahui: tetap 'sending', reclaim basi yang
+        // menaikkan attempts. Retry seketika = risiko duplikat.
+        timedOut++; retried++;
+        console.error(JSON.stringify({ event: "email_send_timeout_unknown", scope: "payment",
+          outbox_id: row.id, kind: row.kind }));
+        continue;
+      }
+      const attempts = (row.attempts ?? 0) + 1;
+      if (classifyCashierError(e) === "permanent" || attempts >= CASHIER_EMAIL_MAX_ATTEMPTS) {
         await db.prepare(
           "UPDATE payment_email_outbox SET status = 'failed', attempts = ?, last_error = ? WHERE id = ?",
         ).bind(attempts, message, row.id).run();
         failed++;
+        console.error(JSON.stringify({ event: "email_outbox_failed", scope: "payment",
+          outbox_id: row.id, kind: row.kind, error: message }));
       } else {
-        const next = new Date(now.getTime() + Math.min(60, 2 ** attempts) * 60_000).toISOString();
+        const next = new Date(Date.now() + Math.min(60, 2 ** attempts) * 60_000).toISOString();
         await db.prepare(
           `UPDATE payment_email_outbox SET status = 'pending', attempts = ?,
              last_error = ?, scheduled_at = ?, claimed_at = NULL WHERE id = ?`,
@@ -212,7 +326,80 @@ export async function drainCashierEmails(
       }
     }
   }
-  return { sent, failed, retried };
+  await db.prepare(
+    `INSERT INTO payment_email_drain_log (id, started_at, finished_at, sent, failed, retried, stale)
+     VALUES (?, ?, ?, ?, ?, ?, 0)`,
+  ).bind(crypto.randomUUID(), startedAt.toISOString(), new Date().toISOString(),
+    sent, failed, retried).run().catch(() => {});
+  return { sent, failed, retried, stale: 0, timedOut };
+}
+
+/** Requeue owner: failed kembali pending, attempts nol. id kosong =
+ *  semua failed. Dedupe_key tetap — baris sama hidup lagi. */
+export async function requeueCashierOutbox(db: any, id?: string): Promise<number> {
+  await ensureCashierEmailTable(db);
+  const now = new Date().toISOString();
+  const res = id
+    ? await db.prepare(
+        `UPDATE payment_email_outbox
+            SET status = 'pending', attempts = 0, scheduled_at = ?,
+                claimed_at = NULL, last_error = NULL
+          WHERE id = ? AND status = 'failed'`,
+      ).bind(now, id).run()
+    : await db.prepare(
+        `UPDATE payment_email_outbox
+            SET status = 'pending', attempts = 0, scheduled_at = ?,
+                claimed_at = NULL, last_error = NULL
+          WHERE status = 'failed'`,
+      ).bind(now).run();
+  return res.meta?.changes ?? 0;
+}
+
+export interface CashierOutboxStatus {
+  counts: Record<string, number>;
+  oldestPendingAt: string | null;
+  oldestPendingAgeHours: number | null;
+  lastDrain: { started_at: string; sent: number; failed: number; retried: number; stale: number } | null;
+  held: { id: string; kind: string; email: string; status: string; attempts: number; created_at: string; last_error: string | null }[];
+  /** Pending >48 jam: payment tetap relevan, ini daftar persis yang
+   *  akan terkirim drain berikutnya (gerbang §8). */
+  relevantOld: { id: string; kind: string; email: string; created_at: string }[];
+}
+
+/** Status outbox payment untuk permukaan owner di Manage. */
+export async function cashierOutboxStatus(db: any): Promise<CashierOutboxStatus> {
+  await ensureCashierEmailTable(db);
+  const countRows = await db.prepare(
+    `SELECT status, COUNT(*) AS n, MIN(created_at) AS oldest
+       FROM payment_email_outbox GROUP BY status`,
+  ).all();
+  const counts: Record<string, number> = { pending: 0, sending: 0, sent: 0, failed: 0, stale: 0 };
+  let oldestPendingAt: string | null = null;
+  for (const r of countRows.results ?? []) {
+    counts[r.status] = Number(r.n);
+    if (r.status === "pending") oldestPendingAt = r.oldest;
+  }
+  const lastDrain = await db.prepare(
+    `SELECT started_at, sent, failed, retried, stale FROM payment_email_drain_log
+      ORDER BY started_at DESC LIMIT 1`,
+  ).first().catch(() => null);
+  const held = await db.prepare(
+    `SELECT id, kind, recipient AS email, status, attempts, created_at, last_error
+       FROM payment_email_outbox WHERE status = 'failed'
+      ORDER BY created_at ASC LIMIT 50`,
+  ).all();
+  const relevantOld = await db.prepare(
+    `SELECT id, kind, recipient AS email, created_at FROM payment_email_outbox
+      WHERE status = 'pending' AND created_at <= ?
+      ORDER BY created_at ASC LIMIT 50`,
+  ).bind(new Date(Date.now() - 48 * 3600 * 1000).toISOString()).all();
+  return {
+    counts, oldestPendingAt,
+    oldestPendingAgeHours: oldestPendingAt
+      ? Math.round((Date.now() - new Date(oldestPendingAt).getTime()) / 360000) / 10 : null,
+    lastDrain: lastDrain ?? null,
+    held: held.results ?? [], relevantOld: relevantOld.results ?? [],
+  };
 }
 
 export async function listCashierEmails(db: any, orderId?: string, limit = 100) {
