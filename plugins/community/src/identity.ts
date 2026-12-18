@@ -617,6 +617,36 @@ export async function linkBothSessions(
     }, database);
     return { personId: survivor };
   }
+  // Owner canonical repair: when the EmDash door IS the explicit
+  // owner (owner_user_id = EmDash id, legacy membership row), the
+  // survivor must be that owner person — attaching the EmDash link
+  // to the Better Auth person orphaned owner_user_id and the
+  // member session read Admin, not Owner (live Stage 8). Merge
+  // whichever person exists into the owner person; idempotent so
+  // re-running the ceremony repairs already-linked accounts.
+  const ownerId = await currentOwnerId(database);
+  if (ownerId && (input.emdashUser.id === ownerId
+      || emdashLink?.person_id === ownerId
+      || baLink?.person_id === ownerId)) {
+    const other = [emdashLink?.person_id, baLink?.person_id]
+      .find((x) => x && x !== ownerId);
+    if (other) await mergePersons({
+      fromPersonId: other, toPersonId: ownerId,
+      method: "both-sessions", actorPersonId: ownerId,
+    }, database);
+    for (const w of [
+      { personId: ownerId, provider: "emdash" as const, providerUserId: input.emdashUser.id, email: emdashEmail, method: "both-sessions" as const },
+      { personId: ownerId, provider: "better-auth" as const, providerUserId: input.baUser.id, email: baEmail, method: "both-sessions" as const },
+    ]) {
+      const existing = await findIdentityLink(w.provider, w.providerUserId, database);
+      if (!existing) await insertLink(w, database);
+      else if (existing.person_id !== ownerId)
+        await database.prepare(
+          "UPDATE community_identity_links SET person_id = ?, link_method = 'both-sessions' WHERE provider = ? AND provider_user_id = ?",
+        ).bind(ownerId, w.provider, w.providerUserId).run();
+    }
+    return { personId: ownerId };
+  }
   const personId = emdashLink?.person_id ?? baLink?.person_id
     ?? input.emdashUser.id;
   const writes: Array<Parameters<typeof insertLink>[0]> = [];

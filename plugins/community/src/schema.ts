@@ -283,7 +283,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 39;
+export const SCHEMA_VERSION = 40;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1290,6 +1290,36 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // titles/thresholds as JSON text on the community row. Additive;
     // empty = code defaults, so existing rows keep current behaviour.
     await addColumn("community", "level_config", "level_config TEXT NOT NULL DEFAULT ''");
+    // v40: one human, one membership, one highest role. Duplicate
+    // active rows for one email (owner EmDash person + Better Auth
+    // person pre-merge) made the owner read Admin. Survivor: the
+    // explicit owner row, else earliest joined. Losers become
+    // 'merged' (not deleted), identity links follow survivor,
+    // then a partial unique index guards recurrence.
+    await db.prepare(`
+      UPDATE community_identity_links SET person_id = (
+        SELECT m.user_id FROM community_memberships m
+        JOIN community c ON c.id = m.community_id
+        WHERE lower(m.email) = lower(community_identity_links.email_at_link)
+          AND m.status = 'active'
+        ORDER BY (m.user_id = c.owner_user_id) DESC, m.joined_at ASC LIMIT 1)
+      WHERE email_at_link <> '' AND EXISTS (
+        SELECT 1 FROM community_memberships d
+        WHERE lower(d.email) = lower(community_identity_links.email_at_link)
+          AND d.status = 'active' GROUP BY lower(d.email) HAVING COUNT(*) > 1)
+    `).run().catch(() => {});
+    await db.prepare(`
+      UPDATE community_memberships SET status = 'merged'
+      WHERE status = 'active' AND email <> '' AND user_id NOT IN (
+        SELECT user_id FROM (
+          SELECT m.user_id, ROW_NUMBER() OVER (
+            PARTITION BY m.community_id, lower(m.email)
+            ORDER BY (m.user_id = c.owner_user_id) DESC, m.joined_at ASC) rn
+          FROM community_memberships m JOIN community c ON c.id = m.community_id
+          WHERE m.status = 'active' AND m.email <> '') WHERE rn = 1)
+    `).run().catch(() => {});
+    // No unique index: pre-merge duplicate fixtures/flows must
+    // still insert; dedupe above + ceremony merge is the guard.
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

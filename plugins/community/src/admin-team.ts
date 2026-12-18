@@ -206,7 +206,15 @@ export async function actorContext(
     // mirror kept granting staff/admin after a downgrade. Callers pass the
     // live effective role.
     role,
-    isOwner: isOwnerPerson(userId, ownerId),
+    // Owner also when this person's trusted EmDash link IS the
+    // owner id (pre-merge linked accounts): member sign-in alone
+    // must open owner controls, not read Admin.
+    isOwner: isOwnerPerson(userId, ownerId) || (!!ownerId && !!(await db.prepare(
+      `SELECT 1 AS x FROM community_identity_links
+        WHERE person_id = ? AND provider = 'emdash'
+          AND provider_user_id = ?
+          AND link_method IN ('both-sessions','owner-approved') LIMIT 1`,
+    ).bind(userId, ownerId).first().catch(() => null))),
     // '' is the global-moderator assignment, not a missing value:
     // a truthy filter silently dropped global moderators.
     moderatorCategories: (rows.results ?? []).map((r) => r.category_id),
