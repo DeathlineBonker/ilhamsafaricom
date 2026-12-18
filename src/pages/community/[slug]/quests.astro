@@ -103,7 +103,7 @@ const statusLabel: Record<string, string> = {
 
 <script>
   import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
-  import { api } from "../../../../plugins/community/src/member-api";
+  import { api, readEnvelope } from "../../../../plugins/community/src/member-api";
   document.querySelectorAll<HTMLFormElement>("[data-review-form]").forEach((form) => {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -133,7 +133,7 @@ const statusLabel: Record<string, string> = {
         if (section && !section.querySelector("[data-review-item]")) section.remove();
         actionFeedback(res, decision === "approved" ? "Approved — points awarded." : "Sent back to the member.");
       } else {
-        const out = res ? (await res.json().catch(() => null)) as { error?: string } | null : null;
+        const out = res ? await readEnvelope(res) : null;
         if (item) item.hidden = false;
         if (heading) heading.textContent = prevHeading;
         msg.textContent = out?.error ?? "Review failed";
@@ -165,7 +165,7 @@ const statusLabel: Record<string, string> = {
         if (summary) summary.textContent = "Submit your work";
         actionFeedback(res, "Submission withdrawn.");
       } else {
-        const out = res ? (await res.json().catch(() => null)) as { error?: string } | null : null;
+        const out = res ? await readEnvelope(res) : null;
         const msg = btn.parentElement?.querySelector<HTMLElement>(".form-msg");
         if (msg) msg.textContent = out?.error ?? "Withdraw failed";
         btn.disabled = false;
@@ -189,8 +189,9 @@ const statusLabel: Record<string, string> = {
             body: String(data.get("body") ?? ""), body_pt: String(data.get("body_pt") ?? ""), link_url: String(data.get("link_url") ?? ""),
           }),
         });
-        const out = (await res.json().catch(() => null)) as { error?: string; id?: string } | null;
-        if (!res.ok) throw new Error(out?.error ?? "Submit failed");
+        const parsed = await readEnvelope<{ id?: string }>(res);
+        const out = parsed.data;
+        if (!parsed.ok) throw new Error(parsed.error ?? "Submit failed");
         msg.textContent = "Submitted — a mentor will review it.";
         // Status updates in place immediately — no delayed reload.
         const quest = form.closest(".quest");

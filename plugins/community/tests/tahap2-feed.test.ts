@@ -42,7 +42,7 @@ describe("tahap2 feed composer modal 1:1 Skool", () => {
 describe("tahap2 E2E feedback fixes", () => {
   test("held post confirms with a toast after the dialog closes", () => {
     const feed = src("src/pages/community/[slug]/index.astro");
-    expect(feed).toContain('actionFeedback(res, "Post submitted — waiting for moderator approval.")');
+    expect(feed).toContain('actionFeedback(null, "Post submitted — waiting for moderator approval.")');
     // The old path set a note inside the closing dialog: invisible.
     expect(feed).not.toContain('note.textContent = res.ok ? "Waiting for approval."');
   });
@@ -79,7 +79,7 @@ describe("publishing draft/category/stale-error (BA member)", () => {
     expect(feed).toContain('field: "category"');
     expect(feed).toContain("savedCategory");
     expect(feed).toContain("opt && !opt.disabled");
-    expect(feed).toContain('out.error === "Choose a category."');
+    expect(feed).toContain('res.error === "Choose a category."');
   });
   test("stale error cleared; success never prompts discard", () => {
     const feed = src("src/pages/community/[slug]/index.astro");

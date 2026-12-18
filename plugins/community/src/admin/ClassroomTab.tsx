@@ -872,7 +872,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       <label>Lesson content</label>
       <LessonEditor
         key={editingLesson === "new" ? `new:${selected}` : editingLesson.id}
-        initialJson={editingLesson === "new" ? "" : lessonInitialJson(editingLesson.body_pt)}
+        initialPt={editingLesson === "new" ? "" : editingLesson.body_pt ?? ""}
         draftKey={editingLesson === "new" ? `new:${selected}` : editingLesson.id}
         onChange={setLessonJson}
       />

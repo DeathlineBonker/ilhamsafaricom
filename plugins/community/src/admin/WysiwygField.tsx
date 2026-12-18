@@ -39,7 +39,11 @@ export function WysiwygField(props: {
       onChange.current(detail.text, ptJson);
     };
     ref.current.addEventListener("wys:input", handler);
-    return () => ref.current?.removeEventListener("wys:input", handler);
+    return () => {
+      ref.current?.removeEventListener("wys:input", handler);
+      editor.current?.destroy();
+      editor.current = null;
+    };
     // Mount once; external value changes sync below without clobbering typing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

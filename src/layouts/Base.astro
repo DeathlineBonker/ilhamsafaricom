@@ -1642,36 +1642,20 @@ const wordmarkLength = [...siteTitle].length;
 	
 <script>
   import { clearIntentCookiesClient } from "../../plugins/community/src/intent";
-  // One honest logout behavior everywhere (same as CommunityLayout):
-  // one logout closes both doors (Tahap 3 §3.5) — member (Better
-  // Auth) session first when this page was rendered with one, then
-  // the team (EmDash) session. Only leave the page when both
-  // confirm; on any failure say so instead of pretending (retry is
-  // safe: signing out an already-closed door succeeds). Intent
-  // cookies are cleared server-side on the logout responses
-  // (middleware) + swept here best-effort.
+  import { signOutBothDoors } from "../lib/api";
+  // One sign-out implementation (Kontrak G, src/lib/api.ts): closes
+  // both doors, only leaves when both confirm; failure stays and
+  // says so. Intent cookies cleared server-side + swept here.
   document.getElementById("panel-signout")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const form = e.currentTarget as HTMLFormElement;
     try {
-      if (form.dataset.memberSession === "1") {
-        const member = await fetch("/api/auth/sign-out", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: "{}",
-        });
-        if (!member.ok && member.status !== 401 && member.status !== 403) throw new Error("member sign-out failed");
-      }
-      const res = await fetch("/_emdash/api/auth/logout?redirect=/", {
-        method: "POST",
-        headers: { "X-EmDash-Request": "1" },
-      });
-      if (!res.ok && res.status !== 401 && res.status !== 403) throw new Error("logout failed");
+      await signOutBothDoors({ memberSession: form.dataset.memberSession === "1" });
       clearIntentCookiesClient();
       location.href = "/";
     } catch {
       const note = document.getElementById("panel-signout-note");
-      if (note) note.hidden = false;
+      if (note) note.hidden = false; // localized "may still be signed in" copy
     }
   });
 </script>

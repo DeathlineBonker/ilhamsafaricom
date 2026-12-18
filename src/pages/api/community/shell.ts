@@ -5,18 +5,18 @@ import { viewerUser } from "../../../lib/identity";
 import { listNotifications } from "../../../../plugins/community/src/notifications";
 import { referralStats } from "../../../../plugins/community/src/referral";
 import { getPrefs } from "../../../../plugins/community/src/email";
+import { apiFail, apiOk } from "../../../lib/api";
 
 export const prerender = false;
 
 const json = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(data), {
-    status,
-    headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" },
-  });
+  apiOk(data, status, { "Cache-Control": "private, no-store" });
+const fail = (message: string, status: number) =>
+  apiFail(message, status, { headers: { "Cache-Control": "private, no-store" } });
 
 export const GET: APIRoute = async ({ locals, url }) => {
   const user = viewerUser(locals);
-  if (!user) return json({ error: "Sign in first" }, 401);
+  if (!user) return fail("Sign in first", 401);
   const part = url.searchParams.get("part");
   if (part === "bell") {
     const { items } = await listNotifications(user.id, 1).catch(() => ({ items: [] }));
@@ -30,5 +30,5 @@ export const GET: APIRoute = async ({ locals, url }) => {
     ]);
     return json({ referral, prefs });
   }
-  return json({ error: "Unknown part" }, 400);
+  return fail("Unknown part", 400);
 };

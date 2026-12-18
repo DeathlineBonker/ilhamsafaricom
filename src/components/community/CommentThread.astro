@@ -232,7 +232,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
   import type { Wysiwyg } from "../../../plugins/community/src/wysiwyg";
   import { actionFeedback, reportWithReason } from "../../../plugins/community/src/postcard-actions";
   import { renderBodyHtml } from "../../../plugins/community/src/portable";
-  import { api as memberApi, feedApi } from "../../../plugins/community/src/member-api";
+  import { api as memberApi, feedApi, readEnvelope } from "../../../plugins/community/src/member-api";
   import { clearMenuPosition, placeMenu, wireMenuLayer } from "../../../plugins/community/src/menu-position";
   import { pushEscape } from "../../../plugins/community/src/escape-stack";
 
@@ -675,8 +675,8 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
           const res = await memberApi("/api/community/feed", { method: "POST",
             body: JSON.stringify({ action: "toggle-like", target_type: "comment", target_id: likeBtn.dataset.likeComment }),
             signal: AbortSignal.timeout(15_000) }).catch(() => null);
-          const out = (await res?.clone().json().catch(() => null)) as { like_count?: number; liked?: boolean; error?: string } | null;
-          if (res?.ok && out?.like_count !== undefined) paint(out.like_count, !!out.liked);
+          const out = res ? await readEnvelope<{ like_count?: number; liked?: boolean }>(res) : null;
+          if (out?.ok && out.data?.like_count !== undefined) paint(out.data.like_count, !!out.data.liked);
           else if (!res?.ok) { paint(prev, wasPressed); actionFeedback(res, out?.error || "Like failed. Try again."); }
         } finally { likeBtn.disabled = false; }
         return;
@@ -879,10 +879,11 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       const res = await api({ action: "create-comment", post_id: form.dataset.post,
         parent_id: rootId || undefined, reply_to_id: replyToId || undefined,
         body: bodyText, body_pt: bodyPt });
-      const out = (await res?.clone().json().catch(() => ({}))) as {
-        id?: string; status?: string; error?: string; body?: string; body_pt?: string;
+      const parsed = res ? await readEnvelope<{
+        id?: string; status?: string; body?: string; body_pt?: string;
         parent_id?: string | null; mention_names?: Record<string, string | null>;
-      } | null;
+      }>(res) : null;
+      const out = parsed?.data ?? null;
       if (res?.ok && out?.status === "published") {
         if (out.id) retargetNode(li, out.id, out.parent_id ?? rootId);
         if (out.body_pt) {
@@ -911,7 +912,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
         li.remove();
         if (note) {
           note.hidden = false;
-          note.textContent = out?.error ?? "Failed to save. Your text is still here — try again.";
+          note.textContent = parsed?.error ?? "Failed to save. Your text is still here — try again.";
         }
       }
       delete form.dataset.sending;

@@ -132,11 +132,15 @@ describe("R4 deletions cannot return", () => {
     expect(cal).not.toContain("Cover image URL");
     expect(cal).toContain("uploadImage");
   });
-  test("lesson editor uploads all staff kinds", () => {
+  test("lesson editor uploads all staff kinds via the one core", () => {
+    // Kontrak G: upload lives in wysiwyg.ts; rich (admin/lesson)
+    // profile accepts every staff kind, member does not get video.
+    const wys = src("plugins/community/src/wysiwyg.ts");
+    expect(wys).toContain('uploadAccept(richProfile ? ["image", "video", "audio", "file"]');
+    expect(wys).toContain("recognizeEmbed");
     const lesson = src("plugins/community/src/LessonEditor.tsx");
-    expect(lesson).toContain("uploadAccept(STAFF_KINDS, true)");
-    expect(lesson).toContain('"image", "video", "audio", "file"');
-    expect(lesson).toContain("recognizeEmbed");
+    expect(lesson).not.toContain("uploadImages");
+    expect(lesson).toContain('wys?.command("media")');
   });
   test("locked lesson preview strips media attachments everywhere", () => {
     expect(src("plugins/community/src/mcp/member-read.ts"))

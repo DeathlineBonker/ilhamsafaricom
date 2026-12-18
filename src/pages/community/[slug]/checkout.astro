@@ -122,21 +122,20 @@ const benefitList = confirmTier && confirmTierRow
   )}
 </CommunityLayout>
 <script>
-  import { api } from "../../../../plugins/community/src/member-api";
+  import { memberJson } from "../../../../plugins/community/src/member-api";
   const createBtn = document.getElementById("co-create") as HTMLButtonElement | null;
   createBtn?.addEventListener("click", async () => {
     const status = document.getElementById("co-create-status");
     createBtn.disabled = true;
     if (status) status.textContent = "Creating order…";
     try {
-      const res = await api("/api/community/plan", {
+      const out = await memberJson<{ pay_url?: string }>("/api/community/plan", {
         method: "POST",
-                body: JSON.stringify({ action: "create-order", tier: createBtn.dataset.tier, offer_id: createBtn.dataset.offer,
+        body: JSON.stringify({ action: "create-order", tier: createBtn.dataset.tier, offer_id: createBtn.dataset.offer,
           downgrade_mode: (document.querySelector('input[name="co-downgrade"]:checked') as HTMLInputElement | null)?.value ?? "scheduled" }),
-      });
-      const data = (await res.json()) as { pay_url?: string; error?: string };
-      if (res.ok && data.pay_url) { location.href = data.pay_url; return; }
-      if (status) status.textContent = data.error ?? "Could not create order. Try again shortly.";
+      }, "Could not create order. Try again shortly.");
+      if (out.ok && out.data?.pay_url) { location.href = out.data.pay_url; return; }
+      if (status) status.textContent = out.error ?? "Could not create order. Try again shortly.";
     } catch { if (status) status.textContent = "Could not create order. Try again shortly."; }
     createBtn.disabled = false;
   });

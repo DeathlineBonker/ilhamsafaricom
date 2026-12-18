@@ -1,3 +1,4 @@
+import { apiFail } from "./api";
 // Shared rate limiting (P0): native Cloudflare Workers Rate Limiting bindings
 // (wrangler.jsonc `ratelimits`, per-location counters) when present, with
 // an in-isolate sliding-window fallback so local dev / a missing binding
@@ -96,8 +97,6 @@ export function clientIp(request: Request): string {
 }
 
 export function tooManyRequests(retryAfter: number): Response {
-  return Response.json(
-    { error: "Too many requests. Please wait a moment and try again." },
-    { status: 429, headers: { "Retry-After": String(Math.max(1, retryAfter)) } },
-  );
+  return apiFail("Too many requests. Please wait a moment and try again.", 429,
+    { headers: { "Retry-After": String(Math.max(1, retryAfter)) } });
 }

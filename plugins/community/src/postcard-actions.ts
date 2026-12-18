@@ -2,7 +2,7 @@
 // edit link is plain navigation, delete, report, like. One implementation
 // so every card menu behaves the same, pinned or not.
 import { COMMUNITY_PATH } from "./constants";
-import { api } from "./member-api";
+import { api, envelopeMessage, readEnvelope } from "./member-api";
 import { clearMenuPosition, placeMenu, wireMenuLayer } from "./menu-position";
 import { closeDialog, openDialog } from "./dialog";
 import { showToast } from "./toast";
@@ -28,8 +28,9 @@ export function actionFeedback(res: Response | null, fallback = "Something went 
   showToast(fallback);
 }
 export async function errorText(res: Response | null, fallback: string): Promise<string> {
-  const data = res ? await res.clone().json().catch(() => null) as { error?: string } | null : null;
-  return data?.error || fallback;
+  if (!res) return fallback;
+  const doc = await res.clone().json().catch(() => null);
+  return envelopeMessage(doc, fallback);
 }
 
 export const REPORT_REASON_OPTIONS: [string, string][] = [
@@ -255,8 +256,8 @@ export function initPostCardActions(): void {
         rollback: () => syncPostLike(postId, { count: prevCount, pressed: wasPressed }),
         request: () => postAction({ action: "toggle-like", target_type: "post", target_id: postId }),
         onOk: async (res) => {
-          const data = (await res.json()) as { liked: boolean; like_count: number };
-          syncPostLike(postId, { count: data.like_count, pressed: data.liked });
+          const { data } = await readEnvelope<{ liked: boolean; like_count: number }>(res);
+          if (data) syncPostLike(postId, { count: data.like_count, pressed: data.liked });
         },
         failMessage: "Like failed. Try again.",
       });

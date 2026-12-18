@@ -4,12 +4,11 @@
 // validatePortableText). Rule: what the server allows = what the editor
 // can create = what render shows. No boolean `richProfile` anywhere.
 //
-// Hosts: member/admin run in the vanilla TipTap core (wysiwyg.ts);
-// lesson runs in the React LessonEditor (table/task/text-align live
-// there, so they never enter the member bundle — ED-34). The vanilla
-// core also accepts data-profile="lesson" for admin surfaces that need
-// lesson limits, but table/task nodes downgrade there with a warning
-// (downgradeWarnings) instead of vanishing silently.
+// Host: one vanilla TipTap core (wysiwyg.ts) for every profile
+// (Kontrak G). LessonEditor.tsx is a thin React skin that injects
+// the lesson-only extensions (table/task/text-align) into the core,
+// so they never enter the member bundle (ED-34) while slash/bubble/
+// link/upload/draft/paste stay single-owner.
 import {
   PORTABLE_LIMITS,
   type PortableLimits,
@@ -21,7 +20,7 @@ export type EditorProfileName = PortableProfile;
 
 export interface EditorProfile {
   name: EditorProfileName;
-  host: "wysiwyg" | "lesson-react";
+  host: "wysiwyg";
   /** TipTap extension names this profile loads. */
   extensions: string[];
   /** Block _types the PT allowlist accepts for this profile. */
@@ -52,7 +51,7 @@ const MEMBER: EditorProfile = {
   // the editor used to disable it — that mismatch is closed here).
   marks: ["strong", "em", "code", "link"],
   slashCommands: [
-    "image", "youtube", "link", "mention",
+    "media", "video", "link", "mention",
     "bold", "italic", "code", "bullet", "numbered", "quote",
   ],
   limits: PORTABLE_LIMITS.member,
@@ -73,7 +72,7 @@ const ADMIN: EditorProfile = {
   marks: ["strong", "em", "code", "underline", "strike-through", "highlight", "link"],
   slashCommands: [
     ...MEMBER.slashCommands,
-    "heading", "heading3", "codeBlock", "divider",
+    "heading2", "heading3", "codeBlock", "divider",
   ],
   limits: PORTABLE_LIMITS.admin,
   maxChars: PORTABLE_LIMITS.admin.maxChars,
@@ -81,19 +80,23 @@ const ADMIN: EditorProfile = {
 
 const LESSON: EditorProfile = {
   name: "lesson",
-  host: "lesson-react",
+  host: "wysiwyg",
   extensions: [
-    "starterKit(heading:[2,3])", "highlight", "table", "taskList",
-    "textAlign", "typography",
-    "image", "youtube", "placeholder", "characterCount", "fileHandler",
-    "resourceMention",
+    "starterKit(heading:[2,3])", "highlight", "typography",
+    "image", "youtube", "placeholder", "characterCount(limit)",
+    "mention", "resourceMention",
+    // Injected by the LessonEditor skin, never core-imported:
+    "table", "taskList", "textAlign",
   ],
   blocks: ["block", "image", "youtube", "code", "divider", "table"],
   styles: ["normal", "h2", "h3", "blockquote"],
   listItems: ["bullet", "number", "task"],
   marks: [...ADMIN.marks],
+  // Core slash ids for lesson: member mention is replaced by the
+  // resource picker, table/task join (filterSlashCommands).
   slashCommands: [
-    ...ADMIN.slashCommands, "table", "task", "highlight",
+    ...ADMIN.slashCommands.filter((c) => c !== "mention"),
+    "task", "table",
   ],
   limits: PORTABLE_LIMITS.lesson,
   maxChars: PORTABLE_LIMITS.lesson.maxChars,
@@ -185,13 +188,12 @@ export function charCountState(
 /**
  * ED-35: opening richer content in a poorer profile must warn, not
  * silently downgrade. Returns human warnings (empty = lossless).
- * `host` matters: table/task are lossless in the lesson React editor
- * but downgrade in the vanilla core even at lesson profile.
+ * Table/task are lossless at lesson profile (skin injects the nodes
+ * into the one core) and downgrade in member/admin profiles.
  */
 export function downgradeWarnings(
   pt: PortableText,
   profile: EditorProfile,
-  host: "wysiwyg" | "lesson-react" = profile.host,
 ): string[] {
   const warnings = new Set<string>();
   const markAllowed = new Set(profile.marks);
@@ -208,14 +210,14 @@ export function downgradeWarnings(
     if (b._type === "block") {
       if ((b.style === "h2" || b.style === "h3") && !profile.styles.includes(b.style))
         warnings.add("Headings are not available in this editor and will become plain paragraphs if you save.");
-      if (b.listItem === "task" && (host !== "lesson-react" || !profile.listItems.includes("task")))
+      if (b.listItem === "task" && !profile.listItems.includes("task"))
         warnings.add("Checklists are not available in this editor and will become bullet lists if you save.");
       checkInline(b.children);
     } else if (b._type === "code" && !profile.blocks.includes("code")) {
       warnings.add("Code blocks are not available in this editor and will become plain text if you save.");
     } else if (b._type === "divider" && !profile.blocks.includes("divider")) {
       warnings.add("Dividers are not available in this editor and will be removed if you save.");
-    } else if (b._type === "table" && (host !== "lesson-react" || !profile.blocks.includes("table"))) {
+    } else if (b._type === "table" && !profile.blocks.includes("table")) {
       warnings.add("Tables are not available in this editor and will become plain text if you save.");
     }
   }

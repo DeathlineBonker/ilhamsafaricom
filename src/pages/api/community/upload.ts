@@ -5,21 +5,22 @@
 // payment plugin's own door, never accepted here.
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import type { APIRoute } from "astro";
+import { apiFail, apiOk, csrfGuard } from "../../../lib/api";
 import { checkRateLimits, clientIp, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import {
   UPLOAD_KIND_LABEL, matchesMagicBytes, sanitizeDownloadName,
   uploadCapBytes, uploadSpecForMime,
 } from "../../../../plugins/community/src/media/registry";
 
-const fail = (message: string, status: number) =>
-  Response.json({ success: false, error: { message } }, { status });
+const fail = (message: string, status: number) => apiFail(message, status);
 const clampInt = (raw: FormDataEntryValue | null, max: number): number | undefined => {
   const n = Number(raw);
   return Number.isInteger(n) && n > 0 && n <= max ? n : undefined;
 };
 
 export const POST: APIRoute = async ({ request, locals }) => {
-  if (request.headers.get("X-EmDash-Request") !== "1") return fail("CSRF", 403);
+  const denied = csrfGuard(request);
+  if (denied) return denied;
   const { viewerUser } = await import("../../../lib/identity");
   const user = viewerUser(locals as never);
   if (!user) return fail("Sign in first", 401);
@@ -81,8 +82,5 @@ export const POST: APIRoute = async ({ request, locals }) => {
   };
   const { recordUpload } = await import("../../../../plugins/community/src/uploads");
   await recordUpload(key, user.id, file.size, meta).catch(() => {});
-  return Response.json({
-    success: true,
-    data: { url: `/api/community/media/${key}`, size: file.size, ...meta },
-  });
+  return apiOk({ url: `/api/community/media/${key}`, size: file.size, ...meta });
 };

@@ -315,14 +315,15 @@ describe("one provisioning caller (§3.1 guard)", () => {
 
 describe("one logout, both doors (§3.5 guards)", () => {
   test("both layouts sign out member then team, honest on failure", () => {
+    // Kontrak G: order + honesty live once in signOutBothDoors.
+    const owner = src("src/lib/api.ts");
+    expect(owner.indexOf('"/api/auth/sign-out"'))
+      .toBeLessThan(owner.indexOf('"/_emdash/api/auth/logout'));
+    expect(owner).toContain("may still be signed in");
     for (const layout of ["src/layouts/Base.astro", "src/layouts/CommunityLayout.astro"]) {
       const body = src(layout);
       expect(body).toContain('data-member-session={Astro.locals.viewer?.member ? "1" : "0"}');
-      expect(body).toContain('fetch("/api/auth/sign-out"');
-      expect(body).toContain('fetch("/_emdash/api/auth/logout?redirect=/"');
-      expect(body.indexOf('fetch("/api/auth/sign-out"'))
-        .toBeLessThan(body.indexOf('fetch("/_emdash/api/auth/logout'));
-      expect(body).toContain("may still be signed in");
+      expect(body).toContain("signOutBothDoors");
     }
     expect(src("src/layouts/Base.astro")).toContain("mungkin masih masuk");
   });

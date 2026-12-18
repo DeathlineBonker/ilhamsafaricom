@@ -314,7 +314,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   import { showToast } from "../../plugins/community/src/toast";
   import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
   import { clearIntentCookiesClient } from "../../plugins/community/src/intent";
-  import { api } from "../../plugins/community/src/member-api";
+  import { api, memberJson, signOutBothDoors } from "../../plugins/community/src/member-api";
   import { placeMenu, clearMenuPosition, wireMenuLayer } from "../../plugins/community/src/menu-position";
   installLazyEditors();
   // Keyboard owner lives in dialog.ts (installViewportSync: --vvh /
@@ -334,21 +334,9 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     const note = document.querySelector(".cm__signout-note") as HTMLElement | null;
     const form = e.currentTarget as HTMLFormElement;
     try {
-      // One logout closes both doors (Tahap 3 §3.5): member
-      // (Better Auth) session first when this page was rendered
-      // with one, then the team (EmDash) session. Either failure
-      // is honest — we stay on the page and say so; retrying is
-      // safe because signing out an already-closed door succeeds.
-      if (form.dataset.memberSession === "1") {
-        const member = await fetch("/api/auth/sign-out", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: "{}",
-        });
-        if (!member.ok && member.status !== 401 && member.status !== 403) throw new Error("member sign-out failed");
-      }
-      const res = await fetch("/_emdash/api/auth/logout?redirect=/", { method: "POST", headers: { "X-EmDash-Request": "1" } });
-      if (!res.ok && res.status !== 401 && res.status !== 403) throw new Error("logout failed");
+      // One sign-out implementation (Kontrak G): both doors, honest
+      // failure — stay on the page and say so; retry is safe.
+      await signOutBothDoors({ memberSession: form.dataset.memberSession === "1" });
       clearIntentCookiesClient();
       location.href = "/";
     } catch {
@@ -390,8 +378,8 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   const loadBell = async () => {
     if (bellLoaded) return; bellLoaded = true;
     const list = document.querySelector("[data-bell-list]");
-    const data = await api("/api/community/shell?part=bell", {})
-      .then((r) => r.ok ? r.json() : null).catch(() => null) as { items?: { href: string; actor_name: string; text: string; read_at: string | null }[] } | null;
+    const { data } = await memberJson<{ items?: { href: string; actor_name: string; text: string; read_at: string | null }[] }>(
+      "/api/community/shell?part=bell");
     if (!list) return;
     if (!data?.items?.length) { list.innerHTML = '<li class="cm__bell-empty">No notifications yet.</li>'; placeBell(); return; }
     list.replaceChildren(...data.items.map((n) => {
@@ -433,10 +421,9 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   let settingsLoaded = false;
   const loadSettings = async () => {
     if (settingsLoaded) return; settingsLoaded = true;
-    const data = await api("/api/community/shell?part=settings", {})
-      .then((r) => r.ok ? r.json() : null).catch(() => null) as {
+    const { data } = await memberJson<{
         referral?: { enabled: boolean; rewardDays: number; code: string; joined: number; paying: number; daysEarned: number } | null;
-        prefs?: Record<string, boolean> | null } | null;
+        prefs?: Record<string, boolean> | null }>("/api/community/shell?part=settings");
     const ref = data?.referral;
     if (ref?.enabled && ref.code) {
       const input = document.getElementById("cm-invite-link") as HTMLInputElement | null;

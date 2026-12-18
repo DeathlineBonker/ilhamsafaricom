@@ -3,6 +3,7 @@
 // INLINE everywhere with player controls — no forced fullscreen/landscape.
 import { embedSrc } from "./registry";
 import type { EmbedProvider } from "./model";
+import { pushEscape } from "../escape-stack";
 
 export function installMediaViewer(root: Document = document) {
   const viewer = root.querySelector<HTMLElement>("[data-media-viewer]");
@@ -23,12 +24,17 @@ export function installMediaViewer(root: Document = document) {
     viewer.querySelectorAll("[data-media-viewer-prev],[data-media-viewer-next]")
       .forEach((el) => ((el as HTMLElement).hidden = gallery.length < 2));
   };
+  let popEscape: (() => void) | null = null;
   const open = (items: typeof gallery, at: number, from: HTMLElement) => {
     gallery = items; index = at; trigger = from;
     viewer.hidden = false; document.documentElement.style.overflow = "hidden";
+    // Kontrak G: Escape closes only the topmost layer (viewer above
+    // the post modal closes first, modal on the next press).
+    popEscape ??= pushEscape(() => close());
     show(); viewer.querySelector<HTMLElement>("[data-media-viewer-close]")?.focus();
   };
   const close = () => {
+    popEscape?.(); popEscape = null;
     viewer.hidden = true; img.removeAttribute("src");
     document.documentElement.style.overflow = ""; trigger?.focus();
   };
@@ -77,8 +83,7 @@ export function installMediaViewer(root: Document = document) {
   });
   root.addEventListener("keydown", (e) => {
     if (viewer.hidden) return;
-    if (e.key === "Escape") close();
-    else if (e.key === "ArrowLeft") step(-1);
+    if (e.key === "ArrowLeft") step(-1);
     else if (e.key === "ArrowRight") step(1);
   });
   // Pinch zoom + pan + swipe (pointer events, one owner).

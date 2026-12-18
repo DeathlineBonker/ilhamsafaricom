@@ -322,7 +322,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   import { renderExcerptHtml } from "../../../../plugins/community/src/portable";
   import { actionFeedback, initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
   import { postPath } from "../../../../plugins/community/src/constants";
-  import { api } from "../../../../plugins/community/src/member-api";
+  import { api, memberJson } from "../../../../plugins/community/src/member-api";
   import { closeDialog, openDialog } from "../../../../plugins/community/src/dialog";
   import { wireMenuLayer } from "../../../../plugins/community/src/menu-position";
   import { clearDraft, draftKey, loadTextDraft, pruneDrafts, saveTextDraft } from "../../../../plugins/community/src/editor-drafts";
@@ -546,7 +546,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
     sending = true;
     const submitBtn = form.querySelector("button[type=submit]") as HTMLButtonElement;
     submitBtn.disabled = true;
-    const res = await api("/api/community/feed", {
+    const res = await memberJson<{ id?: string; slug?: string; status?: string; broadcast?: number; broadcast_queued?: boolean; body?: string; body_pt?: string; mention_names?: Record<string, string | null> }>("/api/community/feed", {
       method: "POST",
             body: JSON.stringify({
         action: "create-post",
@@ -557,7 +557,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
         email_members: data.get("email_members") === "on" || undefined,
       }),
     });
-    const out = (await res.json().catch(() => ({}))) as { id?: string; slug?: string; status?: string; broadcast?: number; broadcast_queued?: boolean; error?: string; body?: string; body_pt?: string; mention_names?: Record<string, string | null> };
+    const out = res.data ?? {};
     if (res.ok && out.broadcast === -1) {
       note.hidden = false;
       note.textContent = "Posted. Announcement email skipped: broadcast frequency limit reached.";
@@ -575,7 +575,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
       const select = form.querySelector("select[name=category_slug]") as HTMLSelectElement | null;
       const label = select?.selectedOptions[0]?.textContent?.replace(/\s*🔒\s*$/, "").trim();
       clearComposer();
-      actionFeedback(res, label ? `Posted in ${label} — switch category to see it.` : "Posted — switch category to see it.");
+      actionFeedback(null, label ? `Posted in ${label} — switch category to see it.` : "Posted — switch category to see it.");
     } else if (res.ok && out.status === "published" && out.id) {
       document.querySelector(".cm-empty")?.remove();
       const card = document.createElement("article");
@@ -600,11 +600,11 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
       // Held for moderation: the note lives inside the dialog that is
       // about to close, so confirm with a toast the member can see.
       clearComposer();
-      actionFeedback(res, "Post submitted — waiting for moderator approval.");
+      actionFeedback(null, "Post submitted — waiting for moderator approval.");
     } else {
       note.hidden = false;
-      note.textContent = out.error ?? "Failed.";
-      if (out.error === "Choose a category." && categorySelect) {
+      note.textContent = res.error ?? "Failed.";
+      if (res.error === "Choose a category." && categorySelect) {
         categorySelect.value = "";
         try { clearDraft(localStorage, categoryDraftKey); } catch { /* ignore */ }
         categorySelect.setAttribute("aria-invalid", "true");

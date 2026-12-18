@@ -274,7 +274,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   import { initEditor } from "../../../../plugins/community/src/editor-loader";
   import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
   import type { Wysiwyg } from "../../../../plugins/community/src/wysiwyg";
-  import { api } from "../../../../plugins/community/src/member-api";
+  import { memberJson } from "../../../../plugins/community/src/member-api";
   import { closeDialog, openDialog } from "../../../../plugins/community/src/dialog";
   import { wireMenuLayer } from "../../../../plugins/community/src/menu-position";
   // Visitor timezone line (Skool: "5:11pm Makassar time" under the month).
@@ -343,20 +343,19 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
         // Optimistic: pressed + count move now, server confirms behind.
         paintRsvp(nextStatus, Number.isFinite(prevGoing) ? Math.max(0, prevGoing + delta) : null);
         group.querySelectorAll("button").forEach((b) => (b.disabled = true));
-        let res: Response | null = null;
         try {
-          res = await api("/api/community/feed", {
-            method: "POST",
-                        body: JSON.stringify({ action: "rsvp-event", event_id: eventId, status: nextStatus }),
-          });
-          const data = (await res.json().catch(() => null)) as { error?: string; status?: string; going_count?: number } | null;
-          if (!res.ok) throw new Error(data?.error ?? "RSVP failed");
-          paintRsvp(data?.status ?? nextStatus,
-            typeof data?.going_count === "number" ? data.going_count : null);
+          const out = await memberJson<{ status?: string; going_count?: number }>(
+            "/api/community/feed", {
+              method: "POST",
+              body: JSON.stringify({ action: "rsvp-event", event_id: eventId, status: nextStatus }),
+            }, "RSVP failed");
+          if (!out.ok) throw new Error(out.error ?? "RSVP failed");
+          paintRsvp(out.data?.status ?? nextStatus,
+            typeof out.data?.going_count === "number" ? out.data.going_count : null);
         } catch (err) {
           // Roll the optimistic paint back and say so.
           paintRsvp(prevStatus, Number.isFinite(prevGoing) ? prevGoing : null);
-          actionFeedback(res, err instanceof Error ? err.message : "RSVP failed. Try again.");
+          actionFeedback(null, err instanceof Error ? err.message : "RSVP failed. Try again.");
         } finally {
           group.querySelectorAll("button").forEach((b) => {
             // Keep a Full going-button disabled (just filled or already was).
@@ -464,13 +463,12 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
         openEditor(all.find((e: any) => e.id === (b as HTMLElement).dataset.editEvent))));
     editor.querySelector("[data-editor-cancel]")?.addEventListener("click", () => closeDialog(editor));
     const callEvents = async (body: unknown) => {
-      const res = await api("/api/community/manage/events", {
+      const out = await memberJson<any>("/api/community/manage/events", {
         method: "POST", credentials: "same-origin",
-                body: JSON.stringify(body),
+        body: JSON.stringify(body),
       });
-      const doc = await res.json().catch(() => null) as any;
-      if (!res.ok || !doc?.success) throw new Error(doc?.error?.message || `Request failed (${res.status})`);
-      return doc.data;
+      if (!out.ok) throw new Error(out.error || `Request failed (${out.status})`);
+      return out.data;
     };
     // Drop every surface node for one event (grid chip, agenda row,
     // list card, modal) plus its editor-cache entry — used by delete

@@ -1,5 +1,10 @@
-// Shared editor for every send/publish surface (post, comment, edit,
-// quest, review, event, admin descriptions). TipTap (vanilla
+// Shared editor core for every send/publish surface (post, comment,
+// edit, quest, review, event, admin descriptions, Manage lessons).
+// LessonEditor.tsx is a thin React skin over this core (Kontrak G):
+// it injects the lesson-only extensions (table/task/text-align, so
+// they never enter the member bundle) and owns only the Manage
+// toolbar/preview/resource-picker; slash/bubble/link/upload/draft/
+// paste/media live here, once. TipTap (vanilla
 // @tiptap/core) is the editing engine; Portable Text is the stored
 // rich format and the legacy plain-text body is a projection of it
 // (see ./portable). Editor refine R2 (ED-01..ED-12, ED-40):
@@ -20,10 +25,10 @@
 // data-hint shows the first-time hint line, data-label aria-label.
 import {
   Editor, Extension, Node as EditorNode, getMarkRange, mergeAttributes,
-  type Content,
+  type AnyExtension, type Content,
 } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
-import { api as memberApi } from "./member-api";
+import { memberJson } from "./member-api";
 import Image from "@tiptap/extension-image";
 import Youtube from "@tiptap/extension-youtube";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -60,14 +65,18 @@ import {
   uploadImages, validateUploadFile,
 } from "./media/upload-client";
 import {
-  MEDIA_PATH_RE, recognizeEmbed, renderMediaHtml, uploadAccept,
+  MEDIA_PATH_RE, embedPageUrl, recognizeEmbed, renderMediaHtml, uploadAccept,
 } from "./media/registry";
 import type { MediaBlock, UploadKind, UploadedMedia } from "./media/model";
 import { ResourceMention, parseInternalUrl } from "./mention";
 import { COMMUNITY_PATH } from "./constants";
 
 export interface Wysiwyg {
-  command(id: "media" | "video" | "link" | "mention"): void;
+  command(id: SlashCommandId): void;
+  /** The TipTap instance, for skins that render their own toolbar
+   *  (LessonEditor). Content/draft/upload stay core-owned. */
+  editor: Editor;
+  destroy(): void;
   getText(): string;
   getPortable(): PortableText;
   setPortable(pt: PortableText | string | null | undefined): void;
@@ -86,7 +95,8 @@ export type SlashCommandId =
   | "media" | "video" | "link" | "mention"
   | "bold" | "italic" | "code"
   | "bullet" | "numbered" | "quote"
-  | "heading2" | "heading3" | "codeBlock" | "divider";
+  | "heading2" | "heading3" | "codeBlock" | "divider"
+  | "table" | "task";
 
 export interface SlashCommand {
   id: SlashCommandId;
@@ -97,6 +107,9 @@ export interface SlashCommand {
   keywords: string[];
   /** Admin/lesson profile only (headings, code block, divider). */
   rich?: boolean;
+  /** Lesson profile only (table/task nodes are injected by the
+   *  LessonEditor skin; other surfaces have no such nodes). */
+  lessonOnly?: boolean;
 }
 
 export const SLASH_COMMANDS: SlashCommand[] = [
@@ -114,13 +127,24 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { id: "heading3", label: "Heading 3", hint: "Sub-heading", icon: "H3", group: "Blocks", keywords: ["judul", "h3", "heading"], rich: true },
   { id: "codeBlock", label: "Code block", hint: "Block of code", icon: "{ }", group: "Blocks", keywords: ["kode", "blok", "pre"], rich: true },
   { id: "divider", label: "Divider", hint: "Horizontal line", icon: "—", group: "Blocks", keywords: ["garis", "pemisah", "hr", "line"], rich: true },
+  { id: "task", label: "Checklist", hint: "Task list with checkboxes", icon: "☑", group: "Blocks", keywords: ["checklist", "task", "todo", "centang", "tugas"], rich: true, lessonOnly: true },
+  { id: "table", label: "Table", hint: "3 × 3 table with header row", icon: "▦", group: "Blocks", keywords: ["tabel", "table", "grid", "kolom"], rich: true, lessonOnly: true },
 ];
 
 /** Pure: slash menu filtering. Prefix matches rank before substring
  *  matches; Indonesian keywords (gambar/foto/tautan) find the command. */
-export function filterSlashCommands(query: string, richProfile: boolean): SlashCommand[] {
+export function filterSlashCommands(
+  query: string,
+  profile: boolean | "member" | "admin" | "lesson",
+): SlashCommand[] {
   const q = query.trim().toLowerCase();
-  const available = SLASH_COMMANDS.filter((c) => !c.rich || richProfile);
+  const richProfile = profile === true || profile === "admin" || profile === "lesson";
+  const available = SLASH_COMMANDS.filter((c) =>
+    (!c.rich || richProfile)
+    && (!c.lessonOnly || profile === "lesson")
+    // Lesson mentions are resources (toolbar picker + pasted internal
+    // URL chip), never member mentions.
+    && !(profile === "lesson" && c.id === "mention"));
   if (!q) return available;
   const scored = available.flatMap((c) => {
     const hay = [c.id.toLowerCase(), c.label.toLowerCase(), ...c.keywords];
@@ -249,6 +273,27 @@ const Mention = EditorNode.create({
   },
 });
 
+/** Embed blocks arriving from portableToTiptapJson carry
+ *  provider/providerId but no src; the converter back recognizes an
+ *  embed only from attrs.src, so fill it (and the reverse) or the
+ *  block would be dropped on save. Pure; mutates and returns doc. */
+export function normalizeMediaDoc<T>(doc: T): T {
+  const walk = (n: any) => {
+    if (!n || typeof n !== "object") return;
+    if (n.type === "media" && n.attrs?.kind === "embed") {
+      if (!n.attrs.src && n.attrs.provider && n.attrs.providerId)
+        n.attrs.src = embedPageUrl(n.attrs);
+      else if (n.attrs.src && !n.attrs.provider) {
+        const ref = recognizeEmbed(String(n.attrs.src));
+        if (ref) { n.attrs.provider = ref.provider; n.attrs.providerId = ref.providerId; }
+      }
+    }
+    for (const c of n.content ?? []) walk(c);
+  };
+  walk(doc);
+  return doc;
+}
+
 /**
  * portableToTiptapJson can emit nodes/marks this editor's schema does
  * not carry (heading/codeBlock/divider on member surfaces, table, task
@@ -256,7 +301,9 @@ const Mention = EditorNode.create({
  * ProseMirror throws on unknown types, so downgrade them to the
  * closest supported shape instead of crashing the editor.
  */
-function sanitizeDoc(node: TiptapNode, richProfile: boolean): TiptapNode {
+function sanitizeDoc(
+  node: TiptapNode, richProfile: boolean, keepLessonNodes = false,
+): TiptapNode {
   const textOf = (n: TiptapNode): string =>
     n.type === "text" ? n.text ?? "" : (n.content ?? []).map(textOf).join("");
   const para = (text: string): TiptapNode => ({
@@ -267,25 +314,31 @@ function sanitizeDoc(node: TiptapNode, richProfile: boolean): TiptapNode {
     if (!n || typeof n.type !== "string") return null;
     if (n.type === "horizontalRule") return richProfile ? { type: "horizontalRule" } : null;
     if (n.type === "codeBlock" && !richProfile) return para(textOf(n));
-    if (n.type === "table") {
+    if (n.type === "table" && !keepLessonNodes) {
       const rows = (n.content ?? []).map((row) =>
         (row.content ?? []).map((cell) => textOf(cell)).filter(Boolean).join(" · "));
       return para(rows.filter(Boolean).join("\n"));
     }
     const type =
       n.type === "heading" && !richProfile ? "paragraph"
-      : n.type === "taskList" ? "bulletList"
-      : n.type === "taskItem" ? "listItem"
+      : n.type === "taskList" && !keepLessonNodes ? "bulletList"
+      : n.type === "taskItem" && !keepLessonNodes ? "listItem"
       : n.type;
     const known = ["doc", "paragraph", "heading", "blockquote", "bulletList",
       "orderedList", "listItem", "text", "hardBreak", "image", "youtube", "media",
-      "mention", "resourceMention", "codeBlock", "horizontalRule"];
+      "mention", "resourceMention", "codeBlock", "horizontalRule",
+      ...(keepLessonNodes
+        ? ["table", "tableRow", "tableHeader", "tableCell", "taskList", "taskItem"]
+        : [])];
     if (!known.includes(type)) {
       const text = textOf(n);
       return text ? para(text) : null;
     }
     const out: TiptapNode = { type };
-    if (n.attrs) out.attrs = n.attrs;
+    if (n.attrs) out.attrs = { ...n.attrs };
+    if (type === "media" && out.attrs?.kind === "embed"
+      && !out.attrs.src && out.attrs.provider && out.attrs.providerId)
+      out.attrs.src = embedPageUrl(out.attrs as any);
     if (n.type === "text") {
       out.text = n.text ?? "";
       const marks = (n.marks ?? []).filter((m) =>
@@ -436,6 +489,14 @@ function injectStyles() {
 .wys__alt input{flex:1;min-width:180px;box-sizing:border-box;padding:9px 11px;min-height:44px;border-radius:9px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);background:transparent;color:inherit;font:inherit;font-size:16px}
 .wys__alt[hidden]{display:none}
 .wys__bubble button[hidden]{display:none}
+.wys--bare .wys__box{border:0;border-radius:0;max-height:none;min-height:var(--wys-min-height,300px);padding:24px 28px;line-height:1.75;font-size:16.5px}
+.wys__box table{border-collapse:collapse;width:100%;margin:12px 0}
+.wys__box th,.wys__box td{border:1px solid color-mix(in srgb,currentColor 22%,transparent);padding:8px 10px;text-align:left;vertical-align:top}
+.wys__box th{background:color-mix(in srgb,currentColor 6%,transparent)}
+.wys__box ul[data-type="taskList"]{list-style:none;padding-left:2px}
+.wys__box ul[data-type="taskList"] li{display:flex;gap:8px;align-items:flex-start}
+.wys__box ul[data-type="taskList"] li>label{flex:none;margin-top:3px}
+.wys__box ul[data-type="taskList"] li>div{flex:1;min-width:0}
 .wys__alt button{min-height:44px;min-width:44px;border:0;border-radius:9px;background:none;color:inherit;font:inherit;cursor:pointer;opacity:.75}`;
   document.head.appendChild(style);
 }
@@ -444,7 +505,18 @@ interface MemberItem { id: string; name: string; avatar_url: string; level: numb
 
 let menuSeq = 0;
 
-export function initWysiwyg(root: HTMLElement): Wysiwyg {
+export interface WysiwygOptions {
+  /** Extra TipTap extensions injected by a skin (LessonEditor's
+   *  table/task/text-align). Their presence also stops sanitizeDoc
+   *  downgrading those nodes. Core never imports them, so they stay
+   *  out of the member bundle (ED-34). */
+  extensions?: AnyExtension[];
+  /** Skin hook for a pasted internal community URL (lesson resource
+   *  chip). Return true when handled; core preventDefaults first. */
+  pasteInternalUrl?: (url: string, editor: Editor) => boolean;
+}
+
+export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiwyg {
   if ((root as unknown as { _wys?: Wysiwyg })._wys) return (root as unknown as { _wys: Wysiwyg })._wys;
   injectStyles();
   const initial = (root.textContent ?? "").trim();
@@ -452,6 +524,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
   // ED-35: explicit profile config (member/admin/lesson).
   const profile = editorProfile(root.dataset.profile);
   const richProfile = profile.name !== "member";
+  const keepLessonNodes = !!opts.extensions?.length;
   // R1 data-pt prefill wins over plain text.
   const initialPt = parsePortableText(root.dataset.pt);
   // Lazy-loader placeholder attrs: inner textbox owns them now.
@@ -462,6 +535,8 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
   root.textContent = "";
   root.classList.add("wys");
   if (root.dataset.titleFirst !== undefined) root.classList.add("wys--title-first");
+  // Bare: the skin provides the frame (Manage lesson editor card).
+  if (root.dataset.bare !== undefined) root.classList.add("wys--bare");
   // Floating UI elements must live inside the modal dialog when there
   // is one: a top-layer <dialog> covers anything appended to <body>.
   const container: HTMLElement = root.closest("dialog") ?? root;
@@ -780,24 +855,24 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     } else {
       editor.chain().focus().insertContent({
         type: "media",
+        // src = provider page URL: tiptapJsonToPortable recognizes
+        // embeds from attrs.src only (normalizeMediaDoc).
         attrs: { kind: "embed", provider: ref.provider, providerId: ref.providerId,
+          src: embedPageUrl(ref as any),
           ...(ref.vertical ? { width: 9, height: 16 } : {}) },
       }).run();
     }
   };
-  const insertUploaded = (m: UploadedMedia) => {
-    if (m.kind === "image") { insertImage(m.url); return; }
-    editor.chain().focus().insertContent({
-      type: "media",
-      attrs: { kind: m.kind, src: m.url, name: m.name, size: m.size, mime: m.mime,
-        ...(m.width ? { width: m.width } : {}),
-        ...(m.height ? { height: m.height } : {}),
-        ...(m.duration ? { duration: m.duration } : {}) },
-    }).run();
-  };
+  const uploadedNode = (m: UploadedMedia) => m.kind === "image"
+    ? { type: "image", attrs: { src: m.url, alt: "" } }
+    : { type: "media",
+        attrs: { kind: m.kind, src: m.url, name: m.name, size: m.size, mime: m.mime,
+          ...(m.width ? { width: m.width } : {}),
+          ...(m.height ? { height: m.height } : {}),
+          ...(m.duration ? { duration: m.duration } : {}) } };
   const uploadKinds: UploadKind[] = richProfile
     ? ["image", "video", "audio", "file"] : ["image", "audio", "file"];
-  const uploadAndInsert = async (files: File[]) => {
+  const uploadAndInsert = async (files: File[], pos?: number) => {
     if (!files.length) return;
     for (const f of files) {
       const problem = validateUploadFile(f, { isStaff: richProfile, kinds: uploadKinds });
@@ -811,11 +886,16 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     });
     const failed: File[] = [];
     let firstError = "";
+    const nodes: ReturnType<typeof uploadedNode>[] = [];
     for (const r of results) {
-      if (r.media) insertUploaded(r.media);
+      if (r.media) nodes.push(uploadedNode(r.media));
       else { failed.push(r.file); firstError ||= r.error ?? "Upload failed."; }
     }
-    if (failed.length) showStatus(firstError, () => void uploadAndInsert(failed));
+    if (nodes.length) {
+      if (pos !== undefined) editor.chain().insertContentAt(pos, nodes).run();
+      else editor.chain().focus().insertContent(nodes).run();
+    }
+    if (failed.length) showStatus(firstError, () => void uploadAndInsert(failed, pos));
     else {
       showStatus(files.length > 1 ? "Files uploaded." : "Uploaded.");
       statusTimer = setTimeout(() => { status.textContent = ""; }, 3000);
@@ -948,6 +1028,12 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     else if (id === "heading3") editor.chain().focus().toggleHeading({ level: 3 }).run();
     else if (id === "codeBlock") editor.chain().focus().toggleCodeBlock().run();
     else if (id === "divider") editor.chain().focus().setHorizontalRule().run();
+    // Lesson-only nodes exist only when the skin injected them.
+    else if (id === "task" && editor.schema.nodes.taskList)
+      (editor.chain().focus() as any).toggleTaskList().run();
+    else if (id === "table" && editor.schema.nodes.table)
+      (editor.chain().focus() as any)
+        .insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
   };
 
   // --- ARIA listbox renderer shared by slash + mention menus ---
@@ -1133,8 +1219,8 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
           // repositioned/flipped it. Seeding the full list makes
           // the first (still hidden) positioning see the real
           // height, so flip decides correctly on first open.
-          initialItems: filterSlashCommands("", richProfile),
-          items: ({ query }) => filterSlashCommands(query, richProfile),
+          initialItems: filterSlashCommands("", profile.name),
+          items: ({ query }) => filterSlashCommands(query, profile.name),
           command: ({ editor: ed, range, props }) => {
             ed.chain().focus().deleteRange(range).run();
             runCommand(props.id);
@@ -1147,7 +1233,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
             }),
           }),
         }),
-        Suggestion<MemberItem, MemberItem>({
+        ...(profile.name === "lesson" ? [] : [Suggestion<MemberItem, MemberItem>({
           editor: this.editor,
           pluginKey: new PluginKey("wysMention"),
           char: "@",
@@ -1160,15 +1246,14 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
           debounce: 200,
           allow: notInCode,
           items: async ({ query, signal }) => {
-            const res = await memberApi("/api/community/feed", {
-              method: "POST",
-                            body: JSON.stringify({ action: "member-search", query }),
-              signal,
-            }).catch(() => null);
-            if (!res?.ok) return [];
-            const out = (await res.json().catch(() => ({}))) as
-              { members?: MemberItem[] };
-            return Array.isArray(out.members) ? out.members : [];
+            const res = await memberJson<{ members?: MemberItem[] }>(
+              "/api/community/feed", {
+                method: "POST",
+                body: JSON.stringify({ action: "member-search", query }),
+                signal,
+              }).catch(() => null);
+            return res?.ok && Array.isArray(res.data?.members)
+              ? res.data.members : [];
           },
           command: ({ editor: ed, range, props }) => {
             markSlashUsed();
@@ -1192,7 +1277,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
                 : m.name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase(),
             }),
           }),
-        }),
+        })]),
       ];
     },
   });
@@ -1217,6 +1302,11 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
   const italicBtn = bubbleBtn("I", "Italic", () => editor.chain().focus().toggleItalic().run());
   italicBtn.style.fontStyle = "italic";
   const codeBtn = bubbleBtn("</>", "Code", () => editor.chain().focus().toggleCode().run());
+  const underlineBtn = bubbleBtn("U", "Underline", () => editor.chain().focus().toggleUnderline().run());
+  underlineBtn.style.textDecoration = "underline";
+  underlineBtn.hidden = !richProfile;
+  const highlightBtn = bubbleBtn("Highlight", "Highlight", () => editor.chain().focus().toggleHighlight().run());
+  highlightBtn.hidden = !richProfile;
   const linkBtn = bubbleBtn("Link", "Add or edit link", () => openLinkPanel());
   const unlinkBtn = bubbleBtn("Unlink", "Remove link", () =>
     editor.chain().focus().extendMarkRange("link").unsetLink().run());
@@ -1224,6 +1314,8 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     boldBtn.classList.toggle("is-active", editor.isActive("bold"));
     italicBtn.classList.toggle("is-active", editor.isActive("italic"));
     codeBtn.classList.toggle("is-active", editor.isActive("code"));
+    underlineBtn.classList.toggle("is-active", editor.isActive("underline"));
+    highlightBtn.classList.toggle("is-active", editor.isActive("highlight"));
     const inLink = editor.isActive("link");
     linkBtn.classList.toggle("is-active", inLink);
     unlinkBtn.hidden = !inLink;
@@ -1254,7 +1346,12 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
       // Typography (curly quotes etc.) admin/lesson only (ED-10):
       // silently rewriting member text can confuse.
       ...(richProfile ? [Typography, Highlight] : []),
-      CharacterCount,
+      // Lesson hard limit = server PT maxChars: typing/paste stops
+      // at the cap instead of producing a body the server rejects.
+      // Other profiles keep the near-limit counter only.
+      CharacterCount.configure(profile.name === "lesson"
+        ? { limit: profile.maxChars } : {}),
+      ...(opts.extensions ?? []),
       BubbleMenu.configure({
         element: bubble,
         appendTo: container,
@@ -1270,7 +1367,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     ],
     content: sanitizeDoc(portableToTiptapJson(
       initialPt ?? draft ?? legacyTextToPortable(initial),
-    ), richProfile) as Content,
+    ), richProfile, keepLessonNodes) as Content,
     editorProps: {
       attributes: {
         class: "wys__box",
@@ -1351,6 +1448,10 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
         const text = (event.clipboardData?.getData("text/plain") ?? "").trim();
         if (text && !/\s/.test(text)) {
         const internal = parseInternalUrl(text);
+        if (internal && opts.pasteInternalUrl) {
+          event.preventDefault();
+          if (opts.pasteInternalUrl(text, editor)) return true;
+        }
         if (internal) {
           // Internal community link: keep the canonical path as the
           // href instead of a raw absolute URL. (Resource chip with
@@ -1376,7 +1477,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
         // ED-39: Docs/Word/web paste cleanup; external images are
         // never silently hotlinked.
         const html = event.clipboardData?.getData("text/html") ?? "";
-        if (html && /<(p|div|ul|ol|li|h[1-6]|blockquote|strong|b|em|i|a|img)\b/i.test(html)) {
+        if (html && /<(p|div|ul|ol|li|h[1-6]|blockquote|table|strong|b|em|i|a|img)\b/i.test(html)) {
           const cleaned = cleanPastedHtml(html, profile);
           if (cleaned.html) {
             event.preventDefault();
@@ -1388,11 +1489,12 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
         }
         return false;
       },
-      handleDrop: (_view, event) => {
+      handleDrop: (view, event) => {
         const droppedFiles = [...(event.dataTransfer?.files ?? [])];
         if (!droppedFiles.length) return false;
         event.preventDefault();
-        void uploadAndInsert(droppedFiles);
+        const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
+        void uploadAndInsert(droppedFiles, pos);
         return true;
       },
     },
@@ -1416,7 +1518,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
   const setText = (text: string) => {
     suppressDraft = true;
     editor.commands.setContent(
-      sanitizeDoc(portableToTiptapJson(legacyTextToPortable(text)), richProfile) as Content,
+      sanitizeDoc(portableToTiptapJson(legacyTextToPortable(text)), richProfile, keepLessonNodes) as Content,
       { emitUpdate: false },
     );
     suppressDraft = false;
@@ -1432,7 +1534,7 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
     const parsed = typeof pt === "string" ? parsePortableText(pt) : pt;
     suppressDraft = true;
     editor.commands.setContent(
-      sanitizeDoc(portableToTiptapJson(parsed ?? []), richProfile) as Content,
+      sanitizeDoc(portableToTiptapJson(parsed ?? []), richProfile, keepLessonNodes) as Content,
       { emitUpdate: false },
     );
     suppressDraft = false;
@@ -1442,6 +1544,11 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
   };
   const api: Wysiwyg = {
     command: (id) => runCommand(id),
+    editor,
+    destroy: () => {
+      editor.destroy();
+      delete (root as unknown as { _wys?: Wysiwyg })._wys;
+    },
     getText,
     getPortable: portable,
     setPortable,

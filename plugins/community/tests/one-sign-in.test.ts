@@ -179,14 +179,16 @@ describe("middleware consume + logout", () => {
     expect(mw).toContain("clearCookieHeader");
   });
   test("both layouts: one honest logout behavior", () => {
+    // Kontrak G: one signOutBothDoors implementation (src/lib/api.ts)
+    // closes both doors; layouts only call it + clear intent cookies.
+    const owner = src("src/lib/api.ts");
+    expect(owner).toContain('"/api/auth/sign-out"');
+    expect(owner).toContain("may still be signed in");
     for (const layout of ["src/layouts/Base.astro", "src/layouts/CommunityLayout.astro"]) {
       const s = src(layout);
-      expect(s).toContain('res.status !== 401');
+      expect(s).toContain("signOutBothDoors");
       expect(s).toContain("clearIntentCookiesClient()");
-      // Tahap 3 §3.5: one logout closes both doors; partial
-      // failure wording is honest ("may still be signed in").
-      expect(s).toContain('fetch("/api/auth/sign-out"');
-      expect(s).toContain("may still be signed in");
+      expect(s).not.toContain('fetch("/api/auth/sign-out"');
     }
     expect(src("src/layouts/Base.astro")).not.toContain(".catch(() => null)");
   });
@@ -221,9 +223,9 @@ describe("cutover: Better Auth community door (flag on)", () => {
   const signIn = src("src/pages/community/[slug]/sign-in.astro");
   const join = src("src/pages/community/[slug]/join.astro");
   test("Google + magic link go through Better Auth, callback to sign-in", () => {
-    expect(card).toContain('fetch("/api/auth/sign-in/social"');
+    expect(card).toContain('apiFetch("/api/auth/sign-in/social"');
     expect(card).toContain('provider: "google"');
-    expect(card).toContain('fetch("/api/auth/sign-in/magic-link"');
+    expect(card).toContain('apiFetch("/api/auth/sign-in/magic-link"');
     expect(card).toContain('"x-captcha-response"');
     expect(card).toContain("newUserCallbackURL: callbackURL");
     expect(card).toContain("`${COMMUNITY_PATH}/sign-in`");
@@ -334,11 +336,11 @@ describe("5a: viewer sweep — one pattern, every community surface", () => {
 
 describe("sign-out + post modal video/perf (Henry 2026-12-17)", () => {
   test("already-closed door (401/403) is signed out, not failure", () => {
-    for (const f of ["src/layouts/CommunityLayout.astro", "src/layouts/Base.astro"]) {
-      const body = src(f);
-      expect(body).toContain("member.status !== 401");
-      expect(body).toContain("res.status !== 401");
-    }
+    // Kontrak G: the rule lives once in signOutBothDoors (behavior
+    // covered in api-one-g.test.ts); layouts delegate to it.
+    expect(src("src/lib/api.ts")).toContain("res.status === 401 || res.status === 403");
+    for (const f of ["src/layouts/CommunityLayout.astro", "src/layouts/Base.astro"])
+      expect(src(f)).toContain("signOutBothDoors");
   });
   test("video facade is registry markup, viewer swaps embed inline", () => {
     const viewer = src("plugins/community/src/media/viewer.ts");

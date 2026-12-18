@@ -456,6 +456,21 @@ export interface PaymentRequestDeps {
 }
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+// Kontrak G: buyer-facing answers use the one envelope
+// {success, data?, error?:{message}} — same shape as src/lib/api.ts,
+// implemented locally because payment is a generic service and must
+// not import the host site. Provider webhooks keep their shape.
+const ok = (data: unknown) => json({ success: true, data });
+const fail = (message: string, status: number) =>
+  json({ success: false, error: { message } }, status);
+const csrfDenied = (request: Request): Response | null => {
+  const origin = request.headers.get("Origin");
+  if (origin && origin !== new URL(request.url).origin)
+    return fail("Cross-origin request refused.", 403);
+  if (request.headers.get("X-EmDash-Request") !== "1")
+    return fail("Missing required header", 403);
+  return null;
+};
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_PROOF_BODY_BYTES = 8 * 1024 * 1024;
 
@@ -490,10 +505,11 @@ export async function handlePaymentRequest(
     const ok = typeof r === "boolean" ? r : r.success;
     if (ok) return null;
     const retry = typeof r === "object" ? r.retryAfter : undefined;
-    return new Response(JSON.stringify({ error: "Too many requests" }), {
-      status: 429,
-      headers: { "Content-Type": "application/json", ...(retry ? { "Retry-After": String(retry) } : {}) },
-    });
+    return new Response(
+      JSON.stringify({ success: false, error: { message: "Too many requests" } }), {
+        status: 429,
+        headers: { "Content-Type": "application/json", ...(retry ? { "Retry-After": String(retry) } : {}) },
+      });
   };
 
   // Proof serving (GET): buyer owner / team / guest-token only, and the
@@ -501,9 +517,9 @@ export async function handlePaymentRequest(
   if (request.method === "GET") {
     const key = proofKeyFromUrl(url.searchParams.get("proof") ?? url.pathname);
     const orderId = url.searchParams.get("order_id") ?? "";
-    if (!key || !orderId) return json({ error: "Not found" }, 404);
+    if (!key || !orderId) return fail("Not found", 404);
     const order = await getOrder(orderId);
-    if (!order) return json({ error: "Not found" }, 404);
+    if (!order) return fail("Not found", 404);
     const guestTokenValid = await verifyGuestToken(
       order, url.searchParams.get("t") ?? request.headers.get("x-guest-token"));
     const actor: PaymentActor = {
@@ -514,14 +530,14 @@ export async function handlePaymentRequest(
     if (!canServeProof({
       order, key, userId: deps.user?.id ?? null,
       isTeam: isPaymentTeam(actor), guestTokenValid,
-    })) return json({ error: "Not found" }, 404);
+    })) return fail("Not found", 404);
     const media = await getProofMedia();
-    if (!media) return json({ error: "Proof storage unavailable" }, 503);
+    if (!media) return fail("Proof storage unavailable", 503);
     const served = await serveProof(media, {
       order, key, userId: deps.user?.id ?? null,
       isTeam: isPaymentTeam(actor), guestTokenValid,
     });
-    if (!served) return json({ error: "Not found" }, 404);
+    if (!served) return fail("Not found", 404);
     return new Response(served.body, {
       headers: {
         "Content-Type": served.contentType,
@@ -530,19 +546,18 @@ export async function handlePaymentRequest(
       },
     });
   }
-  if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  if (request.method !== "POST") return fail("Method not allowed", 405);
 
   const declared = Number(request.headers.get("content-length") ?? 0);
   const contentType = request.headers.get("content-type") ?? "";
   const isMultipart = contentType.includes("multipart/form-data");
   if (declared > (isMultipart ? MAX_PROOF_BODY_BYTES : MAX_BODY_BYTES))
-    return json({ error: "Payload too large" }, 413);
+    return fail("Payload too large", 413);
 
   // Multipart proof upload (buyer action, guest token in form field).
   if (isMultipart) {
     const rl = await limited("buyer"); if (rl) return rl;
-    if (request.headers.get("X-EmDash-Request") !== "1")
-      return json({ error: "Missing required header" }, 403);
+    const denied = csrfDenied(request); if (denied) return denied;
     try {
       const form = await request.formData();
       const orderId = String(form.get("order_id") ?? "");
@@ -550,20 +565,20 @@ export async function handlePaymentRequest(
         || request.headers.get("x-guest-token") || url.searchParams.get("t");
       const file = form.get("proof") ?? form.get("file");
       if (!orderId || !(file instanceof File))
-        return json({ error: "Upload a proof image first." }, 400);
-      if (!deps.user && !guestToken) return json({ error: "Sign in first" }, 401);
+        return fail("Upload a proof image first.", 400);
+      if (!deps.user && !guestToken) return fail("Sign in first", 401);
       const bytes = new Uint8Array(await file.arrayBuffer());
       const order = await uploadProofForOrder(
         orderId, { userId: deps.user?.id ?? null, guestToken }, bytes, file.type);
-      return json({ ok: true, order: publicOrderView(order), proof_url: order.proof_url });
+      return ok({ order: publicOrderView(order), proof_url: order.proof_url });
     } catch (e) {
       const message = safePaymentError(e);
-      return json({ error: message }, message.startsWith("Payment failed") ? 500 : 400);
+      return fail(message, message.startsWith("Payment failed") ? 500 : 400);
     }
   }
 
   const raw = await request.text();
-  if (raw.length > MAX_PROOF_BODY_BYTES) return json({ error: "Payload too large" }, 413);
+  if (raw.length > MAX_PROOF_BODY_BYTES) return fail("Payload too large", 413);
   const provider = url.searchParams.get("provider");
 
   // --- Provider webhooks: no session/CSRF, verified here. ---
@@ -614,16 +629,15 @@ export async function handlePaymentRequest(
   }
 
   // --- Buyer actions: session user OR guest token + CSRF header. ---
-  if (request.headers.get("X-EmDash-Request") !== "1")
-    return json({ error: "Missing required header" }, 403);
+  const denied = csrfDenied(request); if (denied) return denied;
   let body: {
     action?: string; order_id?: string; method?: string; proof_url?: string;
     guest_token?: string; proof_base64?: string; content_type?: string;
   };
-  try { body = JSON.parse(raw); } catch { return json({ error: "Invalid JSON" }, 400); }
+  try { body = JSON.parse(raw); } catch { return fail("Invalid JSON", 400); }
   const guestToken = body.guest_token
     ?? request.headers.get("x-guest-token") ?? url.searchParams.get("t");
-  if (!deps.user && !guestToken) return json({ error: "Sign in first" }, 401);
+  if (!deps.user && !guestToken) return fail("Sign in first", 401);
   const auth: BuyerAuth = { userId: deps.user?.id ?? null, guestToken };
   try {
     const rl = await limited("buyer"); if (rl) return rl;
@@ -631,23 +645,23 @@ export async function handlePaymentRequest(
       // bank-transfer + legacy aliases select the one door; dormant
       // gateway ids are not available in GW0.
       if (!normalizeMethodInput(body.method ?? ""))
-        return json({ error: "That payment method is not available yet. Pick another method." }, 400);
+        return fail("That payment method is not available yet. Pick another method.", 400);
       const { order, redirect } = await selectOrderMethod(
         body.order_id, auth.userId ?? null, body.method as PaymentMethodInput,
         origin, deps.user?.name ?? "", auth);
-      return json({ ok: true, order: publicOrderView(order), redirect });
+      return ok({ order: publicOrderView(order), redirect });
     }
     if (body.action === "submit-proof" && body.order_id) {
       const order = await submitPaymentProof(
         body.order_id, auth.userId ?? null, body.proof_url ?? "", auth);
-      return json({ ok: true, order: publicOrderView(order) });
+      return ok({ order: publicOrderView(order) });
     }
     if (body.action === "upload-proof" && body.order_id) {
-      if (!body.proof_base64) return json({ error: "Upload a proof image first." }, 400);
+      if (!body.proof_base64) return fail("Upload a proof image first.", 400);
       const binary = atob(body.proof_base64);
       const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
       const order = await uploadProofForOrder(body.order_id, auth, bytes, body.content_type);
-      return json({ ok: true, order: publicOrderView(order), proof_url: order.proof_url });
+      return ok({ order: publicOrderView(order), proof_url: order.proof_url });
     }
     if (body.action === "check-order" && body.order_id) {
       const actor: PaymentActor = {
@@ -658,7 +672,7 @@ export async function handlePaymentRequest(
       const order = await getOrderForBuyer(body.order_id, {
         ...auth, isTeam: isPaymentTeam(actor),
       });
-      if (!order) return json({ error: "Order not found" }, 404);
+      if (!order) return fail("Order not found", 404);
       let checkError = "";
       if ((order.status === "pending" || order.status === "expired")
           && order.method === "bank-transfer" && order.provider === "moota") {
@@ -670,14 +684,14 @@ export async function handlePaymentRequest(
         }
       }
       const fresh = await getOrder(body.order_id);
-      return json({
+      return ok({
         order: fresh ? publicOrderView(fresh) : fresh,
         ...(checkError ? { check_error: checkError } : {}),
       });
     }
-    return json({ error: "Unknown action" }, 400);
+    return fail("Unknown action", 400);
   } catch (e) {
     const message = safePaymentError(e);
-    return json({ error: message }, message.startsWith("Payment failed") ? 500 : 400);
+    return fail(message, message.startsWith("Payment failed") ? 500 : 400);
   }
 }

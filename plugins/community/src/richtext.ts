@@ -1,7 +1,14 @@
-// Plain-text rich format shared by every WYSIWYG surface: media/YouTube/
-// link URLs on their own line, **bold**, *italic*, @mentions. Pure, no
-// imports, so client scripts, Astro frontmatter and admin React all use
-// the exact same capture/render rules (rules.ts re-exports for compat).
+// Legacy plain-text projection beside Portable Text (Kontrak G
+// inventory, 18 Dec): LIVE in production — postDisplay (feed.ts,
+// PostCard.astro) and linkify (classroom course page, legacy lesson
+// bodies); isEmbedLine/splitFirstLineTitle live internally under
+// postDisplay. DEAD in production, named for Kontrak I because
+// removal must also touch the rules.ts re-export + feed.test.ts
+// (outside the editor slice): extractYouTubeIds, richExcerpt, and
+// the rules.ts re-exports of isEmbedLine/splitFirstLineTitle/
+// youtubeIdFromUrl (test-only consumers). Pure, no imports beyond
+// the media registry, so client scripts, Astro frontmatter and
+// admin React share the exact same capture/render rules.
 
 import { MEDIA_PATH_RE, recognizeEmbed, renderMediaHtml, kindFromSrc, youtubeIdFromUrl } from "./media/registry";
 export { MEDIA_PATH_RE, youtubeIdFromUrl };

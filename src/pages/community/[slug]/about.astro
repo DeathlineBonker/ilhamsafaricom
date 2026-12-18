@@ -108,7 +108,7 @@ const priceLine = joinPricePromise(tiers, offers);
   <script>
     import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
     import { renderExcerptHtml } from "../../../../plugins/community/src/portable";
-    import { api } from "../../../../plugins/community/src/member-api";
+    import { api, readEnvelope } from "../../../../plugins/community/src/member-api";
     document.getElementById("write-review-open")?.addEventListener("click", (e) => {
       (e.currentTarget as HTMLElement).hidden = true;
       const form = document.getElementById("review-form") as HTMLFormElement;
@@ -140,7 +140,8 @@ const priceLine = joinPricePromise(tiers, offers);
         if (submitBtn) submitBtn.disabled = false;
         return;
       }
-      const out = (await res.clone().json().catch(() => ({}))) as { body?: string; body_pt?: string; mention_names?: Record<string, string | null> };
+      const { data: out } = await readEnvelope<{ body?: string; body_pt?: string; mention_names?: Record<string, string | null> }>(res);
+      if (!out) { msg.textContent = "Could not post review."; if (submitBtn) submitBtn.disabled = false; return; }
       // Insert (or refresh, on resubmit) the review in place and close
       // the form — no page reload. Author name/avatar are not known
       // client-side, so the fresh card is labelled "You".
