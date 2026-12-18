@@ -1,13 +1,16 @@
-// Members never land in the admin UI. EmDash OAuth hardcodes its callback
-// redirect to /_emdash/admin, so a Subscriber arriving there is sent home to
-// the community instead. UX only: API routes are untouched and server
-// permissions remain the security boundary. Staff pass through.
+// Community code never intervenes on /_emdash/* (Henry 2026-12-18):
+// no redirect to the community, no intent/SSO consumption, no logout
+// hook, no viewer resolve, no community cache/security headers.
+// Two declared exceptions only: the stale astro-session self-heal on
+// the EmDash auth pages (repairs EmDash's own login), and the
+// Subscriber reason page (Opsi A) at the admin URL itself. B0
+// diagnostics stay until live proof closes. API routes pass through;
+// server permissions remain the security boundary. Staff pass through.
 //
 // MCP SSO return: /sso/mcp sets a short-lived cookie before sending a
-// signed-out visitor to sign in (see src/pages/sso/[app].ts). EmDash
-// sign-in lands on the admin or the community, never back on /sso/mcp, so
-// when a signed-in visitor with that cookie arrives on one of those
-// landing pages, consume the cookie and resume the SSO bridge instead.
+// signed-out visitor to sign in (see src/pages/sso/[app].ts). The SSO
+// return is consumed only on community/sign-in landing pages, never
+// on the EmDash admin.
 import { defineMiddleware } from "astro:middleware";
 import { COMMUNITY_PATH, SUBSCRIBER_ROLE } from "../plugins/community/src/constants";
 import { cacheHeadersFor } from "../plugins/community/src/seo";
@@ -31,9 +34,10 @@ const SSO_LANDING_PAGES = new Set([
   `${COMMUNITY_PATH}/sign-in`,
 ]);
 
+// EmDash admin is NEVER a community landing page: explicit admin
+// navigation must not be hijacked by a stale intent/SSO cookie.
 function isSsoLandingPage(pathname: string): boolean {
-  if (SSO_LANDING_PAGES.has(pathname)) return true;
-  return ADMIN_HTML.test(pathname) && !AUTH_PAGES.test(pathname);
+  return SSO_LANDING_PAGES.has(pathname);
 }
 
 // NOTE: do NOT add a Cache API visitor cache here. PR #132/#133 did
@@ -69,34 +73,8 @@ async function b0Fingerprint(value: string | undefined): Promise<string | null> 
 
 export const onRequest = defineMiddleware(async (context, next) => {
   const { pathname } = context.url;
-  // Stage 5: carry the 30-day referral cookie into locals so EVERY
-  // signed-in auto-join door (member snapshot on any community
-  // surface, feed/plan API) can attribute a brand-new member even
-  // when they never pass /join and the 30-minute intent is long
-  // gone. Normalized here once; recordReferral re-validates.
-  const referralCode = normalizeRefCode(
-    context.cookies.get(REFERRAL_COOKIE_NAME)?.value);
-  if (referralCode)
-    (context.locals as { referralCode?: string }).referralCode = referralCode;
   const user = (context.locals as { user?: { role?: number; disabled?: boolean } }).user;
-  // B2 parallel identity (contract §3): fill locals.viewer beside the
-  // legacy locals.user; no page depends on it yet and behavior is
-  // unchanged. Only when a session could exist (EmDash user or a
-  // Better Auth cookie) and never on the auth doors themselves.
-  // resolveViewer skips the Better Auth lookup while
-  // MEMBER_AUTH_ENABLED is off and fails open to the legacy identity.
-  if (
-    (user || context.request.headers.get("cookie")?.includes("better-auth."))
-    && !pathname.startsWith("/_emdash/")
-    && !pathname.startsWith("/api/auth/")
-  ) {
-    try {
-      const viewer = await resolveViewer(
-        context.request, context.locals as unknown as Record<string, unknown>);
-      if (viewer)
-        (context.locals as { viewer?: unknown }).viewer = viewer;
-    } catch { /* fail open: legacy locals.user path untouched */ }
-  }
+  const secure = context.url.protocol === "https:";
   const b0 = B0_AUTH_PATH.test(pathname);
   if (b0) {
     const rawCookie = context.request.headers.get("cookie") ?? "";
@@ -109,15 +87,112 @@ export const onRequest = defineMiddleware(async (context, next) => {
       role: user?.role ?? null, disabled: user?.disabled ?? null,
     });
   }
-  const secure = context.url.protocol === "https:";
-  // Logout clears every intent cookie server-side (they are httpOnly,
-  // so client JS cannot): the next person on a shared device must not
-  // inherit invite/ref/returnTo/SSO intent. Both doors count (Tahap 3
-  // §3.5): the layouts sign out member (Better Auth) then team
-  // (EmDash); clearing on the first success already protects the
-  // shared device if the second call fails and is retried.
+  // EmDash territory gate: everything under /_emdash/ passes through
+  // untouched except the two declared exceptions below.
+  if (pathname.startsWith("/_emdash/")) {
+    // Stale/corrupt session cookie must never lock login forever
+    // (2026-12-18: duplicate astro-session shadowed the fresh one;
+    // incognito and cookie-delete both worked). On the EmDash auth
+    // pages, a session cookie that produced NO user is invalid by
+    // definition: clear it before OAuth starts so the callback's
+    // fresh cookie is the only one the browser sends. A valid
+    // session has a user and is untouched.
+    if (
+      AUTH_PAGES.test(pathname) && !user
+      && (context.request.method === "GET" || context.request.method === "HEAD")
+    ) {
+      const raw = context.request.headers.get("cookie") ?? "";
+      const names = raw.split(";")
+        .map((part) => part.trim().split("=")[0])
+        .filter((name) => name === "astro-session" || name === "__Host-astro-session");
+      const uniqueNames = [...new Set(names)];
+      if (uniqueNames.length) {
+        const response = await next();
+        for (const name of uniqueNames) {
+          if (name === "__Host-astro-session") {
+            // __Host- prefix: Path=/ and Secure only, never Domain.
+            response.headers.append("Set-Cookie",
+              `${name}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure`);
+          } else {
+            for (const path of ["/", "/_emdash", "/_emdash/admin", "/community", COMMUNITY_PATH]) {
+              response.headers.append("Set-Cookie",
+                `${name}=; Path=${path}; Max-Age=0; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`);
+            }
+            if (context.url.hostname.includes(".")) {
+              const parent = context.url.hostname.split(".").slice(-2).join(".");
+              response.headers.append("Set-Cookie",
+                `${name}=; Path=/; Domain=.${parent}; Max-Age=0; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`);
+            }
+          }
+        }
+        if (b0) b0Log("stale-session-cleared", { path: pathname, names: uniqueNames });
+        return response;
+      }
+    }
+    // Subscriber (member account) at the admin: honest reason page
+    // at the same URL (Opsi A), never a bounce to the community.
+    if (user?.role === SUBSCRIBER_ROLE && ADMIN_HTML.test(pathname) && !AUTH_PAGES.test(pathname)) {
+      if (b0) b0Log("middleware-out", { path: pathname, status: 403, reason: "subscriber-admin-reason-page" });
+      const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Admin — internal team only</title><style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#fafafa;color:#171717}main{max-width:26rem;margin:1rem;padding:2rem;background:#fff;border:1px solid #e5e5e5;border-radius:1rem}h1{font-size:1.25rem;margin:0 0 .75rem}p{line-height:1.55;color:#404040}button{display:inline-block;margin:.5rem .5rem 0 0;padding:.6rem 1rem;border-radius:.6rem;border:1px solid #171717;background:#171717;color:#fff;font:inherit;cursor:pointer}</style></head><body><main><h1>Admin dashboard is for the internal team only</h1><p>You are signed in with a member account, which cannot open the EmDash admin. Team members: sign out, then sign in with your @ilhamsafari.com Google account.</p><button id="out" type="button">Sign out</button></main><script>document.getElementById("out").addEventListener("click",async()=>{await fetch("/_emdash/api/auth/logout",{method:"POST"}).catch(()=>{});location.href="/_emdash/admin/login?redirect=%2F_emdash%2Fadmin";});</script></body></html>`;
+      return new Response(html, {
+        status: 403,
+        headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, no-store" },
+      });
+    }
+    const response = await next();
+    if (b0) {
+      const location = response.headers.get("Location");
+      let redirectPath: string | null = null;
+      if (location) {
+        try { redirectPath = new URL(location, context.url).pathname; } catch { redirectPath = "unparseable"; }
+      }
+      const outgoing = [...context.cookies.headers()];
+      const outgoingSession = outgoing.find((h) => h.startsWith("astro-session="));
+      b0Log("middleware-out", {
+        path: pathname, status: response.status, redirect_path: redirectPath,
+        set_cookie: response.headers.has("Set-Cookie") ? "present" : "absent",
+        outgoing_cookie_names: outgoing.map((h) => h.split("=")[0]),
+        outgoing_fp: await b0Fingerprint(
+          outgoingSession?.split(";")[0].split("=").slice(1).join("=")),
+        outgoing_attrs: outgoingSession?.split(";").slice(1).map((a) => a.trim()),
+      });
+    }
+    return response;
+  }
+  // Stage 5: carry the 30-day referral cookie into locals so EVERY
+  // signed-in auto-join door (member snapshot on any community
+  // surface, feed/plan API) can attribute a brand-new member even
+  // when they never pass /join and the 30-minute intent is long
+  // gone. Normalized here once; recordReferral re-validates.
+  const referralCode = normalizeRefCode(
+    context.cookies.get(REFERRAL_COOKIE_NAME)?.value);
+  if (referralCode)
+    (context.locals as { referralCode?: string }).referralCode = referralCode;
+  // B2 parallel identity (contract §3): fill locals.viewer beside the
+  // legacy locals.user; no page depends on it yet and behavior is
+  // unchanged. Only when a session could exist (EmDash user or a
+  // Better Auth cookie) and never on the auth doors themselves.
+  // resolveViewer skips the Better Auth lookup while
+  // MEMBER_AUTH_ENABLED is off and fails open to the legacy identity.
   if (
-    (pathname === "/_emdash/api/auth/logout" || pathname === "/api/auth/sign-out")
+    (user || context.request.headers.get("cookie")?.includes("better-auth."))
+    && !pathname.startsWith("/api/auth/")
+  ) {
+    try {
+      const viewer = await resolveViewer(
+        context.request, context.locals as unknown as Record<string, unknown>);
+      if (viewer)
+        (context.locals as { viewer?: unknown }).viewer = viewer;
+    } catch { /* fail open: legacy locals.user path untouched */ }
+  }
+  // Member sign-out clears every intent cookie server-side (they are
+  // httpOnly, so client JS cannot): the next person on a shared
+  // device must not inherit invite/ref/returnTo/SSO intent. EmDash
+  // logout is NOT hooked: community code does not touch /_emdash
+  // responses; the layouts sign out member first, so intent is
+  // already cleared before the team door closes.
+  if (
+    pathname === "/api/auth/sign-out"
     && context.request.method === "POST"
   ) {
     const response = await next();
@@ -139,7 +214,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
     return new Response(null, { status: 302, headers });
   }
   // Consume the sign-in intent in ONE place: a signed-in visitor
-  // landing from auth (community root, sign-in, admin) with a stored
+  // landing from auth (community root, sign-in) with a stored
   // intent is routed by the shared landing table, and the cookie is
   // cleared either way. Legacy returnTo/invite cookies fold in once.
   const viewer = (context.locals as { viewer?: { effectiveRole?: number } }).viewer;
@@ -179,10 +254,6 @@ export const onRequest = defineMiddleware(async (context, next) => {
         response.headers.append("Set-Cookie", clearCookieHeader(name, secure));
       return response;
     }
-  }
-  if (user?.role === SUBSCRIBER_ROLE && ADMIN_HTML.test(pathname) && !AUTH_PAGES.test(pathname)) {
-    if (b0) b0Log("middleware-out", { path: pathname, status: 302, reason: "subscriber-admin-bounce" });
-    return context.redirect(COMMUNITY_PATH, 302);
   }
   const response = await next();
   if (pathname.startsWith("/community/") && context.request.method === "GET") {
@@ -239,23 +310,6 @@ export const onRequest = defineMiddleware(async (context, next) => {
     response.headers.set("X-Content-Type-Options", "nosniff");
     response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
     response.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-  }
-  if (b0) {
-    const location = response.headers.get("Location");
-    let redirectPath: string | null = null;
-    if (location) {
-      try { redirectPath = new URL(location, context.url).pathname; } catch { redirectPath = "unparseable"; }
-    }
-    const outgoing = [...context.cookies.headers()];
-    const outgoingSession = outgoing.find((h) => h.startsWith("astro-session="));
-    b0Log("middleware-out", {
-      path: pathname, status: response.status, redirect_path: redirectPath,
-      set_cookie: response.headers.has("Set-Cookie") ? "present" : "absent",
-      outgoing_cookie_names: outgoing.map((h) => h.split("=")[0]),
-      outgoing_fp: await b0Fingerprint(
-        outgoingSession?.split(";")[0].split("=").slice(1).join("=")),
-      outgoing_attrs: outgoingSession?.split(";").slice(1).map((a) => a.trim()),
-    });
   }
   return response;
 });
