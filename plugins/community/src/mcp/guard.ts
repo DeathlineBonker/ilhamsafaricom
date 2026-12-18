@@ -2,7 +2,7 @@
 // sensitive-field filtering for MCP tools live. Identity comes only from
 // ctx.user (resolved by the EmDash host); never from tool input.
 // No auto-join: calling a read tool never creates a membership.
-import { COMMUNITY_ID, COMMUNITY_PATH, COMMUNITY_SLUG } from "../constants";
+import { ADMIN_ROLE, COMMUNITY_ID, COMMUNITY_PATH, COMMUNITY_SLUG } from "../constants";
 import { canRoleNumber, isOwnerPerson, type Capability } from "../capability";
 import {
   canReadInside, canReadPublic, gateForResource, postGate, resolveEffectiveGate, resolveGate, safeErrorMessage,
@@ -70,8 +70,18 @@ export interface Caller {
   personId: string;
   /** The EmDash door id the host authenticated (ctx.user.id). */
   emdashUserId: string;
+  /** Effective numeric role for legacy domain checks: host role on
+   *  the EmDash door, trusted-link live role (else Subscriber) on
+   *  the community-token door; the explicit owner person always
+   *  carries ADMIN_ROLE here because capability "owner" outranks
+   *  every numeric row and domain checks (pin, post) read the
+   *  number. Capability answers still come from capability.ts. */
   role: number;
   staff: boolean;
+  /** Assigned moderator categories ('' = global), [] when none. */
+  moderatorCategories?: string[];
+  /** Which MCP door authenticated this caller. */
+  door?: "emdash" | "community-token";
   community: Community;
   /** Membership status row: active | banned | left | removed | null. */
   status: string | null;
@@ -109,24 +119,40 @@ export async function resolveCallerIdentity(input: {
         "Ask the community owner to link it before using MCP tools.");
     personId = emdashUserId;
   }
-  const [status, gate] = await Promise.all([
+  const [status, gate, moderatorCategories] = await Promise.all([
     (input.membershipStatusFn ?? membershipStatus)(community.id, personId!, db),
     (input.gateContextFn ?? gateContext)(personId!),
+    moderatorCategoriesFor(personId!, db),
   ]);
-  const staff = canRoleNumber(role, "gate.view", {
-    isOwner: isOwnerPerson(personId, community.owner_user_id),
-  });
+  const owner = isOwnerPerson(personId, community.owner_user_id);
+  const staff = canRoleNumber(role, "gate.view", { isOwner: owner });
   return {
     userId: personId!,
     personId: personId!,
     emdashUserId,
-    role,
+    role: owner ? Math.max(role, ADMIN_ROLE) : role,
     staff,
+    moderatorCategories,
+    door: "emdash",
     community,
     status,
     activeMember: status === "active" || staff,
     gate,
   };
+}
+
+/** Assigned moderator categories for a person ('' = global).
+ *  Missing table (parallel/test database) = no assignments. */
+export async function moderatorCategoriesFor(
+  personId: string, db: D1DatabaseLike,
+): Promise<string[]> {
+  try {
+    const rows = await db.prepare(
+      `SELECT category_id FROM community_moderators
+        WHERE community_id = ? AND user_id = ?`,
+    ).bind(COMMUNITY_ID, personId).all<{ category_id: string }>();
+    return (rows.results ?? []).map((r) => r.category_id);
+  } catch { return []; }
 }
 
 /** Resolve the caller from ctx.user only. Host role is the authority
@@ -177,12 +203,13 @@ export function callerCan(
 ): boolean {
   return canRoleNumber(c.role, capability, {
     isOwner: isOwnerPerson(c.personId, c.community?.owner_user_id),
-    moderatorCategories,
+    moderatorCategories: moderatorCategories ?? c.moderatorCategories,
   });
 }
 
-/** Staff gate for Stage 2 write tools (handler-level defense in depth;
- *  the route permission content:create is also checked by the host).
+/** Staff gate for Stage 2 write tools. This handler check is the
+ *  authority (Stage 5 host route floor is content:read; the numeric
+ *  host role cannot express moderator/owner identity).
  *  Staff+ set = gate.view row, owner identity included. */
 export function assertStaffCaller(c: Caller): void {
   if (!callerCan(c, "gate.view"))
@@ -191,8 +218,7 @@ export function assertStaffCaller(c: Caller): void {
 
 /** Classroom manager gate: the classroom.manage capability row
  *  (owner/admin/editor), same row Manage reads; generic staff are
- *  refused here even though they keep other staff tools. The host
- *  route permission is content:edit_any. */
+ *  refused here even though they keep other staff tools. */
 export async function assertClassroomManagerCaller(
   c: Caller, db?: D1DatabaseLike,
 ): Promise<void> {
@@ -370,12 +396,15 @@ export async function claimClassroomConfirmation(
 // we cannot distinguish a read-only token from a write token today.
 // Defense: if a future host exposes scopes on ctx (any of the shapes
 // below), write handlers require a write scope; while scopes are not
-// exposed this is a no-op so the owner flow keeps working. The route
-// permission levels (content:create / plugins:manage) remain the
-// enforced floor and are asserted in tests/mcp-write.test.ts.
+// exposed this is a no-op so the owner flow keeps working. Handler
+// capability checks are the enforced authority (Stage 5 lowered
+// the host route floor to content:read).
 // Kontrak H §3d, stated plainly: host read-only scope is NOT
 // enforced today; compensation is the connected person's own role
 // (never an owner default) until the host exposes token scopes.
+// Stage 5: the community-token door DOES expose scopes
+// (community:read/write) and this check enforces them there; a
+// read-scoped personal token cannot write even for the owner.
 export function tokenScopesFromCtx(ctx: any): string[] | null {
   const raw = ctx?.tokenScopes ?? ctx?.scopes ?? ctx?.auth?.scopes
     ?? ctx?.token?.scopes ?? ctx?.user?.scopes;
@@ -388,13 +417,18 @@ export function tokenScopesFromCtx(ctx: any): string[] | null {
   return null;
 }
 
-/** Require a write-capable token scope when the host exposes scopes.
- *  Member/staff writes need content:write; owner-sensitive writes
- *  need an admin-class scope. "admin" satisfies both. */
+/** Require a write-capable token scope when scopes are exposed.
+ *  Community personal tokens carry community:read / community:write
+ *  (Stage 5 door): community:write satisfies every level because
+ *  the handler capability check — not the token scope — decides
+ *  member vs staff vs owner; a read token can never write.
+ *  Host tokens: member/staff writes need content:write,
+ *  owner-sensitive writes an admin-class scope. "admin" both. */
 export function assertWriteScope(ctx: any, level: "member" | "staff" | "owner"): void {
   const scopes = tokenScopesFromCtx(ctx);
   if (!scopes) return; // not exposed by host: see gap note above
-  // Only scopes a token can actually hold (host VALID_SCOPES):
+  if (scopes.includes("community:write")) return;
+  // Only scopes a host token can actually hold (VALID_SCOPES):
   // content:write (Contributor+) for member/staff writes,
   // settings:manage/admin (Admin) for owner-sensitive writes.
   // "plugins:manage" is a route permission, never a token scope.

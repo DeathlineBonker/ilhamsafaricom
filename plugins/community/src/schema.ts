@@ -283,7 +283,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 37;
+export const SCHEMA_VERSION = 38;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1270,6 +1270,21 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
        )`,
       "CREATE INDEX IF NOT EXISTS idx_community_auth_audit_created ON community_auth_audit (created_at)",
       "CREATE INDEX IF NOT EXISTS idx_community_auth_audit_person ON community_auth_audit (person_id, created_at)",
+    ]) await db.prepare(statement).run();
+    // v38 (Stage 5 MCP member door): personal MCP access tokens for
+    // members the EmDash MCP host cannot authenticate (Better-Auth-
+    // only members have no EmDash user for its OAuth/token auth).
+    // Only the SHA-256 hash is stored; scope is read|write (the
+    // handler capability table still decides member/moderator/
+    // staff/owner per call); expiry + revocation are first-class.
+    for (const statement of [
+      `CREATE TABLE IF NOT EXISTS community_mcp_tokens (
+         id TEXT PRIMARY KEY, community_id TEXT NOT NULL,
+         person_id TEXT NOT NULL, label TEXT NOT NULL DEFAULT '',
+         token_hash TEXT NOT NULL UNIQUE, scope TEXT NOT NULL,
+         expires_at TEXT NOT NULL, revoked_at TEXT,
+         last_used_at TEXT, created_at TEXT NOT NULL)`,
+      "CREATE INDEX IF NOT EXISTS idx_mcp_tokens_person ON community_mcp_tokens (community_id, person_id, created_at)",
     ]) await db.prepare(statement).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",

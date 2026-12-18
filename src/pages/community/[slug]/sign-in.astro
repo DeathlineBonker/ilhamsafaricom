@@ -14,8 +14,9 @@ import { peekInviteCode } from "../../../../plugins/community/src/invites";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { REFERRAL_COOKIE } from "../../../../plugins/community/src/referral";
 import {
-  INTENT_COOKIE, decideLanding, decodeIntent, encodeIntent, hasIntent,
-  intentCookieOptions, intentFromParams, mergeIntent,
+  INTENT_COOKIE, decideLanding, decodeIntent, encodeIntent,
+  foldReferralCookie, hasIntent, intentCookieOptions,
+  intentFromParams, mergeIntent, referralCookieOptions,
 } from "../../../../plugins/community/src/intent";
 
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { snapshot: false, bundle: false, gate: false, cache: "private", headers: Astro.response.headers });
@@ -34,6 +35,19 @@ const emdashUser = Astro.locals.user; // EmDash door presence only (admin landin
 const viewer = Astro.locals.viewer;
 const personId = viewer?.personId ?? emdashUser?.id;
 if (personId) {
+  // Stage 5: the 30-minute intent may be long expired while the
+  // 30-day referral cookie still holds the invite. Fold it in
+  // BEFORE the auto-join below, or this door creates the
+  // membership unattributed and every later door sees "already a
+  // member". With ref present a non-member routes to /join for
+  // attribution; an existing member/staff simply drops the stale
+  // code (cookie deleted with the intent below). Anonymous visits
+  // deliberately do NOT fold: a plain sign-in page view must not
+  // slide the 30-day window forward forever.
+  const intent = foldReferralCookie(
+    mergeIntent(decodeIntent(Astro.cookies.get(INTENT_COOKIE)?.value),
+      intentFromParams(Astro.url.searchParams)),
+    Astro.cookies.get(REFERRAL_COOKIE)?.value);
   // Signed-in: no auth form. Sign-in IS joining: create the active
   // membership right here for a public, open community (private/
   // invite-only, raid-paused, left and banned stay gated in
@@ -62,6 +76,7 @@ if (personId) {
   if (landing === "/_emdash/admin" && !emdashUser)
     landing = `${COMMUNITY_PATH}/manage`;
   Astro.cookies.delete(INTENT_COOKIE, { path: "/" });
+  Astro.cookies.delete(REFERRAL_COOKIE, { path: "/" });
   return Astro.redirect(landing ?? COMMUNITY_PATH);
 }
 // Anonymous: which door does the card render? Flag on = Better Auth
@@ -78,10 +93,7 @@ if (hasIntent(intent)) {
   Astro.cookies.set(INTENT_COOKIE, encodeIntent(intent), intentCookieOptions(secure));
 }
 if (intent.ref) {
-  Astro.cookies.set(REFERRAL_COOKIE, intent.ref, {
-    path: "/", maxAge: 60 * 60 * 24 * 30,
-    httpOnly: true, sameSite: "lax", secure,
-  });
+  Astro.cookies.set(REFERRAL_COOKIE, intent.ref, referralCookieOptions(secure));
 }
 // A bogus invite fails here, before the auth form (throttled peek),
 // instead of after a full sign-in round trip.

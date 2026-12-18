@@ -375,9 +375,8 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     reason,
   }).strict(),
 
-  // P0-C: classroom admin reads (content:edit_any = Editor 40;
-  // drafts and lesson bodies are classroom-manager-only, handler
-  // re-checks classroom.manage).
+  // P0-C: classroom admin reads (drafts/lesson bodies are
+  // classroom-manager-only; handler checks classroom.manage).
   list_courses_admin: z.object({
     search: z.string().trim().max(120).optional(),
     q: z.string().trim().max(120).optional(),
@@ -509,60 +508,38 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
   }).strict(),
 };
 
-/** Route permission per write tool, matched to the handler promise.
- *  Host RBAC (verified @emdash-cms/auth rbac.ts): content:read =
- *  Subscriber (10, the ordinary member role), content:create =
- *  Contributor (20 = community staff threshold), content:edit_any =
- *  Editor (40 = classroom manager, Henry 2026-12-17), plugins:manage
- *  = Admin (50). Member writes therefore use content:read and the
- *  handler enforces active membership (same gate as the web);
- *  staff writes use content:create and the handler enforces staff;
- *  classroom tools use content:edit_any and the handler enforces
- *  classroom.manage (Editor+ or the owner person);
- *  preview_sensitive_action is content:read because an assigned
- *  moderator (member role) may ban/mute within §9.3 limits; the
- *  handler enforces the per-action capability row (broadcast
- *  staff+ only, grant/offer owner-only, owner gets the confirm
- *  token), while confirm_sensitive_action stays plugins:manage +
- *  owner handler gate. No approval queue exists (Kontrak H §3d):
- *  outside the connected person's role = rejected.
- *  Previously member tools required Contributor and staff tools
- *  Admin, so ordinary members/staff could never call them. */
-export const writePermissions: Record<WriteTool, string> = {
-  create_post: "content:read",
-  create_comment: "content:read",
-  toggle_like: "content:read",
-  rsvp_event: "content:read",
-  submit_quest: "content:read",
-  mark_lesson_done: "content:read",
-  update_email_preferences: "content:read",
-  moderate: "content:create",
-  pin_post: "content:create",
-  create_event: "content:create",
-  create_course: "content:edit_any",
-  create_quest: "content:create",
-  create_category: "content:create",
-  create_announcement_draft: "content:create",
-
-  list_courses_admin: "content:edit_any",
-  get_course_admin: "content:edit_any",
-  update_course: "content:edit_any",
-  set_course_gate: "content:edit_any",
-  set_lesson_gate: "content:edit_any",
-  create_module: "content:edit_any",
-  rename_module: "content:edit_any",
-  delete_module: "content:edit_any",
-  create_lesson: "content:edit_any",
-  update_lesson: "content:edit_any",
-  delete_lesson: "content:edit_any",
-  delete_course: "content:edit_any",
-  reorder_lessons: "content:edit_any",
-  move_lesson: "content:edit_any",
-  duplicate_course: "content:edit_any",
-  duplicate_lesson: "content:edit_any",
-  preview_sensitive_action: "content:read",
-  confirm_sensitive_action: "plugins:manage",
-};
+/** Route permission per write tool: content:read (Subscriber 10)
+ *  for EVERY community tool, handler capability is the authority.
+ *  Stage 5 host finding (verified in node_modules/emdash
+ *  src/mcp/server.ts + @emdash-cms/auth rbac.ts): the host gate is
+ *  only hasPermission({role: payload.userRole}, tool.permission) —
+ *  a numeric EmDash role. It cannot express this community's real
+ *  authority: an assigned moderator is a member (role 10) with
+ *  category rows, and the owner is an explicit person identity who
+ *  may hold any EmDash role (or, Better-Auth-only, no EmDash user
+ *  at all). The previous mapping (content:create staff /
+ *  content:edit_any classroom / plugins:manage confirm) therefore
+ *  blocked moderators and low-role owners at the host before the
+ *  handler's capability check could allow them. Lowering the host
+ *  floor to Subscriber lets the one capability table decide:
+ *  member tools require active membership, moderate requires
+ *  moderation.queue (moderator category enforced in the domain),
+ *  staff tools gate.view, classroom classroom.manage, sensitive
+ *  actions their per-action row, confirm the owner person. The
+ *  mcp:tools:community token scope is still required by the host.
+ *  Trade-off, stated plainly: a subscriber can now SEE staff tool
+ *  names/descriptions and attempt a call; outside their capability
+ *  the handler rejects it (never queued). Better-Auth-only members
+ *  still cannot use this host door at all (no EmDash user for its
+ *  OAuth/token auth) — their door is /api/community/mcp with a
+ *  personal token (src/mcp/access-token.ts + endpoint.ts), same
+ *  handlers, same capability checks. */
+export const writePermissions: Record<WriteTool, string> =
+  Object.fromEntries(
+    [...Object.keys(memberWriteHandlers), ...Object.keys(staffWriteHandlers),
+     ...Object.keys(staffReadHandlers), ...Object.keys(classroomWriteHandlers),
+     ...Object.keys(sensitiveHandlers)].map((t) => [t, "content:read"]),
+  ) as Record<WriteTool, string>;
 
 /** destructive per EmDash docs: publish / hide / charge-class actions
  *  are true; reversible member actions, pin, category, and the
@@ -621,7 +598,7 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   update_email_preferences:
     "Update the signed-in member's own email preferences (announcements, quests, events, comments, level_up, welcome, email_all master switch, category_subs). Admin alert keys apply to staff only.",
   moderate:
-    "Staff moderation: approve, hide, dismiss reports on, or restore a post/comment, or trust a member (target_type member, approves their queued content). Same category scope and audit as Manage.",
+    "Moderation: approve, hide, dismiss reports on, or restore a post/comment, or trust a member (target_type member, approves their queued content). Staff/owner act globally; assigned moderators only inside their category (global moderators everywhere). Same category scope and audit as Manage.",
   pin_post:
     "Staff: pin (default) or unpin (pinned=false) a published post. At most 3 pinned posts.",
   create_event:
@@ -687,4 +664,66 @@ export function writeRoutes() {
 
 export function writeTools() {
   return makeTools(writeHandlers, writeSchemas, WRITE_DESCRIPTIONS, writeDestructive);
+}
+
+// ---------- One registry for both MCP doors ----------
+// EmDash host door (plugin routes above) and the community token
+// door (/api/community/mcp, for Better-Auth-only members the host
+// cannot authenticate) dispatch the SAME handlers with the SAME
+// schemas; only caller resolution differs.
+
+export interface CommunityTool {
+  name: string;
+  description: string;
+  input: z.ZodTypeAny;
+  destructive: boolean;
+  /** Read tools: member reads + classroom-manager admin reads.
+   *  A read-scoped personal token may call only these. */
+  readOnly: boolean;
+  handler: Handler;
+}
+
+export function communityTools(): CommunityTool[] {
+  const readNames = new Set([
+    ...Object.keys(memberReadHandlers), ...Object.keys(staffReadHandlers),
+  ]);
+  const all: Record<string, Handler> = {
+    ...(memberReadHandlers as Record<string, Handler>), ...writeHandlers,
+  };
+  const schemas: Record<string, z.ZodTypeAny> = {
+    ...memberReadSchemas, ...writeSchemas,
+  };
+  const descriptions: Record<string, string> = {
+    ...DESCRIPTIONS, ...WRITE_DESCRIPTIONS,
+  };
+  const destructive: Record<string, boolean> = {
+    ...readDestructive, ...writeDestructive,
+  };
+  return Object.keys(all).map((name) => ({
+    name,
+    description: descriptions[name],
+    input: schemas[name],
+    destructive: !!destructive[name],
+    readOnly: readNames.has(name),
+    handler: all[name],
+  }));
+}
+
+/** Dispatch one tool for an already-resolved caller. Unknown tool
+ *  and invalid input are error envelopes, never throws. */
+export async function callCommunityTool(
+  caller: Awaited<ReturnType<typeof resolveCaller>>,
+  name: string, input: unknown, ctx: any,
+): Promise<Record<string, unknown>> {
+  const tool = communityTools().find((t) => t.name === name);
+  if (!tool)
+    return { ok: false, error: "NOT_FOUND", message: `Unknown tool: ${name}` };
+  try {
+    const parsed = tool.input.parse(input ?? {});
+    const out = await tool.handler(caller, parsed, ctx);
+    return (out && typeof out === "object")
+      ? out as Record<string, unknown> : { ok: true, result: out };
+  } catch (e) {
+    return errorResult(e);
+  }
 }

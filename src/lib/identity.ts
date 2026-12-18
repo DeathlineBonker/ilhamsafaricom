@@ -187,7 +187,7 @@ export interface MemberSnapshot {
 }
 
 export async function memberSnapshot(
-	locals: { user?: EmDashIdentity | null; viewer?: ResolvedPerson | null } | null | undefined,
+	locals: { user?: EmDashIdentity | null; viewer?: ResolvedPerson | null; referralCode?: string } | null | undefined,
 	community: { id: string; owner_user_id?: string | null },
 	opts: { readOnly?: boolean } = {},
 ): Promise<MemberSnapshot> {
@@ -202,7 +202,7 @@ export async function memberSnapshot(
 }
 
 async function loadMemberSnapshot(
-	locals: { user?: EmDashIdentity | null; viewer?: ResolvedPerson | null } | null | undefined,
+	locals: { user?: EmDashIdentity | null; viewer?: ResolvedPerson | null; referralCode?: string } | null | undefined,
 	community: { id: string; owner_user_id?: string | null },
 	opts: { readOnly?: boolean } = {},
 ): Promise<MemberSnapshot> {
@@ -225,6 +225,22 @@ async function loadMemberSnapshot(
 			store.claimOwnerIfUnset(community.id, user, gate),
 		]);
 		status = await store.joinCommunity(community.id, user, {}, gate);
+		// Stage 5: this snapshot IS an auto-join door — a signed-in
+		// friend landing on any community surface becomes a member
+		// here without passing /join. Attribute from the 30-day
+		// referral cookie (middleware -> locals) when, and only
+		// when, this request created the membership; otherwise the
+		// expired 30-minute intent would lose the referral forever
+		// ("already a member" at every later door). Pending only:
+		// reward waits for their first paid order. Best-effort.
+		if (locals?.referralCode && gate.status === null && status === "active") {
+			const { recordReferralOnAutoJoin } = await import(
+				"../../plugins/community/src/referral");
+			await recordReferralOnAutoJoin({
+				code: locals.referralCode, userId: user.id,
+				preStatus: gate.status, postStatus: status,
+			}).catch(() => false);
+		}
 	}
 	return {
 		user,

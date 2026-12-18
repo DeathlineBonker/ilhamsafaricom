@@ -77,7 +77,10 @@ describe("mcp role: capability table is the permission", () => {
     expect(s).toContain("Nothing is queued for approval.");
     expect(s.match(/assertOwnerCaller\(c\)/g)).toHaveLength(1);
     expect(writePermissions.preview_sensitive_action).toBe("content:read");
-    expect(writePermissions.confirm_sensitive_action).toBe("plugins:manage");
+    // Stage 5: host floor is Subscriber for both; the handler
+    // capability (per-action row / owner person) decides, so a
+    // moderator and a low-role owner are no longer host-blocked.
+    expect(writePermissions.confirm_sensitive_action).toBe("content:read");
   });
 
   test("confirm-token: destructive-owner only, single-use, 10 minutes", () => {

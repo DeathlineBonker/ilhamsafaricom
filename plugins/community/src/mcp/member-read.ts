@@ -446,7 +446,7 @@ export const memberReadHandlers = {
 export type MemberReadTool = keyof typeof memberReadHandlers;
 
 // ---------- P0-C: classroom admin reads ----------
-// Registered with the write tools (content:edit_any route permission)
+// Registered with the write tools; handler enforces classroom.manage
 // because drafts + lesson bodies/video are classroom-manager-only
 // (Editor >=40 / owner); the handler re-checks classroom.manage.
 // Identity is only ctx.user (resolveCaller).
