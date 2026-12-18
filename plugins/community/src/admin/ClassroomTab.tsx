@@ -280,6 +280,10 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     try {
       setError("");
       const out = await call<any>("classroom", body);
+      // Stage 8 slice 1: an { ok: false } answer is a failure, not a
+      // save — never toast success for it.
+      if (out && typeof out === "object" && out.ok === false)
+        throw new Error(out.error || "Action failed — nothing was saved.");
       if (msg) notify(msg);
       invalidateCache("courses:");
       // Parallel reloads (Stage 8 perf): list + detail together.

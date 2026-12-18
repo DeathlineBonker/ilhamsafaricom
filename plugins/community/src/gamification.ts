@@ -24,11 +24,10 @@ import {
 // levelForPoints (rules.ts, pure) is the single level source; re-exported
 // here so gamification surfaces import level math from one door.
 export { levelForPoints, levelProgress, levelTitle, pointsToNextLevel } from "./rules";
-import { assertActiveMember, currentOwnerId, getDb } from "./store";
+import { assertActiveMember, currentOwnerId, getDb, getLevelConfig } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
 import { notify } from "./notifications";
 import { sharedCached } from "./shared-cache";
-import { LEVEL_THRESHOLDS } from "./rules";
 import { mentionNamesRecord } from "./member-mentions";
 
 const now = () => new Date().toISOString();
@@ -48,8 +47,9 @@ export async function awardPoints(
     await db.prepare(
       "UPDATE community_memberships SET points_total = points_total + ? WHERE community_id = ? AND user_id = ?",
     ).bind(points, COMMUNITY_ID, userId).run();
-    const oldLevel = levelForPoints(before?.points_total ?? 0);
-    const newLevel = levelForPoints((before?.points_total ?? 0) + points);
+    const levelConfig = await getLevelConfig();
+    const oldLevel = levelForPoints(before?.points_total ?? 0, levelConfig);
+    const newLevel = levelForPoints((before?.points_total ?? 0) + points, levelConfig);
     if (newLevel > oldLevel) {
       await notify(userId, "system", "level_up",
         `You reached Level ${newLevel}. Level-gated content is now open.`, `${COMMUNITY_PATH}/leaderboard`).catch(() => {});
@@ -431,17 +431,19 @@ export async function reviewSubmission(
 }
 
 /** % of active members at each level 1-9 (Skool ladder). Kontrak B:
- *  bucketed in SQL by LEVEL_THRESHOLDS (one row per level) instead
- *  of reading every member's points into JS; shared-cached 300s. */
+ *  bucketed in SQL by the owner's level thresholds (one row per
+ *  level) instead of reading every member's points into JS;
+ *  shared-cached 300s, purged by updateCommunity on config save. */
 export async function levelDistribution(
   dbOverride?: Awaited<ReturnType<typeof getDb>>,
 ): Promise<number[]> {
   const load = async () => {
     const db = dbOverride ?? (await getDb());
-    const bucket = LEVEL_THRESHOLDS.map((t, i) =>
-      i === 0 ? `WHEN points_total < ${LEVEL_THRESHOLDS[1]} THEN 1`
-        : i === LEVEL_THRESHOLDS.length - 1 ? `ELSE ${i + 1}`
-        : `WHEN points_total < ${LEVEL_THRESHOLDS[i + 1]} THEN ${i + 1}`,
+    const thresholds = (await getLevelConfig(dbOverride)).thresholds;
+    const bucket = thresholds.map((t, i) =>
+      i === 0 ? `WHEN points_total < ${thresholds[1]} THEN 1`
+        : i === thresholds.length - 1 ? `ELSE ${i + 1}`
+        : `WHEN points_total < ${thresholds[i + 1]} THEN ${i + 1}`,
     ).join(" ");
     const rows = await db.prepare(
       `SELECT (CASE ${bucket} END) AS level, COUNT(*) AS n
@@ -463,12 +465,13 @@ export async function levelDistribution(
 /** Viewer level + XP from the points_total aggregate (same source the
  *  gate context trusts). Non-members read as Level 1, 0 points. */
 export async function memberLevel(userId: string | null) {
-  if (!userId) return levelProgress(0);
+  const levelConfig = await getLevelConfig();
+  if (!userId) return levelProgress(0, levelConfig);
   const db = await getDb();
   const row = await db.prepare(
     "SELECT points_total FROM community_memberships WHERE community_id = ? AND user_id = ? AND status = 'active'",
   ).bind(COMMUNITY_ID, userId).first<{ points_total: number }>();
-  return levelProgress(row?.points_total ?? 0);
+  return levelProgress(row?.points_total ?? 0, levelConfig);
 }
 
 /** What each level unlocks: published content whose gate opens at that

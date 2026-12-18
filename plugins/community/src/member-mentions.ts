@@ -12,7 +12,7 @@ import {
   type PortableText,
 } from "./portable";
 import { levelForPoints } from "./rules";
-import { assertActiveMember, chunkBinds, getDb } from "./store";
+import { assertActiveMember, chunkBinds, getDb, getLevelConfig } from "./store";
 import { notify } from "./notifications";
 
 export interface MemberSearchResult {
@@ -43,7 +43,7 @@ export async function searchMembers(
   const db = await getDb();
   const like = `%${escapeLike(query)}%`;
   const prefix = `${escapeLike(query)}%`;
-  const rows = await db.prepare(
+  const [rows, levelConfig] = await Promise.all([db.prepare(
     `SELECT m.user_id AS id, p.display_name AS name,
             COALESCE(p.avatar_url, '') AS avatar_url,
             COALESCE(m.points_total, 0) AS points
@@ -58,12 +58,12 @@ export async function searchMembers(
                points DESC, p.display_name ASC
       LIMIT ?`,
   ).bind(COMMUNITY_ID, actor.id, query, like, query, prefix, MEMBER_SEARCH_LIMIT)
-    .all<{ id: string; name: string; avatar_url: string; points: number }>();
+    .all<{ id: string; name: string; avatar_url: string; points: number }>(), getLevelConfig()]);
   return (rows.results ?? []).map((r) => ({
     id: r.id,
     name: r.name,
     avatar_url: r.avatar_url,
-    level: levelForPoints(r.points ?? 0),
+    level: levelForPoints(r.points ?? 0, levelConfig),
   }));
 }
 

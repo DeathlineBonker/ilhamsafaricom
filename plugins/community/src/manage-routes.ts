@@ -140,6 +140,25 @@ export class ManageRouteError extends Error {
   }
 }
 
+/** Stage 8 slice 1 (Manage jujur): a known mutation missing its
+ *  required fields is an honest error, never a fallthrough to the
+ *  list/read answer that the UI would toast as "saved". Read/list
+ *  actions stay explicit per route below. */
+function requireManageFields(body: any, action: string, fields: string[]): void {
+  const missing = fields.filter((f) => {
+    const v = body?.[f];
+    return v === undefined || v === null || v === ""
+      || (Array.isArray(v) && v.length === 0);
+  });
+  if (missing.length)
+    throw new ManageRouteError(400,
+      `Missing required field(s) for ${action}: ${missing.join(", ")}. Nothing was saved.`);
+}
+function unknownManageAction(route: string, action: unknown): never {
+  throw new ManageRouteError(400,
+    `Unknown ${route} action: ${String(action ?? "(none)")}. Nothing was saved.`);
+}
+
 export type ManageAccess = "moderator" | "staff" | "classroom";
 
 export interface ManageRouteDef {
@@ -383,6 +402,12 @@ export async function handleManageRoute(
       // additionally keeps its plugins:manage host permission.
       const actorId = user.id;
       const reason = String(body.reason ?? "");
+      const overviewAction = body.action === undefined ? "" : String(body.action);
+      if (!["", "email-status", "email-requeue", "cleanup-orphans",
+        "reviews", "review-status", "log"].includes(overviewAction))
+        unknownManageAction("overview", body.action);
+      if (overviewAction === "review-status")
+        requireManageFields(body, "review-status", ["id", "status"]);
       // Slice B status outbox owner (kontrak tulang §3.5/§3.6):
       // pending/sent/failed/stale per outbox, umur tertua, drain
       // terakhir, cron terdaftar, daftar persis gerbang §8 sebelum
@@ -464,6 +489,8 @@ export async function handleManageRoute(
     }
     case MODERATION_ROUTE: {
       if (!isModeratorActor(actor)) throw new Error("Moderators only.");
+      if (body.action !== undefined && body.action !== "hidden")
+        unknownManageAction("moderation", body.action);
       const f = await feed();
       return body.action === "hidden"
         ? f.hiddenContent(Number(body.page ?? 1) || 1, actor)
@@ -474,6 +501,11 @@ export async function handleManageRoute(
       const f = await feed();
       const actorId = user.id;
       if (!isModeratorActor(actor)) throw new Error("Moderators only.");
+      if (i.action === "signal-dismiss") requireManageFields(i, i.action, ["target_id"]);
+      else if (i.action === "bulk-approve" || i.action === "bulk-hide")
+        requireManageFields(i, i.action, ["items"]);
+      else if (i.action !== "hidden")
+        requireManageFields(i, i.action, ["target_type", "target_id"]);
       if (i.action === "hidden") return f.hiddenContent(i.page ?? 1, actor);
       if (i.action === "signal-dismiss" && i.target_id) {
         // Identity evidence is staff/global-moderator territory:
@@ -486,10 +518,8 @@ export async function handleManageRoute(
       if ((i.action === "bulk-approve" || i.action === "bulk-hide") && i.items?.length)
         return f.moderateBulk(i.action === "bulk-approve" ? "approve" : "hide", i.items, actorId,
           { reason: i.reason, actorContext: actor });
-      if (i.target_type && i.target_id)
-        return f.moderate(i.action as never, i.target_type, i.target_id, actorId,
-          { reason: i.reason, actorContext: actor });
-      return { count: 0 };
+      return f.moderate(i.action as never, i.target_type, i.target_id, actorId,
+        { reason: i.reason, actorContext: actor });
     }
     case TIERS_ROUTE: {
       const i = body;
@@ -498,6 +528,21 @@ export async function handleManageRoute(
       const isOwner = actor.isOwner;
       if ((i.action === "update" || i.action === "offer-upsert" || i.action === "offer-delete" || i.action === "assign" || i.action === "revoke-tier" || i.action === "override" || i.action === "revoke") && !isOwner)
         throw new Error("Only the community owner can change billing/plans");
+      if (i.action === "update") requireManageFields(i, i.action, ["slot"]);
+      else if (i.action === "offer-upsert") {
+        requireManageFields(i, i.action, ["slot", "price_idr"]);
+        if (i.price_idr <= 0)
+          throw new ManageRouteError(400,
+            "Offer price must be above Rp0 — deactivate the offer instead. Nothing was saved.");
+      }
+      else if (i.action === "offer-delete") requireManageFields(i, i.action, ["offer_id"]);
+      else if (i.action === "revoke-tier") requireManageFields(i, i.action, ["user_id"]);
+      else if (i.action === "assign") requireManageFields(i, i.action, ["slot", "user_id"]);
+      else if (i.action === "override" || i.action === "revoke")
+        requireManageFields(i, i.action, ["user_id", "resource_type", "resource_id"]);
+      else if (i.action !== "list") unknownManageAction("tiers", i.action);
+      if (i.action === "list")
+        return { tiers: await t.listTiers(), offers: await t.listOffers() };
       if (i.action === "offer-upsert" && i.slot && i.price_idr !== undefined) {
         // Offer duration is explicit: days or null (lifetime offer).
         if (i.duration_days === undefined)
@@ -515,14 +560,25 @@ export async function handleManageRoute(
           throw new Error("Choose an access duration (30 days, 365 days, or lifetime).");
         return t.assignTier(i.user_id, i.slot, i.duration_days ?? null, actorId, i.mode ?? "scheduled", String((i as any).reason ?? ""));
       }
-      if ((i.action === "override" || i.action === "revoke") && i.user_id && i.resource_type && i.resource_id)
+      if (i.action === "override" || i.action === "revoke")
         return t.setOverride(i.user_id, i.resource_type, i.resource_id, i.action === "override", user.id, String((i as any).reason ?? ""));
-      return { tiers: await t.listTiers(), offers: await t.listOffers() };
+      return unknownManageAction("tiers", i.action);
     }
     case INVITES_ROUTE: {
       const i = body;
       const inv = await invites();
       const actorId = user.id;
+      // Authorization before field validation (paid invite = owner).
+      if ((i.action === "create" || i.action === "email")
+        && i.tier && i.tier !== "standard" && !actor.isOwner)
+        throw new Error("Only the community owner can invite with paid access.");
+      if (i.action === "revoke" || i.action === "resend")
+        requireManageFields(i, i.action, ["id"]);
+      else if (i.action === "bulk-revoke") requireManageFields(i, i.action, ["ids"]);
+      else if (i.action === "email") requireManageFields(i, i.action, ["email"]);
+      else if (i.action !== "list" && i.action !== "create")
+        unknownManageAction("invites", i.action);
+      if (i.action === "list") return inv.listInvites(i);
       if (i.action === "revoke" && i.id) {
         const out = await inv.revokeInvite(i.id);
         await (await members()).logAdmin(actorId, "invite.revoke", i.id, "", String((i as any).reason ?? ""));
@@ -549,10 +605,6 @@ export async function handleManageRoute(
         return { ok: true };
       }
       if (i.action === "create" || i.action === "email") {
-        // A paid-tier invite grants paid access for free: same
-        // money authority as granting a tier (owner only).
-        if (i.tier && i.tier !== "standard" && !actor.isOwner)
-          throw new Error("Only the community owner can invite with paid access.");
         const created = await inv.createInvite({
           tier: i.tier ?? "standard",
           email: i.action === "email" ? i.email : undefined,
@@ -582,11 +634,34 @@ export async function handleManageRoute(
           `${created.tier} max_uses=${created.max_uses}`, String((i as any).reason ?? ""));
         return inv.listInvites();
       }
-      return inv.listInvites(i);
+      return unknownManageAction("invites", i.action);
     }
     case CLASSROOM_ROUTE: {
       const i = body;
       const c = await classroom();
+      // Authorization before field validation (gate.set = owner).
+      if (i.action === "gate.set" && !canSetGate(actor))
+        throw new Error("Only the community owner can set access gates.");
+      const classroomFields: Record<string, string[]> = {
+        "get-course": ["course_id"], "create-course": ["title"],
+        "update-course": ["course_id", "title"], "delete-course": ["course_id"],
+        "bulk-courses": ["ids", "bulk_action"],
+        "duplicate-course": ["course_id"], "duplicate-lesson": ["lesson_id"],
+        "gate.set": ["target", "target_id"],
+        "move-lesson-module": ["lesson_id"],
+        "rename-module": ["module_id", "title"], "delete-module": ["module_id"],
+        "reorder": ["target", "target_id"],
+        "create-lesson": ["course_id", "title"], "delete-lesson": ["lesson_id"],
+        "create-module": ["course_id", "title"],
+        "list-modules": ["course_id"], "list-lessons": ["course_id"],
+        "update-lesson": ["lesson_id", "title"],
+      };
+      if (i.action in classroomFields) {
+        requireManageFields(i, i.action, classroomFields[i.action]);
+        if (i.action === "reorder" && !i.direction && i.before_id === undefined)
+          requireManageFields(i, i.action, ["direction"]);
+      } else if (i.action !== "list-admin" && i.action !== "resource-search")
+        unknownManageAction("classroom", i.action);
       if (i.action === "list-admin")
         return c.listCoursesAdminPage({ search: i.search, status: i.status, tier: i.tier, page: i.page, page_size: i.page_size });
       if (i.action === "get-course" && i.course_id) return c.getCourseAdmin(i.course_id);
@@ -628,8 +703,6 @@ export async function handleManageRoute(
         return out;
       }
       if (i.action === "gate.set" && i.target && i.target_id) {
-        // Owner only (capability truth in admin-team.ts).
-        if (!canSetGate(actor)) throw new Error("Only the community owner can set access gates.");
         const out = await c.setGate(i.target, i.target_id,
           { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_mode: i.gate_mode },
           i.apply_to_children === true);
@@ -687,11 +760,16 @@ export async function handleManageRoute(
         await (await members()).logAdmin(user.id, "lesson.update", i.lesson_id, i.title, String((i as any).reason ?? ""));
         return { id: i.lesson_id };
       }
-      return { ok: false };
+      return unknownManageAction("classroom", i.action);
     }
     case EVENTS_ROUTE: {
       const i = body;
       const e = await events();
+      if (i.action === "create") requireManageFields(i, i.action, ["title"]);
+      else if (i.action === "update") requireManageFields(i, i.action, ["id", "title"]);
+      else if (i.action === "delete") requireManageFields(i, i.action, ["id"]);
+      else if (i.action !== "list") unknownManageAction("events", i.action);
+      if (i.action === "list") return e.listEventsAdmin();
       const actorId = user.id;
       if (i.action === "create" || i.action === "update") {
         // Staff edit content; changing who can access is owner-only.
@@ -719,11 +797,17 @@ export async function handleManageRoute(
         await (await members()).logAdmin(actorId, "event.delete", i.id, "", String((i as any).reason ?? ""));
         return out;
       }
-      return e.listEventsAdmin();
+      return unknownManageAction("events", i.action);
     }
     case QUESTS_ROUTE: {
       const i = body;
       const g = await gamification();
+      if (i.action === "create") requireManageFields(i, i.action, ["title"]);
+      else if (i.action === "update") requireManageFields(i, i.action, ["id", "title"]);
+      else if (i.action === "delete") requireManageFields(i, i.action, ["id"]);
+      else if (i.action === "review")
+        requireManageFields(i, i.action, ["submission_id", "decision"]);
+      else if (i.action !== "list") unknownManageAction("quests", i.action);
       const actorId = user.id;
       if (i.action === "create" || i.action === "update") {
         const gateTier = i.gate_tier ?? "member";
@@ -755,10 +839,13 @@ export async function handleManageRoute(
         await (await members()).logAdmin(actorId, `quest.${i.decision}`, i.submission_id, i.review_note ?? "", String((i as any).reason ?? i.review_note ?? ""));
         return out;
       }
-      const [quests, submissions] = await Promise.all([
-        g.listQuestsAdmin(), g.listSubmissions("pending"),
-      ]);
-      return { quests, submissions };
+      if (i.action === "list") {
+        const [quests, submissions] = await Promise.all([
+          g.listQuestsAdmin(), g.listSubmissions("pending"),
+        ]);
+        return { quests, submissions };
+      }
+      return unknownManageAction("quests", i.action);
     }
     case MEMBERS_ROUTE: {
       const i = body;
@@ -766,6 +853,28 @@ export async function handleManageRoute(
       const at = await adminTeam();
       const actorId = user.id;
       if (!isModeratorActor(actor)) throw new Error("Staff and moderators only.");
+      // Authorization before field validation (bulk tier = owner).
+      if (i.action === "bulk" && i.bulk_action === "tier" && !actor.isOwner)
+        throw new Error("Only the community owner can grant or revoke tiers");
+      if (i.action === "detail" || i.action === "transfer-owner")
+        requireManageFields(i, i.action, ["user_id"]);
+      else if (i.action === "moderator")
+        requireManageFields(i, i.action, ["user_id", "assign"]);
+      else if (i.action === "sanction")
+        requireManageFields(i, i.action, ["user_id", "sanction_kind"]);
+      else if (i.action === "sanction-lift")
+        requireManageFields(i, i.action, ["sanction_id"]);
+      else if (i.action === "trusted")
+        requireManageFields(i, i.action, ["user_id", "trusted"]);
+      else if (i.action === "status")
+        requireManageFields(i, i.action, ["user_id", "status"]);
+      else if (i.action === "bulk") {
+        requireManageFields(i, i.action, ["bulk_action"]);
+        if (!i.all_filtered) requireManageFields(i, i.action, ["ids"]);
+      }
+      else if (i.action !== "list" && i.action !== "moderators"
+        && i.action !== "export")
+        unknownManageAction("members", i.action);
       // Assigned moderators act on names, not emails: PII stays staff+.
       const redact = !isStaffActor(actor);
       if (i.action === "detail" && i.user_id) {
@@ -803,10 +912,9 @@ export async function handleManageRoute(
           throw new Error("Member export contains emails and is owner/admin only.");
         return m.exportMembers(i, actorId, i.reason ?? "");
       }
-      if (i.action === "bulk" && i.bulk_action === "tier" && !actor.isOwner)
-        throw new Error("Only the community owner can grant or revoke tiers");
       if (i.action === "bulk" && i.bulk_action)
         return m.bulkMembers(actorId, { ids: i.ids, allFiltered: i.all_filtered, query: { ...i, search_email: !redact }, action: i.bulk_action, slot: i.slot, durationDays: i.duration_days, hideContent: i.hide_content, reason: i.reason, banDays: i.ban_days, actorContext: actor });
+      if (i.action !== "list") return unknownManageAction("members", i.action);
       const list = await m.listMembers({ ...i, search_email: !redact });
       return redact ? { ...list, members: list.members.map((r) => ({ ...r, email: "" })) } : list;
     }
@@ -815,8 +923,12 @@ export async function handleManageRoute(
       const r = await resources();
       const actorId = user.id;
       if (!canViewGates(actor)) throw new Error("Only staff can view access gates.");
+      // Authorization before field validation (gate set = owner).
       if ((i.action === "set" || i.action === "bulk-set") && !canSetGate(actor))
         throw new Error("Only the community owner can set access gates.");
+      if (i.action === "set") requireManageFields(i, i.action, ["kind", "id"]);
+      else if (i.action === "bulk-set") requireManageFields(i, i.action, ["items"]);
+      else if (i.action !== "list") unknownManageAction("resources", i.action);
       if (i.action === "set" && i.kind && i.id) {
         await r.setResourceGate(i.kind, i.id,
           { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only }, actorId, String((i as any).reason ?? ""));
@@ -827,27 +939,37 @@ export async function handleManageRoute(
           { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only }, actorId, String((i as any).reason ?? ""));
         return { ...out, ...(await r.listResources()) };
       }
-      return r.listResources();
+      if (i.action === "list") return r.listResources();
+      return unknownManageAction("resources", i.action);
     }
     case CATEGORIES_ROUTE: {
       const i = body;
       const f = await feed();
       const actorId = user.id;
       const reason = String((i as any).reason ?? "");
+      // Authorization before field validation: explicitly setting ANY
+      // gate on create — including gate_tier='free' (public) — is
+      // owner-only (Kontrak D §9.1). No gate fields = staff create.
+      if (i.action === "create"
+        && (i.gate_tier || (i.gate_level ?? 0) !== 0 || i.gate_read_only)
+        && !canSetGate(actor))
+        throw new Error("Only the community owner can set access gates.");
+      if (i.action === "create") requireManageFields(i, i.action, ["label"]);
+      else if (i.action === "rename") requireManageFields(i, i.action, ["id", "label"]);
+      else if (i.action === "reorder") requireManageFields(i, i.action, ["id", "direction"]);
+      else if (i.action === "delete") requireManageFields(i, i.action, ["id"]);
+      else if (i.action === "slowmode")
+        requireManageFields(i, i.action, ["id", "slowmode_seconds"]);
+      else if (i.action !== "list") unknownManageAction("categories", i.action);
       if (i.action === "create" && i.label) {
-        // Kontrak D §9.1: explicitly setting ANY gate on create —
-        // including gate_tier='free' (public) — is owner-only.
-        // No gate fields at all keeps the staff create door + the
-        // system default.
-        if ((i.gate_tier || (i.gate_level ?? 0) !== 0 || i.gate_read_only) && !canSetGate(actor))
-          throw new Error("Only the community owner can set access gates.");
         return f.createCategory(i.label, { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only }, actorId, reason);
       }
       if (i.action === "rename" && i.id && i.label) return f.renameCategory(i.id, i.label, actorId, reason);
       if (i.action === "reorder" && i.id && i.direction) return f.reorderCategory(i.id, i.direction, actorId, reason);
       if (i.action === "delete" && i.id) return f.deleteCategory(i.id, actorId, reason);
       if (i.action === "slowmode" && i.id) return f.setCategorySlowmode(i.id, i.slowmode_seconds ?? 0, actorId, reason);
-      return f.listCategories();
+      if (i.action === "list") return f.listCategories();
+      return unknownManageAction("categories", i.action);
     }
   }
 }

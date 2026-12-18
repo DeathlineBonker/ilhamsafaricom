@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { call } from "./api";
 import { MediaPicker } from "./MediaPicker";
 import { WysiwygField } from "./WysiwygField";
-import { POSTING_GATES, type Category, type CommunitySummary, type PostingGate } from "../rules";
+import { POSTING_GATES, parseLevelConfig, validateLevelConfig, type Category, type CommunitySummary, type LevelConfig, type PostingGate } from "../rules";
 import { dryRunPreview, parseDomainList } from "../automod";
 import { Badge, EmptyState, Row, SectionHeader, useConfirm } from "./ui";
 
@@ -39,6 +39,9 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   // Gate Stage 3: level gates, saved immediately per tap (0 = off).
   const [levelGates, setLevelGates] = useState({ post: 0, comment: 0, leaderboard: 0 });
   const [gateBusy, setGateBusy] = useState("");
+  // Stage 8 slice 2: owner level names/thresholds, explicit save.
+  const [levels, setLevels] = useState<LevelConfig>(() => parseLevelConfig(null));
+  const [levelsBusy, setLevelsBusy] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [newCategory, setNewCategory] = useState("");
   const [busy, setBusy] = useState(false);
@@ -56,7 +59,8 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     name !== summary.community.name || description !== summary.community.description || descriptionPt !== (summary.community.description_pt ?? "") ||
     visibility !== summary.community.visibility || coverUrl !== summary.community.cover_url ||
     joinMode !== summary.community.join_mode || quotas.standard !== (summary.community.quota_standard ?? 0) || quotas.premium !== (summary.community.quota_premium ?? 0) || quotas.vip !== (summary.community.quota_vip ?? 0) || referralEnabled !== (summary.community.referral_enabled !== 0) || referralDays !== (summary.community.referral_reward_days ?? 30) || watchedWords !== (summary.community.watched_words ?? "") || automodEnabled !== (summary.community.automod_enabled !== 0) || blockedDomains !== (summary.community.automod_blocked_domains ?? "") || holdShorteners !== (summary.community.automod_hold_shorteners !== 0) || mentionLimit !== (summary.community.automod_mention_limit ?? 5) || broadcastHours !== (summary.community.broadcast_min_interval_hours ?? 72) ||
-    postingGate !== (summary.community.posting_gate ?? "first-post") || raidMode !== (summary.community.raid_mode === 1)
+    postingGate !== (summary.community.posting_gate ?? "first-post") || raidMode !== (summary.community.raid_mode === 1) ||
+    JSON.stringify(levels) !== JSON.stringify(parseLevelConfig(summary.community.level_config))
   );
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
@@ -88,6 +92,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         comment: data.community.comment_min_level ?? 0,
         leaderboard: data.community.leaderboard_min_level ?? 0,
       });
+      setLevels(parseLevelConfig(data.community.level_config));
     };
     if (shellSummary) apply(shellSummary);
     else void call<CommunitySummary>("summary", {}).then(apply)
@@ -115,6 +120,30 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       setLevelGates(prev);
       setError(e instanceof Error ? e.message : "Could not save level gate.");
     } finally { setGateBusy(""); }
+  };
+
+  const levelsCheck = validateLevelConfig(levels);
+  const levelsDirty = !!summary
+    && JSON.stringify(levels) !== JSON.stringify(parseLevelConfig(summary.community.level_config));
+  const saveLevels = async () => {
+    if (!summary || levelsBusy) return;
+    if (!levelsCheck.ok) { setError(levelsCheck.error); return; }
+    setLevelsBusy(true);
+    setError("");
+    try {
+      // Saved name/description ride along so unsaved edits above are
+      // never silently persisted by this save (same rule as level gates).
+      const data = await call<CommunitySummary>("update", {
+        name: summary.community.name, description: summary.community.description,
+        description_pt: summary.community.description_pt ?? "",
+        level_config: levelsCheck.config,
+      });
+      setSummary((cur) => cur ? { ...cur, community: data.community } : cur);
+      setLevels(parseLevelConfig(data.community.level_config));
+      notify("Levels saved — names and thresholds apply everywhere now.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save levels.");
+    } finally { setLevelsBusy(false); }
   };
 
   const save = async () => {
@@ -321,6 +350,32 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
             </span>
           </div>
         ))}
+      </div>
+
+      <div className="cm-card">
+        <SectionHeader title={<>Levels{levelsDirty && <> <Badge variant="gold">Unsaved</Badge></>}</>} />
+        <p className="cm-muted">Name and points needed for each level. Level 1 always starts at 0. Thresholds must rise level by level. Saving applies everywhere at once — leaderboard, gates, profiles — and members re-level immediately, with no notification spam. Owner-only.</p>
+        {levels.titles.map((title, i) => (
+          <div className="cm-form-grid" key={i}>
+            <div className="cm-field"><label>Level {i + 1} name</label>
+              <input value={title} maxLength={40} disabled={!isOwner}
+                aria-label={`Level ${i + 1} name`}
+                onChange={(e) => setLevels((cur) => ({ ...cur, titles: cur.titles.map((t, j) => j === i ? e.target.value : t) }))} /></div>
+            <div className="cm-field"><label>Points to reach Level {i + 1}</label>
+              <input type="number" min={0} step={1} inputMode="numeric"
+                value={levels.thresholds[i]} disabled={!isOwner || i === 0}
+                aria-label={`Points to reach Level ${i + 1}`}
+                onChange={(e) => setLevels((cur) => ({ ...cur, thresholds: cur.thresholds.map((t, j) => j === i ? Math.floor(Number(e.target.value) || 0) : t) }))} /></div>
+          </div>
+        ))}
+        {!levelsCheck.ok && <p className="cm-error">{levelsCheck.error}</p>}
+        {!isOwner && <p className="cm-muted">Only the community owner can change level names and thresholds.</p>}
+        <div className="cm-actions">
+          <button type="button" disabled={!isOwner || levelsBusy || !summary || !levelsCheck.ok}
+            onClick={() => void saveLevels()}>
+            {levelsBusy ? "Saving…" : "Save levels"}
+          </button>
+        </div>
       </div>
 
       <div className="cm-card">

@@ -69,12 +69,20 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, conf
         ...(nextSeller ? { seller: nextSeller } : {}),
         ...(nextSearch.trim() ? { search: nextSearch.trim() } : {}),
       });
+    setError("");
     setOrders(data.orders);
     setPermissions(data.permissions);
     if (data.sellers) setSellers(data.sellers);
     if (data.queues) setQueues(data.queues);
     return data.permissions;
   }, [status, search, seller]);
+  // Stage 8 slice 1: a failed search/filter must say so — the list
+  // below is stale, not a successful empty result.
+  const reload = (...args: Parameters<typeof load>) => {
+    void load(...args).catch((e) => setError(
+      `Could not load orders — the list below may be stale.${
+        e instanceof Error ? ` ${e.message}` : ""}`));
+  };
   const toggleAudit = async (order: DeskOrder) => {
     if (audit[order.id]) { setAudit({ ...audit, [order.id]: undefined as never }); return; }
     try {
@@ -225,22 +233,22 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, conf
       )}
       <div className="cm-filters">
         <select aria-label="Filter by status" value={status}
-          onChange={(e) => { setStatus(e.target.value); void load(e.target.value, search).catch(() => {}); }}>
+          onChange={(e) => { setStatus(e.target.value); reload(e.target.value, search); }}>
           {STATUSES.map((s) => (
             <option key={s} value={s}>{s === "" ? "All statuses" : s}</option>
           ))}
         </select>
         <select aria-label="Filter by seller" value={seller}
-          onChange={(e) => { setSeller(e.target.value); void load(status, search, e.target.value).catch(() => {}); }}>
+          onChange={(e) => { setSeller(e.target.value); reload(status, search, e.target.value); }}>
           <option value="">All sellers</option>
           {sellers.map((x) => <option key={x} value={x}>{x}</option>)}
         </select>
         <input aria-label="Search orders" placeholder="Search buyer, email, product, order id…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") void load(status, search).catch(() => {}); }} />
+          onKeyDown={(e) => { if (e.key === "Enter") reload(status, search); }} />
         <button type="button" className="cm-ghost" disabled={!!busy}
-          onClick={() => void load().catch(() => {})}>Search</button>
+          onClick={() => reload()}>Search</button>
       </div>
       {orders.length === 0
         ? <p className="cm-muted">No orders match.</p>

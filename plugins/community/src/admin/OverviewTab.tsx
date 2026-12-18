@@ -639,7 +639,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
               badges={r.status === "hidden" ? <Badge variant="muted">hidden</Badge> : undefined}
               meta={r.body ? <span className="rich-body" dangerouslySetInnerHTML={{ __html: renderBodyHtml(r.body, r.body_pt, { mentionNames: (r as { mention_names?: Record<string, string | null> }).mention_names }) }} /> : "—"}
               actions={<button type="button" className="cm-ghost" disabled={busy}
-                onClick={async () => { setBusy(true); try { await call("overview", { action: "review-status", id: r.id, status: r.status === "hidden" ? "visible" : "hidden" }); await loadReviews(); notify("Review updated."); } finally { setBusy(false); } }}>
+                onClick={async () => { setBusy(true); try { await call("overview", { action: "review-status", id: r.id, status: r.status === "hidden" ? "visible" : "hidden" }); await loadReviews(); notify("Review updated."); } catch (e) { setError(e instanceof Error ? e.message : "Could not update review."); } finally { setBusy(false); } }}>
                 {r.status === "hidden" ? "Show" : "Hide"}</button>}
             />
           ))}

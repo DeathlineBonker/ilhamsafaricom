@@ -33,7 +33,7 @@ import {
   type PostRow,
 } from "./rules";
 import { assertPlanCanWrite, gateContext, type GateContext } from "./tiers";
-import { assertActiveMember, currentOwnerId, getDb, logAdmin, chunkBinds, type DeferFn } from "./store";
+import { assertActiveMember, currentOwnerId, getDb, getLevelConfig, logAdmin, chunkBinds, type DeferFn } from "./store";
 import { assertNotSanctioned, canModerateCategory, isStaffActor, type ActorContext } from "./admin-team";
 import { effectiveTierSql, ownerUserIdSql } from "./schema";
 import { anyQuotaSet, makassarDayBounds, priorityRankSql, quotaForTier } from "./tier-experience";
@@ -448,15 +448,16 @@ async function moderationVerdict(
 ): Promise<ModerationVerdict> {
   if (canRoleNumber(author.role, "gate.view")) return { status: "published", hold_reason: "" };
   const db = await getDb();
-  const [m, row] = await Promise.all([
+  const [m, row, levelConfig] = await Promise.all([
     db.prepare(
       "SELECT trusted, joined_at, points_total, COALESCE(evasion_review, 0) AS evasion_review FROM community_memberships WHERE community_id = ? AND user_id = ?",
     ).bind(COMMUNITY_ID, author.id).first<{ trusted: number; joined_at: string; points_total: number; evasion_review: number }>(),
     db.prepare("SELECT posting_gate, raid_mode, watched_words, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit FROM community WHERE id = ?")
       .bind(COMMUNITY_ID).first<{ posting_gate: string; raid_mode: number; watched_words: string; automod_enabled: number; automod_blocked_domains: string; automod_hold_shorteners: number; automod_mention_limit: number }>(),
+    getLevelConfig(),
   ]);
   const trusted = m?.trusted === 1;
-  const level = levelForPoints(m?.points_total ?? 0);
+  const level = levelForPoints(m?.points_total ?? 0, levelConfig);
   // Raid mode: every non-staff item waits, links included.
   if (row?.raid_mode === 1)
     return { status: "pending", hold_reason: "raid mode: approval required" };
@@ -574,8 +575,9 @@ async function assertActionLevel(
       ).bind(author.id, COMMUNITY_ID).first<{ min_level: number; points: number }>();
   const minLevel = action === "post" ? postingGateLevel(String(row?.min_level ?? "")) : Number(row?.min_level ?? 0);
   const points = gateCtx?.points ?? (row as { points?: number } | null)?.points ?? 0;
-  if (!actionLevelAllowed(author.role, levelForPoints(points), minLevel))
-    throw new Error(levelGateMessage(action, minLevel, points));
+  const levelConfig = await getLevelConfig();
+  if (!actionLevelAllowed(author.role, levelForPoints(points, levelConfig), minLevel))
+    throw new Error(levelGateMessage(action, minLevel, points, levelConfig));
 }
 
 

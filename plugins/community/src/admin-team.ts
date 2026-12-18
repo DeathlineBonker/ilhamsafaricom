@@ -7,6 +7,7 @@ import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import { can, canRoleNumber, capabilityActorFromLegacy, isOwnerPerson } from "./capability";
 import { liveEmDashRoleForPerson, liveStaffPersonIds } from "./identity";
 import { currentOwnerId, getDb, logAdmin } from "./store";
+import { levelConfigJson } from "./rules";
 import { notify } from "./notifications";
 
 export interface ActorContext {
@@ -76,6 +77,8 @@ export const BUSINESS_SETTING_FIELDS = [
   "quota_standard", "quota_premium", "quota_vip",
   "referral_enabled", "referral_reward_days",
   "broadcast_min_interval_hours",
+  // Stage 8 slice 2: level names/thresholds are an owner decision.
+  "level_config",
 ] as const;
 
 /** Business fields whose submitted value differs from current.
@@ -95,6 +98,11 @@ export function businessSettingChanges(
   return BUSINESS_SETTING_FIELDS.filter((field) => {
     const next = update[field];
     if (next === undefined) return false;
+    // Level config compares canonically: stored JSON text (or empty =
+    // defaults) vs the submitted object — resending the saved config
+    // from the settings form is not a change staff must be blocked for.
+    if (field === "level_config")
+      return levelConfigJson(current[field]) !== levelConfigJson(next);
     const cur = boolFields.has(field)
       ? current[field] !== 0
       : current[field] ?? defaults[field] ?? "";

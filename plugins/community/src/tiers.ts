@@ -13,7 +13,7 @@ import {
   type TierRow, type TierSlot,
 } from "./rules";
 import { effectiveTierSql } from "./schema";
-import { getDb, logAdmin, type ViewerBundle } from "./store";
+import { getDb, getLevelConfig, logAdmin, type ViewerBundle } from "./store";
 import { purgeShared, sharedCached } from "./shared-cache";
 
 /** Owner-change purge for every shared part derived from tiers /
@@ -501,20 +501,21 @@ export async function gateContext(
     pending_tier: null, pending_starts_at: null };
   if (!userId) return empty;
   const db = await getDb();
-  const [{ plan, active, points }, ov] = await Promise.all([
+  const [{ plan, active, points }, ov, levelConfig] = await Promise.all([
     materializePlan(userId, new Date(), opts.bundle?.plan),
     // Feed/search/layout never consume overrides; skip that query there.
     opts.overrides === false
       ? Promise.resolve({ results: [] as { resource_type: string; resource_id: string }[] })
       : db.prepare("SELECT resource_type, resource_id FROM community_overrides WHERE user_id = ?")
           .bind(userId).all<{ resource_type: string; resource_id: string }>(),
+    getLevelConfig(),
   ]);
   if (!active) return empty;
   return {
     activeMember: true,
     tier: plan.tier,
     tier_expires_at: plan.expires_at,
-    points, level: levelForPoints(points),
+    points, level: levelForPoints(points, levelConfig),
     overrides: new Set((ov.results ?? []).map((r) => `${r.resource_type}:${r.resource_id}`)),
     read_only: plan.read_only,
     pending_tier: plan.pending_tier,

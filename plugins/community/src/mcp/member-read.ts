@@ -5,6 +5,7 @@ import { COMMUNITY_PATH, coursePath, postPath } from "../constants";
 import {
   addToCalendarLinks, directoryRoleLabel, gateForResource, gateLabel, levelForPoints,
   planBenefitLines, resolveEffectiveGate, resolveGate, soldPlanSlots,
+  type LevelConfig,
 } from "../rules";
 import {
   legacyTextToPortable, parsePortableText, portableCharCount, portableToPlain,
@@ -27,7 +28,7 @@ import { listOffers, listTiers } from "../tiers";
 import { planBenefits } from "../resources";
 import { getPrefs } from "../email";
 import { checkRateLimit, getEnv } from "../ratelimit";
-import { viewerMembership } from "../store";
+import { getLevelConfig, viewerMembership } from "../store";
 import {
   assertActiveMemberCaller, assertCanReadInside, assertCanReadPublic,
   assertClassroomManagerCaller,
@@ -39,11 +40,11 @@ import {
  *  role_label; the raw value does not leave through MCP. */
 function directoryMemberView<T extends {
   is_owner: number; live_role: number; points: number;
-}>(m: T) {
+}>(m: T, levelConfig: LevelConfig) {
   const { live_role, ...rest } = m;
   return {
     ...publicMember(rest),
-    level: levelForPoints(m.points),
+    level: levelForPoints(m.points, levelConfig),
     is_owner: m.is_owner === 1,
     role_label: directoryRoleLabel(m.is_owner, live_role),
   };
@@ -333,9 +334,10 @@ export const memberReadHandlers = {
       fail("FORBIDDEN", `Reach Level ${minLevel} to view the leaderboard.`);
     const period = input.period ?? "30d";
     const limit = Math.min(50, Math.max(1, input.limit ?? 10));
-    const [rows, distribution] = await Promise.all([
+    const [rows, distribution, levelConfig] = await Promise.all([
       leaderboard(period, limit),
       levelDistribution(),
+      getLevelConfig(),
     ]);
     return {
       ok: true,
@@ -348,7 +350,7 @@ export const memberReadHandlers = {
         tier: r.tier,
         points: r.points,
         total_points: r.total_points,
-        level: levelForPoints(r.total_points),
+        level: levelForPoints(r.total_points, levelConfig),
         is_owner: r.is_owner === 1,
       })),
       level_distribution: distribution,
@@ -358,10 +360,11 @@ export const memberReadHandlers = {
   async list_members(c: Caller, input: any) {
     assertCanReadInside(c);
     const type = input.type === "admin" ? "admins" : "members";
-    const result = await listDirectory(input.q ?? "", type, input.page ?? 1, 50);
+    const [result, levelConfig] = await Promise.all([
+      listDirectory(input.q ?? "", type, input.page ?? 1, 50), getLevelConfig()]);
     return {
       ok: true,
-      members: result.members.map(directoryMemberView),
+      members: result.members.map((m) => directoryMemberView(m, levelConfig)),
       total: result.total,
       page: result.page,
       pages: result.pages,
@@ -371,11 +374,12 @@ export const memberReadHandlers = {
 
   async get_member_profile(c: Caller, input: any) {
     assertCanReadInside(c);
-    const member = await directoryMember(input.user_id);
+    const [member, levelConfig] = await Promise.all([
+      directoryMember(input.user_id), getLevelConfig()]);
     if (!member) fail("NOT_FOUND", "Member not found.");
     return {
       ok: true,
-      member: directoryMemberView(member!),
+      member: directoryMemberView(member!, levelConfig),
     };
   },
 

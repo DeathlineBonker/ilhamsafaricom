@@ -7,6 +7,76 @@ export type { TierSlot } from "./constants";
 // Testable with `bun test plugins/community/tests`.
 import { z } from "astro/zod";
 
+// Stage 8 slice 2 (level opsi A): ONE level config — 9 owner-editable
+// titles + 9 thresholds (Level 1 = 0, strictly rising). Stored as JSON
+// text on the community row (schema v39); empty/invalid = the defaults
+// below, which are exactly the pre-slice hardcoded values, so nothing
+// changes until the owner edits. Every surface reads this config (via
+// store.getLevelConfig or community.level_config); the constants here
+// are the default only, never a second source.
+export interface LevelConfig { titles: string[]; thresholds: number[] }
+export const LEVEL_THRESHOLDS = [0, 5, 20, 65, 155, 515, 2015, 8015, 33015] as const;
+export const LEVEL_TITLES = [
+  "Footnote", "Margin", "Draft", "Bookmark", "Chapter",
+  "Index", "Volume", "Archive", "Canon",
+] as const;
+export const DEFAULT_LEVEL_CONFIG: LevelConfig = {
+  titles: [...LEVEL_TITLES], thresholds: [...LEVEL_THRESHOLDS],
+};
+export const LEVEL_TITLE_MAX = 40;
+export const LEVEL_THRESHOLD_MAX = 10_000_000;
+/** Strict validation for a save. Returns the normalized config or a
+ *  human error; never partially accepts. */
+export function validateLevelConfig(input: unknown):
+  { ok: true; config: LevelConfig } | { ok: false; error: string } {
+  const v = input as { titles?: unknown; thresholds?: unknown } | null;
+  if (!v || typeof v !== "object" || !Array.isArray(v.titles) || !Array.isArray(v.thresholds))
+    return { ok: false, error: "Levels need 9 names and 9 point thresholds." };
+  if (v.titles.length !== 9 || v.thresholds.length !== 9)
+    return { ok: false, error: "Levels need exactly 9 names and 9 thresholds (Level 1-9)." };
+  const titles = v.titles.map((t) => String(t ?? "").trim());
+  for (let i = 0; i < 9; i++) {
+    if (!titles[i]) return { ok: false, error: `Level ${i + 1} name cannot be empty.` };
+    if (titles[i].length > LEVEL_TITLE_MAX)
+      return { ok: false, error: `Level ${i + 1} name is too long (max ${LEVEL_TITLE_MAX} characters).` };
+  }
+  const thresholds = v.thresholds.map((t) => Number(t));
+  if (thresholds[0] !== 0)
+    return { ok: false, error: "Level 1 always starts at 0 points." };
+  for (let i = 0; i < 9; i++) {
+    const t = thresholds[i];
+    if (!Number.isInteger(t) || t < 0 || t > LEVEL_THRESHOLD_MAX)
+      return { ok: false, error: `Level ${i + 1} threshold must be a whole number of points (0-${LEVEL_THRESHOLD_MAX.toLocaleString("en-US")}).` };
+    if (i > 0 && t <= thresholds[i - 1])
+      return { ok: false, error: `Level ${i + 1} threshold (${t}) must be higher than Level ${i} (${thresholds[i - 1]}).` };
+  }
+  return { ok: true, config: { titles, thresholds } };
+}
+/** Lenient read: stored JSON text / object / empty / corrupt all yield
+ *  a usable config (defaults on anything invalid) — never a crash. */
+export function parseLevelConfig(raw: unknown): LevelConfig {
+  if (raw == null || raw === "") return structuredClone(DEFAULT_LEVEL_CONFIG);
+  let value: unknown = raw;
+  if (typeof raw === "string") {
+    try { value = JSON.parse(raw); } catch { return structuredClone(DEFAULT_LEVEL_CONFIG); }
+  }
+  const checked = validateLevelConfig(value);
+  return checked.ok ? checked.config : structuredClone(DEFAULT_LEVEL_CONFIG);
+}
+/** Canonical JSON for storage + change comparison (staff resending the
+ *  saved/default config is not a business change). */
+export function levelConfigJson(raw: unknown): string {
+  return JSON.stringify(parseLevelConfig(raw));
+}
+export const levelConfigSchema = z.object({
+  titles: z.array(z.string()).length(9),
+  thresholds: z.array(z.number()).length(9),
+}).superRefine((v, ctx) => {
+  const checked = validateLevelConfig(v);
+  if (!checked.ok) ctx.addIssue({ code: "custom", message: checked.error });
+}).transform((v) => validateLevelConfig(v).ok
+  ? (validateLevelConfig(v) as { config: LevelConfig }).config : v);
+
 export interface Community {
   id: string;
   slug: string;
@@ -29,6 +99,8 @@ export interface Community {
   watched_words?: string; broadcast_min_interval_hours?: number;
   automod_enabled?: number; automod_blocked_domains?: string;
   automod_hold_shorteners?: number; automod_mention_limit?: number;
+  // Stage 8 slice 2: owner level config JSON text; empty = defaults.
+  level_config?: string;
   // v14: explicit owner; null only before the first active member.
   owner_user_id: string | null;
 }
@@ -143,6 +215,8 @@ export const updateInputSchema = z.object({
   automod_hold_shorteners: z.boolean().optional(),
   automod_mention_limit: z.number().int().min(0).max(50).optional(),
   broadcast_min_interval_hours: z.union([z.literal(24), z.literal(72), z.literal(168)]).optional(),
+  // Stage 8 slice 2: owner-only level names/thresholds (business field).
+  level_config: levelConfigSchema.optional(),
 });
 
 export interface OverviewStats {
@@ -1540,30 +1614,27 @@ export function addToCalendarLinks(e: {
 // Skool-scale thresholds (verified live Clief Notes points modal).
 // Quest points are admin-set and larger than likes, so levels stay
 // meaningful even though quests accelerate progress.
-export const LEVEL_THRESHOLDS = [0, 5, 20, 65, 155, 515, 2015, 8015, 33015] as const;
-export const LEVEL_TITLES = [
-  "Footnote", "Margin", "Draft", "Bookmark", "Chapter",
-  "Index", "Volume", "Archive", "Canon",
-] as const;
-export function levelTitle(level: number): string {
-  return LEVEL_TITLES[Math.min(9, Math.max(1, level)) - 1];
+// Config + defaults are defined with the Community types above; the
+// functions below take the owner's config (default = pre-slice values).
+export function levelTitle(level: number, config: LevelConfig = DEFAULT_LEVEL_CONFIG): string {
+  return config.titles[Math.min(9, Math.max(1, level)) - 1];
 }
-export function levelForPoints(points: number): number {
+export function levelForPoints(points: number, config: LevelConfig = DEFAULT_LEVEL_CONFIG): number {
   let level = 1;
-  LEVEL_THRESHOLDS.forEach((t, i) => { if (points >= t) level = i + 1; });
+  config.thresholds.forEach((t, i) => { if (points >= t) level = i + 1; });
   return level;
 }
-export function pointsToNextLevel(points: number): number | null {
-  const next = LEVEL_THRESHOLDS[levelForPoints(points)];
+export function pointsToNextLevel(points: number, config: LevelConfig = DEFAULT_LEVEL_CONFIG): number | null {
+  const next = config.thresholds[levelForPoints(points, config)];
   return next === undefined ? null : Math.max(0, next - points);
 }
 /** One progress shape for self card / rail / gate CTAs. */
-export function levelProgress(points: number) {
-  const level = levelForPoints(points);
-  const floor = LEVEL_THRESHOLDS[level - 1];
-  const ceil = LEVEL_THRESHOLDS[level] as number | undefined;
+export function levelProgress(points: number, config: LevelConfig = DEFAULT_LEVEL_CONFIG) {
+  const level = levelForPoints(points, config);
+  const floor = config.thresholds[level - 1];
+  const ceil = config.thresholds[level] as number | undefined;
   return {
-    points, level, title: levelTitle(level), floor, ceil: ceil ?? null,
+    points, level, title: levelTitle(level, config), floor, ceil: ceil ?? null,
     toNext: ceil === undefined ? null : Math.max(0, ceil - points),
     pct: ceil === undefined ? 100
       : Math.min(100, Math.max(0, Math.round(((points - floor) / (ceil - floor)) * 100))),
@@ -1580,12 +1651,12 @@ export function actionLevelAllowed(role: number, level: number, minLevel: number
   return canRoleNumber(role, "gate.view") || normalizeMinLevel(minLevel) === 0 || level >= normalizeMinLevel(minLevel);
 }
 /** Points still needed to reach a gate level (0 when already there). */
-export function pointsToLevel(points: number, targetLevel: number): number {
-  const t = LEVEL_THRESHOLDS[Math.min(9, Math.max(1, targetLevel)) - 1];
+export function pointsToLevel(points: number, targetLevel: number, config: LevelConfig = DEFAULT_LEVEL_CONFIG): number {
+  const t = config.thresholds[Math.min(9, Math.max(1, targetLevel)) - 1];
   return Math.max(0, t - points);
 }
-export function levelGateMessage(action: "post" | "comment", minLevel: number, points: number): string {
-  const need = pointsToLevel(points, minLevel);
+export function levelGateMessage(action: "post" | "comment", minLevel: number, points: number, config: LevelConfig = DEFAULT_LEVEL_CONFIG): string {
+  const need = pointsToLevel(points, minLevel, config);
   return `Reach Level ${minLevel} to ${action} — ${need} point${need === 1 ? "" : "s"} to go.`;
 }
 export type UnlockKind = "course" | "module" | "lesson" | "quest" | "event";

@@ -103,7 +103,7 @@ describe("A0 retention", () => {
   });
   test("retention indexes in schema v36", () => {
     const schema = read("plugins/community/src/schema.ts");
-    expect(schema).toContain("SCHEMA_VERSION = 38");
+    expect(schema).toContain("SCHEMA_VERSION = 39");
     for (const idx of ["idx_community_outbox_sent", "idx_community_notifications_read",
       "idx_community_admin_log_created", "idx_community_identity_created"])
       expect(schema).toContain(idx);
