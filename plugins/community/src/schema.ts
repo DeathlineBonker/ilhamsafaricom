@@ -13,7 +13,13 @@ export type D1Prepared = {
   all<T = Record<string, unknown>>(): Promise<{ results?: T[] }>;
   run(): Promise<unknown>;
 };
-export type D1DatabaseLike = { prepare(query: string): D1Prepared };
+export type D1DatabaseLike = {
+  prepare(query: string): D1Prepared;
+  /** D1 batch: statements run sequentially in ONE transaction —
+   *  all land or all roll back. Optional so test shims without it
+   *  fall back to sequential runs in a crash-safe order. */
+  batch?(statements: D1Prepared[]): Promise<unknown[]>;
+};
 
 /**
  * SQL fragment resolving the community owner for a community-id
@@ -283,7 +289,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 40;
+export const SCHEMA_VERSION = 41;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1318,8 +1324,33 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
           FROM community_memberships m JOIN community c ON c.id = m.community_id
           WHERE m.status = 'active' AND m.email <> '') WHERE rn = 1)
     `).run().catch(() => {});
-    // No unique index: pre-merge duplicate fixtures/flows must
-    // still insert; dedupe above + ceremony merge is the guard.
+    // v41 (Stage 9 slice 1 + slice 0 DDL): the hard guard v40
+    // deferred. Dedupe above runs first; then the partial unique
+    // index makes a second ACTIVE membership for one email
+    // impossible at the database, not just unlikely in app code.
+    // Partial on purpose: left/banned/merged/pending history and
+    // rejoin stay legal, and email '' rows (the pre-ceremony
+    // shadow membership joinCommunity creates when the real email
+    // already owns an active row — member biasa, no team rights,
+    // ceremony still the only way up) never collide. lower(email)
+    // so case variants are one email. NO .catch here: if a
+    // duplicate somehow survives dedupe, index creation fails
+    // LOUD and schema_version never stamps — a silent skip would
+    // re-create the v40 soft guard while claiming the hard one.
+    // Rollback is dropping this one index; merged rows are kept.
+    // Slice 0: the old MCP approval table (per-action approval,
+    // deleted in code by Contract H; zero references remain and
+    // staging sqlite_master verified it absent 2026-12-18) is
+    // dropped for databases that ran the old code. EmDash core's
+    // _emdash_transfer_approvals is NOT ours and stays untouched.
+    await db.prepare(
+      "DROP TABLE IF EXISTS community_mcp_approval_requests",
+    ).run();
+    await db.prepare(
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_community_memberships_one_active_email
+         ON community_memberships (community_id, lower(email))
+         WHERE status = 'active' AND email <> ''`,
+    ).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

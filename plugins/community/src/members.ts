@@ -1,7 +1,7 @@
 // Member management (Admin Depth A): server-side search/filter/sort/pagination
 // so the dashboard stays usable at 10,000 members. One data door, like store.ts.
 import { COMMUNITY_ID } from "./constants";
-import { currentOwnerId, getDb, logAdmin } from "./store";
+import { assertActivatableEmail, currentOwnerId, getDb, logAdmin } from "./store";
 import { effectiveTierExpirySql, effectiveTierSql, ownerUserIdSql } from "./schema";
 import { requireExplicitDuration, type MemberDetail, type MemberListResult, type MemberRow, type TierSlot } from "./rules";
 import { grantEntitlement, revokeTier } from "./tiers";
@@ -237,7 +237,7 @@ export function memberStatusEmail(
 // (feed.ts checks status) and lose tier access (tiers.ts checks status).
 // Ban vs Remove semantics (audit C4):
 // - banned: membership kept with status='banned'; cannot post/comment/use tier,
-//   cannot rejoin (membership doors INSERT OR IGNORE keeps the ban) until unbanned.
+//   cannot rejoin (join door refuses a banned email, Stage 9 slice 1) until unbanned.
 // - removed: membership + overrides deleted; the person may join again later
 //   as a fresh Standard member. Posts/comments/progress history are kept.
 export async function setStatus(actor: string, userId: string, status: string, opts: { hideContent?: boolean; purgeContent?: boolean; reason?: string; banDays?: number | null; actorContext?: ActorContext } = {}): Promise<MemberDetail | null> {
@@ -288,14 +288,22 @@ export async function setStatus(actor: string, userId: string, status: string, o
     // not resurrect them.
     await revokeBetterAuthSessionsForPerson(userId, actor);
   }
-  if (status === "active") {
-    await db.prepare("DELETE FROM community_bans WHERE community_id = ? AND user_id = ?")
-      .bind(COMMUNITY_ID, userId).run();
-  }
+  // Stage 9 slice 1: activating (unban/reinstate) refuses BEFORE
+  // any side effect when another active/banned row owns this
+  // email — the v41 index would otherwise throw mid-flow, and
+  // unbanning a shadow row must not escape the banned twin.
+  if (status === "active")
+    await assertActivatableEmail(db, COMMUNITY_ID, userId, targetEmail);
   await db
     .prepare("UPDATE community_memberships SET status = ? WHERE community_id = ? AND user_id = ?")
     .bind(status, COMMUNITY_ID, userId)
     .run();
+  if (status === "active") {
+    // Tombstone dies only after the status flip landed: a failed
+    // flip must never leave the ban silently lifted.
+    await db.prepare("DELETE FROM community_bans WHERE community_id = ? AND user_id = ?")
+      .bind(COMMUNITY_ID, userId).run();
+  }
   const effectiveBanDays = status === "banned"
     ? (opts.actorContext ? banLimitDays(opts.actorContext, opts.banDays) : (opts.banDays ?? null))
     : null;

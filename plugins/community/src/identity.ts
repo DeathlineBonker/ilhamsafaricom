@@ -23,7 +23,7 @@
 import { COMMUNITY_ID, STAFF_ROLE, SUBSCRIBER_ROLE, staffRoleSql, tierRank } from "./constants";
 import { canRoleNumber } from "./capability";
 import { avatarUrlFromIdentity } from "./rules";
-import type { D1DatabaseLike } from "./schema";
+import type { D1DatabaseLike, D1Prepared } from "./schema";
 import { currentOwnerId, getDb } from "./store";
 
 export type IdentityProvider = "better-auth" | "emdash";
@@ -403,7 +403,9 @@ async function membershipOf(
  *    stays a ban (merge is not a ban escape), otherwise active
  *    wins. The source row is NOT deleted (rollback, §7): its
  *    status becomes 'merged', so it is no second authority and
- *    email auto-link ignores it;
+ *    email auto-link ignores it. Survivor + source flip in one
+ *    D1 batch (Stage 9 slice 1) so the one-active-email index
+ *    never sees two active rows mid-merge;
  *  - identity links move last (authority flips last, a crash
  *    mid-merge re-runs cleanly) with link_method = the ceremony
  *    method, which is what makes the BA-only session trusted.
@@ -433,7 +435,14 @@ async function mergePersons(
       `UPDATE community_memberships SET user_id = ?
         WHERE community_id = ? AND user_id = ?`,
     ).bind(to, COMMUNITY_ID, from).run();
-  } else if (fromM && toM && fromM.status !== "merged") {
+  } else if (fromM && toM) {
+    // No "already merged, skip" shortcut (Stage 9 slice 1): a
+    // crash after the source row flips to 'merged' but before the
+    // links move must re-run cleanly, and the merged row keeps
+    // every column the survivor still needs. A from-row that is
+    // 'merged' while its links still point here IS an incomplete
+    // merge (completed merges move the links last), so its
+    // pre-merge aliveness counts as active below.
     const num = (r: MembershipRow, k: string) => Number(r[k] ?? 0) || 0;
     const str = (r: MembershipRow, k: string) =>
       typeof r[k] === "string" && r[k] ? (r[k] as string) : null;
@@ -470,19 +479,38 @@ async function mergePersons(
       put("referral_code", fromM.referral_code);
     put("status", fromM.status === "banned" || toM.status === "banned"
       ? "banned"
-      : fromM.status === "active" || toM.status === "active"
+      : fromM.status === "active" || fromM.status === "merged"
+          || toM.status === "active"
         ? "active" : toM.status);
     const keys = Object.keys(merged);
-    if (keys.length)
-      await db.prepare(
-        `UPDATE community_memberships
-            SET ${keys.map((k) => `${k} = ?`).join(", ")}
-          WHERE community_id = ? AND user_id = ?`,
-      ).bind(...keys.map((k) => merged[k]), COMMUNITY_ID, to).run();
-    await db.prepare(
+    const survivorStmt = keys.length
+      ? db.prepare(
+          `UPDATE community_memberships
+              SET ${keys.map((k) => `${k} = ?`).join(", ")}
+            WHERE community_id = ? AND user_id = ?`,
+        ).bind(...keys.map((k) => merged[k]), COMMUNITY_ID, to)
+      : null;
+    const sourceStmt = db.prepare(
       `UPDATE community_memberships SET status = 'merged'
         WHERE community_id = ? AND user_id = ?`,
-    ).bind(COMMUNITY_ID, from).run();
+    ).bind(COMMUNITY_ID, from);
+    // Stage 9 slice 1: survivor flip + source 'merged' land in
+    // ONE D1 batch (transaction: all or nothing), so the v41
+    // one-active-email index never sees two active rows and a
+    // crash cannot strand half a merge. Order inside the batch
+    // still matters for the index and for the sequential
+    // fallback (shims without batch): when the outcome is
+    // 'banned', the survivor bans FIRST (leaving the index, ban
+    // information never lost if the source flip is interrupted);
+    // otherwise the source leaves 'active' first, freeing the
+    // email before the survivor takes it over. Either way a
+    // re-run recomputes the same merged row from the intact
+    // source columns. Links still move last, below.
+    const ordered: D1Prepared[] = merged.status === "banned"
+      ? [survivorStmt, sourceStmt].filter((s): s is D1Prepared => !!s)
+      : [sourceStmt, survivorStmt].filter((s): s is D1Prepared => !!s);
+    if (db.batch) await db.batch(ordered);
+    else for (const stmt of ordered) await stmt.run();
   }
   // Moderator assignments are authority too: they follow the person.
   try {

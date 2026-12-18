@@ -284,6 +284,39 @@ export async function claimOwnerIfUnset(
   await purgeShared([communityCachePart()]).catch(() => {});
 }
 
+/** Stage 9 slice 1: another person's membership row already owns
+ *  this email as active or banned. One query, banned wins (a ban
+ *  must never be escaped through a second door/person). The v41
+ *  partial unique index is the hard guard; this check is what
+ *  lets the doors behave honestly instead of dying on it. */
+export async function emailMembershipClash(
+  db: D1DatabaseLike, communityId: string, userId: string, email: string,
+): Promise<"active" | "banned" | null> {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return null;
+  const row = await db.prepare(
+    `SELECT status FROM community_memberships
+      WHERE community_id = ? AND user_id <> ? AND email <> ''
+        AND lower(email) = ? AND status IN ('active', 'banned')
+      ORDER BY CASE status WHEN 'banned' THEN 0 ELSE 1 END LIMIT 1`,
+  ).bind(communityId, userId, normalized).first<{ status: string }>();
+  return row?.status === "banned" ? "banned" : row ? "active" : null;
+}
+
+/** Refuse activating a row whose email another active/banned row
+ *  already owns (manual unban / rejoin doors). Without this the
+ *  v41 index would throw a raw constraint error mid-flow — after
+ *  side effects like tombstone deletion. Honest error instead:
+ *  merge the people or resolve the other row first. */
+export async function assertActivatableEmail(
+  db: D1DatabaseLike, communityId: string, userId: string, email: string,
+): Promise<void> {
+  const clash = await emailMembershipClash(db, communityId, userId, email);
+  if (clash)
+    throw new Error(
+      `Another ${clash} membership already uses this email. Merge the accounts or resolve that membership first.`);
+}
+
 /** The only membership creator: sign-in auto-join for a public,
  *  open community, the explicit /join door (invite/private/raid),
  *  or the staff ensure. Idempotent — an existing row returns its status
@@ -297,6 +330,7 @@ export async function joinCommunity(
   user: MemberIdentity,
   opts: { explicitJoin?: boolean; raidVerified?: boolean } = {},
   gate?: MembershipGateResult,
+  dbOverride?: D1DatabaseLike,
 ): Promise<string | null> {
   // Stage 2: placeholder ids never become a real membership.
   if (user.id.startsWith("better-auth:")) return null;
@@ -307,7 +341,7 @@ export async function joinCommunity(
   if (row.ban_kind === "removed" && !opts.explicitJoin) return "removed";
   const mayCreate = opts.explicitJoin || canRoleNumber(user.role, "gate.view") || autoJoinAllowed(row); // sign-in = member (public+open); invite/private stay explicit
   if (!row.status && !mayCreate) return null;
-  const db = await getDb();
+  const db = dbOverride ?? (await getDb());
   if (row.ban_kind === "removed" && opts.explicitJoin) {
     await db.prepare("DELETE FROM community_bans WHERE community_id = ? AND user_id = ?")
       .bind(communityId, user.id).run();
@@ -322,21 +356,56 @@ export async function joinCommunity(
   const flagged = await db.prepare(
     "SELECT id FROM community_review_signals WHERE community_id = ? AND user_id = ? AND status = 'open' LIMIT 1",
   ).bind(communityId, user.id).first<{ id: string }>().catch(() => null);
-  await Promise.all([
-    db.prepare(
-      `INSERT OR IGNORE INTO community_memberships (id, community_id, user_id, email, status, joined_at, evasion_review)
-       VALUES (?, ?, ?, ?, 'active', ?, ?)`,
-    ).bind(`${communityId}:${user.id}`, communityId, user.id, user.email ?? "", now, flagged ? 1 : 0).run(),
-    profileUpsert(db, user, avatarUrlFromIdentity(user), now).run(),
-  ]);
+  // Stage 9 slice 1, sadar-bentrok (the old INSERT OR IGNORE died
+  // here): the v41 index allows ONE active row per email, so a
+  // second person arriving with an email that already owns an
+  // active row — the pre-ceremony staff/owner shape — enters as
+  // an ordinary Standard member on a shadow row with email ''
+  // (Henry §6.4 rekomendasi: perilaku hari ini, tanpa hak tim;
+  // email alone still never lifts staff/owner, the ceremony is
+  // the only way up and merge fills the real email back). A
+  // BANNED row with this email refuses outright: a second door
+  // is never a ban escape. Plain INSERT, never OR IGNORE: a
+  // rejected insert must surface, not return "active" for a row
+  // that was never created.
+  const email = (user.email ?? "").trim();
+  const clash = await emailMembershipClash(db, communityId, user.id, email);
+  if (clash === "banned") return "banned";
+  let membershipEmail = clash === "active" ? "" : email;
+  const insertMembership = (rowEmail: string) => db.prepare(
+    `INSERT INTO community_memberships (id, community_id, user_id, email, status, joined_at, evasion_review)
+     VALUES (?, ?, ?, ?, 'active', ?, ?)`,
+  ).bind(`${communityId}:${user.id}`, communityId, user.id, rowEmail, now, flagged ? 1 : 0).run();
+  try {
+    await insertMembership(membershipEmail);
+  } catch (error) {
+    // Lost a race: either our own row landed concurrently (return
+    // its real status), another person claimed the email active
+    // between check and insert (retry as the shadow row), or a
+    // ban landed (refuse). Anything else is a real failure.
+    const own = await membershipStatus(communityId, user.id, db).catch(() => null);
+    if (own) return own;
+    const raced = await emailMembershipClash(db, communityId, user.id, email);
+    if (raced === "banned") return "banned";
+    if (raced !== "active" || membershipEmail === "") throw error;
+    membershipEmail = "";
+    await insertMembership(membershipEmail);
+  }
+  await profileUpsert(db, user, avatarUrlFromIdentity(user), now).run();
   // The row just created is active; claim against that fact, not the
-  // pre-join snapshot (whose status was null).
-  await claimOwnerIfUnset(communityId, user, {
-    status: "active", blocked: false,
-    snapshot: { ...row, status: "active" },
-  });
+  // pre-join snapshot (whose status was null). A shadow row never
+  // claims ownership: its email already belongs to someone else's
+  // active row, so crowning it would orphan the real owner.
+  if (membershipEmail === email)
+    await claimOwnerIfUnset(communityId, user, {
+      status: "active", blocked: false,
+      snapshot: { ...row, status: "active" },
+    });
   // Phase 2 welcome email (queued, deduped per member, best-effort).
-  void import("./email").then((m) => m.sendWelcome(user)).catch(() => {});
+  // Shadow rows skip it: that human already has a membership (and
+  // got welcomed) under the row that owns the email.
+  if (membershipEmail === email)
+    void import("./email").then((m) => m.sendWelcome(user)).catch(() => {});
   return "active";
 }
 
@@ -795,15 +864,30 @@ export async function leaveCommunity(userId: string): Promise<{ ok: boolean; err
 }
 
 // Explicit rejoin from the join page reactivates a 'left' row only —
-// banned memberships are never reactivated here.
-export async function reactivateIfLeft(userId: string): Promise<void> {
-  const db = await getDb();
-  await db.prepare(
+// banned memberships are never reactivated here. Stage 9 slice 1:
+// reactivation also refuses (returns false, row stays 'left') when
+// another person's active/banned row owns this email — the v41
+// index would reject the active flip, and a banned twin must not
+// be escaped by rejoining through the left row. The guard lives
+// in the UPDATE itself so check-and-flip cannot race.
+export async function reactivateIfLeft(
+  userId: string, dbOverride?: D1DatabaseLike,
+): Promise<boolean> {
+  const db = dbOverride ?? (await getDb());
+  const res = await db.prepare(
     `UPDATE community_memberships SET status = 'active', joined_at = ?,
        evasion_review = CASE WHEN EXISTS (SELECT 1 FROM community_review_signals
          WHERE community_id = ? AND user_id = ? AND status = 'open') THEN 1 ELSE evasion_review END
-     WHERE community_id = ? AND user_id = ? AND status = 'left'`,
-  ).bind(new Date().toISOString(), COMMUNITY_ID, userId, COMMUNITY_ID, userId).run();
+     WHERE community_id = ? AND user_id = ? AND status = 'left'
+       AND NOT EXISTS (SELECT 1 FROM community_memberships other
+         WHERE other.community_id = community_memberships.community_id
+           AND other.user_id <> community_memberships.user_id
+           AND other.email <> '' AND community_memberships.email <> ''
+           AND lower(other.email) = lower(community_memberships.email)
+           AND other.status IN ('active', 'banned'))`,
+  ).bind(new Date().toISOString(), COMMUNITY_ID, userId, COMMUNITY_ID, userId)
+    .run() as { meta?: { changes?: number } };
+  return (res.meta?.changes ?? 0) > 0;
 }
 
 // --- Critical settings guard (visibility / join mode) ---

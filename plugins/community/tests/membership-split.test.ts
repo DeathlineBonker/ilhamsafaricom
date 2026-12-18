@@ -54,11 +54,16 @@ describe("membership doors (Tahap 3 §3.4)", () => {
   });
 
   test("joinCommunity is the only membership creator + welcome sender", () => {
-    expect(store.match(/INSERT OR IGNORE INTO community_memberships/g))
+    // Stage 9 slice 1: plain INSERT, sadar-bentrok — OR IGNORE
+    // would silently swallow the v41 one-active-email index and
+    // return "active" for a row never created.
+    expect(store.match(/INSERT INTO community_memberships/g))
       .toHaveLength(1);
+    expect(store).not.toContain("INSERT OR IGNORE INTO community_memberships");
     const join = slice("export async function joinCommunity(",
       "export async function isMember(");
-    expect(join).toContain("INSERT OR IGNORE INTO community_memberships");
+    expect(join).toContain("INSERT INTO community_memberships");
+    expect(join).toContain("emailMembershipClash");
     expect(join).toContain("sendWelcome");
     expect(join).toContain("raid-paused");
     expect(store.match(/sendWelcome/g)).toHaveLength(1);
