@@ -187,18 +187,55 @@ export function initPostCardActions(): void {
     document.querySelectorAll(".post__menu-pop").forEach((p) => {
       if (p !== except) { (p as HTMLElement).hidden = true; clearMenuPosition(p as HTMLElement); }
     });
-  document.querySelectorAll(".post__menu-btn").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const pop = btn.parentElement?.querySelector(".post__menu-pop") as HTMLElement | null;
+  // LT-17: menu/pin/delete/report delegated like like/card-click.
+  // Element binding inside the bind-once guard died for every card
+  // rendered after a ClientRouter swap (and for prepended cards).
+  document.addEventListener("click", async (e) => {
+    const target = e.target as HTMLElement;
+    const menuBtn = target.closest<HTMLElement>(".post__menu-btn");
+    if (menuBtn) {
+      // Same-element listeners: stopImmediate, or wireMenuLayer's
+      // document click (registered after this) closes the menu in
+      // the same click that opened it.
+      e.stopImmediatePropagation();
+      const pop = menuBtn.parentElement?.querySelector(".post__menu-pop") as HTMLElement | null;
       closeAll(pop);
       if (!pop) return;
       pop.hidden = !pop.hidden;
       // Fixed + clamped: escapes the shell's overflow-x clip and can
       // never slide past either viewport edge, pinned offset or not.
-      if (!pop.hidden) placeMenu(btn as HTMLElement, pop, "end");
+      if (!pop.hidden) placeMenu(menuBtn, pop, "end");
       else clearMenuPosition(pop);
-    });
+      return;
+    }
+    const pinBtn = target.closest<HTMLButtonElement>("[data-pin-post]");
+    if (pinBtn) {
+      const postId = pinBtn.dataset.pinPost ?? "";
+      const wasPinned = pinBtn.dataset.pinned === "1";
+      await runOptimistic({
+        apply: () => syncPostPin(postId, !wasPinned),
+        rollback: () => syncPostPin(postId, wasPinned),
+        request: () => postAction({ action: "pin-post", post_id: postId, pinned: !wasPinned }),
+        failMessage: "Pin failed.",
+      });
+      return;
+    }
+    const deleteBtn = target.closest<HTMLElement>("[data-delete-post]");
+    if (deleteBtn) {
+      const { confirmDialog } = await import("./confirm-dialog");
+      if (!(await confirmDialog({ title: "Delete this post?", body: "This cannot be undone.", confirmLabel: "Delete post", danger: true }))) return;
+      (deleteBtn as HTMLButtonElement).disabled = true;
+      const res = await postAction({ action: "delete-post", post_id: deleteBtn.dataset.deletePost });
+      if (res?.ok) deleteBtn.closest(".post")?.remove(); else { (deleteBtn as HTMLButtonElement).disabled = false; actionFeedback(res, await errorText(res, "Delete failed.")); }
+      return;
+    }
+    const reportBtn = target.closest<HTMLButtonElement>("[data-report-post]");
+    if (reportBtn) {
+      reportBtn.disabled = true;
+      const ok = await reportWithReason("post", reportBtn.dataset.reportPost ?? "");
+      reportBtn.textContent = ok ? "Reported" : "Report";
+      reportBtn.disabled = ok;
+    }
   });
   // One menu wiring (wireMenuLayer): outside click / Escape /
   // scroll-resize close; declines Escape when no card menu is open
@@ -209,38 +246,6 @@ export function initPostCardActions(): void {
     onClose: () => closeAll(),
     closeOnScrollResize: true,
     closeOnInsideClick: true,
-  });
-  document.querySelectorAll("[data-pin-post]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const el = btn as HTMLButtonElement;
-      const postId = el.dataset.pinPost ?? "";
-      const wasPinned = el.dataset.pinned === "1";
-      await runOptimistic({
-        apply: () => syncPostPin(postId, !wasPinned),
-        rollback: () => syncPostPin(postId, wasPinned),
-        request: () => postAction({ action: "pin-post", post_id: postId, pinned: !wasPinned }),
-        failMessage: "Pin failed.",
-      });
-    });
-  });
-  document.querySelectorAll("[data-delete-post]").forEach((el) => {
-    el.addEventListener("click", async () => {
-      const btn = el as HTMLButtonElement;
-      const { confirmDialog } = await import("./confirm-dialog");
-      if (!(await confirmDialog({ title: "Delete this post?", body: "This cannot be undone.", confirmLabel: "Delete post", danger: true }))) return;
-      btn.disabled = true;
-      const res = await postAction({ action: "delete-post", post_id: btn.dataset.deletePost });
-      if (res?.ok) btn.closest(".post")?.remove(); else { btn.disabled = false; actionFeedback(res, await errorText(res, "Delete failed.")); }
-    });
-  });
-  document.querySelectorAll("[data-report-post]").forEach((el) => {
-    el.addEventListener("click", async () => {
-      const btn = el as HTMLButtonElement;
-      btn.disabled = true;
-      const ok = await reportWithReason("post", btn.dataset.reportPost ?? "");
-      btn.textContent = ok ? "Reported" : "Report";
-      btn.disabled = ok;
-    });
   });
   // Delegated: cards prepended after posting like the same way.
   document.addEventListener("click", async (e) => {

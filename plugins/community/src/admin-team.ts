@@ -66,14 +66,13 @@ export function capabilitiesFor(a: ActorContext) {
 
 /** Henry decision: business settings are owner-only; operational
  *  settings are team (staff) work. Business = identity/brand,
- *  visibility/joining, gates, money promises (trial/quota/referral),
+ *  visibility/joining, gates, money promises (quota/referral),
  *  broadcast cadence. Operational = moderation machinery
  *  (raid mode, watched words, AutoMod). */
 export const BUSINESS_SETTING_FIELDS = [
   "name", "description", "description_pt", "cover_url",
   "visibility", "join_mode", "posting_gate",
   "comment_min_level", "leaderboard_min_level",
-  "trial_enabled", "trial_tier", "trial_days",
   "quota_standard", "quota_premium", "quota_vip",
   "referral_enabled", "referral_reward_days",
   "broadcast_min_interval_hours",
@@ -85,12 +84,11 @@ export const BUSINESS_SETTING_FIELDS = [
 export function businessSettingChanges(
   current: Record<string, unknown>, update: Record<string, unknown>,
 ): string[] {
-  const boolFields = new Set(["trial_enabled", "referral_enabled"]);
+  const boolFields = new Set(["referral_enabled"]);
   // Stored-null defaults the settings form resends as concrete values.
   const defaults: Record<string, unknown> = {
     cover_url: "", description_pt: "", posting_gate: "first-post",
     comment_min_level: 0, leaderboard_min_level: 0,
-    trial_tier: "premium", trial_days: 7,
     quota_standard: 0, quota_premium: 0, quota_vip: 0,
     referral_reward_days: 30, broadcast_min_interval_hours: 72,
   };

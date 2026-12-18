@@ -23,7 +23,6 @@ export interface Community {
   leaderboard_min_level: number;
   posting_gate?: PostingGate;
   raid_mode?: number;
-  trial_enabled?: number; trial_tier?: string; trial_days?: number;
   // v26 Stage 4: daily post quota per tier (0 = unlimited).
   quota_standard?: number; quota_premium?: number; quota_vip?: number;
   referral_enabled?: number; referral_reward_days?: number;
@@ -132,9 +131,6 @@ export const updateInputSchema = z.object({
   leaderboard_min_level: z.number().int().min(0).max(9).optional(),
   posting_gate: z.enum(["off", "first-post", "level2", "level3"]).optional(),
   raid_mode: z.boolean().optional(),
-  trial_enabled: z.boolean().optional(),
-  trial_tier: z.enum(["premium", "vip"]).optional(),
-  trial_days: z.union([z.literal(3), z.literal(7), z.literal(14)]).optional(),
   // Stage 4 daily post quota per tier, owner-only (0 = unlimited).
   quota_standard: z.number().int().min(0).max(1000).optional(),
   quota_premium: z.number().int().min(0).max(1000).optional(),
@@ -396,24 +392,6 @@ export function joinPricePromise(
   return priceWithPeriod(cheapest.price_idr, cheapest.duration_days);
 }
 
-/** THE one trial config (Plans display + claim door agree): a retired
- *  trial tier falls back vip->premium only; premium retired disables
- *  the trial instead of silently trialling the pricier slot. */
-export function trialConfigFrom(
-  community: { trial_enabled?: number | null; trial_tier?: string | null; trial_days?: number | null },
-  tiers: { slot: TierSlot; active: number }[],
-): { enabled: boolean; tier: TierSlot; days: number } {
-  const sold = new Set(soldPlanSlots(tiers));
-  const wanted: TierSlot = community.trial_tier === "vip" ? "vip" : "premium";
-  const tier: TierSlot = sold.has(wanted) ? wanted
-    : wanted === "vip" && sold.has("premium") ? "premium" : wanted;
-  return {
-    enabled: community.trial_enabled !== 0 && sold.has(tier),
-    tier,
-    days: [3, 7, 14].includes(community.trial_days ?? 7) ? community.trial_days! : 7,
-  };
-}
-
 export function availablePlanPeriods(
   offers: Pick<OfferRow, "tier" | "duration_days" | "price_idr" | "active">[],
   soldSlots: readonly string[],
@@ -669,7 +647,7 @@ export function assertPendingPaidPlanKept(
 
 /** The one plan transition: renew / upgrade-with-credit / downgrade.
  *  Guarded by assertPendingPaidPlanKept: no grant path (payment,
- *  referral, trial, invite, assign, bulk) can silently overwrite a
+ *  referral, invite, assign, bulk) can silently overwrite a
  *  scheduled paid plan. */
 export function planTransition(
   currentRaw: PlanState, incoming: PlanTransitionInput, now = new Date(),
@@ -793,7 +771,7 @@ export interface ReplayGrant {
 /** Rebuild the one plan from the surviving grant ledger (refund door):
  *  replay each unrevoked grant through the one planTransition at its
  *  grant time, in order. Refunding one order therefore removes only
- *  that order's contribution — earlier paid time, trial, referral and
+ *  that order's contribution — earlier paid time, old grants, referral and
  *  later purchases all survive — instead of resetting to Standard or
  *  leaving the refunded time in place. Non-grant mutations (scheduled
  *  Standard, cancelled pending) are not in the ledger and are not
@@ -1445,7 +1423,6 @@ const USER_FACING_ERRORS = new Set([
   "This post is for a higher tier",
   "This category is for a higher tier",
   "That downgrade is already scheduled. Cancel it on Plans first if you want to change it.",
-  "Trial is for Standard members",
   "Choose a category.", "Write a comment first.",
   "Comment is too long — max 5,000 characters.",
 ]);

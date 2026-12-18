@@ -98,7 +98,7 @@ describe("S2 one sign-in door sweep", () => {
     expect(src("src/pages/community/[slug]/about.astro"))
       .toContain("user ? `${COMMUNITY_PATH}/join` : `${COMMUNITY_PATH}/sign-in?returnTo=");
     expect(src("src/pages/community/[slug]/leaderboard.astro"))
-      .toContain("/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/leaderboard`)}`}>Sign in</a>");
+      .toContain("/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/leaderboard`)}`} data-astro-reload>Sign in</a>");
     const plans = src("src/pages/community/[slug]/plans.astro");
     expect(plans).toContain('const planDoor = user ? "join" : "sign-in";');
     expect(plans).not.toContain("`${COMMUNITY_PATH}/join?plan=");

@@ -77,19 +77,18 @@ const date = displayDate(post.created_at);
       <button type="button" data-mod="trust" data-kind="member" data-id={post.author_id}>Trust author</button>
     </div>
   )}
-  <p class="meta meta--author"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={32} /><span class="author-lines"><strong class="author-name">{post.author_name || "Member"}</strong><span class="author-sub"><time datetime={post.created_at} title={fullDateTime(post.created_at)}>{date}</time>{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${COMMUNITY_PATH}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span></span></p>
+  <p class="meta meta--author"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={32} /><span class="author-lines"><strong class="author-name">{post.author_name || "Member"}</strong><span class="author-sub"><time datetime={post.created_at} title={fullDateTime(post.created_at)}>{date}</time>{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${COMMUNITY_PATH}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span></span>{community.visibility !== "private" && post.status === "published" && gate.tier === "free" && <ShareButton url={`${origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`} title={display.title} medium="post" label="Share post" iconOnly />}</p>
   <div class="title-row">
     <h2 class="title">{display.title}</h2>
-    {community.visibility !== "private" && post.status === "published" && gate.tier === "free" && <ShareButton url={`${origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`} title={display.title} medium="post" />}
   </div>
   {postLocked && (
     <section class="pending-bar" aria-label="Locked post">
       <p><strong>🔒 {gateLabel(gate)} only.</strong></p>
       {gateResult.denyReason === "tier:premium" || gateResult.denyReason === "tier:vip"
-        ? <a href={checkoutPath(gateResult.denyReason === "tier:vip" ? "vip" : "premium")}>Upgrade to {gateResult.denyReason === "tier:vip" ? "VIP" : "Premium"}</a>
+        ? <a href={checkoutPath(gateResult.denyReason === "tier:vip" ? "vip" : "premium")} data-astro-reload>Upgrade to {gateResult.denyReason === "tier:vip" ? "VIP" : "Premium"}</a>
         : !user && (gate.tier === "premium" || gate.tier === "vip")
-          ? <a href={`${COMMUNITY_PATH}/sign-in?plan=${gate.tier}`}>Upgrade to {gate.tier === "vip" ? "VIP" : "Premium"}</a>
-          : <a href={user ? `${COMMUNITY_PATH}/plans` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`}>{user ? "Upgrade" : "Join free"}</a>}
+          ? <a href={`${COMMUNITY_PATH}/sign-in?plan=${gate.tier}`} data-astro-reload>Upgrade to {gate.tier === "vip" ? "VIP" : "Premium"}</a>
+          : <a href={user ? `${COMMUNITY_PATH}/plans` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`} data-astro-reload={user ? undefined : true}>{user ? "Upgrade" : "Join free"}</a>}
     </section>
   )}
   {!postLocked && post.image_url && <img class="post-image" src={post.image_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
@@ -110,7 +109,7 @@ const date = displayDate(post.created_at);
     <button id="like" data-post={post.id} type="button" style="min-width:44px;min-height:44px;justify-content:center" class:list={[{ "is-liked": post.liked_by_me === 1 }]} aria-pressed={post.liked_by_me === 1 ? "true" : "false"} aria-label={`${post.liked_by_me === 1 ? "Unlike" : "Like"} post, ${post.like_count} likes`}><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
   ) : (<>
     <button id="like" data-post={post.id} type="button" style="min-width:44px;min-height:44px;justify-content:center" aria-label="Like post — sign in first"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
-    {!postLocked && <span class="meta">· <a href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`}>Sign in to join the discussion</a></span>}
+    {!postLocked && <span class="meta">· <a href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`} data-astro-reload>Sign in to join the discussion</a></span>}
   </>)}
   {user && (user.id !== post.author_id || staff) ? (
   <details class="post-menu"><summary aria-label="Post actions">⋯</summary><div class="post-menu__pop">

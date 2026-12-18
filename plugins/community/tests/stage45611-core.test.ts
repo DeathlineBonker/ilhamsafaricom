@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
-  joinPricePromise, replayPlanGrants, trialConfigFrom, type OfferRow,
+  joinPricePromise, replayPlanGrants, type OfferRow,
 } from "../src/rules";
 import { searchCacheKey } from "../src/search-cache";
 import { memberWhere } from "../src/members";
@@ -64,7 +64,7 @@ describe("stage 4 refund replay", () => {
   });
 });
 
-describe("stage 4 price promise + trial dedupe", () => {
+describe("stage 4 price promise", () => {
   test("standard sold = Free regardless of any label; paid-only = cheapest offer", () => {
     expect(joinPricePromise(tiers(1), offers)).toBe("Free");
     expect(joinPricePromise(tiers(0), offers)).toContain("/month");
@@ -89,13 +89,13 @@ describe("stage 4 price promise + trial dedupe", () => {
     expect(plans).toContain("Math.min(...annualSavings)");
     expect(plans).not.toContain("Math.max(0, ...[\"premium\",\"vip\"]");
   });
-  test("one trial config: vip retired falls back, premium retired disables", () => {
-    expect(trialConfigFrom({ trial_tier: "vip", trial_days: 14 }, tiers(1, 1, 0)))
-      .toEqual({ enabled: true, tier: "premium", days: 14 });
-    expect(trialConfigFrom({ trial_tier: "premium" }, tiers(1, 0, 1)).enabled).toBe(false);
-    expect(trialConfigFrom({ trial_enabled: 0 }, tiers(1)).enabled).toBe(false);
-    expect(src("src/pages/community/[slug]/plans.astro")).toContain("trialConfigFrom(community, tiers)");
-    expect(src("plugins/community/src/tiers.ts")).toContain("trialConfigFrom(row ?? {}, await listTiers())");
+  test("LT-14 trial system deleted total (Henry opsi C, DB columns left)", () => {
+    for (const f of ["src/pages/community/[slug]/plans.astro",
+      "src/pages/api/community/plan.ts", "plugins/community/src/tiers.ts",
+      "plugins/community/src/rules.ts", "plugins/community/src/admin-team.ts",
+      "plugins/community/src/admin/SettingsTab.tsx"])
+      expect(src(f)).not.toContain("trial");
+    // DB columns/table intentionally left (no destructive migration).
   });
 });
 

@@ -315,9 +315,8 @@ describe("P0-A scheduled paid plan is never silently overwritten", () => {
     // assign-Standard-immediate is the explicit escape hatch.
     expect(tiers).toContain("pendingPaidPlanWarning(plan)");
     expect(tiers).toContain("revokeTier(userId, actor, { reason, replace_pending: true })");
-    // Trial already refuses any pending plan; referral/invite go
-    // through grantEntitlement, so the one guard covers them.
-    expect(tiers).toContain("plan.tier !== \"standard\" || plan.pending_tier");
+    // Referral/invite go through grantEntitlement, so the one
+    // guard covers them. (Trial door deleted LT-14.)
   });
 });
 

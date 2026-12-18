@@ -68,7 +68,7 @@ const roleLabel = manageRoleLabel({
 ---
 
 <CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} title="Manage" community={community} isMember={true}
-  role={user.role ?? 0} activeTab="manage" rail={false} focus={true}>
+  role={user.role ?? 0} activeTab="manage" rail={false} focus={true} router={false}>
   {linkHint ? (
     <section class="link-hint">
       <h1>Your team access is not linked yet</h1>

@@ -26,6 +26,12 @@ const siteUrl =
 
 export default defineConfig({
 	output: "server",
+	// LT-17 opsi B: prefetch hanya link yang ditandai eksplisit
+	// (data-astro-prefetch di tab community), strategi hover —
+	// bukan prefetchAll, marketing/admin tidak ikut. Prefetch
+	// router menyimpan HTML untuk swap walau member page
+	// private/no-store, jadi hover benar-benar memanaskan klik.
+	prefetch: { prefetchAll: false, defaultStrategy: "hover" },
 	// Bilingual site: English is the default (no URL prefix), Indonesian
 	// lives under /id/. EmDash reads this Astro i18n config and resolves
 	// content, menus, and search per locale (Astro.currentLocale).

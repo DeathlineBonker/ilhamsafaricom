@@ -169,7 +169,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
         </article>
       ))}
       {pending.total > pending.items.length && (
-        <a class="pending__more" href={`${COMMUNITY_PATH}/manage#overview`}>See all {pending.total} in Manage</a>
+        <a class="pending__more" href={`${COMMUNITY_PATH}/manage#overview`} data-astro-reload>See all {pending.total} in Manage</a>
       )}
     </section>
   )}
@@ -284,7 +284,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   </div>
   <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={staff} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={viewerIsOwner} mentionNames={feedMentionNames} />)}</div>
   {privateGate ? (
-    <p class="cm-empty">This community is private. {user ? <a href={`${COMMUNITY_PATH}/join`}>Join</a> : <a href={`${COMMUNITY_PATH}/sign-in`}>Sign in</a>} to see inside.</p>
+    <p class="cm-empty">This community is private. {user ? <a href={`${COMMUNITY_PATH}/join`} data-astro-reload>Join</a> : <a href={`${COMMUNITY_PATH}/sign-in`} data-astro-reload>Sign in</a>} to see inside.</p>
   ) : feed.posts.length === 0 && <p class="cm-empty">{q ? `No posts match “${q}”.` : "No posts yet — write the first one above."}</p>}
   {feed.total > 0 && (
     <nav class="pager" aria-label="Feed pages">
@@ -327,8 +327,13 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   import { closeDialog, openDialog } from "../../../../plugins/community/src/dialog";
   import { wireMenuLayer } from "../../../../plugins/community/src/menu-position";
   import { clearDraft, draftKey, loadTextDraft, pruneDrafts, saveTextDraft } from "../../../../plugins/community/src/editor-drafts";
+  import { onPageLoad } from "../../../../plugins/community/src/page-init";
+  // LT-17: re-wire elemen halaman ini tiap astro:page-load
+  // (script module tidak jalan ulang sesudah router swap).
+  onPageLoad(() => {
   initPostCardActions();
   // Skool event strip: live countdown ("is happening in 14 minutes").
+  const countdownTimers: ReturnType<typeof setInterval>[] = [];
   document.querySelectorAll("[data-event-countdown]").forEach((el) => {
     const starts = new Date(el.getAttribute("data-starts") || "").getTime();
     const ends = new Date(el.getAttribute("data-ends") || "").getTime();
@@ -342,6 +347,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
       else { const d = Math.round(mins / 1440); el.textContent = `is happening in ${d} day${d === 1 ? "" : "s"}`; }
     };
     const timer = setInterval(tick, 30000);
+    countdownTimers.push(timer);
     tick();
   });
   document.querySelectorAll("[data-author]").forEach((el) => {
@@ -614,6 +620,8 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
     }
     sending = false;
     submitBtn.disabled = false;
+  });
+  return () => countdownTimers.forEach(clearInterval);
   });
 </script>
 

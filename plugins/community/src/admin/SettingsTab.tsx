@@ -23,9 +23,6 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [visibility, setVisibility] = useState("public");
   const [coverUrl, setCoverUrl] = useState("");
   const [joinMode, setJoinMode] = useState("open");
-  const [trialEnabled, setTrialEnabled] = useState(true);
-  const [trialTier, setTrialTier] = useState("premium");
-  const [trialDays, setTrialDays] = useState(7);
   const [quotas, setQuotas] = useState({ standard: 0, premium: 0, vip: 0 });
   const [referralEnabled, setReferralEnabled] = useState(true);
   const [referralDays, setReferralDays] = useState(30);
@@ -58,7 +55,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const dirty = !!summary && (
     name !== summary.community.name || description !== summary.community.description || descriptionPt !== (summary.community.description_pt ?? "") ||
     visibility !== summary.community.visibility || coverUrl !== summary.community.cover_url ||
-    joinMode !== summary.community.join_mode || trialEnabled !== (summary.community.trial_enabled !== 0) || trialTier !== (summary.community.trial_tier ?? "premium") || trialDays !== (summary.community.trial_days ?? 7) || quotas.standard !== (summary.community.quota_standard ?? 0) || quotas.premium !== (summary.community.quota_premium ?? 0) || quotas.vip !== (summary.community.quota_vip ?? 0) || referralEnabled !== (summary.community.referral_enabled !== 0) || referralDays !== (summary.community.referral_reward_days ?? 30) || watchedWords !== (summary.community.watched_words ?? "") || automodEnabled !== (summary.community.automod_enabled !== 0) || blockedDomains !== (summary.community.automod_blocked_domains ?? "") || holdShorteners !== (summary.community.automod_hold_shorteners !== 0) || mentionLimit !== (summary.community.automod_mention_limit ?? 5) || broadcastHours !== (summary.community.broadcast_min_interval_hours ?? 72) ||
+    joinMode !== summary.community.join_mode || quotas.standard !== (summary.community.quota_standard ?? 0) || quotas.premium !== (summary.community.quota_premium ?? 0) || quotas.vip !== (summary.community.quota_vip ?? 0) || referralEnabled !== (summary.community.referral_enabled !== 0) || referralDays !== (summary.community.referral_reward_days ?? 30) || watchedWords !== (summary.community.watched_words ?? "") || automodEnabled !== (summary.community.automod_enabled !== 0) || blockedDomains !== (summary.community.automod_blocked_domains ?? "") || holdShorteners !== (summary.community.automod_hold_shorteners !== 0) || mentionLimit !== (summary.community.automod_mention_limit ?? 5) || broadcastHours !== (summary.community.broadcast_min_interval_hours ?? 72) ||
     postingGate !== (summary.community.posting_gate ?? "first-post") || raidMode !== (summary.community.raid_mode === 1)
   );
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
@@ -75,9 +72,6 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       setVisibility(data.community.visibility);
       setCoverUrl(data.community.cover_url);
       setJoinMode(data.community.join_mode);
-      setTrialEnabled(data.community.trial_enabled !== 0);
-      setTrialTier(data.community.trial_tier ?? "premium");
-      setTrialDays(data.community.trial_days ?? 7);
       setQuotas({ standard: data.community.quota_standard ?? 0, premium: data.community.quota_premium ?? 0, vip: data.community.quota_vip ?? 0 });
       setReferralEnabled(data.community.referral_enabled !== 0);
       setReferralDays(data.community.referral_reward_days ?? 30);
@@ -135,7 +129,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     try {
       const data = await call<CommunitySummary>("update", {
         name, description, description_pt: descriptionPt, visibility, cover_url: coverUrl,
-        join_mode: joinMode, trial_enabled: trialEnabled, trial_tier: trialTier, trial_days: trialDays, quota_standard: quotas.standard, quota_premium: quotas.premium, quota_vip: quotas.vip, referral_enabled: referralEnabled, referral_reward_days: referralDays, watched_words: watchedWords, automod_enabled: automodEnabled, automod_blocked_domains: blockedDomains, automod_hold_shorteners: holdShorteners, automod_mention_limit: mentionLimit, broadcast_min_interval_hours: broadcastHours,
+        join_mode: joinMode, quota_standard: quotas.standard, quota_premium: quotas.premium, quota_vip: quotas.vip, referral_enabled: referralEnabled, referral_reward_days: referralDays, watched_words: watchedWords, automod_enabled: automodEnabled, automod_blocked_domains: blockedDomains, automod_hold_shorteners: holdShorteners, automod_mention_limit: mentionLimit, broadcast_min_interval_hours: broadcastHours,
         posting_gate: postingGate, raid_mode: raidMode,
       });
       setSummary(data as never);
@@ -188,7 +182,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
           </div>
         </div>
         {!isOwner
-          ? <p className="cm-muted">Business settings (name, description, cover, visibility, joining, gates, trial, quota, referral, broadcast) are owner-only. Staff can change operational settings: raid mode, watched words, and AutoMod.</p>
+          ? <p className="cm-muted">Business settings (name, description, cover, visibility, joining, gates, quota, referral, broadcast) are owner-only. Staff can change operational settings: raid mode, watched words, and AutoMod.</p>
           : <p className="cm-muted">Changing visibility or joining sends a confirmation email; it applies only after you confirm.</p>}
         <div className="cm-actions">
           <button type="button" disabled={busy || !summary} onClick={() => void save()}>
@@ -198,18 +192,8 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       </div>
 
       <div className="cm-card">
-        <SectionHeader title="Trial, watched words & broadcast" />
-        <label style={{display:"flex",gap:10,alignItems:"center",padding:"8px 0",cursor:"pointer"}}>
-          <input type="checkbox" checked={trialEnabled} disabled={!isOwner} onChange={(e)=>setTrialEnabled(e.target.checked)} />
-          <span><strong>Free trial</strong> <span className="cm-muted">Owner only. Once per member, no card.</span></span>
-        </label>
+        <SectionHeader title="Watched words & broadcast" />
         <div className="cm-form-grid">
-          <div className="cm-field"><label>Trial tier</label>
-            <select value={trialTier} disabled={!isOwner||!trialEnabled} onChange={(e)=>setTrialTier(e.target.value)}>
-              <option value="premium">Premium</option><option value="vip">VIP</option></select></div>
-          <div className="cm-field"><label>Trial length</label>
-            <select value={trialDays} disabled={!isOwner||!trialEnabled} onChange={(e)=>setTrialDays(Number(e.target.value))}>
-              <option value={3}>3 days</option><option value={7}>7 days</option><option value={14}>14 days</option></select></div>
           <div className="cm-field"><label>Broadcast email interval</label>
             <select value={broadcastHours} disabled={!isOwner} onChange={(e)=>setBroadcastHours(Number(e.target.value))}>
               <option value={24}>At most daily</option><option value={72}>At most every 3 days</option><option value={168}>At most weekly</option></select></div>

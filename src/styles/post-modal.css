@@ -14,13 +14,20 @@
   .cm-postmodal-content .pending-bar__approve { opacity:1 !important; }
   .cm-postmodal-content .back { font-size: 13.5px; font-weight: 600; color: inherit; opacity: 0.65; text-decoration: none; }
   .cm-postmodal-content .title-row { display: flex; gap: 16px; align-items: flex-start; margin-top: 14px; }
-  .cm-postmodal-content .title-row .share { flex: none; margin-top: 2px; }
   .cm-postmodal-content .title { flex: 1; min-width: 0; margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
   .cm-postmodal-content .meta { margin: 8px 0 0; font-size: 13px; opacity: 0.6; }
   /* Author header (Henry 2026-12-17 phone screenshot): avatar left,
      exactly two lines right of it — name on top, date/category
      below. One long inline span wrapped under the avatar on phone. */
-  .cm-postmodal-content .meta--author { display: flex; align-items: center; gap: 10px; opacity: 1; flex-wrap: nowrap; }
+  /* LT-15: Share (icon-only 44x44) sits at the right end of this
+     row, level with the layout's floating X. Desktop X spans
+     right:22px + 40px from the dialog edge and content padding is
+     36px, so 38px here puts Share's right edge 74px from the edge
+     — a 12px gap, no overlap. Tablet/phone override to 52px below
+     (X right:10px + 44px, padding 24/16px). Author lines shrink
+     with ellipsis; the row never wraps. */
+  .cm-postmodal-content .meta--author { display: flex; align-items: center; gap: 10px; opacity: 1; flex-wrap: nowrap; padding-right: 38px; }
+  .cm-postmodal-content .meta--author .share { margin-left: auto; }
   .cm-postmodal-content .author-lines { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; line-height: 1.35; }
   .cm-postmodal-content .author-name { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cm-postmodal-content .author-sub { font-size: 13px; opacity: 0.75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -69,8 +76,9 @@
      360px phone); right room keeps author meta clear of the
      floating close button. */
   .cm-postmodal-content{padding:20px 16px calc(24px + env(safe-area-inset-bottom,0px))}
+  /* LT-15: only the author row (Share) reserves the X column;
+     the title below uses the full width. */
   .cm-postmodal-content .meta--author{padding-right:52px}
-  .cm-postmodal-content .title-row{padding-right:52px}
   .cm-postmodal-content .post-actions button{padding:6px 12px;border-radius:999px;background:color-mix(in srgb,currentColor 7%,transparent)}
   .cm-postmodal-content .post-menu summary{background:color-mix(in srgb,currentColor 7%,transparent);border-radius:999px}
   .cm-postmodal-content #edit-post input{font-size:16px}
@@ -153,16 +161,27 @@
   .cm-postmodal-content .comment-replies {
     position: relative; margin: 10px 0 0 var(--comment-indent);
   }
-  /* Connector line, one owner: the root comment itself, from just
-     under the root avatar down through every reply tick. The old
-     line lived on .comment-replies and started below the root
-     action row, so it visibly disconnected from the avatar
-     (Henry 2026-12-17 phone screenshot). :has also covers the
-     client-built first reply (ol appended to the root li). */
+  /* Connector line, LT-16 segments (pure CSS, no measuring JS).
+     The old single line owned by the root li (bottom:12px of the
+     whole thread) always overshot past the last reply's avatar,
+     because that reply's height varies. Now each piece ends at a
+     tick: the root segment runs from just under the root avatar
+     to the replies list, and every visible reply draws its own
+     segment. A reply with a later visible sibling continues to
+     that sibling's tick (10px gap + 12px); the last VISIBLE reply
+     stops at its own tick (top:12px = centre of the 24px avatar).
+     "Visible" is :not([hidden]) + :has(~ later visible), never
+     :last-child — collapsed threads end in hidden replies, and
+     expand/collapse/optimistic appends stay correct for free.
+     The root segment lives on the root article (its bottom is
+     exactly 10px above the replies list) and only renders when a
+     reply is actually visible; :has also covers the client-built
+     first reply (ol appended to the root li). */
   .cm-postmodal-content .comment-list > .comment { position: relative; }
-  .cm-postmodal-content .comment-list > .comment:has(> .comment-replies)::before {
+  .cm-postmodal-content .comment-list > .comment:has(> .comment-replies > .comment--reply:not([hidden])) > .comment__row { position: relative; }
+  .cm-postmodal-content .comment-list > .comment:has(> .comment-replies > .comment--reply:not([hidden])) > .comment__row::before {
     content: ""; position: absolute;
-    top: calc(var(--comment-avatar) + 4px); bottom: 12px;
+    top: calc(var(--comment-avatar) + 4px); bottom: -12px;
     left: calc(var(--comment-indent) - var(--comment-line-offset) - 1px);
     width: 2px; border-radius: 2px; background: var(--comment-line);
   }
@@ -173,6 +192,18 @@
     left: calc(-1 * var(--comment-line-offset));
     width: var(--comment-line-offset);
     border-top: 2px solid var(--comment-line);
+  }
+  /* Vertical segment per visible reply, in the same gutter column
+     as the root segment. top:-10px bridges the gap above (list
+     margin / sibling margin) so no break shows between ticks. */
+  .cm-postmodal-content .comment--reply:not([hidden])::after {
+    content: ""; position: absolute; top: -10px;
+    bottom: calc(100% - 12px);
+    left: calc(-1 * var(--comment-line-offset) - 1px);
+    width: 2px; border-radius: 2px; background: var(--comment-line);
+  }
+  .cm-postmodal-content .comment--reply:not([hidden]):has(~ .comment--reply:not([hidden]))::after {
+    bottom: -22px;
   }
   .cm-postmodal-content .comment--reply .comment__row { gap: 8px; }
   .cm-postmodal-content .comment--reply[hidden] { display: none; }
@@ -425,7 +456,7 @@
   /* M1 tablet geometry (641-1024): the modal is full-bleed here,
      so desktop padding (28/36/40) and a meta row running under
      the floating X were both wrong. Padding steps down, the
-     author/title rows reserve the X column like phone, and the
+     author row reserves the X column like phone (LT-15), and the
      comment form's negative margins stay in sync with the new
      padding so it remains flush to the modal bottom on short
      threads (margin-top:auto from the base rule is untouched;
@@ -435,7 +466,6 @@
   @media(min-width:641px) and (max-width:1024px){
     .cm-postmodal-content{padding:24px 24px 32px}
     .cm-postmodal-content .meta--author{padding-right:52px}
-    .cm-postmodal-content .title-row{padding-right:52px}
     .cm-postmodal-content #comment-form{
       margin-inline:-24px;margin-bottom:-32px;padding-inline:24px}
   }

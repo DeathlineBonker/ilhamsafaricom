@@ -71,7 +71,7 @@ const updated = fullDateTime(new Date().toISOString());
         </div>
       </div>
     ) : (
-      <div class="self"><p class="self__next"><a href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/leaderboard`)}`}>Sign in</a> to see your level.
+      <div class="self"><p class="self__next"><a href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/leaderboard`)}`} data-astro-reload>Sign in</a> to see your level.
         <button type="button" class="help" id="points-help" aria-label="How points work">?</button></p></div>
     )}
   </section>
@@ -154,6 +154,10 @@ const updated = fullDateTime(new Date().toISOString());
 
 <script>
   import { openDialog } from "../../../../plugins/community/src/dialog";
+  import { onPageLoad } from "../../../../plugins/community/src/page-init";
+  // LT-17: re-wire elemen halaman ini tiap astro:page-load
+  // (script module tidak jalan ulang sesudah router swap).
+  onPageLoad(() => {
   // Ladder: open on desktop, collapsed on phone (user can expand).
   const ladder = document.querySelector<HTMLDetailsElement>(".ladder-card");
   const phoneMq = window.matchMedia("(max-width: 640px)");
@@ -163,6 +167,8 @@ const updated = fullDateTime(new Date().toISOString());
   const dlg = document.getElementById("points-dialog") as HTMLDialogElement | null;
   document.getElementById("points-help")?.addEventListener("click", (e) => {
     if (dlg) openDialog(dlg, { returnFocus: e.currentTarget as HTMLElement });
+  });
+  return () => phoneMq.removeEventListener("change", syncLadder);
   });
 </script>
 

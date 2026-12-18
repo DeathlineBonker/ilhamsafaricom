@@ -159,5 +159,10 @@ const href = (t: string, p = 1) =>
 </CommunityLayout>
 <script>
   import { initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
+  import { onPageLoad } from "../../../../plugins/community/src/page-init";
+  // LT-17: re-wire elemen halaman ini tiap astro:page-load
+  // (script module tidak jalan ulang sesudah router swap).
+  onPageLoad(() => {
   initPostCardActions();
+  });
 </script>

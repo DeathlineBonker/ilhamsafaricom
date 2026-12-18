@@ -19,6 +19,10 @@ const wysiwyg = read("../src/wysiwyg.ts");
 const loader = read("../src/editor-loader.ts");
 const threadAstro = read("../../../src/components/community/CommentThread.astro");
 const modalCss = read("../../../src/styles/post-modal.css");
+const postModalAstro = read("../../../src/components/community/PostModal.astro");
+const shareButton = read("../../../src/components/community/ShareButton.astro");
+const shareCss = read("../../../src/styles/share-button.css");
+const about = read("../../../src/pages/community/[slug]/about.astro");
 // Declaration blocks in post-modal.css whose selector mentions needle
 // (M1.4: assert the sized/painted rule, not a stray "44px" string).
 const declsFor = (needle: string) =>
@@ -41,10 +45,12 @@ describe("C1 hierarchy readable, indent bounded", () => {
     expect(thread).toContain("--comment-line-offset: 24px");
     expect(thread).toContain("--comment-reply-avatar: 24px");
     expect(thread).toContain("margin: 10px 0 0 var(--comment-indent)");
-    // Connector line owned by the root comment, starting under the
-    // root avatar — the old .comment-replies line began below the
-    // action row and read as disconnected (Henry phone screenshot).
-    expect(thread).toContain(".comment:has(> .comment-replies)::before");
+    // Connector line segments (LT-16, changed deliberately from
+    // the old root-li line whose bottom:12px overshot the last
+    // reply): root segment on the root article starting under the
+    // root avatar, per-reply segments below — asserted in the
+    // LT-16 describe. The pre-2026-12-17 .comment-replies line
+    // began below the action row and read as disconnected.
     expect(thread).toContain("top: calc(var(--comment-avatar) + 4px)");
     expect(thread).not.toContain(".comment-replies::before");
     // Post header: avatar left, name line + date/category line
@@ -287,5 +293,72 @@ describe("M1.4 comment like/reply handlers (mobile/tablet)", () => {
     expect(awaitAt).toBeGreaterThan(focusAt);
     // Editor chunk failure is honest + retryable, never silent.
     expect(slice).toContain("Tap Reply again to retry");
+  });
+});
+
+describe("LT-15 Share icon-only on the author row", () => {
+  test("post Share: author row, iconOnly, aria-label, gate unchanged", () => {
+    // Share is the last child of the author row (right end), with
+    // the exact display condition it had on the title row.
+    const authorRow = postModalAstro.slice(
+      postModalAstro.indexOf('class="meta meta--author"'),
+      postModalAstro.indexOf('class="title-row"'));
+    expect(authorRow).toContain(
+      'community.visibility !== "private" && post.status === "published" && gate.tier === "free"');
+    expect(authorRow).toContain('label="Share post" iconOnly');
+    const titleRow = postModalAstro.slice(
+      postModalAstro.indexOf('class="title-row"'),
+      postModalAstro.indexOf("postLocked &&"));
+    expect(titleRow).not.toContain("ShareButton");
+    // Icon-only is a per-caller variant: label becomes the
+    // aria-label and no text renders; the default stays labelled.
+    expect(shareButton).toContain("iconOnly?: boolean");
+    expect(shareButton).toContain("aria-label={iconOnly ? label : undefined}");
+    expect(shareButton).toContain("{!iconOnly && label}");
+    expect(shareButton).toContain('"share--icon": iconOnly');
+    // About keeps its text label, no iconOnly.
+    expect(about).toContain('label="Share community"');
+    expect(about).not.toContain("iconOnly");
+  });
+  test("44x44 target; X column reserved desktop+tablet+phone, title full width", () => {
+    expect(shareCss).toContain(
+      ".share--icon .share__btn { width: 44px; height: 44px; min-width: 44px;");
+    // Desktop: X spans right:22px+40px from the dialog edge,
+    // content padding 36px + author padding-right 38px puts
+    // Share's right edge 74px out — 12px clear of the X.
+    expect(modalCss).toContain("padding-right: 38px");
+    // Tablet (padding 24px) and phone (16px): 52px reservation,
+    // X at right:10px+44px — Share edge 76/68px out, gap 22/14px.
+    expect(modalCss.match(/\.meta--author\{padding-right:52px\}/g)?.length)
+      .toBe(2);
+    // Title row no longer reserves the X column anywhere.
+    expect(modalCss).not.toContain(".title-row{padding-right:52px}");
+    expect(modalCss).not.toContain(".title-row .share");
+    // Author lines shrink/ellipsis instead of wrapping.
+    expect(modalCss).toContain(".meta--author .share { margin-left: auto; }");
+  });
+});
+
+describe("LT-16 reply line stops at the last visible tick", () => {
+  test("per-reply segments; last visible ends at tick, never :last-child", () => {
+    // Root segment: root article, only when a reply is visible.
+    expect(modalCss).toContain(
+      ".comment:has(> .comment-replies > .comment--reply:not([hidden])) > .comment__row::before");
+    expect(modalCss).toContain("bottom: -12px");
+    // The old whole-thread line is gone.
+    expect(modalCss).not.toContain(".comment:has(> .comment-replies)::before");
+    expect(modalCss).not.toContain("bottom: 12px");
+    // Every visible reply draws a segment ending at its tick
+    // (12px = centre of the 24px reply avatar)...
+    expect(modalCss).toContain(".comment--reply:not([hidden])::after");
+    expect(modalCss).toContain("bottom: calc(100% - 12px)");
+    // ...unless a later visible sibling exists, in which case it
+    // continues across the 10px gap to that sibling's tick.
+    expect(modalCss).toContain(
+      ".comment--reply:not([hidden]):has(~ .comment--reply:not([hidden]))::after");
+    expect(modalCss).toContain("bottom: -22px");
+    // Collapsed threads end in hidden replies: :last-child would
+    // stop the line at the wrong avatar.
+    expect(modalCss).not.toMatch(/comment--reply[^{]*:last-child/);
   });
 });

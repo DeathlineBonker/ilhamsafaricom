@@ -10,7 +10,7 @@ export type Role =
   | "owner" | "admin" | "editor" | "staff" | "moderator" | "member" | "visitor";
 
 export type Capability =
-  /** Plans/price/benefit/paid+level gate/trial/referral: owner only. */
+  /** Plans/price/benefit/paid+level gate/referral: owner only. */
   | "business.decide"
   | "tier.grant"
   | "payment.refund"

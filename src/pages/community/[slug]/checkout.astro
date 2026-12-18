@@ -88,12 +88,12 @@ const consequence = (() => {
 })();
 ---
 <CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Confirm plan" community={community} memberCount={memberCount}
-  isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false} focus={true}>
+  isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false} focus={true} router={false}>
   <p class="co-back"><a href={`${COMMUNITY_PATH}/plans`}>← Back to plans</a></p>
   <h2 class="co-title">{title}</h2>
   {planRetired && <div class="co-card"><p><strong>That plan is not available.</strong></p><a class="co-btn" href={`${COMMUNITY_PATH}/plans`}>See plans</a></div>}
   {!confirmTier && !planRetired && isActiveMember && <p>Pick a plan first. <a href={`${COMMUNITY_PATH}/plans`}>See plans</a></p>}
-  {!isActiveMember && <div class="co-card"><p>Your membership is not active, so checkout is unavailable.</p><a class="co-btn" href={`${COMMUNITY_PATH}/join`}>Join the community</a></div>}
+  {!isActiveMember && <div class="co-card"><p>Your membership is not active, so checkout is unavailable.</p><a class="co-btn" href={`${COMMUNITY_PATH}/join`} data-astro-reload>Join the community</a></div>}
   {direct && confirmTier && confirmOffer && (
     <div class="co-card" data-checkout-direct>
       {consequence && <p class="co-note">{consequence}</p>}
@@ -107,7 +107,7 @@ const consequence = (() => {
         <p class="co-periods" aria-label="Billing period">
           {tierOffers.map((o) => o.id === confirmOffer?.id
             ? <span class="co-period-on" aria-current="true">{priceWithPeriod(o.price_idr, o.duration_days)}</span>
-            : <a href={`${COMMUNITY_PATH}/checkout?tier=${confirmTier}&offer=${o.id}`}>{priceWithPeriod(o.price_idr, o.duration_days)}</a>)}
+            : <a href={`${COMMUNITY_PATH}/checkout?tier=${confirmTier}&offer=${o.id}`} data-astro-reload>{priceWithPeriod(o.price_idr, o.duration_days)}</a>)}
         </p>
       )}
       {consequence && !isDowngrade && <p class="co-note">{consequence}</p>}

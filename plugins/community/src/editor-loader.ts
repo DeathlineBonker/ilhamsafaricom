@@ -58,6 +58,7 @@ const TRIGGER_SELECTOR = [
  * box) initialize immediately — adding one is already an open action.
  * Returns a teardown function.
  */
+let lazyEditorsInstalled = false;
 export function installLazyEditors(root: Document = document): () => void {
   const arm = (el: HTMLElement) => {
     if (el.dataset.wysArmed !== undefined) return;
@@ -72,6 +73,11 @@ export function installLazyEditors(root: Document = document): () => void {
     }
   };
   root.querySelectorAll<HTMLElement>("[data-wys]").forEach(arm);
+  // LT-17: dipanggil ulang tiap astro:page-load untuk arm editor
+  // DOM baru; listener/observer dokumen hanya sekali, kalau tidak
+  // tiap pindah tab menambah satu set handler.
+  if (lazyEditorsInstalled) return () => {};
+  lazyEditorsInstalled = true;
 
   const onIntent = (e: Event) => {
     const target = e.target as HTMLElement | null;
@@ -115,6 +121,7 @@ export function installLazyEditors(root: Document = document): () => void {
   };
   root.addEventListener("submit", onSubmit, true);
 
+  let routerSwapping = false;
   const observer = new MutationObserver((mutations) => {
     for (const m of mutations) {
       m.addedNodes.forEach((n) => {
@@ -127,14 +134,20 @@ export function installLazyEditors(root: Document = document): () => void {
           // Editors inside the post modal stay lazy until focus/click
           // intent (reading a post must not init two TipTap instances);
           // elsewhere a dynamically added editor = user just opened it
-          // (edit comment/reply): initialize now.
-          if (!el.closest("#cm-post-modal"))
+          // (edit comment/reply): initialize now. LT-17 exception:
+          // a router swap adds the whole page at once — that is a
+          // page load, not an open action, so arm only and stay lazy
+          // (otherwise every tab hop would boot TipTap).
+          if (!el.closest("#cm-post-modal") && !routerSwapping)
             void initEditor(el).catch(() => {});
         }
       });
     }
   });
   observer.observe(root.documentElement, { childList: true, subtree: true });
+  // Router swap window: before-swap .. page-load (see above).
+  root.addEventListener("astro:before-swap", () => { routerSwapping = true; });
+  root.addEventListener("astro:page-load", () => { routerSwapping = false; });
 
   return () => {
     for (const type of events) root.removeEventListener(type, onIntent);

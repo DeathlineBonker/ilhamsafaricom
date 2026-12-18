@@ -39,7 +39,7 @@ describe("payment boundary stage 1+2", () => {
     expect(pay).not.toContain("schedule-downgrade");
     const plan = src("src/pages/api/community/plan.ts");
     expect(plan).toContain("create-order");
-    expect(plan).toContain("start-trial");
+    expect(plan).not.toContain("start-trial"); // LT-14 trial deleted
     expect(src("plugins/payment/src/providers/singapay.ts")).toContain('"/api/payment?provider=singapay"');
   });
   test("public order view hides seller metadata", () => {

@@ -277,6 +277,10 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   import { memberJson } from "../../../../plugins/community/src/member-api";
   import { closeDialog, openDialog } from "../../../../plugins/community/src/dialog";
   import { wireMenuLayer } from "../../../../plugins/community/src/menu-position";
+  import { onPageLoad } from "../../../../plugins/community/src/page-init";
+  // LT-17: re-wire elemen halaman ini tiap astro:page-load
+  // (script module tidak jalan ulang sesudah router swap).
+  onPageLoad(() => {
   // Visitor timezone line (Skool: "5:11pm Makassar time" under the month).
   const tzEl = document.querySelector("[data-tz-line]");
   if (tzEl) {
@@ -293,7 +297,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
     });
   });
   // Add-to-calendar menus (inside event dialogs): one menu wiring.
-  document.addEventListener("toggle", (e) => {
+  const onAddCalToggle = (e: Event) => {
     const menu = e.target as HTMLDetailsElement;
     if (!menu.classList?.contains("add-cal")) return;
     if (menu.open) {
@@ -302,7 +306,8 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
         focusOnEscape: menu.querySelector<HTMLElement>("summary") });
       menu.addEventListener("toggle", () => { if (!menu.open) unwire(); }, { once: true });
     }
-  }, true);
+  };
+  document.addEventListener("toggle", onAddCalToggle, true);
   document.querySelectorAll("[data-rsvp]").forEach((group) => {
     const eventId = (group as HTMLElement).dataset.rsvp!;
     const cap = Number((group as HTMLElement).dataset.capacity || 0);
@@ -578,6 +583,8 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
         }
       }));
   }
+  return () => document.removeEventListener("toggle", onAddCalToggle, true);
+  });
 </script>
 
 <style>

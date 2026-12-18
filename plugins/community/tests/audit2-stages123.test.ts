@@ -205,20 +205,21 @@ describe("Henry decisions", () => {
       name: "SDQ", description: "d", description_pt: "", cover_url: "",
       visibility: "public", join_mode: "open", posting_gate: "first-post",
       comment_min_level: 0, leaderboard_min_level: 0,
-      trial_enabled: 1, trial_tier: "premium", trial_days: 7,
       quota_standard: 0, quota_premium: 0, quota_vip: 0,
       referral_enabled: 1, referral_reward_days: 30,
       broadcast_min_interval_hours: 72,
     };
     // Staff resending saved business values + changing operational: ok.
     expect(businessSettingChanges(current, {
-      ...current, trial_enabled: true, referral_enabled: true,
+      ...current, referral_enabled: true,
       raid_mode: true, watched_words: "judi", automod_enabled: false,
     })).toEqual([]);
     // Any business change is named.
-    expect(businessSettingChanges(current, { ...current, trial_enabled: true, referral_enabled: true, name: "New" })).toEqual(["name"]);
+    expect(businessSettingChanges(current, { ...current, referral_enabled: true, name: "New" })).toEqual(["name"]);
     expect(businessSettingChanges(current, { posting_gate: "off" })).toEqual(["posting_gate"]);
-    expect(businessSettingChanges(current, { trial_days: 14 })).toEqual(["trial_days"]);
+    expect(businessSettingChanges(current, { quota_standard: 5 })).toEqual(["quota_standard"]);
+    // LT-14: trial is deleted, not a business field any more.
+    expect(businessSettingChanges(current, { trial_days: 14 })).toEqual([]);
     // Handler logic: one dispatch (manage-routes.ts, Tahap 4 §3.1);
     // plugin.ts keeps only the host-door permission rationale.
     expect(src("plugins/community/src/manage-routes.ts")).toContain("businessSettingChanges(");

@@ -48,8 +48,13 @@ interface Props {
   viewerStatus?: string | null;
   viewerIsOwner?: boolean;
   viewerBundle: ViewerBundle | null;
+  // LT-17 opsi B: router pilot permukaan community; Manage dan
+  // checkout mematikan (router={false}) = full reload, sama
+  // seperti sign-in/join/pay/marketing/admin yang tidak pernah
+  // memasang ClientRouter.
+  router?: boolean;
 }
-const { title, community, memberCount, isMember: isMemberProp, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd, image, hideRailMobile = false, focus = false, gateCtx, viewerStatus: viewerStatusProp, viewerIsOwner, viewerBundle: viewerBundleProp } = Astro.props;
+const { title, community, memberCount, isMember: isMemberProp, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd, image, hideRailMobile = false, focus = false, gateCtx, viewerStatus: viewerStatusProp, viewerIsOwner, viewerBundle: viewerBundleProp, router = true } = Astro.props;
 // Entitlement: private community meta never carries page content (post body,
 // course copy) into OG/description, even for a signed-in member view.
 // Better Auth cutover: shell identity is the resolved viewer
@@ -139,7 +144,7 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
 const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 ---
 
-<Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.description} image={isPrivate ? community.cover_url || null : image || community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false}>
+<Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.description} image={isPrivate ? community.cover_url || null : image || community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false} clientRouter={router}>
   <style is:global id="cm-sheet-css" set:html={DIALOG_SHEET_CSS}></style>
   <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} data-tab={activeTab} data-editor-account={personId ?? "anon"} data-community-base={base}>
     {!focus && (
@@ -165,7 +170,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
           </summary>
           <div class="cm__bell-pop" role="menu" aria-label="Notifications">
             <div class="cm__bell-head"><strong>Notifications</strong>{unread > 0 && <button type="button" data-bell-read>Mark all as read</button>}</div>
-            <ul class="cm__bell-list" data-bell-list><li class="cm__bell-empty">Loading…</li></ul>
+            <ul class="cm__bell-list" data-bell-list aria-busy="true"><li class="cm__bell-skeleton" aria-hidden="true"></li><li class="cm__bell-skeleton" aria-hidden="true"></li><li class="cm__bell-skeleton" aria-hidden="true"></li></ul>
             <a class="cm__bell-all" href={`${base}/notifications`}>See all notifications</a>
           </div>
         </details>
@@ -180,14 +185,14 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
             {isMember && <button type="button" data-settings-open="notifications">Settings</button>}
             {isMember && <a href={`${base}/leaderboard`}>Your level & points</a>}
             {showUpgrade && <a href={`${base}/plans`}>Upgrade plan</a>}
-            {canManage && <a href={`${base}/manage`}>Manage community{(pending.moderation + pending.quests) > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation + pending.quests} waiting for the team`}>{pending.moderation + pending.quests}</span>}</a>}
-            <a href="/">Back to ilhamsafari.com</a>
+            {canManage && <a href={`${base}/manage`} data-astro-reload>Manage community{(pending.moderation + pending.quests) > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation + pending.quests} waiting for the team`}>{pending.moderation + pending.quests}</span>}</a>}
+            <a href="/" data-astro-reload>Back to ilhamsafari.com</a>
             <form id="cm-signout" data-member-session={Astro.locals.viewer?.member ? "1" : "0"}><button type="submit">Sign out</button><p class="cm__signout-note" role="alert" hidden></p></form>
           </div>
         </details>
       )}
       {!shellUser && !hasLeft && !isBanned && (
-        <a class="cm__persona" href={personaHref} aria-label="Sign in" title="Sign in">
+        <a class="cm__persona" href={personaHref} data-astro-reload aria-label="Sign in" title="Sign in">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
         </a>
       )}
@@ -198,7 +203,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     {hasLeft && (
       <div class="cm__rejoin" role="status">
         <p>You left {community.name}. Your posts and progress are kept.</p>
-        <a class="cm__join" href={`${base}/join`}>Rejoin</a>
+        <a class="cm__join" href={`${base}/join`} data-astro-reload>Rejoin</a>
       </div>
     )}
     {isBanned && (
@@ -209,15 +214,15 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     {!focus && (
     <nav class="cm__tabs" aria-label="Community">
       {canInside && <>
-      <a href={base} class:list={["cm__tab", { "cm__tab--active": activeTab === "community" }]}>Community{pending.moderation > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation} waiting for moderation`}>{pending.moderation}</span>}</a>
-      <a href={`${base}/classroom`} class:list={["cm__tab", { "cm__tab--active": activeTab === "classroom" }]}>Classroom</a>
-      <a href={`${base}/calendar`} class:list={["cm__tab", { "cm__tab--active": activeTab === "calendar" }]}>Calendar</a>
-      <a href={`${base}/members`} class:list={["cm__tab", { "cm__tab--active": activeTab === "members" }]}>Members</a>
-      <a href={`${base}/quests`} class:list={["cm__tab", { "cm__tab--active": activeTab === "quests" }]}>Quests{pending.quests > 0 && <span class="cm__tab-badge" aria-label={`${pending.quests} quest submissions waiting`}>{pending.quests}</span>}</a>
-      <a href={`${base}/leaderboard`} class:list={["cm__tab", { "cm__tab--active": activeTab === "leaderboard" }]}>Leaderboards</a>
+      <a href={base} data-astro-prefetch="hover" class:list={["cm__tab", { "cm__tab--active": activeTab === "community" }]}>Community{pending.moderation > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation} waiting for moderation`}>{pending.moderation}</span>}</a>
+      <a href={`${base}/classroom`} data-astro-prefetch="hover" class:list={["cm__tab", { "cm__tab--active": activeTab === "classroom" }]}>Classroom</a>
+      <a href={`${base}/calendar`} data-astro-prefetch="hover" class:list={["cm__tab", { "cm__tab--active": activeTab === "calendar" }]}>Calendar</a>
+      <a href={`${base}/members`} data-astro-prefetch="hover" class:list={["cm__tab", { "cm__tab--active": activeTab === "members" }]}>Members</a>
+      <a href={`${base}/quests`} data-astro-prefetch="hover" class:list={["cm__tab", { "cm__tab--active": activeTab === "quests" }]}>Quests{pending.quests > 0 && <span class="cm__tab-badge" aria-label={`${pending.quests} quest submissions waiting`}>{pending.quests}</span>}</a>
+      <a href={`${base}/leaderboard`} data-astro-prefetch="hover" class:list={["cm__tab", { "cm__tab--active": activeTab === "leaderboard" }]}>Leaderboards</a>
       </>}
-      <a href={`${base}/about`} class:list={["cm__tab", { "cm__tab--active": activeTab === "about" }]}>About</a>
-      <a href={`${base}/plans`} class:list={["cm__tab", { "cm__tab--active": activeTab === "plans" }]}>Plans</a>
+      <a href={`${base}/about`} data-astro-prefetch="hover" class:list={["cm__tab", { "cm__tab--active": activeTab === "about" }]}>About</a>
+      <a href={`${base}/plans`} data-astro-prefetch="hover" class:list={["cm__tab", { "cm__tab--active": activeTab === "plans" }]}>Plans</a>
     </nav>
     )}
     <div class:list={["cm__grid", { "cm__grid--full": !rail, "cm__grid--focus": hideRailMobile }]}>
@@ -240,8 +245,8 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
                 {railInfo.avatars.map((a) => <Avatar name={a.display_name} avatarUrl={a.avatar_url} size={30} title={a.display_name} />)}
               </a>
             )}
-            {showUpgrade && <a class="cm__upgrade cm__upgrade--member" href={viewerTier === "premium" ? checkoutPath("vip") : `${base}/plans`}>{upgradeLabel}</a>}
-            {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={shellUser ? `${base}/join` : personaHref}>{hasLeft ? "REJOIN GROUP" : !shellUser ? joinPrice ? `Sign in · ${joinPrice}` : "Sign in" : joinPrice ? `JOIN GROUP · ${joinPrice}` : "JOIN GROUP"}</a>}
+            {showUpgrade && <a class="cm__upgrade cm__upgrade--member" href={viewerTier === "premium" ? checkoutPath("vip") : `${base}/plans`} data-astro-reload={viewerTier === "premium" ? true : undefined}>{upgradeLabel}</a>}
+            {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "REJOIN GROUP" : !shellUser ? joinPrice ? `Sign in · ${joinPrice}` : "Sign in" : joinPrice ? `JOIN GROUP · ${joinPrice}` : "JOIN GROUP"}</a>}
             {isMember && !showUpgrade && <button type="button" class="cm__upgrade" data-settings-open="invite">INVITE MEMBERS</button>}
             {isMember && <button type="button" class="cm__settings-btn" data-settings-open="invite">SETTINGS</button>}
             </div>
@@ -264,7 +269,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     {showJoinBar && (
     <div class="cm__join-bar">
       {joinPrice && <span class="cm__join-bar-text">{joinPrice}</span>}
-      <a class="cm__join-bar-btn" href={shellUser ? `${base}/join` : personaHref}>{hasLeft ? "REJOIN GROUP" : shellUser ? "JOIN GROUP" : "Sign in"}</a>
+      <a class="cm__join-bar-btn" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "REJOIN GROUP" : shellUser ? "JOIN GROUP" : "Sign in"}</a>
     </div>
     )}
     {isMember && (
@@ -317,6 +322,31 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   import { clearIntentCookiesClient } from "../../plugins/community/src/intent";
   import { api, memberJson, signOutBothDoors } from "../../plugins/community/src/member-api";
   import { placeMenu, clearMenuPosition, wireMenuLayer } from "../../plugins/community/src/menu-position";
+  import { onPageLoad } from "../../plugins/community/src/page-init";
+  import { navigate } from "astro:transitions/client";
+  // LT-17 ClientRouter pilot: shell script ini jalan sekali sebagai
+  // module; DOM diganti router tiap pindah tab. State yang harus
+  // hidup melewati swap (cache bell/post, fragment scripts, status
+  // modal) tinggal di module scope; binding elemen diulang tiap
+  // astro:page-load; listener dokumen/jendela hanya sekali (once)
+  // dan selalu query DOM terkini, bukan elemen halaman pertama.
+  type BellItem = { href: string; actor_name: string; text: string; read_at: string | null };
+  let bellCache: { at: number; items: BellItem[] } | null = null;
+  let bellInFlight: Promise<BellItem[]> | null = null;
+  let settingsLoaded = false;
+  let postPushed = false;
+  let directPost = false;
+  let openSeq = 0;
+  let currentPostHref = "";
+  let expectedPopstates = 0;
+  let postTrigger: HTMLElement | null = null;
+  const loadedFragmentScripts = new Set<string>();
+  const pendingFragmentScripts = new Map<string, Promise<boolean>>();
+  const postCache = new Map<string, { at: number; promise: Promise<string>; html?: string }>();
+  let shellBound = false;
+  onPageLoad(() => {
+  const once = !shellBound;
+  shellBound = true;
   installLazyEditors();
   // Keyboard owner lives in dialog.ts (installViewportSync: --vvh /
   // --kb-inset for every sheet, Manage and calendar included, M-01).
@@ -324,12 +354,25 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // Keyboard open/close shrinks --vvh (and the post dialog with it):
   // if the comment editor holds focus, re-pin the in-flow form to
   // the new visible bottom instead of leaving it behind the keyboard.
-  window.visualViewport?.addEventListener("resize", () => {
+  if (once) window.visualViewport?.addEventListener("resize", () => {
     const form = document.getElementById("comment-form");
     if (!form || !form.contains(document.activeElement)) return;
     if (!(document.getElementById("cm-post-modal") as HTMLDialogElement | null)?.open) return;
     requestAnimationFrame(() => form.scrollIntoView({ block: "end" }));
   });
+  // Form GET (search header/halaman, filter members): router
+  // hanya intercept link, jadi submit diarahkan navigate() bila
+  // router aktif; tanpa router / data-astro-reload (checkout)
+  // form native jalan seperti biasa. Form dialog/POST tidak disentuh.
+  document.querySelectorAll<HTMLFormElement>('form[method="get"]:not([data-astro-reload])')
+    .forEach((form) => form.addEventListener("submit", (e) => {
+      if (!document.querySelector('meta[name="astro-view-transitions-enabled"]')) return;
+      e.preventDefault();
+      const params = new URLSearchParams();
+      new FormData(form).forEach((v, k) => { if (typeof v === "string" && v) params.set(k, v); });
+      const action = form.getAttribute("action") || location.pathname;
+      void navigate(params.toString() ? `${action}?${params}` : action);
+    }));
   document.getElementById("cm-signout")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const note = document.querySelector(".cm__signout-note") as HTMLElement | null;
@@ -359,6 +402,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   });
   // Tabs: keep the active tab visible and fade the edge that can scroll.
   const tabs = document.querySelector<HTMLElement>(".cm__tabs");
+  let tabsCleanup: (() => void) | null = null;
   if (tabs) {
     const fade = () => {
       tabs.classList.toggle("cm__tabs--fade-r", tabs.scrollLeft + tabs.clientWidth < tabs.scrollWidth - 4);
@@ -368,22 +412,24 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     fade();
     tabs.addEventListener("scroll", fade, { passive: true });
     addEventListener("resize", fade);
+    tabsCleanup = () => removeEventListener("resize", fade);
   }
 
   // Tahap 2.5 shell (Skool pattern): bell dropdown, settings/invite
   // search/plans; /pay stays a page (payment plugin boundary).
   const bell = document.querySelector<HTMLDetailsElement>(".cm__bell-wrap");
-  // Perf Stage C: bell/settings data loads on first open only.
   const communityBase = document.querySelector<HTMLElement>(".cm")?.dataset.communityBase ?? COMMUNITY_PATH;
-  let bellLoaded = false;
-  const loadBell = async () => {
-    if (bellLoaded) return; bellLoaded = true;
+  // LT-13 bell: prefetch (idle when unread, hover/focus/touch intent)
+  // + in-memory cache per page, stale-while-revalidate. A failed
+  // fetch is an error with retry, never "No notifications yet", and
+  // never locks the bell shut.
+  const BELL_TTL = 60_000;
+  const renderBell = (items: BellItem[]) => {
     const list = document.querySelector("[data-bell-list]");
-    const { data } = await memberJson<{ items?: { href: string; actor_name: string; text: string; read_at: string | null }[] }>(
-      "/api/community/shell?part=bell");
     if (!list) return;
-    if (!data?.items?.length) { list.innerHTML = '<li class="cm__bell-empty">No notifications yet.</li>'; placeBell(); return; }
-    list.replaceChildren(...data.items.map((n) => {
+    list.removeAttribute("aria-busy");
+    if (!items.length) { list.innerHTML = '<li class="cm__bell-empty">No notifications yet.</li>'; placeBell(); return; }
+    list.replaceChildren(...items.map((n) => {
       const li = document.createElement("li");
       li.className = "cm__bell-item" + (n.read_at ? "" : " cm__bell-item--unread");
       const a = document.createElement("a");
@@ -393,6 +439,41 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       li.appendChild(a); return li;
     }));
     placeBell(); // height changed once items land: re-clamp
+  };
+  const renderBellError = () => {
+    const list = document.querySelector("[data-bell-list]");
+    if (!list) return;
+    list.removeAttribute("aria-busy");
+    const li = document.createElement("li");
+    li.className = "cm__bell-error";
+    li.appendChild(document.createTextNode("Couldn't load notifications."));
+    const retry = document.createElement("button");
+    retry.type = "button"; retry.textContent = "Retry";
+    retry.addEventListener("click", () => void loadBell(true));
+    li.appendChild(retry);
+    list.replaceChildren(li);
+    placeBell();
+  };
+  const fetchBell = (): Promise<BellItem[]> => {
+    if (bellInFlight) return bellInFlight;
+    bellInFlight = memberJson<{ items?: BellItem[] }>("/api/community/shell?part=bell")
+      .then(({ ok, data }) => {
+        if (!ok || !data?.items) throw new Error("bell failed");
+        bellCache = { at: Date.now(), items: data.items };
+        return data.items;
+      })
+      .finally(() => { bellInFlight = null; });
+    return bellInFlight;
+  };
+  const loadBell = async (force = false) => {
+    if (!force && bellCache) {
+      renderBell(bellCache.items); // warm open: instant, no skeleton
+      if (Date.now() - bellCache.at >= BELL_TTL)
+        void fetchBell().then(renderBell).catch(() => {}); // SWR
+      return;
+    }
+    try { renderBell(await fetchBell()); }
+    catch { if (bellCache) renderBell(bellCache.items); else renderBellError(); }
   };
   // Bell popover: absolute right:0 anchored to the bell (not the
   // viewport edge — account avatar sits right of it) clipped off the
@@ -419,7 +500,23 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       unwireBell?.(); unwireBell = null;
     }
   });
-  let settingsLoaded = false;
+  // Prefetch intent: hover/focus/touch on the bell warms the cache
+  // before the click; unread badge also prefetches at idle (never
+  // on Save-Data/2G). No badge = no idle request.
+  if (bell && bellBtn) {
+    const warmBell = () => { if (!bell.open) void loadBell(); };
+    bellBtn.addEventListener("pointerover", warmBell, { passive: true });
+    bellBtn.addEventListener("focusin", warmBell);
+    bellBtn.addEventListener("touchstart", warmBell, { passive: true });
+    const conn = (navigator as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (document.querySelector("[data-bell-badge]")
+        && !conn?.saveData && !/(^|-)2g$/.test(conn?.effectiveType ?? "")) {
+      const ric = (window as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void })
+        .requestIdleCallback;
+      if (ric) ric(warmBell, { timeout: 3000 }); else setTimeout(warmBell, 500);
+    }
+  }
+  settingsLoaded = false; // settings DOM fresh tiap halaman: isi ulang
   const loadSettings = async () => {
     if (settingsLoaded) return; settingsLoaded = true;
     const { data } = await memberJson<{
@@ -445,6 +542,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     const res = await api("/api/community/feed", { method: "POST",
             body: JSON.stringify({ action: "mark-notifications-read" }) }).catch(() => null);
     if (res?.ok) {
+      // Cache follows the mutation: cached items are read now, so a
+      // reopen never replays unread dots the server already cleared.
+      if (bellCache) bellCache = { at: Date.now(),
+        items: bellCache.items.map((n) => ({ ...n, read_at: n.read_at ?? new Date().toISOString() })) };
       document.querySelector("[data-bell-badge]")?.remove();
       document.querySelectorAll(".cm__bell-item--unread").forEach((el) => el.classList.remove("cm__bell-item--unread"));
       btn.remove();
@@ -486,7 +587,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     }));
   settings?.querySelector("[data-leave-group]")?.addEventListener("click", async () => {
     const { confirmDialog } = await import("../../plugins/community/src/confirm-dialog");
-    if (!(await confirmDialog({ title: "Leave this group?", body: "Your posts and progress are kept.", confirmLabel: "Leave group", danger: true }))) return;
+    if (!(await confirmDialog({ title: "Leave this group?", body: "Your posts and progress are kept. Any paid plan access ends when you leave.", confirmLabel: "Leave group", danger: true }))) return;
     const res = await api("/api/community/feed", { method: "POST",
             body: JSON.stringify({ action: "leave-community" }) }).catch(() => null);
     if (res?.ok) location.href = `${communityBase}/about`;
@@ -495,12 +596,14 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // PostModal fragment (?post=<slug>&partial=1) into this dialog;
   // URL pushState to the slug, Escape/back/X closes to the feed.
   // Direct slug links redirect to feed + ?post= and auto-open below.
-  const postModal = document.getElementById("cm-post-modal") as HTMLDialogElement | null;
-  const postContent = document.getElementById("cm-post-content") as HTMLElement | null;
-  let postPushed = false;
-  const loadedFragmentScripts = new Set<string>();
-  const pendingFragmentScripts = new Map<string, Promise<boolean>>();
-  let postTrigger: HTMLElement | null = null;
+  let postModal = document.getElementById("cm-post-modal") as HTMLDialogElement | null;
+  let postContent = document.getElementById("cm-post-content") as HTMLElement | null;
+  // Listener dokumen sekali (cm:open-post/popstate) menangkap
+  // closure init pertama; elemen modal harus selalu DOM terkini.
+  const refreshPostEls = () => {
+    postModal = document.getElementById("cm-post-modal") as HTMLDialogElement | null;
+    postContent = document.getElementById("cm-post-content") as HTMLElement | null;
+  };
   const runFragmentScripts = (doc: Document) => {
     doc.querySelectorAll('link[rel="stylesheet"]').forEach((l) => {
       const href = (l as HTMLLinkElement).getAttribute("href");
@@ -562,7 +665,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // click shows a fixed-height skeleton (no hero, no excerpt) and
   // swaps exactly once.
   const POST_CACHE_TTL = 60_000;
-  const postCache = new Map<string, { at: number; promise: Promise<string>; html?: string }>();
   const fetchPostPartial = (slug: string, extra = "") => {
     // C8: ?comment=<id> deep links (and ?comments=<n> page size) ride
     // into the fragment; the cache key includes them so a plain open
@@ -604,11 +706,11 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       + '<p class="cm-post-skeleton__label">Loading…</p>';
     return wrap;
   };
-  let openSeq = 0;
-  let currentPostHref = "";
-  let directPost = false;
   const openPost = async (href: string, trigger: HTMLElement) => {
+    refreshPostEls();
     if (!postModal || !postContent) return false;
+    const modal = postModal;
+    const content = postContent;
     const url = new URL(href, location.href);
     const slug = url.pathname.split("/").filter(Boolean).pop() ?? "";
     const edit = url.searchParams.get("edit") === "1";
@@ -634,8 +736,8 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       // Still not ready after the retry: fail honestly instead of
       // swapping in like/reply buttons with no handlers.
       if (!fragmentScriptsReady(doc)) throw new Error("fragment scripts failed");
-      postContent.replaceChildren(frag);
-      postContent.scrollTop = 0;
+      content.replaceChildren(frag);
+      content.scrollTop = 0;
       if (edit) document.getElementById("edit-post-btn")?.click();
     };
     const warm = warmPostHtml(slug, extra);
@@ -644,24 +746,24 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       // no skeleton, no swap, nothing moves.
       applyFragment(warm).catch(() => {
         if (seq === openSeq)
-          postContent.innerHTML = '<p style="padding:28px 36px">Could not load this post. Close and try again.</p>';
+          content.innerHTML = '<p style="padding:28px 36px">Could not load this post. Close and try again.</p>';
       });
     } else {
-      postContent.replaceChildren(postSkeleton());
+      content.replaceChildren(postSkeleton());
     }
     // One dialog wiring; geometry unchanged, focus return stays
     // with the close handler below (postTrigger).
-    openDialog(postModal, { returnFocus: false });
-    history.pushState({ cmPost: href, seq }, "", href);
+    openDialog(modal, { returnFocus: false });
+    history.pushState({ ...history.state, cmPost: href, seq }, "", href);
     postPushed = true;
     if (warm) return true;
     try {
       const html = await fetchPostPartial(slug, extra);
-      if (seq !== openSeq || !postModal.open) return true;
+      if (seq !== openSeq || !modal.open) return true;
       await applyFragment(html);
     } catch {
       if (seq === openSeq)
-        postContent.innerHTML = '<p style="padding:28px 36px">Could not load this post. Close and try again.</p>';
+        content.innerHTML = '<p style="padding:28px 36px">Could not load this post. Close and try again.</p>';
     }
     return true;
   };
@@ -679,13 +781,16 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     const slug = postSlugFromHref(a.href);
     if (slug) void fetchPostPartial(slug).catch(() => null);
   };
-  document.addEventListener("pointerover", prefetchPost, { passive: true });
-  document.addEventListener("focusin", prefetchPost);
-  document.addEventListener("touchstart", prefetchPost, { passive: true });
+  if (once) {
+    document.addEventListener("pointerover", prefetchPost, { passive: true });
+    document.addEventListener("focusin", prefetchPost);
+    document.addEventListener("touchstart", prefetchPost, { passive: true });
+  }
   // Viewport prefetch (contract A): cards already on screen are the
   // posts a member is about to open, so their fragments load at idle
   // before any hover. Bounded: max 8 posts, 2 at a time, never on
   // Save-Data / 2G. Hover intent above is unbounded (explicit).
+  let postIo: IntersectionObserver | null = null;
   (() => {
     const conn = (navigator as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
     if (conn?.saveData || /(^|-)2g$/.test(conn?.effectiveType ?? "")) return;
@@ -724,78 +829,32 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       }
       if (budget <= 0) io.disconnect();
     }, { rootMargin: "200px" });
+    postIo = io;
     document.querySelectorAll("article.post[data-post-href], a[href*='/feed/']")
       .forEach((el) => io.observe(el));
   })();
-  // Kontrak B tab prefetch: the 8 community tabs warm before the
-  // click (route cache for anon, shared caches + isolate for
-  // members). Hover/focus/touch intent always warms (explicit,
-  // like post prefetch); viewport/idle warming of every visible
-  // tab is gated on Save-Data/2G and capped at 2 concurrent.
-  (() => {
-    const warmed = new Set<string>();
-    const queue: string[] = [];
-    let active = 0;
-    const warm = (href: string) => {
-      if (warmed.has(href) || href === location.pathname) return;
-      warmed.add(href);
-      queue.push(href);
-      pump();
-    };
-    const pump = () => {
-      while (active < 2 && queue.length) {
-        const href = queue.shift()!;
-        active++;
-        void fetch(href, { credentials: "same-origin", priority: "low" } as RequestInit)
-          .then((r) => r.body?.cancel())
-          .catch(() => null)
-          .finally(() => { active--; pump(); });
-      }
-    };
-    const tabHref = (e: Event) => {
-      const a = (e.target as HTMLElement).closest?.("a.cm__tab") as HTMLAnchorElement | null;
-      if (!a) return null;
-      const url = new URL(a.href, location.href);
-      return url.origin === location.origin ? url.pathname : null;
-    };
-    const onIntent = (e: Event) => {
-      const href = tabHref(e);
-      if (href) warm(href);
-    };
-    document.addEventListener("pointerover", onIntent, { passive: true });
-    document.addEventListener("focusin", onIntent);
-    document.addEventListener("touchstart", onIntent, { passive: true });
-    const conn = (navigator as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
-    if (conn?.saveData || /(^|-)2g$/.test(conn?.effectiveType ?? "")) return;
-    const idle = (fn: () => void) => {
-      const ric = (window as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void })
-        .requestIdleCallback;
-      if (ric) ric(fn, { timeout: 3000 }); else setTimeout(fn, 500);
-    };
-    idle(() => {
-      if (document.hidden) return;
-      document.querySelectorAll<HTMLAnchorElement>("a.cm__tab")
-        .forEach((a) => warm(new URL(a.href, location.href).pathname));
-    });
-  })();
+  // Tab prefetch: Astro prefetch hover (data-astro-prefetch di 8
+  // tab, astro.config prefetchAll:false). Prefetch manual LT-17.1
+  // dibuang: body-nya dibuang dan sekarang dobel dengan prefetch
+  // router yang menyimpan HTML untuk swap walau no-store.
   const closePost = () => closeDialog(postModal);
-  let expectedPopstates = 0;
   postModal?.addEventListener("close", () => {
     openSeq++;
     // Cache survives close; explicit invalidation on mutation below
     // (cm:post-invalidate) keeps like/comment/edit from replaying stale.
     if (postPushed) { postPushed = false; expectedPopstates++; history.back(); }
-    else if (directPost) { directPost = false; history.replaceState(null, "", communityBase); }
+    else if (directPost) { directPost = false; history.replaceState(history.state, "", communityBase); }
     postTrigger?.focus();
   });
-  document.addEventListener("cm:post-invalidate", (e) => {
+  if (once) document.addEventListener("cm:post-invalidate", (e) => {
     const slug = (e as CustomEvent<{ slug?: string }>).detail?.slug
       ?? location.pathname.split("/").filter(Boolean).pop() ?? "";
     for (const key of [...postCache.keys()])
       if (key === slug || key.startsWith(`${slug}&`)) postCache.delete(key);
   });
   postModal?.querySelector("[data-post-close]")?.addEventListener("click", closePost);
-  addEventListener("popstate", () => {
+  if (once) addEventListener("popstate", () => {
+    refreshPostEls();
     // A popstate we caused by closing must not close a post opened
     // immediately after (close A -> open B race).
     if (expectedPopstates > 0) {
@@ -807,11 +866,11 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   });
   // Card body clicks arrive here from postcard-actions: same modal,
   // same fragment, never a document navigation.
-  document.addEventListener("cm:open-post", (e) => {
+  if (once) document.addEventListener("cm:open-post", (e) => {
     const detail = (e as CustomEvent<{ href: string; trigger: HTMLElement }>).detail;
     if (detail?.href) void openPost(detail.href, detail.trigger);
   });
-  document.addEventListener("click", (e) => {
+  if (once) document.addEventListener("click", (e) => {
     const a = (e.target as HTMLElement).closest?.("a[href]") as HTMLAnchorElement | null;
     if (!a || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     if (a.target === "_blank" || a.hasAttribute("download")) return;
@@ -827,7 +886,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     const slug = new URLSearchParams(location.search).get("post");
     openDialog(postModal, { returnFocus: false });
     directPost = true;
-    if (slug) { currentPostHref = `${communityBase}/feed/${slug}`; history.replaceState({ cmPost: slug }, "", currentPostHref); }
+    if (slug) { currentPostHref = `${communityBase}/feed/${slug}`; history.replaceState({ ...history.state, cmPost: slug }, "", currentPostHref); }
   }
   // Rich-content tables scroll inside a wrapper instead of stretching
   // the page (Manage tables keep their own .cm-table-wrap).
@@ -837,6 +896,24 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     wrap.className = "rich-table-wrap";
     table.replaceWith(wrap);
     wrap.appendChild(table);
+  });
+  // Cleanup sebelum swap: menu/observer/resize halaman lama tidak
+  // menumpuk; status modal direset karena dialog lama dibuang DOM.
+  return () => {
+    tabsCleanup?.();
+    postIo?.disconnect();
+    unwireMe?.(); unwireMe = null;
+    unwireBell?.(); unwireBell = null;
+    if (postModal?.open) openSeq++;
+    postPushed = false;
+    directPost = false;
+    // Dialog terbuka (gate/settings/post) ditutup lewat wiring
+    // resmi sebelum DOM dibuang: Escape stack + scroll-lock tidak
+    // bocor ke halaman berikutnya. postPushed sudah false di atas
+    // supaya close handler post tidak history.back() melawan router.
+    document.querySelectorAll<HTMLDialogElement>("dialog[open]")
+      .forEach((d) => closeDialog(d));
+  };
   });
 </script>
 
@@ -872,7 +949,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__persona:focus-visible{outline:2px solid var(--color-highlight);outline-offset:2px}
   .cm__join { padding: 8px 18px; border-radius: 8px; background:#1c1a18; text-decoration: none; font-weight: 600; font-size: 14px; }
   a.cm__join { color:#fff; }
-  .cm__head-right{display:flex;align-items:center;gap:8px}
+  .cm__head-right{display:flex;align-items:center;gap:8px;margin-left:auto}
   .cm__search{flex:1 1 auto;min-width:0;display:flex;justify-content:center} .cm__search input { width: min(520px,100%); padding: 9px 14px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); color: inherit; font: inherit; font-size: 14px; }
   @media (max-width: 640px) { .cm__search { display: none; } }
   .cm__bell { position: relative; display: inline-flex; color: inherit; text-decoration: none; }
@@ -924,6 +1001,11 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__bell-item a:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
   .cm__bell-item--unread a::before{content:"";position:absolute;left:6px;top:17px;width:7px;height:7px;border-radius:50%;background:#2563eb}
   .cm__bell-empty{padding:8px;font-size:14px;opacity:.7}
+  .cm__bell-skeleton{height:44px;margin:4px 8px;border-radius:8px;background:color-mix(in srgb,currentColor 10%,transparent);animation:cm-bell-pulse 1.2s ease-in-out infinite}
+  @keyframes cm-bell-pulse{50%{opacity:.45}}
+  @media (prefers-reduced-motion:reduce){.cm__bell-skeleton{animation:none}}
+  .cm__bell-error{padding:8px;font-size:14px;display:flex;align-items:center;gap:10px}
+  .cm__bell-error button{border:1px solid color-mix(in srgb,currentColor 25%,transparent);background:none;color:inherit;font:inherit;font-size:13px;font-weight:650;border-radius:8px;padding:6px 12px;cursor:pointer;min-height:44px}
   .cm__bell-all{display:block;padding:10px 8px 4px;font-size:13.5px;font-weight:650;color:inherit}
   .cm__settings-btn{display:block;width:100%;margin-top:8px;padding:10px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:8px;background:none;color:inherit;font:inherit;font-size:13px;font-weight:750;letter-spacing:.04em;cursor:pointer}
   button.cm__upgrade{width:100%;border:0;font:inherit;cursor:pointer}

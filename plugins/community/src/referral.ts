@@ -140,7 +140,7 @@ export async function recordReferralOnAutoJoin(input: {
 }
 
 /** Pay the reward when the referred member's first paid order confirms.
- *  This is the ONLY reward trigger: attribution/joining/trial grant
+ *  This is the ONLY reward trigger: attribution/joining grant
  *  nothing; fulfillment of a paid Premium/VIP order (payment-
  *  adapter onPaid) is the single caller.
  *  Atomic claim (pending -> rewarded) makes fulfillment retries safe;

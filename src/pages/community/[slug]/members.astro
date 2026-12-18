@@ -137,7 +137,7 @@ const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner });
                 <option value="lifetime">Lifetime</option>
               </select>
             </label>
-            <a class="profile__manage" href={`${COMMUNITY_PATH}/manage#members/${m.user_id}`}>Manage member</a>
+            <a class="profile__manage" href={`${COMMUNITY_PATH}/manage#members/${m.user_id}`} data-astro-reload>Manage member</a>
             <p class="profile__tier-status" data-tier-status={m.user_id} role="status"></p>
           </div>
         )}
@@ -154,6 +154,10 @@ const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner });
 <script>
   import { memberJson } from "../../../../plugins/community/src/member-api";
   import { openDialog } from "../../../../plugins/community/src/dialog";
+  import { onPageLoad } from "../../../../plugins/community/src/page-init";
+  // LT-17: re-wire elemen halaman ini tiap astro:page-load
+  // (script module tidak jalan ulang sesudah router swap).
+  onPageLoad(() => {
   document.querySelectorAll("[data-member]").forEach((el) => {
     el.addEventListener("click", () => {
       const dlg = document.getElementById(`member-${(el as HTMLElement).dataset.member}`) as HTMLDialogElement | null;
@@ -216,6 +220,7 @@ const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner });
         sel.disabled = false;
       }
     });
+  });
   });
 </script>
 

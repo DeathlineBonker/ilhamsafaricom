@@ -5,6 +5,12 @@
 
   .share { position: relative; display: inline-block; }
   .share__btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 4px 2px; border: 0; background: none; color: inherit; opacity: .75; font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; } .share__btn:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
+  /* LT-15 icon-only variant (post author row): a real 44x44 target,
+     not the ~20px the bare icon would leave. Text variant (About)
+     keeps the label and its underline hover. */
+  .share--icon { flex: none; }
+  .share--icon .share__btn { width: 44px; height: 44px; min-width: 44px; justify-content: center; padding: 0; border-radius: 999px; box-sizing: border-box; }
+  .share--icon .share__btn:hover { text-decoration: none; background: color-mix(in srgb, currentColor 7%, transparent); }
   .share__overlay { display: none; }
   .share__sheet-title { display: none; }
   /* Fallback anchor: triggers sit at the left of their column, so the
