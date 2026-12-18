@@ -1,6 +1,6 @@
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 const mw = readFileSync(new URL("../../../src/middleware.ts", import.meta.url), "utf8");
 
@@ -54,5 +54,41 @@ describe("stale session cookie self-heal", () => {
       "`${name}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure`",
     );
     expect(mw).not.toContain('raw.includes(`${n}=`)');
+  });
+});
+
+describe("EmDash upgrade guard: official surface only, no monkey patch", () => {
+  const root = new URL("../../../", import.meta.url);
+  const read = (rel: string) => readFileSync(new URL(rel, root), "utf8");
+
+  test("403 page is our middleware, EmDash itself is never patched", () => {
+    expect(existsSync(new URL("patches", root))).toBe(false);
+    const pkg = JSON.parse(read("package.json"));
+    expect(pkg.patchedDependencies).toBeUndefined();
+    expect(pkg.scripts?.postinstall ?? "").not.toContain("patch");
+    expect(mw).toContain("subscriber-admin-reason-page");
+  });
+
+  test("session cookie naming stays the documented EmDash default", () => {
+    // Docs (authentication guide): production __Host-astro-session, dev
+    // astro-session, unless astro config overrides session.cookie
+    // name/domain/path/secure. Our self-heal relies on that naming, so
+    // config may only set maxAge; an override must fail here first.
+    const cfg = read("astro.config.mjs");
+    const cookie = cfg.match(/cookie:\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(cookie).toContain("maxAge");
+    expect(cookie).not.toMatch(/name\s*:/);
+    expect(cookie).not.toMatch(/domain\s*:/);
+    expect(cookie).not.toMatch(/path\s*:/);
+    expect(cookie).not.toMatch(/secure\s*:/);
+  });
+
+  test("subscriber role value still matches @emdash-cms/auth Role", () => {
+    const types = read("node_modules/@emdash-cms/auth/src/types.ts");
+    const upstream = Number(types.match(/SUBSCRIBER:\s*(\d+)/)?.[1]);
+    const constants = read("plugins/community/src/constants.ts");
+    const ours = Number(constants.match(/SUBSCRIBER_ROLE\s*=\s*(\d+)/)?.[1]);
+    expect(upstream).toBeGreaterThan(0);
+    expect(ours).toBe(upstream);
   });
 });
