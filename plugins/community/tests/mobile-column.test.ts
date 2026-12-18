@@ -91,7 +91,7 @@ describe("M5 calendar / leaderboard / homepage / blog", () => {
       leaderboard.indexOf("ladder-card"),
     );
     expect(leaderboard).toContain(
-      "@media (max-width: 1024px) { .boards { grid-template-columns: 1fr 1fr; }",
+      "@media (max-width: 1024px) { .boards { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }",
     );
     expect(leaderboard).toContain(".help { flex: none; width: 26px; height: 26px; min-height: 26px;");
   });

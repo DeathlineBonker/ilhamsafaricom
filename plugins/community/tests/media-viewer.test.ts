@@ -26,8 +26,9 @@ describe("media viewer R2 (old lightbox destroyed)", () => {
     expect(viewer).not.toContain("orientation");
     // Post modal mobile: work-class rule must be a valid rule
     // (missing "{" once dropped it -> sheet geometry, top gap).
-    expect(layout).toContain(":global(.cm dialog.cm-window){\n      top:0 !important;bottom:0 !important;");
-    expect(layout).toContain(":global(.cm dialog.cm__post-modal){overflow:hidden !important}");
+    const dialog = read("plugins/community/src/dialog.ts");
+    expect(dialog).toContain(":is(.cm dialog.cm-work,.cm-root dialog.cm-work){left:0;right:0;top:auto;bottom:var(--kb-inset,0px)");
+    expect(dialog).toContain(".cm dialog.cm__post-modal{overflow:hidden}");
     expect(viewer).not.toContain("cm-lightbox");
     expect(viewer).toContain("ArrowLeft"); expect(viewer).toContain("Escape");
     expect(viewer).toContain("pinchDist");

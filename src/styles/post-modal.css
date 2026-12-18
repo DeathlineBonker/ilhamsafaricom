@@ -38,17 +38,10 @@
   .cm-postmodal-content .post-actions button{display:inline-flex;gap:6px;align-items:center;min-height:44px;padding:4px 2px;border:0;background:none;color:inherit;opacity:.75;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
   .cm-postmodal-content .post-actions button:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
   .cm-postmodal-content #delete-post{color:#c0392b}
-  .cm-postmodal-content .delete-dialog { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 14px; padding: 22px; width: min(380px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; height: fit-content; }
-  .cm-postmodal-content .delete-dialog::backdrop { background: var(--scrim); }
-  .cm-postmodal-content .delete-dialog__row { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; padding-top: 12px; background: var(--color-bg, #fbf9f5); }
-  .cm-postmodal-content .delete-dialog__row button { padding: 8px 16px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
-  .cm-postmodal-content .delete-dialog__danger { background: #c0392b !important; border-color: #c0392b !important; color: #fff !important; }
   @media (max-width: 640px) {
     .cm-postmodal-content .title { font-size: 23px; }
     .cm-postmodal-content .post-image { border-radius: 12px; }
     .cm-postmodal-content .post-actions{gap:14px}
-    .cm-postmodal-content .delete-dialog { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); }
-    .cm-postmodal-content .delete-dialog__row button { min-height: 44px; }
   }
 .cm-postmodal-content .post-menu{position:relative;display:inline-block}.cm-postmodal-content .post-menu summary{cursor:pointer;list-style:none;padding:4px 8px;min-height:44px;display:inline-flex;align-items:center}.cm-postmodal-content .post-menu summary::-webkit-details-marker{display:none}.cm-postmodal-content .post-menu__pop{position:absolute;left:0;box-shadow:0 10px 30px rgba(0,0,0,.14);top:100%;background:var(--cm-bg,#fff);border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:8px;padding:6px;display:flex;flex-direction:column;z-index:20;min-width:140px}.cm-postmodal-content .post-menu__pop button{text-align:left;background:none;border:0;padding:8px;cursor:pointer;color:inherit}
 
@@ -63,8 +56,6 @@
 .cm-postmodal-content #edit-post input,.cm-postmodal-content #edit-post textarea{min-height:44px;box-sizing:border-box;max-width:100%}
 .cm-postmodal-content #edit-post [contenteditable]{min-height:44px;box-sizing:border-box;max-width:100%}
 .cm-postmodal-content .edit-post__row button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box}
-.cm-postmodal-content .delete-dialog{max-width:calc(100vw - 24px)}
-.cm-postmodal-content .delete-dialog__row button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box}
 .cm-postmodal-content .post-actions button{flex:none;white-space:nowrap}
 .cm-postmodal-content .title,.cm-postmodal-content .body,.cm-postmodal-content .meta,.cm-postmodal-content .pending-bar{overflow-wrap:anywhere}
 .cm-postmodal-content .body{min-width:0}
@@ -84,7 +75,6 @@
   .cm-postmodal-content .post-menu summary{background:color-mix(in srgb,currentColor 7%,transparent);border-radius:999px}
   .cm-postmodal-content #edit-post input{font-size:16px}
   .cm-postmodal-content .edit-post__row button{flex:1 1 auto}
-  .cm-postmodal-content .delete-dialog__row button{flex:1 1 auto}
 }
 @media(max-width:360px){
   .cm-postmodal-content .pending-bar{padding:10px 12px}

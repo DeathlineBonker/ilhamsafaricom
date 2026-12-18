@@ -3,8 +3,9 @@
 // all state and handlers stay in the tabs.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { placeMenu, clearMenuPosition } from "../menu-position";
-import { pushEscape } from "../escape-stack";
+import { placeMenu, clearMenuPosition, wireMenuLayer } from "../menu-position";
+import { closeDialog, openDialog } from "../dialog";
+import { confirmDialog } from "../confirm-dialog";
 
 export function Skeleton({ label = "Loading…" }: { label?: string }) {
   return (
@@ -144,37 +145,17 @@ export function OverflowMenu({ children }: { children: ReactNode }) {
   const menuRef = useRef<HTMLDivElement>(null);
 
   // Fixed + viewport-clamped placement (menu-position.ts, same as the
-  // post/share menus) so the menu cannot clip at a screen or window edge.
+  // post/share menus) so the menu cannot clip at a screen or window
+  // edge; wireMenuLayer owns outside click / Escape / scroll-resize.
   useEffect(() => {
     if (!open || !triggerRef.current || !menuRef.current) return;
     const menu = menuRef.current;
     placeMenu(triggerRef.current, menu, "end");
-    const close = () => setOpen(false);
-    // Scrolling inside the menu itself must not close it.
-    const onScroll = (e: Event) => {
-      if (!menu.contains(e.target as Node)) setOpen(false);
-    };
-    window.addEventListener("resize", close);
-    window.addEventListener("scroll", onScroll, true);
-    return () => {
-      window.removeEventListener("resize", close);
-      window.removeEventListener("scroll", onScroll, true);
-      clearMenuPosition(menu);
-    };
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    // D3: topmost layer only — menu closes before the window below it.
-    const popEscape = pushEscape(() => setOpen(false));
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      popEscape();
-    };
+    const unwire = wireMenuLayer({
+      root: ref.current, onClose: () => setOpen(false),
+      closeOnScrollResize: true, focusOnEscape: triggerRef.current,
+    });
+    return () => { unwire(); clearMenuPosition(menu); };
   }, [open]);
 
   return (
@@ -219,30 +200,19 @@ export function EditorWindow({ title, onClose, onBack, backLabel = "Back", foote
   leaveRef.current = leave;
   useEffect(() => {
     const dlg = dialogRef.current;
-    // D3: native <dialog> (top layer, focus trap, ::backdrop) replaces
-    // the div backdrop. Visuals unchanged: styles.ts keeps the same
-    // size/radius/shadow/backdrop color on dialog.cm-window.
-    if (dlg && !dlg.open) dlg.showModal();
-    // Escape via the one stack: a menu/confirm registered above this
-    // window claims the press first; otherwise leave (back first).
-    const popEscape = pushEscape(() => {
-      leaveRef.current();
-    });
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      popEscape();
-      document.body.style.overflow = prevOverflow;
-      if (dlg?.open) dlg.close();
-    };
+    if (!dlg) return;
+    // One dialog wiring (dialog.ts): Escape/backdrop request leave
+    // (back first; a menu/confirm above claims Escape first) and
+    // veto the default close — leave may refuse via the dirty
+    // guard, and unmount cleanup is what actually closes.
+    openDialog(dlg, { onRequestClose: () => { leaveRef.current(); return false; } });
+    return () => closeDialog(dlg);
   }, []);
   return (
     <dialog
       ref={dialogRef}
-      className={`cm-window${expanded ? " cm-window--full" : ""}`}
+      className={`cm-window cm-work${expanded ? " cm-window--full" : ""}`}
       aria-label={typeof title === "string" ? title : "Editor"}
-      onCancel={(e) => { e.preventDefault(); leave(); }}
-      onClick={(e) => { if (e.target === e.currentTarget) leave(); }}
     >
         <div className="cm-window-head">
           <div className="cm-window-heading">
@@ -285,50 +255,11 @@ export function WindowTabs({ tabs, active, onChange }: {
 
 export interface ConfirmRequest { title: string; body?: string; confirmLabel: string; danger?: boolean }
 
-/** Custom confirm dialog replacing window.confirm/prompt (audit M2).
- *  Usage: const [dialog, ask] = useConfirm(); if (await ask({...})) ...; render {dialog}. */
+/** Manage face of the ONE confirm (confirm-dialog.ts): same look and
+ *  behavior as member surfaces. Usage unchanged:
+ *  const [dialog, ask] = useConfirm(); if (await ask({...})) ...;
+ *  render {dialog} (always null — the confirm mounts itself). */
 export function useConfirm(): [ReactNode, (req: ConfirmRequest) => Promise<boolean>] {
-  const [req, setReq] = useState<ConfirmRequest | null>(null);
-  const resolveRef = useRef<((v: boolean) => void) | null>(null);
-  const ask = useCallback((r: ConfirmRequest) => new Promise<boolean>((resolve) => {
-    resolveRef.current = resolve; setReq(r);
-  }), []);
-  const done = useCallback((v: boolean) => {
-    setReq(null); resolveRef.current?.(v); resolveRef.current = null;
-  }, []);
-  useEffect(() => {
-    if (!req) return;
-    // D3: Escape via the one stack — confirm is topmost while open,
-    // so the EditorWindow below it does not also leave.
-    return pushEscape(() => done(false));
-  }, [req, done]);
-  const dialog = req ? (
-    <ConfirmDialog req={req} done={done} />
-  ) : null;
-  return [dialog, ask];
-}
-
-function ConfirmDialog({ req, done }: { req: ConfirmRequest; done: (v: boolean) => void }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dlg = dialogRef.current;
-    if (dlg && !dlg.open) dlg.showModal();
-    return () => { if (dlg?.open) dlg.close(); };
-  }, []);
-  return (
-    <dialog
-      ref={dialogRef}
-      className="cm-dialog"
-      aria-label={req.title}
-      onCancel={(e) => { e.preventDefault(); done(false); }}
-      onClick={(e) => { if (e.target === e.currentTarget) done(false); }}
-    >
-        <h3>{req.title}</h3>
-        {req.body && <p>{req.body}</p>}
-        <div className="cm-actions">
-          <button type="button" className={req.danger ? "cm-danger-solid" : ""} onClick={() => done(true)}>{req.confirmLabel}</button>
-          <button type="button" className="cm-ghost" autoFocus onClick={() => done(false)}>Cancel</button>
-        </div>
-    </dialog>
-  );
+  const ask = useCallback((r: ConfirmRequest) => confirmDialog(r), []);
+  return [null, ask];
 }

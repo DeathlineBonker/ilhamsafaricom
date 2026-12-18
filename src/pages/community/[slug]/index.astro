@@ -207,7 +207,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
         <Avatar name={user.name || user.email} avatarUrl={(user as { avatarUrl?: string | null }).avatarUrl} size={38} />
         <span class="composer-gate__text">Write something</span>
       </button>
-      <dialog id="composer-dialog" class="composer-dialog" aria-label="Write a post">
+      <dialog id="composer-dialog" class="composer-dialog cm-work" aria-label="Write a post">
         <form id="composer" method="dialog">
           <div class="composer-dialog__head">
             <Avatar name={user.name || user.email} avatarUrl={(user as { avatarUrl?: string | null }).avatarUrl} size={38} />
@@ -302,7 +302,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
     const level = levelForPoints(post.author_points ?? 0);
     const toNext = pointsToNextLevel(post.author_points ?? 0);
     return (
-      <dialog class="profile" id={`author-${post.author_id}`} aria-label={post.author_name || "Member"}>
+      <dialog class="profile cm-sheet" id={`author-${post.author_id}`} aria-label={post.author_name || "Member"}>
         <form method="dialog"><button class="profile__close" aria-label="Close">✕</button></form>
         <Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={72} level={level} class="profile__avatar-img" />
         <h2>{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</h2>
@@ -323,6 +323,8 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   import { actionFeedback, initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
   import { postPath } from "../../../../plugins/community/src/constants";
   import { api } from "../../../../plugins/community/src/member-api";
+  import { closeDialog, openDialog } from "../../../../plugins/community/src/dialog";
+  import { wireMenuLayer } from "../../../../plugins/community/src/menu-position";
   import { clearDraft, draftKey, loadTextDraft, pruneDrafts, saveTextDraft } from "../../../../plugins/community/src/editor-drafts";
   initPostCardActions();
   // Skool event strip: live countdown ("is happening in 14 minutes").
@@ -344,9 +346,19 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   document.querySelectorAll("[data-author]").forEach((el) => {
     el.addEventListener("click", () => {
       const dlg = document.getElementById(`author-${(el as HTMLElement).dataset.author}`) as HTMLDialogElement | null;
-      dlg?.showModal();
-      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+      if (dlg) openDialog(dlg, { returnFocus: el as HTMLElement });
     });
+  });
+  // Sort menu: one menu wiring (outside click / Escape).
+  const sortMenu = document.querySelector<HTMLDetailsElement>(".sort-menu");
+  let unwireSort: (() => void) | null = null;
+  sortMenu?.addEventListener("toggle", () => {
+    if (sortMenu.open) {
+      unwireSort?.();
+      unwireSort = wireMenuLayer({ root: sortMenu, isOpen: () => sortMenu.open,
+        onClose: () => { sortMenu.open = false; },
+        focusOnEscape: sortMenu.querySelector<HTMLElement>("summary") });
+    } else { unwireSort?.(); unwireSort = null; }
   });
   // Optimistic moderation: the card leaves the queue the moment
   // Approve/Hide/Trust is clicked; the server confirms behind it.
@@ -463,7 +475,17 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   });
   openBtn?.addEventListener("click", async () => {
     clearFormNote();
-    dialog?.showModal();
+    // One dialog wiring; Escape/backdrop close only after editor
+    // menu/form layers handled it (veto while one is visible),
+    // draft stays saved, focus returns to the Write button.
+    if (dialog) openDialog(dialog, {
+      returnFocus: openBtn as HTMLElement | null,
+      onRequestClose: (reason) => {
+        if (reason !== "backdrop" &&
+          [...dialog.querySelectorAll(".wys__menu, .wys__panel")]
+            .some((el) => (el as HTMLElement).getClientRects().length)) return false;
+      },
+    });
     await ensureEditor();
     syncDraftNote();
     // Draft restored: continue in the body; fresh post: start at Title.
@@ -474,25 +496,13 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
       else titleInput?.focus();
     }
   });
-  const closeComposer = () => { dialog?.close(); (openBtn as HTMLElement | null)?.focus(); };
+  const closeComposer = () => closeDialog(dialog);
   document.getElementById("composer-close")?.addEventListener("click", closeComposer);
-  dialog?.addEventListener("click", (e) => { if (e.target === dialog) closeComposer(); });
-  // Escape closes the dialog only after menu/form layers handled it in
-  // the editor; focus returns to the Write button either way.
-  dialog?.addEventListener("close", () => (openBtn as HTMLElement | null)?.focus());
   form?.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       e.preventDefault();
       form.requestSubmit();
     }
-  });
-  dialog?.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape") return;
-    // Editor menu/form layers own Escape first; otherwise close
-    // (draft stays saved, reopening restores it).
-    if ([...dialog.querySelectorAll(".wys__menu, .wys__panel")].some((el) => (el as HTMLElement).getClientRects().length)) return;
-    e.preventDefault();
-    closeComposer();
   });
   const clearComposer = () => {
     form?.reset();
@@ -623,7 +633,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   .composer-dialog { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 0; width: min(960px, calc(100vw - 32px)); height: min(calc(var(--vvh,100dvh)*.92), 980px); max-height: calc(var(--vvh,100dvh) - 32px); overflow: hidden; }
   .composer__draft { font-size: 12.5px; opacity: 0.55; white-space: nowrap; }
   .composer__title-wrap { position: relative; }
-  .composer__title-wrap input { width: 100%; box-sizing: border-box; }
+  .composer__title-wrap input { width: 100%; box-sizing: border-box; padding-right: 56px; }
   .composer__title-count { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 12px; opacity: 0.55; pointer-events: none; }
   .composer__editor { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; --wys-min-height: 320px; --wys-max-height: none; } .composer__editor :global(.wys) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; } .composer__editor :global(.wys__box) { flex: 1 1 auto; min-height: 0; }
   .composer-dialog::backdrop { background: var(--scrim); }
@@ -690,9 +700,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
 @media(max-width:640px){
   .pills{mask-image:linear-gradient(to right,black calc(100% - 28px),transparent);-webkit-mask-image:linear-gradient(to right,black calc(100% - 28px),transparent)}
   .sort-menu .sort{right:0}
-  /* Mobile: bottom sheet (global sheet owner in CommunityLayout),
-     tall against the virtual keyboard. */
-  .composer-dialog{width:100vw;max-width:100vw;height:calc(var(--vvh,100dvh) - max(12px,env(safe-area-inset-top,0px)));max-height:calc(var(--vvh,100dvh) - max(12px,env(safe-area-inset-top,0px)));border-radius:16px 16px 0 0;margin:0}
+  /* Mobile work-dialog geometry: dialog.ts sheet owner. */
   #composer{max-height:100%;height:100%;padding:0 16px calc(14px + env(safe-area-inset-bottom,0px))}
   .composer__editor{--wys-min-height:140px;--wys-max-height:none}
 }

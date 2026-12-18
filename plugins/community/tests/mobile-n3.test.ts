@@ -16,6 +16,7 @@ const postModal = read("../../../src/components/community/PostModal.astro")
 const comments = read("../../../src/components/community/CommentThread.astro")
   + read("../../../src/styles/post-modal.css");
 const pay = read("../../payment/src/PayPage.astro");
+const dialog = read("../src/dialog.ts");
 
 describe("N3 keyboard: one visualViewport owner", () => {
   test("viewport meta resizes content for Android keyboard", () => {
@@ -23,11 +24,12 @@ describe("N3 keyboard: one visualViewport owner", () => {
     expect(base).toContain("viewport-fit=cover");
   });
 
-  test("CommunityLayout owns the only visualViewport listener", () => {
-    expect(layout).toContain("window.visualViewport");
-    expect(layout).toContain('setProperty("--vvh"');
-    expect(layout).toContain('setProperty("--kb-inset"');
-    expect(layout).toContain('vv.addEventListener("resize", syncViewport)');
+  test("dialog.ts owns the only visualViewport listener (M-01)", () => {
+    expect(dialog).toContain("installViewportSync");
+    expect(dialog).toContain('setProperty("--vvh"');
+    expect(dialog).toContain('setProperty("--kb-inset"');
+    expect(dialog).toContain('vv.addEventListener("resize", sync)');
+    expect(layout).toContain("installViewportSync()");
     // One owner: surfaces consume the vars, never listen themselves.
     for (const src of [feed, postModal, comments]) {
       expect(src).not.toContain("visualViewport");
@@ -35,14 +37,12 @@ describe("N3 keyboard: one visualViewport owner", () => {
   });
 
   test("sheets cap to --vvh and sit above the keyboard", () => {
-    expect(layout).toContain(
-      "max-height:calc(var(--vvh,100dvh) - max(12px,var(--safe-top,0px))) !important",
+    expect(dialog).toContain(
+      "max-height:calc(var(--vvh,100dvh) - max(12px,var(--safe-top,env(safe-area-inset-top,0px))))",
     );
-    expect(layout).toContain("bottom:var(--kb-inset,0px) !important");
+    expect(dialog).toContain("bottom:var(--kb-inset,0px)");
     expect(layout).toContain("height:var(--vvh,100dvh)"); // post modal, full height (Henry 2026-12-17)
-    expect(feed).toContain(
-      "height:calc(var(--vvh,100dvh) - max(12px,env(safe-area-inset-top,0px)))",
-    ); // composer sheet
+    expect(feed).toContain('class="composer-dialog cm-work"'); // composer work geometry: sheet owner
   });
 
   test("composer never autofocuses on a coarse pointer", () => {
@@ -55,8 +55,7 @@ describe("N3 keyboard: one visualViewport owner", () => {
 describe("N3 comment bar compact + PostModal phone padding", () => {
   test("comment form in flow at thread end, one compact row", () => {
     // Henry 2026-12-17 evening: below the latest comment, never a
-    // floating/sticky bar. (The delete-dialog row keeps its own
-    // sticky rule; the form itself is static.)
+    // floating/sticky bar; the form itself is static.
     expect(comments).toContain("#comment-form {\n    position: static;");
     // C4: avatar 28 + editor + icon send 44 on one stretched row.
     expect(comments).toContain("grid-template-columns: 28px minmax(0, 1fr) 44px");

@@ -28,8 +28,8 @@ const intents = [
   </span>
 </span>
 <script>
-  import { clearMenuPosition, placeMenu } from "../../../plugins/community/src/menu-position";
-  import { pushEscape } from "../../../plugins/community/src/escape-stack";
+  import { clearMenuPosition, placeMenu, wireMenuLayer } from "../../../plugins/community/src/menu-position";
+  import { showToast } from "../../../plugins/community/src/toast";
   document.querySelectorAll("[data-share]").forEach((root) => {
     const btn = root.querySelector("[data-share-btn]") as HTMLButtonElement;
     const menu = root.querySelector(".share__menu") as HTMLElement;
@@ -38,8 +38,8 @@ const intents = [
     const url = root.getAttribute("data-url") || location.href;
     const title = root.getAttribute("data-title") || document.title;
     if (typeof navigator.share === "function") nativeBtn.hidden = false;
-    let popEscape: (() => void) | null = null;
-    const close = () => { menu.hidden = true; overlay.hidden = true; clearMenuPosition(menu); btn.setAttribute("aria-expanded", "false"); popEscape?.(); popEscape = null; };
+    let unwire: (() => void) | null = null;
+    const close = () => { menu.hidden = true; overlay.hidden = true; clearMenuPosition(menu); btn.setAttribute("aria-expanded", "false"); unwire?.(); unwire = null; };
     const open = () => {
       document.querySelectorAll(".share__menu").forEach((m) => { if (m !== menu) (m as HTMLElement).hidden = true; });
       document.querySelectorAll("[data-share-overlay]").forEach((o) => { if (o !== overlay) (o as HTMLElement).hidden = true; });
@@ -55,22 +55,19 @@ const intents = [
         placeMenu(btn, menu, rect.right > window.innerWidth / 2 ? "end" : "start");
       }
       (menu.querySelector("button:not([hidden]), a") as HTMLElement | null)?.focus();
-      // D3: Escape via the one stack (topmost layer only).
-      popEscape?.();
-      popEscape = pushEscape(() => { if (menu.hidden) return false; close(); btn.focus(); });
+      // One menu wiring: outside click / Escape / scroll-resize.
+      unwire?.();
+      unwire = wireMenuLayer({ root: root as HTMLElement, isOpen: () => !menu.hidden, onClose: close,
+        closeOnScrollResize: true, focusOnEscape: btn });
     };
     btn.addEventListener("click", () => { menu.hidden ? open() : close(); });
     overlay.addEventListener("click", close);
     nativeBtn.addEventListener("click", async () => { close(); try { await navigator.share({ title, url }); } catch {} });
-    root.querySelector("[data-share-copy]")?.addEventListener("click", async (e) => {
+    root.querySelector("[data-share-copy]")?.addEventListener("click", async () => {
       await navigator.clipboard.writeText(url).catch(() => {});
-      (e.currentTarget as HTMLElement).textContent = "Copied ✓";
-      setTimeout(close, 700);
+      close();
+      showToast("Link copied");
     });
-    document.addEventListener("click", (e) => { if (!root.contains(e.target as Node)) close(); });
-    // A fixed menu must not detach from its trigger on scroll/resize.
-    document.addEventListener("scroll", (e) => { if (!menu.hidden && !menu.contains(e.target as Node)) close(); }, true);
-    window.addEventListener("resize", () => { if (!menu.hidden) close(); });
   });
 </script>
 <!-- Styles: src/styles/share-button.css (contract A). -->

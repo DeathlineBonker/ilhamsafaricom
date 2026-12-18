@@ -233,7 +233,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
   import { actionFeedback, reportWithReason } from "../../../plugins/community/src/postcard-actions";
   import { renderBodyHtml } from "../../../plugins/community/src/portable";
   import { api as memberApi, feedApi } from "../../../plugins/community/src/member-api";
-  import { clearMenuPosition, placeMenu } from "../../../plugins/community/src/menu-position";
+  import { clearMenuPosition, placeMenu, wireMenuLayer } from "../../../plugins/community/src/menu-position";
   import { pushEscape } from "../../../plugins/community/src/escape-stack";
 
   // Perf Stage A/B + C1–C8: delegated once, optimistic, zero reload.
@@ -420,9 +420,10 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       replyEscape?.(); replyEscape = null;
     };
 
-    // ⋯ menu: place fixed (escapes clipping), layered Escape, focus
-    // returns to the summary on close (C8).
-    let menuEscape: (() => void) | null = null;
+    // ⋯ menu: place fixed (escapes clipping); one menu wiring for
+    // outside click / Escape / scroll-resize, focus returns to the
+    // summary on Escape (C8).
+    let unwireMenu: (() => void) | null = null;
     const closeMenus = (except?: HTMLDetailsElement) => {
       document.querySelectorAll<HTMLDetailsElement>(".comment-menu[open]")
         .forEach((m) => { if (m !== except) m.open = false; });
@@ -440,17 +441,15 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
         const host = menu.closest<HTMLElement>(".comment-list > li.comment");
         if (host) host.style.contentVisibility = "visible";
         placeMenu(summary, pop, "end");
-        menuEscape?.();
-        menuEscape = pushEscape(() => {
-          if (!menu.open) return false;
-          menu.open = false;
-          summary.focus();
-        });
+        unwireMenu?.();
+        unwireMenu = wireMenuLayer({ root: menu, isOpen: () => menu.open,
+          onClose: () => { menu.open = false; },
+          closeOnScrollResize: true, focusOnEscape: summary });
       } else {
         clearMenuPosition(pop);
         const host = menu.closest<HTMLElement>(".comment-list > li.comment");
         if (host) host.style.contentVisibility = "";
-        menuEscape?.(); menuEscape = null;
+        unwireMenu?.(); unwireMenu = null;
       }
     }, true);
 

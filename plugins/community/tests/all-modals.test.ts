@@ -21,11 +21,17 @@ describe("all-modals audit fixes", () => {
     expect(layout).not.toContain("cm-post-frame");
   });
   test("composer escape closes, cancel confirms discard", () => {
-    expect(index).toContain('dialog?.addEventListener("keydown"');
+    // Kontrak F slice 1: composer opens via openDialog with an
+    // Escape veto while an editor menu/form layer is visible.
+    expect(index).toContain("openDialog(dialog");
+    expect(index).toContain("onRequestClose");
     expect(index).toContain("Discard this draft?");
   });
   test("confirm modal replaces native confirm on member surfaces", () => {
-    expect(confirm).not.toContain("translate:-50%"); // centering owned by global .cm dialog rule
+    // Centering is the one sheet owner (dialog.ts); confirm ensures
+    // it is delivered in hosts without CommunityLayout.
+    expect(confirm).toContain("DIALOG_SHEET_CSS");
+    expect(read("../src/dialog.ts")).toContain("dialog.cm-confirm{position:fixed;left:50%;top:50%;translate:-50% -50%;margin:0;");
     for (const src of [layout, index]) expect(src).not.toContain("confirm(\"Leave");
   });
   test("checkout has back link and wraps overflow", () => {
@@ -33,7 +39,7 @@ describe("all-modals audit fixes", () => {
     expect(checkout).toContain("overflow-wrap:anywhere");
   });
   test("admin window has real height, scrolling body, contained tables", () => {
-    expect(styles).toContain("height:min(92dvh,960px)");
+    expect(styles).toContain("height:min(calc(var(--vvh,100dvh)*.92),960px)"); // M-01 visible height
     expect(styles).toContain(".cm-window-body{flex:1 1 auto");
     expect(styles).toContain("overscroll-behavior-x:contain");
   });

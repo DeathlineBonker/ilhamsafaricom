@@ -1,0 +1,213 @@
+// @ts-ignore bun:test types are not in this project tsconfig
+import { describe, expect, test } from "bun:test";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+// Kontrak F slice 1 guard: behavior of the one dialog/menu wiring
+// (fake DOM, no string-presence), plus the ownership rule that
+// showModal lives only in dialog.ts.
+
+type Handler = (e: any) => void;
+
+class FakeEl {
+  listeners = new Map<string, Set<Handler>>();
+  style: Record<string, string> = {};
+  isConnected = true;
+  focused = false;
+  addEventListener(type: string, fn: Handler) {
+    if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+    this.listeners.get(type)!.add(fn);
+  }
+  removeEventListener(type: string, fn: Handler) {
+    this.listeners.get(type)?.delete(fn);
+  }
+  dispatch(type: string, e: any = {}) {
+    e.target ??= this;
+    e.preventDefault ??= () => { e.defaultPrevented = true; };
+    e.stopPropagation ??= () => {};
+    for (const fn of [...(this.listeners.get(type) ?? [])]) fn(e);
+    return e;
+  }
+  focus() { this.focused = true; }
+  contains(node: any) { return node === this; }
+}
+
+class FakeDialog extends FakeEl {
+  open = false;
+  returnValue = "";
+  showModal() { this.open = true; }
+  close(v?: string) {
+    if (!this.open) return;
+    this.open = false;
+    if (v !== undefined) this.returnValue = v;
+    this.dispatch("close");
+  }
+}
+
+const body = new FakeEl();
+const doc = new FakeEl() as any;
+doc.body = body;
+doc.activeElement = null;
+const win = new FakeEl() as any;
+(globalThis as any).document = doc;
+(globalThis as any).window = win;
+
+const { openDialog, closeDialog } = await import("../src/dialog");
+const { wireMenuLayer } = await import("../src/menu-position");
+
+const escape = () => doc.dispatch("keydown", { key: "Escape" });
+
+describe("dialog.ts one wiring", () => {
+  test("open locks scroll, Escape closes topmost only, focus returns", () => {
+    const trigger = new FakeEl();
+    doc.activeElement = trigger;
+    const a = new FakeDialog() as any;
+    const b = new FakeDialog() as any;
+    expect(openDialog(a)).toBe(true);
+    expect(openDialog(a)).toBe(false); // already open: no double wire
+    expect(body.style.overflow).toBe("hidden");
+    openDialog(b, { returnFocus: false });
+    escape();
+    expect(b.open).toBe(false);
+    expect(a.open).toBe(true); // one layer per press
+    expect(body.style.overflow).toBe("hidden"); // still locked by a
+    escape();
+    expect(a.open).toBe(false);
+    expect(body.style.overflow).toBe("");
+    expect(trigger.focused).toBe(true);
+    doc.activeElement = null;
+  });
+
+  test("backdrop click closes; inner click and backdropClose:false do not", () => {
+    const dlg = new FakeDialog() as any;
+    openDialog(dlg, { returnFocus: false });
+    dlg.dispatch("click", { target: new FakeEl() });
+    expect(dlg.open).toBe(true);
+    dlg.dispatch("click", { target: dlg });
+    expect(dlg.open).toBe(false);
+
+    const editor = new FakeDialog() as any;
+    openDialog(editor, { returnFocus: false, backdropClose: false });
+    editor.dispatch("click", { target: editor });
+    expect(editor.open).toBe(true);
+    closeDialog(editor);
+    expect(editor.open).toBe(false);
+    expect(body.style.overflow).toBe("");
+  });
+
+  test("onRequestClose veto keeps dialog open until owner closes", () => {
+    const dlg = new FakeDialog() as any;
+    const reasons: string[] = [];
+    openDialog(dlg, {
+      returnFocus: false,
+      onRequestClose: (r: string) => { reasons.push(r); return false; },
+    });
+    escape();
+    dlg.dispatch("click", { target: dlg });
+    expect(reasons).toEqual(["escape", "backdrop"]);
+    expect(dlg.open).toBe(true);
+    closeDialog(dlg);
+    expect(dlg.open).toBe(false);
+  });
+
+  test("close bypassing closeDialog (form method=dialog) releases lock", () => {
+    const dlg = new FakeDialog() as any;
+    openDialog(dlg, { returnFocus: false });
+    expect(body.style.overflow).toBe("hidden");
+    dlg.close(); // native path
+    expect(body.style.overflow).toBe("");
+  });
+});
+
+describe("wireMenuLayer one wiring", () => {
+  test("outside click and Escape close; inside click does not", () => {
+    const root = new FakeEl() as any;
+    const trigger = new FakeEl() as any;
+    let open = true;
+    const unwire = wireMenuLayer({
+      root, isOpen: () => open,
+      onClose: () => { open = false; },
+      focusOnEscape: trigger,
+    });
+    doc.dispatch("click", { target: root });
+    expect(open).toBe(true);
+    escape();
+    expect(open).toBe(false);
+    expect(trigger.focused).toBe(true);
+    // Declines Escape while closed so a layer below can claim it.
+    const e = escape();
+    expect(e.defaultPrevented).toBeUndefined();
+    unwire();
+  });
+});
+
+describe("ownership", () => {
+  test("showModal call lives only in dialog.ts", () => {
+    const roots = ["../src", "../../../src"];
+    const hits: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(new URL(dir, import.meta.url))) {
+        const path = join(dir, name);
+        const url = new URL(path, import.meta.url);
+        if (statSync(url).isDirectory()) walk(path);
+        else if (/\.(ts|tsx|astro)$/.test(name)) {
+          const src = readFileSync(url, "utf8");
+          if (/\.showModal\(/.test(src)) hits.push(path);
+        }
+      }
+    };
+    for (const r of roots) walk(r);
+    expect(hits).toEqual(["../src/dialog.ts"]);
+  });
+});
+
+describe("slice 2 responsive ownership", () => {
+  const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+  test("every <dialog> carries cm-sheet or cm-work (one geometry)", () => {
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(new URL(dir, import.meta.url))) {
+        const path = join(dir, name);
+        const url = new URL(path, import.meta.url);
+        if (statSync(url).isDirectory()) walk(path);
+        else if (/\.(ts|tsx|astro)$/.test(name)) {
+          const src = readFileSync(url, "utf8")
+            .replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+          for (const m of src.matchAll(/<dialog[\s\S]{0,200}?>/g)) {
+            if (!/cm-(sheet|work)/.test(m[0])) offenders.push(`${path}: ${m[0].slice(0, 60)}`);
+          }
+          for (const m of src.matchAll(/className = "([^"]*)";\s*\n\s*\w+\.setAttribute\("aria-label"/g)) {
+            if (!/cm-(sheet|work)/.test(m[1])) offenders.push(`${path}: JS dialog ${m[1]}`);
+          }
+        }
+      }
+    };
+    walk("../src"); walk("../../../src");
+    expect(offenders).toEqual([]);
+  });
+  test("M-01..M-05 + shell !important budget", () => {
+    const layout = read("../../../src/layouts/CommunityLayout.astro");
+    const styles = read("../src/admin/styles.ts");
+    const calendar = read("../../../src/pages/community/[slug]/calendar.astro");
+    const course = read("../../../src/pages/community/[slug]/classroom/[course].astro");
+    const auth = read("../../../src/components/community/AuthCard.astro");
+    const pay = read("../../payment/src/PayPage.astro");
+    const payAdmin = read("../../payment/src/admin.tsx");
+    expect(layout).not.toContain("!important"); // 24 -> 0, target <=12
+    // M-01 Manage + calendar dialogs measure visible height.
+    expect(styles).toContain("height:min(calc(var(--vvh,100dvh)*.92),960px)");
+    expect(calendar).toContain("max-height: calc(var(--vvh,100dvh) - 40px)");
+    expect(calendar).not.toContain("100dvh - 40px");
+    // M-02/M-03 safe-area.
+    expect(course).toContain("top: max(8px, env(safe-area-inset-top, 0px))");
+    expect(course).toContain("padding-bottom: max(16px, env(safe-area-inset-bottom))");
+    expect(auth).toContain("padding:max(8px,env(safe-area-inset-top,0px)) 20px 0");
+    expect(pay).toContain("calc(12px + env(safe-area-inset-top,0px))");
+    // M-04 Manage landscape nav below sticky tab bar.
+    expect(styles).toContain(".cm-manage-nav{top:calc(56px + env(safe-area-inset-top,0px))");
+    // M-05 card mode reaches tablet for Members + payment admin.
+    expect(styles).toContain("@media(max-width:1024px){\n.cm-root .cm-table-wrap:has(.cm-members-table)");
+    expect(payAdmin).toContain("@media (max-width:1024px){");
+    expect(payAdmin).toContain('data-label="Buyer"');
+  });
+});

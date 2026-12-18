@@ -10,6 +10,9 @@ const src = (p: string) => read(`../../../${p}`);
 
 describe("D3 escape stack one owner", () => {
   test("menus/dialogs register instead of own keydown listeners", () => {
+    // Kontrak F slice 1: surfaces register through the one wiring
+    // (openDialog/wireMenuLayer -> escape-stack), never pushEscape
+    // or their own keydown directly.
     for (const p of [
       "plugins/community/src/postcard-actions.ts",
       "plugins/community/src/confirm-dialog.ts",
@@ -17,7 +20,10 @@ describe("D3 escape stack one owner", () => {
       "src/components/community/PostModal.astro",
       "src/components/community/ShareButton.astro",
       "src/layouts/CommunityLayout.astro",
-    ]) expect(src(p)).toContain("pushEscape");
+    ]) {
+      expect(src(p)).toMatch(/openDialog|wireMenuLayer/);
+      expect(src(p)).not.toContain("pushEscape");
+    }
     expect(src("plugins/community/src/admin/ui.tsx"))
       .not.toContain(".cm-dialog-backdrop, .cm-menu");
   });

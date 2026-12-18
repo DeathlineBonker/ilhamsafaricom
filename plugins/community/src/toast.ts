@@ -1,5 +1,12 @@
 // One toast implementation for member surfaces and Manage (stage 7):
 // same skin, same 3.6s life, same top-layer behavior everywhere.
+// Kontrak F §3.4: showToast is the door for TRANSIENT feedback
+// (member via actionFeedback, Manage via notify). Feedback that
+// stays inline on purpose (classified, not leftovers): form
+// validation/notes tied to a field, Manage error banners, tier
+// status inside the profile dialog, sign-out failure note, button
+// state labels (Reported), and payment-plugin admin msg/err (other
+// plugin's boundary — no cross-plugin import).
 // A body toast can never paint above a native <dialog> top layer, so
 // the toast joins the top layer as a manual popover (survives the
 // dialog closing); without popover support it mounts inside the

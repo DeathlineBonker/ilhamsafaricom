@@ -43,7 +43,20 @@ const css = `
   .pay-row .pay-btn{flex:1 1 140px}
   .pay-table td .pay-btn{min-height:44px;white-space:nowrap}
 }
-@media (min-width:641px) and (max-width:1024px){.pay-root{padding:20px}}.pay-pending{color:#b7791f}.pay-paid{color:#1e8449}.pay-expired{opacity:.55}.pay-cancelled{opacity:.55}.pay-refunded{color:#7d3c98}.pay-ful-done{color:#1e8449}.pay-ful-failed{color:#c0392b}.pay-ful-pending{color:#b7791f}.pay-sub{display:block;opacity:.65;font-size:12px;overflow-wrap:anywhere}.pay-actions{display:flex;gap:6px;flex-wrap:wrap}
+@media (min-width:641px) and (max-width:1024px){.pay-root{padding:20px}}
+@media (max-width:1024px){
+  .pay-table-wrap{overflow:visible}
+  .pay-table{display:block;min-width:0;width:100%}
+  .pay-table thead{display:none}
+  .pay-table tbody{display:grid;gap:12px}
+  .pay-table tbody tr{display:block;border:1px solid rgba(127,127,127,.3);border-radius:12px;padding:12px 14px}
+  .pay-table td{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:7px 0;border-bottom:1px solid rgba(127,127,127,.2);text-align:right;overflow-wrap:anywhere;min-width:0}
+  .pay-table td::before{content:attr(data-label);font-size:12px;font-weight:650;opacity:.65;text-align:left;flex:none}
+  .pay-table td[data-label=""]::before{content:none}
+  .pay-table td:last-child{border-bottom:0;padding-bottom:0;justify-content:flex-end}
+  .pay-table td[colspan]{display:block;text-align:left}
+  .pay-actions{justify-content:flex-end}
+}.pay-pending{color:#b7791f}.pay-paid{color:#1e8449}.pay-expired{opacity:.55}.pay-cancelled{opacity:.55}.pay-refunded{color:#7d3c98}.pay-ful-done{color:#1e8449}.pay-ful-failed{color:#c0392b}.pay-ful-pending{color:#b7791f}.pay-sub{display:block;opacity:.65;font-size:12px;overflow-wrap:anywhere}.pay-actions{display:flex;gap:6px;flex-wrap:wrap}
 `;
 interface SettingsData { values: Record<string, string | null>; secretsSet: Record<string, boolean> }
 interface AuditEntry {
@@ -258,27 +271,27 @@ function PaymentPage() {
           <th>Buyer</th><th>Source / Product</th><th>Method</th><th>Total</th><th>Status</th><th>Fulfillment</th><th>Created</th><th></th>
         </tr></thead><tbody>
           {filteredOrders.map((o) => <React.Fragment key={o.id}><tr>
-            <td>{o.buyer_name || o.email || o.id.slice(0, 8)}
+            <td data-label="Buyer">{o.buyer_name || o.email || o.id.slice(0, 8)}
               {o.buyer_name && o.email && <span className="pay-sub">{o.email}</span>}</td>
-            <td>{o.product_title || o.product_ref || "Purchase"}
+            <td data-label="Source / Product">{o.product_title || o.product_ref || "Purchase"}
               <span className="pay-sub">{o.source_plugin || "unknown seller"}{o.product_ref ? ` · ${o.product_ref}` : ""}</span></td>
-            <td>{["bank-transfer", "manual-bank", "moota"].includes(o.method ?? "")
+            <td data-label="Method">{["bank-transfer", "manual-bank", "moota"].includes(o.method ?? "")
               ? <>Bank transfer<span className="pay-sub">{(o.provider === "moota" || o.method === "moota")
                   ? "auto-verification (Moota)" : "manual confirmation"}</span></>
               : o.method === "xendit" ? "Xendit" : o.method === "mayar" ? "Mayar" : o.method === "stripe" ? "Stripe" : o.method === "singapay" ? "SingaPay" : "Not chosen"}</td>
-            <td>{money(o)}</td>
-            <td className={`pay-badge pay-${o.status}`}>{o.status}
+            <td data-label="Total">{money(o)}</td>
+            <td data-label="Status" className={`pay-badge pay-${o.status}`}>{o.status}
               {o.claimed_at && <span className="pay-sub">Buyer claimed paid</span>}
               {o.proof_url && <span className="pay-sub"><a href={o.proof_url} target="_blank" rel="noreferrer">View proof</a></span>}
             </td>
-            <td>
+            <td data-label="Fulfillment">
               <span className={`pay-badge pay-ful-${o.fulfillment_status ?? "pending"}`}>
                 {o.fulfillment_status ?? "pending"}</span>
               {o.fulfillment_status === "failed" && o.fulfillment_error &&
                 <span className="pay-sub">{o.fulfillment_error}</span>}
             </td>
-            <td>{dateTime(o.created_at)}</td>
-            <td><div className="pay-actions">
+            <td data-label="Created">{dateTime(o.created_at)}</td>
+            <td data-label=""><div className="pay-actions">
               {(o.status === "pending" || o.status === "expired") && o.method && o.method !== "unselected" &&
                 (permissions.canMarkPaid === false
                   ? <span className="pay-note">Mark paid: team only</span>

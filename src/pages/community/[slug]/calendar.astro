@@ -169,7 +169,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   {events.map((e, i) => {
     const links = addToCalendarLinks(e);
     return (
-    <dialog class="event-modal" id={`event-${e.id}`} aria-label={e.title}>
+    <dialog class="event-modal cm-work" id={`event-${e.id}`} aria-label={e.title}>
       <form method="dialog"><button class="event-modal__close" aria-label="Close">✕</button></form>
       {coverOf(e) && (
         <div class="event-modal__cover-wrap">
@@ -224,7 +224,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   })}
 
   {isStaff && (
-    <dialog class="event-editor" id="event-editor" aria-label="Event editor">
+    <dialog class="event-editor cm-work" id="event-editor" aria-label="Event editor">
       <form method="dialog"><button class="event-modal__close" aria-label="Close">✕</button></form>
       <h2 data-editor-title>New event</h2>
       <form data-editor-form>
@@ -275,6 +275,8 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
   import type { Wysiwyg } from "../../../../plugins/community/src/wysiwyg";
   import { api } from "../../../../plugins/community/src/member-api";
+  import { closeDialog, openDialog } from "../../../../plugins/community/src/dialog";
+  import { wireMenuLayer } from "../../../../plugins/community/src/menu-position";
   // Visitor timezone line (Skool: "5:11pm Makassar time" under the month).
   const tzEl = document.querySelector("[data-tz-line]");
   if (tzEl) {
@@ -287,10 +289,20 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   document.querySelectorAll("[data-event]").forEach((el) => {
     el.addEventListener("click", () => {
       const dlg = document.getElementById(`event-${(el as HTMLElement).dataset.event}`) as HTMLDialogElement | null;
-      dlg?.showModal();
-      dlg?.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+      if (dlg) openDialog(dlg, { returnFocus: el as HTMLElement });
     });
   });
+  // Add-to-calendar menus (inside event dialogs): one menu wiring.
+  document.addEventListener("toggle", (e) => {
+    const menu = e.target as HTMLDetailsElement;
+    if (!menu.classList?.contains("add-cal")) return;
+    if (menu.open) {
+      const unwire = wireMenuLayer({ root: menu, isOpen: () => menu.open,
+        onClose: () => { menu.open = false; },
+        focusOnEscape: menu.querySelector<HTMLElement>("summary") });
+      menu.addEventListener("toggle", () => { if (!menu.open) unwire(); }, { once: true });
+    }
+  }, true);
   document.querySelectorAll("[data-rsvp]").forEach((group) => {
     const eventId = (group as HTMLElement).dataset.rsvp!;
     const cap = Number((group as HTMLElement).dataset.capacity || 0);
@@ -441,15 +453,16 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
       set("location", ev?.location ?? ""); set("capacity", String(ev?.capacity ?? 0)); set("join_url", ev?.join_url ?? "");
       set("cover_url", ev?.cover_url ?? ""); set("status", ev?.status ?? "published");
       coverStatus.hidden = true; paintCover();
-      document.querySelectorAll("dialog[open]").forEach((d) => (d as HTMLDialogElement).close());
-      editor.showModal();
+      document.querySelectorAll("dialog[open]").forEach((d) => closeDialog(d as HTMLDialogElement));
+      // Editor: backdrop stays inert (unsaved work), Escape closes.
+      openDialog(editor, { backdropClose: false });
       (form.elements.namedItem("title") as HTMLInputElement).focus();
     };
     document.querySelector("[data-add-event]")?.addEventListener("click", () => openEditor());
     document.querySelectorAll("[data-edit-event]").forEach((b) =>
       b.addEventListener("click", () =>
         openEditor(all.find((e: any) => e.id === (b as HTMLElement).dataset.editEvent))));
-    editor.querySelector("[data-editor-cancel]")?.addEventListener("click", () => editor.close());
+    editor.querySelector("[data-editor-cancel]")?.addEventListener("click", () => closeDialog(editor));
     const callEvents = async (body: unknown) => {
       const res = await api("/api/community/manage/events", {
         method: "POST", credentials: "same-origin",
@@ -468,7 +481,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
         if (article) article.remove(); else el.remove();
       });
       const modal = document.getElementById(`event-${id}`) as HTMLDialogElement | null;
-      modal?.close();
+      closeDialog(modal);
       modal?.remove();
       const i = all.findIndex((e: any) => e.id === id);
       if (i >= 0) all.splice(i, 1);
@@ -507,7 +520,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
           join_url: String(fd.get("join_url")).trim(), cover_url: String(fd.get("cover_url")).trim(),
           gate_tier: String(fd.get("gate_tier")), gate_level: Number(fd.get("gate_level") ?? 0), status: String(fd.get("status")),
         });
-        editor.close();
+        closeDialog(editor);
         saveBtn.disabled = false; saveBtn.textContent = "Save event";
         if (eventId && newStatus !== "published") {
           // Drafts are not listed, so its nodes leave the calendar.
@@ -622,12 +635,12 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   .rsvp:disabled { opacity: 0.55; cursor: wait; }
   @media (prefers-reduced-motion: reduce) { .rsvp { transition: none; } }
   .join-link { font-size: 13.5px; font-weight: 650; color: inherit; display: inline-flex; align-items: center; min-height: 44px; padding: 6px 10px; box-sizing: border-box; }
-  .event-modal { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 0; width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); height: fit-content; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+  .event-modal { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 0; width: min(480px, calc(100vw - 32px)); max-height: calc(var(--vvh,100dvh) - 32px); height: fit-content; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
   .add-cal__menu{position:relative;z-index:3}.event-admin{position:relative;z-index:3}.event-modal__foot { position: relative; z-index: 2; background: var(--color-bg, #fbf9f5); padding-bottom: 24px; }
   .event-modal::backdrop { background: var(--scrim); }
   .event-modal__cover-wrap { position: relative; }
   .event-modal__cover { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; }
-  .event-modal h2 { margin: 18px 24px 0; font-size: 21px; }
+  .event-modal h2 { margin: 18px 64px 0 24px; font-size: 21px; }
   .event-modal__when { margin: 10px 24px 0; font-size: 14.5px; font-weight: 650; display: flex; flex-direction: column; gap: 1px; }
   .event-modal__when small { font-weight: 500; opacity: 0.6; }
   .event-modal__meta { margin: 8px 24px 0; font-size: 14px; opacity: 0.75; }
@@ -646,7 +659,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   .event-admin { display: flex; gap: 8px; margin: 16px 24px 0; }
   .event-admin__btn { font: inherit; font-size: 13.5px; font-weight: 650; padding: 6px 10px; min-height: 44px; display: inline-flex; align-items: center; box-sizing: border-box; cursor: pointer; background: none; color: inherit; opacity:.75; border: 0; }
   .event-admin__btn--danger { color: #d92d20; border-color: color-mix(in srgb, #d92d20 45%, transparent); }
-  .event-editor { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 24px; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); overflow-y: auto; overscroll-behavior: contain; height: fit-content; }
+  .event-editor { box-sizing: border-box; background: var(--color-bg, #fbf9f5); color: inherit; border: 0; border-radius: 16px; padding: 24px; width: min(560px, calc(100vw - 32px)); max-height: calc(var(--vvh,100dvh) - 40px); overflow-y: auto; overscroll-behavior: contain; height: fit-content; }
   .event-editor::backdrop { background: var(--scrim); }
   .event-editor h2 { margin: 0 0 16px; font-size: 20px; }
   .event-editor form[data-editor-form] { display: flex; flex-direction: column; gap: 12px; }
@@ -687,12 +700,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
     /* P2: close button is a 44px circle, not a 34x44 oval, on tablet. */
     .event-modal__close { width: 44px; height: 44px; min-height: 44px; }
   }
-  @media (max-width: 640px) {
-    /* P2: event sheet respects safe areas on phone. */
-    .event-modal, .event-editor { position: fixed; left: 0; right: 0; bottom: 0; top: auto; margin: 0; width: 100vw; max-width: 100vw; max-height: calc(100dvh - max(12px, env(safe-area-inset-top, 0px))); border-radius: 16px 16px 0 0; overflow-y: auto; }
-    .event-modal__foot { padding-bottom: max(24px, calc(12px + env(safe-area-inset-bottom, 0px))); }
-    .event-editor { padding-bottom: max(24px, calc(12px + env(safe-area-inset-bottom, 0px))); }
-  }
+  /* Phone work geometry + safe-area: dialog.ts sheet owner (M-01). */
   @media (max-width: 360px) {
     .cal-card { padding: 8px; }
     .cal-month { font-size: 13.5px; gap: 2px; }

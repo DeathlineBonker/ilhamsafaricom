@@ -33,7 +33,7 @@ describe("stage 7 canonical scale + tablet + safe-area", () => {
     expect(base).toContain("viewport-fit=cover");
     expect(base).toContain("padding-bottom: var(--safe-bottom)");
     expect(base).toContain("padding-block-start: max(12px, var(--safe-top))");
-    expect(layout).toContain("padding-bottom:calc(64px + var(--safe-bottom,0px))");
+    expect(layout).toContain("padding-bottom:64px"); // body carries safe-bottom once (no double inset)
     expect(layout).not.toContain("#cm-post-content{padding-bottom:var(--safe-bottom,0px)}");
   });
 
@@ -66,7 +66,9 @@ describe("stage 7 one toast + native remove-member", () => {
   test("remove-member is a native dialog; no div-dialog remains", () => {
     const members = read("../src/admin/MembersTab.tsx");
     expect(members).toContain("<dialog ref={removeDialogRef}");
-    expect(members).toContain("dlg.showModal()");
+    // Kontrak F slice 1: opens through dialog.ts, not raw showModal.
+    expect(members).toContain("openDialog(dlg");
+    expect(members).not.toContain("showModal");
     expect(members).not.toContain("cm-dialog-backdrop");
     expect(styles).not.toContain("cm-dialog-backdrop");
     expect(read("../src/admin/ui.tsx")).not.toContain("cm-dialog-backdrop");
@@ -134,11 +136,15 @@ describe("Henry decisions: 3 breakpoints, sheet dialogs, shared plugin skin", ()
   test("phone: modal two classes, one owner per host", () => {
     // Contract refine §3 supersedes all-sheet: work fullscreen,
     // short decisions hug sheets. Detail guards: mobile-refined-part-a.
-    expect(layout).toContain("Mobile modal two classes");
-    expect(layout).toContain("border-radius:16px 16px 0 0 !important");
-    expect(layout).toContain("height:var(--vvh,100dvh) !important");
-    expect(styles).toContain(".cm-root dialog.cm-window{left:0;right:0;bottom:var(--kb-inset,0px)");
-    expect(styles).toContain(".cm-root dialog.cm-dialog{left:0;right:0;bottom:var(--kb-inset,0px)");
+    // Kontrak F slice 2: ONE geometry owner (dialog.ts), delivered
+    // by layout + admin/styles; no per-host copies, no !important.
+    const dialog = read("../src/dialog.ts");
+    expect(dialog).toContain("DIALOG_SHEET_CSS");
+    expect(dialog).toContain("border-radius:16px 16px 0 0");
+    expect(dialog).toContain("height:var(--vvh,100dvh)");
+    expect(layout).toContain("DIALOG_SHEET_CSS");
+    expect(styles).toContain("DIALOG_SHEET_CSS");
+    expect(layout).not.toContain("!important");
   });
 
   test("plugin admin pages share one skin file", () => {
