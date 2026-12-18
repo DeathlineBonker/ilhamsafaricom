@@ -1,6 +1,7 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
-import { avatarUrlFromIdentity, relativeTime, safeAvatarUrl, validateCommunityUpdate } from "../src/rules";
+import { avatarUrlFromIdentity, safeAvatarUrl, validateCommunityUpdate } from "../src/rules";
+import { displayDate as relativeTime } from "../src/dates";
 
 describe("validateCommunityUpdate", () => {
   test("accepts a name and description, trims whitespace", () => {

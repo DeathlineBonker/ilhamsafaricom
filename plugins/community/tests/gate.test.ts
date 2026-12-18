@@ -1,7 +1,7 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import {
-  effectiveGate, gateLabel, resolveGate, truncateTextPreview, truncateTiptapPreview,
+  effectiveGate, gateLabel, resolveGate,
   type GateActor,
 } from "../src/rules";
 
@@ -46,13 +46,5 @@ describe("conversion gate", () => {
   test("labels", () => {
     expect(gateLabel({ tier: "free", level: 0 })).toBe("Free");
     expect(gateLabel({ tier: "premium", level: 3 })).toBe("Premium · Level 3");
-  });
-  test("preview truncation never ships the full body", () => {
-    const doc = { type: "doc", content: Array.from({ length: 10 }, (_, i) => ({ type: "paragraph", i })) };
-    const preview = truncateTiptapPreview(doc);
-    expect(preview.content.length).toBe(3); // 30%
-    expect(preview.content).not.toContainEqual({ type: "paragraph", i: 9 });
-    expect(truncateTiptapPreview({ content: [1, 2] }).content.length).toBe(1);
-    expect(truncateTextPreview("x".repeat(100)).length).toBe(30);
   });
 });

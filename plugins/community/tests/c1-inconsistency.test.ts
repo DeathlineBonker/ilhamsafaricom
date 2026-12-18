@@ -12,7 +12,7 @@ import { postGateSqlClause } from "../src/feed";
 import { effectiveTierSql } from "../src/schema";
 import { renderBodyHtml } from "../src/portable";
 import { charCountState, editorProfile, surfaceMaxChars } from "../src/editor-profiles";
-import { validateImageFile, UPLOAD_MAX_BYTES, UPLOAD_MAX_STAFF_BYTES } from "../src/media/upload-client";
+import { validateImageFile, UPLOAD_MAX_BYTES } from "../src/media/upload-client";
 import { isSafeUrl } from "../src/rules";
 import { createEvent } from "../src/events";
 import { RATE_LIMITS } from "../src/ratelimit";
@@ -206,9 +206,9 @@ describe("C1 upload cap message + cover //evil.com (§4.3)", () => {
   test("cap message names the applied cap (member 5 MB, staff 10 MB)", () => {
     const sixMb = { type: "image/png", size: 6 * 1024 * 1024 };
     expect(validateImageFile(sixMb)).toContain("max 5 MB");
-    expect(validateImageFile(sixMb, UPLOAD_MAX_STAFF_BYTES)).toBeNull();
+    expect(validateImageFile(sixMb, 10 * 1024 * 1024)).toBeNull();
     expect(validateImageFile({ type: "image/png", size: 11 * 1024 * 1024 },
-      UPLOAD_MAX_STAFF_BYTES)).toContain("max 10 MB");
+      10 * 1024 * 1024)).toContain("max 10 MB");
     expect(UPLOAD_MAX_BYTES).toBe(5 * 1024 * 1024);
     const route = src("src/pages/api/community/upload.ts");
     expect(route).toContain("capBytes");

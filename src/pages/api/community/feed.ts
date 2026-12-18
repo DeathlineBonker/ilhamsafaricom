@@ -85,8 +85,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
     // open community member before any composer action, so actions
     // whose handler
     // already assertActiveMember gain nothing from it but a serial
-    // round-trip + profile sync (staff_role mirror is display-only,
-    // never authority; next page load re-syncs the label).
+    // round-trip + profile sync (next page load re-syncs).
     // Staff keep it: it creates their membership/profile on first use.
     const assertCovered = !canRoleNumber(author.role, "gate.view") && [
       "create-post", "create-comment", "toggle-like", "edit-post",

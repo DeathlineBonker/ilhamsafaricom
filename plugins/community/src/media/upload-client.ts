@@ -4,14 +4,11 @@
 // dimension/duration measurement. Replaces editor-upload.ts and
 // admin/upload.ts — cover uploads get the same progress/retry.
 import {
-  UPLOAD_KIND_LABEL, uploadAccept, uploadCapBytes, uploadSpecForMime,
+  UPLOAD_KIND_LABEL, uploadCapBytes, uploadSpecForMime,
 } from "./registry";
 import type { UploadKind, UploadedMedia } from "./model";
 
-export const UPLOAD_ACCEPT = uploadAccept(["image"]);
 export const UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
-export const UPLOAD_MAX_STAFF_BYTES = 10 * 1024 * 1024;
-
 export function validateUploadFile(
   file: { type: string; size: number; name?: string },
   opts: { isStaff?: boolean; kinds?: UploadKind[]; maxBytes?: number } = {},
@@ -150,12 +147,6 @@ export async function uploadMediaWithRetry(
   }
   throw lastError instanceof Error ? lastError : new Error("Upload failed. Try again.");
 }
-export async function uploadImageWithRetry(
-  file: File, opts: UploadOptions = {},
-): Promise<string> {
-  return (await uploadMediaWithRetry(file, opts)).url;
-}
-
 /** Cover/admin upload: same client, SVG passes through uncompressed. */
 export async function uploadImage(file: File): Promise<string> {
   const prepared = file.type === "image/svg+xml"

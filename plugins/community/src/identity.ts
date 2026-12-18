@@ -294,8 +294,8 @@ export type VerifiedEmailLinkResult =
 /** The existing NON-STAFF member a verified email belongs to, if
  *  exactly one. Membership rows only — EmDash user rows are the
  *  internal-team system and are never candidates by email. A
- *  candidate who is staff by LIVE EmDash role (never the mirrored
- *  staff_role — a stale mirror must not refuse, Kontrak D) or the
+ *  candidate who is staff by LIVE EmDash role (never a stale
+ *  mirror, Kontrak D) or the
  *  explicit owner is refused: staff rights need the
  *  ceremony / owner approval, never email (Henry 2026-12-17). */
 async function verifiedEmailCandidate(
@@ -312,8 +312,7 @@ async function verifiedEmailCandidate(
   const personId = [...personIds][0];
   if ((await currentOwnerId(db)) === personId) return "staff";
   // Live EmDash role only (read-only, by id via the identity link —
-  // never an email lookup into the internal-team system, and never
-  // the staff_role mirror).
+  // never an email lookup into the internal-team system).
   const liveRole = await liveEmDashRoleForPerson(personId, db);
   if (canRoleNumber(liveRole, "gate.view")) return "staff";
   return { personId };
@@ -614,7 +613,7 @@ async function emdashStaffRole(
  *  by id; A0 seam: separate by-id reads, never a JOIN into EmDash
  *  core). Legacy people whose person_id IS their EmDash id and who
  *  have no link row yet fall back to that id — still the live users
- *  row, never the staff_role mirror. Fail-closed: no link/user,
+ *  row, never a mirror. Fail-closed: no link/user,
  *  disabled, or a missing table all return null. */
 export async function liveEmDashRoleForPerson(
   personId: string, db?: D1DatabaseLike,
@@ -645,7 +644,7 @@ export async function liveEmDashRoleForPerson(
  *  users.role first, then maps EmDash ids to person ids through the
  *  identity links (chunked IN, no JOIN into core); the EmDash id
  *  itself is included for legacy people (person_id = EmDash id).
- *  The staff_role mirror plays no part. Missing users table = []. */
+ *  No mirror plays a part. Missing users table = []. */
 export async function liveStaffRoles(
   db?: D1DatabaseLike, minRole: number = STAFF_ROLE,
 ): Promise<Map<string, number>> {

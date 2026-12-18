@@ -51,7 +51,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [renaming, setRenaming] = useState("");
   const [admins, setAdmins] = useState<{user_id:string;email:string;display_name:string;is_admin?:number;is_owner?:number}[]>([]);
   // Transfer candidates from the server's LIVE is_admin field
-  // (Kontrak D); the staff_role mirror never decides this list.
+  // (Kontrak D); no mirror decides this list.
   useEffect(()=>{ void call<any>("members",{action:"list",page_size:100}).then(r=>setAdmins((r.members??[]).filter((m:any)=>m.is_admin===1))).catch(()=>{}); },[]);
   const [renameLabel, setRenameLabel] = useState("");
   const [dialog, ask] = useConfirm();

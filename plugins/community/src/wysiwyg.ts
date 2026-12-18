@@ -49,7 +49,7 @@ import {
 } from "./portable";
 // R4/R5 (ED-23/24/35/37/38/39): profile/draft/paste/upload cores.
 import {
-  charCountState, downgradeWarnings, editorProfile, starterKitSwitches,
+  charCountState, editorProfile, starterKitSwitches,
 } from "./editor-profiles";
 import {
   clearDraft, draftIdentityFor, draftKey as makeDraftKey, loadDraft,
@@ -139,18 +139,7 @@ export function menuMaxHeight(availableHeight: number, cap = 340): number {
   return Math.max(0, Math.min(cap, Math.floor(availableHeight)));
 }
 
-export const SHORTCUTS: [string, string][] = [
-  ["/", "Insert media, video, link, mention, list…"],
-  ["@", "Mention a member"],
-  ["Cmd/Ctrl + B", "Bold"],
-  ["Cmd/Ctrl + I", "Italic"],
-  ["Cmd/Ctrl + K", "Add or edit link"],
-  ["Cmd/Ctrl + Enter", "Post (in the composer)"],
-  ["Esc", "Close menu or form"],
-];
-
 export { youtubeIdFromUrl as youtubeId } from "./media/registry";
-import { youtubeIdFromUrl as youtubeId } from "./media/registry";
 
 /** Own uploaded media only — external hotlinks never enter (R4). */
 const isOwnMediaUrl = (url: string) => MEDIA_PATH_RE.test(url.trim());
@@ -543,11 +532,6 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
       btn.addEventListener("click", retry);
       status.appendChild(btn);
     }
-  };
-  const showWarnings = (pt: PortableText | null) => {
-    const warnings = pt ? downgradeWarnings(pt, profile) : [];
-    warning.textContent = warnings.join(" ");
-    warning.hidden = !warnings.length;
   };
 
   const SLASH_USED_KEY = "wys-slash-used";
@@ -1482,10 +1466,6 @@ export function initWysiwyg(root: HTMLElement): Wysiwyg {
   };
   (root as unknown as { _wys: Wysiwyg })._wys = api;
   return api;
-}
-
-export function wysiwygOf(el: Element | null): Wysiwyg | null {
-  return el ? initWysiwyg(el as HTMLElement) : null;
 }
 
 // ED-34: no auto-init on import — editor-loader.ts dynamic-imports

@@ -349,7 +349,6 @@ export function isPaymentTeam(actor: PaymentActor | null | undefined): boolean {
 }
 export const canMarkPaid = isPaymentTeam;
 export const canRejectProof = isPaymentTeam;
-export const canCancelPaymentOrder = isPaymentTeam;
 export function canRefundPaymentOrder(actor: PaymentActor | null | undefined): boolean {
   // One owner definition: explicit owner identity only. Admin is not
   // owner, and a caller-computed canRefund flag never widens this.

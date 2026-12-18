@@ -41,7 +41,3 @@ export function pushEscape(handler: EscapeHandler): () => void {
   };
 }
 
-/** Test/introspection only. */
-export function escapeDepth(): number {
-  return stack.length;
-}

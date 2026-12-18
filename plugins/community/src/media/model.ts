@@ -9,7 +9,6 @@ export interface MediaBlock {
   poster?: string; name?: string; size?: number; mime?: string; duration?: number;
 }
 export const MEDIA_KINDS: MediaKind[] = ["image","video","audio","file","embed","link"];
-export const EMBED_PROVIDERS: EmbedProvider[] = ["youtube","vimeo","loom"];
 /** Per-kind block caps by profile (generalizes maxImages/maxYoutube). */
 export const MEDIA_LIMITS: Record<string, Record<MediaKind, number>> = {
   member: { image: 10, video: 3, audio: 3, file: 3, embed: 3, link: 3 },
@@ -25,7 +24,6 @@ export function legacyToMedia(b: any): MediaBlock | null {
     return { _type: "media", _key: b._key ?? "", kind: "embed", provider: "youtube", providerId: b.videoId };
   return null;
 }
-export const isMediaLike = (b: any): boolean => legacyToMedia(b) !== null;
 /** Kinds that can enter through the one upload door (R3). */
 export type UploadKind = "image" | "video" | "audio" | "file";
 /** Upload door response: enough to insert a whole media block (R4). */

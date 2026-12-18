@@ -578,16 +578,6 @@ async function assertActionLevel(
     throw new Error(levelGateMessage(action, minLevel, points));
 }
 
-async function memberTrust(userId: string): Promise<boolean> {
-  const db = await getDb();
-  const row = await db
-    .prepare(
-      "SELECT trusted FROM community_memberships WHERE community_id = ? AND user_id = ?",
-    )
-    .bind(COMMUNITY_ID, userId)
-    .first<{ trusted: number }>();
-  return row?.trusted === 1;
-}
 
 /** Mention recipients who can actually open the content (ED-19): a
  *  gated category/post must not leak its existence via a mention
@@ -600,8 +590,8 @@ async function mentionRecipients(
     return memberIds;
   // Same gate answer as reading the post: tier/level, per-post
   // override, staff and owner bypass. Staff truth for OTHER users
-  // is their LIVE EmDash role (Kontrak D, never the staff_role
-  // mirror); owner is explicit. Active membership still required.
+  // is their LIVE EmDash role (Kontrak D, never a mirror);
+  // owner is explicit. Active membership still required.
   const db = await getDb();
   const [ownerId, liveStaff] = await Promise.all([
     currentOwnerId().catch(() => null),

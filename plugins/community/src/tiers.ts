@@ -517,16 +517,6 @@ export async function setOverride(
   return listTiers();
 }
 
-// Batch: all override resource ids of one type for a user.
-export async function overrideIds(userId: string, resourceType: string): Promise<Set<string>> {
-  const db = await getDb();
-  const rows = await db
-    .prepare("SELECT resource_id FROM community_overrides WHERE user_id = ? AND resource_type = ?")
-    .bind(userId, resourceType)
-    .all<{ resource_id: string }>();
-  return new Set((rows.results ?? []).map((r) => r.resource_id));
-}
-
 // Gate actor context: one-plan state (materialized) + points + overrides.
 export interface GateContext {
   activeMember: boolean; tier: TierSlot; tier_expires_at: string | null;

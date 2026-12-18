@@ -56,11 +56,6 @@ export interface GateSetRequest {
   gate_mode?: "inherit" | "custom";
   apply_to_children?: boolean;
 }
-export interface GateSetResponse {
-  id: string; target: string;
-  gate_tier: string | null; gate_level: number; gate_mode: string;
-  children_updated: number;
-}
 export function gateSetBody(req: GateSetRequest): Record<string, unknown> {
   return { action: "gate.set", ...req };
 }

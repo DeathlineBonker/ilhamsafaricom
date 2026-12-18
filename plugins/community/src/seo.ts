@@ -51,33 +51,6 @@ export function communityJsonLd(o: {
   }
   return ld;
 }
-export function postJsonLd(o: {
-  title: string; body: string; url: string; author: string; datePublished: string;
-  dateModified?: string | null; commentCount?: number; likeCount?: number;
-  communityName?: string; communityUrl?: string; image?: string | null;
-}) {
-  return {
-    "@context": "https://schema.org", "@type": "DiscussionForumPosting",
-    headline: o.title, text: cleanText(o.body), url: o.url,
-    mainEntityOfPage: o.url,
-    author: { "@type": "Person", name: o.author || "Member" },
-    datePublished: o.datePublished,
-    ...(o.dateModified ? { dateModified: o.dateModified } : {}),
-    ...(o.image ? { image: o.image } : {}),
-    ...(o.communityName && o.communityUrl
-      ? { isPartOf: { "@type": "Organization", name: o.communityName, url: o.communityUrl } }
-      : {}),
-    ...(o.commentCount !== undefined ? { commentCount: o.commentCount } : {}),
-    interactionStatistic: [
-      ...(o.likeCount !== undefined
-        ? [{ "@type": "InteractionCounter", interactionType: "https://schema.org/LikeAction", userInteractionCount: o.likeCount }]
-        : []),
-      ...(o.commentCount !== undefined
-        ? [{ "@type": "InteractionCounter", interactionType: "https://schema.org/CommentAction", userInteractionCount: o.commentCount }]
-        : []),
-    ],
-  };
-}
 export function feedJsonLd(o: {
   name: string; description: string; url: string;
   posts: { title: string; url: string }[];

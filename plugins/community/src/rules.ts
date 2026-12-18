@@ -436,7 +436,6 @@ export const durationLabel = (d: number | null) => d === null ? "Lifetime access
 // Downgrade is scheduled at expiry by default, or immediate only with
 // explicit forfeit confirmation.
 export const PLAN_GRACE_DAYS = 3;
-export const OFFER_DURATIONS = [30, 365, null] as const;
 export const isOfferDuration = (v: unknown): v is 30 | 365 | null =>
   v === 30 || v === 365 || v === null;
 /** Owner pricing is per tier per period: 30 days, 365 days, lifetime. */
@@ -450,8 +449,6 @@ export interface EntitlementGrant {
   expires_at: string | null;
   revoked_at?: string | null;
 }
-export interface EffectiveEntitlement { tier: TierSlot; expires_at: string | null }
-
 /** Stored one-plan state (membership row columns). price_idr /
  *  duration_days are the price basis of the current plan. */
 export interface PlanState {
@@ -1249,21 +1246,6 @@ export const resourceInputSchema = z.object({
   gate_read_only: z.boolean().optional(),
 });
 
-/** Medium preview: first ~30% of top-level Tiptap blocks (min 2 where
- *  possible, max 40%, never the whole body). Server-truncated: the full
- *  body never reaches a denied reader's HTML. */
-export function truncateTiptapPreview<T extends { content?: unknown[] }>(doc: T, ratio = 0.3): T {
-  const blocks = Array.isArray(doc?.content) ? doc.content : [];
-  if (blocks.length <= 1) return { ...doc, content: blocks.slice(0, 1) };
-  const count = Math.min(blocks.length - 1,
-    Math.max(2, Math.min(Math.ceil(blocks.length * 0.4), Math.ceil(blocks.length * ratio))));
-  return { ...doc, content: blocks.slice(0, count) };
-}
-export function truncateTextPreview(text: string, ratio = 0.3): string {
-  if (!text) return "";
-  return text.slice(0, Math.max(1, Math.floor(text.length * ratio)));
-}
-
 // ---------- Invites (Slice 4) ----------
 
 export interface InviteRow {
@@ -1422,12 +1404,6 @@ export function writeAllowed(role: number, status: string | null): boolean {
 export function inviteRedeemAllowed(status: string | null | undefined): boolean {
   return status === "active";
 }
-/** Only the owner of a still-pending submission may withdraw it (P1-9). */
-export function questWithdrawAllowed(
-  sub: { user_id: string; status: string } | null | undefined, userId: string,
-): boolean {
-  return !!sub && sub.user_id === userId && sub.status === "pending";
-}
 // P1-13: only allowlisted, human-written messages reach the client.
 // DB/driver/Zod internals (SQL text, constraint names, schema paths)
 // collapse to a generic fallback; the real error stays server-side.
@@ -1477,8 +1453,6 @@ export function safeErrorMessage(e: unknown, fallback: string): string {
     return e.message;
   return fallback;
 }
-export { displayDate as relativeTime } from "./dates";
-
 // ---------- Calendar (Slice 6): Skool events, tier-gated like courses ----------
 
 export interface EventRow {
@@ -1657,10 +1631,6 @@ export function directoryRoleLabel(isOwner: number, liveRole: number): string | 
   if (canRoleNumber(liveRole, "gate.view")) return "(Admin)";
   return null;
 }
-export function isDirectoryAdmin(isOwner: number, liveRole: number): boolean {
-  return isOwner === 1 || canRoleNumber(liveRole, "gate.view");
-}
-
 export interface LeaderboardRow {
   user_id: string; display_name: string; avatar_url?: string; tier: string;
   points: number; total_points: number; is_owner: number;
@@ -1762,9 +1732,6 @@ export function tiptapUrlsSafe(node: unknown): boolean {
 // Critical settings guard: only the highest role (EmDash Admin 50) may
 // change visibility/joining, and only via emailed confirmation.
 export const CRITICAL_SETTING_MIN_ROLE = 50;
-export function canChangeCriticalSettings(role: number): boolean {
-  return role >= CRITICAL_SETTING_MIN_ROLE;
-}
 export function criticalChanges(
   current: { visibility: string; join_mode: string },
   update: { visibility?: string; join_mode?: string },
@@ -1774,12 +1741,6 @@ export function criticalChanges(
   if (update.join_mode && update.join_mode !== current.join_mode) out.join_mode = update.join_mode;
   return out;
 }
-export function confirmationUsable(
-  row: { expires_at: string; used_at: string | null } | null, nowIso: string,
-): boolean {
-  return !!row && !row.used_at && row.expires_at > nowIso;
-}
-
 // ---------- Contract 2: trust & new-member gate ----------
 // One owner-facing posting gate. Legacy post_min_level/moderation_default
 // are kept in sync (store.updateCommunity) so older surfaces stay truthful.

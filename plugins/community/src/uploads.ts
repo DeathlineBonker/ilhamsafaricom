@@ -25,12 +25,6 @@ export function isOrphan(
   return now.getTime() - uploadedAt.getTime() > ORPHAN_GRACE_DAYS * 86400000;
 }
 
-/** Extract the R2 key from a stored media URL, or null. */
-export function mediaKey(url: string): string | null {
-  const m = url.match(/\/api\/community\/media\/(community\/[^\s"')]+)/);
-  return m ? m[1] : null;
-}
-
 /**
  * Every R2 key referenced in a stored text/PT-JSON value. Handles the
  * JSON-escaped slash form (`\/api\/...`) too, so a PT column can never

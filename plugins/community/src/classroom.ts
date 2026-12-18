@@ -394,16 +394,6 @@ export async function setGate(
   return { id, target, ...gate, children_updated };
 }
 
-// Pure: new id order after moving one item up/down. Unit-tested.
-export function movedOrder(ids: string[], id: string, direction: "up" | "down"): string[] {
-  const i = ids.indexOf(id);
-  const j = direction === "up" ? i - 1 : i + 1;
-  if (i < 0 || j < 0 || j >= ids.length) return ids;
-  const next = [...ids];
-  [next[i], next[j]] = [next[j], next[i]];
-  return next;
-}
-
 const REORDER_TABLES = {
   course: { table: "community_courses", scope: "community_id" },
   module: { table: "community_modules", scope: "course_id" },

@@ -278,7 +278,7 @@ async function assertSensitiveCapability(
     if (p.user_id === (await currentOwnerId()))
       fail("FORBIDDEN", "The community owner cannot be banned or muted.");
     // Team target (LIVE staff role or moderator assignment) is
-    // owner-only; the staff_role mirror never decides (Kontrak D).
+    // owner-only; no mirror decides (Kontrak D).
     const liveRole = await liveEmDashRoleForPerson(p.user_id).catch(() => null);
     if (canRoleNumber(liveRole, "gate.view")
       || (target!.moderator_categories?.length ?? 0) > 0)
