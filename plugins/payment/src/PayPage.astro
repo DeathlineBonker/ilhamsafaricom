@@ -55,9 +55,7 @@ const expiresLabel = view ? new Date(view.expires_at).toLocaleString("en-GB", {
 }) + " WITA" : "";
 const settings = view ? await buyerPaymentSettings().catch(() => null) : null;
 const methods: PaymentMethod[] = settings ? availableMethods(
-  { bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured,
-    xenditConfigured: false, mayarConfigured: false,
-    stripeConfigured: false, singapayConfigured: false },
+  { bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured },
   parseMethodPrefs(settings.disabledMethods, settings.methodOrder)) : [];
 const bank = settings
   ? { configured: settings.bankConfigured, name: settings.bankName,

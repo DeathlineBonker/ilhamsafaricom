@@ -7,6 +7,7 @@ import { COMMUNITY_PATH, coursePath, lessonPath } from "../../../../../plugins/c
 import { canRoleNumber } from "../../../../../plugins/community/src/capability";
 import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, mentionLocks, orderedLessons } from "../../../../../plugins/community/src/classroom";
 import { LEVEL_THRESHOLDS, gateLabel, resolveGate, linkify } from "../../../../../plugins/community/src/rules";
+import { checkoutPath } from "../../../../../plugins/community/src/intent";
 import { MEDIA_PATH_RE, kindFromSrc, recognizeEmbed, renderMediaHtml } from "../../../../../plugins/community/src/media/registry";
 import {
   bodyExcerpt, legacyTextToPortable, parsePortableText, portableCharCount,
@@ -103,8 +104,8 @@ let lessonHtml = "";
 const deny = currentGate.denyReason;
 const cta = deny === "login" ? { label: "Sign in", href: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}` }
   : deny === "join" ? { label: "Join community", href: `${COMMUNITY_PATH}/join` }
-  : deny === "tier:premium" ? { label: "Upgrade to Premium", href: `${COMMUNITY_PATH}/plans` }
-  : deny === "tier:vip" ? { label: "Upgrade to VIP", href: `${COMMUNITY_PATH}/plans` }
+  : deny === "tier:premium" ? { label: "Upgrade to Premium", href: checkoutPath("premium") }
+  : deny === "tier:vip" ? { label: "Upgrade to VIP", href: checkoutPath("vip") }
   : deny ? { label: `Reach Level ${currentGate.gate.level}`, href: `${COMMUNITY_PATH}/leaderboard` }
   : null;
 const levelTarget = LEVEL_THRESHOLDS[currentGate.gate.level - 1] ?? 0;

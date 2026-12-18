@@ -222,6 +222,6 @@ describe("Henry decisions", () => {
     // Handler logic: one dispatch (manage-routes.ts, Tahap 4 §3.1);
     // plugin.ts keeps only the host-door permission rationale.
     expect(src("plugins/community/src/manage-routes.ts")).toContain("businessSettingChanges(");
-    expect(src("plugins/community/src/plugin.ts")).toContain("Operational settings are team work");
+    expect(src("plugins/community/src/manage-routes.ts")).toContain("Operational settings are team work");
   });
 });

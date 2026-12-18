@@ -6,6 +6,7 @@ import { longDate, fullDateTime } from "../../../../plugins/community/src/dates"
 import PostCard from "../../../components/community/PostCard.astro";
 import Avatar from "../../../components/community/Avatar.astro";
 import GateModal from "../../../components/community/GateModal.astro";
+import { checkoutPath } from "../../../../plugins/community/src/intent";
 import PostModal from "../../../components/community/PostModal.astro";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
@@ -192,7 +193,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
       {composerGate === "grace" && (
         <GateModal id="gate-grace" title="Your plan ended"
           body="You are in a read-only grace period: you can keep reading for 3 days. Renew your plan to post and comment again."
-          ctaLabel="Renew plan" ctaHref={`${COMMUNITY_PATH}/plans`} />
+          ctaLabel="Renew plan" ctaHref={ctx.tier === "premium" || ctx.tier === "vip" ? checkoutPath(ctx.tier) : `${COMMUNITY_PATH}/plans`} />
       )}
       {composerGate === "join" && (
         <GateModal id="gate-join" title={`Join ${community.name}`}

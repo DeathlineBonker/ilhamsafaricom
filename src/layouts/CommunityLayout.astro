@@ -10,6 +10,7 @@ import Base from "./Base.astro";
 import type { Community } from "../../plugins/community/src/rules";
 import { listOffers, listTiers, type GateContext } from "../../plugins/community/src/tiers";
 import { canReadInside, joinPricePromise } from "../../plugins/community/src/rules";
+import { checkoutPath } from "../../plugins/community/src/intent";
 import { makeDefer, railData, type ViewerBundle } from "../../plugins/community/src/store";
 import { leaderboard } from "../../plugins/community/src/gamification";
 import { robotsFor } from "../../plugins/community/src/seo";
@@ -239,7 +240,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
                 {railInfo.avatars.map((a) => <Avatar name={a.display_name} avatarUrl={a.avatar_url} size={30} title={a.display_name} />)}
               </a>
             )}
-            {showUpgrade && <a class="cm__upgrade cm__upgrade--member" href={`${base}/plans`}>{upgradeLabel}</a>}
+            {showUpgrade && <a class="cm__upgrade cm__upgrade--member" href={viewerTier === "premium" ? checkoutPath("vip") : `${base}/plans`}>{upgradeLabel}</a>}
             {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={shellUser ? `${base}/join` : personaHref}>{hasLeft ? "REJOIN GROUP" : joinPrice ? `JOIN GROUP · ${joinPrice}` : "JOIN GROUP"}</a>}
             {isMember && !showUpgrade && <button type="button" class="cm__upgrade" data-settings-open="invite">INVITE MEMBERS</button>}
             {isMember && <button type="button" class="cm__settings-btn" data-settings-open="invite">SETTINGS</button>}

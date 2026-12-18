@@ -16,7 +16,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [summary, setSummary] = useState<(CommunitySummary & { pending_confirmation?: Record<string,string> }) | null>(null);
   // Business settings are owner-only: read the server capability
   // answer (canCashierSettings = business.decide row), not is_owner.
-  const isOwner = summary?.capabilities?.canCashierSettings === true;
+  const isOwner = summary?.decisions?.is_owner === true;
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [descriptionPt, setDescriptionPt] = useState("");

@@ -227,6 +227,7 @@ export function PaymentTab({ notify, onDirtyChange, isOwner = false }: {
               {o.product_title || o.product_ref || "Purchase"}
               {o.email && o.buyer_name ? ` · ${o.email}` : ""}
               {" · "}{o.method === "unselected" ? "method not chosen"
+                : o.method !== "bank-transfer" ? `${o.method} (legacy hosted, dormant)`
                 : o.provider === "moota" ? "bank transfer (auto-verification)" : "bank transfer (manual)"}
               {" · "}{dateTime(o.created_at)}
               {o.claimed_at ? " · buyer claimed paid" : ""}

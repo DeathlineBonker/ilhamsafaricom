@@ -72,8 +72,10 @@ describe("landing table", () => {
   test("non-member: sign-in auto-joins, land on intent, no JOIN screen", () => {
     expect(decideLanding({ role: 10, status: null, intent: paid }))
       .toBe("/community/sdq/checkout?tier=premium&offer=o1");
+    // Kontrak H: tier known, period defaulted at checkout — landing
+    // on Plans would force re-selecting the same tier.
     expect(decideLanding({ role: 10, status: null, intent: { plan: "premium" } }))
-      .toBe("/community/sdq/plans");
+      .toBe("/community/sdq/checkout?tier=premium");
     // Invite/referral redemption still routes via /join, which
     // auto-processes without a confirmation click.
     expect(decideLanding({ role: 10, status: null, intent: { invite: "inv123" } }))

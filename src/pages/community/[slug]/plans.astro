@@ -3,12 +3,13 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { longDate } from "../../../../plugins/community/src/dates";
-import { COMMUNITY_PATH, formatIdr, tierRank } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, tierRank } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
-import { PLAN_PERIODS, TIER_LABELS, annualFreeMonths, availablePlanPeriods, planBenefitLines, soldPlanSlots, trialConfigFrom, visiblePlanSlots, type PlanPeriodKey } from "../../../../plugins/community/src/rules";
+import { PLAN_PERIODS, TIER_LABELS, annualFreeMonths, availablePlanPeriods, planBenefitLines, priceWithPeriod, soldPlanSlots, trialConfigFrom, visiblePlanSlots, type PlanPeriodKey } from "../../../../plugins/community/src/rules";
 import { countMembers } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement, trialClaimed } from "../../../../plugins/community/src/tiers";
 import { planBenefits } from "../../../../plugins/community/src/resources";
+import { checkoutDecision, previewCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
 
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "inside", cache: "public", headers: Astro.response.headers });
 if (pageCtx.response) return pageCtx.response;
@@ -51,13 +52,14 @@ type PeriodKey = PlanPeriodKey;
 const defaultPeriod: PeriodKey = PERIODS[0]?.key ?? "monthly";
 const offerFor = (slot: string, period: PeriodKey) =>
   tierOffers(slot).find((o) => o.duration_days === PLAN_PERIODS.find((x) => x.key === period)!.days) ?? null;
-const rp = formatIdr;
-// Price only: the toggle already says the period.
+// Price always carries its period (Kontrak H §3a.4): one formatter
+// for Plans, checkout and the join-bar — the toggle alone was not
+// enough (live finding 17 Dec).
 const priceLabel = (slot: string, period: PeriodKey): { main: string; sub?: string } => {
   if (slot === "standard") return { main: "Free" };
   const o = offerFor(slot, period);
   if (!o) return { main: "—" };
-  return { main: rp(o.price_idr) };
+  return { main: priceWithPeriod(o.price_idr, o.duration_days) };
 };
 // Badge promise must hold for every sold slot with an annual offer:
 // the minimum, never the max across tiers.
@@ -72,6 +74,22 @@ const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? "Extend"
 // by the owner, manual lines additional below. Most popular stays.
 const benefitLines = (tier: typeof visible[number]): string[] =>
   planBenefitLines(tier.slot, benefits, { hidden: tier.benefit_hidden, manual: tier.benefits, soldSlots });
+// Checkout satu pintu (Kontrak H §3a.2): the server preview decides
+// per offer whether this CTA may create the order directly and land
+// on /pay, or must pass the confirm page (downgrade, scheduled plan,
+// material credit). The form still GETs checkout without JS, where
+// the same decision runs again.
+const directOffers = new Set<string>();
+if (user && isActiveMember && plan) {
+  await Promise.all(offers
+    .filter((o) => soldSlots.includes(o.tier) && o.price_idr > 0)
+    .map(async (o) => {
+      const preview = await previewCommunityOrder(user.id, o.tier, o, "scheduled", new Date(),
+        { current: plan, offers }).catch((e) => ({ error: e instanceof Error ? e.message : "Unavailable" }));
+      if (!checkoutDecision({ slot: o.tier, offer: o, retired: false, preview }).needsConfirm)
+        directOffers.add(o.id);
+    }));
+}
 ---
 
 <CommunityLayout
@@ -117,7 +135,7 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
             <input type="hidden" name="tier" value={tier.slot} />
             <input type="hidden" name="offer" value={offerFor(tier.slot, defaultPeriod)?.id ?? ""} data-offer-input />
             {PERIODS.map((period) => (
-              <span hidden data-offer-for={period.key} data-offer-id={offerFor(tier.slot, period.key)?.id ?? ""}></span>
+              <span hidden data-offer-for={period.key} data-offer-id={offerFor(tier.slot, period.key)?.id ?? ""} data-offer-direct={offerFor(tier.slot, period.key) && directOffers.has(offerFor(tier.slot, period.key)!.id) ? "1" : ""}></span>
             ))}
             <button type="submit" class="plan__join plan__cta" data-plan-cta disabled={!offerFor(tier.slot, defaultPeriod)}>
               {offerFor(tier.slot, defaultPeriod) ? ctaLabel(tier.slot) : "Unavailable"}
@@ -206,6 +224,30 @@ const benefitLines = (tier: typeof visible[number]): string[] =>
     });
   };
   periodBtns.forEach((b) => b.addEventListener("click", () => setPeriod(b.dataset.periodBtn ?? "monthly")));
+  // Simple upgrade/extend: CTA creates the order and lands on /pay
+  // (method choice there). Anything the server marked confirm keeps
+  // the plain GET to checkout. Current period = pressed toggle.
+  document.querySelectorAll<HTMLFormElement>("[data-plan-form]").forEach((form) => {
+    form.addEventListener("submit", async (e) => {
+      const period = document.querySelector<HTMLButtonElement>('[data-period-btn][aria-pressed="true"]')?.dataset.periodBtn
+        ?? form.querySelector<HTMLElement>("[data-offer-for]")?.dataset.offerFor ?? "monthly";
+      const span = form.querySelector<HTMLElement>(`[data-offer-for="${period}"]`);
+      const offerId = span?.dataset.offerId ?? "";
+      if (!offerId || span?.dataset.offerDirect !== "1") return;
+      e.preventDefault();
+      const btn = form.querySelector<HTMLButtonElement>("[data-plan-cta]");
+      if (btn?.disabled) return;
+      const ctaText = btn?.textContent ?? "";
+      if (btn) { btn.disabled = true; btn.textContent = "Creating order…"; }
+      const out = await memberJson<{ pay_url?: string }>("/api/community/plan", {
+        method: "POST",
+        body: JSON.stringify({ action: "create-order", tier: form.dataset.planForm, offer_id: offerId, downgrade_mode: "scheduled" }),
+      }, "Could not create order. Try again shortly.");
+      if (out.ok && out.data?.pay_url) { location.href = out.data.pay_url; return; }
+      if (btn) { btn.disabled = false; btn.textContent = ctaText; }
+      actionFeedback(null, out.error ?? "Could not create order. Try again shortly.");
+    });
+  });
   const postPayment = async (body: Record<string, unknown>) => {
     const out = await memberJson<{
       plan?: { tier?: string; expires_at?: string | null; pending_tier?: string | null; pending_starts_at?: string | null };

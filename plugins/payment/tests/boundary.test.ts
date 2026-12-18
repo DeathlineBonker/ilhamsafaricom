@@ -1,6 +1,6 @@
 // @ts-ignore bun:test types are not in this project's tsconfig
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { normalizeCreateOrderInput, payPath, publicOrderView } from "../src/api";
 const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
 const snap = { sourcePlugin: "shop", productRef: "x", title: "Thing", benefits: [], amountIdr: 10000 };
@@ -41,14 +41,47 @@ describe("payment boundary stage 1+2", () => {
     const v: any = publicOrderView({ id: "o1", method: "moota", provider: "moota", total: 5 });
     expect(v).toEqual({ id: "o1", method: "bank-transfer", total: 5 });
   });
-  test("GW0 admin: no dormant credential cards or method toggles", () => {
-    const admin = src("plugins/payment/src/admin.tsx");
-    for (const gw of ["Xendit", "Mayar", "Stripe", "SingaPay"])
-      expect(admin).not.toContain(`<h2>${gw}`);
+  test("Kontrak H: one desk (Manage Payment tab), plugin admin revoked", () => {
+    // Second desk deleted; providers kept intact for GW stages.
+    expect(existsSync(new URL("../../../plugins/payment/src/admin.tsx", import.meta.url))).toBe(false);
+    for (const gw of ["xendit", "mayar", "stripe", "singapay"])
+      expect(existsSync(new URL(`../../../plugins/payment/src/providers/${gw}.ts`, import.meta.url))).toBe(true);
+    const plugin = src("plugins/payment/src/plugin.ts");
+    expect(plugin).not.toContain("admin:");
+    expect(plugin).not.toContain("routes:");
+    expect(plugin).not.toContain("test-xendit");
+    expect(plugin).toContain("payment-cashier"); // back-office cron stays
+    const constants = src("plugins/payment/src/constants.ts");
+    expect(constants).not.toContain("ADMIN_PAGES");
+    expect(constants).toContain("DORMANT_GATEWAY_SETTINGS_SCHEMA");
+    // The surviving desk: team actions + owner refund/settings, no gateway.
+    const tab = src("plugins/community/src/admin/PaymentTab.tsx");
+    for (const label of ["Mark paid", "Reject proof", "Refund + revoke", "Cashier settings"])
+      expect(tab).toContain(label);
+    for (const name of ["Xendit", "Mayar", "Stripe", "SingaPay"])
+      expect(tab).not.toContain(name);
+  });
+  test("Kontrak H: dormant branches behind one registry, live settings clean", () => {
+    const orders = src("plugins/payment/src/orders.ts");
+    expect(orders).toContain("export const DORMANT_GATEWAYS");
+    expect(orders).toContain("dormantGatewaySettings");
+    // Live settings loader must not read gateway secrets.
+    const live = orders.slice(orders.indexOf("export async function paymentSettings"),
+      orders.indexOf("export interface DormantGatewaySettings"));
     for (const key of ["xenditSecretKey", "mayarApiKey", "stripeSecretKey", "singapayClientId"])
-      expect(admin).not.toContain(key);
-    expect(admin).toContain("Bank transfer");
-    expect(admin).toContain("auto-verification (Moota)"); // admin-only provider label
+      expect(live).not.toContain(key);
+    const pub = src("plugins/payment/src/public.ts");
+    expect(pub).toContain("DORMANT_GATEWAYS[dormantId]");
+    expect(pub).not.toContain("providers/xendit");
+    expect(pub).not.toContain("providers/stripe");
+    expect(pub).not.toContain("providers/singapay");
+    // Buyer catalog has no gateway input at all.
+    const api = src("plugins/payment/src/api.ts");
+    const providerSettings = api.slice(api.indexOf("export interface ProviderSettings"),
+      api.indexOf("}", api.indexOf("export interface ProviderSettings")));
+    expect(providerSettings).not.toContain("Configured?:");
+    // Legacy alias removal criterion is data-based, written down.
+    expect(api).toContain("Removal criterion (data, not guesswork");
   });
   test("GW0 pay page: one bank-transfer door, no gateway names, proof fallback", () => {
     const pay = src("plugins/payment/src/PayPage.astro");

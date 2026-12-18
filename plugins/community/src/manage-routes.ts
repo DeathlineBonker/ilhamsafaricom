@@ -1,9 +1,11 @@
-// THE one Manage dispatch (Tahap 4 §3.1): both doors delegate here —
-// the EmDash plugin routes in plugin.ts (host schema + permission
-// only) and the site door POST /api/community/manage/<route> so
-// BA-only staff / assigned moderators (no EmDash session) can use
-// Manage. Handler logic exists in this file only; there is no second
-// copy to drift.
+// THE one Manage dispatch + route registry (Kontrak H §3b): both
+// doors are built from MANAGE_ROUTE_REGISTRY below — the EmDash
+// plugin routes in plugin.ts (host permission only; input is
+// validated ONCE here in dispatch, no second zod at the host door)
+// and the site door POST /api/community/manage/<route> so BA-only
+// staff / assigned moderators (no EmDash session) can use Manage.
+// Handler logic exists in this file only; there is no second copy
+// to drift. Website-only routes carry their reason in the registry.
 //
 // Base gates below are what the plugin host used to provide via
 // route `permission` (kept on the plugin door, so it can only
@@ -53,8 +55,9 @@ import {
   questInputSchema,
   resourceInputSchema,
   safeErrorMessage,
+  summaryInputSchema,
   tierInputSchema,
-  validateCommunityUpdate,
+  updateInputSchema,
 } from "./rules";
 import {
   actorContext,
@@ -133,38 +136,70 @@ export class ManageRouteError extends Error {
   }
 }
 
-/** Base gate per route (see header). "moderator" = staff/admin/owner
- *  or assigned moderator; "staff" = owner/admin/staff-20 only;
- *  "classroom" = classroom.manage capability (owner/admin/Editor-40). */
-export const MANAGE_ROUTE_ACCESS = {
-  [SUMMARY_ROUTE]: "moderator",
-  [OVERVIEW_ROUTE]: "staff",
-  [UPDATE_ROUTE]: "staff",
-  [MODERATION_ROUTE]: "moderator",
-  [MODERATE_ROUTE]: "moderator",
-  [CATEGORIES_ROUTE]: "staff",
-  [TIERS_ROUTE]: "staff",
-  [INVITES_ROUTE]: "staff",
-  [CLASSROOM_ROUTE]: "classroom",
-  [MEMBERS_ROUTE]: "moderator",
-  [EVENTS_ROUTE]: "staff",
-  [QUESTS_ROUTE]: "staff",
-  [RESOURCES_ROUTE]: "staff",
-  // MCP approval-request inbox: staff poll own, owner decides
-  // (handleApprovalAction enforces owner-only approve/reject).
-  approvals: "staff",
-  // Identity bridge (Tahap 3 §3.2): staff link their own team
-  // access; owner-approved link / conflicts / other people's links
-  // are owner-only inside the handler.
-  identity: "staff",
-  // Payment desk (Tahap 4 §3.3): staff base gate here; team vs
-  // owner-identity (refund, cashier settings) enforced inside
-  // payment's public desk door via payment-adapter.
-  "payment-desk": "staff",
-} as const satisfies Record<string, "moderator" | "staff" | "classroom">;
+export type ManageAccess = "moderator" | "staff" | "classroom";
 
-export type ManageRoute = keyof typeof MANAGE_ROUTE_ACCESS;
-export const MANAGE_ROUTES = Object.keys(MANAGE_ROUTE_ACCESS) as ManageRoute[];
+export interface ManageRouteDef {
+  /** Base gate: "moderator" = staff/admin/owner or assigned
+   *  moderator; "staff" = owner/admin/staff-20 only; "classroom" =
+   *  classroom.manage capability (owner/admin/Editor-40). */
+  access: ManageAccess;
+  /** Input schema parsed ONCE in dispatch; absent = raw body
+   *  (identity/payment-desk validate their own action payloads). */
+  input?: { parse: (input: unknown) => any };
+  /** EmDash plugin-door host permission (can only narrow the base
+   *  gate). Absent = website-only; `websiteOnly` says why. */
+  pluginPermission?: string;
+  websiteOnly?: string;
+}
+
+/** THE Manage route registry: 15 routes. The plugin door registers
+ *  the 13 with pluginPermission; the site door serves all 15.
+ *  Adding a route = one entry here + one switch case; neither door
+ *  keeps its own list. */
+export const MANAGE_ROUTE_REGISTRY = {
+  // Assigned (category) moderators are ordinary members in EmDash;
+  // the base gate enforces moderator/staff so they can reach Manage.
+  [SUMMARY_ROUTE]: { access: "moderator", input: summaryInputSchema, pluginPermission: "content:read" },
+  [OVERVIEW_ROUTE]: { access: "staff", input: summaryInputSchema, pluginPermission: "plugins:manage" },
+  // Operational settings are team work (staff 20); business settings
+  // are owner-only inside the handler. Host permission is the member
+  // floor; the base gate enforces staff.
+  [UPDATE_ROUTE]: { access: "staff", input: updateInputSchema, pluginPermission: "content:read" },
+  [MODERATION_ROUTE]: { access: "moderator", input: summaryInputSchema, pluginPermission: "content:read" },
+  [MODERATE_ROUTE]: { access: "moderator", input: moderationInputSchema, pluginPermission: "content:read" },
+  [CATEGORIES_ROUTE]: { access: "staff", input: categoryInputSchema, pluginPermission: "plugins:manage" },
+  [TIERS_ROUTE]: { access: "staff", input: tierInputSchema, pluginPermission: "plugins:manage" },
+  [INVITES_ROUTE]: { access: "staff", input: inviteInputSchema, pluginPermission: "plugins:manage" },
+  // Classroom manager = EmDash Editor (40): content:edit_any is the
+  // host permission at exactly that threshold; the base gate
+  // re-checks classroom.manage so the owner passes on identity.
+  [CLASSROOM_ROUTE]: { access: "classroom", input: classroomInputSchema, pluginPermission: "content:edit_any" },
+  [MEMBERS_ROUTE]: { access: "moderator", input: membersInputSchema, pluginPermission: "content:read" },
+  [EVENTS_ROUTE]: { access: "staff", input: eventInputSchema, pluginPermission: "plugins:manage" },
+  [QUESTS_ROUTE]: { access: "staff", input: questInputSchema, pluginPermission: "plugins:manage" },
+  [RESOURCES_ROUTE]: { access: "staff", input: resourceInputSchema, pluginPermission: "plugins:manage" },
+  // Identity bridge (Tahap 3 §3.2): the link ceremony needs the raw
+  // Better Auth + EmDash door sessions, which only the site door can
+  // resolve server-side; the plugin host door has no BA session.
+  identity: {
+    access: "staff",
+    websiteOnly: "Link ceremony needs both door sessions (Better Auth + EmDash), resolved only by the site door.",
+  },
+  // Payment desk (Tahap 4 §3.3): team vs owner-identity (refund,
+  // cashier settings) enforced inside payment's public desk door.
+  "payment-desk": {
+    access: "staff",
+    websiteOnly: "Cashier desk is team work in Manage (incl. BA-only staff); the EmDash admin host is the internal CMS surface, not a second cashier desk.",
+  },
+} as const satisfies Record<string, ManageRouteDef>;
+
+export type ManageRoute = keyof typeof MANAGE_ROUTE_REGISTRY;
+export const MANAGE_ROUTES = Object.keys(MANAGE_ROUTE_REGISTRY) as ManageRoute[];
+/** Derived view of the registry base gates (one source, not a
+ *  second table). */
+export const MANAGE_ROUTE_ACCESS = Object.fromEntries(
+  Object.entries(MANAGE_ROUTE_REGISTRY).map(([route, def]) => [route, def.access]),
+) as Record<ManageRoute, ManageAccess>;
 
 const DENIED_MESSAGE: Record<string, string> = {
   [SUMMARY_ROUTE]: "Staff and moderators only.",
@@ -176,7 +211,7 @@ const DENIED_MESSAGE: Record<string, string> = {
 };
 
 export function canAccessManageRoute(route: string, actor: ActorContext): boolean {
-  const access = (MANAGE_ROUTE_ACCESS as Record<string, string>)[route];
+  const access = (MANAGE_ROUTE_REGISTRY as Record<string, ManageRouteDef>)[route]?.access;
   if (!access) return false;
   return access === "moderator" ? isModeratorActor(actor)
     : access === "classroom" ? canManageClassroom(actor)
@@ -189,8 +224,8 @@ export async function handleManageRoute(
   actorUser: ManageActorUser | null | undefined,
   deps: ManageRouteDeps = {},
 ): Promise<unknown> {
-  if (!(route in MANAGE_ROUTE_ACCESS))
-    throw new ManageRouteError(404, "Unknown Manage route.");
+  const def = (MANAGE_ROUTE_REGISTRY as Record<string, ManageRouteDef>)[route];
+  if (!def) throw new ManageRouteError(404, "Unknown Manage route.");
   if (!actorUser?.id)
     throw new ManageRouteError(401, "Sign in first.");
   const user: ManageActorUser = {
@@ -204,7 +239,8 @@ export async function handleManageRoute(
   if (!canAccessManageRoute(route, actor))
     throw new ManageRouteError(403, DENIED_MESSAGE[route] ?? "Staff only.");
 
-  const body = (input ?? {}) as Record<string, any>;
+  // Validated once, here, for both doors (registry input schema).
+  const body = (def.input ? def.input.parse(input ?? {}) : (input ?? {})) as any;
   const url = deps.url ?? ((path: string) => path);
   const sendEmail = deps.sendEmail;
 
@@ -223,11 +259,6 @@ export async function handleManageRoute(
         throw new ManageRouteError(message.startsWith("Only ") ? 403 : 400, message);
       }
     }
-    case "approvals": {
-      const { handleApprovalAction } = await import("./mcp/approval");
-      return handleApprovalAction({ id: user.id, role: user.role }, body, { ctx: { url } });
-    }
-
     case "identity": {
       const idn = await identity();
       const action = String(body.action ?? "status");
@@ -325,11 +356,23 @@ export async function handleManageRoute(
     }
     case SUMMARY_ROUTE: {
       const st = await store();
-      return { ...(await st.getSummary()), viewer_role: actor.role, viewer_id: actor.userId,
-        is_owner: actor.isOwner, is_admin: isAdminActor(actor),
+      // Decisions, finished server-side: the UI reads these answers
+      // and must not re-derive authority from role/capability rows.
+      const capabilities = capabilitiesFor(actor);
+      const decisions = {
+        is_owner: actor.isOwner,
+        is_admin: isAdminActor(actor),
         is_moderator: isModeratorActor(actor),
+        // Assigned moderator without staff capabilities.
+        assigned_moderator: isModeratorActor(actor) && !capabilities.canViewGates,
+        can_export: canExportPii(actor),
+        ...capabilities,
+      };
+      return { ...(await st.getSummary()), viewer_role: actor.role, viewer_id: actor.userId,
+        is_owner: decisions.is_owner, is_admin: decisions.is_admin,
+        is_moderator: decisions.is_moderator,
         moderator_categories: actor.moderatorCategories,
-        can_export: canExportPii(actor), capabilities: capabilitiesFor(actor) };
+        can_export: decisions.can_export, capabilities, decisions };
     }
     case OVERVIEW_ROUTE: {
       // Base "staff" above is the dispatch gate; the plugin door
@@ -350,7 +393,7 @@ export async function handleManageRoute(
             : (await store()).overviewStats();
     }
     case UPDATE_ROUTE: {
-      const update = validateCommunityUpdate(body);
+      const update = body;
       const st = await store();
       if (!isStaffActor(actor))
         throw new Error("Staff only.");
@@ -391,7 +434,7 @@ export async function handleManageRoute(
         : f.moderationQueue(Number(body.page ?? 1) || 1, actor);
     }
     case MODERATE_ROUTE: {
-      const i = moderationInputSchema.parse(body);
+      const i = body;
       const f = await feed();
       const actorId = user.id;
       if (!isModeratorActor(actor)) throw new Error("Moderators only.");
@@ -413,7 +456,7 @@ export async function handleManageRoute(
       return { count: 0 };
     }
     case TIERS_ROUTE: {
-      const i = tierInputSchema.parse(body);
+      const i = body;
       const t = await tiers();
       const actorId = user.id;
       const isOwner = actor.isOwner;
@@ -441,7 +484,7 @@ export async function handleManageRoute(
       return { tiers: await t.listTiers(), offers: await t.listOffers() };
     }
     case INVITES_ROUTE: {
-      const i = inviteInputSchema.parse(body);
+      const i = body;
       const inv = await invites();
       const actorId = user.id;
       if (i.action === "revoke" && i.id) {
@@ -506,7 +549,7 @@ export async function handleManageRoute(
       return inv.listInvites(i);
     }
     case CLASSROOM_ROUTE: {
-      const i = classroomInputSchema.parse(body);
+      const i = body;
       const c = await classroom();
       if (i.action === "list-admin")
         return c.listCoursesAdminPage({ search: i.search, status: i.status, tier: i.tier, page: i.page, page_size: i.page_size });
@@ -611,7 +654,7 @@ export async function handleManageRoute(
       return { ok: false };
     }
     case EVENTS_ROUTE: {
-      const i = eventInputSchema.parse(body);
+      const i = body;
       const e = await events();
       const actorId = user.id;
       if (i.action === "create" || i.action === "update") {
@@ -643,7 +686,7 @@ export async function handleManageRoute(
       return e.listEventsAdmin();
     }
     case QUESTS_ROUTE: {
-      const i = questInputSchema.parse(body);
+      const i = body;
       const g = await gamification();
       const actorId = user.id;
       if (i.action === "create" || i.action === "update") {
@@ -682,7 +725,7 @@ export async function handleManageRoute(
       return { quests, submissions };
     }
     case MEMBERS_ROUTE: {
-      const i = membersInputSchema.parse(body);
+      const i = body;
       const m = await members();
       const at = await adminTeam();
       const actorId = user.id;
@@ -732,7 +775,7 @@ export async function handleManageRoute(
       return redact ? { ...list, members: list.members.map((r) => ({ ...r, email: "" })) } : list;
     }
     case RESOURCES_ROUTE: {
-      const i = resourceInputSchema.parse(body);
+      const i = body;
       const r = await resources();
       const actorId = user.id;
       if (!canViewGates(actor)) throw new Error("Only staff can view access gates.");
@@ -751,7 +794,7 @@ export async function handleManageRoute(
       return r.listResources();
     }
     case CATEGORIES_ROUTE: {
-      const i = categoryInputSchema.parse(body);
+      const i = body;
       const f = await feed();
       const actorId = user.id;
       const reason = String((i as any).reason ?? "");

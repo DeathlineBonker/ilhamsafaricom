@@ -35,9 +35,7 @@ const STAGE2 = [
   "create_quest", "create_category", "create_announcement_draft",
 ];
 const STAGE3 = ["preview_sensitive_action", "confirm_sensitive_action"];
-// Approval polling (staff read own, owner reads all; decide is
-// Manage-only, no MCP approve tool).
-const APPROVAL = ["list_approval_requests", "get_approval_request"];
+// Kontrak H §3d: no approval polling tools; agent in person's role.
 // P0-C classroom staff tools (contract production deploy §P0-C).
 const CLASSROOM_READ = ["list_courses_admin", "get_course_admin"];
 const CLASSROOM_WRITE = [
@@ -50,14 +48,14 @@ const CLASSROOM_WRITE = [
 const CLASSROOM = [...CLASSROOM_READ, ...CLASSROOM_WRITE];
 
 describe("mcp write tool declarations (Stages 1-3)", () => {
-  test("exactly 7 member + 7 staff + 16 classroom + 2 sensitive + 2 approval tools, merged with reads", () => {
+  test("exactly 7 member + 7 staff + 16 classroom + 2 sensitive tools, merged with reads", () => {
     expect(Object.keys(memberWriteHandlers).sort()).toEqual([...STAGE1].sort());
     expect(Object.keys(staffWriteHandlers).sort()).toEqual([...STAGE2].sort());
     expect(Object.keys(staffReadHandlers).sort()).toEqual([...CLASSROOM_READ].sort());
     expect(Object.keys(classroomWriteHandlers).sort()).toEqual([...CLASSROOM_WRITE].sort());
     expect(Object.keys(sensitiveHandlers).sort()).toEqual([...STAGE3].sort());
     const tools = writeTools() as Record<string, any>;
-    expect(Object.keys(tools)).toHaveLength(34);
+    expect(Object.keys(tools)).toHaveLength(32);
     expect(Object.keys(memberReadTools())).toHaveLength(22);
     for (const [name, tool] of Object.entries(tools)) {
       expect(tool.route).toBe(`mcp/${name}`);
@@ -81,12 +79,6 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     for (const t of STAGE2.filter((x) => x !== "create_course"))
       expect(writePermissions[t as keyof typeof writePermissions])
         .toBe("content:create");
-    // Kontrak D: preview + approval polling are content:read at the
-    // route (an assigned moderator is a member-role caller); the
-    // handler capability row decides per action / own requests.
-    for (const t of APPROVAL)
-      expect(writePermissions[t as keyof typeof writePermissions])
-        .toBe("content:read");
     for (const t of ["create_course", ...CLASSROOM])
       expect(writePermissions[t as keyof typeof writePermissions])
         .toBe("content:edit_any");
@@ -96,7 +88,7 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     expect(writePermissions.preview_sensitive_action).toBe("content:read");
     expect(writePermissions.confirm_sensitive_action).toBe("plugins:manage");
     const routes = writeRoutes() as Record<string, any>;
-    expect(Object.keys(routes)).toHaveLength(34);
+    expect(Object.keys(routes)).toHaveLength(32);
     for (const [route, def] of Object.entries(routes)) {
       const tool = route.replace("mcp/", "");
       expect(def.permission).toBe(
@@ -127,11 +119,10 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       "delete_course"])
       expect(writeDestructive[t as keyof typeof writeDestructive]).toBe(true);
     expect(writeDestructive.create_category).toBe(false);
-    // Preview executes nothing; confirm runs the sensitive action.
-    expect(writeDestructive.preview_sensitive_action).toBe(false);
+    // Preview executes ban/mute/broadcast in-role; confirm runs
+    // the owner sensitive action. Both destructive-class.
+    expect(writeDestructive.preview_sensitive_action).toBe(true);
     expect(writeDestructive.confirm_sensitive_action).toBe(true);
-    for (const t of APPROVAL)
-      expect(writeDestructive[t as keyof typeof writeDestructive]).toBe(false);
   });
 
   test("no schema accepts an actor identity input", () => {
@@ -168,8 +159,6 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       duplicate_lesson: { lesson_id: "l1" },
       preview_sensitive_action: { action: "revoke_tier", payload: { user_id: "u2" } },
       confirm_sensitive_action: { confirm_token: "a".repeat(64) },
-      list_approval_requests: { status: "pending" },
-      get_approval_request: { approval_request_id: "a1" },
     };
     for (const [tool, input] of Object.entries(valid)) {
       const schema = writeSchemas[tool as keyof typeof writeSchemas];
@@ -214,15 +203,17 @@ describe("mcp write gates and audit", () => {
     expect(w).toContain("assertStaffCaller(c)");
     // Confirm re-checks owner authority (staff confirm forbidden);
     // preview is per-action capability-gated (broadcast staff+,
-    // ban/mute staff+moderator §9.3, grant/offer staff) and
-    // branches owner-token vs approval request.
+    // ban/mute staff+moderator §9.3, grant/offer owner-only) and
+    // branches in-role execute vs owner token; outside role is
+    // rejected, never queued (Kontrak H §3d).
     expect(sensitiveSrc().match(/assertOwnerCaller\(c\)/g)).toHaveLength(1);
     expect(sensitiveSrc()).toContain("assertSensitiveCapability(c, action, payload, owner)");
     expect(sensitiveSrc()).toContain('callerCan(c, "broadcast")');
     expect(sensitiveSrc()).toContain('"member.ban"');
     expect(sensitiveSrc()).toContain('"member.mute"');
     expect(sensitiveSrc()).not.toContain("assertStaffCaller(c)");
-    expect(sensitiveSrc()).toContain("createApprovalRequest({");
+    expect(sensitiveSrc()).toContain("Only the community owner can grant or revoke tiers");
+    expect(sensitiveSrc()).not.toContain("createApprovalRequest");
   });
 
   test("every write audit-logs mcp.<tool> with via=mcp", () => {
@@ -230,15 +221,13 @@ describe("mcp write gates and audit", () => {
     expect(w).toContain('detail = "via=mcp"');
     expect(w).toContain("logAdmin(c.userId, `mcp.${tool}`, target, detail, reason)");
     // 14 stage 1+2 + 14 classroom handlers each audit executed
-    // writes; confirm previews audit via confirmStep; approval
-    // requests audit from confirmStep + gateAuthorityStep.
+    // writes; owner delete previews audit via confirmStep.
     expect(w.match(/auditMcp\(c, "/g)).toHaveLength(28);
     expect(w).toContain('"via=mcp preview"');
-    expect(w).toContain('"via=mcp approval_requested"');
-    // Sensitive: staff preview, owner preview, confirm, and the
-    // approval executor each audit.
+    expect(w).not.toContain("approval_requested");
+    // Sensitive: in-role execute, owner preview, confirm audit.
     expect(sensitiveSrc().match(/auditMcp\(c, "/g)).toHaveLength(3);
-    expect(sensitiveSrc().match(/auditMcp\(caller, "/g)).toHaveLength(1);
+    expect(sensitiveSrc().match(/auditMcp\(caller, "/g)).toBeNull();
     expect(sensitiveSrc()).toContain('"preview_sensitive_action"');
     expect(sensitiveSrc()).toContain('"confirm_sensitive_action"');
   });
@@ -399,19 +388,21 @@ describe("mcp classroom Editor tools (P0-C)", () => {
       { gate_tier: null, gate_level: 0, gate_mode: "inherit" })).toBe(false);
   });
 
-  test("staff get an approval request for owner-class, before any token exists", () => {
+  test("staff rejected for owner-class, before any token exists", () => {
     const w = writeSrc();
     const step = w.slice(w.indexOf("async function confirmStep"));
-    // Authority check + approval request precede token issue/claim:
-    // staff never receive a confirm token for owner-class actions.
+    // Authority check precedes token issue/claim: staff never
+    // receive a confirm token and are never queued for approval.
     expect(step.indexOf("isOwnerCaller(c)"))
       .toBeLessThan(step.indexOf("issueConfirmation("));
     expect(step.indexOf("isOwnerCaller(c)"))
       .toBeLessThan(step.indexOf("claimClassroomConfirmation("));
-    expect(step.indexOf("createApprovalRequest({"))
-      .toBeLessThan(step.indexOf("issueConfirmation("));
-    expect(step).toContain("requires_owner_approval: true");
-    expect(step).toContain("Owner must approve in Manage");
+    expect(step).not.toContain("createApprovalRequest");
+    expect(step).toContain("ownerOnly && !owner");
+    expect(step).toContain("rejected, not queued");
+    // Staff free/member delete executes directly; only the owner
+    // confirms a delete (destructive-owner brake).
+    expect(step).toContain("if (!owner) return null;");
     // Current OR new paid/level gate triggers owner class on both
     // gate tools (removing a paid gate is also a business decision).
     expect(w).toContain("gateNeedsOwnerConfirm(existing)");
@@ -430,7 +421,7 @@ describe("mcp classroom Editor tools (P0-C)", () => {
     expect(mr).toContain("listLessonsAdmin(");
   });
 
-  test("delete tools always confirm; module delete ungroups lessons", () => {
+  test("delete tools: owner confirms, staff in-role direct; module ungroups", () => {
     const w = writeSrc();
     for (const tool of ["delete_module", "delete_lesson", "delete_course"])
       expect(w).toContain(`confirmStep(c, "${tool}"`);

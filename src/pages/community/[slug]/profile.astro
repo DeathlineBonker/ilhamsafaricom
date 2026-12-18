@@ -9,6 +9,7 @@ import { TIER_LABELS, avatarUrlFromIdentity, levelProgress, type TierSlot } from
 import { memberActivityCounts } from "../../../../plugins/community/src/gamification";
 import { countMembers } from "../../../../plugins/community/src/store";
 import { referralStats } from "../../../../plugins/community/src/referral";
+import { checkoutPath } from "../../../../plugins/community/src/intent";
 
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { requireUser: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/profile`)}` });
 if (pageCtx.response) return pageCtx.response;
@@ -60,7 +61,9 @@ const joinedLabel = viewer?.joined_at
     )}
     <nav class="profile-card__links" aria-label="Profile">
       <a href={`${COMMUNITY_PATH}/notifications`}>Notifications</a>
-      <a href={`${COMMUNITY_PATH}/plans`}>{tier === "vip" ? "Your plan" : "Upgrade plan"}</a>
+      {tier === "premium"
+        ? <a href={checkoutPath("vip")}>Upgrade to VIP</a>
+        : <a href={`${COMMUNITY_PATH}/plans`}>{tier === "vip" ? "Your plan" : "Upgrade plan"}</a>}
       <a href={`${COMMUNITY_PATH}/leaderboard`}>Leaderboards</a>
     </nav>
   </section>
