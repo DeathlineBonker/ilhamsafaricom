@@ -142,7 +142,7 @@ export async function sendMagicLinkViaMailketing(
 	locals?: unknown,
 ): Promise<void> {
 	const { sendSiteEmail, SiteEmailNotConfiguredError } = await import(
-		"../../plugins/mailketing/src/index"
+		"../../plugins/mailketing/src/door"
 	);
 	try {
 		await sendSiteEmail(

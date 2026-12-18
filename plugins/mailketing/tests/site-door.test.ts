@@ -1,7 +1,7 @@
 // @ts-ignore - bun:test types are not available under npm; this test runs with bun (bun test).
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
-import { sendSiteEmail, SiteEmailNotConfiguredError } from "../src/index";
+import { sendSiteEmail, SiteEmailNotConfiguredError } from "../src/door";
 import { sendViaMailketing, takeLastDeliveryMessageId } from "../src/mailer";
 
 const msg = { to: "member@example.com", subject: "Halo", text: "isi" };
@@ -113,5 +113,23 @@ describe("one transport door guard", () => {
     expect(admin).not.toContain('"Connected"');
     expect(admin).toContain("not yet proven");
     expect(admin).toContain("Pipeline proven");
+  });
+});
+
+describe("runtime import safety (PR #246 404 regression)", () => {
+  it("no runtime file imports the descriptor index", async () => {
+    const files = [
+      "../../community/src/plugin.ts",
+      "../../payment/src/plugin.ts",
+      "../../../src/lib/member-auth.ts",
+      "../../../src/pages/api/contact.ts",
+      "../../../src/pages/api/mailketing-settings.ts",
+      "../../../src/pages/api/community/manage/[route].ts",
+    ];
+    for (const f of files) {
+      const src = readFileSync(new URL(f, import.meta.url), "utf8");
+      expect(src).not.toContain("mailketing/src/index\"");
+      expect(src).not.toContain("mailketing/src/index')");
+    }
   });
 });

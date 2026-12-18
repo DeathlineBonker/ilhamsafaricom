@@ -1,5 +1,5 @@
 import { definePlugin } from "emdash";
-import { takeLastDeliveryMessageId } from "../../mailketing/src/index";
+import { takeLastDeliveryMessageId } from "../../mailketing/src/mailer";
 import { PLUGIN_ID, PLUGIN_VERSION } from "./constants";
 
 const orders = () => import("./orders");

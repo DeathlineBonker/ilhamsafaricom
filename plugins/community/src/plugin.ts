@@ -1,5 +1,5 @@
 import { definePlugin } from "emdash";
-import { takeLastDeliveryMessageId } from "../../mailketing/src/index";
+import { takeLastDeliveryMessageId } from "../../mailketing/src/mailer";
 import { ADMIN_PAGES, PLUGIN_ID, PLUGIN_VERSION } from "./constants";
 import { MANAGE_ROUTE_REGISTRY, type ManageRouteDef } from "./manage-routes";
 import { memberReadRoutes, memberReadTools, writeRoutes, writeTools } from "./mcp/tools";
