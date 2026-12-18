@@ -202,7 +202,11 @@ export function communityProductCopy(input: {
 export interface CommunityCreatedOrder {
   id: string;
   orderId: string;
-  payUrl: string;
+  /** Relative /pay path for the buyer redirect (Stage 2 §3.3): a
+   *  wrong/empty siteOrigin setting can never send the buyer to a
+   *  dead origin. The absolute payUrl exists only inside cashier
+   *  email, where a relative link would be dead. */
+  payPath: string;
   status: string;
   expiresAt: string;
   community_id: string;
@@ -289,11 +293,12 @@ export async function createCommunityOrder(
     preselectMethod: method,
   });
   // No order-created email here: the cashier sends it (with the guest
-  // order link). Community only redirects the buyer to payUrl.
+  // order link). Community only redirects the buyer to the relative
+  // payPath — never the absolute, siteOrigin-derived payUrl.
   return {
     id: created.orderId,
     orderId: created.orderId,
-    payUrl: created.payUrl,
+    payPath: created.payPath,
     status: created.status,
     expiresAt: created.expiresAt,
     community_id: COMMUNITY_ID,
@@ -514,7 +519,13 @@ export async function handlePaymentDesk(
       return await desk.deskOrderAction(
         deskActor, action as never, String(body.id ?? "").slice(0, 80),
         { emailTransport: deps.sendEmail
-          ? async (msg) => { await deps.sendEmail!(msg); } : undefined });
+            ? async (msg) => { await deps.sendEmail!(msg); } : undefined,
+          // Stage 2 §3.3: registration is ensured at dispatch time
+          // (idempotent), never left to whichever isolate activated
+          // the community plugin first. Central desk: orders from
+          // other sellers still block explicitly in payment if their
+          // handler is missing in this isolate.
+          ensureSeller: () => registerCommunityPaymentHandler() });
     if (action === "audit")
       return await desk.deskOrderAudit(deskActor, String(body.id ?? "").slice(0, 80));
     if (action === "check") return await desk.deskCheckPayments(deskActor);

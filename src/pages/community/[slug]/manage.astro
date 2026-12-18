@@ -22,30 +22,38 @@ import { communityPageContext } from "../../../../plugins/community/src/page-con
 import { actorContext, isModeratorActor, isStaffActor } from "../../../../plugins/community/src/admin-team";
 import { listCategories, moderationQueue, pendingCounts } from "../../../../plugins/community/src/feed";
 import { manageRoleLabel } from "../../../../plugins/community/src/manage-nav";
+import { hasUnlinkedTeamIdentity } from "../../../../plugins/community/src/identity";
 
 let actorRef: Awaited<ReturnType<typeof actorContext>> | null = null;
+// Stage 2 §3.2: team member whose Better Auth person is not linked
+// to their team identity yet gets the human link path below, not a
+// silent dead end. Email alone opens NOTHING: the hint renders no
+// Manage data and grants no rights; ordinary members keep the
+// explicit manage-staff refusal.
+let linkHint = false;
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, {
   requireUser: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/manage`)}`,
   // Staff check before snapshot side effects, as before.
   guard: async ({ user }) => {
     actorRef = await actorContext(user.id, user.role ?? 0).catch(() => null);
-    return !actorRef || !isModeratorActor(actorRef)
-      ? `${COMMUNITY_PATH}?notice=manage-staff` : null;
+    if (actorRef && isModeratorActor(actorRef)) return null;
+    linkHint = await hasUnlinkedTeamIdentity(user.email, user.id).catch(() => false);
+    return linkHint ? null : `${COMMUNITY_PATH}?notice=manage-staff`;
   },
 });
 if (pageCtx.response) return pageCtx.response;
 if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
 const { community, bundle, gateCtx } = pageCtx;
 const user = pageCtx.user!;
-const actor = actorRef!;
+const actor = actorRef ?? { userId: user.id, role: user.role ?? 0, isOwner: false, moderatorCategories: [] as string[] };
 
 // Header identity + sidebar queue badges, computed server-side so the
 // shell is truthful on first paint. Staff get global counts; an assigned
 // moderator gets their scoped queue total (quests tab is not theirs).
-const staff = isStaffActor(actor);
+const staff = !linkHint && isStaffActor(actor);
 const [pending, scopedQueue, categories] = await Promise.all([
   staff ? pendingCounts().catch(() => ({ moderation: 0, quests: 0 })) : Promise.resolve(null),
-  staff ? Promise.resolve(null) : moderationQueue(1, actor).catch(() => null),
+  staff || linkHint ? Promise.resolve(null) : moderationQueue(1, actor).catch(() => null),
   !staff && actor.moderatorCategories.length > 0
     ? listCategories().catch(() => [])
     : Promise.resolve([]),
@@ -61,6 +69,22 @@ const roleLabel = manageRoleLabel({
 
 <CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} title="Manage" community={community} isMember={true}
   role={user.role ?? 0} activeTab="manage" rail={false} focus={true}>
+  {linkHint ? (
+    <section class="link-hint">
+      <h1>Your team access is not linked yet</h1>
+      <p>
+        You are signed in with your member account, but it is not linked to
+        your team identity, so Manage cannot open yet. Linking is done once,
+        by you, in this browser:
+      </p>
+      <ol>
+        <li>Sign in to the team door (EmDash admin) in this same browser, with the same email.</li>
+        <li>Open Manage again — it will open through your team identity.</li>
+        <li>In Overview, under “Team access link”, press “Link my team access”.</li>
+      </ol>
+      <p>After that, your member sign-in alone opens Manage. If your two accounts use different emails, ask the owner to approve the link.</p>
+    </section>
+  ) : (
   <CommunityAdmin client:only="react" communityName={community.name} roleLabel={roleLabel}
     pendingModeration={pending?.moderation ?? scopedQueue?.total ?? 0}
     pendingQuests={pending?.quests ?? 0}>
@@ -71,6 +95,11 @@ const roleLabel = manageRoleLabel({
       <span class="manage-skeleton__card"></span>
     </div>
   </CommunityAdmin>
+  )}
+  <style>
+    .link-hint { max-width: 640px; margin: 48px auto; padding: 0 20px; line-height: 1.65; }
+    .link-hint h1 { font-size: 24px; margin-bottom: 12px; }
+    .link-hint ol { padding-inline-start: 20px; }</style>
   <style>
     .manage-skeleton { display: flex; flex-direction: column; gap: 12px; max-width: 1120px; margin: 0 auto; padding: 4px 0 64px; }
     .manage-skeleton span { display: block; border-radius: 10px; background: color-mix(in srgb, currentColor 10%, transparent); animation: manage-pulse 1.4s ease-in-out infinite; }

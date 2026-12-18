@@ -15,6 +15,34 @@ export const prerender = false;
 const json = (data: unknown, status = 200) => apiOk(data, status);
 const fail = (message: string, status: number) => apiFail(message, status);
 
+// Stage 2 §3.3 error jujur (LT-12): order failures the buyer can act
+// on reach the screen with their human cause — bank not set up /
+// disabled, price not set, plan not sold, email missing, method not
+// available. This allowlist is the structured boundary: anything not
+// on it (and not already allowlisted by safeErrorMessage) stays
+// generic on screen but is logged server-side with order context,
+// never swallowed.
+const BUYER_ORDER_ERRORS = new Set([
+  "Bank account is not configured yet. Contact the admin before paying.",
+  "Bank transfer is currently disabled. Contact the admin before paying.",
+  "That payment method is not available yet. Pick another method.",
+  "Online payment price is not set for this plan yet. Contact the admin.",
+  "Product price is not set yet. Contact the admin.",
+  "That plan is not available.",
+  "Standard is free — no payment needed.",
+  "You already have lifetime access to this plan.",
+  "Add an email address to your account before buying a plan — payment instructions are sent there.",
+  "Buyer email is required — the receipt and payment link are sent there.",
+  "Could not allocate a unique payment amount. Try again shortly.",
+  "That downgrade is already scheduled. Cancel it on Plans first if you want to change it.",
+  "Your membership is not active.",
+]);
+export function buyerOrderError(e: unknown): string | null {
+  if (e instanceof Error && BUYER_ORDER_ERRORS.has(e.message)) return e.message;
+  const safe = safeErrorMessage(e, "");
+  return safe || null;
+}
+
 export const POST: APIRoute = async ({ locals, request }) => {
   const user = viewerUser(locals);
   if (!user) return fail("Sign in first", 401);
@@ -35,7 +63,11 @@ export const POST: APIRoute = async ({ locals, request }) => {
       // (/pay/<id>) is where the buyer chooses how to pay.
       const order = await createCommunityOrder(user, body.tier as TierSlot, undefined, body.offer_id,
         { downgrade_mode: body.downgrade_mode === "immediate" ? "immediate" : "scheduled" });
-      return json({ order, pay_url: order.payUrl });
+      // Buyer redirect is the RELATIVE pay path (Stage 2 §3.3);
+      // pay_url carries the same relative path for existing clients
+      // (location.href) — the absolute, siteOrigin-derived URL is
+      // for cashier email only and never reaches the buyer here.
+      return json({ order, pay_path: order.payPath, pay_url: order.payPath });
     }
     if (body.action === "schedule-downgrade") {
       const { scheduleDowngrade } = await import("../../../../plugins/community/src/tiers");
@@ -56,7 +88,13 @@ export const POST: APIRoute = async ({ locals, request }) => {
     }
     return fail("Unknown action", 400);
   } catch (e) {
-    const message = safeErrorMessage(e, "Could not complete that. Try again shortly.");
-    return fail(message, message.startsWith("Could not complete") ? 500 : 400);
+    const known = buyerOrderError(e);
+    if (known) return fail(known, 400);
+    console.error("[plan] action failed", JSON.stringify({
+      action: body.action ?? null, tier: body.tier ?? null,
+      offer_id: body.offer_id ?? null, user_id: user.id,
+      error: e instanceof Error ? e.message : String(e),
+    }));
+    return fail("Could not complete that. Try again shortly.", 500);
   }
 };

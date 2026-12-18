@@ -2,6 +2,8 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { PAYMENT_METHODS, normalizeCreateOrderInput, payPath, publicOrderView } from "../src/api";
+import { DORMANT_GATEWAY_SETTINGS_SCHEMA } from "../src/constants";
+import { DORMANT_GATEWAYS, dormantGatewaySettings } from "../src/orders";
 import { renderCashierEmail } from "../src/email";
 const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
 const snap = { sourcePlugin: "shop", productRef: "x", title: "Thing", benefits: [], amountIdr: 10000 };
@@ -11,7 +13,9 @@ describe("payment boundary stage 1+2", () => {
     expect(normalizeCreateOrderInput({ buyer: { userId: "u1" }, snapshot: snap }).method).toBe("unselected");
     expect(payPath("o 1")).toBe("/pay/o%201");
     const orders = src("plugins/payment/src/orders.ts");
-    expect(orders).toContain("selectOrderMethod");
+    // Kontrak I: select-method behaviour is payment-service.test.ts
+    // ("select-method: legacy alias selects bank-transfer, dormant
+    // rejected"); only the proof-resubmit refusal copy stays locked.
     expect(orders).toContain("Proof already submitted");
   });
   test("pay page is payment's; community checkout only confirms product", () => {
@@ -58,7 +62,11 @@ describe("payment boundary stage 1+2", () => {
     expect(plugin).toContain("payment-cashier"); // back-office cron stays
     const constants = src("plugins/payment/src/constants.ts");
     expect(constants).not.toContain("ADMIN_PAGES");
-    expect(constants).toContain("DORMANT_GATEWAY_SETTINGS_SCHEMA");
+    // Kontrak I: schema by import, not source string — dormant keys
+    // stay stored-but-unshown for GW stages.
+    expect(Object.keys(DORMANT_GATEWAY_SETTINGS_SCHEMA)).toEqual(
+      expect.arrayContaining(
+        ["xenditSecretKey", "mayarApiKey", "stripeSecretKey", "singapayClientId"]));
     // The surviving desk: team actions + owner refund/settings, no gateway.
     const tab = src("plugins/payment/src/PaymentDesk.tsx");
     for (const label of ["Mark paid", "Reject proof", "Refund + revoke", "Cashier settings"])
@@ -68,8 +76,11 @@ describe("payment boundary stage 1+2", () => {
   });
   test("Kontrak H: dormant branches behind one registry, live settings clean", () => {
     const orders = src("plugins/payment/src/orders.ts");
-    expect(orders).toContain("export const DORMANT_GATEWAYS");
-    expect(orders).toContain("dormantGatewaySettings");
+    // Kontrak I: registry by import — exactly the four dormant
+    // gateways, settings loader exists for the registry only.
+    expect(Object.keys(DORMANT_GATEWAYS).sort())
+      .toEqual(["mayar", "singapay", "stripe", "xendit"]);
+    expect(typeof dormantGatewaySettings).toBe("function");
     // Live settings loader must not read gateway secrets.
     const live = orders.slice(orders.indexOf("export async function paymentSettings"),
       orders.indexOf("export interface DormantGatewaySettings"));
@@ -181,6 +192,11 @@ describe("rebuild copy/layout guard (LT-09, contract §2.2/§3)", () => {
       /<button[^>]*id="chk-check"[^>]*>[\s\S]*?<\/button>/g,
       /<label class="chk-method">[\s\S]*?<\/label>/g,
       /<button[^>]*id="chk-select"[^>]*>[\s\S]*?<\/button>/g,
+      // Stage 2 conditional-only: auto-select retry + team-preview
+      // note render only in the failure/preview state, never in the
+      // normal pending screen this guard measures.
+      /<button[^>]*id="chk-retry-select"[^>]*>[\s\S]*?<\/button>/g,
+      /<p class="chk-note">Buyer has not chosen[\s\S]*?<\/p>/g,
       /<a[^>]*>Pay now<\/a>/g,
       /<a[^>]*\bhidden\b[^>]*>[\s\S]*?<\/a>/g,
     ]) seg = seg.replace(re, " ");

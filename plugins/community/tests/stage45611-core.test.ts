@@ -174,9 +174,16 @@ describe("stage 6 search/cache", () => {
 
 describe("stage 11 payment boundary", () => {
   const orders = src("plugins/payment/src/orders.ts");
-  test("method required to move money", () => {
+  test("method required to move money; desk recovery converts first (Stage 2 §3.3)", () => {
+    // Internal markPaid still refuses an unselected row outright —
+    // never a paid "unselected" order, no mutation claim burned.
     expect(orders).toContain("if (order.method === \"unselected\") return false;");
-    expect(orders).toContain("Buyer has not picked a payment method yet");
+    // The old dead end is gone: a team-verified late transfer is
+    // recovered at the desk by converting to the one bank-transfer
+    // door first (audited order.unselected-recovery), proven by
+    // behaviour in payment-service.test.ts "unselected recovery:
+    // desk mark-paid (pending + expired) and reject-proof".
+    expect(orders).not.toContain("Buyer has not picked a payment method yet");
   });
   test("money audit log covers the transitions", () => {
     expect(orders).toContain("CREATE TABLE IF NOT EXISTS payment_audit_log");

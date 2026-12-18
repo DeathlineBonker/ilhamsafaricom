@@ -624,10 +624,22 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
     const existingRow = await db.prepare(
       "SELECT * FROM payment_orders WHERE dedupe_key = ? AND status = 'pending' ORDER BY created_at DESC",
     ).bind(dedupeKey).first();
-    const decision = dedupeDecision(existingRow, {
-      method, amountIdr: snapshot.amountIdr,
-      sourcePlugin: snapshot.sourcePlugin, productRef: snapshot.productRef,
-    });
+    // Stage 2 §3.3 dedupe waras: an invoice already carrying proof is
+    // NEVER handed back as the buyer's next invoice and never retired
+    // (the transfer behind that proof is waiting for the desk) — the
+    // buyer gets a fresh invoice below, the proof order stays for
+    // mark-paid/reject. A proof-less invoice with <1h of expiry left
+    // is retired instead of reused, so the buyer never lands on a
+    // nearly-dead invoice.
+    const existingHasProof = !!existingRow?.proof_url;
+    const existingNearExpiry = !!existingRow && !existingHasProof
+      && Date.parse(existingRow.expires_at) - Date.now() < 3600_000;
+    const decision = existingHasProof ? "create" as const
+      : existingNearExpiry ? "retire" as const
+      : dedupeDecision(existingRow, {
+          method, amountIdr: snapshot.amountIdr,
+          sourcePlugin: snapshot.sourcePlugin, productRef: snapshot.productRef,
+        });
     if (decision === "reuse") {
       // Same charge: refresh the caller-owned fields and hand it back.
       await db.prepare(
@@ -1042,19 +1054,44 @@ export async function adminMarkPaid(
   const db = await getDb();
   const order = await getOrder(id);
   if (!order) return null;
+  // Seller registration is verified BEFORE money state moves (Stage 2
+  // §3.3): the desk host re-registers via ensureSeller, and a seller
+  // still missing here blocks explicitly — never paid-but-unfulfilled
+  // because this isolate never activated the seller. (Moota webhook
+  // confirmation keeps the paid+retry-queue path; this guard is the
+  // human desk door only.)
+  if ((order.status === "pending" || order.status === "expired"
+        || canRetryFulfillment(order))
+      && !hasSellerHandler(order.source_plugin, "onPaid"))
+    throw new Error(
+      `No fulfillment handler registered for seller "${order.source_plugin}" — mark-paid blocked before any state changed. Register onPaid via registerSeller first.`);
   // Admin recovery path: expired orders can be marked paid too (buyer
   // transferred late / Moota missed it) — fulfills, no new order.
+  // Unselected recovery (Stage 2 §3.3): buyer transferred without
+  // picking a method (bare amount, no unique code); a team member who
+  // verified that transfer in the bank account can still confirm it.
+  // The order becomes a manual bank-transfer order first, so every
+  // downstream rule (mutation matching excluded, audit, email) sees
+  // the one bank-transfer door — never a paid "unselected" row.
+  let payable = order;
   if ((order.status === "pending" || order.status === "expired")
-      && order.method === "unselected")
-    throw new Error("Buyer has not picked a payment method yet — there is no payment to confirm.");
-  if (order.status === "pending" || order.status === "expired")
-    await markPaid(db, order, null, actor);
-  else if (canRetryFulfillment(order))
+      && order.method === "unselected") {
+    await db.prepare(
+      `UPDATE payment_orders SET method = 'bank-transfer', provider = 'manual'
+       WHERE id = ? AND status IN ('pending', 'expired') AND method = 'unselected'`,
+    ).bind(id).run();
+    payable = (await getOrder(id)) ?? order;
+    await logPaymentAudit(db, payable, actor, "order.unselected-recovery",
+      "team verified a transfer for an order with no method chosen");
+  }
+  if (payable.status === "pending" || payable.status === "expired")
+    await markPaid(db, payable, null, actor);
+  else if (canRetryFulfillment(payable))
     // Already paid but fulfillment failed/never ran: Mark paid doubles
     // as the retry so a paid-without-grant order is never stuck.
-    await runFulfillment(db, order, actor);
-  else if (order.status === "cancelled" || order.status === "refunded")
-    throw new Error(`A ${order.status} order cannot be marked paid.`);
+    await runFulfillment(db, payable, actor);
+  else if (payable.status === "cancelled" || payable.status === "refunded")
+    throw new Error(`A ${payable.status} order cannot be marked paid.`);
   return getOrder(id);
 }
 
@@ -1071,6 +1108,9 @@ export async function adminRetryFulfillment(
     throw new Error(order.status !== "paid"
       ? "Only a paid order can be fulfilled."
       : "This order is already fulfilled.");
+  if (!hasSellerHandler(order.source_plugin, "onPaid"))
+    throw new Error(
+      `No fulfillment handler registered for seller "${order.source_plugin}" — retry blocked. Register onPaid via registerSeller first.`);
   // Admin retry overrides backoff/parked: reset attempts, clear claim.
   await db.prepare(
     `UPDATE payment_orders SET fulfillment_attempts = 0, fulfillment_next_at = NULL,

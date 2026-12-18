@@ -13,20 +13,49 @@ import type { APIRoute } from "astro";
 import { handlePaymentRequest } from "../../../plugins/payment/src/public";
 import { checkRateLimit, checkRateLimits, clientIp, getEnv } from "../../lib/ratelimit";
 import { viewerUser } from "../../lib/identity";
-import { canRoleNumber } from "../../../plugins/community/src/capability";
+import { canRoleNumber, isOwnerPerson } from "../../../plugins/community/src/capability";
 
 export const prerender = false;
 
+/** The ONE way isOwner reaches the payment door (Stage 2 §3.2):
+ *  explicit equality of the canonical person id with the stored
+ *  community.owner_user_id — the same definition Manage uses
+ *  (isOwnerPerson/currentOwnerId). Never email, never role number:
+ *  a linked Better-Auth-only owner passes proof/mark-paid/reject and
+ *  refund; staff can mark paid but canRefund stays false. */
+export function paymentUserFor(
+  user: { id: string; role: number; name: string; email: string },
+  ownerId: string | null | undefined,
+) {
+  const isOwner = isOwnerPerson(user.id, ownerId);
+  return {
+    id: user.id, role: user.role, name: user.name, email: user.email,
+    isOwner,
+    isAdmin: canRoleNumber(user.role, "member.exportPii", { isOwner }),
+    canMarkPaid: canRoleNumber(user.role, "payment.markPaid", { isOwner }),
+    canRefund: canRoleNumber(user.role, "payment.refund", { isOwner }),
+  };
+}
+
 const adapt: APIRoute = async ({ locals, request }) => {
-  // Stage 2: one canonical viewer; no synthetic isOwner object
-  // (owner identity is answered by the seller seam, Tahap 2).
   const user = viewerUser(locals as never);
+  // Owner lookup only for a signed-in viewer (webhooks/guest links
+  // skip it). A lookup failure fails closed to "not owner" — buyer,
+  // guest-token and role-based team access still work — and is
+  // logged, never silently swallowed.
+  let ownerId: string | null = null;
+  if (user) {
+    try {
+      const { currentOwnerId } = await import(
+        "../../../plugins/community/src/store");
+      ownerId = await currentOwnerId();
+    } catch (e) {
+      console.error("[payment] owner lookup failed; treating viewer as non-owner",
+        e instanceof Error ? e.message : String(e));
+    }
+  }
   return handlePaymentRequest(request, {
-    user: user
-      ? { id: user.id, role: user.role, name: user.name, email: user.email,
-          isAdmin: canRoleNumber(user.role, "member.exportPii"),
-          canMarkPaid: canRoleNumber(user.role, "payment.markPaid") }
-      : null,
+    user: user ? paymentUserFor(user, ownerId) : null,
     rateLimit: async (kind, req) => {
       const env = await getEnv();
       return kind === "webhook"

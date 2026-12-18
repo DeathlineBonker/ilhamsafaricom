@@ -10,6 +10,7 @@ import {
   parseCommunityOrderGrant, COMMUNITY_RETURN_URL,
 } from "../src/payment-adapter";
 import { effectiveTierSql } from "../src/schema";
+import { grantEntitlement } from "../src/tiers";
 import type { ConfirmedOrder } from "../../payment/src/public";
 
 const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
@@ -137,7 +138,8 @@ describe("adapter order building helpers", () => {
     expect(a).not.toContain("order_created");
     expect(a).not.toContain("notifyRefund");
     expect(a).not.toContain("notifyProofRejected");
-    expect(a).toContain("notifyPlanActive");
+    // notifyPlanActive wiring stays locked in manual-loop.test.ts +
+    // notifications-complete.test.ts (Kontrak I: no duplicate lock).
   });
 });
 
@@ -150,7 +152,7 @@ describe("one-plan wiring (source guards)", () => {
       "plugins/community/src/email.ts", "plugins/community/src/uploads.ts"])
       expect(src(f)).not.toContain("registerCommunityPaymentHandler");
     expect(src("src/pages/api/community/plan.ts")).toContain("createCommunityOrder");
-    expect(src("src/pages/api/community/plan.ts")).toContain("order.payUrl");
+    expect(src("src/pages/api/community/plan.ts")).toContain("order.payPath");
     expect(src("src/pages/api/community/plan.ts")).not.toContain("payment/src/");
     expect(src("src/pages/community/[slug]/checkout.astro")).toContain("payPath(orderId)");
   });
@@ -161,7 +163,8 @@ describe("one-plan wiring (source guards)", () => {
     const tiers = src("plugins/community/src/tiers.ts");
     // The single NULL reset in tiers.ts is revokeTier (explicit reset).
     expect(tiers.match(/tier_expires_at = NULL/g)).toHaveLength(1);
-    expect(tiers).toContain("export async function grantEntitlement");
+    // Kontrak I: grant door by import binding, not source string.
+    expect(typeof grantEntitlement).toBe("function");
     expect(tiers).not.toContain("grantTier");
   });
   test("effective tier SQL is one-plan based, never grants/fallback", () => {
@@ -173,10 +176,10 @@ describe("one-plan wiring (source guards)", () => {
     const schema = src("plugins/community/src/schema.ts");
     expect(schema).toContain("migration-one-plan");
     expect(schema).toContain("duration_days NOT IN (30, 365)");
-    // No fallback/timeline display remains on Plans.
+    // No fallback/timeline display remains on Plans. (Grace itself
+    // is resolvePlan behaviour above; copy is live acceptance.)
     const plans = src("src/pages/community/[slug]/plans.astro");
     expect(plans).not.toContain("timeline");
-    expect(plans).toContain("read-only grace");
   });
   test("admin UI duration selectors default 30d with lifetime option", () => {
     const members = src("plugins/community/src/admin/MembersTab.tsx");

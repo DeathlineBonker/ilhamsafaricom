@@ -15,10 +15,14 @@ import {
   type D1DatabaseLike,
 } from "../src/schema";
 import {
-  ensureBetterAuthPerson, findIdentityLink, linkBetterAuthVerifiedEmail,
-  linkBothSessions, ownerApprovedLink, personIdForBetterAuth,
-  personIdForEmDash, provisionExistingEmDashLinks, resolvePerson,
+  ensureBetterAuthPerson, findIdentityLink, hasUnlinkedTeamIdentity,
+  linkBetterAuthVerifiedEmail, linkBothSessions, ownerApprovedLink,
+  personIdForBetterAuth, personIdForEmDash, provisionExistingEmDashLinks,
+  resolvePerson,
 } from "../src/identity";
+import { canPaymentDesk, canPaymentRefund, isModeratorActor } from "../src/admin-team";
+import { isOwnerPerson } from "../src/capability";
+import { manageRoleLabel } from "../src/manage-nav";
 import { isOwnerCaller, resolveCallerIdentity, type Caller } from "../src/mcp/guard";
 
 function d1(db: any): D1DatabaseLike {
@@ -415,6 +419,175 @@ describe("MCP caller identity (guard)", () => {
   });
 });
 
+
+describe("Stage 2 §3.2: ceremony menyatukan dua person bermembership", () => {
+  // Exact staging shape 18 Dec: owner EmDash person (role 50,
+  // membership) + separate Better Auth person (Standard membership,
+  // link 'created'). Email alone must NOT lift; both-sessions must.
+  test("owner BA ter-link: Manage Owner, tier tidak turun, satu membership hidup", async () => {
+    const { raw, db, member, emdashUser, setOwner, auditEvents } = await freshDb();
+    emdashUser("emdash-owner", "owner@example.com", 50);
+    member("emdash-owner", "owner@example.com", 50);
+    setOwner("emdash-owner");
+    await provisionExistingEmDashLinks(db);
+    const ba = await ensureBetterAuthPerson(
+      { id: "ba-owner", email: "owner@example.com", emailVerified: true }, db);
+    expect(ba.personId).not.toBe("emdash-owner"); // email saja tidak mengangkat
+    member(ba.personId, "owner@example.com", 10);
+    raw.query(`UPDATE community_memberships
+      SET tier = 'premium', tier_expires_at = '2027-01-01T00:00:00Z',
+          points_total = 40 WHERE user_id = ?`).run(ba.personId);
+    expect(await hasUnlinkedTeamIdentity("owner@example.com", ba.personId, db)).toBe(true);
+    const before = await resolvePerson({ baUser: { id: "ba-owner" } }, db);
+    expect(before?.staff).toBeNull();
+
+    const linked = await linkBothSessions({
+      emdashUser: { id: "emdash-owner", email: "owner@example.com", role: 50 },
+      baUser: { id: "ba-owner", email: "owner@example.com" },
+    }, db);
+    expect(linked.personId).toBe("emdash-owner"); // person owner yang hidup
+
+    // BA-only session (no EmDash session): owner everywhere.
+    const viewer = await resolvePerson(
+      { baUser: { id: "ba-owner", email: "owner@example.com" } }, db);
+    expect(viewer?.personId).toBe("emdash-owner");
+    expect(viewer?.staff).toEqual({ emdashUserId: "emdash-owner", role: 50 });
+    const actor = {
+      userId: viewer!.personId, role: viewer!.effectiveRole,
+      isOwner: isOwnerPerson(viewer!.personId, "emdash-owner"),
+      moderatorCategories: [] as string[],
+    };
+    expect(actor.isOwner).toBe(true);
+    expect(isModeratorActor(actor)).toBe(true); // Manage terbuka
+    expect(manageRoleLabel({ ...actor, categoryLabels: [] })).toBe("Owner");
+    expect(canPaymentDesk(actor)).toBe(true);
+    expect(canPaymentRefund(actor)).toBe(true); // refund owner bisa
+    expect(await hasUnlinkedTeamIdentity("owner@example.com", viewer!.personId, db)).toBe(false);
+
+    const rows = raw.query(`SELECT user_id, status, tier, tier_expires_at, points_total
+      FROM community_memberships ORDER BY user_id`).all() as any[];
+    const alive = rows.filter((r) => r.status === "active");
+    expect(alive).toHaveLength(1);
+    expect(alive[0]).toMatchObject({
+      user_id: "emdash-owner", tier: "premium", // plan BA tidak turun
+      tier_expires_at: "2027-01-01T00:00:00Z", points_total: 40,
+    });
+    expect(rows.find((r) => r.user_id === ba.personId)?.status).toBe("merged");
+    expect((await findIdentityLink("better-auth", "ba-owner", db))?.link_method)
+      .toBe("both-sessions");
+    expect(auditEvents()).toContain("identity.merged:merge:both-sessions");
+    // Idempotent: ceremony ulang tidak merusak.
+    expect((await linkBothSessions({
+      emdashUser: { id: "emdash-owner", email: "owner@example.com", role: 50 },
+      baUser: { id: "ba-owner", email: "owner@example.com" },
+    }, db)).personId).toBe("emdash-owner");
+  });
+
+  test("hello staff bermembership dua-duanya: masuk Manage staff, refund ditolak", async () => {
+    const { raw, db, member, emdashUser, setOwner } = await freshDb();
+    emdashUser("emdash-owner", "owner@example.com", 50);
+    member("emdash-owner", "owner@example.com", 50);
+    setOwner("emdash-owner");
+    emdashUser("emdash-hello", "hello@example.com", 30);
+    member("emdash-hello", "hello@example.com", 30);
+    await provisionExistingEmDashLinks(db);
+    const ba = await ensureBetterAuthPerson(
+      { id: "ba-hello", email: "hello@example.com", emailVerified: true }, db);
+    member(ba.personId, "hello@example.com", 10);
+    raw.query("UPDATE community_memberships SET tier = 'vip' WHERE user_id = ?")
+      .run(ba.personId);
+
+    const linked = await linkBothSessions({
+      emdashUser: { id: "emdash-hello", email: "hello@example.com", role: 30 },
+      baUser: { id: "ba-hello", email: "hello@example.com" },
+    }, db);
+    expect(linked.personId).toBe("emdash-hello");
+    const viewer = await resolvePerson({ baUser: { id: "ba-hello" } }, db);
+    expect(viewer?.staff).toEqual({ emdashUserId: "emdash-hello", role: 30 });
+    const actor = {
+      userId: viewer!.personId, role: viewer!.effectiveRole,
+      isOwner: isOwnerPerson(viewer!.personId, "emdash-owner"),
+      moderatorCategories: [] as string[],
+    };
+    expect(isModeratorActor(actor)).toBe(true); // Manage staff terbuka
+    expect(manageRoleLabel({ ...actor, categoryLabels: [] })).toBe("Staff");
+    expect(canPaymentDesk(actor)).toBe(true); // mark-paid bisa
+    expect(canPaymentRefund(actor)).toBe(false); // refund staff ditolak
+    const alive = raw.query(`SELECT tier FROM community_memberships
+      WHERE status = 'active' AND user_id = 'emdash-hello'`).get() as any;
+    expect(alive.tier).toBe("vip"); // tier tidak turun
+  });
+
+  test("owner-approved menyatukan person BA bermembership; owner tidak terlipat pergi", async () => {
+    const { db, member, emdashUser, setOwner } = await freshDb();
+    emdashUser("emdash-owner", "owner@example.com", 50);
+    member("emdash-owner", "owner@example.com", 50);
+    setOwner("emdash-owner");
+    await provisionExistingEmDashLinks(db);
+    const ba = await ensureBetterAuthPerson(
+      { id: "ba-owner", email: "owner@example.com", emailVerified: true }, db);
+    member(ba.personId, "owner@example.com", 10);
+    const linked = await ownerApprovedLink({
+      actorPersonId: "emdash-owner", personId: "emdash-owner",
+      provider: "better-auth", providerUserId: "ba-owner",
+      email: "owner@example.com",
+    }, db);
+    expect(linked.personId).toBe("emdash-owner");
+    expect(await personIdForBetterAuth("ba-owner", db)).toBe("emdash-owner");
+    const viewer = await resolvePerson({ baUser: { id: "ba-owner" } }, db);
+    expect(viewer?.staff).toEqual({ emdashUserId: "emdash-owner", role: 50 });
+    // Folding the owner person into someone else is refused.
+    await expect(ownerApprovedLink({
+      actorPersonId: "emdash-owner", personId: "person-intruder",
+      provider: "emdash", providerUserId: "emdash-owner",
+    }, db)).rejects.toMatchObject({ code: "IDENTITY_LINK_CONFLICT" });
+    expect(await personIdForEmDash("emdash-owner", db)).toBe("emdash-owner");
+  });
+
+  test("merge bukan jalan lolos ban; member biasa bukan tim belum-ter-link", async () => {
+    const { raw, db, member, emdashUser, setOwner } = await freshDb();
+    emdashUser("emdash-staff", "staff@example.com", 30);
+    member("emdash-staff", "staff@example.com", 30);
+    setOwner("emdash-staff");
+    await provisionExistingEmDashLinks(db);
+    const ba = await ensureBetterAuthPerson(
+      { id: "ba-staff", email: "staff@example.com", emailVerified: true }, db);
+    member(ba.personId, "staff@example.com", 10, "banned");
+    await linkBothSessions({
+      emdashUser: { id: "emdash-staff", email: "staff@example.com", role: 30 },
+      baUser: { id: "ba-staff", email: "staff@example.com" },
+    }, db);
+    const row = raw.query(`SELECT status FROM community_memberships
+      WHERE user_id = 'emdash-staff'`).get() as any;
+    expect(row.status).toBe("banned");
+    expect(await hasUnlinkedTeamIdentity("member@example.com", "person-x", db)).toBe(false);
+    expect(await hasUnlinkedTeamIdentity("", "person-x", db)).toBe(false);
+  });
+
+  test("hint via app book: staff tanpa membership iya; non-staff/disabled/demote tidak", async () => {
+    // A0 seam: hint lookup reads community_identity_links, staff-ness
+    // verified live by id — never EmDash core by email.
+    const { raw, db, member, emdashUser } = await freshDb();
+    emdashUser("emdash-hello", "hello@example.com", 30); // no membership
+    emdashUser("emdash-sub", "sub@example.com", 10);
+    member("emdash-sub", "sub@example.com", 10);
+    // Owner shape before provisioning ever ran: membership alone hints.
+    emdashUser("emdash-owner", "owner@example.com", 50);
+    member("emdash-owner", "owner@example.com", 50);
+    expect(await hasUnlinkedTeamIdentity("owner@example.com", "person-ba", db)).toBe(true);
+    await provisionExistingEmDashLinks(db);
+    expect(await hasUnlinkedTeamIdentity("hello@example.com", "person-ba", db)).toBe(true);
+    expect(await hasUnlinkedTeamIdentity("sub@example.com", "person-ba", db)).toBe(false);
+    // Same person already: no hint.
+    expect(await hasUnlinkedTeamIdentity("hello@example.com", "emdash-hello", db)).toBe(false);
+    // Disabled or demoted live: hint stops at once.
+    raw.query("UPDATE users SET disabled = 1 WHERE id = 'emdash-hello'").run();
+    expect(await hasUnlinkedTeamIdentity("hello@example.com", "person-ba", db)).toBe(false);
+    raw.query("UPDATE users SET disabled = 0, role = 10 WHERE id = 'emdash-hello'").run();
+    expect(await hasUnlinkedTeamIdentity("hello@example.com", "person-ba", db)).toBe(false);
+  });
+});
+
 describe("site wiring (source-level)", () => {
   const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
   test("middleware fills locals.viewer; resolver skips BA while flag off", () => {
@@ -422,10 +595,11 @@ describe("site wiring (source-level)", () => {
     expect(middleware).toContain("resolveViewer");
     expect(middleware).toContain(".viewer = viewer");
     const siteIdentity = src("src/lib/identity.ts");
-    expect(siteIdentity).toContain("memberAuthEnabled");
+    // Kontrak I: flag behaviour is member-auth-spike.test.ts;
+    // personId/effectiveRole shape is resolveViewer behaviour in
+    // manage-viewer-gate.test.ts. Only the BA session lookup wiring
+    // (no behaviour door without a Workers env) stays a lock.
     expect(siteIdentity).toContain("getSession");
-    expect(siteIdentity).toContain("personId");
-    expect(siteIdentity).toContain("effectiveRole");
     expect(src("src/env.d.ts")).toContain("viewer?: MemberViewer");
   });
 });

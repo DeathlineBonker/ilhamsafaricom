@@ -104,7 +104,9 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, conf
     const confirms: Record<string, { title: string; body: string; confirmLabel: string; danger?: boolean }> = {
       "mark-paid": {
         title: "Mark paid?",
-        body: `Confirm payment received for ${money(order)}${order.proof_url ? " and proof checked" : ""}? This fulfills the product and emails the buyer a receipt.`,
+        body: order.method === "unselected"
+          ? `The buyer never chose a payment method. Only confirm if you verified a transfer of ${money(order)} in the bank account yourself. This fulfills the product and emails the buyer a receipt.`
+          : `Confirm payment received for ${money(order)}${order.proof_url ? " and proof checked" : ""}? This fulfills the product and emails the buyer a receipt.`,
         confirmLabel: "Mark paid",
       },
       "reject-proof": {
@@ -208,7 +210,8 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, conf
           {busy === "check" ? "Checking…" : "Check payments"}
         </button></div>
       <p className="cm-muted">
-        Buyers pay by bank transfer — one method, exact total with a unique code.
+        One central cashier for every seller. Buyers pay by bank transfer —
+        one method, exact total with a unique code.
         Mark paid, reject proof, cancel and retry are team actions; refund is
         owner-only and the money is always sent back manually.
       </p>
@@ -258,11 +261,18 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, conf
               {o.fulfillment_error ? ` · ${o.fulfillment_error}` : ""}
               {o.proof_url && <>{" · "}<a href={o.proof_url} target="_blank" rel="noreferrer">View proof</a></>}
             </p>
+            {(o.status === "pending" || o.status === "expired")
+              && o.method === "unselected" && (
+              <p className="cm-muted">
+                Method not chosen — mark paid only if you verified the
+                transfer in the bank account (late-transfer recovery).
+              </p>)}
             <div className="cm-actions">
-              {(o.status === "pending" || o.status === "expired") && o.method !== "unselected" &&
+              {(o.status === "pending" || o.status === "expired") &&
                 <button type="button" disabled={!!busy}
                   onClick={() => void act("mark-paid", o)}>
-                  {o.status === "expired" ? "Mark paid (recovery)" : "Mark paid"}
+                  {o.status === "expired" || o.method === "unselected"
+                    ? "Mark paid (recovery)" : "Mark paid"}
                 </button>}
               {o.proof_url && (o.status === "pending" || o.status === "expired") &&
                 <button type="button" className="cm-ghost" disabled={!!busy}

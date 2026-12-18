@@ -33,13 +33,20 @@ interface Props {
 const { orderId, guestToken = "", user = null, origin, signInHref } = Astro.props;
 
 let order: Order | null = orderId ? await getOrder(orderId).catch(() => null) : null;
-let authorized = !!order && !!user &&
-  (order.user_id === user.id || isPaymentTeam(user));
-if (order && !authorized && guestToken) {
+// Render authorization and select authorization are the same buyer
+// door (Stage 2 §3.3): the buyer who owns the order, or this order's
+// guest token. Payment team may VIEW any order, but a team preview
+// never auto-selects a method on the buyer's behalf — selectOrderMethod
+// would (rightly) refuse it, and that refusal must not render as a
+// broken buyer page.
+let buyerAuthorized = !!order && !!user && order.user_id === user.id;
+if (order && !buyerAuthorized && guestToken) {
   // Token verified against the order's stored hash by payment itself,
   // never trusted from the URL alone.
-  authorized = await verifyGuestToken(order, guestToken).catch(() => false);
+  buyerAuthorized = await verifyGuestToken(order, guestToken).catch(() => false);
 }
+const teamPreview = !!order && !!user && !buyerAuthorized && isPaymentTeam(user);
+const authorized = buyerAuthorized || teamPreview;
 const settings = authorized && order ? await buyerPaymentSettings().catch(() => null) : null;
 const methods: PaymentMethod[] = settings ? availableMethods(
   { bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured },
@@ -56,12 +63,34 @@ const bank = settings
 // (>1 methods) or an honest refresh note, never a wrong total. When a
 // second method really goes live, methods.length > 1 and the picker
 // below returns as a real choice.
-if (authorized && order?.status === "pending" && !order.proof_url
+let autoSelectError = "";
+if (buyerAuthorized && order?.status === "pending" && !order.proof_url
     && order.method === "unselected" && methods.length === 1) {
   try {
     order = (await selectOrderMethod(order.id, user?.id ?? null, methods[0].id,
       origin, "", { guestToken })).order;
-  } catch { /* team preview / allocation race: handled in the template */ }
+  } catch (e) {
+    // Stage 2 §3.3: auto-select failure is shown with its human cause
+    // + a retry button below — never swallowed into a dead
+    // "refresh" page. Unknown errors stay generic on screen and are
+    // logged server-side with the order id.
+    const known = [
+      "Bank account is not configured yet. Contact the admin before paying.",
+      "Bank transfer is currently disabled. Contact the admin before paying.",
+      "That payment method is not available yet. Pick another method.",
+      "Could not allocate a unique payment amount. Try again shortly.",
+      "Proof already submitted — the admin is checking it. Do not pay again.",
+      "This order is not awaiting payment.",
+    ];
+    const msg = e instanceof Error ? e.message : "";
+    if (known.includes(msg)) autoSelectError = msg;
+    else {
+      console.error("[payment] PayPage auto-select failed", JSON.stringify({
+        order_id: order.id, error: msg || String(e),
+      }));
+      autoSelectError = "Payment instructions could not be prepared. Do not transfer yet — try again.";
+    }
+  }
 }
 const view: Order | null = authorized ? order : null;
 
@@ -255,10 +284,19 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
               </>
             )}
             {view.method === "unselected" && methods.length === 1 && (
-              <p class="chk-error">Payment instructions unavailable — refresh. Do not transfer yet.</p>
+              teamPreview
+                ? <p class="chk-note">Buyer has not chosen a payment method yet.</p>
+                : <>
+                    <p class="chk-error" role="alert">{autoSelectError
+                      || "Payment instructions unavailable. Do not transfer yet."}</p>
+                    <button type="button" class="chk-btn" id="chk-retry-select"
+                      data-method={methods[0].id}>Try again</button>
+                  </>
             )}
             {view.method === "unselected" && methods.length === 0 && (
-              <p class="chk-error">No payment method available yet. Do not transfer yet.</p>
+              <p class="chk-error" role="alert">{bank.configured
+                ? "Bank transfer is currently disabled. Do not transfer yet — contact the admin."
+                : "Bank account is not configured yet. Do not transfer yet — contact the admin."}</p>
             )}
             {view.method !== "unselected" && methods.length > 1 && (
               <details class="chk-change">
@@ -422,6 +460,22 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
       status.textContent = error ?? "Could not prepare payment. Try again shortly.";
     } catch { status.textContent = "Could not prepare payment. Try again shortly."; }
     selectBtn.disabled = false;
+  });
+  // Auto-select retry (Stage 2 §3.3): same select-method door the
+  // picker uses; failure keeps its human cause on screen.
+  const retryBtn = document.getElementById("chk-retry-select") as HTMLButtonElement | null;
+  retryBtn?.addEventListener("click", async () => {
+    if (!box || !status) return;
+    retryBtn.disabled = true; status.textContent = "Preparing payment…";
+    try {
+      const { ok, error } = await post({
+        action: "select-method", order_id: box.dataset.order,
+        method: retryBtn.dataset.method,
+      });
+      if (ok) { location.reload(); return; }
+      status.textContent = error ?? "Could not prepare payment. Try again shortly.";
+    } catch { status.textContent = "Could not prepare payment. Try again shortly."; }
+    retryBtn.disabled = false;
   });
   const checkBtn = document.getElementById("chk-check") as HTMLButtonElement | null;
   checkBtn?.addEventListener("click", async () => {
