@@ -50,11 +50,11 @@ async function freshDb(withBaTables = true) {
   await ensureSchema(db);
   if (withBaTables)
     raw.exec(readFileSync(`${ROOT}migrations/0001_member_auth_ba_tables.sql`, "utf8"));
-  const member = (userId: string, email: string, _staffRole = 0) =>
+  const member = (userId: string, email: string, _staffRole = 0, status = "active") =>
     raw.query(`INSERT INTO community_memberships
       (id, community_id, user_id, email, status, joined_at)
-      VALUES (?, 'sdq', ?, ?, 'active', ?)`)
-      .run(`sdq:${userId}`, userId, email, now());
+      VALUES (?, 'sdq', ?, ?, ?, ?)`)
+      .run(`sdq:${userId}`, userId, email, status, now());
   const setOwner = (personId: string) =>
     raw.query("UPDATE community SET owner_user_id = ? WHERE id = 'sdq'").run(personId);
   const baSession = (id: string, baUserId: string) => {
@@ -140,7 +140,7 @@ describe("owner conflict surface (§3.2)", () => {
   test("ambiguous refusals listed, routine noise excluded", async () => {
     const { raw, db, member } = await freshDb();
     member("emdash-a", "dup@example.com");
-    member("emdash-b", "dup@example.com");
+    member("emdash-b", "dup@example.com", 10, "left"); // v41: twin non-aktif
     member("emdash-staff", "staff@example.com", 20);
     // Kontrak D: staff-ness is the LIVE EmDash role, never the
     // staff_role mirror — give emdash-staff a live users row.

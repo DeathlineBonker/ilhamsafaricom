@@ -20,6 +20,10 @@ import {
   personIdForBetterAuth, personIdForEmDash, provisionExistingEmDashLinks,
   resolvePerson,
 } from "../src/identity";
+import {
+  assertActivatableEmail, joinCommunity, reactivateIfLeft,
+  type MembershipGateResult,
+} from "../src/store";
 import { canPaymentDesk, canPaymentRefund, isModeratorActor } from "../src/admin-team";
 import { isOwnerPerson } from "../src/capability";
 import { manageRoleLabel } from "../src/manage-nav";
@@ -37,8 +41,15 @@ function d1(db: any): D1DatabaseLike {
           const r = db.query(query).run(...binds);
           return { meta: { changes: r.changes } };
         },
+        __exec: () => db.query(query).run(...binds),
       };
       return stmt;
+    },
+    // D1 batch = one transaction, all-or-nothing (Stage 9 slice 1).
+    batch: async (statements: any[]) => {
+      const runAll = db.transaction(() =>
+        statements.map((s) => ({ meta: { changes: s.__exec().changes } })));
+      return runAll();
     },
   };
 }
@@ -77,9 +88,9 @@ const gateStub = async () => ({
 }) as any;
 
 describe("schema v38 identity + mcp token tables", () => {
-  test("links + auth audit + mcp token tables exist, version stamped 40", async () => {
+  test("links + auth audit + mcp token tables exist, version stamped 41", async () => {
     const { raw } = await freshDb();
-    expect(SCHEMA_VERSION).toBe(40);
+    expect(SCHEMA_VERSION).toBe(41);
     const tables = (raw.query(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'community_%'",
     ).all() as any[]).map((r) => r.name);
@@ -89,7 +100,7 @@ describe("schema v38 identity + mcp token tables", () => {
     const version = raw.query(
       "SELECT value FROM community_schema_meta WHERE key = 'schema_version'",
     ).get() as any;
-    expect(version.value).toBe("40");
+    expect(version.value).toBe("41");
   });
 });
 
@@ -140,7 +151,9 @@ describe("verified-email auto-link (§4.2/§4.3/§4.4)", () => {
   test("unverified, ambiguous, and no-candidate never auto-link", async () => {
     const { db, member, auditEvents } = await freshDb();
     member("emdash-a", "dup@example.com");
-    member("emdash-b", "DUP@example.com");
+    // v41: two ACTIVE rows per email are impossible now; ambiguity
+    // survives via a non-active twin (left/banned/pending).
+    member("emdash-b", "DUP@example.com", 10, "left");
     expect(await linkBetterAuthVerifiedEmail(
       { id: "ba-u", email: "dup@example.com", emailVerified: false }, db))
       .toEqual({ linked: false, reason: "unverified-email" });
@@ -434,7 +447,7 @@ describe("Stage 2 §3.2: ceremony menyatukan dua person bermembership", () => {
     const ba = await ensureBetterAuthPerson(
       { id: "ba-owner", email: "owner@example.com", emailVerified: true }, db);
     expect(ba.personId).not.toBe("emdash-owner"); // email saja tidak mengangkat
-    member(ba.personId, "owner@example.com", 10);
+    member(ba.personId, "", 10); // pre-ceremony shadow row (v41)
     raw.query(`UPDATE community_memberships
       SET tier = 'premium', tier_expires_at = '2027-01-01T00:00:00Z',
           points_total = 40 WHERE user_id = ?`).run(ba.personId);
@@ -494,7 +507,7 @@ describe("Stage 2 §3.2: ceremony menyatukan dua person bermembership", () => {
     await provisionExistingEmDashLinks(db);
     const ba = await ensureBetterAuthPerson(
       { id: "ba-hello", email: "hello@example.com", emailVerified: true }, db);
-    member(ba.personId, "hello@example.com", 10);
+    member(ba.personId, "", 10); // pre-ceremony shadow row (v41)
     raw.query("UPDATE community_memberships SET tier = 'vip' WHERE user_id = ?")
       .run(ba.personId);
 
@@ -527,7 +540,7 @@ describe("Stage 2 §3.2: ceremony menyatukan dua person bermembership", () => {
     await provisionExistingEmDashLinks(db);
     const ba = await ensureBetterAuthPerson(
       { id: "ba-owner", email: "owner@example.com", emailVerified: true }, db);
-    member(ba.personId, "owner@example.com", 10);
+    member(ba.personId, "", 10); // pre-ceremony shadow row (v41)
     const linked = await ownerApprovedLink({
       actorPersonId: "emdash-owner", personId: "emdash-owner",
       provider: "better-auth", providerUserId: "ba-owner",
@@ -586,6 +599,185 @@ describe("Stage 2 §3.2: ceremony menyatukan dua person bermembership", () => {
     expect(await hasUnlinkedTeamIdentity("hello@example.com", "person-ba", db)).toBe(false);
     raw.query("UPDATE users SET disabled = 0, role = 10 WHERE id = 'emdash-hello'").run();
     expect(await hasUnlinkedTeamIdentity("hello@example.com", "person-ba", db)).toBe(false);
+  });
+});
+
+describe("Stage 9 slice 1: satu email, satu membership aktif (v41)", () => {
+  const openGate = (owner: string | null = null): MembershipGateResult => ({
+    status: null, blocked: false,
+    snapshot: {
+      visibility: "public", join_mode: "open", owner_user_id: owner,
+      status: null, ban_kind: null, profile_avatar: null, has_profile: 0,
+    },
+  });
+
+  test("index menolak aktif kedua se-email (beda kapital), email kosong + non-aktif sah", async () => {
+    const { raw, member } = await freshDb();
+    const idx = raw.query(
+      `SELECT sql FROM sqlite_master WHERE type = 'index'
+        AND name = 'idx_community_memberships_one_active_email'`).get() as any;
+    expect(idx?.sql).toContain("lower(email)");
+    expect(idx?.sql).toContain("status = 'active'");
+    member("person-a", "Sama@Example.com");
+    expect(() => member("person-b", "sama@example.COM")).toThrow();
+    member("person-c", ""); // shadow rows never collide
+    member("person-d", "");
+    member("person-e", "sama@example.com", 10, "left"); // history stays legal
+    member("person-f", "sama@example.com", 10, "banned");
+    member("person-g", "sama@example.com", 10, "merged");
+  });
+
+  test("migrasi v41: dedupe dulu, approval lama drop, index lahir, versi 41", async () => {
+    const { raw, db, member, setOwner } = await freshDb();
+    // Recreate the pre-v41 world: no index, duplicate actives,
+    // the old approval table, schema_version back at 40.
+    raw.query("DROP INDEX idx_community_memberships_one_active_email").run();
+    raw.query(`CREATE TABLE community_mcp_approval_requests
+      (id TEXT PRIMARY KEY, status TEXT)`).run();
+    member("emdash-owner", "owner@example.com", 50);
+    member("ba-person", "Owner@Example.com", 10);
+    setOwner("emdash-owner");
+    raw.query(
+      "UPDATE community_schema_meta SET value = '40' WHERE key = 'schema_version'").run();
+    __resetSchemaReadyForTests();
+    await ensureSchema(db);
+    const rows = raw.query(
+      "SELECT user_id, status FROM community_memberships ORDER BY user_id").all() as any[];
+    expect(rows).toEqual([
+      { user_id: "ba-person", status: "merged" },
+      { user_id: "emdash-owner", status: "active" }, // owner survives
+    ]);
+    expect(raw.query(
+      `SELECT name FROM sqlite_master
+        WHERE name = 'community_mcp_approval_requests'`).get()).toBeNull();
+    expect(raw.query(
+      `SELECT name FROM sqlite_master WHERE type = 'index'
+        AND name = 'idx_community_memberships_one_active_email'`).get()).not.toBeNull();
+    expect((raw.query(
+      "SELECT value FROM community_schema_meta WHERE key = 'schema_version'")
+      .get() as any).value).toBe("41");
+  });
+
+  test("sign-in email owner pre-ceremony: member biasa shadow, tanpa hak owner, ceremony menyatukan", async () => {
+    const { raw, db, member, emdashUser, setOwner } = await freshDb();
+    emdashUser("emdash-owner", "owner@example.com", 50);
+    member("emdash-owner", "owner@example.com", 50);
+    setOwner("emdash-owner");
+    await provisionExistingEmDashLinks(db);
+    const ba = await ensureBetterAuthPerson(
+      { id: "ba-owner", email: "owner@example.com", emailVerified: true }, db);
+    expect(ba.personId).not.toBe("emdash-owner");
+    // The real join door, not a fixture insert.
+    const status = await joinCommunity("sdq",
+      { id: ba.personId, email: "Owner@Example.com", name: "Owner", role: 10 },
+      {}, openGate("emdash-owner"), db);
+    expect(status).toBe("active"); // masuk sebagai member biasa
+    const shadow = raw.query(
+      "SELECT email, status, tier FROM community_memberships WHERE user_id = ?")
+      .get(ba.personId) as any;
+    expect(shadow).toMatchObject({ email: "", status: "active", tier: "standard" });
+    const before = await resolvePerson(
+      { baUser: { id: "ba-owner", email: "owner@example.com" } }, db);
+    expect(before?.staff).toBeNull(); // hak owner tidak bocor dari email
+    expect(before?.effectiveRole).toBe(10);
+    // Ceremony: satu kartu aktif, badge Owner (ulang bukti PR #259
+    // di atas pagar baru).
+    const linked = await linkBothSessions({
+      emdashUser: { id: "emdash-owner", email: "owner@example.com", role: 50 },
+      baUser: { id: "ba-owner", email: "owner@example.com" },
+    }, db);
+    expect(linked.personId).toBe("emdash-owner");
+    const alive = raw.query(
+      "SELECT user_id, email FROM community_memberships WHERE status = 'active'")
+      .all() as any[];
+    expect(alive).toEqual([{ user_id: "emdash-owner", email: "owner@example.com" }]);
+    const viewer = await resolvePerson(
+      { baUser: { id: "ba-owner", email: "owner@example.com" } }, db);
+    expect(viewer?.staff).toEqual({ emdashUserId: "emdash-owner", role: 50 });
+    expect(manageRoleLabel({
+      userId: viewer!.personId, role: viewer!.effectiveRole, isOwner: true,
+      moderatorCategories: [], categoryLabels: [],
+    } as any)).toBe("Owner");
+  });
+
+  test("ban-escape tertutup: email banned ditolak di pintu join, merge tetap banned", async () => {
+    const { raw, db, member, emdashUser, setOwner } = await freshDb();
+    emdashUser("emdash-staff", "staff@example.com", 30);
+    member("emdash-staff", "staff@example.com", 30, "banned");
+    setOwner("emdash-staff");
+    await provisionExistingEmDashLinks(db);
+    const ba = await ensureBetterAuthPerson(
+      { id: "ba-staff", email: "staff@example.com", emailVerified: true }, db);
+    // Staff candidate refused by email-link; join door must not
+    // mint a fresh active shadow around the ban.
+    const status = await joinCommunity("sdq",
+      { id: ba.personId, email: "staff@example.com", role: 10 },
+      {}, openGate("emdash-staff"), db);
+    expect(status).toBe("banned");
+    expect(raw.query(
+      "SELECT COUNT(*) AS n FROM community_memberships WHERE user_id = ?")
+      .get(ba.personId)).toMatchObject({ n: 0 });
+    // Ceremony after that: ban survives the merge.
+    await linkBothSessions({
+      emdashUser: { id: "emdash-staff", email: "staff@example.com", role: 30 },
+      baUser: { id: "ba-staff", email: "staff@example.com" },
+    }, db);
+    expect((raw.query(
+      "SELECT status FROM community_memberships WHERE user_id = 'emdash-staff'")
+      .get() as any).status).toBe("banned");
+  });
+
+  test("merge crash di tengah (sumber sudah merged, link belum pindah) rerun bersih", async () => {
+    const { raw, db, member, emdashUser, setOwner } = await freshDb();
+    emdashUser("emdash-owner", "owner@example.com", 50);
+    member("emdash-owner", "owner@example.com", 50, "left");
+    setOwner("emdash-owner");
+    await provisionExistingEmDashLinks(db);
+    const ba = await ensureBetterAuthPerson(
+      { id: "ba-owner", email: "owner@example.com", emailVerified: true }, db);
+    member(ba.personId, "", 10);
+    raw.query(`UPDATE community_memberships
+      SET tier = 'vip', points_total = 99, status = 'merged'
+      WHERE user_id = ?`).run(ba.personId); // crash point simulated
+    const linked = await linkBothSessions({
+      emdashUser: { id: "emdash-owner", email: "owner@example.com", role: 50 },
+      baUser: { id: "ba-owner", email: "owner@example.com" },
+    }, db);
+    expect(linked.personId).toBe("emdash-owner");
+    const row = raw.query(
+      `SELECT status, tier, points_total FROM community_memberships
+        WHERE user_id = 'emdash-owner'`).get() as any;
+    // Active-ness + plan + counters survive the interrupted merge.
+    expect(row).toMatchObject({ status: "active", tier: "vip", points_total: 99 });
+    expect(await personIdForBetterAuth("ba-owner", db)).toBe("emdash-owner");
+  });
+
+  test("reactivateIfLeft: sah tanpa kembaran, ditolak jujur bila aktif/banned se-email", async () => {
+    const { raw, db, member } = await freshDb();
+    member("person-left", "left@example.com", 10, "left");
+    expect(await reactivateIfLeft("person-left", db)).toBe(true);
+    expect((raw.query(
+      "SELECT status FROM community_memberships WHERE user_id = 'person-left'")
+      .get() as any).status).toBe("active");
+    member("person-left2", "twin@example.com", 10, "left");
+    member("person-active", "Twin@Example.com", 10, "active");
+    expect(await reactivateIfLeft("person-left2", db)).toBe(false);
+    expect((raw.query(
+      "SELECT status FROM community_memberships WHERE user_id = 'person-left2'")
+      .get() as any).status).toBe("left");
+    member("person-left3", "ban-twin@example.com", 10, "left");
+    member("person-banned", "ban-twin@example.com", 10, "banned");
+    expect(await reactivateIfLeft("person-left3", db)).toBe(false);
+  });
+
+  test("assertActivatableEmail: unban shadow ditolak bila kembaran aktif/banned", async () => {
+    const { db, member } = await freshDb();
+    member("person-shadow", "", 10, "banned"); // blank email: no clash
+    await expect(assertActivatableEmail(db, "sdq", "person-shadow", "")).resolves.toBeUndefined();
+    member("person-banned2", "dup@example.com", 10, "banned");
+    member("person-active2", "dup@example.com", 10, "active");
+    await expect(assertActivatableEmail(db, "sdq", "person-banned2", "dup@example.com"))
+      .rejects.toThrow(/already uses this email/);
   });
 });
 
