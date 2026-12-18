@@ -2,6 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { onPageLoad } from "../src/page-init";
+import { isTabPath, PendingNav, TabHtmlCache } from "../src/tab-nav";
 
 const read = (p: string) => readFileSync(p, "utf8");
 
@@ -58,12 +59,12 @@ describe("LT-17 onPageLoad behaviour", () => {
 // Absence locks (Kontrak I allowlist): the boundaries that must
 // stay dead/full-reload, and the manual systems LT-17 replaced.
 describe("LT-17 boundaries stay full-reload", () => {
-  test("prefetch never site-wide; exactly 8 tabs marked", () => {
+  test("prefetch never site-wide; hover link-prefetch stays dead", () => {
     expect(read("astro.config.mjs")).not.toContain("prefetchAll: true");
     const layout = read("src/layouts/CommunityLayout.astro");
-    expect(layout.match(/data-astro-prefetch="hover"/g)?.length).toBe(8);
-    // manual tab intent prefetch (body discarded) is gone
-    expect(layout).not.toContain("Tab prefetch on intent only");
+    // <link rel=prefetch> cannot serve no-store member pages to
+    // the router; tab-nav.ts idle-warms into memory instead.
+    expect(layout).not.toContain('data-astro-prefetch="hover"');
   });
 
   test("auth/pay/marketing never mount the router", () => {
@@ -78,4 +79,77 @@ describe("LT-17 boundaries stay full-reload", () => {
     expect(read("src/components/community/ShareButton.astro"))
       .not.toContain('querySelectorAll("[data-share]").forEach');
   });
+});
+
+// LT-17 tab-nav behaviour: cache single-flight/TTL/redirect rules,
+// pending block, exact tab paths. The browser wiring (capture
+// click, before-preparation loader) is source-locked below.
+describe("LT-17 tab HTML cache", () => {
+  const res = (url: string, html = "<html>ok</html>", ok = true) => ({
+    ok, url,
+    headers: { get: () => "text/html; charset=utf-8" },
+    text: async () => html,
+  });
+
+  test("warm is single-flight and fresh hits skip fetch", async () => {
+    let calls = 0;
+    const cache = new TabHtmlCache(async (url) => { calls++; return res(url); });
+    const url = "https://x.test/community/sdq/classroom";
+    const [a, b] = await Promise.all([cache.warm(url), cache.warm(url)]);
+    expect(calls).toBe(1);
+    expect(a?.html).toContain("ok");
+    expect(b?.html).toContain("ok");
+    expect(cache.fresh(url)).toContain("ok");
+    await cache.warm(url);
+    expect(calls).toBe(1);
+  });
+
+  test("TTL expiry and invalidation drop entries", async () => {
+    let now = 0;
+    const cache = new TabHtmlCache(async (url) => res(url), () => now, 30_000);
+    const url = "https://x.test/community/sdq/plans";
+    await cache.warm(url);
+    now = 29_999;
+    expect(cache.fresh(url)).not.toBeNull();
+    now = 30_000;
+    expect(cache.fresh(url)).toBeNull();
+    await cache.warm(url);
+    cache.invalidateAll();
+    expect(cache.fresh(url)).toBeNull();
+  });
+
+  test("redirected or failed HTML is returned once, never cached", async () => {
+    const cache = new TabHtmlCache(async () =>
+      res("https://x.test/community/sdq/about"));
+    const got = await cache.warm("https://x.test/community/sdq/classroom");
+    expect(got?.finalUrl).toBe("/community/sdq/about");
+    expect(cache.fresh("https://x.test/community/sdq/classroom")).toBeNull();
+    const dead = new TabHtmlCache(async () => { throw new Error("down"); });
+    expect(await dead.warm("https://x.test/community/sdq/plans")).toBeNull();
+  });
+});
+
+describe("LT-17 pending + tab paths", () => {
+  test("second tab click blocked until clear; begin moves target", () => {
+    const pending = new PendingNav();
+    expect(pending.blocksTabClick()).toBe(false);
+    pending.begin("https://x.test/community/sdq/classroom");
+    expect(pending.blocksTabClick()).toBe(true);
+    pending.begin("https://x.test/community/sdq/search?q=a");
+    expect(pending.pending).toContain("/search");
+    pending.clear();
+    expect(pending.blocksTabClick()).toBe(false);
+  });
+
+  test("only the 8 exact tab paths are cacheable tabs", () => {
+    const base = "/community/sdq";
+    for (const suffix of ["", "/classroom", "/calendar", "/members",
+      "/quests", "/leaderboard", "/about", "/plans"])
+      expect(isTabPath(base + suffix, base)).toBe(true);
+    for (const path of ["/community/sdq/manage", "/community/sdq/checkout",
+      "/community/sdq/feed/abc", "/community/sdq/classroom/course-1",
+      "/community/other/plans", "/"])
+      expect(isTabPath(path, base)).toBe(false);
+  });
+
 });

@@ -1,6 +1,6 @@
 // The one door to community data (data layer B: plugin-owned D1 tables).
 // Astro pages and plugin routes both go through here; no SQL anywhere else.
-import { COMMUNITY_ID } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_SLUG } from "./constants";
 import { canRoleNumber } from "./capability";
 import { autoJoinAllowed, avatarUrlFromIdentity, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate } from "./rules";
 import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
@@ -59,6 +59,15 @@ export function chunkBinds<T>(items: T[], size = BIND_CHUNK): T[][] {
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
   return out;
 }
+/** LT-17: shared-cache part for the community row on the page
+ *  render path (page-context, 60s). Every door below that writes
+ *  the row purges it, so owner changes land immediately; TTL is
+ *  only the backstop for out-of-band edits. Write/API paths keep
+ *  reading getCommunityBySlug fresh. */
+export function communityCachePart(slug: string = COMMUNITY_SLUG): string {
+  return `community:${slug}`;
+}
+
 export async function getCommunityBySlug(slug: string): Promise<Community | null> {
   const db = await getDb();
   const community = await db
@@ -258,6 +267,7 @@ export async function claimOwnerIfUnset(
   await db.prepare(
     "UPDATE community SET owner_user_id = ? WHERE id = ? AND owner_user_id IS NULL",
   ).bind(user.id, communityId).run();
+  await purgeShared([communityCachePart()]).catch(() => {});
 }
 
 /** The only membership creator: sign-in auto-join for a public,
@@ -448,7 +458,7 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
   const after = await getSummary();
   // Owner changed community settings: derived shared parts (quota
   // benefit lines, rail, join price) purge now, TTL is backstop.
-  await purgeShared(["plan-benefits", "rail", "join-price"]).catch(() => {});
+  await purgeShared(["plan-benefits", "rail", "join-price", communityCachePart()]).catch(() => {});
   const changed = Object.entries(update)
     .filter(([k, v]) => k !== "reason" && k !== "description_pt" && v !== undefined && String(before[k] ?? "") !== String(v))
     .map(([k, v]) => `${k}: ${String(before[k] ?? "")} -> ${String(v)}`);
@@ -629,6 +639,7 @@ export async function transferOwnership(
      WHERE id = ? AND ${ownerUserIdSql("community.id")} = ?`,
   ).bind(newOwnerId, new Date().toISOString(), COMMUNITY_ID, ownerId).run() as { meta?: { changes?: number } };
   if (!res.meta?.changes) return { ok: false, error: "Ownership changed concurrently; try again" };
+  await purgeShared([communityCachePart()]).catch(() => {});
   await audit(actorId, "community.transfer-owner", newOwnerId);
   void import("./email").then(async (m) => {
     await m.notifyMemberMandatory({ userId: newOwnerId, kind: "ownership_received",
@@ -840,6 +851,7 @@ export async function applySettingConfirmation(token: string, actor: string): Pr
   if (!sets.length) return null;
   await db.prepare(`UPDATE community SET ${sets.join(", ")}, updated_at = ? WHERE id = ?`)
     .bind(...binds, new Date().toISOString(), COMMUNITY_ID).run();
+  await purgeShared([communityCachePart()]).catch(() => {});
   await audit(actor, "settings.confirmation_applied", JSON.stringify(pending.changes));
   return pending.changes;
 }

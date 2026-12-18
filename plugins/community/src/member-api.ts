@@ -18,15 +18,31 @@ export type CommunityApiPath =
   | "/api/community/manage/tiers"
   | "/api/community/manage/events";
 
-export function api(path: CommunityApiPath, init: ApiInit = {}): Promise<Response> {
-  return apiFetch(path, init);
+// LT-17: tab HTML is cached in memory (tab-nav.ts, 30s). Every
+// successful member mutation through this one door drops that
+// cache, so leaving and returning to a tab never replays the
+// pre-mutation page (new post, RSVP, quest submit, settings…).
+// Reads never invalidate; failed mutations change nothing.
+function invalidateTabCache(init: ApiInit, ok: boolean): void {
+  const method = (init.method ?? "GET").toUpperCase();
+  if (!ok || method === "GET" || method === "HEAD") return;
+  if (typeof document !== "undefined")
+    document.dispatchEvent(new Event("cm:tab-cache-invalidate"));
+}
+
+export async function api(path: CommunityApiPath, init: ApiInit = {}): Promise<Response> {
+  const res = await apiFetch(path, init);
+  invalidateTabCache(init, res.ok);
+  return res;
 }
 
 /** Envelope-parsed member call: {ok,status,data,error}, never throws. */
-export function memberJson<T>(
+export async function memberJson<T>(
   path: CommunityApiPath, init: ApiInit = {}, fallback?: string,
 ): Promise<ApiResult<T>> {
-  return apiJson<T>(path, init, fallback);
+  const result = await apiJson<T>(path, init, fallback);
+  invalidateTabCache(init, result.ok);
+  return result;
 }
 
 /** Feed action shorthand: POST /api/community/feed, null on network

@@ -50,7 +50,14 @@ import {
   type Community,
 } from "./rules";
 import { cacheControlFor } from "./seo";
-import { getCommunityBySlug, type ViewerBundle } from "./store";
+import {
+  communityCachePart,
+  getCommunityBySlug,
+  makeDefer,
+  viewerBundle,
+  type ViewerBundle,
+} from "./store";
+import { sharedCached } from "./shared-cache";
 import { gateContext, type GateContext } from "./tiers";
 
 export type PageAccess = "public" | "public-redirect" | "inside" | "none";
@@ -151,7 +158,31 @@ export async function communityPageContext(
     // before touching community (same contract as every redirect).
     return { ...base, response: null, redirect: opts.earlyRedirect,
       community: null as unknown as Community };
-  const community = await getCommunityBySlug(slugParam ?? COMMUNITY_SLUG);
+  // LT-17: the community row is identical for every viewer and
+  // was one serial D1 round-trip at the head of every tab render.
+  // Shared-cache it 60s on the render path only (in-isolate memo
+  // in front of KV); every store door that writes the row purges
+  // the part, and write/API paths still read it fresh. A missing
+  // row is never cached (setup must land the moment it exists),
+  // so the loader throws a sentinel instead of returning null.
+  const slug = slugParam ?? COMMUNITY_SLUG;
+  let community: Community | null;
+  try {
+    community = await sharedCached(
+      communityCachePart(slug),
+      async () => {
+        const row = await getCommunityBySlug(slug);
+        if (!row) throw new Error("community-missing");
+        return row;
+      },
+      undefined,
+      { ttlSeconds: 60, waitUntil: makeDefer(locals) },
+    );
+  } catch (err) {
+    if (!(err instanceof Error) || err.message !== "community-missing")
+      throw err;
+    community = null;
+  }
   if (!community)
     return fail(
       opts.slug === "fallback"
@@ -192,6 +223,16 @@ export async function communityPageContext(
     if (redirect) return done(redirect);
   }
 
+  // LT-17: bundle is a read-only membership projection; start it
+  // alongside the snapshot instead of after it (one serial D1
+  // round-trip saved per member render). It is only consumed
+  // after the access/afterSnapshot decisions below, and validated
+  // against the snapshot: auto-join/owner-claim inside the
+  // snapshot changes status/is_owner, which a pre-snapshot bundle
+  // cannot see — on mismatch it is refetched fresh (bypassing the
+  // request memo, which holds the speculative result).
+  const bundlePromise =
+    opts.bundle === false || !user ? null : viewerBundleFor(locals);
   const snapshot =
     opts.snapshot === false
       ? null
@@ -233,8 +274,12 @@ export async function communityPageContext(
     if (redirect) return done(redirect, decided);
   }
 
-  const bundle =
-    opts.bundle === false ? null : await viewerBundleFor(locals);
+  let bundle = bundlePromise ? await bundlePromise : null;
+  if (
+    bundle && user && snapshot &&
+    (bundle.status !== memberStatus || (bundle.is_owner === 1) !== isOwner)
+  )
+    bundle = await viewerBundle(user.id).catch(() => bundle);
   const gateCtx =
     opts.gate === false
       ? emptyGate()
