@@ -50,13 +50,13 @@ describe("manage page viewer gate (Tahap 4 §3.2)", () => {
     });
     expect(sub).toMatchObject({ personId: "emdash-2", effectiveRole: 10, staff: null });
     expect(await resolveViewer(req, {})).toBeNull();
-    // viewerUser keeps legacy email/name/avatar as fallback fields.
+    // viewerUser never mixes the EmDash session's fields into the
+    // member viewer (mismatch = member identity only).
     expect(viewerUser({
       viewer: { personId: "p1", email: null, name: null, avatarUrl: null, member: null, staff: null, effectiveRole: 20 } as never,
       user: { id: "legacy", email: "l@example.com", name: "L", role: 50, avatarUrl: "https://x.test/a.png" },
     })).toEqual({
-      id: "p1", email: "l@example.com", name: "L", role: 20,
-      avatarUrl: "https://x.test/a.png",
+      id: "p1", email: "", name: "", role: 20, avatarUrl: null,
     });
   });
 

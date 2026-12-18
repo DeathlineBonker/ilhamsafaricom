@@ -1,7 +1,7 @@
 // Manage site door (Better Auth B2): POST /api/community/manage/<route>
 // for all 15 registry routes, so BA-only staff / assigned moderators
 // (no EmDash session) can use Manage. The EmDash plugin door
-// registers the 13 registry routes with a pluginPermission; identity
+// (the EmDash plugin host registers no Manage routes; identity
 // + payment-desk are website-only (reasons in the registry).
 // Registry + dispatch + authorization: plugins/community/src/manage-routes.ts.
 //

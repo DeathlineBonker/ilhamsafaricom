@@ -81,7 +81,7 @@ describe("stage5: attribution survives the 30-minute intent", () => {
     expect(decideLanding({ role: 10, status: "active", intent }))
       .toBe("/community/sdq");
     expect(decideLanding({ role: 50, status: "active", intent }))
-      .toBe("/_emdash/admin");
+      .toBe("/community/sdq/manage");
   });
 });
 

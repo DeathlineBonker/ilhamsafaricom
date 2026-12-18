@@ -77,12 +77,14 @@ export async function signOutBothDoors(opts: {
   // Both doors are attempted even if the first fails — close what
   // can be closed, then report honestly if either stayed open.
   let failed = false;
-  if (opts.memberSession) {
-    try {
-      if (!closed(await doFetch("/api/auth/sign-out", { method: "POST", body: "{}" })))
-        failed = true;
-    } catch { failed = true; }
-  }
+  // Always attempt the member door: sign-out with no member session
+  // succeeds, and a viewer that failed to render must not leave the
+  // member session alive behind a "signed out" redirect.
+  void opts.memberSession;
+  try {
+    if (!closed(await doFetch("/api/auth/sign-out", { method: "POST", body: "{}" })))
+      failed = true;
+  } catch { failed = true; }
   try {
     if (!closed(await doFetch("/_emdash/api/auth/logout?redirect=/", { method: "POST" })))
       failed = true;

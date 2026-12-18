@@ -85,41 +85,10 @@ const pipelineTransport = (ctx: any) => async (msg: { to: string; subject: strin
   return { messageId: takeLastDeliveryMessageId(msg.to, msg.subject) };
 };
 
-/** Manage handlers + route list live in ONE place (manage-routes.ts
- *  registry, Kontrak H §3b): this EmDash-admin door registers the
- *  registry routes that carry a pluginPermission; identity and
- *  payment-desk are website-only for the reasons written in the
- *  registry. Input is validated once in dispatch — no second zod
- *  schema at this door. The host permission can only narrow the
- *  registry base gate, never widen who reaches a handler. */
-const manageRoute = (route: string) => async (ctx: any) => {
-  const { handleManageRoute } = await import("./manage-routes");
-  return handleManageRoute(
-    route,
-    ctx.input ?? {},
-    {
-      id: String(ctx.user?.id ?? ""),
-      role: ctx.user?.role ?? 0,
-      email: ctx.user?.email ?? null,
-    },
-    {
-      // Absent ctx.email = email unavailable; the dispatch fails
-      // the email paths with the same message this door used to.
-      sendEmail: ctx.email ? pipelineTransport(ctx) : undefined,
-      url: typeof ctx.url === "function" ? (path) => ctx.url(path) : undefined,
-    },
-  );
-};
-
-const managePluginRoutes = () => Object.fromEntries(
-  (Object.entries(MANAGE_ROUTE_REGISTRY) as [string, ManageRouteDef][])
-    .filter(([, def]) => def.pluginPermission)
-    .map(([route, def]) => [route, {
-      permission: def.pluginPermission,
-      request: { body: "json" },
-      handler: manageRoute(route),
-    }]),
-);
+/** Manage has ONE door: the site route /api/community/manage/<route>
+ *  (member-door identity + trusted link). The EmDash plugin host
+ *  registers no Manage routes: an EmDash session alone must not
+ *  grant Manage rights (contract codebase-valid-copyable Tahap 2). */
 
 const sweepLoud = async (name: string, run: () => Promise<unknown>) => {
   try {
@@ -193,7 +162,6 @@ export function createPlugin() {
       },
     },
     routes: {
-      ...managePluginRoutes(),
       // MCP tools: member read (Contract 1) + Stages 1-3 writes
       // (member/staff/owner-sensitive). One thin private route per
       // tool under mcp/<tool>; see src/mcp/tools.ts. Adding tools

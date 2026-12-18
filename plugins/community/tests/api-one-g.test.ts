@@ -75,13 +75,13 @@ describe("sign-out closes both doors, honest on failure", () => {
     await signOutBothDoors({ memberSession: true, fetchFn: fake({}, calls) });
     expect(calls).toEqual(["/api/auth/sign-out", "/_emdash/api/auth/logout?redirect=/"]);
   });
-  test("no member session: team door only; 401 = already closed", async () => {
+  test("no member session: both doors attempted; 401 = already closed", async () => {
     const calls: string[] = [];
     await signOutBothDoors({
       memberSession: false,
-      fetchFn: fake({ "/_emdash/api/auth/logout?redirect=/": 401 }, calls),
+      fetchFn: fake({ "/api/auth/sign-out": 401, "/_emdash/api/auth/logout?redirect=/": 401 }, calls),
     });
-    expect(calls).toEqual(["/_emdash/api/auth/logout?redirect=/"]);
+    expect(calls).toEqual(["/api/auth/sign-out", "/_emdash/api/auth/logout?redirect=/"]);
   });
   test("member failure still attempts team, then throws (no fake redirect)", async () => {
     const calls: string[] = [];

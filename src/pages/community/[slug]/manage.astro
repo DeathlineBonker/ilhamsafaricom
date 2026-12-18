@@ -79,9 +79,21 @@ const roleLabel = manageRoleLabel({
       </p>
       <ol>
         <li>Sign in to the team door (EmDash admin) in this same browser, with the same email.</li>
-        <li>Open Manage again — it will open through your team identity.</li>
-        <li>In Overview, under “Team access link”, press “Link my team access”.</li>
+        <li>Come back to this page and press the button below.</li>
       </ol>
+      <button type="button" id="link-team-access" style="min-height:44px;padding:0 20px;border-radius:999px;cursor:pointer">Link my team access</button>
+      <p id="link-team-result" role="alert"></p>
+      <script>
+        import { apiJson } from "../../../lib/api";
+        document.getElementById("link-team-access")?.addEventListener("click", async () => {
+          const out = await apiJson("/api/community/manage/identity", {
+            method: "POST", body: JSON.stringify({ action: "link-my-team-access" }),
+          });
+          const el = document.getElementById("link-team-result");
+          if (out.ok) { window.location.href = window.location.pathname; return; }
+          if (el) el.textContent = out.error || "Linking failed. Sign in to the team door in this browser first, then try again.";
+        });
+      </script>
       <p>After that, your member sign-in alone opens Manage. If your two accounts use different emails, ask the owner to approve the link.</p>
     </section>
   ) : (
