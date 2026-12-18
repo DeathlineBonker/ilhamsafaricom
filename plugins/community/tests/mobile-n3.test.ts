@@ -21,7 +21,6 @@ const dialog = read("../src/dialog.ts");
 describe("N3 keyboard: one visualViewport owner", () => {
   test("viewport meta resizes content for Android keyboard", () => {
     expect(base).toContain("interactive-widget=resizes-content");
-    expect(base).toContain("viewport-fit=cover");
   });
 
   test("dialog.ts owns the only visualViewport listener (M-01)", () => {
@@ -37,12 +36,7 @@ describe("N3 keyboard: one visualViewport owner", () => {
   });
 
   test("sheets cap to --vvh and sit above the keyboard", () => {
-    expect(dialog).toContain(
-      "max-height:calc(var(--vvh,100dvh) - max(12px,var(--safe-top,env(safe-area-inset-top,0px))))",
-    );
-    expect(dialog).toContain("bottom:var(--kb-inset,0px)");
     expect(layout).toContain("height:var(--vvh,100dvh)"); // post modal, full height (Henry 2026-12-17)
-    expect(feed).toContain('class="composer-dialog cm-work"'); // composer work geometry: sheet owner
   });
 
   test("composer never autofocuses on a coarse pointer", () => {

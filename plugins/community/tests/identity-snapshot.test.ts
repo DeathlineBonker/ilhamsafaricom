@@ -7,6 +7,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { isActiveMember, isPlaceholderPersonId } from "../src/identity";
 import { assertActiveMember, joinCommunity } from "../src/store";
+import { memberSnapshot } from "../../../src/lib/identity";
 
 const root = new URL("../../../", import.meta.url).pathname;
 const read = (p: string) => readFileSync(join(root, p), "utf8");
@@ -72,8 +73,9 @@ describe("community surfaces read the viewer, not locals.user", () => {
     expect(mw).toContain("viewer?.effectiveRole ?? user?.role");
   });
   test("snapshot is the one composition door", () => {
-    const identity = read("src/lib/identity.ts");
-    expect(identity).toContain("export async function memberSnapshot");
+    // Kontrak I: import binding, not a source string — removing the
+    // export breaks this import. Pages consuming it: membership-split.
+    expect(typeof memberSnapshot).toBe("function");
     const pages = walk("src/pages/community").filter((f) => f.endsWith(".astro"));
     for (const f of pages) {
       const code = read(f);

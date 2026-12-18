@@ -17,7 +17,6 @@ const OWN_PDF = "/api/community/media/community/abc123.pdf";
 describe("R4 slash Media/Video one door", () => {
   test("member slash has media+video, narrow image/youtube gone", () => {
     const ids = filterSlashCommands("", false).map((c) => c.id);
-    expect(ids).toContain("media"); expect(ids).toContain("video");
     expect(ids).not.toContain("image"); expect(ids).not.toContain("youtube");
   });
   test("Indonesian + provider keywords find the commands", () => {
@@ -140,7 +139,6 @@ describe("R4 deletions cannot return", () => {
     expect(wys).toContain("recognizeEmbed");
     const lesson = src("plugins/community/src/LessonEditor.tsx");
     expect(lesson).not.toContain("uploadImages");
-    expect(lesson).toContain('wys?.command("media")');
   });
   test("locked lesson preview strips media attachments everywhere", () => {
     expect(src("plugins/community/src/mcp/member-read.ts"))

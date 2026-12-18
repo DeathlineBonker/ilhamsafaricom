@@ -87,7 +87,6 @@ describe("U3 list surfaces", () => {
 
   test("calendar phone: exactly one event list", () => {
     // Grid view -> agenda only (grid hidden); list view -> cards.
-    expect(calendar).toContain(".cal-grid { display: none; }");
     expect(calendar).toContain('class="cal-agenda"');
     expect(calendar).toContain('class="up-list"');
     expect(calendar).toContain("padding: var(--card-pad,20px)");

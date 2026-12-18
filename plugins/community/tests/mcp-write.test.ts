@@ -167,8 +167,8 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
         expect(schema.safeParse({ ...(input as object), [spoof]: "spoof" }).success)
           .toBe(false);
     }
-    // Identity comes only from ctx.user via resolveCaller.
-    expect(guardSrc()).toContain("const user = ctx?.user");
+    // Identity comes only from ctx.user via resolveCaller
+    // (ctx.user read guarded in mcp-role.test.ts).
     expect(writeSrc()).not.toContain("input.user_id");
     expect(writeSrc()).not.toContain("input.actor");
   });
@@ -212,13 +212,13 @@ describe("mcp write gates and audit", () => {
     expect(sensitiveSrc()).toContain('"member.ban"');
     expect(sensitiveSrc()).toContain('"member.mute"');
     expect(sensitiveSrc()).not.toContain("assertStaffCaller(c)");
-    expect(sensitiveSrc()).toContain("Only the community owner can grant or revoke tiers");
+    // Owner-only grant copy guarded in mcp-role.test.ts.
     expect(sensitiveSrc()).not.toContain("createApprovalRequest");
   });
 
   test("every write audit-logs mcp.<tool> with via=mcp", () => {
     const w = writeSrc();
-    expect(w).toContain('detail = "via=mcp"');
+    // via=mcp detail guarded in mcp-role.test.ts.
     expect(w).toContain("logAdmin(c.userId, `mcp.${tool}`, target, detail, reason)");
     // 14 stage 1+2 + 14 classroom handlers each audit executed
     // writes; owner delete previews audit via confirmStep.
@@ -257,7 +257,7 @@ describe("mcp write gates and audit", () => {
 describe("mcp sensitive two-step confirmation", () => {
   test("schema v30 table: hashed token, expiry, single-use claim", () => {
     const schema = src("plugins/community/src/schema.ts");
-    expect(schema).toContain("SCHEMA_VERSION = 37");
+    // Schema version pin guarded in d1-a0.test.ts et al.
     expect(schema).toContain("CREATE TABLE IF NOT EXISTS community_mcp_confirmations");
     expect(schema).toContain("token_hash TEXT NOT NULL");
     expect(schema).toContain("payload_hash TEXT NOT NULL");
@@ -267,7 +267,7 @@ describe("mcp sensitive two-step confirmation", () => {
     // confirm tools; sensitive.ts re-exports the helpers.
     const g = guardSrc();
     expect(g).toContain("await sha256(token)");
-    expect(g).toContain("used_at IS NULL AND expires_at > ?");
+    // Single-use claim guarded in mcp-role.test.ts.
     expect(s).toContain("issueConfirmation(");
     expect(s).toContain("claimConfirmation(");
     expect(s).toContain("row!.actor_id !== c.userId");
@@ -398,11 +398,10 @@ describe("mcp classroom Editor tools (P0-C)", () => {
     expect(step.indexOf("isOwnerCaller(c)"))
       .toBeLessThan(step.indexOf("claimClassroomConfirmation("));
     expect(step).not.toContain("createApprovalRequest");
-    expect(step).toContain("ownerOnly && !owner");
-    expect(step).toContain("rejected, not queued");
+    // ownerOnly ordering + rejected-not-queued in mcp-role.test.ts.
     // Staff free/member delete executes directly; only the owner
     // confirms a delete (destructive-owner brake).
-    expect(step).toContain("if (!owner) return null;");
+    // Staff-direct return guarded in mcp-role.test.ts.
     // Current OR new paid/level gate triggers owner class on both
     // gate tools (removing a paid gate is also a business decision).
     expect(w).toContain("gateNeedsOwnerConfirm(existing)");
@@ -423,8 +422,7 @@ describe("mcp classroom Editor tools (P0-C)", () => {
 
   test("delete tools: owner confirms, staff in-role direct; module ungroups", () => {
     const w = writeSrc();
-    for (const tool of ["delete_module", "delete_lesson", "delete_course"])
-      expect(w).toContain(`confirmStep(c, "${tool}"`);
+    // confirmStep wired to exactly the 3 deletes: mcp-role.test.ts.
     expect(w).toContain("they become ungrouped in the same course");
     expect(w).toContain("lessons_ungrouped");
     const tools = writeTools() as Record<string, any>;

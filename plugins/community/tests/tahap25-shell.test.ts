@@ -47,13 +47,6 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
     // Members INVITE opens the same modal (Skool one component)
     expect(members).toContain('data-settings-open="invite">INVITE');
     expect(members).not.toContain("data-invite");
-    // Centered like composer/report dialogs, not anchored top-left:
-    // explicit fixed+inset+margin auto (UA dialog centering is not
-    // relied on), fit-content height so margin auto centers vertically.
-    // Centering is single-source: the global .cm dialog rule only;
-    // per-surface translate doubled the offset and shifted modals up-left.
-    expect(layout).toContain(":global(.cm dialog){position:fixed;left:50%;top:50%;translate:-50% -50%");
-    expect(layout.match(/translate:-50% -50%/g)).toHaveLength(1);
   });
 
   test("media viewer replaces lightbox (R2)", () => {

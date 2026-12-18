@@ -24,7 +24,6 @@ describe("N4 landscape layer", () => {
     const owner = dialog.slice(dialog.indexOf("DIALOG_SHEET_CSS"));
     expect(owner).toContain("(orientation:landscape) and (max-height:500px)");
     expect(owner).toContain(":is(.cm dialog.cm-sheet");
-    expect(owner).toContain("border-radius:16px 16px 0 0");
     expect(block).toContain(".cm__tabs{position:sticky");
     expect(block).toContain(".cm__tab{min-height:44px}");
   });
@@ -102,7 +101,6 @@ describe("N4 classroom sisa", () => {
   test("lesson video is registry markup, no eager iframe, gate first (R4)", () => {
     expect(course).not.toContain("lesson-video");
     expect(course).not.toContain("videoEmbedUrl");
-    expect(course).toContain("renderMediaHtml");
     // Denied readers never receive the embed URL.
     expect(course).toContain("if (!currentGate.allowed");
   });

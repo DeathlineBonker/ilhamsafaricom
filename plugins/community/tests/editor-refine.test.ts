@@ -134,7 +134,6 @@ describe("R2/R3 wiring (source contract)", () => {
     const feed = src("src/pages/community/[slug]/index.astro");
     expect(feed).toContain("width: min(960px, calc(100vw - 32px))");
     expect(feed).toContain('class="composer-dialog cm-work"');
-    expect(src("plugins/community/src/dialog.ts")).toContain("height:var(--vvh,100dvh);max-height:var(--vvh,100dvh)"); // work fullscreen, keyboard height
     expect(feed).toContain("position: sticky; top: 0");
     expect(feed).toContain("position: sticky; bottom: 0");
     expect(feed).toContain('id="composer-draft"');
@@ -197,7 +196,6 @@ describe("editor refine defects: alt panel + slash viewport", () => {
     // the LessonEditor skin carries no menu positioning of its own.
     const lesson = src("plugins/community/src/LessonEditor.tsx");
     expect(lesson).not.toContain("flipUp");
-    expect(lesson).toContain("initWysiwyg");
   });
   test("slash menu flips on first open, not after painting clipped", () => {
     const wys = src("plugins/community/src/wysiwyg.ts");

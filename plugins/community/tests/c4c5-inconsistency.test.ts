@@ -131,9 +131,10 @@ describe("comments FTS retired and dropped (D6 v33)", () => {
     await ensureSchema(d1(raw));
     const after = names();
     expect(after).toEqual([]);
-    const schema = src("plugins/community/src/schema.ts");
-    expect(schema).not.toContain("CREATE VIRTUAL TABLE IF NOT EXISTS community_comments_fts");
-    expect(schema).toContain("DROP TABLE IF EXISTS community_comments_fts");
+    // Kontrak I: the legacy-drop behaviour above (names() == [])
+    // replaces the positive DROP string lock; absence stays.
+    expect(src("plugins/community/src/schema.ts"))
+      .not.toContain("CREATE VIRTUAL TABLE IF NOT EXISTS community_comments_fts");
   });
 });
 

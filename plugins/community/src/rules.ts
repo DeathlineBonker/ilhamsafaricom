@@ -272,7 +272,7 @@ export const editPostSchema = z.object({
 
 // Rich-text capture/render rules live in richtext.ts (pure, client-safe);
 // re-exported here so existing imports keep working.
-export { extractYouTubeIds, isEmbedLine, linkify, postDisplay, richExcerpt, splitFirstLineTitle, youtubeIdFromUrl } from "./richtext";
+export { linkify, postDisplay } from "./richtext";
 
 // One comment length limit for create AND edit (C7: edit was 2,000).
 export const COMMENT_MAX_CHARS = 5000;

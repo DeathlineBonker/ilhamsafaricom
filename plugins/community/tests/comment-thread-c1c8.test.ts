@@ -5,6 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { COMMENT_MAX_CHARS, createCommentSchema } from "../src/rules";
+import { COMMENTS_PAGE } from "../src/feed";
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 const thread = read("../../../src/components/community/CommentThread.astro")
@@ -86,7 +87,7 @@ describe("C2 slim action row, rest in ⋯ menu", () => {
   test("like count 0 hidden, aria-pressed from liked_by_me", () => {
     expect(thread).toContain("hidden={c.like_count === 0}");
     expect(thread).toContain("hidden={r.like_count === 0}");
-    expect(thread).toContain('aria-pressed={c.liked_by_me === 1 ? "true" : "false"}');
+    // aria-pressed paint for both levels guarded in M1.4 below.
     expect(feed).toContain("AS liked_by_me");
     expect(feed).toContain("lk.target_type = 'comment'");
   });
@@ -120,8 +121,7 @@ describe("C3 reply-to-reply with @mention + correct notification", () => {
 
 describe("C4 composer roomy + aligned", () => {
   test("icon send 44, avatar 28, editor 48 exact, stretch row", () => {
-    expect(thread).toContain('aria-label="Send comment"');
-    expect(thread).toContain("grid-template-columns: 28px minmax(0, 1fr) 44px");
+    // Send label + composer grid guarded in mobile-n3.test.ts.
     expect(thread).toContain("align-items: stretch");
     expect(thread).toContain("--control-h: 48px");
     expect(thread).toContain("height: var(--control-h); min-height: var(--control-h)");
@@ -146,7 +146,7 @@ describe("C5 collapse replies", () => {
 
 describe("C6 pagination plumbing + honest total", () => {
   test("page size 20, totalComments from server, header shows total", () => {
-    expect(feed).toContain("export const COMMENTS_PAGE = 20");
+    expect(COMMENTS_PAGE).toBe(20);
     expect(feed).toContain("totalComments");
     expect(postModal).toContain("totalComments={commentPage.totalComments}");
     expect(thread).toContain("data-total-comments={totalComments}");
