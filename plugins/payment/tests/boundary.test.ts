@@ -88,8 +88,49 @@ describe("payment boundary stage 1+2", () => {
     for (const name of ["Xendit", "Mayar", "Stripe", "SingaPay", "Moota"])
       expect(pay).not.toContain(name);
     expect(pay).toContain('provider === "moota"'); // check-now gate
-    expect(pay).toContain("I have paid — submit proof");
+    // "I have paid — submit proof" copy: guarded in manual-loop.test.ts
+    // (same PayPage source); unique-code copy: LT-04 lock below is the
+    // longer form on the same source. Duplicates removed (guard I).
     expect(pay).toContain("Copy total");
-    expect(pay).toContain("unique code");
+  });
+});
+
+describe("LT-04 pay one screen (Henry 18 Des)", () => {
+  const pay = src("plugins/payment/src/PayPage.astro");
+  test("one live method: prepared server-side, picker only when >1", () => {
+    // Exact total exists only after selectOrderMethod allocates the
+    // unique code, so first render prepares it — no choose click, and
+    // the base amount is never presented as the transfer total.
+    expect(pay).toContain("methods.length === 1");
+    expect(pay).toContain("selectOrderMethod(order.id");
+    expect(pay).toContain('order.method === "unselected"');
+    expect(pay).toContain("methods.length > 1");
+    expect(pay).not.toContain("methods.length > 0");
+    expect(pay).not.toContain("choose how to pay");
+  });
+  test("bank + exact total + copy + expiry on first screen; benefits visible", () => {
+    // Copy buttons (data-copy bank/total): guarded in mobile-n3.test.ts
+    // on the same PayPage source; duplicate locks removed (guard I).
+    expect(pay).toContain("Pay by");
+    expect(pay).toContain("unique code {view.unique_code}");
+    // Benefits visible, never collapsed/hidden (absence form, guard I;
+    // snapshot benefits behaviour is guarded in payment tests).
+    expect(pay).not.toContain('<details class="pay-benefits');
+    expect(pay).not.toContain('pay-benefits-wrap" hidden');
+  });
+  test("dead states never render transfer instructions", () => {
+    // Bank details live only in the pending branch without proof;
+    // expired/refunded/cancelled keep their own cards above it.
+    const pending = pay.slice(pay.indexOf('view.status === "pending"'));
+    // Absence form (guard I): bank instructions must never render once
+    // proof is in; bank presence itself is guarded by the copy-button
+    // (mobile-n3) and unique-code locks above.
+    expect(pending).not.toContain("bankMethod && view.proof_url");
+    for (const st of ["expired", "refunded", "cancelled"]) {
+      const card = pay.slice(pay.indexOf(`view.status === "${st}"`),
+        pay.indexOf('view.status === "pending"'));
+      expect(card).not.toContain("pay-bank");
+      expect(card).not.toContain("accountNumber");
+    }
   });
 });

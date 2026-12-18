@@ -55,7 +55,7 @@ const { title, community, memberCount, isMember: isMemberProp, role = 0, activeT
 // Better Auth cutover: shell identity is the resolved viewer
 // (personId + effectiveRole), EmDash session is only a fallback.
 // Without this a member-door sign-in rendered as a visitor:
-// Sign in persona, JOIN GROUP rail, no account menu.
+// Sign in persona/rail CTA, no account menu.
 const identity = Astro.locals.viewer;
 const shellUser = viewerUser(Astro.locals);
 const personId = shellUser?.id ?? null;
@@ -241,7 +241,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
               </a>
             )}
             {showUpgrade && <a class="cm__upgrade cm__upgrade--member" href={viewerTier === "premium" ? checkoutPath("vip") : `${base}/plans`}>{upgradeLabel}</a>}
-            {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={shellUser ? `${base}/join` : personaHref}>{hasLeft ? "REJOIN GROUP" : joinPrice ? `JOIN GROUP · ${joinPrice}` : "JOIN GROUP"}</a>}
+            {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={shellUser ? `${base}/join` : personaHref}>{hasLeft ? "REJOIN GROUP" : !shellUser ? joinPrice ? `Sign in · ${joinPrice}` : "Sign in" : joinPrice ? `JOIN GROUP · ${joinPrice}` : "JOIN GROUP"}</a>}
             {isMember && !showUpgrade && <button type="button" class="cm__upgrade" data-settings-open="invite">INVITE MEMBERS</button>}
             {isMember && <button type="button" class="cm__settings-btn" data-settings-open="invite">SETTINGS</button>}
             </div>
@@ -264,7 +264,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     {showJoinBar && (
     <div class="cm__join-bar">
       {joinPrice && <span class="cm__join-bar-text">{joinPrice}</span>}
-      <a class="cm__join-bar-btn" href={shellUser ? `${base}/join` : personaHref}>{hasLeft ? "REJOIN GROUP" : "JOIN GROUP"}</a>
+      <a class="cm__join-bar-btn" href={shellUser ? `${base}/join` : personaHref}>{hasLeft ? "REJOIN GROUP" : shellUser ? "JOIN GROUP" : "Sign in"}</a>
     </div>
     )}
     {isMember && (
@@ -891,12 +891,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__grid--full { grid-template-columns: minmax(0, 1fr); }
   @media (max-width: 1024px) {
     .cm__grid { grid-template-columns: minmax(0, 1fr); }
-    /* M1 single column: main first, rail below (DOM order). The
-       rail SETTINGS button duplicates INVITE (same dialog), so it
-       is hidden here; settings stays in the account menu. */
+    /* M1 single column: main first, rail below (DOM order).
+       LT-02 (Henry 2026-12-18): rail complete like desktop at
+       every width -- cover, board, SETTINGS all stay. */
     .cm__rail{position:static}
-    .cm__rail .cm__settings-btn{display:none}
-    .cm__rail .cm__cover,.cm__rail .cm__board{display:none}
     /* Focus pages (post detail) read fullscreen-ish on mobile: no rail below. */
     .cm__grid--focus .cm__rail { display: none; }
   }
@@ -991,7 +989,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm__card-body{padding:16px}
   }
 
-  /* Responsive contract: tablet rail strip, global tap targets.
+  /* Responsive contract: tablet single column, global tap targets.
      Slotted page content does not carry this layout's Astro scope id,
      so cross-surface rules must be :global() under .cm. */
   :global(.rich-table-wrap){overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch;margin:12px 0}
@@ -1000,13 +998,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm__grid{grid-template-columns:minmax(0,1fr);gap:20px}
     .cm__grid--focus .cm__rail{display:none}
     .cm__rail{position:static}
-    .cm__rail .cm__cover,.cm__rail .cm__board,.cm__rail .cm__avatars,.cm__rail .cm__card-desc{display:none}
-    .cm__card-body{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 18px}
-    .cm__card-name{font-size:16px}
-    .cm__card-url{display:none}
-    .cm__stats-row{margin:0}
-    .cm__upgrade{margin:0 0 0 auto;padding:10px 22px;min-height:44px;display:inline-flex;align-items:center;box-sizing:border-box;width:auto}
-    button.cm__upgrade{width:auto}
   }
   @media (max-width:640px){
     /* Header: identity shrinks/truncates, actions never wrap or clip. */
@@ -1092,15 +1083,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   @media (max-width:360px){.cm{--gutter:12px;--card-pad:12px}}
   :global(.cm .cm-pill:not(.cm-root *)::after){content:"";position:absolute;inset:-2px 0}
   .cm__bell-item a{min-height:var(--control-h-sm,44px);box-sizing:border-box}
-  @media (max-width:640px){
-    /* U1 rail phone compact: header already carries identity, so the
-       rail below the feed is one strip -- stats + the one CTA. Cover,
-       board and SETTINGS were already hidden <=1024. */
-    .cm__rail .cm__card-name,.cm__rail .cm__card-url,.cm__rail .cm__card-desc,.cm__rail .cm__avatars{display:none}
-    .cm__rail .cm__card-body{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:var(--card-pad)}
-    .cm__rail .cm__stats-row{margin:0}
-    .cm__rail .cm__upgrade{flex:1 1 160px;margin:0;min-height:var(--control-h)}
-  }
   :global(.cm .cm-btn:not(.cm-root *)){display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:var(--control-h-sm,44px);padding:9px 18px;border:0;border-radius:var(--radius-btn,8px);background:var(--color-brand);color:var(--color-on-brand);font:inherit;font-weight:650;text-decoration:none;cursor:pointer;box-sizing:border-box}
   :global(.cm .cm-btn:not(.cm-root *):disabled){opacity:.55;cursor:not-allowed}
   :global(.cm .cm-btn:not(.cm-root *):focus-visible),:global(.cm .cm-input:not(.cm-root *):focus-visible),:global(.cm .cm-pill:not(.cm-root *):focus-visible){outline:2px solid var(--color-brand);outline-offset:2px}
