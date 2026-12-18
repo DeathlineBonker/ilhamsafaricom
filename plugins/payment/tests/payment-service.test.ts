@@ -803,3 +803,40 @@ describe("P6 legacy schema migration", () => {
     configurePaymentCore({ db, media });
   });
 });
+
+describe("Stage 3 kabari owner (LT-11)", () => {
+  test("onProofSubmitted dispatch + fallback alert + paid-alert", async () => {
+    const proofCalls: ConfirmedOrder[] = [];
+    registerSeller("stage3-shop", {
+      onPaid: async () => {},
+      onProofSubmitted: async (o) => { proofCalls.push(o); },
+      resolveAlertEmails: async () => ["owner@stage3.example"],
+      resolveAlertPath: () => "/manage#payment",
+    });
+    configurePaymentCore({ db, media, origin: "https://shop.example", alertEmails: [] });
+    const created: any = await createOrder({
+      seller: "stage3-shop",
+      product: { ref: "p1", title: "Stage3", amount: 10000 },
+      buyer: { email: "buyer@stage3.example", name: "Buyer" },
+      dedupeKey: "stage3-1", preselectMethod: "manual-bank",
+    } as any);
+    const up = await handlePaymentRequest(new Request("https://shop.example/api/payment", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "upload-proof", order_id: created.orderId,
+        guest_token: created.guestToken,
+        proof_base64: Buffer.from(PNG).toString("base64"), content_type: "image/png" }),
+    }));
+    expect(up.status).toBe(200);
+    expect(proofCalls.length).toBe(1);
+    let emails: any[] = await listOrderCashierEmails(created.orderId);
+    // Seller handler owns human alert: no double proof-alert email.
+    expect(emails.map((e) => e.kind)).not.toContain("proof-alert");
+    await adminMarkPaid(created.orderId, "owner");
+    emails = await listOrderCashierEmails(created.orderId);
+    const paidAlert = emails.find((e) => e.kind === "paid-alert");
+    expect(paidAlert?.recipient).toBe("owner@stage3.example");
+    expect(paidAlert?.html?.includes("/manage#payment")).toBe(true);
+    expect(emails.some((e) => e.kind === "paid")).toBe(true);
+    configurePaymentCore({ db, media, alertEmails: ["ops@example.com"] });
+  });
+});

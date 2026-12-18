@@ -9,7 +9,7 @@ import { escapeHtml, formatIdr, fullDateTime } from "./format";
 
 export type CashierEmailKind =
   | "order-created" | "proof-received" | "proof-alert" | "proof-rejected"
-  | "paid" | "refund" | "expiry-warning" | "expired" | "cancelled"
+  | "paid" | "paid-alert" | "refund" | "expiry-warning" | "expired" | "cancelled"
   | "fulfillment-failed";
 
 export interface CashierOrderInfo {
@@ -107,7 +107,7 @@ const COPY: Record<CashierEmailKind, { subject: (t: string) => string; heading: 
     subject: (t) => `[Payment] Proof submitted — ${t}`,
     heading: "Transfer proof submitted",
     body: (o) => `Proof for ${formatIdr(o.total)} submitted (order ${o.id}${o.source_plugin ? `, seller ${o.source_plugin}` : ""}). Mark paid or reject it in Payment admin.`,
-    cta: "View order",
+    cta: "Open payment admin",
   },
   "proof-rejected": {
     subject: (t) => `Payment proof not accepted — ${t}`,
@@ -120,6 +120,12 @@ const COPY: Record<CashierEmailKind, { subject: (t: string) => string; heading: 
     heading: "Payment received",
     body: (o) => `Received ${formatIdr(o.total)}${o.paid_at ? ` on ${fullDateTime(o.paid_at)}` : ""}. This email is your receipt.`,
     cta: "View order",
+  },
+  "paid-alert": {
+    subject: (t) => `[Payment] Paid — ${t}`,
+    heading: "Order paid",
+    body: (o) => `Received ${formatIdr(o.total)} (order ${o.id}${o.source_plugin ? `, seller ${o.source_plugin}` : ""}).`,
+    cta: "Open payment admin",
   },
   refund: {
     subject: (t) => `Refund processed — ${t}`,

@@ -34,7 +34,7 @@ describe("money loop stage 2", () => {
     const e = src("plugins/community/src/email.ts");
     expect(e).not.toContain("notifyProofRejected");
     expect(e).not.toContain("notifyRefund");
-    expect(e).not.toContain("notifyPaymentProof");
+    // Stage 3 deviasi: admin_payments alert community hidup (LT-11).
     expect(e).not.toContain("sweepOrderAlerts");
     expect(e).not.toContain("payment_orders");
     expect(e).toContain("notifyPlanActive"); // product email stays

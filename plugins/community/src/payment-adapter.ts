@@ -465,12 +465,34 @@ export async function rejectCommunityProof(order: ConfirmedOrder): Promise<void>
  * community plugin activation (plugin.ts createPlugin). No route,
  * page or isolate registers handlers anywhere else.
  */
+export async function proofSubmittedCommunity(order: ConfirmedOrder): Promise<void> {
+  const eventKey = order.proof?.submittedAt ?? "";
+  const { staffRecipients, notifyAdminPaymentProof } = await import("./email");
+  const recipients = await staffRecipients();
+  const { notify } = await import("./notifications");
+  for (const r of recipients)
+    await notify(r.user_id, "system", "plan",
+      `Payment proof submitted — Rp${order.total.toLocaleString("id-ID")} waiting in Manage Payment`,
+      `${COMMUNITY_PATH}/manage#payment`,
+      { dedupeKey: `proof-submitted:${order.orderId}:${eventKey}` });
+  await notifyAdminPaymentProof({
+    orderId: order.orderId, totalIdr: order.total,
+    buyerName: order.buyerName || order.buyerEmail, eventKey,
+  });
+}
+
 export function registerCommunityPaymentHandler(): void {
   registerSeller(COMMUNITY_SOURCE_PLUGIN, {
     resolveOwnerId: async () => (await import("./store")).currentOwnerId(),
     onPaid: fulfillCommunityOrder,
     onRefund: refundCommunityOrder,
     onProofRejected: rejectCommunityProof,
+    onProofSubmitted: proofSubmittedCommunity,
+    resolveAlertEmails: async () => {
+      const { staffRecipients } = await import("./email");
+      return (await staffRecipients()).map((r) => r.email);
+    },
+    resolveAlertPath: () => `${COMMUNITY_PATH}/manage#payment`,
   });
 }
 

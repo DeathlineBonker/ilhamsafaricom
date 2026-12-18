@@ -489,6 +489,9 @@ export type ConfirmationHandler = (order: ConfirmedOrder, actor: string) => Prom
 const handlers = new Map<string, ConfirmationHandler>();
 const refundHandlers = new Map<string, ConfirmationHandler>();
 const rejectHandlers = new Map<string, ConfirmationHandler>();
+const proofSubmittedHandlers = new Map<string, ConfirmationHandler>();
+const alertEmailResolvers = new Map<string, () => Promise<string[]>>();
+const alertPathResolvers = new Map<string, () => string | null>();
 
 export interface SellerHandlers {
   /** Required. Idempotent: may be retried / race the original dispatch. */
@@ -500,6 +503,16 @@ export interface SellerHandlers {
    *  execute; rejection without it throws explicitly. Cashier email is
    *  sent by payment either way once rejection proceeds. */
   onProofRejected?: ConfirmationHandler;
+  /** Stage 3 (LT-11): proof landed — seller builds its own bell/inbox
+   *  notice (payment owns the event, seller owns its surface).
+   *  Best-effort: failure never undoes the stored proof. */
+  onProofSubmitted?: ConfirmationHandler;
+  /** Fallback cashier-alert recipients when alertEmails setting is
+   *  empty (owner/staff who can mark paid). Seller answers, payment
+   *  stays product-agnostic. */
+  resolveAlertEmails?: () => Promise<string[]>;
+  /** Seller desk path for alert CTA (never the buyer /pay page). */
+  resolveAlertPath?: () => string | null;
   /** Seller-declared true owner id (explicit, never role-derived).
    *  Payment stays product-agnostic: it asks, the seller answers. */
   resolveOwnerId?: () => Promise<string | null>;
@@ -524,12 +537,28 @@ export function registerSeller(seller: string, sellerHandlers: SellerHandlers): 
   if (sellerHandlers.onRefund) refundHandlers.set(id, sellerHandlers.onRefund);
   if (sellerHandlers.onProofRejected) rejectHandlers.set(id, sellerHandlers.onProofRejected);
   if (sellerHandlers.resolveOwnerId) ownerResolvers.set(id, sellerHandlers.resolveOwnerId);
+  if (sellerHandlers.onProofSubmitted) proofSubmittedHandlers.set(id, sellerHandlers.onProofSubmitted);
+  if (sellerHandlers.resolveAlertEmails) alertEmailResolvers.set(id, sellerHandlers.resolveAlertEmails);
+  if (sellerHandlers.resolveAlertPath) alertPathResolvers.set(id, sellerHandlers.resolveAlertPath);
 }
 export function hasSellerHandler(
   seller: string, kind: "onPaid" | "onRefund" | "onProofRejected",
 ): boolean {
   const map = kind === "onPaid" ? handlers : kind === "onRefund" ? refundHandlers : rejectHandlers;
   return map.has(seller);
+}
+export async function dispatchProofSubmitted(order: ConfirmedOrder, actor: string): Promise<boolean> {
+  const h = proofSubmittedHandlers.get(order.sourcePlugin);
+  if (!h) return false;
+  await h(order, actor);
+  return true;
+}
+export async function resolveSellerAlertEmails(seller: string): Promise<string[]> {
+  const r = alertEmailResolvers.get(seller);
+  return r ? (await r().catch(() => [])) : [];
+}
+export function resolveSellerAlertPath(seller: string): string | null {
+  try { return alertPathResolvers.get(seller)?.() ?? null; } catch { return null; }
 }
 export function registeredSellers(): string[] { return [...handlers.keys()]; }
 
