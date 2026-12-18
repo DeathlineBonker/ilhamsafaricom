@@ -6,6 +6,7 @@ import { COMMUNITY_PATH } from "../../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../../plugins/community/src/capability";
 import { listCourses } from "../../../../../plugins/community/src/classroom";
 import { gateLabel, resolveGate } from "../../../../../plugins/community/src/rules";
+import { checkoutPath } from "../../../../../plugins/community/src/intent";
 import { bodyExcerpt } from "../../../../../plugins/community/src/portable";
 import { countMembers } from "../../../../../plugins/community/src/store";
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "inside", gate: { overrides: true }, cache: "public", headers: Astro.response.headers });
@@ -25,8 +26,8 @@ const ctaFor = (i: number) => {
   const d = gates[i].denyReason;
   return d === "login" ? { label: "Sign in", href: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/classroom`)}` }
     : d === "join" ? { label: "Join community", href: `${COMMUNITY_PATH}/join` }
-    : d === "tier:premium" ? { label: "Upgrade to Premium", href: `${COMMUNITY_PATH}/plans` }
-    : d === "tier:vip" ? { label: "Upgrade to VIP", href: `${COMMUNITY_PATH}/plans` }
+    : d === "tier:premium" ? { label: "Upgrade to Premium", href: checkoutPath("premium") }
+    : d === "tier:vip" ? { label: "Upgrade to VIP", href: checkoutPath("vip") }
     : d ? { label: `Reach Level ${gates[i].gate.level}`, href: `${COMMUNITY_PATH}/leaderboard` }
     : null;
 };

@@ -17,7 +17,8 @@
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import {
   TIER_LABELS, dailyPrice, durationLabel, offerDailyPrice, planTransition,
-  planBenefitLines, requireExplicitDuration, soldPlanSlots, tierRank,
+  planBenefitLines, requireExplicitDuration, scheduledPaidPlan,
+  soldPlanSlots, tierRank,
   type OfferRow, type PlanTransition, type ResolvedPlan, type TierSlot,
 } from "./rules";
 import { assertActiveMember, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile } from "./store";
@@ -98,6 +99,70 @@ export async function previewCommunityOrder(
 
 /** Seller-side view of a created order: payment's receipt fields plus
  *  the product facts community itself declared (no payment row read). */
+/** Default period when an entry knows the tier but not the period
+ *  (gate CTA, sign-in intent): monthly first — the smallest
+ *  commitment — then annual, then lifetime. The buyer sees the
+ *  price+period on checkout//pay before paying and can switch on
+ *  Plans; an unpaid order simply expires. */
+export function defaultCheckoutOffer(offers: OfferRow[], slot: TierSlot): OfferRow | null {
+  const priced = offers.filter((o) => o.tier === slot && o.active === 1 && o.price_idr > 0);
+  const rank = (d: number | null) => d === 30 ? 0 : d === 365 ? 1 : d === null ? 2 : 3;
+  return [...priced].sort((a, b) =>
+    rank(a.duration_days) - rank(b.duration_days)
+    || (a.sort_order ?? 0) - (b.sort_order ?? 0)
+    || a.price_idr - b.price_idr)[0] ?? null;
+}
+
+export type CheckoutConfirmReason =
+  | "downgrade" | "scheduled-plan" | "material-credit"
+  | "retired" | "no-price" | "preview-rejected" | "already-active";
+
+/** A month of paid time converted or lost in an upgrade is material:
+ *  the member must see the conversion before paying. Below that the
+ *  upgrade/extend is simple and goes straight to /pay (Kontrak H
+ *  §3a.2/§9.4). */
+export const MATERIAL_CREDIT_DAYS = 30;
+
+/**
+ * THE server decision whether checkout needs its confirm page
+ * (Kontrak H §3a.2): the preview owns it, UI never guesses. Simple
+ * upgrade/extend = no confirm, CTA creates the order and lands on
+ * /pay where the buyer chooses a payment METHOD (never a gateway).
+ * Confirm only for a downgrade (timing choice), a scheduled paid
+ * plan in play, material credit conversion, a retired tier, no
+ * price, a preview the server rejects, or nothing to buy (noop).
+ */
+export function checkoutDecision(input: {
+  slot: TierSlot;
+  offer: OfferRow | null;
+  retired: boolean;
+  preview: CheckoutPreview | { error: string } | null;
+}): { needsConfirm: boolean; reasons: CheckoutConfirmReason[] } {
+  const reasons: CheckoutConfirmReason[] = [];
+  if (input.retired) reasons.push("retired");
+  if (!input.offer || input.offer.price_idr <= 0) reasons.push("no-price");
+  const preview = input.preview;
+  if (!preview || "error" in preview) {
+    if (preview) reasons.push("preview-rejected");
+    else if (!reasons.length) reasons.push("preview-rejected");
+    return { needsConfirm: true, reasons };
+  }
+  const { current, transition } = preview;
+  if (transition.action === "downgrade-scheduled"
+      || transition.action === "downgrade-immediate"
+      || tierRank(input.slot) < tierRank(current.tier))
+    reasons.push("downgrade");
+  if (scheduledPaidPlan(current)
+      || (transition.pending_tier && tierRank(transition.pending_tier) > 0))
+    reasons.push("scheduled-plan");
+  if (transition.credit_days > 0
+      && (transition.credit_days >= MATERIAL_CREDIT_DAYS
+        || transition.remaining_days - transition.credit_days >= MATERIAL_CREDIT_DAYS))
+    reasons.push("material-credit");
+  if (transition.action === "noop") reasons.push("already-active");
+  return { needsConfirm: reasons.length > 0, reasons };
+}
+
 export interface CommunityCreatedOrder {
   id: string;
   orderId: string;

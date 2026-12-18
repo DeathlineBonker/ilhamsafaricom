@@ -14,7 +14,7 @@ import {
 // public surface); these unit tests exercise the internals directly.
 import {
   adminMarkPaid, adminRefundOrder, adminRejectProof,
-  applyMutations, xenditInvoiceForOrder,
+  applyMutations, DORMANT_GATEWAYS,
 } from "../src/orders";
 import { dispatchProofReject, dispatchRefund } from "../src/api";
 import { hmacSha256Hex, matchMutations } from "../src/moota";
@@ -444,12 +444,12 @@ describe("P2/P5 lifecycle guards", () => {
       "UPDATE payment_orders SET provider_invoice_id = 'inv1', provider_invoice_url = 'https://x.example/inv1' WHERE id = ?",
     ).run(created.orderId);
     const row = await getOrder(created.orderId);
-    expect(await xenditInvoiceForOrder(row!, "https://shop.example"))
+    expect(await DORMANT_GATEWAYS.xendit.createLink(row!, "https://shop.example"))
       .toBe("https://x.example/inv1");
     db.raw.prepare("UPDATE payment_orders SET expires_at = ? WHERE id = ?")
       .run(new Date(Date.now() - 1000).toISOString(), created.orderId);
     const expiredRow = { ...(await getOrder(created.orderId))!, status: "pending" as const };
-    await expect(xenditInvoiceForOrder(expiredRow, "https://shop.example"))
+    await expect(DORMANT_GATEWAYS.xendit.createLink(expiredRow, "https://shop.example"))
       .rejects.toThrow(/expired/);
   });
 

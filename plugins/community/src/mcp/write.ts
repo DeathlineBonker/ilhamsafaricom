@@ -33,9 +33,6 @@ import {
   gateSetNeedsOwnerConfirm,
   isOwnerCaller, issueConfirmation, type Caller,
 } from "./guard";
-import {
-  approvalOwnerCaller, createApprovalRequest, registerApprovalExecutor,
-} from "./approval";
 import { adminCourse } from "./member-read";
 import { checkRateLimit, getEnv, type RateLimitKind } from "../ratelimit";
 
@@ -48,49 +45,37 @@ export async function auditMcp(
 
 const reasonOf = (input: any) => String(input?.reason ?? "");
 
-/** Caller objects minted by an approval executor (owner authority,
- *  bound to an owner-approved request in approval.ts). Object
- *  identity cannot be forged through JSON tool input, so confirmStep
- *  and staffGate can trust the mark: no second confirm token and no
- *  MCP write rate limit on the owner's Manage decision. */
-const approvedExecutionCallers = new WeakSet<Caller>();
-
 /** Access-gate authority mirrors the Manage routes: staff create
  *  content, but deciding who may access it (paid tier / level gate /
  *  read-only category / explicit free-public gate, gate.free) is an
  *  owner decision (Henry 2026-12-18 §9.1). Omitting gate_tier keeps
- *  the domain default and is not a gate decision. The owner
- *  proceeds; staff get an approval request for Manage instead of a
- *  rejection (approval.ts), and nothing executes until the owner
- *  approves the exact payload. Returns the pending result, or null
- *  to execute. */
-async function gateAuthorityStep(
-  c: Caller, tool: string, input: any, summary: string,
-): Promise<Record<string, unknown> | null> {
+ *  the domain default and is not a gate decision. Kontrak H §3d:
+ *  the agent acts as the person who connected it, inside that
+ *  person's role; outside the role it is REJECTED, never queued
+ *  for owner approval (the approval system is deleted). */
+async function assertGateAuthority(c: Caller, input: any): Promise<void> {
   const gate = input as {
     gate_tier?: string; gate_level?: number; gate_read_only?: boolean;
   };
   const explicitFree = gate.gate_tier === "free";
   const tierGate = gate.gate_tier && gate.gate_tier !== "free" && gate.gate_tier !== "member" && gate.gate_tier !== "standard";
   if (!tierGate && !explicitFree && !(gate.gate_level ?? 0) && !gate.gate_read_only)
-    return null;
-  if (approvedExecutionCallers.has(c)) return null;
+    return;
   const ownerId = await currentOwnerId();
   if (canRoleNumber(c.role, explicitFree ? "gate.free" : "business.decide", {
     isOwner: isOwnerPerson(c.userId, ownerId),
-  })) return null;
-  const request = await createApprovalRequest({
-    requestedBy: c.userId, action: tool, payload: input, summary,
-    reason: reasonOf(input),
-  });
-  await auditMcp(c, tool, `approval:${request.id}`, reasonOf(input),
-    "via=mcp approval_requested");
-  return {
-    ok: true, executed: false, requires_owner_approval: true,
-    approval_request_id: request.id, status: "pending",
-    summary, expires_at: request.expires_at,
-    next: "Owner must approve in Manage. Nothing has run yet; poll list_approval_requests for the outcome.",
-  };
+  })) return;
+  fail("FORBIDDEN",
+    "Only the community owner can set access gates. Your agent acts in your role and this is outside it, so it is rejected, not queued. Omit the gate to use the default, or ask the owner to run it with their own MCP connection.");
+}
+
+/** Owner-class (non-destructive) step: owner proceeds directly,
+ *  staff are rejected. No approval queue, no confirm token for
+ *  non-destructive actions (Kontrak H §3d). */
+async function assertOwnerClass(c: Caller, what: string): Promise<void> {
+  if (await isOwnerCaller(c)) return;
+  fail("FORBIDDEN",
+    `Only the community owner can ${what}. Your agent acts in your role and this is outside it, so it is rejected, not queued. Ask the owner to run it with their own MCP connection.`);
 }
 
 // Same burst brake as the web API (feed.ts route): write 30/min,
@@ -111,8 +96,6 @@ async function memberGate(c: Caller, ctx: any, kind: RateLimitKind = "write"): P
 
 async function staffGate(c: Caller, ctx: any): Promise<void> {
   assertStaffCaller(c);
-  // Owner-approved execution from Manage is not an MCP write burst.
-  if (approvedExecutionCallers.has(c)) return;
   assertWriteScope(ctx, "staff");
   await rateGate(c);
 }
@@ -121,7 +104,6 @@ async function staffGate(c: Caller, ctx: any): Promise<void> {
  *  capability as Manage; generic staff keep the other staff tools. */
 async function classroomGate(c: Caller, ctx: any): Promise<void> {
   await assertClassroomManagerCaller(c);
-  if (approvedExecutionCallers.has(c)) return;
   assertWriteScope(ctx, "staff");
   await rateGate(c);
 }
@@ -250,9 +232,7 @@ export const staffWriteHandlers = {
 
   async create_event(c: Caller, input: any, ctx: any) {
     await staffGate(c, ctx);
-    const preview = await gateAuthorityStep(c, "create_event", input,
-      `Create event "${input.title}" (${input.status ?? "draft"}) with gate ${input.gate_tier ?? "member"} level ${input.gate_level ?? 0}.`);
-    if (preview) return preview;
+    await assertGateAuthority(c, input);
     const { reason: _reason, ...fields } = input;
     const out = await createEvent({ status: "draft", ...fields } as never);
     await auditMcp(c, "create_event", `event:${out.id}`, reasonOf(input));
@@ -261,9 +241,7 @@ export const staffWriteHandlers = {
 
   async create_course(c: Caller, input: any, ctx: any) {
     await classroomGate(c, ctx);
-    const preview = await gateAuthorityStep(c, "create_course", input,
-      `Create course "${input.title}" (${input.status ?? "draft"}) with gate ${input.gate_tier ?? "member"}.`);
-    if (preview) return preview;
+    await assertGateAuthority(c, input);
     const out = await createCourse({
       title: input.title,
       description: input.description ?? "",
@@ -278,9 +256,7 @@ export const staffWriteHandlers = {
 
   async create_quest(c: Caller, input: any, ctx: any) {
     await staffGate(c, ctx);
-    const preview = await gateAuthorityStep(c, "create_quest", input,
-      `Create quest "${input.title}" (${input.status ?? "draft"}) with gate ${input.gate_tier ?? "member"} level ${input.gate_level ?? 0}.`);
-    if (preview) return preview;
+    await assertGateAuthority(c, input);
     const { reason: _reason, ...fields } = input;
     const out = await createQuest({ status: "draft", ...fields } as never);
     await auditMcp(c, "create_quest", `quest:${out.id}`, reasonOf(input));
@@ -289,9 +265,7 @@ export const staffWriteHandlers = {
 
   async create_category(c: Caller, input: any, ctx: any) {
     await staffGate(c, ctx);
-    const preview = await gateAuthorityStep(c, "create_category", input,
-      `Create category "${input.label}" with gate ${input.gate_tier ?? "free"} level ${input.gate_level ?? 0}${input.gate_read_only ? ", read-only" : ""}.`);
-    if (preview) return preview;
+    await assertGateAuthority(c, input);
     const categories = await createCategory(
       input.label,
       { gate_tier: input.gate_tier, gate_level: input.gate_level,
@@ -308,7 +282,7 @@ export const staffWriteHandlers = {
       fail("NOT_FOUND", "Announcements category not found. Create it first.");
     // Post lands in Announcements with NO email to anyone; sending it
     // to members is broadcast_announcement (broadcast capability:
-    // staff+, moderator no; approval mechanism until Kontrak H).
+    // staff+, moderator no; executes in the caller's role).
     const out = await createPost(
       { id: c.userId, role: c.role },
       { title: input.title, body: input.body ?? "", body_pt: input.body_pt,
@@ -323,17 +297,17 @@ export const staffWriteHandlers = {
 export type StaffWriteTool = keyof typeof staffWriteHandlers;
 
 // ---------- P0-C: classroom writes (permission content:edit_any) ----------
-// Classroom managers (Editor >=40 / owner) manage course/module/lesson content. Paid/level gate
-// decisions, status transitions on a paid-gated course, and deletes
-// of paid-gated content are owner-class: the owner runs them behind
-// the two-step confirm (guard.ts; first call validates + returns
-// summary + confirm_token and executes NOTHING, second call repeats
-// identical fields plus confirm_token), while staff create an
-// approval request the owner decides in Manage (approval.ts) and
-// execution is bound to that approved payload. Plain deletes
-// (free/member content) are staff two-step confirm. Every executed
-// write audits via=mcp; previews audit via=mcp preview. Same write
-// rate limit as every MCP write.
+// Classroom managers (Editor >=40 / owner) manage course/module/
+// lesson content. Paid/level gate decisions and status transitions
+// on a paid-gated course are owner-class: the owner runs them
+// directly, staff are rejected (agent in the person's role,
+// Kontrak H §3d; no approval queue). Confirm-token survives ONLY
+// as the destructive-owner brake (delete module/lesson/course by
+// the owner: preview -> single-use token, 10 minutes); staff
+// deletes of free/member content execute directly in their role,
+// and deletes of paid/level-gated content are owner-only. Every
+// executed write audits via=mcp; owner delete previews audit
+// via=mcp preview. Same write rate limit as every MCP write.
 
 async function requireCourse(courseId: string) {
   const course = await getCourseAdmin(courseId);
@@ -395,31 +369,21 @@ function assertCoursePtValid(input: any): void {
   }
 }
 
-/** Two-step confirm step. Returns a preview result when nothing has
- *  executed yet, or null when the caller should execute now (token
- *  claimed, or owner-approved execution). Owner-class actions never
- *  issue staff a token: staff create an approval request for the
- *  owner to decide in Manage, before any token exists. */
+/** Destructive-owner confirm step (deletes only). Returns a
+ *  preview result when nothing has executed yet, or null to execute
+ *  now. Staff deleting free/member content execute directly in
+ *  their role (no token); paid/level-gated deletes are owner-only
+ *  (staff rejected, not queued); the owner always confirms a
+ *  delete with a single-use 10-minute token. */
 async function confirmStep(
   c: Caller, tool: string, input: any, target: string,
   summary: string, ownerOnly: boolean,
 ): Promise<Record<string, unknown> | null> {
-  if (approvedExecutionCallers.has(c)) return null;
-  if (ownerOnly && !(await isOwnerCaller(c))) {
-    const { confirm_token: _token, ...payload } = input;
-    const request = await createApprovalRequest({
-      requestedBy: c.userId, action: tool, payload, summary,
-      reason: reasonOf(input),
-    });
-    await auditMcp(c, tool, target, reasonOf(input),
-      "via=mcp approval_requested");
-    return {
-      ok: true, executed: false, requires_owner_approval: true,
-      approval_request_id: request.id, status: "pending",
-      summary, target, expires_at: request.expires_at,
-      next: "Owner must approve in Manage. Nothing has run yet; poll list_approval_requests for the outcome.",
-    };
-  }
+  const owner = await isOwnerCaller(c);
+  if (ownerOnly && !owner)
+    fail("FORBIDDEN",
+      "Only the community owner can delete paid/level-gated content. Your agent acts in your role and this is outside it, so it is rejected, not queued. Ask the owner to run it with their own MCP connection.");
+  if (!owner) return null;
   const { confirm_token: token, ...payload } = input;
   if (!token) {
     const issued = await issueConfirmation(c.userId, tool, payload, summary);
@@ -443,13 +407,8 @@ export const classroomWriteHandlers = {
       && input.status !== existing.status;
     // Publish/unpublish of a paid/level-gated course is an owner
     // decision; staff publish free/member courses directly.
-    if (statusChange && gateNeedsOwnerConfirm(existing)) {
-      const preview = await confirmStep(c, "update_course", input,
-        `course:${existing.id}`,
-        `${input.status === "published" ? "Publish" : "Unpublish"} paid-gated course "${existing.title}" (${existing.gate_tier ?? "member"}${(existing.gate_level ?? 0) > 0 ? `, level ${existing.gate_level}` : ""})${Object.keys(input).length > 3 ? " with the other field changes in this call" : ""}.`,
-        true);
-      if (preview) return preview;
-    }
+    if (statusChange && gateNeedsOwnerConfirm(existing))
+      await assertOwnerClass(c, "publish or unpublish a paid/level-gated course");
     await updateCourse(existing.id, {
       title: input.title ?? existing.title,
       description: input.description_pt !== undefined
@@ -473,13 +432,8 @@ export const classroomWriteHandlers = {
     const gate = gateChange(input, "course")!;
     const ownerOnly = gateNeedsOwnerConfirm(existing)
       || gateSetNeedsOwnerConfirm(gate);
-    if (ownerOnly) {
-      const preview = await confirmStep(c, "set_course_gate", input,
-        `course:${existing.id}`,
-        `Set gate of course "${existing.title}" from ${existing.gate_tier ?? "member"} level ${existing.gate_level ?? 0} to ${gate.gate_tier} level ${gate.gate_level}. Lessons inheriting the course gate follow it; lessons with a custom gate keep theirs.`,
-        true);
-      if (preview) return preview;
-    }
+    if (ownerOnly)
+      await assertOwnerClass(c, "set a paid/level/free access gate");
     const out = await setGate("course", existing.id, {
       gate_tier: input.gate_tier, gate_level: input.gate_level,
     });
@@ -495,13 +449,8 @@ export const classroomWriteHandlers = {
     const current = lessonEffectiveGate(found);
     const ownerOnly = gateNeedsOwnerConfirm(current)
       || gateSetNeedsOwnerConfirm(gate);
-    if (ownerOnly) {
-      const preview = await confirmStep(c, "set_lesson_gate", input,
-        `lesson:${found.lesson.id}`,
-        `Set gate of lesson "${found.lesson.title}" in course "${found.course.title}" from effective ${current.gate_tier} level ${current.gate_level} to ${gate.gate_mode === "inherit" ? "inherit (course/module gate)" : `${gate.gate_tier} level ${gate.gate_level}`}.`,
-        true);
-      if (preview) return preview;
-    }
+    if (ownerOnly)
+      await assertOwnerClass(c, "set a paid/level/free access gate");
     const out = await setGate("lesson", found.lesson.id, {
       gate_tier: input.gate_tier, gate_level: input.gate_level,
       gate_mode: input.gate_mode,
@@ -559,13 +508,8 @@ export const classroomWriteHandlers = {
     // An explicit gate inside a paid-gated course can widen access
     // past the course gate (custom gate wins), so it is owner-class
     // whenever either side is paid/level.
-    if (gate && (gateNeedsOwnerConfirm(course) || gateSetNeedsOwnerConfirm(gate))) {
-      const preview = await confirmStep(c, "create_lesson", input,
-        `course:${course.id}`,
-        `Create lesson "${input.title}" in course "${course.title}" with gate ${gate.gate_mode === "inherit" ? "inherit" : `${gate.gate_tier} level ${gate.gate_level}`}.`,
-        true);
-      if (preview) return preview;
-    }
+    if (gate && (gateNeedsOwnerConfirm(course) || gateSetNeedsOwnerConfirm(gate)))
+      await assertOwnerClass(c, "create a lesson with a paid/level/free access gate");
     const out = await createLesson({
       course_id: course.id,
       module_id: input.module_id ?? undefined,
@@ -593,13 +537,8 @@ export const classroomWriteHandlers = {
     assertLessonPtValid(input);
     const gate = gateChange(input, "lesson");
     if (gate && (gateNeedsOwnerConfirm(lessonEffectiveGate(found))
-      || gateSetNeedsOwnerConfirm(gate))) {
-      const preview = await confirmStep(c, "update_lesson", input,
-        `lesson:${found.lesson.id}`,
-        `Update lesson "${found.lesson.title}" in course "${found.course.title}" and set its gate to ${gate.gate_mode === "inherit" ? "inherit (course/module gate)" : `${gate.gate_tier} level ${gate.gate_level}`}. All field changes in this call apply together on confirm.`,
-        true);
-      if (preview) return preview;
-    }
+      || gateSetNeedsOwnerConfirm(gate)))
+      await assertOwnerClass(c, "change a paid/level/free access gate");
     // Merge with stored values: the domain update overwrites every
     // field, so an omitted field must keep its current value (an
     // omitted body_pt must never wipe the lesson body).
@@ -730,7 +669,7 @@ export const classroomWriteHandlers = {
     await auditMcp(c, "duplicate_course", `course:${out!.id}`,
       reasonOf(input));
     // Domain duplicate is always a draft (gate copied; publishing a
-    // paid-gated copy stays owner-confirm via update_course).
+    // paid-gated copy stays owner-only via update_course).
     return { ok: true, executed: true, course_id: out!.id,
       source_course_id: course.id, status: "draft" };
   },
@@ -753,31 +692,3 @@ export const classroomWriteHandlers = {
 };
 
 export type ClassroomWriteTool = keyof typeof classroomWriteHandlers;
-
-// ---------- Approval executors (owner authority, Manage decision) ----------
-// Registered for every owner-class tool above: the four gated
-// create_* tools and the classroom gate/publish/delete tools. The
-// executor re-runs the same handler with a caller minted for the
-// approving owner (role 50; executeApproved already verified the id
-// is currentOwnerId()) and the exact approved payload, so domain
-// validation and audit are identical to the owner calling the tool.
-// The WeakSet mark skips the confirm-token step and MCP rate limit:
-// the owner's Manage approval IS the confirmation.
-const APPROVAL_EXECUTABLE_TOOLS = [
-  "create_event", "create_course", "create_quest", "create_category",
-  "update_course", "set_course_gate", "set_lesson_gate",
-  "delete_module", "create_lesson", "update_lesson", "delete_lesson",
-  "delete_course",
-] as const;
-
-for (const tool of APPROVAL_EXECUTABLE_TOOLS) {
-  registerApprovalExecutor(tool, async ({ actor, payload }) => {
-    const caller = await approvalOwnerCaller(actor);
-    approvedExecutionCallers.add(caller);
-    const { confirm_token: _token, ...input } = payload ?? {};
-    const handlers: Record<string, any> = {
-      ...staffWriteHandlers, ...classroomWriteHandlers,
-    };
-    return handlers[tool](caller, input, {});
-  });
-}

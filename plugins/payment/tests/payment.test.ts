@@ -113,9 +113,9 @@ describe("Stage 1 method selection + snapshot", () => {
 
 import { createXenditInvoice, validateXenditCallback, verifyCallbackToken } from "../src/providers/xendit";
 describe("xendit provider", () => {
-  test("GW0 dormant: configured credentials never offer the gateway", () => {
-    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, xenditConfigured: true })).toEqual([]);
-    expect(availableMethods({ bankConfigured: true, mootaConfigured: false, xenditConfigured: true }).map(m => m.id)).toEqual(["bank-transfer"]);
+  test("Kontrak H dormant: catalog has no gateway input, never offered", () => {
+    expect(availableMethods({ bankConfigured: false, mootaConfigured: false })).toEqual([]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false }).map(m => m.id)).toEqual(["bank-transfer"]);
     expect(isPaymentMethodId("xendit")).toBe(false);
   });
   test("callback token constant-time check", () => {
@@ -151,9 +151,9 @@ describe("xendit provider", () => {
 
 import { createMayarPayment, isMayarPaidEvent, mayarWebhookOrderId, validateMayarPayment } from "../src/providers/mayar";
 describe("mayar provider", () => {
-  test("GW0 dormant: configured credentials never offer the gateway", () => {
-    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, mayarConfigured: true })).toEqual([]);
-    expect(availableMethods({ bankConfigured: true, mootaConfigured: false, mayarConfigured: true }).map(m => m.id)).toEqual(["bank-transfer"]);
+  test("Kontrak H dormant: catalog has no gateway input, never offered", () => {
+    expect(availableMethods({ bankConfigured: false, mootaConfigured: false })).toEqual([]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false }).map(m => m.id)).toEqual(["bank-transfer"]);
     expect(isPaymentMethodId("mayar")).toBe(false);
   });
   test("webhook event + order extraction", () => {
@@ -188,9 +188,9 @@ describe("mayar provider", () => {
 
 import { createStripeCheckoutSession, stripeEventOrderId, validateStripeEvent, verifyStripeSignature } from "../src/providers/stripe";
 describe("stripe provider", () => {
-  test("GW0 dormant: configured credentials never offer the gateway", () => {
-    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, stripeConfigured: true })).toEqual([]);
-    expect(availableMethods({ bankConfigured: true, mootaConfigured: false, stripeConfigured: true }).map(m => m.id)).toEqual(["bank-transfer"]);
+  test("Kontrak H dormant: catalog has no gateway input, never offered", () => {
+    expect(availableMethods({ bankConfigured: false, mootaConfigured: false })).toEqual([]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false }).map(m => m.id)).toEqual(["bank-transfer"]);
     expect(isPaymentMethodId("stripe")).toBe(false);
   });
   const ev = (over: any = {}) => ({ type: "checkout.session.completed",
@@ -242,9 +242,9 @@ import { createSingaPayPaymentLink, normalizeJson, singapayWebhookRefs, validate
 describe("singapay provider", () => {
   const cfg = { clientId: "cid", apiKey: "akey", clientSecret: "csecret", accountId: "01ULID", apiBase: "https://sandbox-payment-b2b.singapay.id" };
   const orderId = "123e4567-e89b-12d3-a456-426614174000";
-  test("GW0 dormant: configured credentials never offer the gateway", () => {
-    expect(availableMethods({ bankConfigured: false, mootaConfigured: false, singapayConfigured: true })).toEqual([]);
-    expect(availableMethods({ bankConfigured: true, mootaConfigured: false, singapayConfigured: true }).map(m => m.id)).toEqual(["bank-transfer"]);
+  test("Kontrak H dormant: catalog has no gateway input, never offered", () => {
+    expect(availableMethods({ bankConfigured: false, mootaConfigured: false })).toEqual([]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false }).map(m => m.id)).toEqual(["bank-transfer"]);
     expect(isPaymentMethodId("singapay")).toBe(false);
   });
   const wh = (over: any = {}) => ({ success: true, data: {

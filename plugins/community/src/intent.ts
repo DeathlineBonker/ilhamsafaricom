@@ -171,9 +171,16 @@ function joinTarget(intent: SignInIntent): string {
   const qs = intentToParams(intent).toString();
   return `${COMMUNITY_PATH}/join${qs ? `?${qs}` : ""}`;
 }
+/** THE one checkout door href (Kontrak H §3a.1): an entry that
+ *  already knows the tier links straight to checkout with that tier
+ *  selected — Plans is only for choosing a plan. Offer omitted =
+ *  checkout picks the default period server-side. */
+export function checkoutPath(plan: TierSlot, offer?: string): string {
+  return `${COMMUNITY_PATH}/checkout?tier=${plan}` +
+    (offer ? `&offer=${encodeURIComponent(offer)}` : "");
+}
 function checkoutTarget(intent: SignInIntent): string {
-  return `${COMMUNITY_PATH}/checkout?tier=${intent.plan}` +
-    (intent.offer ? `&offer=${encodeURIComponent(intent.offer)}` : "");
+  return checkoutPath(intent.plan!, intent.offer);
 }
 
 export type LandingStatus = "active" | "left" | "banned" | null;
@@ -196,28 +203,26 @@ export function decideLanding(input: {
   if (input.status === "left") return joinTarget(intent);
   if (staff) {
     if (intent.invite) return joinTarget(intent);
-    if (paidPlan(intent) && intent.offer) return checkoutTarget(intent);
-    if (paidPlan(intent)) return `${COMMUNITY_PATH}/plans`;
+    if (paidPlan(intent)) return checkoutTarget(intent);
     if (intent.returnTo) return intent.returnTo;
     if (intent.join) return COMMUNITY_PATH;
     return "/_emdash/admin";
   }
   if (input.status === "active") {
     if (intent.invite) return joinTarget(intent);
-    if (paidPlan(intent) && intent.offer) return checkoutTarget(intent);
-    if (paidPlan(intent)) return `${COMMUNITY_PATH}/plans`;
+    if (paidPlan(intent)) return checkoutTarget(intent);
     if (intent.returnTo) return intent.returnTo;
     return COMMUNITY_PATH;
   }
   // Non-member, or status unknown (middleware): sign-in auto-joins a
   // public, open community, so land on the intent itself — paid plan
-  // to checkout/plans, returnTo straight there. Only invite/referral
+  // to checkout (tier known, period defaulted there), returnTo
+  // straight there. Only invite/referral
   // redemption routes through /join, which now auto-processes and
   // redirects without a confirmation click. No intent: feed (the
   // feed's membership doors create the row on arrival).
   if (intent.invite || intent.ref) return joinTarget(intent);
-  if (paidPlan(intent) && intent.offer) return checkoutTarget(intent);
-  if (paidPlan(intent)) return `${COMMUNITY_PATH}/plans`;
+  if (paidPlan(intent)) return checkoutTarget(intent);
   if (intent.returnTo) return intent.returnTo;
   return input.status === "unknown" && !intent.join ? null : COMMUNITY_PATH;
 }

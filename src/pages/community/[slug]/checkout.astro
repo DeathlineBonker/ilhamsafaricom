@@ -1,17 +1,20 @@
 ---
-// Community product confirmation ONLY: what buying this tier does to the
-// member's plan (credit, downgrade timing, benefits). Creating the order
-// hands the buyer to payment's own page (/pay/<id>), where method
-// selection, exact total, bank details and proof live. Old order links
-// redirect there so emails/bookmarks keep working.
+// Checkout satu pintu (Kontrak H §3a): the server preview decides.
+// Simple upgrade/extend has NO confirm page — this page creates the
+// order (POST, never on GET) and lands the buyer on payment's own
+// page (/pay/<id>), where method selection, exact total, bank
+// details and proof live. The confirm card below renders only when
+// checkoutDecision says something must be decided/warned (downgrade
+// timing, scheduled plan, material credit, retired/no price). Old
+// order links redirect to /pay so emails/bookmarks keep working.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { longDate } from "../../../../plugins/community/src/dates";
-import { COMMUNITY_PATH, formatIdr, tierRank } from "../../../../plugins/community/src/constants";
-import { TIER_LABELS, durationLabel, pendingPaidPlanWarning, planBenefitLines, soldPlanSlots, type TierSlot } from "../../../../plugins/community/src/rules";
+import { COMMUNITY_PATH, tierRank } from "../../../../plugins/community/src/constants";
+import { TIER_LABELS, durationLabel, pendingPaidPlanWarning, planBenefitLines, priceWithPeriod, soldPlanSlots, type TierSlot } from "../../../../plugins/community/src/rules";
 import { countMembers } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement } from "../../../../plugins/community/src/tiers";
-import { previewCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
+import { checkoutDecision, defaultCheckoutOffer, previewCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
 import { payPath } from "../../../../plugins/payment/src/public";
 import { planBenefits } from "../../../../plugins/community/src/resources";
 import { validateOffer, validatePlan } from "../../../../plugins/community/src/intent";
@@ -32,7 +35,15 @@ const planRetired = (tierParam === "premium" || tierParam === "vip")
 const confirmTier = isActiveMember && !planRetired && (tierParam === "premium" || tierParam === "vip")
   ? (tierParam as TierSlot) : null;
 const offerParam = Astro.url.searchParams.get("offer");
-const confirmOffer = confirmTier ? offers.find(o=>o.tier===confirmTier && o.price_idr>0 && (!offerParam || o.id===offerParam)) ?? null : null;
+// Tier known, period not (gate CTA / sign-in intent): default period
+// server-side. An explicit offer that does not resolve stays
+// unresolved (no-price confirm) — never silently switch the price.
+const confirmOffer = confirmTier
+  ? offerParam
+    ? offers.find(o=>o.tier===confirmTier && o.price_idr>0 && o.id===offerParam) ?? null
+    : defaultCheckoutOffer(offers, confirmTier)
+  : null;
+const tierOffers = confirmTier ? offers.filter(o=>o.tier===confirmTier && o.price_idr>0) : [];
 const confirmTierRow = confirmTier ? tiers.find((t) => t.slot === confirmTier) : null;
 const currentPlan = await memberEntitlement(user.id, bundle?.plan).catch(() => null);
 const isDowngrade = !!(confirmTier && currentPlan && tierRank(confirmTier) < tierRank(currentPlan.tier));
@@ -51,6 +62,12 @@ const [preview, immediatePreview, benefits] = await Promise.all([
 // payment, and a preview the server rejects (it would drop that
 // plan) never offers Continue — no order is created over it.
 const scheduledWarning = currentPlan ? pendingPaidPlanWarning(currentPlan) : null;
+// One server decision: direct to /pay, or confirm first. UI renders
+// the answer; it never re-derives it.
+const decision = confirmTier
+  ? checkoutDecision({ slot: confirmTier, offer: confirmOffer, retired: planRetired, preview })
+  : { needsConfirm: true, reasons: [] as string[] };
+const direct = !!(confirmTier && confirmOffer && isActiveMember && !decision.needsConfirm);
 const previewRejected = !!(preview && "error" in preview);
 const actionLabel = !currentPlan || currentPlan.tier === "standard" ? "Join" : confirmTier === currentPlan.tier ? "Extend" : isDowngrade ? "Downgrade to" : "Upgrade to";
 const benefitList = confirmTier && confirmTierRow
@@ -65,11 +82,28 @@ const benefitList = confirmTier && confirmTierRow
   {planRetired && <div class="co-card"><p><strong>That plan is not available.</strong></p><p class="co-note">The owner no longer sells it. Existing members keep their access.</p><a class="co-btn" href={`${COMMUNITY_PATH}/plans`}>See plans</a></div>}
   {!confirmTier && !planRetired && isActiveMember && <p>Pick a plan first. <a href={`${COMMUNITY_PATH}/plans`}>See plans</a></p>}
   {!isActiveMember && <div class="co-card"><p>Your membership is not active, so checkout is unavailable.</p><a class="co-btn" href={`${COMMUNITY_PATH}/join`}>Join the community</a></div>}
-  {confirmTier && (
+  {direct && confirmTier && confirmOffer && (
+    <div class="co-card" data-checkout-direct>
+      <p class="co-plan">{TIER_LABELS[confirmTier]} membership</p>
+      <p class="co-total">{priceWithPeriod(confirmOffer.price_idr, confirmOffer.duration_days)}</p>
+      <p class="co-note">Taking you to payment, where you choose how to pay. Orders are valid for 24 hours; nothing is charged until you pay.</p>
+      <p class="co-status" id="co-create-status" role="status">Creating order…</p>
+      <button class="co-btn" id="co-create" type="button" data-tier={confirmTier} data-offer={confirmOffer.id} data-auto="1" hidden>Continue to payment</button>
+      <p class="co-note"><a href={`${COMMUNITY_PATH}/plans`}>Change plan or period</a></p>
+    </div>
+  )}
+  {confirmTier && !direct && (
     <div class="co-card">
       <p class="co-plan">{TIER_LABELS[confirmTier]} membership</p>
       {confirmOffer && <p class="co-period">{durationLabel(confirmOffer.duration_days)}</p>}
-      {confirmOffer && <p class="co-total">{formatIdr(confirmOffer.price_idr)}</p>}
+      {confirmOffer && <p class="co-total">{priceWithPeriod(confirmOffer.price_idr, confirmOffer.duration_days)}</p>}
+      {tierOffers.length > 1 && (
+        <p class="co-periods" aria-label="Billing period">
+          {tierOffers.map((o) => o.id === confirmOffer?.id
+            ? <span class="co-period-on" aria-current="true">{priceWithPeriod(o.price_idr, o.duration_days)}</span>
+            : <a href={`${COMMUNITY_PATH}/checkout?tier=${confirmTier}&offer=${o.id}`}>{priceWithPeriod(o.price_idr, o.duration_days)}</a>)}
+        </p>
+      )}
       {preview && "transition" in preview && (
         <p class="co-note"><strong>What happens:</strong> {preview.transition.explanation}
           {preview.transition.credit_days > 0 && <> ({preview.transition.remaining_days} remaining days converted to {preview.transition.credit_days} credit days)</>}
@@ -124,7 +158,8 @@ const benefitList = confirmTier && confirmTierRow
 <script>
   import { memberJson } from "../../../../plugins/community/src/member-api";
   const createBtn = document.getElementById("co-create") as HTMLButtonElement | null;
-  createBtn?.addEventListener("click", async () => {
+  const submitOrder = async () => {
+    if (!createBtn || createBtn.disabled) return;
     const status = document.getElementById("co-create-status");
     createBtn.disabled = true;
     if (status) status.textContent = "Creating order…";
@@ -138,7 +173,14 @@ const benefitList = confirmTier && confirmTierRow
       if (status) status.textContent = out.error ?? "Could not create order. Try again shortly.";
     } catch { if (status) status.textContent = "Could not create order. Try again shortly."; }
     createBtn.disabled = false;
-  });
+    createBtn.hidden = false;
+  };
+  createBtn?.addEventListener("click", submitOrder);
+  // Direct checkout: the click that brought the buyer here (gate /
+  // Plans CTA) was the decision; create the order now (POST) and go
+  // straight to /pay. Dedupe makes a refresh/back re-entry land on
+  // the same pending order instead of a second one.
+  if (createBtn?.dataset.auto === "1") void submitOrder();
 </script>
 <style>
   .co-back{max-width:560px;margin:0 auto 12px}.co-back a{display:inline-flex;align-items:center;min-height:44px;color:inherit;opacity:.75;font-size:14px;font-weight:650;text-decoration:none}.co-back a:hover{opacity:1;text-decoration:underline}
@@ -156,7 +198,7 @@ const benefitList = confirmTier && confirmTierRow
   .co-method>span{flex:1;min-width:0}.co-method strong{display:block;overflow-wrap:anywhere}.co-method small{overflow-wrap:anywhere}
   .co-method:has(input:checked){border-color:var(--color-highlight);outline:1px solid var(--color-highlight)}
   .co-method small{display:block;opacity:.7;margin-top:2px;line-height:1.5}.co-total{font-size:clamp(28px,8vw,34px);overflow-wrap:anywhere;font-weight:800;margin:8px 0;letter-spacing:-.02em}
-  .co-note{font-size:14px;opacity:.8;line-height:1.6}
+  .co-note{font-size:14px;opacity:.8;line-height:1.6}.co-periods{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}.co-periods a,.co-period-on{display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;border-radius:999px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);color:inherit;text-decoration:none;font-size:14px;font-weight:650}.co-period-on{background:color-mix(in srgb,currentColor 10%,transparent)}
   .co-bank{display:grid;gap:10px;margin:18px 0}
   .co-bank div{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent);padding-bottom:8px}
   .co-bank dt{opacity:.65;font-size:13px;flex:0 0 auto}.co-bank dd{margin:0;font-weight:700;text-align:right;overflow-wrap:anywhere}

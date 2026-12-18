@@ -19,9 +19,9 @@ import {
 } from "./api";
 import {
   adminCancelOrder, adminMarkPaid, adminRefundOrder, adminRejectProof,
-  adminRetryFulfillment, applyMayarWebhook, applyMutations,
-  applySingaPayWebhook, applyStripeEvent, applyXenditCallback,
+  adminRetryFulfillment, applyMutations,
   checkPayments, configurePaymentCore, createOrderForProduct,
+  DORMANT_GATEWAYS,
   drainCashierEmailQueue, getOrder, getOrderForBuyer, getSellerOrderRow,
   listOrders, listSellerOrderRows, paymentSettings, paymentSiteOrigin,
   selectOrderMethod,
@@ -30,9 +30,6 @@ import {
   type BuyerAuth, type Order, type PaymentCoreDeps,
 } from "./orders";
 import { parseMutations, verifyWebhookSignature } from "./moota";
-import { verifyCallbackToken } from "./providers/xendit";
-import { verifyStripeSignature } from "./providers/stripe";
-import { verifySingaPayWebhook } from "./providers/singapay";
 import {
   canServeProof, getProofMedia, proofKeyFromUrl, serveProof, type ProofMedia,
 } from "./proof";
@@ -235,9 +232,9 @@ export async function listSellerOrders(
   return (await listSellerOrderRows(seller, opts)).map(sellerOrderView);
 }
 
-// --- Payment desk (Tahap 4 §3.3) ---------------------------------------------
-// The cashier desk for host surfaces (community Manage, EmDash plugin
-// admin): ONE implementation, explicit actor on every call. Team
+// --- Payment desk (Tahap 4 §3.3, Kontrak H §3c) ------------------------------
+// The ONE cashier desk: community Manage Payment tab only (the EmDash
+// plugin admin desk is revoked). Explicit actor on every call. Team
 // (staff, admin, or owner identity) runs daily work —
 // list, proof view, mark-paid, reject-proof, cancel, retry, check,
 // test connection. Refund and cashier-settings edit are owner
@@ -476,7 +473,8 @@ const MAX_PROOF_BODY_BYTES = 8 * 1024 * 1024;
 
 /**
  * Complete payment request handler: provider webhooks (Moota live;
- * dormant gateways verified for pre-GW0 orders only) + buyer actions (select-method, submit-proof, upload-proof,
+ * dormant gateways behind one registry, pre-GW0 orders only) +
+ * buyer actions (select-method, submit-proof, upload-proof,
  * check-order) + proof serving (GET). The host route is a thin adapter:
  *   export const POST = ({locals, request}) =>
  *     handlePaymentRequest(request, { user: locals.user, rateLimit });
@@ -592,34 +590,19 @@ export async function handlePaymentRequest(
       return json({ ok: true, paid });
     } catch { return json({ error: "Payment processing failed" }, 500); }
   };
-  if (provider === "mayar") {
-    const settings = await paymentSettings();
+  // Dormant gateways (kept for GW stages, Henry 2026-12-18): one
+  // registry dispatch, pre-GW0 hosted orders only. Buyers are never
+  // offered these methods and the desk never configures/tests them.
+  const dormantId = provider === "mayar" || provider === "singapay"
+    ? provider
+    : request.headers.get("stripe-signature") ? "stripe"
+    : request.headers.get("x-callback-token") ? "xendit"
+    : null;
+  if (dormantId) {
+    const gateway = DORMANT_GATEWAYS[dormantId];
     return webhook(
-      async () => verifyCallbackToken(settings.mayarWebhookToken, url.searchParams.get("token")),
-      (payload) => applyMayarWebhook(payload));
-  }
-  if (provider === "singapay") {
-    const settings = await paymentSettings();
-    return webhook(
-      () => verifySingaPayWebhook(settings.singapay, raw, {
-        signature: request.headers.get("x-signature"),
-        timestamp: request.headers.get("x-timestamp"),
-        authorization: request.headers.get("authorization"),
-        partnerId: request.headers.get("x-partner-id"),
-      }),
-      (payload) => applySingaPayWebhook(payload));
-  }
-  if (request.headers.get("stripe-signature")) {
-    const settings = await paymentSettings();
-    return webhook(
-      () => verifyStripeSignature(settings.stripeWebhookSecret, raw, request.headers.get("stripe-signature")),
-      (payload) => applyStripeEvent(payload));
-  }
-  if (request.headers.get("x-callback-token")) {
-    const settings = await paymentSettings();
-    return webhook(
-      async () => verifyCallbackToken(settings.xenditWebhookToken, request.headers.get("x-callback-token")),
-      (payload) => applyXenditCallback(payload));
+      () => gateway.verifyWebhook({ raw, headers: request.headers, url }),
+      (payload) => gateway.applyWebhook(payload));
   }
   if (request.headers.get("signature")) {
     const settings = await paymentSettings();

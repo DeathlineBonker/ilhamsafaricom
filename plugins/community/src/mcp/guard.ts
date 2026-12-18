@@ -225,10 +225,9 @@ export async function assertOwnerCaller(c: Caller): Promise<string> {
 // Classroom managers (Editor >=40, or owner) manage classroom content. Deciding paid access is a
 // business decision: a premium/vip audience OR a level gate, whether
 // it is the current gate being removed or the new gate being set,
-// is owner-class. The owner runs it behind the two-step confirm
-// below; staff never receive a confirm token for it and instead
-// create an approval request the owner decides in Manage
-// (approval.ts).
+// is owner-class. Kontrak H §3d: the owner runs it directly, staff
+// are rejected (agent in the person's role; no approval queue).
+// Confirm-token below is only the destructive-owner brake.
 export interface GateLike {
   gate_tier?: string | null;
   gate_level?: number | null;
@@ -238,7 +237,7 @@ export interface GateLike {
 export const isPaidGateTier = (tier: string | null | undefined): boolean =>
   tier === "premium" || tier === "vip";
 
-/** Paid/level gate = owner-confirm class. Inherit carries no gate of
+/** Paid/level gate = owner-class (name kept for callers/tests). Inherit carries no gate of
  *  its own (tier null, level 0), so it never triggers this alone;
  *  callers pass the EFFECTIVE current gate when a change would
  *  remove or bypass an existing paid gate. */
@@ -255,8 +254,8 @@ export function gateSetNeedsOwnerConfirm(gate: GateLike): boolean {
 }
 
 // ---------- Two-step confirmation store (one system) ----------
-// Shared by Stage 3 sensitive actions and P0-C classroom confirm
-// tools: single-use token, stored hashed in
+// Shared by Stage 3 sensitive actions (owner) and destructive
+// classroom deletes (owner): single-use token, stored hashed in
 // community_mcp_confirmations (schema v30), 10-minute expiry, bound
 // to actor + action + payload hash. Nothing executes at preview.
 export const CONFIRM_TTL_MS = 10 * 60 * 1000;
@@ -374,6 +373,9 @@ export async function claimClassroomConfirmation(
 // exposed this is a no-op so the owner flow keeps working. The route
 // permission levels (content:create / plugins:manage) remain the
 // enforced floor and are asserted in tests/mcp-write.test.ts.
+// Kontrak H §3d, stated plainly: host read-only scope is NOT
+// enforced today; compensation is the connected person's own role
+// (never an owner default) until the host exposes token scopes.
 export function tokenScopesFromCtx(ctx: any): string[] | null {
   const raw = ctx?.tokenScopes ?? ctx?.scopes ?? ctx?.auth?.scopes
     ?? ctx?.token?.scopes ?? ctx?.user?.scopes;

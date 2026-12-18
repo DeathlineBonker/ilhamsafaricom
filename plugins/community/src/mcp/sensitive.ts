@@ -1,16 +1,18 @@
-// MCP Stage 3: sensitive actions behind preview -> decision.
-// preview_sensitive_action validates the payload and returns a human
-// summary; nothing executes at preview. The owner gets a single-use
+// MCP Stage 3: sensitive actions, agent in the person's role
+// (Kontrak H §3d; the approval-request system is deleted).
+// preview_sensitive_action validates the payload and returns a
+// human summary. Owner-class actions (grant/revoke tier, plan
+// offer price) are owner-only: staff are REJECTED, never queued.
+// Ban/mute/broadcast inside the caller's capability (staff ban
+// permanent + broadcast, moderator ban <=7 days / mute, never team
+// or owner targets) execute directly in that role. For the owner,
+// every sensitive action stays behind preview -> single-use
 // confirm_token (stored hashed in community_mcp_confirmations,
-// schema v30, 10-min expiry, bound to actor + action + payload hash)
-// and confirm_sensitive_action re-checks owner authority, atomically
-// claims the token, and only then runs the domain function. Non-owner
-// staff (and assigned moderators for ban/mute within §9.3 limits)
-// instead create an approval request
-// (approval.ts, 72h) that the owner approves or rejects in Manage;
-// execution is bound to that approved payload and there is no MCP
-// approve tool. Confirm by staff is forbidden. A failed execution
-// still consumes the token/approval: preview again for a fresh one.
+// schema v30, 10-min expiry, bound to actor + action + payload
+// hash): these are money / member-access / email-all actions, the
+// destructive-owner brake Henry kept. confirm_sensitive_action
+// re-checks owner authority and atomically claims the token. A
+// failed execution still consumes the token: preview again.
 // createSettingConfirmation does not fit here (emailed
 // visibility/join-mode changes only, string-valued changes).
 import { z } from "astro/zod";
@@ -30,9 +32,6 @@ import {
   issueConfirmation, payloadHash, publicMember,
   type Caller,
 } from "./guard";
-import {
-  approvalOwnerCaller, createApprovalRequest, registerApprovalExecutor,
-} from "./approval";
 
 // One confirmation store for sensitive + classroom confirm tools
 // (guard.ts); re-exported so existing imports/tests keep working.
@@ -249,13 +248,13 @@ async function executeSensitive(
   }
 }
 
-/** Per-action capability answer (ONE table) at preview time. This is
- *  the requester's limit: an approved request later executes with
- *  owner authority, so §9.3 requester limits (moderator ban cap,
- *  staff never ban/mute team, owner never target) are enforced here,
- *  not only in the domain. Broadcast = staff+ row, moderators denied
- *  (Henry 2026-12-18 §9.2); the approval mechanism itself stays
- *  until Kontrak H. */
+/** Per-action capability answer (ONE table) at preview time: the
+ *  agent acts in the connected person's role, so §9.3 limits
+ *  (moderator ban cap, staff never ban/mute team, owner never
+ *  target) are enforced here, not only in the domain. Broadcast =
+ *  staff+ row, moderators denied (Henry 2026-12-18 §9.2).
+ *  Grant/revoke/offer are owner-only business decisions: non-owner
+ *  is rejected outright, not queued (Kontrak H §3d). */
 async function assertSensitiveCapability(
   c: Caller, action: SensitiveAction, p: any, owner: boolean,
 ): Promise<void> {
@@ -292,9 +291,11 @@ async function assertSensitiveCapability(
     // Mute duration is schema-capped at 168h (7 days) for everyone.
     return;
   }
-  // grant/revoke tier + plan offer: staff preview, owner decides.
-  if (!callerCan(c, "gate.view"))
-    fail("FORBIDDEN", "Staff only.");
+  // grant/revoke tier + plan offer: owner-only (tier.grant /
+  // business.decide rows). Staff agent = rejected, not queued.
+  if (!owner)
+    fail("FORBIDDEN",
+      "Only the community owner can grant or revoke tiers and set plan prices. Your agent acts in your role and this is outside it, so it is rejected, not queued. Ask the owner to run it with their own MCP connection.");
 }
 
 export const sensitiveHandlers = {
@@ -310,21 +311,15 @@ export const sensitiveHandlers = {
     await rateGate(c);
     const { summary, target } = await validateAndSummarize(c, action, payload);
     if (!owner) {
-      // Staff preview -> owner decision in Manage (approval.ts).
-      // No confirm token is issued to staff, ever.
-      const request = await createApprovalRequest({
-        requestedBy: c.userId, action: `sensitive:${action}`,
-        payload, summary, reason: String(payload.reason ?? ""),
-      });
+      // Ban/mute/broadcast inside the caller's capability execute
+      // directly in their role (capability + §9.3 limits checked
+      // above). Owner-class actions never reach here.
+      const result = await executeSensitive(c, action, payload, ctx);
       await auditMcp(c, "preview_sensitive_action",
-        `${action}:${target}`, String(payload.reason ?? ""),
-        "via=mcp approval_requested");
+        `${action}:${target}`, String(payload.reason ?? ""));
       return {
-        ok: true, action, summary, target, executed: false,
-        requires_owner_approval: true,
-        approval_request_id: request.id, status: "pending",
-        expires_at: request.expires_at,
-        next: "Owner must approve in Manage. Nothing has run yet; poll list_approval_requests for the outcome.",
+        ok: true, action, summary, target, executed: true, result,
+        next: "Executed in your role. Nothing is queued for approval.",
       };
     }
     const { confirm_token: token, expires_at: expiresAt } =
@@ -372,24 +367,3 @@ export const sensitiveHandlers = {
 };
 
 export type SensitiveTool = keyof typeof sensitiveHandlers;
-
-// ---------- Approval executors (owner authority, Manage decision) ----------
-// One executor per sensitive action, keyed `sensitive:<action>`.
-// The payload is re-parsed and re-validated against live state with
-// the approving owner as caller (member state, broadcast brake, and
-// owner target checks can all change during the 72h window), then
-// the same domain function the owner confirm path runs executes.
-for (const action of SENSITIVE_ACTIONS) {
-  registerApprovalExecutor(`sensitive:${action}`,
-    async ({ actor, payload, ctx }) => {
-      const caller = await approvalOwnerCaller(actor);
-      const parsed = sensitivePayloadSchemas[action]
-        .parse(payload ?? {}) as any;
-      await validateAndSummarize(caller, action, parsed);
-      const result = await executeSensitive(caller, action, parsed, ctx);
-      await auditMcp(caller, "confirm_sensitive_action",
-        `${action}:${parsed.user_id ?? parsed.post_id ?? parsed.tier ?? ""}`,
-        String(parsed.reason ?? ""), "via=mcp approval_executed");
-      return { ok: true, action, result };
-    });
-}

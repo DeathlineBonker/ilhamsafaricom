@@ -1,18 +1,20 @@
 // Payment plugin: provider connection + verification only. Product, price and
-// benefits live in the selling plugin (community tiers). GW0: one buyer
+// benefits live in the selling plugin (community tiers). One buyer
 // method, bank transfer (exact total + unique code), confirmed manually
-// via proof or automatically via Moota mutation matching. Dormant
-// gateway settings below stay stored for their future develop stages;
-// they are not shown in admin and never offered to buyers yet.
+// via proof or automatically via Moota mutation matching. Kontrak H:
+// the Manage Payment tab is the only cashier desk and the only settings
+// path — this plugin registers no EmDash admin page. Dormant gateway
+// settings (Henry 2026-12-18: kept, not deleted) stay stored below for
+// their future GW stages; nothing live reads them (orders.ts loads them
+// only inside the dormant registry boundary) and buyers never see them.
 export const PLUGIN_ID = "payment";
 export const PLUGIN_VERSION = "0.1.0";
-export const ADMIN_PAGES = [{ path: "/payment", label: "Payment", icon: "currency-dollar" }] as const;
-export const ORDERS_ROUTE = "orders";
+// No admin pages: Manage Payment tab is the one desk (Kontrak H §3c).
 // Documented Moota API: OAuth2 Bearer access token, webhook with HMAC-SHA256
 // `Signature` header (documenter.getpostman.com/view/8956026/SVn3sFH9).
 // Base is admin-configurable because Moota versions its API host paths.
 export const MOOTA_DEFAULT_BASE = "https://app.moota.co/api/v2";
-export const SETTINGS_SCHEMA = {
+export const LIVE_SETTINGS_SCHEMA = {
   apiToken: {
     type: "secret" as const,
     label: "Moota access token",
@@ -33,6 +35,24 @@ export const SETTINGS_SCHEMA = {
   bankName: { type: "string" as const, label: "Bank name", placeholder: "BCA" },
   bankAccountNumber: { type: "string" as const, label: "Bank account number", placeholder: "1234567890" },
   bankAccountName: { type: "string" as const, label: "Account holder name", placeholder: "PT. ILHAM POLYMATH ORCHESTRA" },
+  disabledMethods: { type: "string" as const, label: "Disabled payment methods (comma ids)", placeholder: "bank-transfer" },
+  methodOrder: { type: "string" as const, label: "Payment method order (comma ids)", placeholder: "bank-transfer" },
+  alertEmails: {
+    type: "string" as const,
+    label: "Cashier alert emails (comma separated)",
+    description: "Payment team addresses that receive proof-submitted and fulfillment-failed alerts. Buyer cashier email goes to the buyer automatically.",
+    placeholder: "owner@example.com, team@example.com",
+  },
+  siteOrigin: {
+    type: "string" as const,
+    label: "Site origin for payment email links",
+    description: "e.g. https://ilhamsafari.com — used to build absolute /pay links (with guest token) in cashier email.",
+    placeholder: "https://example.com",
+  },
+};
+// Dormant gateway settings: stored for GW stages, never shown in any
+// desk and never read by live paths (see dormantGatewaySettings).
+export const DORMANT_GATEWAY_SETTINGS_SCHEMA = {
   xenditSecretKey: {
     type: "secret" as const,
     label: "Xendit secret key",
@@ -82,20 +102,6 @@ export const SETTINGS_SCHEMA = {
     placeholder: "https://payment-b2b.singapay.id",
     default: "https://payment-b2b.singapay.id",
   },
-  disabledMethods: { type: "string" as const, label: "Disabled payment methods (comma ids)", placeholder: "bank-transfer" },
-  methodOrder: { type: "string" as const, label: "Payment method order (comma ids)", placeholder: "bank-transfer" },
-  alertEmails: {
-    type: "string" as const,
-    label: "Cashier alert emails (comma separated)",
-    description: "Payment team addresses that receive proof-submitted and fulfillment-failed alerts. Buyer cashier email goes to the buyer automatically.",
-    placeholder: "owner@example.com, team@example.com",
-  },
-  siteOrigin: {
-    type: "string" as const,
-    label: "Site origin for payment email links",
-    description: "e.g. https://ilhamsafari.com — used to build absolute /pay links (with guest token) in cashier email.",
-    placeholder: "https://example.com",
-  },
   mayarApiBase: {
     type: "string" as const,
     label: "Mayar API base URL",
@@ -104,13 +110,27 @@ export const SETTINGS_SCHEMA = {
     default: "https://api.mayar.id/hl/v2",
   },
 };
-export const SETTINGS_KEYS = {
+// Combined schema only so writeCashierSettings can tell secret fields
+// apart for encrypted storage; it is not an admin settings form.
+export const SETTINGS_SCHEMA = {
+  ...LIVE_SETTINGS_SCHEMA,
+  ...DORMANT_GATEWAY_SETTINGS_SCHEMA,
+};
+// Live keys are the only ones live paths load; dormant keys load only
+// inside the dormant registry boundary (orders.ts).
+export const LIVE_SETTINGS_KEYS = {
   apiToken: "apiToken",
   webhookSecret: "webhookSecret",
   apiBase: "apiBase",
   bankName: "bankName",
   bankAccountNumber: "bankAccountNumber",
   bankAccountName: "bankAccountName",
+  disabledMethods: "disabledMethods",
+  methodOrder: "methodOrder",
+  alertEmails: "alertEmails",
+  siteOrigin: "siteOrigin",
+} as const;
+export const DORMANT_GATEWAY_SETTINGS_KEYS = {
   xenditSecretKey: "xenditSecretKey",
   xenditWebhookToken: "xenditWebhookToken",
   mayarApiKey: "mayarApiKey",
@@ -123,10 +143,10 @@ export const SETTINGS_KEYS = {
   singapayClientSecret: "singapayClientSecret",
   singapayAccountId: "singapayAccountId",
   singapayApiBase: "singapayApiBase",
-  disabledMethods: "disabledMethods",
-  methodOrder: "methodOrder",
-  alertEmails: "alertEmails",
-  siteOrigin: "siteOrigin",
+} as const;
+export const SETTINGS_KEYS = {
+  ...LIVE_SETTINGS_KEYS,
+  ...DORMANT_GATEWAY_SETTINGS_KEYS,
 } as const;
 export const ORDER_EXPIRY_HOURS = 24;
 // P1-7: a transfer landing within this window after expiry still pays

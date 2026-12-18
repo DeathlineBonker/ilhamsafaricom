@@ -1,46 +1,16 @@
 import { definePlugin } from "emdash";
-import {
-  ADMIN_PAGES,
-  CATEGORIES_ROUTE,
-  CLASSROOM_ROUTE,
-  EVENTS_ROUTE,
-  INVITES_ROUTE,
-  MEMBERS_ROUTE,
-  OVERVIEW_ROUTE,
-  QUESTS_ROUTE,
-  RESOURCES_ROUTE,
-  MODERATE_ROUTE,
-  MODERATION_ROUTE,
-  PLUGIN_ID,
-  PLUGIN_VERSION,
-  SUMMARY_ROUTE,
-  TIERS_ROUTE,
-  UPDATE_ROUTE,
-} from "./constants";
-import {
-  categoryInputSchema,
-  classroomInputSchema,
-  eventInputSchema,
-  inviteInputSchema,
-  membersInputSchema,
-  moderationInputSchema,
-  questInputSchema,
-  resourceInputSchema,
-  summaryInputSchema,
-  tierInputSchema,
-  updateInputSchema,
-} from "./rules";
-
+import { ADMIN_PAGES, PLUGIN_ID, PLUGIN_VERSION } from "./constants";
+import { MANAGE_ROUTE_REGISTRY, type ManageRouteDef } from "./manage-routes";
 import { memberReadRoutes, memberReadTools, writeRoutes, writeTools } from "./mcp/tools";
 import { registerCommunityPaymentHandler } from "./payment-adapter";
 
-/** Manage handlers live in ONE place (manage-routes.ts, Tahap 4
- *  §3.1): this EmDash-admin door and the site door
- *  (POST /api/community/manage/<route>) both delegate to
- *  handleManageRoute(). What stays here is only the host door:
- *  input schema + EmDash permission per route. The dispatch
- *  re-checks the capability base gate, so a host permission can
- *  only narrow, never widen, who reaches a handler. */
+/** Manage handlers + route list live in ONE place (manage-routes.ts
+ *  registry, Kontrak H §3b): this EmDash-admin door registers the
+ *  registry routes that carry a pluginPermission; identity and
+ *  payment-desk are website-only for the reasons written in the
+ *  registry. Input is validated once in dispatch — no second zod
+ *  schema at this door. The host permission can only narrow the
+ *  registry base gate, never widen who reaches a handler. */
 const manageRoute = (route: string) => async (ctx: any) => {
   const { handleManageRoute } = await import("./manage-routes");
   return handleManageRoute(
@@ -59,6 +29,16 @@ const manageRoute = (route: string) => async (ctx: any) => {
     },
   );
 };
+
+const managePluginRoutes = () => Object.fromEntries(
+  (Object.entries(MANAGE_ROUTE_REGISTRY) as [string, ManageRouteDef][])
+    .filter(([, def]) => def.pluginPermission)
+    .map(([route, def]) => [route, {
+      permission: def.pluginPermission,
+      request: { body: "json" },
+      handler: manageRoute(route),
+    }]),
+);
 
 export function createPlugin() {
   // THE one declarative seller registration on the payment cashier
@@ -95,96 +75,7 @@ export function createPlugin() {
       },
     },
     routes: {
-      [SUMMARY_ROUTE]: {
-        input: summaryInputSchema,
-        // Assigned (category) moderators are ordinary members in EmDash;
-        // handler enforces moderator/staff so they can reach Manage.
-        permission: "content:read",
-        request: { body: "json" },
-        handler: manageRoute(SUMMARY_ROUTE),
-      },
-      [OVERVIEW_ROUTE]: {
-        input: summaryInputSchema,
-        permission: "plugins:manage",
-        request: { body: "json" },
-        handler: manageRoute(OVERVIEW_ROUTE),
-      },
-      [UPDATE_ROUTE]: {
-        input: updateInputSchema,
-        // Operational settings are team work (staff 20); business
-        // settings are owner-only (Henry decision). Route permission
-        // is the member floor; handler enforces staff + owner split.
-        permission: "content:read",
-        request: { body: "json" },
-        handler: manageRoute(UPDATE_ROUTE),
-      },
-      // Moderation is Editor-level (comments:moderate): a moderator does not
-      // need full plugin management to approve, hide, pin, or trust.
-      [MODERATION_ROUTE]: {
-        input: summaryInputSchema,
-        permission: "content:read",
-        request: { body: "json" },
-        handler: manageRoute(MODERATION_ROUTE),
-      },
-      [MODERATE_ROUTE]: {
-        input: moderationInputSchema,
-        permission: "content:read",
-        request: { body: "json" },
-        handler: manageRoute(MODERATE_ROUTE),
-      },
-      [TIERS_ROUTE]: {
-        input: tierInputSchema,
-        permission: "plugins:manage",
-        request: { body: "json" },
-        handler: manageRoute(TIERS_ROUTE),
-      },
-      [INVITES_ROUTE]: {
-        input: inviteInputSchema,
-        permission: "plugins:manage",
-        request: { body: "json" },
-        handler: manageRoute(INVITES_ROUTE),
-      },
-      [CLASSROOM_ROUTE]: {
-        input: classroomInputSchema,
-        // Classroom manager = EmDash Editor (40): content:edit_any is
-        // the host permission at exactly that threshold (not
-        // plugins:manage Admin-50, not content:create Contributor-20).
-        // Handler re-checks the classroom.manage capability so the
-        // owner person passes on identity, not role alone.
-        permission: "content:edit_any",
-        request: { body: "json" },
-        handler: manageRoute(CLASSROOM_ROUTE),
-      },
-      [EVENTS_ROUTE]: {
-        input: eventInputSchema,
-        permission: "plugins:manage",
-        request: { body: "json" },
-        handler: manageRoute(EVENTS_ROUTE),
-      },
-      [QUESTS_ROUTE]: {
-        input: questInputSchema,
-        permission: "plugins:manage",
-        request: { body: "json" },
-        handler: manageRoute(QUESTS_ROUTE),
-      },
-      [MEMBERS_ROUTE]: {
-        input: membersInputSchema,
-        permission: "content:read",
-        request: { body: "json" },
-        handler: manageRoute(MEMBERS_ROUTE),
-      },
-      [RESOURCES_ROUTE]: {
-        input: resourceInputSchema,
-        permission: "plugins:manage",
-        request: { body: "json" },
-        handler: manageRoute(RESOURCES_ROUTE),
-      },
-      [CATEGORIES_ROUTE]: {
-        input: categoryInputSchema,
-        permission: "plugins:manage",
-        request: { body: "json" },
-        handler: manageRoute(CATEGORIES_ROUTE),
-      },
+      ...managePluginRoutes(),
       // MCP tools: member read (Contract 1) + Stages 1-3 writes
       // (member/staff/owner-sensitive). One thin private route per
       // tool under mcp/<tool>; see src/mcp/tools.ts. Adding tools

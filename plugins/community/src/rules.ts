@@ -114,6 +114,7 @@ export interface CommunitySummary {
   is_moderator?: boolean;
   moderator_categories?: string[];
   can_export?: boolean;
+  decisions?: { is_owner: boolean; is_admin: boolean; is_moderator: boolean; assigned_moderator: boolean; can_export: boolean };
   capabilities?: { canSetGate: boolean; canViewGates: boolean; canExportPii: boolean; canManageClassroom?: boolean; canPaymentDesk?: boolean; canPaymentRefund?: boolean; canCashierSettings?: boolean; canBroadcast?: boolean; canBanPermanent?: boolean };
 }
 
@@ -367,6 +368,17 @@ export function soldPlanSlots(tiers: { slot: TierSlot; active: number }[]): Tier
   return TIER_SLOTS.filter((slot) => slot !== "standard"
     && tiers.find((t) => t.slot === slot)?.active === 1);
 }
+/** THE one price+period formatter (Kontrak H §3a.4): Plans cards,
+ *  checkout and the join-bar/rail promise all render through this, so
+ *  a price never appears without its period. Monthly/annual carry
+ *  /month /year; lifetime carries no suffix (nothing recurs). */
+export function priceWithPeriod(priceIdr: number, durationDays: number | null): string {
+  const suffix = durationDays === 30 ? "/month"
+    : durationDays === 365 ? "/year"
+    : durationDays === null ? "" : `/${durationDays} days`;
+  return `${formatIdr(priceIdr)}${suffix}`;
+}
+
 /** THE one join-price promise (rail + About + Plans agree): derived
  *  from the sold ladder + real offers only (price_label deleted,
  *  Henry 2026-12-16). Standard sold =
@@ -381,9 +393,7 @@ export function joinPricePromise(
   const priced = offers.filter((o) => o.active === 1 && o.price_idr > 0 && sold.includes(o.tier));
   if (!priced.length) return "Paid";
   const cheapest = [...priced].sort((a, b) => a.price_idr - b.price_idr)[0];
-  const period = cheapest.duration_days === 30 ? "/month"
-    : cheapest.duration_days === 365 ? "/year" : " lifetime";
-  return `${formatIdr(cheapest.price_idr)}${period}`;
+  return priceWithPeriod(cheapest.price_idr, cheapest.duration_days);
 }
 
 /** THE one trial config (Plans display + claim door agree): a retired

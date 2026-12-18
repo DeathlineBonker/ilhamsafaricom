@@ -1,12 +1,16 @@
-// Manage dispatch (BA B2 + Tahap 4 §3.1): ONE handler implementation
-// in manage-routes.ts behind two doors — EmDash plugin routes
-// (host schema + permission only) and /api/community/manage/<route>
-// so BA-only staff/moderators can work without an EmDash session.
+// Manage registry + dispatch (Kontrak H §3b): ONE registry in
+// manage-routes.ts builds both doors — EmDash plugin routes (host
+// permission only, input validated once in dispatch) and
+// /api/community/manage/<route> so BA-only staff/moderators can
+// work without an EmDash session. 15 routes; identity +
+// payment-desk website-only with written reasons; approvals dead.
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
   MANAGE_ROUTE_ACCESS,
+  MANAGE_ROUTE_REGISTRY,
+  type ManageRouteDef,
   MANAGE_ROUTES,
   ManageRouteError,
   canAccessManageRoute,
@@ -30,13 +34,13 @@ const owner = actor({ role: 10, isOwner: true });
 const MODERATOR_ROUTES = ["summary", "moderation", "moderate", "members"];
 const STAFF_ROUTES = [
   "overview", "update", "categories", "tiers", "invites",
-  "events", "quests", "resources", "approvals", "identity", "payment-desk",
+  "events", "quests", "resources", "identity", "payment-desk",
 ];
 // Classroom manager = Editor (40)+ (Henry 2026-12-17), not generic staff.
 const CLASSROOM_ROUTES = ["classroom"];
 
 describe("manage site routes: access table", () => {
-  test("all 13 plugin Manage routes + approvals + identity + payment desk have a site-door base gate", () => {
+  test("all 15 registry routes (13 plugin + identity + payment desk) have a base gate; approvals dead", () => {
     expect([...MANAGE_ROUTES].sort()).toEqual(
       [...MODERATOR_ROUTES, ...STAFF_ROUTES, ...CLASSROOM_ROUTES].sort());
     for (const r of MODERATOR_ROUTES)
@@ -44,6 +48,16 @@ describe("manage site routes: access table", () => {
     for (const r of STAFF_ROUTES)
       expect(MANAGE_ROUTE_ACCESS[r as keyof typeof MANAGE_ROUTE_ACCESS]).toBe("staff");
     expect(MANAGE_ROUTE_ACCESS.classroom).toBe("classroom");
+    expect(MANAGE_ROUTES).toHaveLength(15);
+    expect(MANAGE_ROUTES).not.toContain("approvals" as never);
+    // Website-only exceptions carry a written reason; every other
+    // route carries the plugin-door host permission.
+    for (const [route, def] of Object.entries(MANAGE_ROUTE_REGISTRY) as [string, ManageRouteDef][]) {
+      if (def.pluginPermission) expect(def.websiteOnly, route).toBeUndefined();
+      else expect(def.websiteOnly?.length, route).toBeGreaterThan(20);
+    }
+    expect(MANAGE_ROUTE_REGISTRY.identity.websiteOnly).toContain("both door sessions");
+    expect(MANAGE_ROUTE_REGISTRY["payment-desk"].websiteOnly).toContain("Cashier desk");
   });
 
   test("overview is staff+ (plugins:manage host gate replaced), never assigned moderator", () => {
@@ -171,11 +185,24 @@ describe("manage site routes: callers switched, plugin door stays", () => {
     expect(route).toContain("sendViaMailketing");
   });
 
-  test("plugin routes remain for the EmDash admin host (parallel door)", () => {
+  test("plugin door is built from the registry, no second route list", () => {
     const plugin = src("plugins/community/src/plugin.ts");
-    expect(plugin).toContain("[SUMMARY_ROUTE]");
-    expect(plugin).toContain("[OVERVIEW_ROUTE]");
-    expect(plugin).toContain('permission: "plugins:manage"');
+    expect(plugin).toContain("MANAGE_ROUTE_REGISTRY");
+    expect(plugin).toContain("...managePluginRoutes()");
+    expect(plugin).not.toContain("[SUMMARY_ROUTE]");
+    // Zod dobel dead: no host input schema at the plugin door;
+    // dispatch parses the registry schema once.
+    expect(plugin).not.toContain("InputSchema");
+    const dispatch = src("plugins/community/src/manage-routes.ts");
+    expect(dispatch).toContain("def.input.parse(input ?? {})");
+    expect(dispatch.match(/\.parse\(body\)/g)).toBeNull();
+  });
+
+  test("summary sends finished decisions; UI need not re-derive", () => {
+    const dispatch = src("plugins/community/src/manage-routes.ts");
+    expect(dispatch).toContain("const decisions = {");
+    expect(dispatch).toContain("assigned_moderator:");
+    expect(dispatch).toContain("capabilities, decisions");
   });
 });
 
@@ -224,8 +251,9 @@ describe("manage dispatch: one implementation, two doors (Tahap 4 §3.1)", () =>
       "getSummary(", "listTiers(", "createCourse(", "listMembers(",
       "businessSettingChanges(", "Only the community owner",
     ]) expect(dispatch, marker).toContain(marker);
-    // Every plugin Manage route is a thin delegation, nothing else.
-    expect(plugin.match(/handler: manageRoute\(/g)).toHaveLength(13);
+    // Every plugin Manage route is one registry-built delegation.
+    expect(plugin.match(/handler: manageRoute\(/g)).toHaveLength(1);
+    expect(plugin).toContain("def.pluginPermission");
   });
 
   test("plugin door keeps exact host permission per route", async () => {
@@ -233,9 +261,13 @@ describe("manage dispatch: one implementation, two doors (Tahap 4 §3.1)", () =>
     const routes = (createPlugin() as any).routes;
     for (const r of PLUGIN_ROUTES)
       expect(routes[r]?.permission, r).toBe(HOST_PERMISSION[r]);
-    // approvals/identity are site-door only, not new plugin surface.
+    // identity/payment-desk are website-only (registry reasons);
+    // approvals is dead on both doors.
     expect(routes.approvals).toBeUndefined();
     expect(routes.identity).toBeUndefined();
+    expect(routes["payment-desk"]).toBeUndefined();
+    // No second zod at the host door.
+    for (const r of PLUGIN_ROUTES) expect(routes[r]?.input, r).toBeUndefined();
   });
 
   test("response parity fixture: plugin handler == dispatch (anon, all 13)", async () => {

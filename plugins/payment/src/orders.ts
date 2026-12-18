@@ -3,7 +3,7 @@
 // (createOrderForProduct) and fulfill paid orders through the confirmation
 // handler they registered in api.ts. Payment never grants anything itself.
 import { encryptPluginSetting, getPluginSetting, resolvePluginEncryptionKeys } from "emdash";
-import { EXPIRY_WARNING_HOURS, FULFILLMENT_CLAIM_STALE_MINUTES, FULFILLMENT_MAX_ATTEMPTS, LATE_PAYMENT_GRACE_HOURS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS, SETTINGS_SCHEMA } from "./constants";
+import { DORMANT_GATEWAY_SETTINGS_KEYS, EXPIRY_WARNING_HOURS, FULFILLMENT_CLAIM_STALE_MINUTES, FULFILLMENT_MAX_ATTEMPTS, LATE_PAYMENT_GRACE_HOURS, LIVE_SETTINGS_KEYS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS, SETTINGS_SCHEMA } from "./constants";
 import {
   drainCashierEmails, enqueueCashierEmail, ensureCashierEmailTable, listCashierEmails, sweepCashierEmailRetention,
   MANUAL_REFUND_COPY, type CashierEmailKind, type EmailTransport,
@@ -21,10 +21,10 @@ import {
   uniqueCodeFor, payPath, type CreateOrderInput, type DormantGatewayId, type FulfillmentStatus,
   type OrderMethod, type OrderStatus, type PaymentActor, type PaymentMethodInput,
 } from "./api";
-import { createXenditInvoice, testXendit, validateXenditCallback, type XenditCallback } from "./providers/xendit";
+import { createXenditInvoice, testXendit, validateXenditCallback, verifyCallbackToken, type XenditCallback } from "./providers/xendit";
 import { createMayarPayment, getMayarPayment, isMayarPaidEvent, mayarWebhookOrderId, testMayar, validateMayarPayment, MAYAR_DEFAULT_BASE, type MayarWebhook } from "./providers/mayar";
-import { createStripeCheckoutSession, stripeEventOrderId, testStripe, validateStripeEvent, type StripeEvent } from "./providers/stripe";
-import { createSingaPayPaymentLink, singapayWebhookRefs, testSingaPay, validateSingaPayWebhook, SINGAPAY_DEFAULT_BASE, type SingaPayConfig, type SingaPayWebhook } from "./providers/singapay";
+import { createStripeCheckoutSession, stripeEventOrderId, testStripe, validateStripeEvent, verifyStripeSignature, type StripeEvent } from "./providers/stripe";
+import { createSingaPayPaymentLink, singapayWebhookRefs, testSingaPay, validateSingaPayWebhook, verifySingaPayWebhook, SINGAPAY_DEFAULT_BASE, type SingaPayConfig, type SingaPayWebhook } from "./providers/singapay";
 
 export type { CreateOrderInput } from "./api";
 
@@ -287,11 +287,16 @@ export async function listPaymentAudit(orderId: string, limit = 100) {
   return rows.results ?? [];
 }
 
+/** Live cashier settings ONLY (bank + Moota + prefs + alerts + origin).
+ *  Kontrak H isolation: dormant gateway secrets are never loaded on a
+ *  live path — desk, checkout, /pay, Moota webhook and email read this
+ *  (or buyerPaymentSettings below); gateway credentials load only in
+ *  dormantGatewaySettings(), called only from the dormant registry. */
 export async function paymentSettings() {
-  const [apiToken, webhookSecret, apiBase, bankName, bankAccountNumber, bankAccountName, xenditSecretKey, xenditWebhookToken, mayarApiKey, mayarWebhookToken, mayarApiBase, stripeSecretKey, stripeWebhookSecret, singapayClientId, singapayApiKey, singapayClientSecret, singapayAccountId, singapayApiBase, disabledMethods, methodOrder, alertEmails, siteOrigin] =
+  const [apiToken, webhookSecret, apiBase, bankName, bankAccountNumber, bankAccountName, disabledMethods, methodOrder, alertEmails, siteOrigin] =
     coreDeps.settings && coreDeps.db
-      ? Object.values(SETTINGS_KEYS).map(() => undefined)
-      : await Promise.all(Object.values(SETTINGS_KEYS).map((k) => getPluginSetting(PLUGIN_ID, k)));
+      ? Object.values(LIVE_SETTINGS_KEYS).map(() => undefined)
+      : await Promise.all(Object.values(LIVE_SETTINGS_KEYS).map((k) => getPluginSetting(PLUGIN_ID, k)));
   const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   const base = {
     configured: !!s(apiToken),
@@ -299,6 +304,38 @@ export async function paymentSettings() {
     apiBase: s(apiBase) || MOOTA_DEFAULT_BASE,
     bankName: s(bankName), bankAccountNumber: s(bankAccountNumber), bankAccountName: s(bankAccountName),
     bankConfigured: !!(s(bankName) && s(bankAccountNumber)),
+    disabledMethods: s(disabledMethods), methodOrder: s(methodOrder),
+    alertEmails: s(alertEmails), siteOrigin: s(siteOrigin),
+  };
+  // Injected override (tests/host): merge live fields only, then
+  // re-derive configured flags. Gateway overrides never enter here.
+  if (coreDeps.settings) {
+    for (const k of Object.keys(base) as (keyof typeof base)[])
+      if (coreDeps.settings[k] !== undefined)
+        (base as Record<string, unknown>)[k] = coreDeps.settings[k];
+    if (coreDeps.settings.bankName !== undefined || coreDeps.settings.bankAccountNumber !== undefined)
+      base.bankConfigured = !!(base.bankName && base.bankAccountNumber);
+    if (coreDeps.settings.apiToken !== undefined) base.configured = !!base.apiToken;
+  }
+  return base;
+}
+
+export interface DormantGatewaySettings {
+  xenditSecretKey: string; xenditWebhookToken: string; xenditConfigured: boolean;
+  mayarApiKey: string; mayarWebhookToken: string; mayarApiBase: string; mayarConfigured: boolean;
+  stripeSecretKey: string; stripeWebhookSecret: string; stripeConfigured: boolean;
+  singapay: SingaPayConfig; singapayConfigured: boolean;
+}
+/** Dormant gateway credentials, loaded ONLY behind the dormant
+ *  registry boundary at the bottom of this file (pre-GW0 hosted-order
+ *  webhooks + each gateway's future GW stage). No live path calls it. */
+export async function dormantGatewaySettings(): Promise<DormantGatewaySettings> {
+  const [xenditSecretKey, xenditWebhookToken, mayarApiKey, mayarWebhookToken, mayarApiBase, stripeSecretKey, stripeWebhookSecret, singapayClientId, singapayApiKey, singapayClientSecret, singapayAccountId, singapayApiBase] =
+    coreDeps.settings && coreDeps.db
+      ? Object.values(DORMANT_GATEWAY_SETTINGS_KEYS).map(() => undefined)
+      : await Promise.all(Object.values(DORMANT_GATEWAY_SETTINGS_KEYS).map((k) => getPluginSetting(PLUGIN_ID, k)));
+  const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const base: DormantGatewaySettings = {
     xenditSecretKey: s(xenditSecretKey), xenditWebhookToken: s(xenditWebhookToken),
     xenditConfigured: !!(s(xenditSecretKey) && s(xenditWebhookToken)),
     mayarApiKey: s(mayarApiKey), mayarWebhookToken: s(mayarWebhookToken),
@@ -312,16 +349,9 @@ export async function paymentSettings() {
       apiBase: s(singapayApiBase) || SINGAPAY_DEFAULT_BASE,
     } as SingaPayConfig,
     singapayConfigured: !!(s(singapayClientId) && s(singapayApiKey) && s(singapayClientSecret) && s(singapayAccountId)),
-    disabledMethods: s(disabledMethods), methodOrder: s(methodOrder),
-    alertEmails: s(alertEmails), siteOrigin: s(siteOrigin),
   };
-  // Injected override (tests/host): merge, then re-derive configured flags
-  // for any credential the override supplied.
   if (coreDeps.settings) {
     Object.assign(base, coreDeps.settings);
-    if (coreDeps.settings.bankName !== undefined || coreDeps.settings.bankAccountNumber !== undefined)
-      base.bankConfigured = !!(base.bankName && base.bankAccountNumber);
-    if (coreDeps.settings.apiToken !== undefined) base.configured = !!base.apiToken;
     if (coreDeps.settings.xenditSecretKey !== undefined || coreDeps.settings.xenditWebhookToken !== undefined)
       base.xenditConfigured = !!(base.xenditSecretKey && base.xenditWebhookToken);
     if (coreDeps.settings.mayarApiKey !== undefined || coreDeps.settings.mayarWebhookToken !== undefined)
@@ -340,7 +370,7 @@ export async function paymentSettings() {
  *  instead of all 22 incl. dormant gateway secrets on every /pay
  *  render, order create and method select. methodOrder is not read:
  *  GW0 has one buyer method, so order cannot change the answer.
- *  Desk/webhook/gateway paths keep paymentSettings() above. */
+ *  Desk/Moota paths keep paymentSettings() above (live keys only). */
 export const BUYER_SETTING_KEYS = [
   "apiToken", "bankName", "bankAccountNumber", "bankAccountName",
   "disabledMethods",
@@ -380,10 +410,11 @@ export async function paymentSiteOrigin(): Promise<string> {
 }
 
 /** Persist cashier settings (Tahap 4 §3.3, Manage payment desk).
- *  Same store the EmDash admin settings form writes — the options
- *  table under `plugin:payment:settings:<key>`, JSON value + revision
- *  (the documented getPluginSetting layout) — so Manage and the
- *  EmDash admin door can never disagree. Secret fields are stored as
+ *  The ONE cashier-settings write path (Kontrak H: Manage Payment tab
+ *  only; the EmDash admin settings form is revoked). Store is the
+ *  options table under `plugin:payment:settings:<key>`, JSON value +
+ *  revision (the documented getPluginSetting layout). Secret fields
+ *  are stored as
  *  the EmDash encrypted envelope via encryptPluginSetting; a missing
  *  encryption key fails closed, never plaintext. Callers (public.ts
  *  desk door) authorize + whitelist before calling this. */
@@ -567,7 +598,7 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
   // configured means no order, not an order plus an error afterwards.
   if (method !== "unselected" && !isHostedMethod(method) && !settings.bankConfigured)
     throw new Error("Bank account is not configured yet. Contact the admin before paying.");
-  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: false, mayarConfigured: false, stripeConfigured: false, singapayConfigured: false }, parseMethodPrefs(settings.disabledMethods, settings.methodOrder));
+  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured }, parseMethodPrefs(settings.disabledMethods, settings.methodOrder));
   // Tahap 4 §3.3: an "unselected" order must still have a payable
   // method waiting on /pay — bank unconfigured (or bank-transfer
   // disabled) means checkout refuses honestly, never a dead order.
@@ -716,7 +747,7 @@ export async function selectOrderMethod(
   if (order.proof_url)
     throw new Error("Proof already submitted — the admin is checking it. Do not pay again.");
   const settings = await buyerPaymentSettings();
-  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured, xenditConfigured: false, mayarConfigured: false, stripeConfigured: false, singapayConfigured: false }, parseMethodPrefs(settings.disabledMethods, settings.methodOrder));
+  const methods = availableMethods({ bankConfigured: settings.bankConfigured, mootaConfigured: settings.configured }, parseMethodPrefs(settings.disabledMethods, settings.methodOrder));
   if (!methods.some((m) => m.id === method))
     throw new Error("That payment method is not available yet. Pick another method.");
   const provider = bankProviderFor(settings.configured);
@@ -1181,11 +1212,28 @@ export async function testConnection(): Promise<{ ok: boolean; message: string }
 }
 
 
-// --- Dormant gateways (GW1+) -------------------------------------------
-// Provider code below stays for pre-GW0 hosted orders/webhooks and as
-// the draft for each gateway's own develop stage. Nothing here is
-// reachable from availableMethods/selectOrderMethod/createOrder in
-// GW0: dormant gateways are never offered or enable-able yet.
+// --- Dormant gateway registry (the ONE dormant boundary) --------------
+// Henry 2026-12-18: dormant gateway code is KEPT for each gateway's
+// own GW stage, not deleted — providers/{xendit,mayar,stripe,singapay}.ts
+// stay intact. Isolation (Kontrak H §3c): every dormant branch lives
+// behind this registry and nowhere else. Nothing here is reachable
+// from availableMethods/selectOrderMethod/createOrder/the desk: buyers
+// are never offered a gateway, the desk has no gateway settings/test
+// actions, and live settings loaders never read gateway secrets. The
+// only live entry is handlePaymentRequest webhook dispatch, so a
+// pre-GW0 hosted order can still be confirmed if its provider calls
+// back; createLink/testConnection have no live caller until a GW
+// stage wires one gateway in deliberately.
+export interface DormantGateway {
+  id: DormantGatewayId;
+  label: string;
+  configured: (s: DormantGatewaySettings) => boolean;
+  createLink: (order: Order, origin: string, name?: string) => Promise<string>;
+  verifyWebhook: (req: { raw: string; headers: Headers; url: URL }) => Promise<boolean>;
+  applyWebhook: (payload: any) => Promise<boolean>;
+  testConnection: () => Promise<{ ok: boolean; message: string }>;
+}
+
 /** Hosted invoice reuse guard: reuse only a same-method invoice on a
  *  still-pending, unexpired order. Anything else is refused/renewed
  *  explicitly — never silently hand back a stale hosted link. */
@@ -1206,192 +1254,213 @@ function assertInvoiceCreatable(order: Order, method: DormantGatewayId): void {
   if (Date.parse(order.expires_at) <= Date.now())
     throw new Error("This order has expired. Place a new order to pay.");
 }
-
-/** Create (or reuse) the Xendit hosted invoice for a pending order. */
-export async function xenditInvoiceForOrder(order: Order, origin: string): Promise<string> {
-  const reuse = reusableInvoiceUrl(order, "xendit");
-  if (reuse) return reuse;
-  assertInvoiceCreatable(order, "xendit");
-  const settings = await paymentSettings();
-  if (!settings.xenditConfigured) throw new Error("Xendit is not configured yet. Contact the admin.");
-  const back = `${origin.replace(/\/$/, "")}${payPath(order.id)}`;
-  const invoice = await createXenditInvoice(settings.xenditSecretKey, {
-    externalId: order.id, amount: order.total, payerEmail: order.email,
-    description: orderDescription(order),
-    successUrl: back, failureUrl: back,
-  });
+async function storeInvoice(order: Order, id: string, url: string): Promise<string> {
   const db = await getDb();
   await db.prepare("UPDATE payment_orders SET provider_invoice_id=?, provider_invoice_url=? WHERE id=?")
-    .bind(invoice.id, invoice.invoice_url, order.id).run();
-  return invoice.invoice_url;
+    .bind(id, url, order.id).run();
+  return url;
 }
+const payReturn = (order: Order, origin: string) =>
+  `${origin.replace(/\/$/, "")}${payPath(order.id)}`;
 
-/** Xendit invoice callback: validated + replay-guarded via mutation claim. */
-export async function applyXenditCallback(cb: XenditCallback): Promise<boolean> {
-  if (!cb.external_id) return false;
-  const order = await getOrder(cb.external_id);
-  if (!order || order.method !== "xendit") return false;
-  const invoiceId = validateXenditCallback(cb, order);
-  if (!invoiceId) return false;
-  if (order.provider_invoice_id && order.provider_invoice_id !== invoiceId) return false;
-  const db = await getDb();
-  return markPaid(db, order, `xendit:${invoiceId}`, "xendit");
-}
-
-export async function testXenditConnection(): Promise<{ ok: boolean; message: string }> {
-  const settings = await paymentSettings();
-  if (!settings.xenditSecretKey) return { ok: false, message: "Xendit secret key is not set." };
-  try {
-    const ok = await testXendit(settings.xenditSecretKey);
-    return ok
-      ? { ok: true, message: `Connected to Xendit (${settings.xenditSecretKey.startsWith("xnd_development") ? "test" : "live"} mode).` }
-      : { ok: false, message: "Xendit rejected the secret key." };
-  } catch { return { ok: false, message: "Could not reach Xendit." }; }
-}
-
-/** Create (or reuse) the Mayar hosted payment link for a pending order. */
-export async function mayarPaymentForOrder(order: Order, origin: string, name = ""): Promise<string> {
-  const reuse = reusableInvoiceUrl(order, "mayar");
-  if (reuse) return reuse;
-  assertInvoiceCreatable(order, "mayar");
-  const settings = await paymentSettings();
-  if (!settings.mayarConfigured) throw new Error("Mayar is not configured yet. Contact the admin.");
-  const payment = await createMayarPayment(settings.mayarApiKey, settings.mayarApiBase, {
-    orderId: order.id, amount: order.total, email: order.email,
-    name: name || order.buyer_name || order.email || "Customer",
-    description: orderDescription(order),
-    redirectUrl: `${origin.replace(/\/$/, "")}${payPath(order.id)}`,
-    expiresAt: order.expires_at,
-  });
-  const db = await getDb();
-  await db.prepare("UPDATE payment_orders SET provider_invoice_id=?, provider_invoice_url=? WHERE id=?")
-    .bind(payment.id, payment.link, order.id).run();
-  return payment.link;
-}
-
-/** Mayar webhook: token checked in handlePaymentRequest; here we re-check via API before
- *  fulfilling (Mayar does not sign payloads), amount-matched + replay-guarded. */
-export async function applyMayarWebhook(wh: MayarWebhook): Promise<boolean> {
-  if (!isMayarPaidEvent(wh)) return false;
-  const db = await getDb();
-  let order: Order | null = null;
-  const orderId = mayarWebhookOrderId(wh);
-  if (orderId) order = await getOrder(orderId);
-  if (!order) {
-    const pid = wh.data?.productId ?? wh.data?.id;
-    if (pid) order = (await db.prepare(
-      "SELECT * FROM payment_orders WHERE provider_invoice_id = ? AND method = 'mayar'",
-    ).bind(pid).first()) as Order | null;
-  }
-  if (!order || order.method !== "mayar" || !order.provider_invoice_id) return false;
-  if (wh.data?.amount != null && wh.data.amount !== order.total) return false;
-  const settings = await paymentSettings();
-  if (!settings.mayarApiKey) return false;
-  const payment = await getMayarPayment(settings.mayarApiKey, settings.mayarApiBase, order.provider_invoice_id);
-  const paymentId = validateMayarPayment(payment, order);
-  if (!paymentId) return false;
-  return markPaid(db, order, `mayar:${paymentId}`, "mayar");
-}
-
-export async function testMayarConnection(): Promise<{ ok: boolean; message: string }> {
-  const settings = await paymentSettings();
-  if (!settings.mayarApiKey) return { ok: false, message: "Mayar API key is not set." };
-  try {
-    const ok = await testMayar(settings.mayarApiKey, settings.mayarApiBase);
-    return ok
-      ? { ok: true, message: `Connected to Mayar (${settings.mayarApiBase.includes("mayar.io") ? "sandbox" : "production"}).` }
-      : { ok: false, message: "Mayar rejected the API key (check key matches the API base environment)." };
-  } catch { return { ok: false, message: "Could not reach Mayar." }; }
-}
-
-/** Create (or reuse) the Stripe hosted Checkout session for a pending order. */
-export async function stripeCheckoutForOrder(order: Order, origin: string): Promise<string> {
-  const reuse = reusableInvoiceUrl(order, "stripe");
-  if (reuse) return reuse;
-  assertInvoiceCreatable(order, "stripe");
-  const settings = await paymentSettings();
-  if (!settings.stripeConfigured) throw new Error("Stripe is not configured yet. Contact the admin.");
-  const back = `${origin.replace(/\/$/, "")}${payPath(order.id)}`;
-  const session = await createStripeCheckoutSession(settings.stripeSecretKey, {
-    orderId: order.id, amountIdr: order.total, email: order.email,
-    productName: orderDescription(order),
-    successUrl: back, cancelUrl: back, expiresAt: order.expires_at,
-  });
-  const db = await getDb();
-  await db.prepare("UPDATE payment_orders SET provider_invoice_id=?, provider_invoice_url=? WHERE id=?")
-    .bind(session.id, session.url, order.id).run();
-  return session.url;
-}
-
-/** Stripe webhook: signature verified in handlePaymentRequest; here amount/currency/
- *  metadata validated, replay-guarded via mutation claim, idempotent. */
-export async function applyStripeEvent(ev: StripeEvent): Promise<boolean> {
-  const orderId = stripeEventOrderId(ev);
-  if (!orderId) return false;
-  const order = await getOrder(orderId);
-  if (!order || order.method !== "stripe") return false;
-  const sessionId = validateStripeEvent(ev, order);
-  if (!sessionId) return false;
-  const db = await getDb();
-  return markPaid(db, order, `stripe:${sessionId}`, "stripe");
-}
-
-export async function testStripeConnection(): Promise<{ ok: boolean; message: string }> {
-  const settings = await paymentSettings();
-  if (!settings.stripeSecretKey) return { ok: false, message: "Stripe secret key is not set." };
-  try {
-    const ok = await testStripe(settings.stripeSecretKey);
-    return ok
-      ? { ok: true, message: `Connected to Stripe (${settings.stripeSecretKey.startsWith("sk_test") ? "test" : "live"} mode).` }
-      : { ok: false, message: "Stripe rejected the secret key." };
-  } catch { return { ok: false, message: "Could not reach Stripe." }; }
-}
-
-/** Create (or reuse) the SingaPay hosted payment link for a pending order. */
-export async function singapayLinkForOrder(order: Order, origin: string, name = ""): Promise<string> {
-  const reuse = reusableInvoiceUrl(order, "singapay");
-  if (reuse) return reuse;
-  assertInvoiceCreatable(order, "singapay");
-  const settings = await paymentSettings();
-  if (!settings.singapayConfigured) throw new Error("SingaPay is not configured yet. Contact the admin.");
-  const back = `${origin.replace(/\/$/, "")}${payPath(order.id)}`;
-  const link = await createSingaPayPaymentLink(settings.singapay, {
-    orderId: order.id, amount: order.total,
-    description: orderDescription(order),
-    successUrl: back, expiredUrl: back, expiresAt: order.expires_at,
-    customerName: name || order.buyer_name, customerEmail: order.email,
-  });
-  const db = await getDb();
-  await db.prepare("UPDATE payment_orders SET provider_invoice_id=?, provider_invoice_url=? WHERE id=?")
-    .bind(link.id, link.payment_url, order.id).run();
-  return link.payment_url;
-}
-
-/** SingaPay payment-link webhook: HMAC verified in handlePaymentRequest; here amount/
- *  status/link validated, replay-guarded via mutation claim, idempotent. */
-export async function applySingaPayWebhook(wh: SingaPayWebhook): Promise<boolean> {
-  const refs = singapayWebhookRefs(wh);
-  let order: Order | null = null;
-  if (refs.orderId) order = await getOrder(refs.orderId);
-  const db = await getDb();
-  if (!order && refs.paymentLinkId)
-    order = (await db.prepare(
-      "SELECT * FROM payment_orders WHERE provider_invoice_id = ? AND method = 'singapay'",
-    ).bind(refs.paymentLinkId).first()) as Order | null;
-  if (!order || order.method !== "singapay") return false;
-  const ref = validateSingaPayWebhook(wh, order);
-  if (!ref) return false;
-  return markPaid(db, order, `singapay:${ref}`, "singapay");
-}
-
-export async function testSingaPayConnection(): Promise<{ ok: boolean; message: string }> {
-  const settings = await paymentSettings();
-  if (!settings.singapayConfigured)
-    return { ok: false, message: "SingaPay needs Client ID, API key, Client Secret and account ID." };
-  try {
-    await testSingaPay(settings.singapay);
-    return { ok: true, message: `Connected to SingaPay (${settings.singapay.apiBase.includes("sandbox") ? "sandbox" : "production"}).` };
-  } catch (e) {
-    return { ok: false, message: e instanceof Error ? e.message : "Could not reach SingaPay." };
-  }
-}
+export const DORMANT_GATEWAYS: Record<DormantGatewayId, DormantGateway> = {
+  xendit: {
+    id: "xendit", label: "Xendit",
+    configured: (s) => s.xenditConfigured,
+    createLink: async (order, origin) => {
+      const reuse = reusableInvoiceUrl(order, "xendit");
+      if (reuse) return reuse;
+      assertInvoiceCreatable(order, "xendit");
+      const settings = await dormantGatewaySettings();
+      if (!settings.xenditConfigured) throw new Error("Xendit is not configured yet. Contact the admin.");
+      const back = payReturn(order, origin);
+      const invoice = await createXenditInvoice(settings.xenditSecretKey, {
+        externalId: order.id, amount: order.total, payerEmail: order.email,
+        description: orderDescription(order),
+        successUrl: back, failureUrl: back,
+      });
+      return storeInvoice(order, invoice.id, invoice.invoice_url);
+    },
+    verifyWebhook: async ({ headers }) => {
+      const settings = await dormantGatewaySettings();
+      return verifyCallbackToken(settings.xenditWebhookToken, headers.get("x-callback-token"));
+    },
+    // Invoice callback: validated + replay-guarded via mutation claim.
+    applyWebhook: async (cb: XenditCallback) => {
+      if (!cb.external_id) return false;
+      const order = await getOrder(cb.external_id);
+      if (!order || order.method !== "xendit") return false;
+      const invoiceId = validateXenditCallback(cb, order);
+      if (!invoiceId) return false;
+      if (order.provider_invoice_id && order.provider_invoice_id !== invoiceId) return false;
+      const db = await getDb();
+      return markPaid(db, order, `xendit:${invoiceId}`, "xendit");
+    },
+    testConnection: async () => {
+      const settings = await dormantGatewaySettings();
+      if (!settings.xenditSecretKey) return { ok: false, message: "Xendit secret key is not set." };
+      try {
+        const ok = await testXendit(settings.xenditSecretKey);
+        return ok
+          ? { ok: true, message: `Connected to Xendit (${settings.xenditSecretKey.startsWith("xnd_development") ? "test" : "live"} mode).` }
+          : { ok: false, message: "Xendit rejected the secret key." };
+      } catch { return { ok: false, message: "Could not reach Xendit." }; }
+    },
+  },
+  mayar: {
+    id: "mayar", label: "Mayar",
+    configured: (s) => s.mayarConfigured,
+    createLink: async (order, origin, name = "") => {
+      const reuse = reusableInvoiceUrl(order, "mayar");
+      if (reuse) return reuse;
+      assertInvoiceCreatable(order, "mayar");
+      const settings = await dormantGatewaySettings();
+      if (!settings.mayarConfigured) throw new Error("Mayar is not configured yet. Contact the admin.");
+      const payment = await createMayarPayment(settings.mayarApiKey, settings.mayarApiBase, {
+        orderId: order.id, amount: order.total, email: order.email,
+        name: name || order.buyer_name || order.email || "Customer",
+        description: orderDescription(order),
+        redirectUrl: payReturn(order, origin),
+        expiresAt: order.expires_at,
+      });
+      return storeInvoice(order, payment.id, payment.link);
+    },
+    verifyWebhook: async ({ url }) => {
+      const settings = await dormantGatewaySettings();
+      return verifyCallbackToken(settings.mayarWebhookToken, url.searchParams.get("token"));
+    },
+    // Token checked in verifyWebhook; here re-check via API before
+    // fulfilling (Mayar does not sign payloads), amount-matched +
+    // replay-guarded.
+    applyWebhook: async (wh: MayarWebhook) => {
+      if (!isMayarPaidEvent(wh)) return false;
+      const db = await getDb();
+      let order: Order | null = null;
+      const orderId = mayarWebhookOrderId(wh);
+      if (orderId) order = await getOrder(orderId);
+      if (!order) {
+        const pid = wh.data?.productId ?? wh.data?.id;
+        if (pid) order = (await db.prepare(
+          "SELECT * FROM payment_orders WHERE provider_invoice_id = ? AND method = 'mayar'",
+        ).bind(pid).first()) as Order | null;
+      }
+      if (!order || order.method !== "mayar" || !order.provider_invoice_id) return false;
+      if (wh.data?.amount != null && wh.data.amount !== order.total) return false;
+      const settings = await dormantGatewaySettings();
+      if (!settings.mayarApiKey) return false;
+      const payment = await getMayarPayment(settings.mayarApiKey, settings.mayarApiBase, order.provider_invoice_id);
+      const paymentId = validateMayarPayment(payment, order);
+      if (!paymentId) return false;
+      return markPaid(db, order, `mayar:${paymentId}`, "mayar");
+    },
+    testConnection: async () => {
+      const settings = await dormantGatewaySettings();
+      if (!settings.mayarApiKey) return { ok: false, message: "Mayar API key is not set." };
+      try {
+        const ok = await testMayar(settings.mayarApiKey, settings.mayarApiBase);
+        return ok
+          ? { ok: true, message: `Connected to Mayar (${settings.mayarApiBase.includes("mayar.io") ? "sandbox" : "production"}).` }
+          : { ok: false, message: "Mayar rejected the API key (check key matches the API base environment)." };
+      } catch { return { ok: false, message: "Could not reach Mayar." }; }
+    },
+  },
+  stripe: {
+    id: "stripe", label: "Stripe",
+    configured: (s) => s.stripeConfigured,
+    createLink: async (order, origin) => {
+      const reuse = reusableInvoiceUrl(order, "stripe");
+      if (reuse) return reuse;
+      assertInvoiceCreatable(order, "stripe");
+      const settings = await dormantGatewaySettings();
+      if (!settings.stripeConfigured) throw new Error("Stripe is not configured yet. Contact the admin.");
+      const back = payReturn(order, origin);
+      const session = await createStripeCheckoutSession(settings.stripeSecretKey, {
+        orderId: order.id, amountIdr: order.total, email: order.email,
+        productName: orderDescription(order),
+        successUrl: back, cancelUrl: back, expiresAt: order.expires_at,
+      });
+      return storeInvoice(order, session.id, session.url);
+    },
+    verifyWebhook: async ({ raw, headers }) => {
+      const settings = await dormantGatewaySettings();
+      return verifyStripeSignature(settings.stripeWebhookSecret, raw, headers.get("stripe-signature"));
+    },
+    // Signature verified in verifyWebhook; here amount/currency/
+    // metadata validated, replay-guarded via mutation claim, idempotent.
+    applyWebhook: async (ev: StripeEvent) => {
+      const orderId = stripeEventOrderId(ev);
+      if (!orderId) return false;
+      const order = await getOrder(orderId);
+      if (!order || order.method !== "stripe") return false;
+      const sessionId = validateStripeEvent(ev, order);
+      if (!sessionId) return false;
+      const db = await getDb();
+      return markPaid(db, order, `stripe:${sessionId}`, "stripe");
+    },
+    testConnection: async () => {
+      const settings = await dormantGatewaySettings();
+      if (!settings.stripeSecretKey) return { ok: false, message: "Stripe secret key is not set." };
+      try {
+        const ok = await testStripe(settings.stripeSecretKey);
+        return ok
+          ? { ok: true, message: `Connected to Stripe (${settings.stripeSecretKey.startsWith("sk_test") ? "test" : "live"} mode).` }
+          : { ok: false, message: "Stripe rejected the secret key." };
+      } catch { return { ok: false, message: "Could not reach Stripe." }; }
+    },
+  },
+  singapay: {
+    id: "singapay", label: "SingaPay",
+    configured: (s) => s.singapayConfigured,
+    createLink: async (order, origin, name = "") => {
+      const reuse = reusableInvoiceUrl(order, "singapay");
+      if (reuse) return reuse;
+      assertInvoiceCreatable(order, "singapay");
+      const settings = await dormantGatewaySettings();
+      if (!settings.singapayConfigured) throw new Error("SingaPay is not configured yet. Contact the admin.");
+      const back = payReturn(order, origin);
+      const link = await createSingaPayPaymentLink(settings.singapay, {
+        orderId: order.id, amount: order.total,
+        description: orderDescription(order),
+        successUrl: back, expiredUrl: back, expiresAt: order.expires_at,
+        customerName: name || order.buyer_name, customerEmail: order.email,
+      });
+      return storeInvoice(order, link.id, link.payment_url);
+    },
+    verifyWebhook: async ({ raw, headers }) => {
+      const settings = await dormantGatewaySettings();
+      return verifySingaPayWebhook(settings.singapay, raw, {
+        signature: headers.get("x-signature"),
+        timestamp: headers.get("x-timestamp"),
+        authorization: headers.get("authorization"),
+        partnerId: headers.get("x-partner-id"),
+      });
+    },
+    // HMAC verified in verifyWebhook; here amount/status/link
+    // validated, replay-guarded via mutation claim, idempotent.
+    applyWebhook: async (wh: SingaPayWebhook) => {
+      const refs = singapayWebhookRefs(wh);
+      let order: Order | null = null;
+      if (refs.orderId) order = await getOrder(refs.orderId);
+      const db = await getDb();
+      if (!order && refs.paymentLinkId)
+        order = (await db.prepare(
+          "SELECT * FROM payment_orders WHERE provider_invoice_id = ? AND method = 'singapay'",
+        ).bind(refs.paymentLinkId).first()) as Order | null;
+      if (!order || order.method !== "singapay") return false;
+      const ref = validateSingaPayWebhook(wh, order);
+      if (!ref) return false;
+      return markPaid(db, order, `singapay:${ref}`, "singapay");
+    },
+    testConnection: async () => {
+      const settings = await dormantGatewaySettings();
+      if (!settings.singapayConfigured)
+        return { ok: false, message: "SingaPay needs Client ID, API key, Client Secret and account ID." };
+      try {
+        await testSingaPay(settings.singapay);
+        return { ok: true, message: `Connected to SingaPay (${settings.singapay.apiBase.includes("sandbox") ? "sandbox" : "production"}).` };
+      } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : "Could not reach SingaPay." };
+      }
+    },
+  },
+};

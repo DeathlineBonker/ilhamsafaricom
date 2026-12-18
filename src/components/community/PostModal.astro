@@ -12,6 +12,7 @@ import "../../styles/post-modal.css";
 import RichBody from "./RichBody.astro";
 import { actionLevelAllowed, gateLabel, pointsToLevel, postDisplay, postGate, resolveEffectiveGate } from "../../../plugins/community/src/rules";
 import { gateContext } from "../../../plugins/community/src/tiers";
+import { checkoutPath } from "../../../plugins/community/src/intent";
 
 interface Props { postId: string; community: any; user: any; memberStatus: string | null; origin: string; edit?: boolean; commentLimit?: number; commentId?: string | null }
 const { postId, community, user, memberStatus, origin, edit, commentLimit: commentLimitProp, commentId = null } = Astro.props;
@@ -58,7 +59,7 @@ const commentLock = levelBlocked && viewerLevel
 // out — those have their own UI), say why above the thread.
 const commentReadOnlyNote = user && !postLocked && !canComment && !levelBlocked
   ? ctx.read_only
-    ? { text: "Your current plan is read-only, so you can't comment or reply right now.", href: `${COMMUNITY_PATH}/plans`, link: "See plans" }
+    ? { text: "Your current plan is read-only, so you can't comment or reply right now.", href: ctx.tier === "premium" || ctx.tier === "vip" ? checkoutPath(ctx.tier) : `${COMMUNITY_PATH}/plans`, link: "Renew plan" }
     : post.category_read_only === 1
       ? { text: "This category is read-only, so comments and replies are turned off here.", href: null, link: null }
       : null
@@ -84,7 +85,11 @@ const date = displayDate(post.created_at);
   {postLocked && (
     <section class="pending-bar" aria-label="Locked post">
       <p><strong>🔒 {gateLabel(gate)} only.</strong></p>
-      <a href={user ? `${COMMUNITY_PATH}/plans` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`}>{user ? "Upgrade" : "Join free"}</a>
+      {gateResult.denyReason === "tier:premium" || gateResult.denyReason === "tier:vip"
+        ? <a href={checkoutPath(gateResult.denyReason === "tier:vip" ? "vip" : "premium")}>Upgrade to {gateResult.denyReason === "tier:vip" ? "VIP" : "Premium"}</a>
+        : !user && (gate.tier === "premium" || gate.tier === "vip")
+          ? <a href={`${COMMUNITY_PATH}/sign-in?plan=${gate.tier}`}>Upgrade to {gate.tier === "vip" ? "VIP" : "Premium"}</a>
+          : <a href={user ? `${COMMUNITY_PATH}/plans` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`}>{user ? "Upgrade" : "Join free"}</a>}
     </section>
   )}
   {!postLocked && post.image_url && <img class="post-image" src={post.image_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}

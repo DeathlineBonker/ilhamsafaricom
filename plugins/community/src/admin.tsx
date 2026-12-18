@@ -44,14 +44,13 @@ export function CommunityAdmin(props: {
   // capabilitiesFor): every show/hide decision below reads these
   // answers, never role flags or role math in the browser.
   // canSetGate/canPaymentRefund/canCashierSettings are owner-only rows.
-  const isOwner = summary?.capabilities?.canSetGate === true;
+  const isOwner = summary?.decisions?.is_owner === true;
   // Owner/admin set = canExportPii row (moderator assignment + export).
-  const isAdmin = summary?.capabilities?.canExportPii === true;
-  const canExport = summary?.capabilities?.canExportPii === true;
+  const isAdmin = summary?.decisions?.is_admin === true;
+  const canExport = summary?.decisions?.can_export === true;
   // Assigned moderator without staff capabilities (canViewGates is the
   // staff+ row): Overview queue + Members only.
-  const assignedModerator = !!summary?.is_moderator
-    && summary?.capabilities?.canViewGates === false;
+  const assignedModerator = summary?.decisions?.assigned_moderator === true;
   // Role-aware tabs (audit M17): summary needs plugins:manage; an Editor
   // moderator only has comments:moderate, so probe and show Overview only.
   const [moderatorOnly, setModeratorOnly] = useState(false);

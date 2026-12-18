@@ -155,8 +155,8 @@ describe("Henry decisions: 3 breakpoints, sheet dialogs, shared plugin skin", ()
       "../../email-inbox/src/admin.tsx", "../../connected-apps/src/admin.tsx"]) {
       expect(read(p)).toContain("plugin-admin.css?raw");
     }
-    // Payment admin is standalone by contract P6 (no site CSS import).
-    expect(read("../../payment/src/admin.tsx")).not.toContain("plugin-admin.css");
+    // Payment desk lives in Manage (Contract H one desk); no plugin admin page.
+    expect(read("../../payment/src/index.ts")).not.toContain("adminEntry");
     expect(read("../../connected-apps/src/admin.tsx")).toContain('className="ca-root space-y-6"');
   });
 });

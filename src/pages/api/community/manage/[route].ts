@@ -1,8 +1,9 @@
 // Manage site door (Better Auth B2): POST /api/community/manage/<route>
-// for the 13 Manage routes, so BA-only staff / assigned moderators
-// (no EmDash session) can use Manage. The EmDash plugin routes in
-// plugins/community/src/plugin.ts stay as the admin-host door;
-// dispatch + authorization live in plugins/community/src/manage-routes.ts.
+// for all 15 registry routes, so BA-only staff / assigned moderators
+// (no EmDash session) can use Manage. The EmDash plugin door
+// registers the 13 registry routes with a pluginPermission; identity
+// + payment-desk are website-only (reasons in the registry).
+// Registry + dispatch + authorization: plugins/community/src/manage-routes.ts.
 //
 // Identity: locals.viewer (member-auth resolver: personId +
 // effectiveRole) wins; legacy locals.user (EmDash session) is the

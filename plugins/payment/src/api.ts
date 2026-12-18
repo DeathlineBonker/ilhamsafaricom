@@ -37,7 +37,14 @@ export interface ProductSnapshot {
 export type PaymentMethodId = "bank-transfer";
 /** Pre-GW0 method ids for the same bank-transfer door. Accepted as
  *  input aliases (seller compat) and normalized on read/migration;
- *  never stored on new orders, never shown to buyers. */
+ *  never stored on new orders, never shown to buyers.
+ *  Removal criterion (data, not guesswork — Kontrak H §3c): delete
+ *  these aliases only when, in BOTH staging and production,
+ *  (1) SELECT COUNT(*) FROM payment_orders
+ *      WHERE method IN ('manual-bank','moota') = 0, and
+ *  (2) disabledMethods/methodOrder settings contain neither id, and
+ *  (3) no seller passes them (grep preselectMethod/method inputs).
+ *  Until that query is run and returns zero, the aliases stay. */
 export type LegacyBankMethodId = "manual-bank" | "moota";
 /** Gateways whose provider code exists but is NOT developed yet
  *  (GW1+): dormant — never offered to buyers, never enable-able in
@@ -77,13 +84,12 @@ export function parseMethodPrefs(disabledCsv?: string|null, orderCsv?: string|nu
     (v??"").split(",").map(x=>normalizeMethodInput(x.trim())).filter(Boolean) as PaymentMethodId[])];
   return { disabled: parse(disabledCsv), order: parse(orderCsv) };
 }
+// Live catalog inputs only. Dormant gateway credentials are not an
+// input here at all (Kontrak H isolation): configured or not, they
+// cannot surface a buyer method.
 export interface ProviderSettings {
   bankConfigured: boolean;
   mootaConfigured: boolean;
-  xenditConfigured?: boolean;
-  mayarConfigured?: boolean;
-  stripeConfigured?: boolean;
-  singapayConfigured?: boolean;
 }
 
 /** Buyer-facing catalog: method labels in buyer language, no gateway
