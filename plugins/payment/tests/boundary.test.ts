@@ -1,7 +1,8 @@
 // @ts-ignore bun:test types are not in this project's tsconfig
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { normalizeCreateOrderInput, payPath, publicOrderView } from "../src/api";
+import { PAYMENT_METHODS, normalizeCreateOrderInput, payPath, publicOrderView } from "../src/api";
+import { renderCashierEmail } from "../src/email";
 const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
 const snap = { sourcePlugin: "shop", productRef: "x", title: "Thing", benefits: [], amountIdr: 10000 };
 
@@ -15,12 +16,16 @@ describe("payment boundary stage 1+2", () => {
   });
   test("pay page is payment's; community checkout only confirms product", () => {
     const pay = src("plugins/payment/src/PayPage.astro");
-    expect(pay).toContain("Payment method");
     expect(pay).toContain('action: "select-method"');
     const co = src("src/pages/community/[slug]/checkout.astro");
     expect(co).not.toContain('name="co-method"');
     expect(co).not.toContain("Transfer proof");
-    expect(co).toContain("Continue to payment");
+    // Rebuild copy: no method-choice ceremony, no benefits, CTA
+    // carries the amount instead of "Continue to payment".
+    expect(co).not.toContain("Continue to payment");
+    expect(co).not.toContain("choose how to pay");
+    expect(co).not.toContain("What's included");
+    expect(co).not.toContain("co-benefits");
     expect(src("src/pages/pay/[order].astro")).toContain("PayPage");
   });
   test("API doors split; webhook URL unchanged", () => {
@@ -88,10 +93,10 @@ describe("payment boundary stage 1+2", () => {
     for (const name of ["Xendit", "Mayar", "Stripe", "SingaPay", "Moota"])
       expect(pay).not.toContain(name);
     expect(pay).toContain('provider === "moota"'); // check-now gate
-    // "I have paid — submit proof" copy: guarded in manual-loop.test.ts
-    // (same PayPage source); unique-code copy: LT-04 lock below is the
-    // longer form on the same source. Duplicates removed (guard I).
-    expect(pay).toContain("Copy total");
+    // Old CTA/copy locks flipped to absence (rebuild contract §3);
+    // new copy is guarded by word-count + DOM-order below.
+    expect(pay).not.toContain("I have paid");
+    expect(pay).not.toContain("Copy total");
   });
 });
 
@@ -108,28 +113,22 @@ describe("LT-04 pay one screen (Henry 18 Des)", () => {
     expect(pay).not.toContain("methods.length > 0");
     expect(pay).not.toContain("choose how to pay");
   });
-  test("bank + exact total + copy + expiry on first screen; benefits visible", () => {
-    // Copy buttons (data-copy bank/total): guarded in mobile-n3.test.ts
-    // on the same PayPage source; duplicate locks removed (guard I).
-    expect(pay).toContain("Pay by");
-    expect(pay).toContain("unique code {view.unique_code}");
-    // Benefits visible, never collapsed/hidden (absence form, guard I;
-    // snapshot benefits behaviour is guarded in payment tests).
-    expect(pay).not.toContain('<details class="pay-benefits');
-    expect(pay).not.toContain('pay-benefits-wrap" hidden');
+  test("bank + exact total + copy + expiry on first screen; no benefits", () => {
+    // Rebuild copy is terse ("incl. code … · pay within …"); the old
+    // long forms and the benefits checklist are dead (absence, guard I).
+    const tpl = pay.split("---")[2];
+    expect(tpl).not.toContain("Pay by");
+    expect(tpl).not.toContain("unique code");
+    expect(tpl).not.toContain("What's included");
+    expect(tpl).not.toContain("benefits");
   });
   test("dead states never render transfer instructions", () => {
     // Bank details live only in the pending branch without proof;
     // expired/refunded/cancelled keep their own cards above it.
-    const pending = pay.slice(pay.indexOf('view.status === "pending"'));
-    // Absence form (guard I): bank instructions must never render once
-    // proof is in; bank presence itself is guarded by the copy-button
-    // (mobile-n3) and unique-code locks above.
-    expect(pending).not.toContain("bankMethod && view.proof_url");
     for (const st of ["expired", "refunded", "cancelled"]) {
       const card = pay.slice(pay.indexOf(`view.status === "${st}"`),
         pay.indexOf('view.status === "pending"'));
-      expect(card).not.toContain("pay-bank");
+      expect(card).not.toContain("chk-bank");
       expect(card).not.toContain("accountNumber");
     }
   });
@@ -150,5 +149,122 @@ describe("payment best practice generik (Henry 18 Des)", () => {
   test("dummy shop staging-only seller", () => {
     const shop = src("src/pages/dummy-shop.astro");
     expect(shop).not.toContain("plugins/community");
+  });
+});
+
+describe("rebuild copy/layout guard (LT-09, contract §2.2/§3)", () => {
+  const pay = src("plugins/payment/src/PayPage.astro");
+  const tpl = pay.split("---")[2].split("<script>")[0];
+
+  test("old pay-* class namespace is gone entirely", () => {
+    // pay-card/pay-link/pay-eyebrow/pay-benefits/pay-bank/
+    // pay-countdown strip etc: one new namespace, zero survivors.
+    expect(pay).not.toMatch(/\bpay-[a-z]/);
+  });
+
+  test("pending visible words ≤38 (literal copy + rendered fixture)", () => {
+    // Literal words from the summary + pending-no-proof segments,
+    // conditional-only blocks (errors, picker, change-method,
+    // expired-live, drop preview, check button, hidden CTA) removed.
+    const summary = tpl.slice(tpl.indexOf('<aside class="chk-summary">'),
+      tpl.indexOf("</aside>"));
+    const pending = tpl.slice(
+      tpl.indexOf("{pendingNoProof && (", tpl.indexOf("chk-action")),
+      tpl.indexOf("chk-status"));
+    let seg = summary + pending;
+    for (const re of [
+      /\{\/\*[\s\S]*?\*\/\}/g,
+      /<p class="chk-error"[^>]*>[\s\S]*?<\/p>/g,
+      /<div id="chk-expired-live"[\s\S]*?<\/div>/g,
+      /<details[\s\S]*?<\/details>/g,
+      /<div class="chk-drop-preview"[\s\S]*?(?=<p class="chk-drop-error")/g,
+      /<button[^>]*id="chk-check"[^>]*>[\s\S]*?<\/button>/g,
+      /<label class="chk-method">[\s\S]*?<\/label>/g,
+      /<button[^>]*id="chk-select"[^>]*>[\s\S]*?<\/button>/g,
+      /<a[^>]*>Pay now<\/a>/g,
+      /<a[^>]*\bhidden\b[^>]*>[\s\S]*?<\/a>/g,
+    ]) seg = seg.replace(re, " ");
+    const literal = [...seg.matchAll(/>([^<]+)</g)]
+      .flatMap((m) => m[1].replace(/\{[^{}]*\}/g, " ").split(/\s+/))
+      .filter((w) => /^[A-Za-z][A-Za-z.]*$/.test(w));
+    // Rendered fixture (contract §2.2 extend example): Back 1 +
+    // seller title/summary 9 ("Extend Premium" / "1 month · active
+    // until 17 Feb 2027", exact-guarded in money-loop.test.ts) +
+    // total/code/countdown/bank/account 5 + account name 3.
+    const words = literal.length + 1 + 9 + 5 + 3;
+    if (words > 38)
+      throw new Error(`pending words=${words} > 38; literal=[${literal.join(" ")}]`);
+    expect(words).toBeLessThanOrEqual(38);
+  });
+
+  test("Back before title; no navigation after primary CTA per state", () => {
+    const backs = [...tpl.matchAll(/← Back/g)].map((m) => m.index ?? 0);
+    // One per shell (order found / not found), never below a CTA.
+    expect(backs.length).toBeGreaterThanOrEqual(1);
+    expect(backs.length).toBeLessThanOrEqual(2);
+    for (const b of backs)
+      expect(b).toBeLessThan(tpl.indexOf("<h1", b));
+    const states: [string, string][] = [
+      ['view.status === "paid"', "Continue"],
+      ['view.status === "refunded"', "Continue"],
+      ['view.status === "cancelled"', "Continue"],
+      ['view.status === "expired"', "Create a new invoice"],
+      ['view.status === "pending" && view.proof_url', "Continue"],
+      ["{pendingNoProof && (", "Submit proof"],
+    ];
+    for (const [marker, cta] of states) {
+      const start = marker.startsWith("{")
+        ? tpl.indexOf(marker, tpl.indexOf("chk-action"))
+        : tpl.indexOf(marker);
+      expect(start).toBeGreaterThanOrEqual(0);
+      // Segment ends at the next state branch / status line.
+      const rest = tpl.slice(start + marker.length);
+      const endRel = rest.search(/view\.status ===|\{pendingNoProof && \(|chk-status/);
+      const seg = rest.slice(0, endRel === -1 ? undefined : endRel);
+      const ctaAt = seg.lastIndexOf(cta);
+      expect(ctaAt).toBeGreaterThanOrEqual(0);
+      const after = seg.slice(ctaAt + cta.length);
+      // Status/error may follow; navigation may not. A hidden anchor
+      // (expired-live CTA swap) is not navigation until it shows,
+      // when it becomes the primary CTA itself.
+      for (const a of after.matchAll(/<a\b[^>]*>/g))
+        expect(a[0]).toContain("hidden");
+      expect(after).not.toContain("← Back");
+    }
+  });
+
+  test("seller surfaces carry no dead copy (checkout/plans/dummy/adapter)", () => {
+    const adapter = src("plugins/community/src/payment-adapter.ts");
+    expect(adapter).not.toContain("description:");
+    expect(adapter).not.toContain("benefitList");
+    expect(adapter).not.toContain("membership`");
+    const plans = src("src/pages/community/[slug]/plans.astro");
+    expect(plans).not.toContain('<p class="plans-foot">No auto-renew.</p>');
+    expect(plans).not.toContain('? "Extend" :');
+    const dummy = src("src/pages/dummy-shop.astro");
+    expect(dummy).not.toContain("does not renew automatically");
+    expect(PAYMENT_METHODS["bank-transfer"].detail.split(/\s+/).length)
+      .toBeLessThanOrEqual(6);
+  });
+
+  test("cashier email body ≤2 sentences: total + deadline + link", () => {
+    const order = { id: "o1", product_title: "Extend Premium", total: 149218,
+      expires_at: "2026-12-19T11:00:00+08:00", paid_at: "2026-12-18T11:00:00+08:00",
+      source_plugin: "community" };
+    const kinds = ["order-created", "proof-received", "proof-alert",
+      "proof-rejected", "paid", "refund", "expiry-warning", "expired",
+      "cancelled", "fulfillment-failed"] as const;
+    for (const kind of kinds) {
+      const mail = renderCashierEmail(kind, order, { payUrl: "https://x.test/pay/o1?t=tok" });
+      const body = mail.text.split("\n\n")[1] ?? "";
+      const sentences = body.split(/(?<=[.?!])\s+/).filter(Boolean);
+      expect(sentences.length).toBeLessThanOrEqual(2);
+      expect(mail.text).not.toContain("choose");
+    }
+    const created = renderCashierEmail("order-created", order,
+      { payUrl: "https://x.test/pay/o1?t=tok" });
+    expect(created.text).toContain("Rp149.218");
+    expect(created.text).toContain("Pay before");
+    expect(created.text).toContain("https://x.test/pay/o1?t=tok");
   });
 });

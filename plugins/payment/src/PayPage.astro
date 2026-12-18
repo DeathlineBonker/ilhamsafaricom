@@ -7,9 +7,11 @@
 // here, not in the seller. Proof uploads go to payment's own endpoint
 // (/api/payment), never to a selling plugin.
 //
-// Slice 3d (AC-05..AC-17): at most four blocks on a phone — summary
-// (product + duration from the snapshot), exact total + live countdown,
-// transfer instructions, proof/CTA — benefits below. One primary CTA.
+// Rebuild (LT-09): one shell for every state — small Back on top, summary
+// panel (seller title + at most two summary lines, exact total, live
+// countdown) beside an action column (transfer instructions, proof, one
+// primary CTA). Desktop two columns with a sticky summary; mobile one
+// column, summary first. Nothing navigates below the primary CTA.
 import {
   availableMethods, isBankTransferMethod, isPaymentTeam, parseMethodPrefs,
   parseSnapshot, resolveReturnUrl, type PaymentMethod,
@@ -65,27 +67,27 @@ const view: Order | null = authorized ? order : null;
 
 const snapshot = view ? parseSnapshot(view.product_snapshot) : null;
 const title = snapshot?.title ?? view?.product_title ?? "Purchase";
-// Snapshot display lines are seller-owned: period/duration first, then
-// what is included (legacy snapshots derive them from benefits +
-// periodLabel). Payment never invents a duration: the summary line is
-// periodLabel when present, else the first display line; the rest are
-// the benefits shown below the card.
+// Seller-owned snapshot copy, rendered short: the title plus at most two
+// summary lines (period/duration first). Description and benefits are
+// never rendered here; legacy snapshots with long displayLines are
+// truncated at render, never an error. Payment invents no duration.
 const displayLines: string[] =
   (snapshot as any)?.displayLines ?? snapshot?.benefits ?? [];
-const summaryLine: string | undefined =
-  snapshot?.periodLabel ?? displayLines[0];
-const benefits: string[] = displayLines.filter((b) => b !== summaryLine);
-const description: string | undefined = snapshot?.description;
+const summaryLines: string[] = [...new Set(
+  [snapshot?.periodLabel, ...displayLines].filter((l): l is string => !!l),
+)].slice(0, 2);
 // GW0: one buyer method — bank transfer. How confirmation happens is
 // a system detail (order.provider), never a buyer choice or label.
 // Hosted ids can only appear on pre-GW0 orders; label them generically.
 const hosted = !!view && ["xendit", "mayar", "stripe", "singapay"].includes(view.method);
 const bankMethod = !!view && isBankTransferMethod(view.method);
 const autoConfirm = bankMethod && view!.provider === "moota";
-const expiresLabel = view ? new Date(view.expires_at).toLocaleString("en-GB", {
-  timeZone: "Asia/Makassar", day: "numeric", month: "short", year: "numeric",
-  hour: "2-digit", minute: "2-digit",
-}) + " WITA" : "";
+const pendingNoProof = !!view && view.status === "pending" && !view.proof_url;
+// Summary lines carry the seller's duration/end date: relevant while
+// paying, waiting for confirmation, and once paid — not after expiry,
+// refund or cancellation, where that date would mislead.
+const showSummaryLines = !!view &&
+  (view.status === "pending" || view.status === "paid");
 // Server-rendered first countdown value so the first screen is never
 // blank; the client script then ticks it every second (AC-10).
 const remainingMs = view ? new Date(view.expires_at).getTime() - Date.now() : 0;
@@ -94,248 +96,246 @@ const fmtCountdown = (ms: number) => {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${Math.floor(s / 3600)}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`;
 };
-const proofMaxMb = Math.round(PROOF_MAX_BYTES / 1024 / 1024);
 const returnHref = view ? resolveReturnUrl(view, origin) : "/";
 ---
 {view ? (
-<section class="pay" data-order={view.id} data-guest-token={guestToken || undefined}
-  data-expires-at={view.status === "pending" && !view.proof_url ? view.expires_at : undefined}
+<section class="chk" data-order={view.id} data-guest-token={guestToken || undefined}
+  data-expires-at={pendingNoProof ? view.expires_at : undefined}
   data-return-href={returnHref}>
-  {/* Block 1 — summary: product + duration, first screen (AC-05/07). */}
-  <p class="pay-eyebrow">Payment</p>
-  <h1 class="pay-title">{title}</h1>
-  {summaryLine && <p class="pay-period">{summaryLine}</p>}
-  {description && <p class="pay-period">{description}</p>}
-  {view.status === "paid" && (
-    <div class="pay-card">
-      <p class="pay-paid">Paid ✓</p>
-      {view.fulfillment_status === "failed"
-        ? <p>Payment received. Activating your purchase needs an admin retry — contact the admin with this page link; do not pay again.</p>
-        : <p>Your payment is confirmed. Thank you.</p>}
-      <a class="pay-btn" href={returnHref}>Continue</a>
-    </div>
-  )}
-
-  {view.status === "cancelled" && (
-    <div class="pay-card">
-      <p><strong>Order cancelled.</strong></p>
-      <p class="pay-note">There is nothing to pay on this order. If you already transferred, do not transfer again — contact the admin with your proof.</p>
-      <a class="pay-btn" href={returnHref}>Continue</a>
-    </div>
-  )}
-
-  {view.status === "refunded" && (
-    <div class="pay-card">
-      <p><strong>Order refunded.</strong></p>
-      <p class="pay-note">Nothing to pay here, and anything it granted has been
-        revoked. Refunds are sent back <strong>manually by the admin</strong>,
-        so arrival can take a little while. Not arrived yet? Contact the admin
-        with this page link; do not pay again.</p>
-      <a class="pay-btn" href={returnHref}>Continue</a>
-    </div>
-  )}
-
-  {view.status === "expired" && (
-    <div class="pay-card">
-      <p class="pay-state-title">This order expired.</p>
-      {bankMethod ? (<>
-        <p class="pay-note">Already transferred {formatIdr(view.total)}? Do <strong>not</strong> transfer
-          again.{autoConfirm
-            ? " Late transfers are matched automatically for 72 hours after expiry — tap check below."
-            : ""} You can also upload your proof here and the admin can activate this same order.</p>
-        {view.proof_url && <p class="pay-note"><strong>Proof submitted ✓</strong> — waiting for admin confirmation. You can replace it below.</p>}
-        <div class="pay-drop" data-max-bytes={PROOF_MAX_BYTES}>
-          <input type="file" id="pay-proof" class="pay-file-input"
-            accept="image/png,image/jpeg,image/webp,image/gif" />
-          <button type="button" class="pay-drop__zone">
-            <strong>Tap to choose your transfer proof</strong>
-            <span>or drag the image here · JPG, PNG, WebP or GIF · max {proofMaxMb} MB</span>
-          </button>
-          <div class="pay-drop__preview" hidden>
-            <img class="pay-drop__img" alt="Transfer proof preview" />
-            <p class="pay-drop__meta"><strong class="pay-drop__name"></strong><span class="pay-drop__size"></span></p>
-            <div class="pay-drop__actions">
-              <button type="button" class="pay-copy pay-drop__replace">Replace</button>
-              <button type="button" class="pay-copy pay-drop__remove">Remove</button>
-            </div>
-          </div>
-          <p class="pay-drop__error" role="alert" hidden></p>
-        </div>
-        <button class="pay-btn pay-btn--ghost" id="pay-paid" type="button">I have paid — submit proof</button>
-        {autoConfirm && <button class="pay-btn pay-btn--ghost" id="pay-check" type="button">I already paid — check now</button>}
-      </>) : (
-        <p class="pay-note">Not paid yet? Start again from the seller's page to create a new order.</p>
-      )}
-      <p class="pay-status" id="pay-status" role="status"></p>
-      <a class="pay-btn" href={returnHref}>Create a new invoice</a>
-      <a class="pay-link" href={returnHref}>Back</a>
-    </div>
-  )}
-
-  {view.status === "pending" && (
-    <div class="pay-card">
-      {view.proof_url ? (
+  <a class="chk-back" href={returnHref}>← Back</a>
+  <div class="chk-grid">
+    <aside class="chk-summary">
+      <h1 class="chk-title">{title}</h1>
+      {showSummaryLines && summaryLines.map((line) => <p class="chk-line">{line}</p>)}
+      {pendingNoProof && (
         <>
-          {/* AC-13: proof in — transfer instructions disappear so the
-              buyer is never told to transfer twice. */}
-          <p class="pay-state-title">Proof submitted ✓</p>
-          <p class="pay-note"><strong>Waiting for admin confirmation.</strong>
-            Do not transfer again. The admin has been notified; your purchase
-            activates as soon as the payment is confirmed and we email you
-            the result.</p>
-        </>
-      ) : (
-        <div id="pay-live">
-          {/* Block 2 — exact total (largest number) + live countdown. */}
-          <p class="pay-total-label">{bankMethod ? "Transfer exactly" : "Total"}</p>
-          <div class="pay-amount-row">
-            <p class="pay-amount">{formatIdr(view.method === "unselected" ? view.amount_idr : view.total)}</p>
-            {bankMethod && <button type="button" class="pay-copy" data-copy={String(view.total)} aria-label="Copy exact total">Copy total</button>}
+          <div class="chk-total-row" id="chk-total-row">
+            <p class="chk-total">{formatIdr(bankMethod ? view.total : view.amount_idr)}</p>
+            {bankMethod && (
+              <button type="button" class="chk-copy" data-copy={String(view.total)}
+                aria-label="Copy exact total">Copy</button>
+            )}
           </div>
-          {bankMethod && (
-            <p class="pay-note pay-code">{formatIdr(view.amount_idr)} + unique code {view.unique_code} — the exact total matches your transfer automatically.</p>
-          )}
-          <p class="pay-countdown">
-            <span>Pay within <strong id="pay-countdown" aria-live="off">{fmtCountdown(remainingMs)}</strong></span>
-            <span class="pay-countdown__by">Pay by <strong>{expiresLabel}</strong></span>
+          <p class="chk-meta" id="chk-meta">
+            {bankMethod && <>incl. code {view.unique_code} · </>}
+            pay within <strong id="chk-countdown">{fmtCountdown(remainingMs)}</strong>
           </p>
-
-          {/* Block 3 — transfer instructions, copy per field. */}
-          {bankMethod && (
-            bank.configured ? (
-              <dl class="pay-bank">
-                <div><dt>Bank</dt><dd>{bank.name}</dd></div>
-                <div><dt>Account number</dt><dd class="pay-bank__acct"><span>{bank.accountNumber}</span><button type="button" class="pay-copy" data-copy={bank.accountNumber} aria-label="Copy account number">Copy</button></dd></div>
-                <div><dt>Account name</dt><dd>{bank.accountName}</dd></div>
-              </dl>
-            ) : <p class="pay-error">Bank account is not configured yet. Contact the admin before paying.</p>
-          )}
-
-          {hosted && (
-            <>
-              <p class="pay-note">Pay securely online; your purchase activates automatically after payment.</p>
-              {view.provider_invoice_url
-                ? <a class="pay-btn" href={view.provider_invoice_url}>Pay now</a>
-                : <p class="pay-error">Invoice is being prepared — refresh shortly.</p>}
-            </>
-          )}
-
-          {/* Method choice only when there is a real choice (>1 live).
-              One live method was already prepared server-side above. */}
-          {view.method === "unselected" && methods.length > 1 && (
-            <>
-              <p class="pay-label">Payment method</p>
-              <div class="pay-methods" role="radiogroup" aria-label="Payment method">
-                {methods.map((m) => (
-                  <label class="pay-method">
-                    <input type="radio" name="pay-method" value={m.id} checked={view.method === m.id} />
-                    <span><strong>{m.label}</strong><small>{m.detail}</small></span>
-                  </label>
-                ))}
-              </div>
-              <button class="pay-btn" id="pay-select" type="button">Continue to payment</button>
-            </>
-          )}
-          {view.method === "unselected" && methods.length === 1 && (
-            <p class="pay-error">Payment instructions could not be prepared — refresh this page. Do not transfer yet.</p>
-          )}
-          {view.method === "unselected" && methods.length === 0 && (
-            <p class="pay-error">No payment method is configured yet. Contact the admin before paying.</p>
-          )}
-
-          {view.method !== "unselected" && methods.length > 1 && (
-            <details class="pay-change">
-              <summary>Change payment method</summary>
-              <div class="pay-methods" role="radiogroup" aria-label="Payment method">
-                {methods.map((m) => (
-                  <label class="pay-method">
-                    <input type="radio" name="pay-method" value={m.id} checked={view.method === m.id} />
-                    <span><strong>{m.label}</strong><small>{m.detail}</small></span>
-                  </label>
-                ))}
-              </div>
-              <button class="pay-btn pay-btn--ghost" id="pay-select" type="button">Use this method</button>
-            </details>
-          )}
-        </div>
+        </>
       )}
-      {/* Block 4 — proof dropzone + CTA. One render for both pending
-          states: primary while unpaid, secondary replace while waiting
-          for confirmation. Hidden with the instructions at expiry. */}
-      {bankMethod && (
-        <div id="pay-proof-block">
-          {view.proof_reject_reason && !view.proof_url && (
-            <p class="pay-error" role="alert">{view.proof_reject_reason}</p>)}
-          <p class="pay-label">{view.proof_url
-            ? "Sent the wrong image? Replace your proof"
-            : autoConfirm
-              ? "After transferring, upload your proof (or tap check below)"
-              : "After transferring, upload your transfer proof"}</p>
-          <div class="pay-drop" data-max-bytes={PROOF_MAX_BYTES}>
-            <input type="file" id="pay-proof" class="pay-file-input"
-              accept="image/png,image/jpeg,image/webp,image/gif" />
-            <button type="button" class="pay-drop__zone">
-              <strong>{view.proof_url ? "Tap to choose a new proof image" : "Tap to choose your transfer proof"}</strong>
-              <span>or drag the image here · JPG, PNG, WebP or GIF · max {proofMaxMb} MB</span>
-            </button>
-            <div class="pay-drop__preview" hidden>
-              <img class="pay-drop__img" alt="Transfer proof preview" />
-              <p class="pay-drop__meta"><strong class="pay-drop__name"></strong><span class="pay-drop__size"></span></p>
-              <div class="pay-drop__actions">
-                <button type="button" class="pay-copy pay-drop__replace">Replace</button>
-                <button type="button" class="pay-copy pay-drop__remove">Remove</button>
+    </aside>
+
+    <div class="chk-action">
+      {view.status === "paid" && (
+        <>
+          <h2 class="chk-state chk-state--ok">Paid ✓</h2>
+          {view.fulfillment_status === "failed" && (
+            <p class="chk-note">Activation delayed. Do not pay again.</p>
+          )}
+          <a class="chk-btn" href={returnHref}>Continue</a>
+        </>
+      )}
+
+      {view.status === "refunded" && (
+        <>
+          <h2 class="chk-state">Refunded.</h2>
+          <p class="chk-note">Access removed; money returns manually.</p>
+          <a class="chk-btn" href={returnHref}>Continue</a>
+        </>
+      )}
+
+      {view.status === "cancelled" && (
+        <>
+          <h2 class="chk-state">Cancelled.</h2>
+          <p class="chk-note">Nothing to pay.</p>
+          <a class="chk-btn" href={returnHref}>Continue</a>
+        </>
+      )}
+
+      {view.status === "expired" && (
+        <>
+          <h2 class="chk-state">Invoice expired</h2>
+          {bankMethod ? (
+            <>
+              <p class="chk-note">Already transferred? Upload proof — do not pay again.</p>
+              {view.proof_url && <p class="chk-note"><strong>Proof received ✓</strong></p>}
+              {autoConfirm && (
+                <button type="button" class="chk-textbtn" id="chk-check">Check confirmation</button>
+              )}
+              <div class="chk-drop" data-max-bytes={PROOF_MAX_BYTES}>
+                <input type="file" id="chk-proof" class="chk-file" accept="image/png,image/jpeg,image/webp,image/gif" />
+                <button type="button" class="chk-drop-zone">Tap to upload proof</button>
+                <div class="chk-drop-preview" hidden><img class="chk-drop-img" alt="" />
+                  <p class="chk-drop-meta"><strong class="chk-drop-name"></strong><span class="chk-drop-size"></span></p>
+                  <div class="chk-drop-actions">
+                    <button type="button" class="chk-copy chk-drop-replace">Replace</button>
+                    <button type="button" class="chk-copy chk-drop-remove">Remove</button>
+                  </div></div>
+                <p class="chk-drop-error" role="alert" hidden></p>
               </div>
-            </div>
-            <p class="pay-drop__error" role="alert" hidden></p>
+              <button type="button" class="chk-btn chk-btn--ghost" id="chk-submit">Submit proof</button>
+            </>
+          ) : (
+            <p class="chk-note">Do not pay this invoice.</p>
+          )}
+          <a class="chk-btn" href={returnHref}>Create a new invoice</a>
+        </>
+      )}
+
+      {view.status === "pending" && view.proof_url && (
+        <>
+          {/* Proof in: transfer instructions are gone so the buyer is
+              never told to transfer twice (AC-13). Replacing the proof
+              is one tap away, not a permanent block. */}
+          <h2 class="chk-state chk-state--ok">Proof received ✓</h2>
+          <p class="chk-note">Once confirmed.</p>
+          <div class="chk-textrow">
+            {autoConfirm && (
+              <button type="button" class="chk-textbtn" id="chk-check">Check confirmation</button>
+            )}
+            <button type="button" class="chk-textbtn" id="chk-replace-toggle"
+              aria-expanded="false">Replace proof</button>
           </div>
-          <button class={view.proof_url ? "pay-btn pay-btn--ghost" : "pay-btn"} id="pay-paid" type="button">I have paid — submit proof</button>
-          {autoConfirm && (
-            <button class="pay-btn pay-btn--ghost" id="pay-check" type="button">{view.proof_url ? "Check confirmation now" : "I have paid — check now"}</button>
-          )}
-        </div>
+          <div id="chk-replace" hidden>
+            <div class="chk-drop" data-max-bytes={PROOF_MAX_BYTES}>
+              <input type="file" id="chk-proof" class="chk-file"
+                accept="image/png,image/jpeg,image/webp,image/gif" />
+              <button type="button" class="chk-drop-zone">Tap to upload proof</button>
+              <div class="chk-drop-preview" hidden>
+                <img class="chk-drop-img" alt="" />
+                <p class="chk-drop-meta"><strong class="chk-drop-name"></strong><span class="chk-drop-size"></span></p>
+                <div class="chk-drop-actions">
+                  <button type="button" class="chk-copy chk-drop-replace">Replace</button>
+                  <button type="button" class="chk-copy chk-drop-remove">Remove</button>
+                </div>
+              </div>
+              <p class="chk-drop-error" role="alert" hidden></p>
+            </div>
+            <button type="button" class="chk-btn chk-btn--ghost" id="chk-submit">Submit proof</button>
+          </div>
+          <a class="chk-btn" href={returnHref}>Continue</a>
+        </>
       )}
-      {/* AC-11: countdown reaching zero swaps to this honest expired
-          state in place — no manual refresh, instructions gone. */}
-      <div id="pay-expired-live" hidden>
-        <p class="pay-state-title">This order expired.</p>
-        <p class="pay-note">The payment window for this invoice has closed, so
-          do <strong>not</strong> transfer to it. Create a new invoice to pay.
-          Already transferred before it expired? Do not transfer again —
-          contact the admin with your proof and this page link.</p>
-        <a class="pay-btn" href={returnHref}>Create a new invoice</a>
-      </div>
-      <p class="pay-status" id="pay-status" role="status"></p>
-      <a class="pay-link" href={returnHref}>Back</a>
-    </div>
-  )}
 
-  {benefits.length > 0 && (view.status === "pending" || view.status === "paid") && (
-    <div class="pay-benefits-wrap">
-      <p class="pay-benefits-title">What's included</p>
-      <ul class="pay-benefits">{benefits.map((b) => <li>✓ {b}</li>)}</ul>
+      {pendingNoProof && (
+        <>
+          <div id="chk-live">
+            {bankMethod && (
+              bank.configured ? (
+                <div class="chk-bank">
+                  <p class="chk-bank-row">
+                    <span class="chk-bank-name">{bank.name} ·</span>
+                    <span class="chk-acct">{bank.accountNumber}</span>
+                    <button type="button" class="chk-copy" data-copy={bank.accountNumber}
+                      aria-label="Copy account number">Copy</button>
+                  </p>
+                  <p class="chk-bank-owner">{bank.accountName}</p>
+                </div>
+              ) : <p class="chk-error">Bank account not configured yet. Do not transfer yet.</p>
+            )}
+
+            {hosted && (
+              view.provider_invoice_url
+                ? <a class="chk-btn" href={view.provider_invoice_url}>Pay now</a>
+                : <p class="chk-error">Invoice being prepared — refresh shortly.</p>
+            )}
+
+            {/* Method choice only when there is a real choice (>1 live).
+                One live method was already prepared server-side above. */}
+            {view.method === "unselected" && methods.length > 1 && (
+              <>
+                <div class="chk-methods" role="radiogroup" aria-label="Payment method">
+                  {methods.map((m) => (
+                    <label class="chk-method">
+                      <input type="radio" name="chk-method" value={m.id} />
+                      <span><strong>{m.label}</strong><small>{m.detail}</small></span>
+                    </label>
+                  ))}
+                </div>
+                <button type="button" class="chk-btn" id="chk-select">Continue</button>
+              </>
+            )}
+            {view.method === "unselected" && methods.length === 1 && (
+              <p class="chk-error">Payment instructions unavailable — refresh. Do not transfer yet.</p>
+            )}
+            {view.method === "unselected" && methods.length === 0 && (
+              <p class="chk-error">No payment method available yet. Do not transfer yet.</p>
+            )}
+            {view.method !== "unselected" && methods.length > 1 && (
+              <details class="chk-change">
+                <summary>Change payment method</summary>
+                <div class="chk-methods" role="radiogroup" aria-label="Payment method">
+                  {methods.map((m) => (
+                    <label class="chk-method">
+                      <input type="radio" name="chk-method" value={m.id}
+                        checked={view.method === m.id} />
+                      <span><strong>{m.label}</strong><small>{m.detail}</small></span>
+                    </label>
+                  ))}
+                </div>
+                <button type="button" class="chk-btn chk-btn--ghost" id="chk-select">Use this method</button>
+              </details>
+            )}
+          </div>
+
+          {/* Countdown reaching zero swaps to the same expired state
+              as a server-expired invoice, in place, no refresh: total
+              and bank instructions disappear, proof recovery stays. */}
+          <div id="chk-expired-live" hidden>
+            <h2 class="chk-state">Invoice expired</h2>
+            <p class="chk-note">Already transferred? Upload proof — do not pay again.</p>
+          </div>
+
+          {bankMethod && (
+            <>
+              {autoConfirm && (
+                <button type="button" class="chk-textbtn" id="chk-check">Check confirmation</button>
+              )}
+              {view.proof_reject_reason && (
+                <p class="chk-error" role="alert">{view.proof_reject_reason}</p>
+              )}
+              <div class="chk-drop" data-max-bytes={PROOF_MAX_BYTES}>
+                <input type="file" id="chk-proof" class="chk-file" accept="image/png,image/jpeg,image/webp,image/gif" />
+                <button type="button" class="chk-drop-zone">Tap to upload proof</button>
+                <div class="chk-drop-preview" hidden><img class="chk-drop-img" alt="" />
+                  <p class="chk-drop-meta"><strong class="chk-drop-name"></strong><span class="chk-drop-size"></span></p>
+                  <div class="chk-drop-actions">
+                    <button type="button" class="chk-copy chk-drop-replace">Replace</button>
+                    <button type="button" class="chk-copy chk-drop-remove">Remove</button>
+                  </div></div>
+                <p class="chk-drop-error" role="alert" hidden></p>
+              </div>
+              <button type="button" class="chk-btn" id="chk-submit">Submit proof</button>
+            </>
+          )}
+          <a class="chk-btn" id="chk-expired-cta" href={returnHref} hidden>Create a new invoice</a>
+        </>
+      )}
+
+      <p class="chk-status" id="chk-status" role="status"></p>
     </div>
-  )}
+  </div>
 </section>
 ) : (
-  <section class="pay">
-    <p class="pay-eyebrow">Payment</p>
-    <h1 class="pay-title">Order not found</h1>
-    <div class="pay-card">
-      <p class="pay-note">This order may belong to another account, the link may
-        be wrong, or the guest link from your order email may have expired.
-        No payment was taken by opening this page.</p>
-      <p class="pay-note">Bought as a guest? Open the payment link from your
-        order email again — it carries your access token.</p>
-      {signInHref && <a class="pay-btn" href={signInHref}>Sign in</a>}
-      <a class="pay-link" href="/">Go home</a>
+<section class="chk">
+  <a class="chk-back" href={returnHref}>← Back</a>
+  <div class="chk-grid">
+    <aside class="chk-summary">
+      <h1 class="chk-title">Order not found</h1>
+    </aside>
+    <div class="chk-action">
+      <p class="chk-note">{signInHref
+        ? "Sign in or open the link from your order email."
+        : "Open the link from your order email."}</p>
+      {signInHref && <a class="chk-btn" href={signInHref}>Sign in</a>}
     </div>
-  </section>
+  </div>
+</section>
 )}
 <script>
   import { apiJson } from "../../../src/lib/api";
-  const box = document.querySelector<HTMLElement>(".pay");
+  const box = document.querySelector<HTMLElement>(".chk");
   // Copy account number / exact total (raw digits) instead of retyping
-  // across the bank app -- a wrong digit also breaks automatic
+  // across the bank app — a wrong digit also breaks automatic
   // matching. Clipboard API with a legacy fallback.
   document.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -354,7 +354,7 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
       setTimeout(() => { btn.textContent = original; }, 2000);
     });
   });
-  const status = document.getElementById("pay-status");
+  const status = document.getElementById("chk-status");
   // Guest buyers authorize with the order token from their email link;
   // signed-in buyers authorize with their session cookie. Both ride
   // along on every action so either door works.
@@ -369,22 +369,23 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
     return { ok: out.ok, data: out.data ?? {}, error: out.error };
   };
 
-  // AC-10/11: live countdown from the server expiry. At zero the pay
-  // instructions are replaced by the expired state without a refresh,
-  // and proof submit is blocked for this invoice.
-  let expiredLive = false;
-  const countdownEl = document.getElementById("pay-countdown");
+  // AC-10/11: live countdown from the server expiry. At zero the total
+  // and transfer instructions are replaced by the expired state without
+  // a refresh; proof recovery stays available, exactly as on a
+  // server-expired invoice, and the primary CTA becomes the new invoice.
+  const countdownEl = document.getElementById("chk-countdown");
   const expiresAt = box?.dataset.expiresAt ? Date.parse(box.dataset.expiresAt) : NaN;
   if (countdownEl && Number.isFinite(expiresAt)) {
     const pad = (n: number) => String(n).padStart(2, "0");
     const tick = () => {
       const ms = expiresAt - Date.now();
       if (ms <= 0) {
-        expiredLive = true;
         countdownEl.textContent = "0:00:00";
-        document.getElementById("pay-live")?.setAttribute("hidden", "");
-        document.getElementById("pay-proof-block")?.setAttribute("hidden", "");
-        document.getElementById("pay-expired-live")?.removeAttribute("hidden");
+        for (const id of ["chk-live", "chk-total-row", "chk-meta"])
+          document.getElementById(id)?.setAttribute("hidden", "");
+        document.getElementById("chk-expired-live")?.removeAttribute("hidden");
+        document.getElementById("chk-expired-cta")?.removeAttribute("hidden");
+        document.getElementById("chk-submit")?.classList.add("chk-btn--ghost");
         if (status) status.textContent = "";
         clearInterval(timer);
         return;
@@ -392,15 +393,25 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
       const s = Math.floor(ms / 1000);
       countdownEl.textContent =
         `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
-      countdownEl.classList.toggle("pay-countdown__urgent", ms < 10 * 60_000);
+      countdownEl.classList.toggle("chk-urgent", ms < 10 * 60_000);
     };
     const timer = setInterval(tick, 1000);
     tick();
   }
 
-  const selectBtn = document.getElementById("pay-select") as HTMLButtonElement | null;
+  // Proof-in state: the replace dropzone appears only after its tap.
+  const replaceToggle = document.getElementById("chk-replace-toggle");
+  replaceToggle?.addEventListener("click", () => {
+    const panel = document.getElementById("chk-replace");
+    if (!panel) return;
+    const show = panel.hasAttribute("hidden");
+    panel.toggleAttribute("hidden", !show);
+    replaceToggle.setAttribute("aria-expanded", String(show));
+  });
+
+  const selectBtn = document.getElementById("chk-select") as HTMLButtonElement | null;
   selectBtn?.addEventListener("click", async () => {
-    const method = (document.querySelector('input[name="pay-method"]:checked') as HTMLInputElement | null)?.value;
+    const method = (document.querySelector('input[name="chk-method"]:checked') as HTMLInputElement | null)?.value;
     if (!box || !status) return;
     if (!method) { status.textContent = "Choose a payment method first."; return; }
     selectBtn.disabled = true; status.textContent = "Preparing payment…";
@@ -412,15 +423,15 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
     } catch { status.textContent = "Could not prepare payment. Try again shortly."; }
     selectBtn.disabled = false;
   });
-  const checkBtn = document.getElementById("pay-check") as HTMLButtonElement | null;
+  const checkBtn = document.getElementById("chk-check") as HTMLButtonElement | null;
   checkBtn?.addEventListener("click", async () => {
-    if (!box || !status || expiredLive) return;
+    if (!box || !status) return;
     checkBtn.disabled = true; status.textContent = "Checking…";
     try {
       const { data, error } = await post({ action: "check-order", order_id: box.dataset.order });
       if (data.order?.status === "paid") { location.reload(); return; }
       status.textContent = data.check_error ?? error
-        ?? "Not confirmed yet. Bank mutations can take a few minutes — try again shortly.";
+        ?? "Not confirmed yet — try again shortly.";
     } catch { status.textContent = "Check failed. Try again shortly."; }
     checkBtn.disabled = false;
   });
@@ -429,13 +440,13 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
   // replace/remove, type/size errors before any upload. The selected
   // file is held here (not only in the input) so drag-and-drop works
   // the same as the picker on every browser.
-  const drop = document.querySelector<HTMLElement>(".pay-drop");
-  const fileInput = document.getElementById("pay-proof") as HTMLInputElement | null;
+  const drop = document.querySelector<HTMLElement>(".chk-drop");
+  const fileInput = document.getElementById("chk-proof") as HTMLInputElement | null;
   let proofFile: File | null = null;
   let previewUrl = "";
   const PROOF_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
   const dropError = (msg: string) => {
-    const el = drop?.querySelector<HTMLElement>(".pay-drop__error");
+    const el = drop?.querySelector<HTMLElement>(".chk-drop-error");
     if (!el) return;
     el.textContent = msg;
     el.hidden = !msg;
@@ -444,8 +455,8 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
     ? `${Math.max(1, Math.round(bytes / 1024))} KB`
     : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   const setProofFile = (file: File | null) => {
-    const zone = drop?.querySelector<HTMLElement>(".pay-drop__zone");
-    const preview = drop?.querySelector<HTMLElement>(".pay-drop__preview");
+    const zone = drop?.querySelector<HTMLElement>(".chk-drop-zone");
+    const preview = drop?.querySelector<HTMLElement>(".chk-drop-preview");
     if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = ""; }
     proofFile = null;
     if (!file) {
@@ -457,63 +468,63 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
     const maxBytes = Number(drop?.dataset.maxBytes ?? 0) || 5 * 1024 * 1024;
     const extOk = /\.(png|jpe?g|webp|gif)$/i.test(file.name);
     if (!PROOF_TYPES.includes(file.type) && !extOk) {
-      dropError("That file is not an image. Choose a JPG, PNG, WebP or GIF proof image.");
+      dropError("Not an image — choose a JPG, PNG, WebP or GIF proof.");
       if (fileInput) fileInput.value = "";
       return;
     }
     if (file.size === 0) {
-      dropError("That file is empty. Choose your transfer proof image again.");
+      dropError("Empty file — choose your proof image again.");
       if (fileInput) fileInput.value = "";
       return;
     }
     if (file.size > maxBytes) {
-      dropError(`Proof image is too large (${fmtSize(file.size)}, max ${fmtSize(maxBytes)}). Choose a smaller image.`);
+      dropError(`Too large (${fmtSize(file.size)}, max ${fmtSize(maxBytes)}) — choose a smaller image.`);
       if (fileInput) fileInput.value = "";
       return;
     }
     dropError("");
     proofFile = file;
     previewUrl = URL.createObjectURL(file);
-    const img = drop?.querySelector<HTMLImageElement>(".pay-drop__img");
+    const img = drop?.querySelector<HTMLImageElement>(".chk-drop-img");
     if (img) img.src = previewUrl;
-    const name = drop?.querySelector<HTMLElement>(".pay-drop__name");
+    const name = drop?.querySelector<HTMLElement>(".chk-drop-name");
     if (name) name.textContent = file.name;
-    const size = drop?.querySelector<HTMLElement>(".pay-drop__size");
+    const size = drop?.querySelector<HTMLElement>(".chk-drop-size");
     if (size) size.textContent = fmtSize(file.size);
     if (zone) zone.hidden = true;
     if (preview) preview.hidden = false;
   };
   if (drop && fileInput) {
-    drop.querySelector(".pay-drop__zone")?.addEventListener("click", () => fileInput.click());
-    drop.querySelector(".pay-drop__replace")?.addEventListener("click", () => fileInput.click());
-    drop.querySelector(".pay-drop__remove")?.addEventListener("click", () => setProofFile(null));
+    drop.querySelector(".chk-drop-zone")?.addEventListener("click", () => fileInput.click());
+    drop.querySelector(".chk-drop-replace")?.addEventListener("click", () => fileInput.click());
+    drop.querySelector(".chk-drop-remove")?.addEventListener("click", () => setProofFile(null));
     fileInput.addEventListener("change", () => setProofFile(fileInput.files?.[0] ?? null));
     for (const ev of ["dragenter", "dragover"] as const)
-      drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("pay-drop--over"); });
+      drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("chk-drop--over"); });
     for (const ev of ["dragleave", "drop"] as const)
-      drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("pay-drop--over"); });
+      drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("chk-drop--over"); });
     drop.addEventListener("drop", (e) => {
       const file = (e as DragEvent).dataTransfer?.files?.[0];
       if (file) setProofFile(file);
     });
   }
 
-  const paidBtn = document.getElementById("pay-paid") as HTMLButtonElement | null;
+  const submitBtn = document.getElementById("chk-submit") as HTMLButtonElement | null;
   let submitting = false;
-  paidBtn?.addEventListener("click", async () => {
-    if (!box || !status || submitting || expiredLive) return;
+  submitBtn?.addEventListener("click", async () => {
+    if (!box || !status || submitting) return;
     const file = proofFile ?? fileInput?.files?.[0] ?? null;
     if (!file) {
-      dropError("Choose your transfer proof image first.");
-      status.textContent = "Choose your transfer proof image first.";
-      drop?.querySelector<HTMLElement>(".pay-drop__zone")?.focus();
+      dropError("Choose your proof image first.");
+      status.textContent = "Choose your proof image first.";
+      drop?.querySelector<HTMLElement>(".chk-drop-zone")?.focus();
       return;
     }
     // No double submit: one upload at a time, controls locked until
     // the server answers (success reloads into the waiting state).
     submitting = true;
-    paidBtn.disabled = true;
-    paidBtn.setAttribute("aria-busy", "true");
+    submitBtn.disabled = true;
+    submitBtn.setAttribute("aria-busy", "true");
     drop?.querySelectorAll("button").forEach((b) => { (b as HTMLButtonElement).disabled = true; });
     status.textContent = "Uploading proof…";
     try {
@@ -537,103 +548,124 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
       } else if (!up.data.order && !proofUrl) {
         throw new Error(up.error ?? "Upload failed");
       }
-      status.textContent = "Proof submitted ✓ Waiting for admin confirmation — we email you the result. Do not transfer again.";
+      status.textContent = "Proof received ✓";
       setTimeout(() => location.reload(), 1200);
       return; // stay locked until reload: never a second submit
     } catch (e) {
-      status.textContent = `${e instanceof Error ? e.message : "Submit failed."} Your proof image is still selected — tap submit to try again.`;
+      status.textContent = `${e instanceof Error ? e.message : "Submit failed."} Proof still selected — try again.`;
     }
     submitting = false;
-    paidBtn.disabled = false;
-    paidBtn.removeAttribute("aria-busy");
+    submitBtn.disabled = false;
+    submitBtn.removeAttribute("aria-busy");
     drop?.querySelectorAll("button").forEach((b) => { (b as HTMLButtonElement).disabled = false; });
   });
 </script>
 <style>
-  .pay{max-width:560px;margin:0 auto;padding:max(24px,calc(12px + env(safe-area-inset-top,0px))) 16px 64px;box-sizing:border-box}
-  .pay-eyebrow{text-transform:uppercase;letter-spacing:.12em;font-size:12px;opacity:.6;margin:0}
-  .pay-title{font-size:24px;font-weight:700;letter-spacing:-.02em;margin:4px 0 0}
-  .pay-period{opacity:.75;margin:2px 0 0;font-size:15px;font-weight:600}
-  .pay-benefits{list-style:none;padding:0;margin:4px 0 0;line-height:1.9;font-size:14px}
-  .pay-benefits-wrap{margin-top:20px}
-  .pay-benefits-title{font-weight:700;font-size:14px;margin:0}
-  .pay-code{margin:0}
-  .pay-change{margin-top:16px;border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);padding-top:6px}
-  .pay-change summary{display:flex;align-items:center;min-height:44px;cursor:pointer;font-weight:650;font-size:14px}
-  .pay-card{border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;padding:20px;margin-top:14px;box-sizing:border-box}
-  .pay-state-title{font-size:20px;font-weight:800;margin:0 0 6px}
-  .pay-total-label{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;opacity:.65;margin:0}
-  /* AC-08: exact total is the largest number on the screen. */
-  .pay-amount{font-size:clamp(34px,10vw,42px);font-weight:800;margin:2px 0 4px;letter-spacing:-.02em;overflow-wrap:anywhere;line-height:1.1}
-  .pay-amount-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-  .pay-amount-row .pay-amount{flex:1;min-width:0}
-  .pay-countdown{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;margin:12px 0 0;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,currentColor 6%,transparent);font-size:14px}
-  .pay-countdown strong{font-variant-numeric:tabular-nums}
-  #pay-countdown{font-size:18px}
-  .pay-countdown__urgent{color:#c0392b}
-  .pay-countdown__by{opacity:.8}
-  .pay-copy{flex:none;display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border-radius:8px;border:1px solid color-mix(in srgb,currentColor 25%,transparent);background:none;color:inherit;font:inherit;font-size:13.5px;font-weight:700;cursor:pointer;box-sizing:border-box}
-  .pay-copy:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
-  .pay-copy:disabled{opacity:.5}
-  .pay-bank__acct{display:flex;align-items:center;gap:10px;justify-content:flex-end;flex-wrap:wrap}
-  .pay-label{font-weight:700;margin:18px 0 8px}
-  .pay-methods{display:grid;gap:10px;margin-bottom:16px}
-  .pay-method{display:flex;gap:12px;align-items:flex-start;min-height:56px;box-sizing:border-box;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:12px;padding:14px;cursor:pointer}
-  .pay-method input{width:20px;height:20px;flex:0 0 auto;margin-top:2px;accent-color:var(--color-highlight,#b7791f)}
-  .pay-method:focus-within{outline:2px solid var(--color-highlight,#b7791f);outline-offset:2px}
-  .pay-method:has(input:checked){border-color:var(--color-highlight,#b7791f);outline:1px solid var(--color-highlight,#b7791f)}
-  .pay-method span{flex:1;min-width:0}.pay-method strong{display:block;overflow-wrap:anywhere}
-  .pay-method small{display:block;opacity:.7;margin-top:2px;line-height:1.5;overflow-wrap:anywhere}
-  .pay-note{font-size:14px;opacity:.85;line-height:1.6}
-  .pay-bank{display:grid;gap:8px;margin:14px 0 4px}
-  .pay-bank div{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent);padding-bottom:8px}
-  .pay-bank dt{opacity:.65;font-size:13px;flex:0 0 auto}
-  .pay-bank dd{margin:0;font-weight:700;text-align:right;overflow-wrap:anywhere}
-  .pay-btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;box-sizing:border-box;text-align:center;padding:12px 22px;border-radius:8px;border:0;cursor:pointer;font-size:14px;font-weight:750;text-decoration:none;background:var(--color-highlight,#e8b34b);color:#1c1a18;font:inherit;margin:8px 0}
-  .pay-btn:disabled{opacity:.5}
-  .pay-btn--ghost{background:none;border:1px solid color-mix(in srgb,currentColor 30%,transparent);color:inherit}
-  .pay-paid{font-size:22px;font-weight:800;color:#1e8449;margin:0 0 6px}
-  .pay-error{color:#c0392b;font-weight:600}
-  .pay-status{font-size:13px;opacity:.85;min-height:1.2em}
-  .pay-link{display:inline-flex;align-items:center;min-height:44px;margin-top:8px;font-size:14px}
-  .pay label:has(input[type=file]){display:block;margin:12px 0}
-  .pay input[type=file]{display:block;width:100%;box-sizing:border-box;min-height:44px;margin-top:8px;font-size:16px}
+  .chk{max-width:1040px;margin:0 auto;box-sizing:border-box;color:var(--color-text);
+    padding:max(16px,calc(8px + env(safe-area-inset-top,0px))) 16px
+      calc(56px + env(safe-area-inset-bottom,0px))}
+  .chk [hidden]{display:none!important}
+  .chk-back{display:inline-flex;align-items:center;min-height:44px;font-size:14px;
+    font-weight:600;color:var(--color-text-secondary);text-decoration:none}
+  .chk-back:hover{color:var(--color-text)}
+  .chk-grid{display:grid;gap:20px;margin-top:4px}
+  .chk-summary{background:var(--color-sunken);border-radius:16px;padding:24px;
+    box-sizing:border-box;min-width:0;align-self:start}
+  .chk-action{min-width:0;padding:4px 2px 0}
+  .chk-title{font-size:26px;font-weight:750;letter-spacing:-.02em;line-height:1.2;margin:0}
+  .chk-line{margin:6px 0 0;font-size:15px;font-weight:600;color:var(--color-text-secondary)}
+  .chk-line + .chk-line{font-weight:400}
+  .chk-total-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:22px}
+  /* Exact total is the largest number on the screen. */
+  .chk-total{flex:1;min-width:0;margin:0;font-size:clamp(36px,9vw,44px);font-weight:800;
+    letter-spacing:-.02em;line-height:1.05;overflow-wrap:anywhere}
+  .chk-meta{margin:8px 0 0;font-size:14px;color:var(--color-text-secondary)}
+  .chk-meta strong{font-variant-numeric:tabular-nums;color:var(--color-text)}
+  .chk-meta strong.chk-urgent{color:var(--color-danger)}
+  .chk-copy{flex:none;display:inline-flex;align-items:center;justify-content:center;
+    min-height:44px;padding:8px 16px;border-radius:10px;box-sizing:border-box;cursor:pointer;
+    border:1px solid var(--color-border-strong);background:var(--color-surface);
+    color:inherit;font:inherit;font-size:13.5px;font-weight:700}
+  .chk-copy:hover{background:var(--color-sunken)}
+  .chk-copy:disabled{opacity:.5}
+  .chk-bank{background:var(--color-sunken);border-radius:16px;padding:20px;box-sizing:border-box}
+  .chk-bank-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0}
+  .chk-bank-name{font-weight:700}
+  .chk-acct{flex:1;min-width:0;font-size:24px;font-weight:800;letter-spacing:.02em;
+    font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+  .chk-bank-owner{margin:6px 0 0;font-size:14px;color:var(--color-text-secondary)}
+  .chk-state{font-size:24px;font-weight:800;letter-spacing:-.01em;margin:0 0 8px}
+  .chk-state--ok{color:color-mix(in srgb,var(--color-success) 62%,var(--color-text))}
+  .chk-note{margin:0 0 14px;font-size:15px;line-height:1.55;color:var(--color-text-secondary)}
+  .chk-error{margin:0 0 14px;font-size:15px;line-height:1.55;font-weight:600;color:var(--color-danger)}
+  .chk-textrow{display:flex;flex-wrap:wrap;gap:4px 24px}
+  .chk-textbtn{display:inline-flex;align-items:center;min-height:44px;padding:8px 2px;
+    border:0;background:none;cursor:pointer;font:inherit;font-size:14px;font-weight:650;
+    color:var(--color-text-secondary);text-decoration:underline;text-underline-offset:3px}
+  .chk-textbtn:hover{color:var(--color-text)}
+  .chk-textbtn:disabled{opacity:.5}
+  .chk-btn{display:flex;align-items:center;justify-content:center;width:100%;
+    min-height:52px;box-sizing:border-box;margin:12px 0 0;padding:12px 22px;border:0;
+    border-radius:12px;cursor:pointer;text-align:center;text-decoration:none;
+    background:var(--color-highlight,#b7791f);color:#1c1a18;
+    font:inherit;font-size:15px;font-weight:750}
+  .chk-btn:disabled{opacity:.5}
+  .chk-btn--ghost{background:none;color:inherit;
+    border:1px solid var(--color-border-strong)}
+  .chk-status{margin:12px 0 0;min-height:1.2em;font-size:13.5px;color:var(--color-text-secondary)}
+  .chk-methods{display:grid;gap:10px}
+  .chk-method{display:flex;gap:12px;align-items:flex-start;min-height:56px;box-sizing:border-box;
+    border:1px solid var(--color-border-strong);border-radius:12px;padding:14px;cursor:pointer}
+  .chk-method input{width:20px;height:20px;flex:0 0 auto;margin-top:2px;
+    accent-color:var(--color-highlight,#b7791f)}
+  .chk-method:focus-within{outline:2px solid var(--color-highlight,#b7791f);outline-offset:2px}
+  .chk-method:has(input:checked){border-color:var(--color-highlight,#b7791f);
+    outline:1px solid var(--color-highlight,#b7791f)}
+  .chk-method span{flex:1;min-width:0}
+  .chk-method strong{display:block;overflow-wrap:anywhere}
+  .chk-method small{display:block;margin-top:2px;font-size:13px;line-height:1.5;
+    color:var(--color-text-secondary);overflow-wrap:anywhere}
+  .chk-change{margin-top:16px}
+  .chk-change summary{display:flex;align-items:center;min-height:44px;cursor:pointer;
+    font-size:14px;font-weight:650;color:var(--color-text-secondary)}
+  .chk-change .chk-methods{margin-top:8px}
   /* Dropzone (AC-12/16): the native input is never the visible control. */
-  .pay-drop{margin:0 0 4px}
-  .pay input[type=file].pay-file-input{position:absolute;width:1px;height:1px;min-height:0;margin:0;opacity:0;overflow:hidden}
-  .pay-drop__zone{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:100%;min-height:96px;box-sizing:border-box;padding:18px 14px;border:1.5px dashed color-mix(in srgb,currentColor 35%,transparent);border-radius:12px;background:color-mix(in srgb,currentColor 4%,transparent);color:inherit;font:inherit;cursor:pointer;text-align:center}
-  .pay-drop__zone strong{font-size:15px}
-  .pay-drop__zone span{font-size:13px;opacity:.7;line-height:1.5}
-  .pay-drop__zone:focus-visible{outline:2px solid var(--color-highlight,#b7791f);outline-offset:2px}
-  .pay-drop--over .pay-drop__zone{border-color:var(--color-highlight,#b7791f);background:color-mix(in srgb,currentColor 9%,transparent)}
-  .pay-drop__preview{display:flex;gap:14px;align-items:center;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:12px;padding:12px;box-sizing:border-box}
-  .pay-drop__preview[hidden],.pay-drop__zone[hidden]{display:none}
-  .pay-drop__img{width:72px;height:72px;flex:0 0 auto;object-fit:cover;border-radius:8px;background:color-mix(in srgb,currentColor 8%,transparent)}
-  .pay-drop__meta{flex:1;min-width:0;margin:0;font-size:13.5px;line-height:1.5}
-  .pay-drop__name{display:block;overflow-wrap:anywhere}
-  .pay-drop__size{opacity:.7}
-  .pay-drop__actions{display:flex;flex-direction:column;gap:8px;flex:none}
-  .pay-drop__error{color:#c0392b;font-weight:600;font-size:13.5px;line-height:1.5;margin:8px 0 0}
-  @media (max-width:640px){
-    .pay{padding:max(16px,calc(8px + env(safe-area-inset-top,0px))) 12px calc(48px + env(safe-area-inset-bottom,0px))}
-    .pay-title{font-size:22px}
-    .pay-card{padding:18px 16px;border-radius:12px}
-    .pay-btn{width:100%}
-    .pay-bank div{flex-direction:column;align-items:flex-start;gap:2px}
-    .pay-bank dd{text-align:left}
-    .pay-bank__acct{justify-content:flex-start}
-    .pay-drop__preview{flex-wrap:wrap}
-    .pay-drop__actions{flex-direction:row}
+  .chk-drop{margin:12px 0 0}
+  .chk input[type=file].chk-file{position:absolute;width:1px;height:1px;min-height:0;
+    margin:0;opacity:0;overflow:hidden}
+  .chk-drop-zone{display:flex;align-items:center;justify-content:center;width:100%;
+    min-height:88px;box-sizing:border-box;padding:18px 14px;cursor:pointer;text-align:center;
+    border:1.5px dashed var(--color-border-strong);border-radius:16px;
+    background:var(--color-surface);color:inherit;font:inherit;font-size:15px;font-weight:650}
+  .chk-drop-zone:focus-visible{outline:2px solid var(--color-highlight,#b7791f);outline-offset:2px}
+  .chk-drop--over .chk-drop-zone{border-color:var(--color-highlight,#b7791f);
+    background:color-mix(in srgb,var(--color-highlight,#b7791f) 10%,var(--color-surface))}
+  .chk-drop-preview{display:flex;gap:14px;align-items:center;box-sizing:border-box;
+    border:1px solid var(--color-border-strong);border-radius:16px;padding:12px}
+  .chk-drop-img{width:72px;height:72px;flex:0 0 auto;object-fit:cover;border-radius:10px;
+    background:var(--color-sunken)}
+  .chk-drop-meta{flex:1;min-width:0;margin:0;font-size:13.5px;line-height:1.5}
+  .chk-drop-name{display:block;overflow-wrap:anywhere}
+  .chk-drop-size{color:var(--color-text-secondary)}
+  .chk-drop-actions{display:flex;flex-direction:column;gap:8px;flex:none}
+  .chk-drop-error{margin:8px 0 0;font-size:13.5px;font-weight:600;line-height:1.5;color:var(--color-danger)}
+  @media (min-width:900px){
+    .chk{padding-top:max(28px,calc(16px + env(safe-area-inset-top,0px)))}
+    .chk-grid{grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:28px;align-items:start}
+    .chk-summary{position:sticky;top:24px;padding:28px}
+    .chk-action{padding-top:24px}
   }
-  /* 360 layer: same values as checkout's .co-* skin (stage 10 parity;
-     Pay previously stopped at 640 while checkout tightened further). */
+  @media (max-width:899px){
+    .chk-summary{padding:18px}
+    .chk-bank{padding:16px}
+    .chk-drop-preview{flex-wrap:wrap}
+    .chk-drop-actions{flex-direction:row}
+  }
   @media (max-width:360px){
-    .pay{padding-top:max(16px,calc(8px + env(safe-area-inset-top,0px)))}
-    .pay-title{font-size:21px}
-    .pay-card{padding:16px 12px;border-radius:12px}
-    .pay-method{padding:12px 10px;gap:10px;border-radius:10px}
-    .pay-methods{gap:8px}
-    .pay-bank{gap:8px;margin:14px 0}
-    .pay-btn{min-height:48px;padding:12px 14px}
+    .chk{padding-inline:12px}
+    .chk-title{font-size:22px}
+    .chk-total{font-size:34px}
+    .chk-acct{font-size:21px}
+    .chk-state{font-size:21px}
   }
 </style>

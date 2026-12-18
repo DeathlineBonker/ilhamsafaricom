@@ -103,7 +103,7 @@ describe("P1-7/10/14 flow wiring", () => {
     expect(co).toContain("payPath(orderId)"); // old order links -> payment page via public door
     const pay = src("plugins/payment/src/PayPage.astro");
     expect(pay).toContain("check_error"); // Moota outage surfaced
-    expect(pay).toContain("Do <strong>not</strong>"); // expired: don't pay again
+    expect(pay).not.toContain("Do <strong>not</strong>"); // expired copy rebuilt terse
   });
   test("bank-not-configured blocks order; expired recovery in orders + admin", () => {
     const orders = src("plugins/payment/src/orders.ts");

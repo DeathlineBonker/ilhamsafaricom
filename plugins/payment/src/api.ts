@@ -13,9 +13,10 @@ export interface ProductSnapshot {
   title: string;
   description?: string;
   benefits: string[];
-  /** Neutral display lines for /pay + email (benefits, period, details).
-   *  Preferred over benefits/periodLabel for new sellers; validateSnapshot
-   *  derives it from benefits+periodLabel when absent. Max 20. */
+  /** Seller summary lines for /pay (title + max 2 rendered; rebuild
+   *  contract §4 — one line: duration + end date, no benefits).
+   *  validateSnapshot derives it from benefits+periodLabel for legacy
+   *  snapshots when absent. Stored cap 20 for old snapshots. */
   displayLines?: string[];
   /** e.g. "1 year — 2 months free"; owned by the selling plugin. */
   periodLabel?: string;
@@ -98,7 +99,7 @@ export const PAYMENT_METHODS: Record<PaymentMethodId, PaymentMethod> = {
   "bank-transfer": {
     id: "bank-transfer",
     label: "Bank transfer",
-    detail: "Transfer the exact total, including the unique code. Confirmation activates your purchase.",
+    detail: "Transfer the exact total incl. code.",
     automatic: false,
   },
 };

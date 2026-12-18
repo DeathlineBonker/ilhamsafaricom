@@ -352,7 +352,8 @@ describe("A1 generic order input", () => {
   });
   test("method copy is product-neutral", () => {
     for (const m of Object.values(PAYMENT_METHODS)) {
-      expect(m.detail).toContain("activates your purchase");
+      // Rebuild copy: one short instruction, no system explanation.
+      expect(m.detail).toBe("Transfer the exact total incl. code.");
       expect(m.detail.toLowerCase()).not.toContain("plan");
       expect(m.detail.toLowerCase()).not.toContain("membership");
     }

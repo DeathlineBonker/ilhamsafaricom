@@ -15,10 +15,10 @@
 // dynamically inside createCommunityOrder so the community plugin
 // entry bundle does not pull the payment provider stack in.
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
+import { COMMUNITY_TZ } from "./dates";
 import {
-  TIER_LABELS, dailyPrice, durationLabel, offerDailyPrice, planTransition,
-  planBenefitLines, requireExplicitDuration, scheduledPaidPlan,
-  soldPlanSlots, tierRank,
+  TIER_LABELS, dailyPrice, offerDailyPrice, planTransition,
+  requireExplicitDuration, scheduledPaidPlan, tierRank,
   type OfferRow, type PlanTransition, type ResolvedPlan, type TierSlot,
 } from "./rules";
 import { assertActiveMember, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile } from "./store";
@@ -163,6 +163,42 @@ export function checkoutDecision(input: {
   return { needsConfirm: reasons.length > 0, reasons };
 }
 
+const shortDuration = (d: number | null) =>
+  d === null ? "Lifetime" : d === 30 ? "1 month" : d === 365 ? "1 year" : `${d} days`;
+const fmtDay = (iso: string) => new Intl.DateTimeFormat("en-GB", {
+  timeZone: COMMUNITY_TZ, day: "numeric", month: "short", year: "numeric",
+}).format(new Date(iso));
+
+/** Seller copy for the cashier snapshot: "Extend Premium" /
+ *  "1 month · active until 17 Feb 2027". Downgrade is named honestly;
+ *  a scheduled downgrade summarizes its start, not a fake end. */
+export function communityProductCopy(input: {
+  currentTier: TierSlot;
+  slot: TierSlot;
+  durationDays: number | null;
+  transition: Pick<PlanTransition, "action" | "expires_at" | "pending_starts_at">;
+}): { title: string; summary: string } {
+  const label = TIER_LABELS[input.slot];
+  const dur = shortDuration(input.durationDays);
+  const until = input.transition.expires_at
+    ? `until ${fmtDay(input.transition.expires_at)}` : null;
+  switch (input.transition.action) {
+    case "extend":
+      return { title: `Extend ${label}`,
+        summary: until ? `${dur} · active ${until}` : `${dur} · never expires` };
+    case "upgrade":
+      return { title: input.currentTier === "standard" ? `Join ${label}` : `Upgrade to ${label}`,
+        summary: until ? `${dur} · starts today · ${until}` : `${dur} · starts today · never expires` };
+    case "downgrade-scheduled":
+      return { title: `Downgrade to ${label}`,
+        summary: input.transition.pending_starts_at
+          ? `${dur} · starts ${fmtDay(input.transition.pending_starts_at)}` : dur };
+    default: // downgrade-immediate / noop-shaped: starts now
+      return { title: `Downgrade to ${label}`,
+        summary: until ? `${dur} · starts today · ${until}` : `${dur} · starts today · never expires` };
+  }
+}
+
 export interface CommunityCreatedOrder {
   id: string;
   orderId: string;
@@ -216,10 +252,6 @@ export async function createCommunityOrder(
   // Throws for lifetime->timed upgrade / scheduled downgrade from
   // lifetime, with a member-facing explanation.
   const { transition } = await previewCommunityOrder(user.id, slot, offer, mode);
-  // Benefits promised = derived from real gates + admin supplementary.
-  const { planBenefits } = await import("./resources");
-  const benefitList = planBenefitLines(slot, await planBenefits().catch(() => null),
-    { hidden: tier.benefit_hidden, manual: tier.benefits, soldSlots: soldPlanSlots(allTiers) });
   const metadata: CommunityOrderMetadata = {
     ...communityOrderMetadata(slot, offer),
     mode,
@@ -234,31 +266,19 @@ export async function createCommunityOrder(
     pending_duration_days: transition.pending_duration_days,
     pending_starts_at: transition.pending_starts_at,
   };
+  const copy = communityProductCopy({
+    currentTier: current.tier, slot,
+    durationDays: offer.duration_days, transition,
+  });
   const { createOrder } = await import("../../payment/src/public");
   const created = await createOrder({
     seller: COMMUNITY_SOURCE_PLUGIN,
     product: {
       ref: slot,
-      title: `${TIER_LABELS[slot]} membership`,
-      description: transition.explanation || undefined,
-      // Neutral display lines for the cashier page: period first,
-      // then the promised benefits (payment caps at 20).
-      // AC-07 summary from the seller snapshot: duration explicit,
-      // start/end dates, honest prepaid. Payment renders, never invents.
-      displayLines: [
-        `${TIER_LABELS[slot]} — ${offer.duration_days === null ? "lifetime"
-          : offer.duration_days === 30 ? "1 month / 30 days"
-          : offer.duration_days === 365 ? "1 year / 365 days"
-          : durationLabel(offer.duration_days)}`,
-        ...(transition.pending_tier && transition.pending_starts_at
-          ? [`Starts ${transition.pending_starts_at.slice(0, 10)}`]
-          : [`Starts today (${new Date().toISOString().slice(0, 10)})`]),
-        ...(transition.expires_at
-          ? [`Access until ${transition.expires_at.slice(0, 10)}`]
-          : offer.duration_days === null ? ["Access never expires"] : []),
-        "Prepaid — does not renew automatically.",
-        ...benefitList,
-      ].slice(0, 20),
+      // Action title + one summary line only (rebuild contract §4):
+      // no description, no benefits — payment renders, never invents.
+      title: copy.title,
+      displayLines: [copy.summary],
       amount: offer.price_idr,
       currency: "IDR",
     },
