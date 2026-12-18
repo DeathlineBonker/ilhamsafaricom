@@ -78,6 +78,16 @@
 	"env": {
 		"staging": {
 			"name": "ilhamsafaricom-staging",
+			// env blocks do not inherit durable_objects/exports/triggers:
+			// without these the staging deploy drops the rooms DO and
+			// the every-minute cron trigger (Stage 0).
+			"durable_objects": {
+				"bindings": [{ "name": "EMDASH_ROOMS", "class_name": "EmDashRoom" }],
+			},
+			"exports": {
+				"EmDashRoom": { "type": "durable-object", "storage": "sqlite" },
+			},
+			"triggers": { "crons": ["* * * * *"] },
 			// Member auth dark (B1): see top-level vars note for secret names.
 			"vars": {
 				"MEMBER_AUTH_ENABLED": "1",
