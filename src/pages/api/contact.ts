@@ -2,7 +2,7 @@ import type { APIRoute } from "astro";
 import {
   sendSiteEmail,
   SiteEmailNotConfiguredError,
-} from "../../../plugins/mailketing/src/index";
+} from "../../../plugins/mailketing/src/door";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../plugins/community/src/ratelimit";
 import { validateContactInput } from "../../utils/contact-form";
 import { apiFail, apiOk, csrfGuard } from "../../lib/api";

@@ -31,7 +31,7 @@ const fail = (status: number, message: string) =>
  *  plugin. No caller reads settings or imports the mailer. */
 async function sendEmailViaMailketing(locals: unknown, msg: ManageEmailMessage): Promise<void> {
   const { sendSiteEmail } = await import(
-    "../../../../../plugins/mailketing/src/index");
+    "../../../../../plugins/mailketing/src/door");
   await sendSiteEmail(locals, { to: msg.to, subject: msg.subject, text: msg.text, html: msg.html }, "community");
 }
 

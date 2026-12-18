@@ -3,7 +3,7 @@ import { apiFail, apiOk, csrfGuard } from "../../lib/api";
 import {
   sendSiteEmail,
   SiteEmailNotConfiguredError,
-} from "../../../plugins/mailketing/src/index";
+} from "../../../plugins/mailketing/src/door";
 import { validateTestEmailInput } from "../../../plugins/mailketing/src/settings";
 
 // EmDash RBAC: role 50 is Admin. Only admins may send a test email.
