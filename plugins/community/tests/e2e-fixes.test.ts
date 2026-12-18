@@ -28,7 +28,7 @@ describe("E2E fixes", () => {
     // Proof status copy lives on payment's /pay page (boundary #162),
     // not community checkout; scheduled downgrade shows on Plans.
     const pay = readFileSync(new URL("../../payment/src/PayPage.astro", import.meta.url), "utf8");
-    expect(pay).toContain("Proof submitted ✓");
+    expect(pay).not.toContain("Proof submitted");
     const plans = readFileSync(new URL("../../../src/pages/community/[slug]/plans.astro", import.meta.url), "utf8");
     expect(plans).toContain("pending_starts_at");
   });

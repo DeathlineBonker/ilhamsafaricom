@@ -69,7 +69,11 @@ const annualSavings = soldSlots.filter(slot=>offerFor(slot,"annual"))
 const freeMonths = annualSavings.length ? Math.min(...annualSavings) : 0;
 const annualBadge = freeMonths>=0.5 ? `${freeMonths % 1 ? freeMonths.toFixed(1) : freeMonths} months free` : "";
 const trialCfg = trialConfigFrom(community, tiers);
-const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? "Extend" : tierRank(slot)>tierRank(current) ? "Upgrade" : "Downgrade";
+// CTA names the action + tier (rebuild contract §2.2): "Extend
+// Premium", "Join Premium", "Upgrade to VIP", "Downgrade to Premium".
+const ctaLabel = (slot: "standard"|"premium"|"vip") => current===slot ? `Extend ${TIER_LABELS[slot]}`
+  : tierRank(slot)>tierRank(current) ? (current==="standard" ? `Join ${TIER_LABELS[slot]}` : `Upgrade to ${TIER_LABELS[slot]}`)
+  : `Downgrade to ${TIER_LABELS[slot]}`;
 // One benefit list everywhere: tier-labelled count summary selected
 // by the owner, manual lines additional below. Most popular stays.
 const benefitLines = (tier: typeof visible[number]): string[] =>
@@ -143,7 +147,7 @@ if (user && isActiveMember && plan) {
           </form>
         )}
         {user && isActiveMember && current === tier.slot ? (
-          <span class="plan__current" data-plan-status>Current plan{plan?.expires_at ? ` · until ${longDate(plan.expires_at)}` : tier.slot!=="standard" ? " · Lifetime" : ""}{plan?.read_only ? " · read-only grace" : ""}</span>
+          <span class="plan__current" data-plan-status>Current plan{plan?.expires_at ? ` · until ${longDate(plan.expires_at)} · no auto-renew` : tier.slot!=="standard" ? " · Lifetime · no auto-renew" : ""}{plan?.read_only ? " · read-only grace" : ""}</span>
         ) : user && isActiveMember && plan?.pending_tier === tier.slot ? (
           <span class="plan__current" data-plan-status>Scheduled · from {longDate(plan.pending_starts_at!)}</span>
         ) : user && isActiveMember && tier.slot === "standard" && current !== "standard" ? (
@@ -159,7 +163,7 @@ if (user && isActiveMember && plan) {
              data-join-lifetime={offerFor(tier.slot, "lifetime") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "lifetime")!.id}` : ""}
              href={tier.slot === "standard" ? `${COMMUNITY_PATH}/${planDoor}?plan=standard` : offerFor(tier.slot, defaultPeriod) ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, defaultPeriod)!.id}` : `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}`}
              aria-disabled={tier.slot !== "standard" && !offerFor(tier.slot, defaultPeriod) ? "true" : undefined}>
-            {tier.slot === "standard" || offerFor(tier.slot, defaultPeriod) ? "Join" : "Unavailable"}
+            {tier.slot === "standard" ? "Join" : offerFor(tier.slot, defaultPeriod) ? `Join ${TIER_LABELS[tier.slot]}` : "Unavailable"}
           </a>
         )}
       </div>
@@ -168,7 +172,6 @@ if (user && isActiveMember && plan) {
   {trialCfg.enabled && user && isActiveMember && current === "standard" && !trialUsed && viewer?.is_owner !== 1 && (
     <div class="plans-foot"><button type="button" id="trial-btn" class="plan__join">Try {TIER_LABELS[trialCfg.tier]} free · {trialCfg.days} days</button> <span id="trial-msg" role="status"></span></div>
   )}
-    <p class="plans-foot">No auto-renew.</p>
   {user && isActiveMember && plan?.pending_tier && (
     <p class="plans-foot" data-pending-foot>{TIER_LABELS[plan.pending_tier]} starts {longDate(plan.pending_starts_at!)}.
       <button type="button" id="cancel-pending" class="plan__join">Cancel</button>
@@ -215,7 +218,7 @@ if (user && isActiveMember && plan) {
       if (href) {
         a.href = href;
         a.removeAttribute("aria-disabled");
-        a.textContent = "Join";
+        a.textContent = `Join ${tier === "vip" ? "VIP" : "Premium"}`;
       } else {
         a.removeAttribute("href");
         a.setAttribute("aria-disabled", "true");
@@ -302,7 +305,7 @@ if (user && isActiveMember && plan) {
         const status = cardFor(slot)?.querySelector("[data-plan-status]");
         if (status?.textContent?.startsWith("Current plan")) {
           setCardStatus(slot, null);
-          setCtaLabel(slot, "Upgrade");
+          setCtaLabel(slot, `Join ${slot === "vip" ? "VIP" : "Premium"}`);
         }
       });
       document.querySelector("[data-pending-foot]")?.remove();
@@ -358,10 +361,10 @@ if (user && isActiveMember && plan) {
       const label = tier === "vip" ? "VIP" : "Premium";
       const until = fmtDay(out.tier_expires_at);
       btn.textContent = `Trial active · ${label}${until ? ` until ${until}` : ""}`;
-      if (msg) msg.textContent = "Enjoy — no auto-renew.";
+      if (msg) msg.textContent = "Enjoy.";
       if (tier) {
-        setCardStatus(tier, `Current plan${until ? ` · until ${until}` : ""}`);
-        setCtaLabel(tier, "Extend");
+        setCardStatus(tier, `Current plan${until ? ` · until ${until} · no auto-renew` : ""}`);
+        setCtaLabel(tier, `Extend ${label}`);
         addDowngradeButton();
       }
       actionFeedback(null, `${label} trial started.`);

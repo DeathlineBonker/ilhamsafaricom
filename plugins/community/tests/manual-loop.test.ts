@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
 describe("manual loop + notifications", () => {
   test("proof is cashier-owned; community upload refuses purpose=proof", () => {
-    expect(src("plugins/payment/src/PayPage.astro")).toContain("I have paid — submit proof");
+    expect(src("plugins/payment/src/PayPage.astro")).not.toContain("I have paid");
     expect(src("plugins/payment/src/PaymentDesk.tsx")).toContain("View proof");
     expect(src("plugins/payment/src/PaymentDesk.tsx")).toContain("Confirm payment received");
     const up = src("src/pages/api/community/upload.ts");

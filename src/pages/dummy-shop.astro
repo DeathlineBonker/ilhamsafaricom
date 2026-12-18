@@ -23,11 +23,9 @@ if (Astro.request.method === "POST") {
       product: {
         ref: "workshop-ticket",
         title: "Workshop ticket",
-        displayLines: [
-          "Workshop ticket — 1 seat",
-          "Event date: announced by email",
-          "Prepaid — does not renew automatically.",
-        ],
+        // Same seller pattern as community: action title + one
+        // summary line, no description/benefits (contract §4).
+        displayLines: ["1 seat · date announced by email"],
         amount: 75000,
         currency: "IDR",
       },
@@ -48,11 +46,10 @@ if (Astro.request.method === "POST") {
 <title>Dummy Shop — Workshop ticket</title></head>
 <body style="font-family:system-ui;max-width:480px;margin:40px auto;padding:0 16px">
 <h1>Workshop ticket</h1>
-<p>Staging acceptance shop. One seat, Rp75.000, guest checkout —
-payment is handled by the payment plugin, this page only sells.</p>
+<p>One seat · Rp75.000 · guest checkout.</p>
 {error && <p style="color:#c0392b">{error}</p>}
 <form method="POST">
-  <label>Email for receipt + payment link<br />
+  <label>Email<br />
   <input name="email" type="email" required style="width:100%;min-height:44px" /></label>
   <button type="submit" style="min-height:48px;width:100%;margin-top:12px">
     Buy ticket — Rp75.000</button>

@@ -31,67 +31,70 @@ export type EmailTransport = (msg: CashierMessage) => Promise<void>;
 /** Honest refund copy (Henry decision): refund is bookkeeping + seller
  *  revoke; no provider refund call exists, money returns manually. */
 export const MANUAL_REFUND_COPY =
-  "Your refund is processed manually — the money is sent back to you by the admin, not automatically by the payment provider. Please allow time for the manual transfer and contact the admin if it has not arrived.";
+  "It is processed manually, not automatically by the payment provider.";
 
+// Copy budget (rebuild contract §2.2): every body is at most two
+// sentences — total/status + the one next fact; the link below the
+// body is the action. No system explanation, no method choice copy.
 const COPY: Record<CashierEmailKind, { subject: (t: string) => string; heading: string; body: (o: CashierOrderInfo) => string; cta: string }> = {
   "order-created": {
     subject: (t) => `Complete your payment — ${t}`,
     heading: "Complete your payment",
-    body: (o) => `Your order is waiting for payment. Total to pay: ${formatIdr(o.total)}.${o.expires_at ? ` Pay before ${fullDateTime(o.expires_at)}.` : ""} Open your payment page to choose a payment method and see the instructions. Keep this email: the link below is your personal access to this order.`,
+    body: (o) => `Total ${formatIdr(o.total)}.${o.expires_at ? ` Pay before ${fullDateTime(o.expires_at)}.` : " Open the link below to pay."}`,
     cta: "Open payment page",
   },
   "proof-received": {
     subject: (t) => `Payment proof received — ${t}`,
     heading: "Payment proof received",
-    body: (o) => `We received your transfer proof for ${formatIdr(o.total)}. The admin is checking it — do not pay again. You will get another email once it is confirmed.`,
+    body: (o) => `Proof for ${formatIdr(o.total)} received — do not pay again. We will email you once it is confirmed.`,
     cta: "View order",
   },
   "proof-alert": {
     subject: (t) => `[Payment] Proof submitted — ${t}`,
     heading: "Transfer proof submitted",
-    body: (o) => `A buyer submitted transfer proof for ${formatIdr(o.total)} (order ${o.id}${o.source_plugin ? `, seller ${o.source_plugin}` : ""}). Check the proof in Payment admin and mark paid or reject it.`,
+    body: (o) => `Proof for ${formatIdr(o.total)} submitted (order ${o.id}${o.source_plugin ? `, seller ${o.source_plugin}` : ""}). Mark paid or reject it in Payment admin.`,
     cta: "View order",
   },
   "proof-rejected": {
     subject: (t) => `Payment proof not accepted — ${t}`,
     heading: "Payment proof not accepted",
-    body: (o) => `The admin could not accept the transfer proof for ${formatIdr(o.total)}. Open your payment page and upload a clear proof of the exact total, or contact the admin if you believe this is a mistake.`,
+    body: (o) => `Proof for ${formatIdr(o.total)} was not accepted. Upload a clear proof of the exact total.`,
     cta: "Upload new proof",
   },
   paid: {
     subject: (t) => `Payment received — ${t}`,
     heading: "Payment received",
-    body: (o) => `Thank you — we received ${formatIdr(o.total)}${o.paid_at ? ` on ${fullDateTime(o.paid_at)}` : ""}. This email is your receipt. Your purchase is being activated by the seller.`,
+    body: (o) => `Received ${formatIdr(o.total)}${o.paid_at ? ` on ${fullDateTime(o.paid_at)}` : ""}. This email is your receipt.`,
     cta: "View order",
   },
   refund: {
     subject: (t) => `Refund processed — ${t}`,
     heading: "Refund processed",
-    body: (o) => `Your order of ${formatIdr(o.total)} has been refunded and access from this purchase has been revoked. ${MANUAL_REFUND_COPY}`,
+    body: (o) => `Refunded ${formatIdr(o.total)}; access removed. ${MANUAL_REFUND_COPY}`,
     cta: "View order",
   },
   "expiry-warning": {
     subject: (t) => `Your payment expires soon — ${t}`,
     heading: "Your payment expires soon",
-    body: (o) => `Your unpaid order of ${formatIdr(o.total)} expires${o.expires_at ? ` at ${fullDateTime(o.expires_at)}` : " soon"}. Pay before then to keep this order.`,
+    body: (o) => `${formatIdr(o.total)} expires${o.expires_at ? ` ${fullDateTime(o.expires_at)}` : " soon"}. Pay before then.`,
     cta: "Complete payment",
   },
   expired: {
     subject: (t) => `Order expired — ${t}`,
     heading: "Order expired",
-    body: (o) => `Your unpaid order of ${formatIdr(o.total)} has expired. If you already transferred, contact the admin with your proof — late payments can still be recovered. Otherwise, place a new order.`,
+    body: (o) => `Order of ${formatIdr(o.total)} expired — already transferred? Upload proof, do not pay again.`,
     cta: "View order",
   },
   cancelled: {
     subject: (t) => `Order cancelled — ${t}`,
     heading: "Order cancelled",
-    body: (o) => `Your order of ${formatIdr(o.total)} was cancelled by the admin. No payment is due for this order. If you already transferred, contact the admin.`,
+    body: (o) => `Order of ${formatIdr(o.total)} cancelled; nothing to pay — already transferred? Contact the admin.`,
     cta: "View order",
   },
   "fulfillment-failed": {
     subject: (t) => `[Payment] Fulfillment failed — ${t}`,
     heading: "Fulfillment failed",
-    body: (o) => `Order ${o.id} is paid (${formatIdr(o.total)}) but the seller handler keeps failing. The payment stands; retry fulfillment from Payment admin or fix the seller handler.`,
+    body: (o) => `Order ${o.id} is paid (${formatIdr(o.total)}) but fulfillment keeps failing. Retry it from Payment admin.`,
     cta: "View order",
   },
 };
@@ -105,15 +108,13 @@ export function renderCashierEmail(
   const body = c.body(order);
   const html = `<!doctype html><html><body style="margin:0;background:#f4f0e8;font-family:Georgia,serif;color:#1c1a18">`
     + `<div style="max-width:560px;margin:0 auto;padding:32px 24px">`
-    + `<p style="letter-spacing:.14em;font-size:12px;text-transform:uppercase;color:#5e5953">Payment</p>`
     + `<h1 style="font-size:26px;line-height:1.25;margin:8px 0 16px">${escapeHtml(c.heading)}</h1>`
-    + `<p style="font-size:16px;line-height:1.6"><strong>${escapeHtml(title)}</strong> — ${escapeHtml(formatIdr(order.total))}</p>`
     + `<p style="font-size:16px;line-height:1.6">${escapeHtml(body)}</p>`
     + `<p style="margin:28px 0"><a href="${escapeHtml(opts.payUrl)}" style="background:#3f5244;color:#fbf9f5;padding:12px 22px;border-radius:4px;text-decoration:none;font-family:Helvetica,Arial,sans-serif;font-size:15px">${escapeHtml(c.cta)}</a></p>`
     + `<p style="font-size:13px;color:#5e5953">Or open: ${escapeHtml(opts.payUrl)}</p>`
     + `<p style="font-size:12px;color:#5e5953">Order ${escapeHtml(order.id)}</p>`
     + `</div></body></html>`;
-  const text = `${c.heading}\n\n${title} — ${formatIdr(order.total)}\n\n${body}\n\n${c.cta}: ${opts.payUrl}\n\nOrder ${order.id}`;
+  const text = `${c.heading}\n\n${body}\n\n${c.cta}: ${opts.payUrl}\n\nOrder ${order.id}`;
   return { subject: c.subject(title), html, text };
 }
 

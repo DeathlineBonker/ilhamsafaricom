@@ -97,10 +97,17 @@ describe("N3 pay copy buttons", () => {
   test("account number and exact total copy raw values, 44px", () => {
     expect(pay).toContain("data-copy={bank.accountNumber}");
     expect(pay).toContain("data-copy={String(view.total)}");
-    // Total copy only where the exact unique-code total is payable.
-    expect(pay).toContain("{bankMethod && <button");
+    // Total copy only where the exact unique-code total is payable:
+    // the total Copy button sits inside the bankMethod conditional.
+    expect(/\{bankMethod && \(\s*<button[^>]*data-copy=\{String\(view\.total\)\}/
+      .test(pay)).toBe(true);
     expect(pay).toContain("navigator.clipboard.writeText(text)");
     expect(pay).toContain('document.execCommand("copy")'); // fallback
-    expect(pay).toContain(".pay-copy{flex:none;display:inline-flex;align-items:center;justify-content:center;min-height:44px");
+    // Rebuild LT-09 (contract §3): old pay-* namespace dead; the new
+    // copy button keeps a >=44px target (parsed, not string-locked).
+    expect(pay).not.toContain(".pay-copy");
+    const copyRule = pay.match(/\.chk-copy\{([^}]*)\}/)?.[1] ?? "";
+    expect(Number(copyRule.match(/min-height:(\d+)px/)?.[1] ?? 0))
+      .toBeGreaterThanOrEqual(44);
   });
 });

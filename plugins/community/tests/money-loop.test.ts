@@ -1,12 +1,32 @@
 // @ts-ignore bun:test types are not in this project's tsconfig
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { communityProductCopy } from "../src/payment-adapter";
 const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
 describe("money loop stage 2", () => {
-  test("expired order: proof upload next action, no dead end", () => {
+  test("expired order: old proof copy dead, recovery guarded in boundary", () => {
     const co = src("plugins/payment/src/PayPage.astro");
-    expect(co).toContain("upload your proof here");
-    expect(co.match(/id="pay-paid"/g)?.length).toBe(2); // pending + expired
+    expect(co).not.toContain("upload your proof here");
+    expect(co).not.toContain("pay-paid");
+    expect(co).not.toContain("I have paid");
+  });
+  test("seller copy: action title + one summary line, no benefits", () => {
+    const at = "2027-02-17T00:00:00+08:00";
+    expect(communityProductCopy({ currentTier: "premium", slot: "premium",
+      durationDays: 30, transition: { action: "extend", expires_at: at, pending_starts_at: null } }))
+      .toEqual({ title: "Extend Premium", summary: "1 month · active until 17 Feb 2027" });
+    expect(communityProductCopy({ currentTier: "premium", slot: "vip",
+      durationDays: 30, transition: { action: "upgrade", expires_at: at, pending_starts_at: null } }))
+      .toEqual({ title: "Upgrade to VIP", summary: "1 month · starts today · until 17 Feb 2027" });
+    expect(communityProductCopy({ currentTier: "standard", slot: "premium",
+      durationDays: 365, transition: { action: "upgrade", expires_at: at, pending_starts_at: null } }))
+      .toEqual({ title: "Join Premium", summary: "1 year · starts today · until 17 Feb 2027" });
+    expect(communityProductCopy({ currentTier: "vip", slot: "premium",
+      durationDays: 30, transition: { action: "downgrade-scheduled", expires_at: at, pending_starts_at: at } }))
+      .toEqual({ title: "Downgrade to Premium", summary: "1 month · starts 17 Feb 2027" });
+    expect(communityProductCopy({ currentTier: "premium", slot: "premium",
+      durationDays: null, transition: { action: "extend", expires_at: null, pending_starts_at: null } }))
+      .toEqual({ title: "Extend Premium", summary: "Lifetime · never expires" });
   });
   test("reject proof: cashier emails buyer; community only nudges in-app", () => {
     expect(src("plugins/payment/src/PaymentDesk.tsx")).toContain("Reject proof");

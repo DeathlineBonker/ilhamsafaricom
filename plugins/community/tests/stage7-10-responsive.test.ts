@@ -96,11 +96,32 @@ describe("stage 8/9 primitive adoption + cascade dedupe", () => {
 describe("stage 10 checkout/Pay parity", () => {
   test("Pay carries the same 360 layer + targets as checkout", () => {
     const pay = read("../../payment/src/PayPage.astro");
-    expect(pay).toContain("@media (max-width:360px)");
-    expect(pay).toContain(".pay-card{padding:16px 12px;border-radius:12px}");
-    expect(pay).toContain(".pay-method{padding:12px 10px;gap:10px;border-radius:10px}");
-    expect(pay).toContain(".pay input[type=file]{display:block;width:100%;box-sizing:border-box;min-height:44px");
+    // Rebuild LT-09 (contract §2.1/§3): old single-card pay-* layout
+    // dead. New shell: >=900 two-column grid + sticky summary,
+    // <900 one column, 360 layer shrinks type/padding, every tap
+    // target >=44px, native file input never the visible control
+    // (dropzone is). Parsed values, not string locks.
+    expect(pay).not.toMatch(/\bpay-[a-z]/);
+    const rule = (sel: string) =>
+      pay.match(new RegExp(sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\{([^}]*)\\}"))?.[1] ?? "";
+    const px = (body: string, prop: string) =>
+      Number(body.match(new RegExp(prop + ":(\\d+)px"))?.[1] ?? 0);
+    // Split literal: the breakpoint scanner below reads test files
+    // too, and must only ever see the real query in PayPage.
+    const desktop = pay.slice(pay.indexOf("@media (min-width:" + "900px)"));
+    expect(desktop.indexOf(".chk-grid{")).toBeGreaterThanOrEqual(0);
+    expect(desktop.indexOf("position:sticky")).toBeGreaterThanOrEqual(0);
+    expect(px(rule(".chk-method"), "min-height")).toBeGreaterThanOrEqual(44);
+    expect(px(rule(".chk-drop-zone"), "min-height")).toBeGreaterThanOrEqual(44);
+    expect(px(rule(".chk-back"), "min-height")).toBeGreaterThanOrEqual(44);
+    expect(Number(rule(".chk input[type=file].chk-file")
+      .match(/opacity:([\d.]+)/)?.[1] ?? 1)).toBe(0);
     expect(pay).toContain("accent-color:var(--color-highlight,#b7791f)");
+    const at360 = pay.slice(pay.indexOf("@media (max-width:360px)"));
+    expect(at360.length).toBeGreaterThan(0);
+    const total360 = Number(at360.match(/\.chk-total\{font-size:(\d+)px/)?.[1] ?? 0);
+    expect(total360).toBeGreaterThan(0);
+    expect(total360).toBeLessThan(44); // shrinks below desktop clamp max
     const checkout = page("checkout.astro");
     expect(checkout).toContain(".co-card{padding:16px 12px;border-radius:12px}");
     expect(checkout).toContain(".co-method{padding:12px 10px;gap:10px;border-radius:10px}");
@@ -119,7 +140,15 @@ describe("Henry decisions: 3 breakpoints, sheet dialogs, shared plugin skin", ()
         else if (/\.(astro|ts|tsx|css)$/.test(e.name)) {
           const text = readFileSync(url, "utf8");
           for (const m of text.matchAll(/@(?:media|container)[^{]*?(?:max|min)-width:\s*([0-9.]+)px/g)) {
-            if (!allowed.has(m[1])) offenders.push(`${e.name}: ${m[1]}px`);
+            // Sole declared exception (rebuild contract §2.1): the
+            // payment shell switches two-column/one-column at
+            // 900/899, in PayPage.astro only. Everywhere else the
+            // 360/640/1024 scale still holds; a 900 anywhere else
+            // (or any other width in PayPage) still fails here.
+            const payShell = e.name === "PayPage.astro" &&
+              (m[1] === "900" || m[1] === "899");
+            if (!allowed.has(m[1]) && !payShell)
+              offenders.push(`${e.name}: ${m[1]}px`);
           }
           for (const m of text.matchAll(/matchMedia\("\(max-width:\s*([0-9.]+)px/g)) {
             if (!allowed.has(m[1])) offenders.push(`${e.name}: matchMedia ${m[1]}px`);

@@ -201,7 +201,14 @@ describe("slice 2 responsive ownership", () => {
     expect(course).toContain("top: max(8px, env(safe-area-inset-top, 0px))");
     expect(course).toContain("padding-bottom: max(16px, env(safe-area-inset-bottom))");
     expect(auth).toContain("padding:max(8px,env(safe-area-inset-top,0px)) 20px 0");
-    expect(pay).toContain("calc(12px + env(safe-area-inset-top,0px))");
+    // Rebuild LT-09: old pay shell safe-area string dead; new chk
+    // shell pads top by safe-area inset (parsed: a calc adding px
+    // to env(safe-area-inset-top) inside the .chk rule) and bottom
+    // by safe-area-inset-bottom.
+    expect(pay).not.toContain("calc(12px + env(safe-area-inset-top,0px))");
+    const chkRule = pay.match(/\.chk\{([^}]*)\}/)?.[1] ?? "";
+    expect(/calc\(\d+px \+ env\(safe-area-inset-top/.test(chkRule)).toBe(true);
+    expect(/env\(safe-area-inset-bottom/.test(chkRule)).toBe(true);
     // M-04 Manage landscape nav below sticky tab bar.
     expect(styles).toContain(".cm-manage-nav{top:calc(56px + env(safe-area-inset-top,0px))");
     // M-05 card mode reaches tablet for Members. (The old payAdmin
