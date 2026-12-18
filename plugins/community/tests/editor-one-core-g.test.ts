@@ -87,11 +87,4 @@ describe("one editor core (Kontrak G)", () => {
     // Member/admin downgrade path still exists (no silent crash).
     expect(wys()).toContain('n.type === "table" && !keepLessonNodes');
   });
-
-  test("richtext legacy inventory is declared, dead named for I", () => {
-    const rich = src("plugins/community/src/richtext.ts");
-    expect(rich).toContain("LIVE in production");
-    expect(rich).toContain("extractYouTubeIds, richExcerpt");
-    expect(rich).toContain("Kontrak I");
-  });
 });

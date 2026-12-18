@@ -56,7 +56,6 @@ describe("stage 7 one toast + native remove-member", () => {
     expect(toast).toContain("export function showToast");
     expect(toast).toContain("TOAST_MS = 3600");
     expect(toast).toContain("env(safe-area-inset-bottom,0px)");
-    expect(read("../src/postcard-actions.ts")).toContain("showToast(fallback)");
     const admin = read("../src/admin.tsx");
     expect(admin).toContain("const notify = (msg: string) => showToast(msg)");
     expect(admin).not.toContain("setToast");

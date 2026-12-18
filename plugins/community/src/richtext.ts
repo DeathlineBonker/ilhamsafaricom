@@ -1,29 +1,14 @@
-// Legacy plain-text projection beside Portable Text (Kontrak G
-// inventory, 18 Dec): LIVE in production — postDisplay (feed.ts,
-// PostCard.astro) and linkify (classroom course page, legacy lesson
-// bodies); isEmbedLine/splitFirstLineTitle live internally under
-// postDisplay. DEAD in production, named for Kontrak I because
-// removal must also touch the rules.ts re-export + feed.test.ts
-// (outside the editor slice): extractYouTubeIds, richExcerpt, and
-// the rules.ts re-exports of isEmbedLine/splitFirstLineTitle/
-// youtubeIdFromUrl (test-only consumers). Pure, no imports beyond
-// the media registry, so client scripts, Astro frontmatter and
-// admin React share the exact same capture/render rules.
+// Legacy plain-text projection beside Portable Text: LIVE in
+// production — postDisplay (feed.ts, PostCard/PostModal, feed page)
+// and linkify (classroom course page, legacy lesson bodies);
+// isEmbedLine/splitFirstLineTitle live internally under postDisplay.
+// Pure, no imports beyond the media registry, so client scripts,
+// Astro frontmatter and admin React share the exact same
+// capture/render rules.
 
 import { MEDIA_PATH_RE, recognizeEmbed, renderMediaHtml, kindFromSrc, youtubeIdFromUrl } from "./media/registry";
 export { MEDIA_PATH_RE, youtubeIdFromUrl };
 const IMAGE_URL_RE = /\.(?:png|jpe?g|webp|gif)(?:\?[^\s]*)?$/i;
-
-export function extractYouTubeIds(text: string, max = 3): string[] {
-  const ids: string[] = [];
-  for (const m of text.matchAll(/https?:\/\/[^\s<>"']+/g)) {
-    const clean = m[0].replace(/[.,;:!?)]+$/, "");
-    const id = youtubeIdFromUrl(clean);
-    if (id && !ids.includes(id)) ids.push(id);
-    if (ids.length >= max) break;
-  }
-  return ids;
-}
 
 /** A line that is only an embed/link/mention — never a post title. */
 export function isEmbedLine(line: string): boolean {
@@ -76,12 +61,6 @@ export function postDisplay(title: string, body: string): { title: string; body:
   // split keeps the embed line in body; if the body's first text line
   // became the title it is removed from body, mirroring a fresh post.
   return split;
-}
-
-/** Plain-text excerpt for cards/search/meta: embed lines and markers out. */
-export function richExcerpt(text: string, max = 240): string {
-  const kept = text.replace(/\r\n/g, "\n").split("\n").filter((l) => !isEmbedLine(l));
-  return stripMarkers(kept.join(" ")).replace(/\s+/g, " ").trim().slice(0, max);
 }
 
 /**

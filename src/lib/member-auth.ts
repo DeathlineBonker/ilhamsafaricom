@@ -1,11 +1,12 @@
 /**
- * Member auth (Better Auth) — B1 dark spike.
+ * Member auth (Better Auth) — the community member door.
  *
- * Contract: sdq-emdash-internal-better-auth-member-contract.md §6–§7, §9 B1.
+ * Contract: sdq-emdash-internal-better-auth-member-contract.md §6–§7.
  * Better Auth is the community ("tambak") door for every member tier;
- * EmDash auth stays the internal-team door. This module is DARK: the
- * /api/auth/* route answers 404 unless MEMBER_AUTH_ENABLED === "1", and
- * no public surface links here yet (cutover is B3).
+ * EmDash auth stays the internal-team door. The flag is live on
+ * staging (MEMBER_AUTH_ENABLED === "1"); where the flag is off the
+ * /api/auth/* route still answers 404, so an environment without the
+ * flag exposes no member door.
  *
  * Per-request construction: the D1 binding and secrets only exist on the
  * Workers env, so the instance is built per request from `env` (never
@@ -414,8 +415,8 @@ async function hasOnlyAllowedCallbacks(
 }
 
 /**
- * Route entry: dark unless MEMBER_AUTH_ENABLED === "1" (404, no hint the
- * door exists). Enabled-but-misconfigured = 500 with a category-only log.
+ * Route entry: flag off (MEMBER_AUTH_ENABLED !== "1") = 404, no hint
+ * the door exists. Enabled-but-misconfigured = 500, category-only log.
  */
 export async function handleMemberAuthRequest(
 	request: Request,
@@ -454,7 +455,7 @@ export async function handleMemberAuthRequest(
  * (dynamic import, d1-session-driver pattern). Fallback:
  * `virtual:emdash/env`, the seam store.ts/ratelimit.ts already use.
  * Returns null when neither is available (local tooling) — the route
- * then stays dark (404) instead of crashing.
+ * then answers 404 (flag unseen) instead of crashing.
  */
 export async function resolveMemberAuthEnv(): Promise<MemberAuthEnv | null> {
 	try {

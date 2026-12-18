@@ -119,13 +119,10 @@ describe("inconsistency contract (C2/C3)", () => {
     expect(offenders).toEqual([]);
     const tiers = files.find((f) => f.rel === "tiers.ts")!.text;
     expect(tiers).not.toContain("t.slot, t.price_label, t.price_idr");
-    const schema = files.find((f) => f.rel === "schema.ts")!.text;
-    for (const drop of [
-      "DROP TABLE IF EXISTS community_comments_fts",
-      '["community_courses", "required_tier"]',
-      '["community_lessons", "body_json"]',
-      '["community_tiers", "price_idr"]',
-    ]) expect(schema).toContain(drop);
+    // Kontrak I: the DROP/backfill strings are not re-locked here —
+    // c4c5-inconsistency proves the behaviour on a legacy DB (FTS
+    // table+triggers gone; required_tier/body_json/tier price_idr
+    // columns gone after ensureSchema, gate/offer values kept).
   });
 
   test("tier rank + formatIdr defined once (constants), email copy deleted (Kontrak E)", () => {

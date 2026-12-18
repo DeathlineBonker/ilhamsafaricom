@@ -12,7 +12,8 @@ describe("slugifyCategory", () => {
   });
 });
 
-import { linkify, createPostSchema, postDisplay, richExcerpt, splitFirstLineTitle } from "../src/rules";
+import { linkify, createPostSchema, postDisplay } from "../src/rules";
+import { splitFirstLineTitle } from "../src/richtext";
 describe("linkify (Feed Depth)", () => {
   test("wraps http(s) urls, trailing punctuation outside", () => {
     expect(linkify("see https://example.com/a.")).toContain('<a href="https://example.com/a"');
@@ -63,8 +64,6 @@ describe("linkify (Feed Depth)", () => {
     expect(out).toContain("@henry</span>");
     expect(out).not.toContain("<script>");
     expect(linkify("mail a@b.example")).not.toContain("<span");
-    expect(richExcerpt("/api/community/media/community/abc-123.png\n**Hello** world"))
-      .toBe("Hello world");
   });
   test("image_url only own media", () => {
     expect(createPostSchema.safeParse({ title: "t", category_slug: "general", image_url: "/api/community/media/community/abc-123.png" }).success).toBe(true);
@@ -108,8 +107,8 @@ describe("slugifyPostTitle (feed parity permalink)", () => {
   });
 });
 
-import { extractYouTubeIds, youtubeIdFromUrl } from "../src/rules";
-describe("YouTube embed extract (share/mobile/post)", () => {
+import { youtubeIdFromUrl } from "../src/richtext";
+describe("YouTube embed id (share/mobile/post)", () => {
   test("watch, shorts, live, youtu.be, embed", () => {
     expect(youtubeIdFromUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=9")).toBe("dQw4w9WgXcQ");
     expect(youtubeIdFromUrl("https://youtube.com/shorts/dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ");
@@ -120,9 +119,5 @@ describe("YouTube embed extract (share/mobile/post)", () => {
     expect(youtubeIdFromUrl("https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ")).toBeNull();
     expect(youtubeIdFromUrl("https://www.youtube.com/watch?v=short")).toBeNull();
     expect(youtubeIdFromUrl("javascript:alert(1)")).toBeNull();
-  });
-  test("extract dedupes, caps, strips trailing punctuation", () => {
-    const body = "a https://youtu.be/dQw4w9WgXcQ. b https://www.youtube.com/watch?v=dQw4w9WgXcQ c https://youtu.be/aaaaaaaaaaa";
-    expect(extractYouTubeIds(body)).toEqual(["dQw4w9WgXcQ", "aaaaaaaaaaa"]);
   });
 });

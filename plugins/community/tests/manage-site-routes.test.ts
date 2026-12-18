@@ -123,6 +123,14 @@ describe("manage site routes: dispatch authz (fake actor, no DB)", () => {
     }
   });
 
+  test("dispatch validates input once: invalid action rejected before handler", async () => {
+    // Kontrak I replacement for the def.input.parse string lock:
+    // an allowed moderator with a bogus action gets the registry
+    // schema's rejection, never the handler's no-op success.
+    await expect(handleManageRoute("moderate", { action: "bogus" }, user,
+      { resolveActor: resolve(assignedModerator) })).rejects.toThrow();
+  });
+
   test("moderator moderate with no target is a no-op success (allowed path)", async () => {
     await expect(handleManageRoute("moderate", { action: "approve" }, user,
       { resolveActor: resolve(assignedModerator) })).resolves.toEqual({ count: 0 });
@@ -179,7 +187,8 @@ describe("manage site routes: callers switched, plugin door stays", () => {
     const route = src("src/pages/api/community/manage/[route].ts");
     // Kontrak G: one csrfGuard (Origin + header) in src/lib/api.ts.
     expect(route).toContain("csrfGuard(request, HEADERS)");
-    expect(route).toContain("viewerUser(locals");
+    // viewerUser(locals on this same route file is locked once in
+    // manage-viewer-gate.test.ts (exact duplicate, Kontrak I).
     expect(route).toContain("fail(401");
     expect(route).toContain("apiOk(data, 200, HEADERS)");
     expect(route).toContain("sendViaMailketing");
@@ -187,14 +196,15 @@ describe("manage site routes: callers switched, plugin door stays", () => {
 
   test("plugin door is built from the registry, no second route list", () => {
     const plugin = src("plugins/community/src/plugin.ts");
-    expect(plugin).toContain("MANAGE_ROUTE_REGISTRY");
-    expect(plugin).toContain("...managePluginRoutes()");
+    // Kontrak I: registry-built door is proven by behaviour below
+    // (exact non-MCP route set + host permission per route + anon
+    // handler==dispatch parity), not by registry name strings.
     expect(plugin).not.toContain("[SUMMARY_ROUTE]");
     // Zod dobel dead: no host input schema at the plugin door;
-    // dispatch parses the registry schema once.
+    // dispatch parses the registry schema once (behaviour: invalid
+    // moderate action is rejected in the dispatch authz suite).
     expect(plugin).not.toContain("InputSchema");
     const dispatch = src("plugins/community/src/manage-routes.ts");
-    expect(dispatch).toContain("def.input.parse(input ?? {})");
     expect(dispatch.match(/\.parse\(body\)/g)).toBeNull();
   });
 
@@ -227,9 +237,9 @@ describe("manage dispatch: one implementation, two doors (Tahap 4 §3.1)", () =>
     const plugin = src("plugins/community/src/plugin.ts");
     const dispatch = src("plugins/community/src/manage-routes.ts");
     const site = src("src/pages/api/community/manage/[route].ts");
-    // Both doors call the same dispatch.
-    expect(plugin).toContain('await import("./manage-routes")');
-    expect(plugin).toContain("handleManageRoute(");
+    // Site door calls the dispatch (Astro route, string wiring).
+    // Plugin-door delegation is proven by behaviour below: anon
+    // handler == dispatch for all 13 routes (Kontrak I).
     expect(site).toContain("handleManageRoute(");
     expect(site).toContain("plugins/community/src/manage-routes");
     // No handler bodies left in plugin.ts: no domain calls, no
@@ -246,19 +256,25 @@ describe("manage dispatch: one implementation, two doors (Tahap 4 §3.1)", () =>
       'import("./classroom")', 'import("./members")',
       'import("./admin-team")',
     ]) expect(plugin, marker).not.toContain(marker);
-    // The dispatch is where those bodies live.
+    // The dispatch is where those bodies live. (businessSettingChanges(
+    // in dispatch is locked in audit2/referral; "Only the community
+    // owner" answers are behaviour-proven in authority-proof + the
+    // dispatch authz suite above — exact duplicates, Kontrak I.)
     for (const marker of [
       "getSummary(", "listTiers(", "createCourse(", "listMembers(",
-      "businessSettingChanges(", "Only the community owner",
     ]) expect(dispatch, marker).toContain(marker);
-    // Every plugin Manage route is one registry-built delegation.
+    // Every plugin Manage route is one registry-built delegation;
+    // the permission each carries is behaviour-proven next test.
     expect(plugin.match(/handler: manageRoute\(/g)).toHaveLength(1);
-    expect(plugin).toContain("def.pluginPermission");
   });
 
   test("plugin door keeps exact host permission per route", async () => {
     const { createPlugin } = await import("../src/plugin");
     const routes = (createPlugin() as any).routes;
+    // Exact Manage set on the plugin door (MCP routes aside): no
+    // second/hand-added route list can hide beside the registry.
+    expect(Object.keys(routes).filter((r) => !r.startsWith("mcp/")).sort())
+      .toEqual([...PLUGIN_ROUTES].sort());
     for (const r of PLUGIN_ROUTES)
       expect(routes[r]?.permission, r).toBe(HOST_PERMISSION[r]);
     // identity/payment-desk are website-only (registry reasons);

@@ -11,16 +11,9 @@ const postCard = read("../../../src/components/community/PostCard.astro");
 const feed = read("../src/feed.ts");
 const api = read("../../../src/pages/api/community/feed.ts");
 
-// --- M1.4 cascade-aware CSS guard -------------------------------------
-// The lightbox P0 shipped because guards asserted a good rule EXISTS
-// somewhere in the file while a later/stronger rule (white
-// --color-bg !important, un-reset centering translate) actually won.
-// These helpers parse CommunityLayout's <style> blocks IN ORDER,
-// track @media context, specificity (Astro-scoped selectors carry a
-// cid attribute = +1 class level; :global(...) does not), !important
-// and source order, then ask which declaration WINS for the lightbox
-// dialog at a given viewport. A competing rule added anywhere fails
-// here even if the good rule still exists.
+// CSS rule lookup for the live post modal. The M1.4 lightbox
+// cascade helpers (winningDecl & co) died with the lightbox
+// (media R2) and had zero callers; removed Kontrak I.
 type CssDecl = { prop: string; value: string; important: boolean };
 type CssRule = {
   selectors: string[]; decls: CssDecl[]; media: string[];
@@ -80,76 +73,6 @@ const parseCss = (css: string, state: { order: number; block: number },
   }
   return rules;
 };
-const layoutRules: CssRule[] = (() => {
-  const state = { order: 0, block: 0 };
-  return [...layout.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)]
-    .flatMap((m) => parseCss(m[1].replace(/\/\*[\s\S]*?\*\//g, ""), state));
-})();
-const mediaApplies = (query: string, w: number, h: number): boolean =>
-  splitTop(query, ",").some((alt) =>
-    alt.split(/\band\b/).every((part) => {
-      const m = part.trim().match(
-        /^\(\s*(max|min)-(width|height)\s*:\s*([\d.]+)px\s*\)$/);
-      if (m) {
-        const v = m[2] === "width" ? w : h; const n = Number(m[3]);
-        return m[1] === "max" ? v <= n : v >= n;
-      }
-      const o = part.trim().match(/^\(\s*orientation\s*:\s*(landscape|portrait)\s*\)$/);
-      if (o) return o[1] === "landscape" ? w > h : h >= w;
-      return false; // unknown feature: never silently counts as applying
-    }));
-const unwrapGlobal = (sel: string): string =>
-  sel.replace(/:global\(/g, "(").replace(/^\((.*)\)$/, "$1");
-const lastCompound = (sel: string): string => {
-  const s = unwrapGlobal(sel.trim());
-  let depth = 0; let cut = 0;
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i];
-    if (ch === "(" || ch === "[") depth++;
-    else if (ch === ")" || ch === "]") depth--;
-    else if (depth === 0 && /[\s>+~]/.test(ch)) cut = i + 1;
-  }
-  return s.slice(cut).trim();
-};
-// Does this selector style the lightbox dialog ITSELF (not its img,
-// X, stage child or ::backdrop)? Generic `.cm dialog` counts;
-// `:not(.cm__lightbox)` exclusions do not.
-const targetsLightbox = (sel: string): boolean => {
-  const c = lastCompound(sel);
-  if (c.includes("::")) return false;
-  if (/:not\([^)]*\.cm__lightbox/.test(c)) return false;
-  const bare = c.replace(/:not\([^)]*\)/g, "");
-  const classes = [...bare.matchAll(/\.([\w-]+)/g)].map((m) => m[1]);
-  const tag = bare.match(/^[a-z][\w-]*/i)?.[0]?.toLowerCase();
-  if (bare.includes("#")) return false;
-  if (classes.length === 1 && classes[0] === "cm__lightbox")
-    return !tag || tag === "dialog";
-  return tag === "dialog" && classes.length === 0;
-};
-const specificity = (sel: string): [number, number, number] => {
-  const scoped = !sel.includes(":global("); // Astro cid attribute
-  const s = unwrapGlobal(sel);
-  const ids = (s.match(/#[\w-]+/g) ?? []).length;
-  const classes = (s.match(/\.[\w-]+|\[[^\]]*\]|:(?!:)[\w-]+/g) ?? []).length
-    + (scoped ? 1 : 0);
-  const elements = (s.replace(/[#.:][\w-]+(\([^)]*\))?/g, " ")
-    .match(/[a-z][\w-]*/gi) ?? []).length
-    + (s.match(/::[\w-]+/g) ?? []).length;
-  return [ids, classes, elements];
-};
-const winningDecl = (prop: string, w: number, h: number) => {
-  const cands = layoutRules.flatMap((r) =>
-    r.media.every((q) => mediaApplies(q, w, h))
-      ? r.selectors.filter(targetsLightbox).flatMap((sel) =>
-          r.decls.filter((d) => d.prop === prop)
-            .map((d) => ({ ...d, sel, spec: specificity(sel),
-              order: r.order, media: r.media })))
-      : []);
-  return cands.sort((a, b) =>
-    Number(a.important) - Number(b.important)
-    || a.spec[0] - b.spec[0] || a.spec[1] - b.spec[1]
-    || a.spec[2] - b.spec[2] || a.order - b.order).at(-1);
-};
 const px = (v: string | undefined) =>
   v ? Number(v.match(/([\d.]+)px/)?.[1] ?? NaN) : NaN;
 // Small rule lookup for plain .css files (post-modal.css, card style):
@@ -161,9 +84,9 @@ const declsFor = (css: string, needle: string): CssDecl[] =>
 const minPx = (decls: CssDecl[], prop: string) =>
   Math.max(0, ...decls.filter((d) => d.prop === prop).map((d) => px(d.value)));
 
-describe("instant post contract", () => {
+describe("post modal contract (instant paint dead, Kontrak A)", () => {
   test("comment input stretches to the right edge", () => {
-    expect(modalCss).toContain("grid-template-columns: 28px minmax(0, 1fr) 44px");
+    // Composer grid guarded in mobile-n3.test.ts.
     expect(modalCss).toContain("#comment-form [data-wys] { grid-area: editor;");
   });
   test("no More category button, pills slide", () => {
@@ -196,7 +119,7 @@ describe("instant post contract", () => {
     expect(comment).not.toContain("<style>");
   });
   test("liked_by_me truthful at paint on card and modal", () => {
-    expect(feed).toContain("AS liked_by_me");
+    // liked_by_me SQL guarded in comment-thread-c1c8.test.ts.
     expect(feed).toContain("getPostForModal");
     expect(postCard).toContain("post.liked_by_me === 1");
     expect(postModal).toContain("post.liked_by_me === 1");
@@ -235,7 +158,7 @@ describe("skool modal structure (Henry 2026-12-17)", () => {
   test("bigger full-height modal, full-width body, no empty right space", () => {
     // Henry 2026-12-17 evening: 1120px, viewport-tall column.
     expect(layout).toContain("width:min(1120px,100vw)");
-    expect(layout).toContain("height:var(--vvh,100dvh)");
+    // Full-height --vvh guarded in mobile-n3.test.ts.
     expect(layout).not.toContain("width:min(800px");
     expect(modalCss).not.toContain("max-width: 68ch");
     expect(modalCss).not.toContain("max-width:min(68ch,100%)");
@@ -254,8 +177,7 @@ describe("skool modal structure (Henry 2026-12-17)", () => {
   test("comment input in flow below latest comment, never floating", () => {
     // Henry 2026-12-17 evening: scroll to the bottom, input under
     // the newest comment — not a fixed/sticky floating bar.
-    expect(modalCss).toContain("position: static;");
-    expect(modalCss).toContain("margin: auto -36px -40px");
+    // Static in-flow form + span margins guarded in mobile-n3.test.ts.
     expect(modalCss).not.toContain("#comment-form{\n    position:fixed");
     expect(modalCss).not.toContain("position: sticky; bottom: 0; z-index: 5");
     expect(modalCss).not.toContain("padding-bottom:118px");
@@ -267,7 +189,7 @@ describe("skool modal structure (Henry 2026-12-17)", () => {
   });
   test("media plays inline + native fullscreen; lightbox destroyed (R2)", () => {
     expect(layout.toLowerCase()).not.toContain("lightbox");
-    expect(layout).toContain("<MediaViewer />");
+    // MediaViewer mount guarded in tahap25-shell.test.ts.
   });
 });
 
@@ -348,9 +270,8 @@ describe("mobile/tablet like+reply+bar (Henry 2026-12-17)", () => {
   });
   test("viewer geometry has one owner in media.css, no lightbox cascade", () => {
     expect(layout.toLowerCase()).not.toContain("lightbox");
+    // Viewer geometry guarded in media-viewer.test.ts.
     const mediaCss = read("../../../src/styles/media.css");
-    expect(mediaCss).toContain(".media-viewer{position:fixed;inset:0");
-    expect(mediaCss).toContain("max-width:100%;max-height:100%");
     expect(mediaCss).not.toContain("--kb-inset");
   });
   test("hung request cannot lock buttons; toast never eats taps", () => {

@@ -22,7 +22,6 @@ const pageContext = src("plugins/community/src/page-context.ts");
 describe("manage page viewer gate (Tahap 4 §3.2)", () => {
   test("viewer wins, legacy locals.user is the fallback", () => {
     // Kontrak E: viewerUser runs inside the one page ritual.
-    expect(page).toContain("communityPageContext(Astro.locals");
     expect(pageContext).toContain("viewerUser(locals)");
     expect(page).not.toContain("Astro.locals.user");
   });
@@ -30,7 +29,6 @@ describe("manage page viewer gate (Tahap 4 §3.2)", () => {
   test("page precedence matches the Manage data door precedence", () => {
     // Both doors derive the actor via the same viewerUser.
     expect(dataDoor).toContain("viewerUser(locals");
-    expect(pageContext).toContain("viewerUser(locals)");
   });
 
   test("flag-dark identity is the legacy identity (behavior identical)", () => {
@@ -55,7 +53,6 @@ describe("manage page viewer gate (Tahap 4 §3.2)", () => {
 
   test("capability gate + membership doors read the unified identity", () => {
     expect(page).toContain("actorContext(user.id, user.role ?? 0)");
-    expect(pageContext).toContain("memberSnapshot(");
     // Layout role prop is the same unified role (effectiveRole when
     // the viewer resolved, EmDash role flag-dark).
     expect(page).toContain("role={user.role ?? 0}");

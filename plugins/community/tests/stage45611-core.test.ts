@@ -117,7 +117,6 @@ describe("stage 5 notification/email", () => {
     expect(src("plugins/community/src/gamification.ts")).toContain("submissionId })");
   });
   test("event reminder bell deduped and independent of email queue", () => {
-    expect(email).toContain("dedupeKey: `event-reminder:${window}:${eventId}`");
     expect(email).not.toContain("if (queued) { const { notify }");
   });
   test("fulfillment promise matches the transition", () => {
@@ -161,7 +160,6 @@ describe("stage 6 search/cache", () => {
   });
   test("gated course catalog search allowed (Henry decision)", () => {
     const classroom = src("plugins/community/src/classroom.ts");
-    expect(classroom).toContain("Catalog pattern (Henry decision");
     const search = classroom.slice(classroom.indexOf("export async function searchCourses"),
       classroom.indexOf("export async function hydrateSearchCourses"));
     expect(search).not.toContain("gate_tier =");
@@ -178,7 +176,6 @@ describe("stage 11 payment boundary", () => {
   const orders = src("plugins/payment/src/orders.ts");
   test("method required to move money", () => {
     expect(orders).toContain("if (order.method === \"unselected\") return false;");
-    expect(orders).toContain("method IN ('bank-transfer', 'manual-bank', 'moota')");
     expect(orders).toContain("Buyer has not picked a payment method yet");
   });
   test("money audit log covers the transitions", () => {

@@ -192,10 +192,9 @@ describe("slice 2 responsive ownership", () => {
     const course = read("../../../src/pages/community/[slug]/classroom/[course].astro");
     const auth = read("../../../src/components/community/AuthCard.astro");
     const pay = read("../../payment/src/PayPage.astro");
-    const payAdmin = read("../src/admin/styles.ts");
     expect(layout).not.toContain("!important"); // 24 -> 0, target <=12
-    // M-01 Manage + calendar dialogs measure visible height.
-    expect(styles).toContain("height:min(calc(var(--vvh,100dvh)*.92),960px)");
+    // M-01 Manage height string is locked once in all-modals.test.ts
+    // (same admin/styles.ts); calendar dialog height stays here.
     expect(calendar).toContain("max-height: calc(var(--vvh,100dvh) - 40px)");
     expect(calendar).not.toContain("100dvh - 40px");
     // M-02/M-03 safe-area.
@@ -205,8 +204,9 @@ describe("slice 2 responsive ownership", () => {
     expect(pay).toContain("calc(12px + env(safe-area-inset-top,0px))");
     // M-04 Manage landscape nav below sticky tab bar.
     expect(styles).toContain(".cm-manage-nav{top:calc(56px + env(safe-area-inset-top,0px))");
-    // M-05 card mode reaches tablet for Members + payment admin.
+    // M-05 card mode reaches tablet for Members. (The old payAdmin
+    // line re-read this same styles.ts and asserted a weaker prefix
+    // of the string below — exact duplicate, removed Kontrak I.)
     expect(styles).toContain("@media(max-width:1024px){\n.cm-root .cm-table-wrap:has(.cm-members-table)");
-    expect(payAdmin).toContain("@media(max-width:1024px){");
   });
 });

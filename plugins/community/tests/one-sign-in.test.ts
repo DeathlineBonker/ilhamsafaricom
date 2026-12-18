@@ -112,8 +112,7 @@ describe("one AuthCard", () => {
     expect(card).toContain("Send sign-in link");
   });
   test("email form calls BOTH EmDash endpoints", () => {
-    expect(card).toContain('send("/_emdash/api/auth/magic-link/send")');
-    expect(card).toContain('send("/_emdash/api/auth/signup/request")');
+    // Endpoint presence guarded in p1.test.ts; both-asked wiring here.
     expect(card).toContain("Promise.allSettled");
   });
   test("honest copy: conditional success, 15 minutes, passkey warning", () => {
@@ -149,7 +148,6 @@ describe("sign-in door + join shim", () => {
     expect(join).toContain('preStatus !== "left"');
     expect(join).toContain("REJOIN GROUP");
     expect(join).toContain("Membership suspended");
-    expect(join).toContain("explicitJoin: true");
     expect(signIn).toContain("joinCommunity(community.id, signedInUser");
     // existing-member branch redeems before redirecting away
     const memberBranch = join.slice(join.indexOf("if (alreadyMember)"));
@@ -157,9 +155,7 @@ describe("sign-in door + join shim", () => {
   });
   test("sign-in IS joining: auto-join public+open only, pinned in store", () => {
     const store = src("plugins/community/src/store.ts");
-    expect(store).toContain("Sign-in IS joining");
-    expect(store).toContain(
-      'const mayCreate = opts.explicitJoin || canRoleNumber(user.role, "gate.view") || autoJoinAllowed(row)');
+    // Auto-join predicate guarded in membership-split.test.ts.
     expect(store).not.toContain("NEVER auto-joins");
     // Predicate only via constants+capability: the raw staff-role
     // predicate no longer decides in store.
@@ -176,19 +172,17 @@ describe("middleware consume + logout", () => {
     expect(mw).not.toContain('startsWith("//")');
   });
   test("logout clears intent cookies server-side", () => {
-    expect(mw).toContain('pathname === "/_emdash/api/auth/logout"');
+    // Logout pathname guarded in identity-bridge.test.ts.
     expect(mw).toContain("INTENT_COOKIE_NAMES");
     expect(mw).toContain("clearCookieHeader");
   });
   test("both layouts: one honest logout behavior", () => {
     // Kontrak G: one signOutBothDoors implementation (src/lib/api.ts)
     // closes both doors; layouts only call it + clear intent cookies.
-    const owner = src("src/lib/api.ts");
-    expect(owner).toContain('"/api/auth/sign-out"');
-    expect(owner).toContain("may still be signed in");
+    // Endpoint/order/honesty behavior + layout delegation guarded
+    // in api-one-g.test.ts; intent-cookie clearing is unique here.
     for (const layout of ["src/layouts/Base.astro", "src/layouts/CommunityLayout.astro"]) {
       const s = src(layout);
-      expect(s).toContain("signOutBothDoors");
       expect(s).toContain("clearIntentCookiesClient()");
       expect(s).not.toContain('fetch("/api/auth/sign-out"');
     }
@@ -198,7 +192,7 @@ describe("middleware consume + logout", () => {
 
 describe("anon redirects keep their destination", () => {
   test("manage/notifications/confirm-setting carry returnTo", () => {
-    expect(src("src/pages/community/[slug]/manage.astro")).toContain("sign-in?returnTo=");
+    // Manage returnTo guarded in manage-viewer-gate.test.ts.
     expect(src("src/pages/community/[slug]/notifications.astro")).toContain("sign-in?returnTo=");
     const confirm = src("src/pages/community/[slug]/confirm-setting.astro");
     expect(confirm).toContain("sign-in?returnTo=");
@@ -206,8 +200,7 @@ describe("anon redirects keep their destination", () => {
   });
   test("checkout anon carries plan AND offer to sign-in", () => {
     const co = src("src/pages/community/[slug]/checkout.astro");
-    expect(co).toContain("sign-in?plan=${anonPlan}");
-    expect(co).toContain("offer=${encodeURIComponent(anonOffer)}");
+    // plan+offer carry guarded in checkout-one-door-h.test.ts.
     expect(co).toContain("validatePlan");
     expect(co).toContain("validateOffer");
   });
@@ -242,7 +235,6 @@ describe("cutover: Better Auth community door (flag on)", () => {
     expect(signIn).toContain("Astro.locals.viewer");
     expect(signIn).toContain("viewer?.personId");
     expect(signIn).toContain("`${COMMUNITY_PATH}/manage`");
-    expect(join).toContain("communityPageContext(Astro.locals");
   });
 });
 
@@ -260,9 +252,6 @@ describe("cutover: community shell recognizes Better Auth viewer", () => {
     expect(layout).toContain("viewerBundle: ViewerBundle | null");
     expect(layout).toContain("isActiveMemberOf(viewer?.status, effectiveRole)");
   });
-  test("profile page accepts Better Auth viewer", () => {
-    expect(src("src/pages/community/[slug]/profile.astro")).toContain("communityPageContext(Astro.locals");
-  });
   test("post header: only who-block flexes, avatar never stretches", () => {
     expect(card).toContain('class="post__who"');
     expect(card).toContain(".post__head>.post__who{");
@@ -273,7 +262,7 @@ describe("cutover: community shell recognizes Better Auth viewer", () => {
 describe("cutover: feed recognizes Better Auth viewer", () => {
   const feed = src("src/pages/community/[slug]/index.astro");
   test("membership/composer/rail keyed by viewer personId", () => {
-    expect(feed).toContain("communityPageContext(Astro.locals");
+    // Page-ritual wiring for feed guarded by the 5a sweep below.
     expect(feed).not.toContain("const user = Astro.locals.user;\nAstro.response");
   });
 });
@@ -323,11 +312,16 @@ describe("5a: viewer sweep — one pattern, every community surface", () => {
       expect(body).not.toContain("const user = locals.user");
     }
   });
-  test("helper: viewer wins, EmDash session is fallback only", () => {
-    const identity = src("src/lib/identity.ts");
-    expect(identity).toContain("export function viewerUser");
-    expect(identity).toContain("id: viewer.personId");
-    expect(identity).toContain("role: viewer.effectiveRole");
+  test("helper: viewer wins, EmDash session is fallback only", async () => {
+    const { viewerUser } = await import("../../../src/lib/identity");
+    const both = viewerUser({
+      viewer: { personId: "p1", effectiveRole: 20 } as never,
+      user: { id: "legacy", role: 50, email: "a@b.c", name: "L" } as never,
+    });
+    expect(both).toMatchObject({ id: "p1", role: 20, email: "a@b.c" });
+    expect(viewerUser({ user: { id: "legacy", role: 50 } as never }))
+      .toMatchObject({ id: "legacy", role: 50 });
+    expect(viewerUser({})).toBeNull();
   });
   test("Base recognizes viewer for logged-in state", () => {
     const base = src("src/layouts/Base.astro");
@@ -341,19 +335,16 @@ describe("sign-out + post modal video/perf (Henry 2026-12-17)", () => {
     // Kontrak G: the rule lives once in signOutBothDoors (behavior
     // covered in api-one-g.test.ts); layouts delegate to it.
     expect(src("src/lib/api.ts")).toContain("res.status === 401 || res.status === 403");
-    for (const f of ["src/layouts/CommunityLayout.astro", "src/layouts/Base.astro"])
-      expect(src(f)).toContain("signOutBothDoors");
   });
   test("video facade is registry markup, viewer swaps embed inline", () => {
-    const viewer = src("plugins/community/src/media/viewer.ts");
-    expect(viewer).toContain("[data-media-facade]");
-    expect(src("plugins/community/src/media/registry.ts")).toContain("data-media-facade");
+    // Viewer selector in media-viewer.test.ts; registry facade
+    // markup output in media-registry.test.ts.
     expect(src("src/layouts/CommunityLayout.astro").toLowerCase()).not.toContain("lightbox");
   });
   test("post modal one system: instant paint deleted (contract A)", () => {
     const layout = src("src/layouts/CommunityLayout.astro");
     expect(layout).not.toContain("instantFromCard");
     expect(layout).not.toContain("cm-instant");
-    expect(layout).toContain('import "../styles/post-modal.css"');
+    // post-modal.css import guarded in instant-post.test.ts.
   });
 });
