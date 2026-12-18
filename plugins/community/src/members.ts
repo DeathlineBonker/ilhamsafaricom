@@ -214,6 +214,25 @@ export async function setTrusted(actor: string, userId: string, trusted: boolean
   return memberDetail(userId);
 }
 
+/** Pure: the mandatory member-status email. ONE copy for single
+ *  setStatus and bulkMembers (Stage 7 — bulk ban/remove used to send
+ *  nothing). banDays is the EFFECTIVE duration (moderator default
+ *  already applied), so the email never understates the tombstone.
+ *  Unit-tested. */
+export function memberStatusEmail(
+  status: "banned" | "removed" | "active",
+  opts: { reason?: string; banDays?: number | null } = {},
+): { kind: string; subject: string; body: string } {
+  if (status === "removed")
+    return { kind: "member_removed", subject: "You were removed from the community",
+      body: `Your membership was removed.${opts.reason ? ` Reason: ${opts.reason}` : ""}` };
+  if (status === "banned")
+    return { kind: "member_banned", subject: "You were banned from the community",
+      body: `Your account was banned${opts.banDays ? ` for ${opts.banDays} day(s)` : ""}.${opts.reason ? ` Reason: ${opts.reason}` : ""} You cannot post or use paid access while banned.` };
+  return { kind: "member_reinstated", subject: "Your membership is active again",
+    body: "Your ban was lifted and your membership is active again." };
+}
+
 // active | banned | removed. Banned/removed members cannot post or comment
 // (feed.ts checks status) and lose tier access (tiers.ts checks status).
 // Ban vs Remove semantics (audit C4):
@@ -255,9 +274,8 @@ export async function setStatus(actor: string, userId: string, status: string, o
     await db.prepare("DELETE FROM community_entitlement_grants WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
     await db.prepare("DELETE FROM community_memberships WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
     await logAdmin(actor, "member.removed", userId, opts.hideContent ? "content hidden" : "", opts.reason ?? "");
-    void import("./email").then((m) => m.notifyMemberMandatory({ userId, email: targetEmail, kind: "member_removed",
-      subject: "You were removed from the community",
-      body: `Your membership was removed.${opts.reason ? ` Reason: ${opts.reason}` : ""}` })).catch(() => {});
+    void import("./email").then((m) => m.notifyMemberMandatory({ userId, email: targetEmail,
+      ...memberStatusEmail("removed", opts) })).catch(() => {});
     return null;
   }
   if (status === "banned") {
@@ -278,12 +296,12 @@ export async function setStatus(actor: string, userId: string, status: string, o
     .prepare("UPDATE community_memberships SET status = ? WHERE community_id = ? AND user_id = ?")
     .bind(status, COMMUNITY_ID, userId)
     .run();
+  const effectiveBanDays = status === "banned"
+    ? (opts.actorContext ? banLimitDays(opts.actorContext, opts.banDays) : (opts.banDays ?? null))
+    : null;
   void import("./email").then((m) => m.notifyMemberMandatory({ userId, email: targetEmail,
-    kind: status === "banned" ? "member_banned" : "member_reinstated",
-    subject: status === "banned" ? "You were banned from the community" : "Your membership is active again",
-    body: status === "banned"
-      ? `Your account was banned${opts.banDays ? ` for ${opts.banDays} day(s)` : ""}.${opts.reason ? ` Reason: ${opts.reason}` : ""} You cannot post or use paid access while banned.`
-      : "Your ban was lifted and your membership is active again." })).catch(() => {});
+    ...memberStatusEmail(status === "banned" ? "banned" : "active",
+      { reason: opts.reason, banDays: effectiveBanDays }) })).catch(() => {});
   await logAdmin(actor, `member.${status}`, userId,
     [opts.hideContent ? "content hidden" : opts.purgeContent ? "content purged" : "",
      opts.banDays ? `${opts.banDays}d` : ""].filter(Boolean).join("; "), opts.reason ?? "");
@@ -393,10 +411,27 @@ export async function bulkMembers(
       `${count} members ${duration === null ? "lifetime" : `${duration}d`}; ids=${ids.slice(0, 100).join(",")}`, opts.reason ?? "");
     return { count };
   }
+  // Stage 7: bulk ban/remove emails each target exactly like single
+  // setStatus. Emails are read BEFORE the mutation (remove deletes the
+  // membership row), and banDays is the effective duration — a
+  // moderator bulk ban without days is 7d like single, never a silent
+  // permanent tombstone the email would contradict.
+  const bulkBanDays = opts.action === "ban"
+    ? (opts.actorContext ? banLimitDays(opts.actorContext, opts.banDays) : (opts.banDays ?? null))
+    : null;
+  const bulkEmails = new Map<string, string>();
   if (opts.action === "ban" || opts.action === "remove") {
+    for (const part of chunks(ids)) {
+      const rows = await db.prepare(
+        `SELECT user_id, email FROM community_memberships
+          WHERE community_id = ? AND user_id IN (${part.map(() => "?").join(",")})`,
+      ).bind(COMMUNITY_ID, ...part).all<{ user_id: string; email: string }>()
+        .catch(() => ({ results: [] as { user_id: string; email: string }[] }));
+      for (const r of rows.results ?? []) if (r.email) bulkEmails.set(r.user_id, r.email);
+    }
     for (const id of ids) {
       await writeTombstone(actor, id, opts.action === "ban" ? "ban" : "removed", !!opts.hideContent, opts.reason ?? "",
-        opts.action === "ban" && opts.banDays ? new Date(Date.now() + opts.banDays * 86400000).toISOString() : null);
+        bulkBanDays ? new Date(Date.now() + bulkBanDays * 86400000).toISOString() : null);
       if (opts.hideContent) await hideMemberContent(id);
     }
     // Same session revoke as single ban/remove (Tahap 3 §3.5).
@@ -414,6 +449,21 @@ export async function bulkMembers(
         `trusted = ${opts.action === "trust" ? 1 : 0}`;
       await db.prepare(`UPDATE community_memberships SET ${set} WHERE community_id = ? AND user_id IN (${ph})`).bind(COMMUNITY_ID, ...part).run();
     }
+  }
+  if (opts.action === "ban" || opts.action === "remove") {
+    // Awaited (chunked) so the outbox rows exist before the response —
+    // a void promise can die with the isolate. Per-recipient failure
+    // never fails the bulk action, same best-effort as single.
+    const mail = memberStatusEmail(opts.action === "ban" ? "banned" : "removed",
+      { reason: opts.reason, banDays: bulkBanDays });
+    const { notifyMemberMandatory } = await import("./email");
+    for (const part of chunks(ids, 50))
+      await Promise.all(part.map((id) => {
+        const email = bulkEmails.get(id);
+        return email
+          ? notifyMemberMandatory({ userId: id, email, ...mail }).catch(() => {})
+          : Promise.resolve();
+      }));
   }
   await logAdmin(actor, `member.bulk-${opts.action}`, `${ids.length} members; ids=${ids.slice(0, 100).join(",")}`, opts.reason ?? "");
   return { count: ids.length };

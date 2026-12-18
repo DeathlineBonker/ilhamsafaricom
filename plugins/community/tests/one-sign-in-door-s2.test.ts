@@ -53,10 +53,13 @@ describe("S2 one sign-in door sweep", () => {
   test("persona is the Sign in door; rail/join-bar split anon vs signed-in", () => {
     const layout = src("src/layouts/CommunityLayout.astro");
     expect(layout).toContain("const personaHref = `${base}/sign-in?returnTo=");
-    expect(layout).toContain('aria-label="Sign in" title="Sign in"');
+    // LT-08: header door carries a visible Sign in label, not icon-only.
+    expect(layout).toContain("<span>Sign in</span>");
     expect(layout).toContain("href={shellUser ? `${base}/join` : personaHref}");
-    // LT-05 labels: rail + join-bar anon = Sign in, REJOIN kept.
-    expect(layout).toContain('!shellUser ? joinPrice ? `Sign in · ${joinPrice}` : "Sign in"');
+    // LT-05/LT-07 labels: rail + join-bar anon = plain Sign in
+    // (no JOIN GROUP, no price suffix), REJOIN kept.
+    expect(layout).toContain('!shellUser ? "Sign in"');
+    expect(layout).not.toContain("Sign in · ${joinPrice}");
     expect(layout).toContain('hasLeft ? "REJOIN GROUP" : shellUser ? "JOIN GROUP" : "Sign in"');
     // About anon label (absence form, guard I): anon must never be
     // offered JOIN GROUP (LT-05 regression), in either ternary shape.

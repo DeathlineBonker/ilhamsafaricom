@@ -1,7 +1,8 @@
 ---
-// Calendar (Slice 6, Skool parity C): grid view full-width no rail,
-// Today left / month center + timezone / list-grid toggle right;
-// list view rail returns with event cards. Modal: cover, time, tz,
+// Calendar (Slice 6, Skool parity C): Today left / month center +
+// timezone / list-grid toggle right. LT-06 (Stage 7): the community
+// rail renders in both views and both login states, same as feed —
+// grid is not a rail-less exception. Modal: cover, time, tz,
 // ADD TO CALENDAR, RSVP (our extra). Tier-gated at content level.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
@@ -12,6 +13,7 @@ import { TIER_LABELS, addToCalendarLinks, gateForResource, gateLabel, monthCells
 import RichBody from "../../../components/community/RichBody.astro";
 import { countMembers } from "../../../../plugins/community/src/store";
 import { eventFull, spotsLeft } from "../../../../plugins/community/src/tier-experience";
+import { calendarGridWindow, dateKeyInTimeZone, parseCalendarMonth, validTimeZone } from "../../../../plugins/community/src/dates";
 
 import { uploadAccept } from "../../../../plugins/community/src/media/registry";
 // Cover picker accept comes from the media registry (R4), staff row.
@@ -24,10 +26,10 @@ const isStaff = canRoleNumber(user?.role, "gate.view", { isOwner });
 
 const now = new Date();
 const view = Astro.url.searchParams.get("cv") === "list" ? "list" : "grid";
-const monthParam = Astro.url.searchParams.get("month") ?? "";
-const [y, m] = /^\d{4}-\d{2}$/.test(monthParam)
-  ? monthParam.split("-").map(Number)
-  : [now.getUTCFullYear(), now.getUTCMonth() + 1];
+// Stage 7 slice C: default/invalid month = current month in the
+// community zone (Asia/Makassar, same zone as todayKey below),
+// never UTC — at 00:30 WITA on the 1st, UTC is still last month.
+const { year: y, month: m } = parseCalendarMonth(Astro.url.searchParams.get("month"), now);
 const cells = monthCells(y, m);
 const monthLabel = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })
   .format(new Date(Date.UTC(y, m - 1, 1)));
@@ -38,11 +40,14 @@ const shift = (d: number) => {
 };
 const viewHref = (v: string) =>
   `${COMMUNITY_PATH}/calendar?month=${monthKey}${v === "list" ? "&cv=list" : ""}`;
-const todayKey = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Makassar",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
+const todayKey = dateKeyInTimeZone(now);
 
 const [memberCount, events] = await Promise.all([
   countMembers(community.id),
-  listEvents(user?.id ?? null),
+  // Query the displayed month's grid window, not listEvents' default
+  // now-7d..now+180d: navigating to any other month used to render
+  // empty even when events existed there.
+  listEvents(user?.id ?? null, { ...calendarGridWindow(y, m), limit: 200 }),
 ]);
 const gateOf = (e: (typeof events)[number]) => gateForResource(e);
 const unlocked = events.map((e) => {
@@ -51,19 +56,22 @@ const unlocked = events.map((e) => {
     { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
       staff: isStaff, override: ctx.overrides.has(`event:${e.id}`) }).allowed;
 });
+// Bucket by the event's own timezone date — the same date fmtDay
+// prints. Slicing the UTC ISO string put early-morning WITA events
+// in the previous day's/month's cell while labelled with the next.
+const eventDayKeys = events.map((e) => dateKeyInTimeZone(e.starts_at, e.timezone));
 const byDay = new Map<string, number[]>();
-events.forEach((e, i) => {
-  const key = e.starts_at.slice(0, 10);
-  byDay.set(key, [...(byDay.get(key) ?? []), i]);
+eventDayKeys.forEach((key, i) => {
+  if (key) byDay.set(key, [...(byDay.get(key) ?? []), i]);
 });
 const monthEvents = events
   .map((e, i) => ({ e, i }))
-  .filter(({ e }) => e.starts_at.slice(0, 7) === monthKey);
+  .filter(({ i }) => eventDayKeys[i].slice(0, 7) === monthKey);
 const fmtDay = (iso: string, tz: string) => new Intl.DateTimeFormat("en-US", {
-  timeZone: tz || "Asia/Makassar", weekday: "short", month: "short", day: "numeric",
+  timeZone: validTimeZone(tz), weekday: "short", month: "short", day: "numeric",
 }).format(new Date(iso));
 const fmtTime = (iso: string, tz: string) => new Intl.DateTimeFormat("en-US", {
-  timeZone: tz || "Asia/Makassar", hour: "numeric", minute: "2-digit", hour12: true,
+  timeZone: validTimeZone(tz), hour: "numeric", minute: "2-digit", hour12: true,
 }).format(new Date(iso)).toLowerCase().replace(/\s/g, "");
 const coverOf = (e: (typeof events)[number]) => e.cover_url || community.cover_url || "";
 // Stage 4 participant quota label: "" when unlimited.
@@ -76,7 +84,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
 ---
 
 <CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Calendar" community={community} memberCount={memberCount}
-  isMember={isActiveMember} role={user?.role ?? 0} activeTab="calendar" rail={view === "list"}>
+  isMember={isActiveMember} role={user?.role ?? 0} activeTab="calendar">
   <div class="cal-card">
     <div class="cal-head">
       <span class="cal-head__left">
@@ -154,7 +162,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
               <p class="event__when">{fmtDay(e.starts_at, e.timezone)} @ {fmtTime(e.starts_at, e.timezone)}</p>
               <button type="button" class="event__title" data-event={e.id}>{e.title}</button>
               <p class="event__meta">
-                {fmtTime(e.starts_at, e.timezone)}–{fmtTime(e.ends_at, e.timezone)} ({e.timezone.replace("_"," ")} time)
+                {fmtTime(e.starts_at, e.timezone)}–{fmtTime(e.ends_at, e.timezone)} ({validTimeZone(e.timezone).replace("_"," ")} time)
                 {e.location && <> · {e.location}</>}
                 {" "}· <span data-going={e.id}>{e.going_count}</span> going
                 {spotsLabel(e) && <> · <span data-spots={e.id}>{spotsLabel(e)}</span></>}
@@ -180,7 +188,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
       <h2>{e.title}</h2>
       <p class="event-modal__when">
         {fmtDay(e.starts_at, e.timezone)} @ {fmtTime(e.starts_at, e.timezone)} - {fmtTime(e.ends_at, e.timezone)}
-        <small>{e.timezone.replace("_"," ")} time</small>
+        <small>{validTimeZone(e.timezone).replace("_"," ")} time</small>
       </p>
       {e.location && <p class="event-modal__meta">{e.location}</p>}
       <RichBody class="event-modal__desc" body={e.description} pt={e.description_pt} />

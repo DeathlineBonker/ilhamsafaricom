@@ -26,7 +26,11 @@ const [memberCount, dist, unlocks, week, month, all] = await Promise.all([
   leaderboard("all", 10),
 ]);
 const boardMin = community.leaderboard_min_level ?? 0;
-const boardAllowed = actionLevelAllowed(user?.role ?? 0, me.level, boardMin);
+// Owner bypass matches the rail gate (Stage 7 slice C): an owner
+// whose numeric role is below staff must not see the rail board
+// and then be level-gated on this page.
+const boardAllowed = isOwner || bundle?.is_owner === 1
+  || actionLevelAllowed(user?.role ?? 0, me.level, boardMin);
 // Action gates also open at their level: name them on the ladder.
 const ladderUnlocks: Record<number, string[]> = { ...unlocks };
 for (const [min, label] of [
