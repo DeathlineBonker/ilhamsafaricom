@@ -243,7 +243,22 @@ export async function createCommunityOrder(
       description: transition.explanation || undefined,
       // Neutral display lines for the cashier page: period first,
       // then the promised benefits (payment caps at 20).
-      displayLines: [durationLabel(offer.duration_days), ...benefitList].slice(0, 20),
+      // AC-07 summary from the seller snapshot: duration explicit,
+      // start/end dates, honest prepaid. Payment renders, never invents.
+      displayLines: [
+        `${TIER_LABELS[slot]} — ${offer.duration_days === null ? "lifetime"
+          : offer.duration_days === 30 ? "1 month / 30 days"
+          : offer.duration_days === 365 ? "1 year / 365 days"
+          : durationLabel(offer.duration_days)}`,
+        ...(transition.pending_tier && transition.pending_starts_at
+          ? [`Starts ${transition.pending_starts_at.slice(0, 10)}`]
+          : [`Starts today (${new Date().toISOString().slice(0, 10)})`]),
+        ...(transition.expires_at
+          ? [`Access until ${transition.expires_at.slice(0, 10)}`]
+          : offer.duration_days === null ? ["Access never expires"] : []),
+        "Prepaid — does not renew automatically.",
+        ...benefitList,
+      ].slice(0, 20),
       amount: offer.price_idr,
       currency: "IDR",
     },
@@ -468,6 +483,8 @@ export async function handlePaymentDesk(
     const action = String(body.action ?? "list");
     if (action === "list")
       return await desk.deskListOrders(deskActor, {
+        sourcePlugin: typeof body.seller === "string" && body.seller
+          ? body.seller.slice(0, 80) : undefined,
         status: ["pending", "paid", "expired", "cancelled", "refunded"]
           .includes(body.status) ? body.status : undefined,
         search: typeof body.search === "string" ? body.search.slice(0, 120) : undefined,
@@ -478,6 +495,8 @@ export async function handlePaymentDesk(
         deskActor, action as never, String(body.id ?? "").slice(0, 80),
         { emailTransport: deps.sendEmail
           ? async (msg) => { await deps.sendEmail!(msg); } : undefined });
+    if (action === "audit")
+      return await desk.deskOrderAudit(deskActor, String(body.id ?? "").slice(0, 80));
     if (action === "check") return await desk.deskCheckPayments(deskActor);
     if (action === "test-connection") return await desk.deskTestConnection(deskActor);
     if (action === "settings-get")

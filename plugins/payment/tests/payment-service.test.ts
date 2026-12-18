@@ -4,12 +4,14 @@ import { describe, expect, test, beforeAll } from "bun:test";
 import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import {
-  canMarkPaid, canRefundPaymentOrder, configurePaymentCore, createOrder,
-  drainCashierEmailQueue, formatIdr, getSellerOrder, handlePaymentRequest,
-  listOrderCashierEmails, listSellerOrders, namespacedDedupeKey, payPath,
-  proofKeyFromUrl, registerSeller, retryFulfillmentQueue, validateProofUpload,
-  verifyGuestToken, getOrder, type ConfirmedOrder,
+  configurePaymentCore, createOrder, drainCashierEmailQueue, getSellerOrder,
+  handlePaymentRequest, listSellerOrders, payPath, registerSeller,
+  retryFulfillmentQueue, type ConfirmedOrder,
 } from "../src/public";
+import { canMarkPaid, canRefundPaymentOrder, namespacedDedupeKey } from "../src/api";
+import { formatIdr } from "../src/format";
+import { proofKeyFromUrl, validateProofUpload } from "../src/proof";
+import { getOrder, listOrderCashierEmails, verifyGuestToken } from "../src/orders";
 // Admin transitions are internal since Tahap 4 §3.3 (desk door is the
 // public surface); these unit tests exercise the internals directly.
 import {

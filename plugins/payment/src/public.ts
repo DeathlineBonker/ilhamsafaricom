@@ -42,34 +42,15 @@ export type {
   ProductSnapshot, SellerHandlers,
 } from "./api";
 export type { BuyerAuth, Order, PaymentCoreDeps, ProofMedia, EmailTransport };
-export {
-  canMarkPaid, canRefundPaymentOrder, canRejectProof, hasSellerHandler,
-  isBankTransferMethod, isPaymentAdmin, isPaymentMethodId, isPaymentTeam,
-  namespacedDedupeKey, normalizeMethodInput, registeredSellers,
-  registerConfirmationHandler, registerProofRejectHandler, registerRefundHandler,
-  publicOrderView, safePaymentError,
-} from "./api";
+// Host/desk door only (not seller API): error sanitizer for hosts
+// mounting the desk. Seller kitchen helpers are not exported.
+export { safePaymentError } from "./api";
+// Host wiring only: core injection + cron sweeps. Sellers never call
+// these; they register + createOrder + read their own orders.
 export {
   configurePaymentCore, drainCashierEmailQueue, expireOrdersSweep,
-  retryFulfillmentQueue, verifyGuestToken, revokeGuestToken, listPaymentAudit,
-  listOrderCashierEmails, setCashierEmailTransport,
+  retryFulfillmentQueue, setCashierEmailTransport,
 } from "./orders";
-// Backward-compat exports for existing callers migrating to this door.
-// Tahap 4 §3.3: admin/desk actions (adminMarkPaid, adminRefundOrder,
-// listOrders, …) no longer leak from this surface — hosts use the
-// explicit-actor desk door below (deskListOrders / deskOrderAction /
-// cashier settings), which enforces team vs owner itself.
-export {
-  checkPayments, createOrderForProduct, getOrder,
-  getOrderForBuyer, selectOrderMethod, submitPaymentProof,
-  uploadProofForOrder,
-} from "./orders";
-export { formatIdr, longDate, dateTime, fullDateTime, shortDate } from "./format";
-export { MANUAL_REFUND_COPY, type CashierEmailKind } from "./email";
-export {
-  PROOF_MAX_BYTES, PROOF_PREFIX, proofKeyFromUrl, proofUrlForKey,
-  validateProofUpload, canServeProof,
-} from "./proof";
 
 /** Pay page path; appends the guest token when given. */
 export function payPath(orderId: string, guestToken?: string | null): string {
@@ -138,11 +119,6 @@ export interface CreateOrderPublicInput {
     currency?: "IDR";
     compareAt?: number;
     discountLabel?: string;
-    // Legacy snapshot fields, still accepted for existing sellers:
-    benefits?: string[];
-    periodLabel?: string;
-    durationDays?: number | null;
-    offerId?: string;
   };
   /** Email is REQUIRED: cashier receipt + guest pay link go there. */
   buyer: { userId?: string | null; email: string; name?: string | null };
@@ -178,7 +154,7 @@ export async function createOrder(
   const email = (input.buyer?.email ?? "").trim();
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     throw new Error("Buyer email is required — the receipt and payment link are sent there.");
-  const displayLines = input.product.displayLines ?? input.product.benefits ?? [];
+  const displayLines = input.product.displayLines ?? [];
   const order = await createOrderForProduct({
     buyer: { userId: input.buyer.userId ?? null, email, name: input.buyer.name ?? null },
     snapshot: {
@@ -188,9 +164,6 @@ export async function createOrder(
       description: input.product.description,
       benefits: displayLines,
       displayLines,
-      periodLabel: input.product.periodLabel,
-      durationDays: input.product.durationDays ?? null,
-      offerId: input.product.offerId,
       amountIdr: input.product.amount,
       currency: input.product.currency ?? "IDR",
       compareAtIdr: input.product.compareAt,
@@ -294,13 +267,42 @@ function assertDeskOwner(actor: PaymentDeskActor, what: string): void {
     throw new Error(`Only the owner can ${what}.`);
 }
 
+export interface PaymentDeskQueues {
+  /** Pending >24h or expired with proof: needs a human. */
+  stalePending: number;
+  fulfillmentFailed: number;
+  proofWaiting: number;
+}
 export async function deskListOrders(
   actor: PaymentDeskActor,
   opts: { sourcePlugin?: string; status?: OrderStatus; search?: string; limit?: number } = {},
-): Promise<{ orders: PaymentDeskOrderView[]; permissions: PaymentDeskPermissions }> {
+): Promise<{ orders: PaymentDeskOrderView[]; permissions: PaymentDeskPermissions;
+  sellers: string[]; queues: PaymentDeskQueues }> {
   assertDeskTeam(actor);
-  const orders = await listOrders(opts);
-  return { orders: orders.map(paymentDeskOrderView), permissions: paymentDeskPermissions(actor) };
+  const [orders, all] = await Promise.all([
+    listOrders(opts), listOrders({ limit: 200 })]);
+  const dayAgo = Date.now() - 24 * 3600_000;
+  return {
+    orders: orders.map(paymentDeskOrderView),
+    permissions: paymentDeskPermissions(actor),
+    sellers: [...new Set(all.map((o) => o.source_plugin).filter(Boolean))].sort(),
+    queues: {
+      stalePending: all.filter((o) =>
+        (o.status === "pending" && Date.parse(o.created_at) < dayAgo)
+        || (o.status === "expired" && o.proof_url)).length,
+      fulfillmentFailed: all.filter((o) =>
+        o.status === "paid" && o.fulfillment_status === "failed").length,
+      proofWaiting: all.filter((o) =>
+        o.proof_url && (o.status === "pending" || o.status === "expired")).length,
+    },
+  };
+}
+/** Audit trail per order, desk team only (restored in payment's home). */
+export async function deskOrderAudit(actor: PaymentDeskActor, orderId: string) {
+  assertDeskTeam(actor);
+  if (!orderId) throw new Error("An order id is required.");
+  const { listPaymentAudit } = await import("./orders");
+  return { audit: await listPaymentAudit(orderId) };
 }
 
 export type PaymentDeskAction =

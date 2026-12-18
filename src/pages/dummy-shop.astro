@@ -1,0 +1,60 @@
+---
+// Acceptance seller dummy non-community (contract payment §3e/AC-18):
+// staging-only shop selling one workshop ticket through payment's
+// public door, proving any plugin can sell without community.
+// Production hostname = 404, no hint.
+import { createOrder, registerSeller } from "../../plugins/payment/src/public";
+const host = new URL(Astro.request.url).hostname;
+const staging = host.startsWith("dev.") || host === "localhost" || host === "127.0.0.1";
+if (!staging) return new Response("Not found", { status: 404 });
+registerSeller("dummy-shop", {
+  onPaid: async () => {},
+  onRefund: async () => {},
+  onProofRejected: async () => {},
+});
+let payUrl = "";
+let error = "";
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const email = String(form.get("email") ?? "").trim();
+  try {
+    const created = await createOrder({
+      seller: "dummy-shop",
+      product: {
+        ref: "workshop-ticket",
+        title: "Workshop ticket",
+        displayLines: [
+          "Workshop ticket — 1 seat",
+          "Event date: announced by email",
+          "Prepaid — does not renew automatically.",
+        ],
+        amount: 75000,
+        currency: "IDR",
+      },
+      buyer: { email, name: "Guest buyer" },
+      returnUrl: "/dummy-shop",
+      dedupeKey: `dummy-shop:${email}:workshop-ticket`,
+      preselectMethod: "bank-transfer",
+    });
+    payUrl = created.payPath;
+  } catch (e) {
+    error = e instanceof Error ? e.message : "Could not create order.";
+  }
+  if (payUrl) return Astro.redirect(payUrl);
+}
+---
+<html lang="en"><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Dummy Shop — Workshop ticket</title></head>
+<body style="font-family:system-ui;max-width:480px;margin:40px auto;padding:0 16px">
+<h1>Workshop ticket</h1>
+<p>Staging acceptance shop. One seat, Rp75.000, guest checkout —
+payment is handled by the payment plugin, this page only sells.</p>
+{error && <p style="color:#c0392b">{error}</p>}
+<form method="POST">
+  <label>Email for receipt + payment link<br />
+  <input name="email" type="email" required style="width:100%;min-height:44px" /></label>
+  <button type="submit" style="min-height:48px;width:100%;margin-top:12px">
+    Buy ticket — Rp75.000</button>
+</form>
+</body></html>
