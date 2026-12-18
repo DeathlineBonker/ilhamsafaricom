@@ -11,7 +11,7 @@
 //
 // This module is the one tab-nav door instead:
 // - click capture marks the target tab pending in the same frame
-//   (spinner + progress bar via html.cm-nav-pending) and blocks
+//   (progress bar via html.cm-nav-pending) and blocks
 //   further tab clicks until astro:after-swap, so a second click
 //   can neither abort nor restart the in-flight transition;
 // - astro:before-preparation covers keyboard/programmatic/back-
