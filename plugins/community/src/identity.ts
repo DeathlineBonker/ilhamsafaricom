@@ -20,7 +20,7 @@
 // - links are written only from server-side authenticated sessions,
 //   never from client input; a client-supplied person_id is ignored
 //   by construction (no function here accepts one from a request).
-import { COMMUNITY_ID, STAFF_ROLE, SUBSCRIBER_ROLE, staffRoleSql } from "./constants";
+import { COMMUNITY_ID, STAFF_ROLE, SUBSCRIBER_ROLE, staffRoleSql, tierRank } from "./constants";
 import { canRoleNumber } from "./capability";
 import { avatarUrlFromIdentity } from "./rules";
 import type { D1DatabaseLike } from "./schema";
@@ -303,7 +303,8 @@ async function verifiedEmailCandidate(
 ): Promise<{ personId: string } | "ambiguous" | "staff" | null> {
   const memberships = await db.prepare(
     `SELECT user_id FROM community_memberships
-      WHERE community_id = ? AND email <> '' AND lower(email) = ?`,
+      WHERE community_id = ? AND email <> '' AND lower(email) = ?
+        AND status <> 'merged'`,
   ).bind(COMMUNITY_ID, email).all<{ user_id: string }>();
   const rows = memberships.results ?? [];
   const personIds = new Set(rows.map((r) => r.user_id));
@@ -377,34 +378,135 @@ export async function linkBetterAuthVerifiedEmail(
   return { linked: true, personId, alreadyLinked: false };
 }
 
-/** Reassign a door link from a placeholder person to the real one.
- *  Only when the placeholder owns NO membership (nothing domain-keyed
- *  would be orphaned); a placeholder with a membership is a manual
- *  merge and returns false. Audited as identity.merged. */
-async function mergePlaceholderPerson(
-  input: { fromPersonId: string; toPersonId: string; provider: IdentityProvider;
-           providerUserId: string; email: string; method: LinkMethod;
+type MembershipRow = Record<string, unknown> & { user_id: string };
+
+async function membershipOf(
+  personId: string, db: D1DatabaseLike,
+): Promise<MembershipRow | null> {
+  const row = await db.prepare(
+    `SELECT * FROM community_memberships
+      WHERE community_id = ? AND user_id = ? LIMIT 1`,
+  ).bind(COMMUNITY_ID, personId).first<MembershipRow>();
+  return row ?? null;
+}
+
+/** Stage 2 §3.2: fold one person into another when the link ceremony
+ *  (both sessions, same email) or the owner proves they are one
+ *  human — including the real Henry/hello case where BOTH people
+ *  already own a membership (owner staff person + Better Auth
+ *  Standard person). Deterministic survivor is chosen by the
+ *  caller; here the memberships resolve to ONE living row:
+ *  - survivor has none, source has one: the row moves as-is;
+ *  - both have one: tier/plan never drops (higher tier wins, then
+ *    later expiry; pending plan likewise), counters keep the max,
+ *    trusted is OR, joined_at is the earlier, a ban on either side
+ *    stays a ban (merge is not a ban escape), otherwise active
+ *    wins. The source row is NOT deleted (rollback, §7): its
+ *    status becomes 'merged', so it is no second authority and
+ *    email auto-link ignores it;
+ *  - identity links move last (authority flips last, a crash
+ *    mid-merge re-runs cleanly) with link_method = the ceremony
+ *    method, which is what makes the BA-only session trusted.
+ *  A provider collision (both people hold DIFFERENT accounts on
+ *  the same door) refuses before any write: manual merge. */
+async function mergePersons(
+  input: { fromPersonId: string; toPersonId: string; method: LinkMethod;
            actorPersonId?: string | null },
   db: D1DatabaseLike,
 ): Promise<boolean> {
-  if (input.fromPersonId === input.toPersonId) return true;
-  const membership = await db.prepare(
-    `SELECT 1 AS x FROM community_memberships
-      WHERE community_id = ? AND user_id = ? LIMIT 1`,
-  ).bind(COMMUNITY_ID, input.fromPersonId).first<{ x: number }>();
-  if (membership) return false;
+  const { fromPersonId: from, toPersonId: to } = input;
+  if (from === to) return true;
+  const [fromLinks, toLinks] = await Promise.all([
+    linksForPerson(from, db), linksForPerson(to, db),
+  ]);
+  const toByProvider = new Map(toLinks.map((l) => [l.provider, l]));
+  if (fromLinks.some((l) => {
+    const clash = toByProvider.get(l.provider);
+    return clash && clash.provider_user_id !== l.provider_user_id;
+  })) return false;
+
+  const [fromM, toM] = await Promise.all([
+    membershipOf(from, db), membershipOf(to, db),
+  ]);
+  if (fromM && !toM) {
+    await db.prepare(
+      `UPDATE community_memberships SET user_id = ?
+        WHERE community_id = ? AND user_id = ?`,
+    ).bind(to, COMMUNITY_ID, from).run();
+  } else if (fromM && toM && fromM.status !== "merged") {
+    const num = (r: MembershipRow, k: string) => Number(r[k] ?? 0) || 0;
+    const str = (r: MembershipRow, k: string) =>
+      typeof r[k] === "string" && r[k] ? (r[k] as string) : null;
+    // Paid plan that never drops: rank first, then later expiry
+    // (null expiry on a paid tier = lifetime, beats any date).
+    const planWins = (a: MembershipRow, b: MembershipRow, tierKey: string,
+      expiryKey: string): boolean => {
+      const rank = tierRank(str(a, tierKey) ?? "") - tierRank(str(b, tierKey) ?? "");
+      if (rank !== 0) return rank > 0;
+      if (tierRank(str(a, tierKey) ?? "") === 0) return false;
+      const ea = str(a, expiryKey), eb = str(b, expiryKey);
+      if (!ea) return !!eb;
+      return !!eb && ea > eb;
+    };
+    const merged: Record<string, unknown> = {};
+    const put = (k: string, v: unknown) => { if (k in toM) merged[k] = v; };
+    if (planWins(fromM, toM, "tier", "tier_expires_at"))
+      for (const k of ["tier", "tier_expires_at", "plan_price_idr", "plan_duration_days"])
+        put(k, fromM[k] ?? null);
+    if (str(fromM, "pending_tier")
+      && (!str(toM, "pending_tier")
+        || planWins(fromM, toM, "pending_tier", "pending_starts_at")))
+      for (const k of ["pending_tier", "pending_duration_days",
+        "pending_starts_at", "pending_price_idr"])
+        put(k, fromM[k] ?? null);
+    for (const k of ["points_total", "approved_count", "post_count", "comment_count"])
+      put(k, Math.max(num(fromM, k), num(toM, k)));
+    put("trusted", Math.max(num(fromM, "trusted"), num(toM, "trusted")));
+    const joined = [str(fromM, "joined_at"), str(toM, "joined_at")]
+      .filter(Boolean).sort()[0];
+    if (joined) put("joined_at", joined);
+    if (!str(toM, "email") && str(fromM, "email")) put("email", fromM.email);
+    if (!str(toM, "referral_code") && str(fromM, "referral_code"))
+      put("referral_code", fromM.referral_code);
+    put("status", fromM.status === "banned" || toM.status === "banned"
+      ? "banned"
+      : fromM.status === "active" || toM.status === "active"
+        ? "active" : toM.status);
+    const keys = Object.keys(merged);
+    if (keys.length)
+      await db.prepare(
+        `UPDATE community_memberships
+            SET ${keys.map((k) => `${k} = ?`).join(", ")}
+          WHERE community_id = ? AND user_id = ?`,
+      ).bind(...keys.map((k) => merged[k]), COMMUNITY_ID, to).run();
+    await db.prepare(
+      `UPDATE community_memberships SET status = 'merged'
+        WHERE community_id = ? AND user_id = ?`,
+    ).bind(COMMUNITY_ID, from).run();
+  }
+  // Moderator assignments are authority too: they follow the person.
+  try {
+    await db.prepare(
+      `INSERT OR IGNORE INTO community_moderators
+         (community_id, user_id, category_id, assigned_by, created_at)
+       SELECT community_id, ?, category_id, assigned_by, created_at
+         FROM community_moderators
+        WHERE community_id = ? AND user_id = ?`,
+    ).bind(to, COMMUNITY_ID, from).run();
+    await db.prepare(
+      `DELETE FROM community_moderators
+        WHERE community_id = ? AND user_id = ?`,
+    ).bind(COMMUNITY_ID, from).run();
+  } catch { /* moderators table absent in a parallel/test database */ }
   await db.prepare(
     `UPDATE community_identity_links
-        SET person_id = ?, link_method = ?, email_at_link = ?
-      WHERE provider = ? AND provider_user_id = ? AND person_id = ?`,
-  ).bind(input.toPersonId, input.method, normalizeEmail(input.email),
-    input.provider, input.providerUserId, input.fromPersonId).run();
-  const row = await findIdentityLink(input.provider, input.providerUserId, db);
-  if (!row || row.person_id !== input.toPersonId) return false;
+        SET person_id = ?, link_method = ?
+      WHERE person_id = ?`,
+  ).bind(to, input.method, from).run();
   await auditAuthEvent({
-    event: "identity.merged", personId: input.toPersonId,
-    actorPersonId: input.actorPersonId ?? input.toPersonId,
-    detail: `${input.provider}:${input.method}`,
+    event: "identity.merged", personId: to,
+    actorPersonId: input.actorPersonId ?? to,
+    detail: `merge:${input.method}`,
   }, db);
   return true;
 }
@@ -452,9 +554,10 @@ export async function ensureBetterAuthPerson(
  *  session AND a Better Auth session, and the server verifies both
  *  emails are the same. Writes whichever link is missing with
  *  link_method='both-sessions'. Different emails are refused (the
- *  owner-approved path exists for that), and two links already
- *  pointing at different people are a manual merge, never an
- *  overwrite. Returns the canonical person_id. */
+ *  owner-approved path exists for that). Two links pointing at
+ *  different people merge into one person (Stage 2 §3.2,
+ *  mergePersons) — possession of both sessions is the proof.
+ *  Returns the canonical person_id. */
 export async function linkBothSessions(
   input: { emdashUser: EmDashIdentity; baUser: BetterAuthIdentity },
   db?: D1DatabaseLike,
@@ -472,41 +575,47 @@ export async function linkBothSessions(
     findIdentityLink("better-auth", input.baUser.id, database),
   ]);
   if (emdashLink && baLink && emdashLink.person_id !== baLink.person_id) {
-    // BA-first staff: sign-in auto-join created a member person on
-    // the BA door while provisioning created an EmDash-door person
-    // with no membership. Both sessions are proven here (that is
-    // the ceremony, not email), so the empty provisioned person
-    // folds into the member person. Symmetric case folds the
-    // empty BA placeholder into the EmDash person. Two people who
-    // both own memberships stay a manual owner merge.
-    const folded =
-      (emdashLink.link_method === "created"
-        && normalizeEmail(emdashLink.email_at_link) === emdashEmail
-        && await mergePlaceholderPerson({
-        fromPersonId: emdashLink.person_id, toPersonId: baLink.person_id,
-        provider: "emdash", providerUserId: input.emdashUser.id,
-        email: emdashEmail, method: "both-sessions",
-        actorPersonId: baLink.person_id,
-      }, database))
-      || (baLink.link_method === "created"
-        && normalizeEmail(baLink.email_at_link) === baEmail
-        && await mergePlaceholderPerson({
-        fromPersonId: baLink.person_id, toPersonId: emdashLink.person_id,
-        provider: "better-auth", providerUserId: input.baUser.id,
-        email: baEmail, method: "both-sessions",
-        actorPersonId: emdashLink.person_id,
-      }, database));
+    // Stage 2 §3.2: one human, two people, BOTH with memberships
+    // (owner EmDash person + Better Auth Standard person; hello@
+    // likewise). Possession of both sessions with the same email
+    // is the proof — never email alone — and each existing link
+    // must belong to that same email (an empty email_at_link is
+    // an owner-provisioned link; a DIFFERENT recorded email means
+    // these links are not this ceremony's accounts: refuse).
+    const linkEmailOk = (l: IdentityLink) =>
+      !normalizeEmail(l.email_at_link)
+      || normalizeEmail(l.email_at_link) === emdashEmail;
+    if (!linkEmailOk(emdashLink) || !linkEmailOk(baLink))
+      throw new IdentityLinkError(
+        "IDENTITY_PERSON_CONFLICT",
+        "These accounts belong to different people. Ask the owner to merge them.",
+      );
+    // Deterministic survivor: the explicit owner person always
+    // survives (owner_user_id must never point at an orphan);
+    // otherwise the EmDash-door person when it owns a membership
+    // (team identity is canonical), else the Better Auth member
+    // person (BA-first staff, provisioned EmDash person empty).
+    const ownerId = await currentOwnerId(database);
+    const emdashPerson = emdashLink.person_id;
+    const baPerson = baLink.person_id;
+    const survivor = ownerId === emdashPerson || ownerId === baPerson
+      ? ownerId
+      : (await membershipOf(emdashPerson, database)) ? emdashPerson : baPerson;
+    const folded = await mergePersons({
+      fromPersonId: survivor === emdashPerson ? baPerson : emdashPerson,
+      toPersonId: survivor, method: "both-sessions",
+      actorPersonId: survivor,
+    }, database);
     if (!folded)
       throw new IdentityLinkError(
         "IDENTITY_PERSON_CONFLICT",
         "These accounts belong to different people. Ask the owner to merge them.",
       );
-    const personId = (await findIdentityLink("better-auth", input.baUser.id, database))!.person_id;
     await auditAuthEvent({
-      event: "identity.linked", personId, actorPersonId: personId,
-      detail: "both-sessions:folded-placeholder",
+      event: "identity.linked", personId: survivor, actorPersonId: survivor,
+      detail: "both-sessions:merged-persons",
     }, database);
-    return { personId };
+    return { personId: survivor };
   }
   const personId = emdashLink?.person_id ?? baLink?.person_id
     ?? input.emdashUser.id;
@@ -560,16 +669,17 @@ export async function ownerApprovedLink(
     method: "owner-approved",
   }, database);
   if (!link) {
-    // Escape hatch for a placeholder person minted by an early
-    // sign-in: the owner can merge it into the real person when the
-    // placeholder owns no membership (hello@ case).
+    // The door account already belongs to another person (Stage 2
+    // §3.2: e.g. the owner's own Better Auth person, membership
+    // and all): the explicit owner may fold that person into the
+    // target. The owner person itself never folds away into
+    // someone else — that would orphan owner_user_id.
     const existing = await findIdentityLink(input.provider, input.providerUserId, database);
-    if (existing && await mergePlaceholderPerson({
-      fromPersonId: existing.person_id, toPersonId: input.personId,
-      provider: input.provider, providerUserId: input.providerUserId,
-      email: input.email ?? existing.email_at_link, method: "owner-approved",
-      actorPersonId: input.actorPersonId,
-    }, database))
+    if (existing && existing.person_id !== ownerId
+      && await mergePersons({
+        fromPersonId: existing.person_id, toPersonId: input.personId,
+        method: "owner-approved", actorPersonId: input.actorPersonId,
+      }, database))
       link = await findIdentityLink(input.provider, input.providerUserId, database);
   }
   if (!link)
@@ -583,6 +693,58 @@ export async function ownerApprovedLink(
     detail: `${input.provider}:owner-approved`,
   }, database);
   return { personId: input.personId };
+}
+
+/** Stage 2 §3.2 Manage hint: does this signed-in member's email
+ *  belong to a live EmDash staff account whose person is NOT the
+ *  viewer (team identity not linked yet)? Email alone grants
+ *  NOTHING — this only lets Manage show the human link path
+ *  instead of a silent dead end. Fail-closed: any doubt = false,
+ *  the ordinary member refusal stands.
+ *
+ *  A0 seam: the email lookup stays in the APP book — identity
+ *  links (email_at_link, written by provisioning for every
+ *  membership/owner/staff person) plus memberships themselves
+ *  (legacy person_id = EmDash id, covers the owner before
+ *  provisioning has run) — never a query into EmDash core
+ *  `users` by email, which the A0 guard bans (verified email
+ *  never looks up EmDash users; two user systems are not mixed).
+ *  Staff-ness is then verified live BY ID through the existing
+ *  emdashStaffRole seam (one of the four named core-users reads),
+ *  so a disabled/demoted team account stops hinting at once; the
+ *  explicit owner person also hints even if the core table is
+ *  unreadable. Only a staff person with neither membership nor
+ *  provisioned link gets the ordinary refusal until provisioning
+ *  reaches them — hint only, never rights, fail-closed is safe. */
+export async function hasUnlinkedTeamIdentity(
+  email: string | null | undefined, personId: string, db?: D1DatabaseLike,
+): Promise<boolean> {
+  const normalized = normalizeEmail(email);
+  if (!normalized || !personId) return false;
+  const database = await dbOr(db);
+  try {
+    const rows = await database.prepare(
+      `SELECT person_id, provider_user_id FROM community_identity_links
+        WHERE provider = 'emdash' AND lower(email_at_link) = ?
+          AND person_id != ?`,
+    ).bind(normalized, personId)
+      .all<{ person_id: string; provider_user_id: string }>();
+    const memberships = await database.prepare(
+      `SELECT user_id AS person_id, user_id AS provider_user_id
+         FROM community_memberships
+        WHERE community_id = ? AND lower(email) = ? AND user_id != ?`,
+    ).bind(COMMUNITY_ID, normalized, personId)
+      .all<{ person_id: string; provider_user_id: string }>()
+      .catch(() => ({ results: [] as { person_id: string; provider_user_id: string }[] }));
+    const ownerId = await currentOwnerId(database).catch(() => null);
+    for (const row of [...(rows.results ?? []), ...(memberships.results ?? [])]) {
+      if (row.person_id === ownerId) return true;
+      if (await emdashStaffRole(row.provider_user_id, database)) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 // ---------- Resolver (§3) ----------

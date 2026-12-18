@@ -32,7 +32,8 @@ import {
 } from "./orders";
 import { parseMutations, verifyWebhookSignature } from "./moota";
 import {
-  canServeProof, getProofMedia, proofKeyFromUrl, serveProof, type ProofMedia,
+  canServeProof, getProofMedia, proofKeyFromUrl, proofUrlForOrder,
+  serveProof, type ProofMedia,
 } from "./proof";
 import type { EmailTransport } from "./email";
 
@@ -98,8 +99,11 @@ export function sellerOrderView(order: Order): SellerOrderView {
     fulfillmentStatus: order.fulfillment_status,
     fulfillmentError: order.fulfillment_error,
     metadata: parseMetadata(order.metadata),
+    // Served link, not the bare stored URL: proof serving requires
+    // order_id (Stage 2 §3.1) — one builder, proofUrlForOrder.
     proof: order.proof_url
-      ? { url: order.proof_url, submittedAt: order.claimed_at ?? null } : null,
+      ? { url: proofUrlForOrder(order.proof_url, order.id) ?? order.proof_url,
+          submittedAt: order.claimed_at ?? null } : null,
     returnUrl: order.return_url,
     createdAt: order.created_at,
     expiresAt: order.expires_at,
@@ -237,10 +241,9 @@ export function paymentDeskOrderView(order: Order): PaymentDeskOrderView {
     fulfillment_status: order.fulfillment_status,
     fulfillment_error: order.fulfillment_error,
     // Proof bytes stay behind handlePaymentRequest GET (team/buyer/
-    // guest-token authorized there); the desk only links to it.
-    proof_url: order.proof_url
-      ? `${order.proof_url}${order.proof_url.includes("?") ? "&" : "?"}order_id=${encodeURIComponent(order.id)}`
-      : null,
+    // guest-token authorized there); the desk only links to it, via
+    // the one canonical builder (path route + order_id).
+    proof_url: proofUrlForOrder(order.proof_url, order.id),
     claimed_at: order.claimed_at ?? null,
     created_at: order.created_at, expires_at: order.expires_at,
     paid_at: order.paid_at,
@@ -313,11 +316,20 @@ export async function deskOrderAction(
   actor: PaymentDeskActor,
   action: PaymentDeskAction,
   orderId: string,
-  deps: { emailTransport?: EmailTransport | null } = {},
+  deps: {
+    emailTransport?: EmailTransport | null;
+    /** Host re-registers its seller(s) here (idempotent) so dispatch
+     *  never depends on which isolate happened to activate the
+     *  seller plugin first (Stage 2 §3.3). Central desk: the host
+     *  ensures every seller it hosts; a seller still missing after
+     *  this blocks explicitly in orders.ts before state moves. */
+    ensureSeller?: () => void | Promise<void>;
+  } = {},
 ): Promise<{ order: PaymentDeskOrderView | null; message: string }> {
   if (action === "refund") assertDeskOwner(actor, "refund orders");
   else assertDeskTeam(actor);
   if (!orderId) throw new Error("An order id is required.");
+  await deps.ensureSeller?.();
   if (deps.emailTransport) setCashierEmailTransport(deps.emailTransport);
   const run = {
     "mark-paid": adminMarkPaid, "reject-proof": adminRejectProof,
@@ -464,6 +476,18 @@ const json = (data: unknown, status = 200) =>
 const ok = (data: unknown) => json({ success: true, data });
 const fail = (message: string, status: number) =>
   json({ success: false, error: { message } }, status);
+// Stage 2 §3.3 error jujur: a known human cause reaches the buyer;
+// an unknown error stays generic on screen but is NEVER swallowed —
+// it is logged server-side with order context (no tokens/secrets).
+const buyerFail = (e: unknown, context: Record<string, unknown>): Response => {
+  const message = safePaymentError(e);
+  if (message.startsWith("Payment failed"))
+    console.error("[payment] buyer action failed", JSON.stringify({
+      ...context,
+      error: e instanceof Error ? e.message : String(e),
+    }));
+  return fail(message, message.startsWith("Payment failed") ? 500 : 400);
+};
 const csrfDenied = (request: Request): Response | null => {
   const origin = request.headers.get("Origin");
   if (origin && origin !== new URL(request.url).origin)
@@ -514,8 +538,12 @@ export async function handlePaymentRequest(
       });
   };
 
-  // Proof serving (GET): buyer owner / team / guest-token only, and the
-  // key must be that order's own stored proof.
+  // Proof serving (GET): buyer owner / team (incl. owner) / guest-token
+  // only, and the key must be that order's own stored proof. Canonical
+  // address is the path form /api/payment/proof/<key>?order_id=<id>
+  // (proofUrlForOrder, routed by src/pages/api/payment/[...path].ts);
+  // the legacy ?proof=<key> query form is still accepted for old
+  // links but is generated nowhere.
   if (request.method === "GET") {
     const key = proofKeyFromUrl(url.searchParams.get("proof") ?? url.pathname);
     const orderId = url.searchParams.get("order_id") ?? "";
@@ -574,8 +602,7 @@ export async function handlePaymentRequest(
         orderId, { userId: deps.user?.id ?? null, guestToken }, bytes, file.type);
       return ok({ order: publicOrderView(order), proof_url: order.proof_url });
     } catch (e) {
-      const message = safePaymentError(e);
-      return fail(message, message.startsWith("Payment failed") ? 500 : 400);
+      return buyerFail(e, { action: "upload-proof" });
     }
   }
 
@@ -592,7 +619,11 @@ export async function handlePaymentRequest(
     try {
       const paid = await apply(payload);
       return json({ ok: true, paid });
-    } catch { return json({ error: "Payment processing failed" }, 500); }
+    } catch (e) {
+      console.error("[payment] webhook processing failed",
+        e instanceof Error ? e.message : String(e));
+      return json({ error: "Payment processing failed" }, 500);
+    }
   };
   // Dormant gateways (kept for GW stages, Henry 2026-12-18): one
   // registry dispatch, pre-GW0 hosted orders only. Buyers are never
@@ -666,7 +697,11 @@ export async function handlePaymentRequest(
         try {
           const result = await checkPayments();
           if (!result.checked) checkError = result.message;
-        } catch {
+        } catch (e) {
+          console.error("[payment] check-payments failed", JSON.stringify({
+            order_id: body.order_id,
+            error: e instanceof Error ? e.message : String(e),
+          }));
           checkError = "Payment check is temporarily unavailable. Your transfer is not lost — try again shortly, or contact the admin.";
         }
       }
@@ -678,7 +713,6 @@ export async function handlePaymentRequest(
     }
     return fail("Unknown action", 400);
   } catch (e) {
-    const message = safePaymentError(e);
-    return fail(message, message.startsWith("Payment failed") ? 500 : 400);
+    return buyerFail(e, { action: body.action ?? null, order_id: body.order_id ?? null });
   }
 }

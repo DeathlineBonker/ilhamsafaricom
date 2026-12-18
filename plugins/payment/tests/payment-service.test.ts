@@ -4,13 +4,14 @@ import { describe, expect, test, beforeAll } from "bun:test";
 import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import {
-  configurePaymentCore, createOrder, drainCashierEmailQueue, getSellerOrder,
-  handlePaymentRequest, listSellerOrders, payPath, registerSeller,
+  configurePaymentCore, createOrder, deskListOrders, deskOrderAction,
+  drainCashierEmailQueue, getSellerOrder, handlePaymentRequest,
+  listSellerOrders, payPath, paymentDeskOrderView, registerSeller,
   retryFulfillmentQueue, type ConfirmedOrder,
 } from "../src/public";
 import { canMarkPaid, canRefundPaymentOrder, namespacedDedupeKey } from "../src/api";
 import { formatIdr } from "../src/format";
-import { proofKeyFromUrl, validateProofUpload } from "../src/proof";
+import { proofKeyFromUrl, proofUrlForKey, proofUrlForOrder, validateProofUpload } from "../src/proof";
 import { getOrder, listOrderCashierEmails, verifyGuestToken } from "../src/orders";
 // Admin transitions are internal since Tahap 4 §3.3 (desk door is the
 // public surface); these unit tests exercise the internals directly.
@@ -317,18 +318,25 @@ describe("P6 second seller end-to-end (no community anywhere)", () => {
     const emails = await listOrderCashierEmails(created.orderId);
     expect(emails.map((e: any) => e.kind)).toContain("proof-rejected");
 
-    // Seller without handlers: refund blocked explicitly.
+    // Seller without handlers: desk mark-paid blocks explicitly BEFORE
+    // money state moves (Stage 2 §3.3) — never paid-but-unfulfilled
+    // because this isolate never registered the seller.
     const orphan = await createOrder({
       seller: "handlerless", product: { ref: "y", title: "Y", amount: 10000 },
       buyer: { email: "g3@example.com" }, preselectMethod: "manual-bank",
     });
+    await expect(adminMarkPaid(orphan.orderId, "team-1", { id: "team-1", canMarkPaid: true }))
+      .rejects.toThrow(/mark-paid blocked/);
+    expect((await getOrder(orphan.orderId))?.status).toBe("pending");
+    // Once registered, the same order marks paid and refunds normally.
+    registerSeller("handlerless", {
+      onPaid: async () => {}, onRefund: async () => {},
+    });
     await adminMarkPaid(orphan.orderId, "team-1", { id: "team-1", canMarkPaid: true });
-    const orphanRow = await getOrder(orphan.orderId);
-    expect(orphanRow?.fulfillment_status).toBe("failed");
-    await expect(adminRefundOrder(
-      orphan.orderId, "owner-1", { id: "owner-1", isOwner: true, canRefund: true }))
-      .rejects.toThrow(/refund blocked/);
     expect((await getOrder(orphan.orderId))?.status).toBe("paid");
+    const refundedOrphan = await adminRefundOrder(
+      orphan.orderId, "owner-1", { id: "owner-1", isOwner: true, canRefund: true });
+    expect(refundedOrphan?.status).toBe("refunded");
   });
 });
 
@@ -463,6 +471,287 @@ describe("P2/P5 lifecycle guards", () => {
     expect(claim).toBeGreaterThan(terminalCheck);
     expect(src).toContain("method IN ('bank-transfer', 'manual-bank', 'moota')");
     expect(src).not.toContain("DEFAULT 'community'");
+  });
+});
+
+describe("Stage 2 payment slice (§3.1 proof route, §3.3 order jujur)", () => {
+  const staffActor = { id: "staff-2", canMarkPaid: true };
+  const uploadProof = async (orderId: string, guestToken: string) => {
+    const res = await handlePaymentRequest(new Request("https://shop.example/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "upload-proof", order_id: orderId,
+        guest_token: guestToken,
+        proof_base64: Buffer.from(PNG).toString("base64"), content_type: "image/png" }),
+    }));
+    expect(res.status).toBe(200);
+  };
+
+  test("proof opens through the real Astro route file, canonical URL only", async () => {
+    const created = await createOrder({
+      seller: "ticket-shop",
+      product: { ref: "proof-route", title: "Proof route", amount: 41000 },
+      buyer: { userId: "buyer-proof", email: "bp@example.com" },
+      preselectMethod: "bank-transfer",
+    });
+    await uploadProof(created.orderId, created.guestToken);
+    const row = (await getOrder(created.orderId))!;
+    const key = proofKeyFromUrl(row.proof_url)!;
+    // The exact address the desk hands a human = the one builder.
+    const deskUrl = paymentDeskOrderView(row).proof_url!;
+    expect(deskUrl).toBe(proofUrlForOrder(key, created.orderId));
+    expect(deskUrl).toBe(`${proofUrlForKey(key)}?order_id=${created.orderId}`);
+    expect(deskUrl.startsWith("/api/payment/proof/payment/private/proof/")).toBe(true);
+
+    // Open it as a request to the ROUTE module (not the handler):
+    // this is the routing LT-10 proved missing.
+    const route = await import("../../../src/pages/api/payment/[...path].ts");
+    const asViewer = (personId: string, effectiveRole: number) => ({
+      viewer: { personId, email: "", name: "", effectiveRole },
+    });
+    const open = (url: string, locals: unknown = {}) =>
+      route.GET({ locals, request: new Request(url) } as never);
+
+    const buyer = await open(`https://shop.example${deskUrl}`,
+      asViewer("buyer-proof", 10));
+    expect(buyer.status).toBe(200);
+    expect(buyer.headers.get("content-type")).toContain("image/png");
+    const staff = await open(`https://shop.example${deskUrl}`,
+      asViewer("staff-x", 30));
+    expect(staff.status).toBe(200);
+    const guest = await open(
+      `https://shop.example${deskUrl}&t=${created.guestToken}`);
+    expect(guest.status).toBe(200);
+    // Stranger, wrong guest token, and another order's id: all 404.
+    expect((await open(`https://shop.example${deskUrl}`,
+      asViewer("stranger", 10))).status).toBe(404);
+    expect((await open(`https://shop.example${deskUrl}&t=wrong`)).status).toBe(404);
+    const other = await createOrder({
+      seller: "ticket-shop",
+      product: { ref: "proof-other", title: "Other", amount: 42000 },
+      buyer: { email: "other@example.com" }, preselectMethod: "bank-transfer",
+    });
+    expect((await open(
+      `https://shop.example${proofUrlForKey(key)}?order_id=${other.orderId}`,
+      asViewer("staff-x", 30))).status).toBe(404);
+    // Legacy query form still accepted for old links (declared §3.1),
+    // but nothing generates it: desk/seller views are path-form above.
+    const legacy = await handlePaymentRequest(new Request(
+      `https://shop.example/api/payment?order_id=${created.orderId}`
+      + `&proof=${encodeURIComponent(key)}&t=${created.guestToken}`));
+    expect(legacy.status).toBe(200);
+    // Guard: no second proof-URL maker outside proof.ts.
+    for (const f of ["../src/public.ts", "../src/PaymentDesk.tsx"]) {
+      const src = readFileSync(new URL(f, import.meta.url), "utf8");
+      expect(src).not.toContain("order_id=${");
+      expect(src).not.toContain("`/api/payment/proof/");
+    }
+  });
+
+  test("isOwner one way into the payment door: owner refunds, staff cannot", async () => {
+    const { paymentUserFor } = await import("../../../src/pages/api/payment.ts");
+    const owner = paymentUserFor(
+      { id: "owner-person", role: 10, name: "O", email: "o@example.com" },
+      "owner-person");
+    expect(owner.isOwner).toBe(true);
+    expect(owner.canMarkPaid).toBe(true);
+    expect(owner.canRefund).toBe(true);
+    const staff = paymentUserFor(
+      { id: "staff-person", role: 30, name: "S", email: "s@example.com" },
+      "owner-person");
+    expect(staff.isOwner).toBe(false);
+    expect(staff.canMarkPaid).toBe(true);
+    expect(staff.canRefund).toBe(false);
+    const admin = paymentUserFor(
+      { id: "admin-person", role: 50, name: "A", email: "a@example.com" },
+      "owner-person");
+    expect(admin.isAdmin).toBe(true);
+    expect(admin.canRefund).toBe(false);
+    const member = paymentUserFor(
+      { id: "member-person", role: 10, name: "M", email: "m@example.com" },
+      "owner-person");
+    expect(member.canMarkPaid).toBe(false);
+    expect(member.canRefund).toBe(false);
+  });
+
+  test("dedupe: proof invoice never handed back; near-expiry retired; normal reuse kept", async () => {
+    const mk = (dedupeKey: string, amount: number) => createOrder({
+      seller: "ticket-shop",
+      product: { ref: "dedupe", title: "Dedupe", amount },
+      buyer: { userId: "buyer-dedupe", email: "bd@example.com" },
+      dedupeKey, preselectMethod: "bank-transfer",
+    });
+    // Normal reuse still dedupes.
+    const a1 = await mk("stage2-reuse", 51000);
+    const a2 = await mk("stage2-reuse", 51000);
+    expect(a2.orderId).toBe(a1.orderId);
+    // Ber-proof: fresh invoice, old proof order untouched for the desk.
+    const b1 = await mk("stage2-proof", 52000);
+    await uploadProof(b1.orderId, b1.guestToken);
+    const b2 = await mk("stage2-proof", 52000);
+    expect(b2.orderId).not.toBe(b1.orderId);
+    expect(b2.order.proof).toBeNull();
+    const oldProof = await getOrder(b1.orderId);
+    expect(oldProof?.status).toBe("pending");
+    expect(oldProof?.proof_url).toBeTruthy();
+    // Sisa expiry pendek (<1h, no proof): retired, fresh 24h invoice.
+    const c1 = await mk("stage2-expiry", 53000);
+    db.raw.prepare("UPDATE payment_orders SET expires_at = ? WHERE id = ?")
+      .run(new Date(Date.now() + 30 * 60_000).toISOString(), c1.orderId);
+    const c2 = await mk("stage2-expiry", 53000);
+    expect(c2.orderId).not.toBe(c1.orderId);
+    expect((await getOrder(c1.orderId))?.status).toBe("expired");
+    expect(Date.parse(c2.expiresAt) - Date.now()).toBeGreaterThan(23 * 3600_000);
+  });
+
+  test("error jujur: known cause reaches buyer, unknown generic + logged", async () => {
+    const { buyerOrderError } = await import(
+      "../../../src/pages/api/community/plan.ts");
+    expect(buyerOrderError(new Error(
+      "Bank transfer is currently disabled. Contact the admin before paying.")))
+      .toContain("currently disabled");
+    expect(buyerOrderError(new Error(
+      "Online payment price is not set for this plan yet. Contact the admin.")))
+      .toContain("price is not set");
+    expect(buyerOrderError(new Error("D1_ERROR: UNIQUE constraint failed")))
+      .toBeNull();
+    // Redirect: buyer path is relative even with siteOrigin configured;
+    // adapter/plan never hand the buyer the absolute payUrl.
+    const created = await createOrder({
+      seller: "ticket-shop",
+      product: { ref: "redirect", title: "Redirect", amount: 61000 },
+      buyer: { email: "redir@example.com" },
+    });
+    expect(created.payPath.startsWith("/pay/")).toBe(true);
+    expect(created.payPath).not.toContain("shop.example");
+    const adapter = readFileSync(new URL(
+      "../../community/src/payment-adapter.ts", import.meta.url), "utf8");
+    expect(adapter).not.toContain("created.payUrl");
+    const plan = readFileSync(new URL(
+      "../../../src/pages/api/community/plan.ts", import.meta.url), "utf8");
+    expect(plan).toContain("pay_path: order.payPath");
+    expect(plan).not.toContain("order.payUrl");
+    // Unknown buyer-action error: generic on screen, logged with context.
+    const logs: string[] = [];
+    const origError = console.error;
+    console.error = (...args: unknown[]) => { logs.push(args.join(" ")); };
+    try {
+      configurePaymentCore({ media: {
+        put: async () => { throw new Error("D1_ERROR secret internals"); },
+        get: async () => null, delete: async () => {},
+      } as never });
+      const res = await handlePaymentRequest(new Request(
+        "https://shop.example/api/payment", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+          body: JSON.stringify({ action: "upload-proof", order_id: created.orderId,
+            guest_token: created.guestToken,
+            proof_base64: Buffer.from(PNG).toString("base64") }),
+        }));
+      // Unselected order refuses proof before storage; select first via
+      // a fresh bank-transfer order for the storage-failure path.
+      expect([400, 500]).toContain(res.status);
+      const bt = await createOrder({
+        seller: "ticket-shop",
+        product: { ref: "redirect2", title: "Redirect2", amount: 62000 },
+        buyer: { email: "redir2@example.com" }, preselectMethod: "bank-transfer",
+      });
+      const res2 = await handlePaymentRequest(new Request(
+        "https://shop.example/api/payment", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+          body: JSON.stringify({ action: "upload-proof", order_id: bt.orderId,
+            guest_token: bt.guestToken,
+            proof_base64: Buffer.from(PNG).toString("base64") }),
+        }));
+      expect(res2.status).toBe(500);
+      const body2 = await res2.json() as any;
+      expect(body2.error.message).toContain("Payment failed");
+      expect(body2.error.message).not.toContain("D1_ERROR");
+      expect(logs.some((l) => l.includes(bt.orderId)
+        && l.includes("D1_ERROR"))).toBe(true);
+    } finally {
+      console.error = origError;
+      configurePaymentCore({ media });
+    }
+  });
+
+  test("unselected recovery: desk mark-paid (pending + expired) and reject-proof", async () => {
+    const pending = await createOrder({
+      seller: "ticket-shop",
+      product: { ref: "unsel-1", title: "Unsel 1", amount: 71000 },
+      buyer: { email: "u1@example.com" },
+    });
+    expect(pending.method).toBe("unselected");
+    const paid = await deskOrderAction(staffActor, "mark-paid", pending.orderId);
+    expect(paid.order?.status).toBe("paid");
+    expect(paid.order?.method).toBe("bank-transfer");
+    expect(paid.order?.provider).toBe("manual");
+    expect(paid.order?.fulfillment_status).toBe("done");
+
+    const late = await createOrder({
+      seller: "ticket-shop",
+      product: { ref: "unsel-2", title: "Unsel 2", amount: 72000 },
+      buyer: { email: "u2@example.com" },
+    });
+    db.raw.prepare("UPDATE payment_orders SET expires_at = ? WHERE id = ?")
+      .run(new Date(Date.now() - 3600_000).toISOString(), late.orderId);
+    expect((await getOrder(late.orderId))?.status).toBe("expired");
+    const recovered = await deskOrderAction(staffActor, "mark-paid", late.orderId);
+    expect(recovered.order?.status).toBe("paid");
+    expect(recovered.order?.method).toBe("bank-transfer");
+
+    // Reject on an unselected order carrying proof (legacy/manual row).
+    const withProof = await createOrder({
+      seller: "ticket-shop",
+      product: { ref: "unsel-3", title: "Unsel 3", amount: 73000 },
+      buyer: { email: "u3@example.com" },
+    });
+    const key = "payment/private/proof/stage2-unsel.png";
+    media.store.set(key, PNG);
+    db.raw.prepare(
+      "UPDATE payment_orders SET proof_url = ?, claimed_at = ? WHERE id = ?",
+    ).run(proofUrlForKey(key), new Date().toISOString(), withProof.orderId);
+    const rejected = await deskOrderAction(
+      staffActor, "reject-proof", withProof.orderId);
+    expect(rejected.order?.proof_url).toBeNull();
+    expect(media.store.has(key)).toBe(false);
+  });
+
+  test("kasir sentral: desk lists every seller; ensureSeller registers before dispatch", async () => {
+    const late = await createOrder({
+      seller: "late-shop",
+      product: { ref: "late-1", title: "Late", amount: 81000 },
+      buyer: { email: "late@example.com" }, preselectMethod: "bank-transfer",
+    });
+    const { orders, sellers } = await deskListOrders(staffActor, { limit: 200 });
+    expect(sellers).toContain("ticket-shop");
+    expect(sellers).toContain("late-shop");
+    expect(orders.map((o) => o.id)).toContain(late.orderId);
+    // Handler not yet registered in this isolate: ensureSeller is the
+    // host's chance to register before dispatch — then it fulfills.
+    let ensured = 0;
+    const paid = await deskOrderAction(staffActor, "mark-paid", late.orderId, {
+      ensureSeller: () => {
+        ensured++;
+        registerSeller("late-shop", {
+          onPaid: async () => {}, onRefund: async () => {},
+          onProofRejected: async () => {},
+        });
+      },
+    });
+    expect(ensured).toBe(1);
+    expect(paid.order?.status).toBe("paid");
+    expect(paid.order?.fulfillment_status).toBe("done");
+    // Without ensure and without a handler: explicit block, no state move.
+    const orphan = await createOrder({
+      seller: "never-shop",
+      product: { ref: "never-1", title: "Never", amount: 82000 },
+      buyer: { email: "never@example.com" }, preselectMethod: "bank-transfer",
+    });
+    await expect(deskOrderAction(staffActor, "mark-paid", orphan.orderId))
+      .rejects.toThrow(/mark-paid blocked/);
+    expect((await getOrder(orphan.orderId))?.status).toBe("pending");
   });
 });
 

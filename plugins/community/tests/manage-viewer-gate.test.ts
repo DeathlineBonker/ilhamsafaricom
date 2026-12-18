@@ -11,12 +11,11 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { resolveViewer, viewerUser } from "../../../src/lib/identity";
 
 const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
 const page = src("src/pages/community/[slug]/manage.astro");
 const dataDoor = src("src/pages/api/community/manage/[route].ts");
-const identity = src("src/lib/identity.ts");
-const middleware = src("src/middleware.ts");
 const pageContext = src("plugins/community/src/page-context.ts");
 
 describe("manage page viewer gate (Tahap 4 §3.2)", () => {
@@ -31,16 +30,34 @@ describe("manage page viewer gate (Tahap 4 §3.2)", () => {
     expect(dataDoor).toContain("viewerUser(locals");
   });
 
-  test("flag-dark identity is the legacy identity (behavior identical)", () => {
-    // Middleware fills locals.viewer on page requests; resolveViewer
-    // skips the Better Auth lookup while the flag is off and returns
-    // legacyViewer: personId = EmDash id, effectiveRole = EmDash role.
-    expect(middleware).toContain("resolveViewer(");
-    expect(identity).toContain("if (!flagOn) return emdashUser ? legacyViewer(emdashUser) : null;");
-    expect(identity).toContain("personId: user.id,");
-    expect(identity).toContain("effectiveRole: role,");
+  test("flag-dark identity is the legacy identity (behavior identical)", async () => {
+    // Kontrak I behaviour, not source locks: with no Workers env the
+    // flag reads off, resolveViewer skips the Better Auth lookup and
+    // returns the legacy identity — personId = EmDash id,
+    // effectiveRole = EmDash role, staff only at staff role.
+    // (Middleware filling locals.viewer stays locked in
+    // identity-link.test.ts site wiring.)
+    const req = new Request("https://shop.example/community/sdq/manage");
+    const staff = await resolveViewer(req, {
+      user: { id: "emdash-1", email: "s@example.com", name: "S", role: 30 },
+    });
+    expect(staff).toMatchObject({
+      personId: "emdash-1", effectiveRole: 30, member: null,
+      staff: { emdashUserId: "emdash-1", role: 30 },
+    });
+    const sub = await resolveViewer(req, {
+      user: { id: "emdash-2", email: "m@example.com", role: 10 },
+    });
+    expect(sub).toMatchObject({ personId: "emdash-2", effectiveRole: 10, staff: null });
+    expect(await resolveViewer(req, {})).toBeNull();
     // viewerUser keeps legacy email/name/avatar as fallback fields.
-    expect(identity).toContain("avatarUrl: viewer.avatarUrl ?? locals?.user?.avatarUrl ?? null,");
+    expect(viewerUser({
+      viewer: { personId: "p1", email: null, name: null, avatarUrl: null, member: null, staff: null, effectiveRole: 20 } as never,
+      user: { id: "legacy", email: "l@example.com", name: "L", role: 50, avatarUrl: "https://x.test/a.png" },
+    })).toEqual({
+      id: "p1", email: "l@example.com", name: "L", role: 20,
+      avatarUrl: "https://x.test/a.png",
+    });
   });
 
   test("anon and non-moderator redirects unchanged", () => {
@@ -49,6 +66,17 @@ describe("manage page viewer gate (Tahap 4 §3.2)", () => {
       "requireUser: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/manage`)}`",
     );
     expect(page).toContain("`${COMMUNITY_PATH}?notice=manage-staff`");
+  });
+
+  test("Stage 2: unlinked team gets link hint, ordinary member refused, no rights opened", () => {
+    // Hint only when the member email belongs to a live staff
+    // account that is not this person; email alone grants nothing.
+    expect(page).toContain("hasUnlinkedTeamIdentity(user.email, user.id)");
+    expect(page).toContain("Your team access is not linked yet");
+    // Hint branch renders no Manage admin; refusal target unchanged.
+    // (Hint copy/JSX shape: live screenshot acceptance, Kontrak I —
+    // behaviour of hasUnlinkedTeamIdentity is identity-link.test.ts.)
+    expect(page).toContain("return linkHint ? null : `${COMMUNITY_PATH}?notice=manage-staff`;");
   });
 
   test("capability gate + membership doors read the unified identity", () => {

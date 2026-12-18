@@ -106,7 +106,7 @@ function IdentityPanel({ notify }: { notify: (msg: string) => void }) {
           <p className="cm-muted">
             {alreadyLinked
               ? "Your member and team accounts are linked. Manage works with your member sign-in alone."
-              : "Link your member sign-in to your team identity once, so Manage works without the team door. Both sessions must be active in this browser with the same email."}
+              : "Link your member sign-in to your team identity once, so Manage works without the team door. Both sessions must be active in this browser with the same email. If both accounts already have a membership, they become one person — your plan and tier are kept, never lowered."}
           </p>
           <p className="cm-muted">
             Team session: {status.sessions.emdash ? "active" : "not in this browser"} ·
@@ -141,8 +141,11 @@ function IdentityPanel({ notify }: { notify: (msg: string) => void }) {
                 ))}
               <p className="cm-muted">
                 Approve a link by hand for staff whose two doors use different
-                emails, or for a service account. This never merges two people
-                automatically — a conflicting account is refused.
+                emails, or for a service account. If that account already
+                belongs to another person with a membership, the two become
+                one person under the Person ID above — plan and tier are
+                kept, never lowered, and the merge is audited. The owner
+                person can never be folded into someone else.
               </p>
               <div className="cm-form-grid">
                 <div className="cm-field">

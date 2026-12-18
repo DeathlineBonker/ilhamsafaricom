@@ -37,7 +37,11 @@ import { join } from "node:path";
 // Conservative ceiling = that exact count: sibling slices only remove,
 // so the integrated count must land at or below it, and integration
 // ratchets CEILING down to the final count. Any net rise fails.
-const CEILING = 1091;
+// Ratcheted 1091 -> 1088 on 2026-12-18 (Stage 2 fix): Stage 2 locks
+// had pushed the count to 1106; 18 were converted to behaviour /
+// absence / import binding (manage-viewer-gate, identity-link,
+// boundary, entitlement, stage45611) instead of raising this.
+const CEILING = 1088;
 
 const word = (name: string) => new RegExp(`\\b${name}\\b`);
 const call = (name: string) => new RegExp(`\\b${name}\\s*\\(`);

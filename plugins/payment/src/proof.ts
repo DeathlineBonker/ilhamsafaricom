@@ -35,10 +35,25 @@ export function isProofKey(key: string): boolean {
     && KEY_RE.test(key.slice(key.lastIndexOf("/") + 1))
     && !key.includes("..");
 }
-/** Canonical stored/served URL for a proof key (host route forwards to
- *  handlePaymentRequest, which authorizes before serving bytes). */
+/** Canonical stored URL for a proof key (host route
+ *  src/pages/api/payment/[...path].ts forwards to
+ *  handlePaymentRequest, which authorizes before serving bytes).
+ *  This is the ONE proof URL maker — UI/email/desk never hand-build
+ *  a proof address (Stage 2 §3.1, LT-10). */
 export function proofUrlForKey(key: string): string {
   return `/api/payment/proof/${key}`;
+}
+
+/** Canonical SERVED proof link: stored URL + the order it belongs to.
+ *  Serving requires order_id so authorization can check the key is
+ *  that order's own proof (canServeProof); a bare stored proof_url
+ *  is not a working link and must never be handed to a human. */
+export function proofUrlForOrder(
+  urlOrKey: string | null | undefined, orderId: string,
+): string | null {
+  const key = proofKeyFromUrl(urlOrKey);
+  if (!key || !orderId) return null;
+  return `${proofUrlForKey(key)}?order_id=${encodeURIComponent(orderId)}`;
 }
 
 /** Accept a bare key, the canonical payment URL, or a legacy community
@@ -49,9 +64,11 @@ export function proofKeyFromUrl(urlOrKey: string | null | undefined): string | n
   const v = (urlOrKey ?? "").trim();
   if (!v) return null;
   if (isProofKey(v)) return v;
-  const payment = v.match(/^\/api\/payment\/proof\/((?:payment|community)\/private\/proof\/[A-Za-z0-9._-]+)$/);
+  // Canonical served link carries ?order_id= (proofUrlForOrder);
+  // the query is addressing, not part of the storage key.
+  const payment = v.match(/^\/api\/payment\/proof\/((?:payment|community)\/private\/proof\/[A-Za-z0-9._-]+)(?:\?[^#]*)?$/);
   if (payment) return payment[1];
-  const legacy = v.match(/^\/api\/community\/media\/(community\/private\/proof\/[A-Za-z0-9._-]+)$/);
+  const legacy = v.match(/^\/api\/community\/media\/(community\/private\/proof\/[A-Za-z0-9._-]+)(?:\?[^#]*)?$/);
   if (legacy) return legacy[1];
   return null;
 }
