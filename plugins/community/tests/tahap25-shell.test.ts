@@ -58,7 +58,22 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
   });
 
   test("LT-13 header right margin + bell prefetch/cache/skeleton/error", () => {
-    expect(layout).toContain(".cm__head-right{display:flex;align-items:center;gap:8px;margin-left:auto}");
+    expect(layout).toContain(".cm__head-right{display:flex;align-items:center;gap:12px;margin-left:auto}");
+    // LT-13 geometry (live: badge 25 covered the bell + reached the
+    // avatar): bell/avatar are fixed 44px boxes at every width, the
+    // badge stays inside the bell box, unread display caps at 99+.
+    expect(layout).toContain(".cm__bell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none;");
+    expect(layout).toContain(".cm__bell .cm__tab-badge { position: absolute; top: 2px; right: 2px; margin: 0;");
+    expect(layout).not.toContain("right: -12px");
+    expect(layout).toContain(".cm__me summary{list-style:none;cursor:pointer;display:grid;place-items:center;width:44px;height:44px;");
+    expect(layout).toContain(".cm__bell-wrap{position:relative;flex:none}");
+    expect(layout).toContain('{unread > 99 ? "99+" : unread}');
+    // exact count stays in the accessible label
+    expect(layout).toContain("`Notifications, ${unread} unread`");
+    // no width breakpoint re-sizes the bell or shrinks the gap back
+    expect(layout).not.toContain(".cm__bell{width:44px");
+    expect(layout).not.toContain(".cm__head-right{gap:4px}");
+    expect(layout).not.toContain(".cm__head-right{gap:2px}");
     expect(layout).toContain('class="cm__bell-skeleton"');
     expect(layout).not.toContain('<li class="cm__bell-empty">Loading…</li>');
     expect(layout).toContain('retry.textContent = "Retry"');

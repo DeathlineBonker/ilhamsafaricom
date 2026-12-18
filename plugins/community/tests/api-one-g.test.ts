@@ -105,7 +105,8 @@ describe("inventory: fetch/CSRF/locals.user only in declared owners", () => {
     // (Kontrak G §3a.1 allowlist; counts only shrink).
     const allowed: Record<string, number> = {
       "src/lib/api.ts": 1, // the owner
-      "src/layouts/CommunityLayout.astro": 2, // post fragment + tab prefetch
+      "src/layouts/CommunityLayout.astro": 1, // post fragment
+      "plugins/community/src/tab-nav.ts": 1, // LT-17 tab HTML warm/loader
       "src/components/community/CommentThread.astro": 1, // comment partial
       "plugins/email-inbox/src/admin.tsx": 1, // EmDash admin host door, outside G §4
     };
