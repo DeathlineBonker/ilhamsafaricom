@@ -307,9 +307,9 @@ describe("one provisioning caller (§3.1 guard)", () => {
   test("resolveViewer ensures before resolvePerson, flag + BA session only", () => {
     const site = src("src/lib/identity.ts");
     expect(site).toContain("if (!flagOn) return");
-    expect(site).toContain("if (baUser && !emdashUser)");
+    expect(site).toContain("if (!baUser) return null;");
     expect(site.indexOf("await ensureBetterAuthPerson(baUser)"))
-      .toBeLessThan(site.indexOf("await resolvePerson({ emdashUser, baUser, knownPersonId })"));
+      .toBeLessThan(site.indexOf("await resolvePerson({ baUser, knownPersonId })"));
   });
 });
 
@@ -327,10 +327,11 @@ describe("one logout, both doors (§3.5 guards)", () => {
     }
     expect(src("src/layouts/Base.astro")).toContain("mungkin masih masuk");
   });
-  test("middleware clears intent cookies on either door's logout", () => {
+  test("middleware clears intent cookies on member sign-out only (EmDash untouched)", () => {
     const middleware = src("src/middleware.ts");
     expect(middleware).toContain('pathname === "/api/auth/sign-out"');
-    expect(middleware).toContain('pathname === "/_emdash/api/auth/logout"');
+    // PR #260 boundary: community code never hooks EmDash logout.
+    expect(middleware).not.toContain('pathname === "/_emdash/api/auth/logout"');
   });
   test("member sign-out with no session succeeds (logout retry is safe)", async () => {
     const raw = new Database(":memory:");
@@ -362,8 +363,8 @@ describe("one logout, both doors (§3.5 guards)", () => {
       MEMBER_AUTH_ENABLED: "1",
       BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-32",
       BETTER_AUTH_URL: "https://dev.ilhamsafari.com",
-      MEMBER_GOOGLE_CLIENT_ID: "dummy-google-client-id",
-      MEMBER_GOOGLE_CLIENT_SECRET: "dummy-google-client-secret",
+      EMDASH_OAUTH_GOOGLE_CLIENT_ID: "dummy-google-client-id",
+      EMDASH_OAUTH_GOOGLE_CLIENT_SECRET: "dummy-google-client-secret",
       TURNSTILE_SECRET_KEY: "dummy-turnstile-secret",
     };
     const res = await handleMemberAuthRequest(

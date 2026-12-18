@@ -224,7 +224,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   // intent is routed by the shared landing table, and the cookie is
   // cleared either way. Legacy returnTo/invite cookies fold in once.
   const viewer = (context.locals as { viewer?: { effectiveRole?: number } }).viewer;
-  const signedIn = !!user || !!viewer;
+  const signedIn = !!viewer; // member door only (Tahap 2); EmDash session alone is not community sign-in
   if (signedIn && isSsoLandingPage(pathname)) {
     const legacy: SignInIntent = {};
     const legacyReturn = validateReturnTo(context.cookies.get(LEGACY_RETURN_TO_COOKIE)?.value);
@@ -245,7 +245,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
         decodeIntent(context.cookies.get(INTENT_COOKIE)?.value)),
       context.cookies.get(REFERRAL_COOKIE_NAME)?.value);
     if (hasIntent(intent)) {
-      const target = decideLanding({ role: viewer?.effectiveRole ?? user?.role, status: "unknown", intent });
+      const target = decideLanding({ role: viewer?.effectiveRole, status: "unknown", intent });
       const headers = new Headers();
       for (const name of [INTENT_COOKIE, LEGACY_RETURN_TO_COOKIE, LEGACY_INVITE_COOKIE, REFERRAL_COOKIE_NAME])
         headers.append("Set-Cookie", clearCookieHeader(name, secure));

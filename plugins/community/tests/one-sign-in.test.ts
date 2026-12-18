@@ -312,7 +312,7 @@ describe("5a: viewer sweep — one pattern, every community surface", () => {
       expect(body).not.toContain("const user = locals.user");
     }
   });
-  test("helper: viewer wins, EmDash session is fallback only", async () => {
+  test("helper: viewer wins, EmDash session alone is not a community user", async () => {
     const { viewerUser } = await import("../../../src/lib/identity");
     const both = viewerUser({
       viewer: { personId: "p1", effectiveRole: 20 } as never,
@@ -320,7 +320,7 @@ describe("5a: viewer sweep — one pattern, every community surface", () => {
     });
     expect(both).toMatchObject({ id: "p1", role: 20, email: "a@b.c" });
     expect(viewerUser({ user: { id: "legacy", role: 50 } as never }))
-      .toMatchObject({ id: "legacy", role: 50 });
+      .toBeNull();
     expect(viewerUser({})).toBeNull();
   });
   test("Base recognizes viewer for logged-in state", () => {

@@ -796,3 +796,21 @@ describe("site wiring (source-level)", () => {
     expect(src("src/env.d.ts")).toContain("viewer?: MemberViewer");
   });
 });
+
+describe("session mismatch (Tahap 2: member door wins)", () => {
+  test("different EmDash admin beside member session never becomes community identity", async () => {
+    const { db, member, emdashUser } = await freshDb();
+    member("person-member", "member@example.com");
+    emdashUser("emdash-admin", "admin@example.com", 50);
+    await provisionExistingEmDashLinks(db);
+    await linkBetterAuthVerifiedEmail(
+      { id: "ba-m", email: "member@example.com", emailVerified: true }, db);
+    const viewer = await resolvePerson({
+      emdashUser: { id: "emdash-admin", email: "admin@example.com", role: 50 },
+      baUser: { id: "ba-m", email: "member@example.com" },
+    }, db);
+    expect(viewer?.personId).toBe("person-member");
+    expect(viewer?.staff).toBeNull();
+    expect(viewer?.effectiveRole).toBe(10);
+  });
+});

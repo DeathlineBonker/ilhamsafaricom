@@ -3,8 +3,8 @@
  *
  * Contract: sdq-emdash-internal-better-auth-member-contract.md §6–§7.
  * Better Auth is the community ("tambak") door for every member tier;
- * EmDash auth stays the internal-team door. The flag is live on
- * staging (MEMBER_AUTH_ENABLED === "1"); where the flag is off the
+ * EmDash auth stays the internal-team door. The flag is live in every
+ * environment (MEMBER_AUTH_ENABLED === "1"); where the flag is off the
  * /api/auth/* route still answers 404, so an environment without the
  * flag exposes no member door.
  *
@@ -21,17 +21,14 @@
  *   BETTER_AUTH_URL              canonical origin per environment, e.g.
  *                                https://dev.ilhamsafari.com (staging) /
  *                                https://ilhamsafari.com (production)
- *   MEMBER_GOOGLE_CLIENT_ID      Optional dedicated Google OAuth client
- *   MEMBER_GOOGLE_CLIENT_SECRET  for THIS door. When unset, falls back to
- *                                EmDash's EMDASH_OAUTH_GOOGLE_* pair (same
- *                                Google Cloud client, Henry 2026-12-17) —
- *                                that client must then also register the
- *                                redirect URI
- *                                <BETTER_AUTH_URL>/api/auth/callback/google
- *                                alongside EmDash's own callback.
- *   TURNSTILE_SECRET_KEY         existing Turnstile secret (falls back to
- *                                EMDASH_TURNSTILE_SECRET_KEY, the name the
- *                                deploy workflows already provision)
+ *   EMDASH_OAUTH_GOOGLE_CLIENT_ID/SECRET
+ *                                the one Google OAuth client per
+ *                                environment, both doors (Henry
+ *                                2026-12-17); it registers both redirect
+ *                                URIs: <BETTER_AUTH_URL>/api/auth/callback/google
+ *                                and EmDash's own callback. One name per
+ *                                function (environment manifest).
+ *   TURNSTILE_SECRET_KEY         Turnstile server-verify secret
  *
  * Deliberately NOT enabled (contract §2.3, §6): email+password, email
  * OTP, admin plugin, organization plugin. Tier/level/ban stay owned by
@@ -63,12 +60,9 @@ export interface MemberAuthEnv {
 	MEMBER_AUTH_ENABLED?: unknown;
 	BETTER_AUTH_SECRET?: unknown;
 	BETTER_AUTH_URL?: unknown;
-	MEMBER_GOOGLE_CLIENT_ID?: unknown;
-	MEMBER_GOOGLE_CLIENT_SECRET?: unknown;
 	EMDASH_OAUTH_GOOGLE_CLIENT_ID?: unknown;
 	EMDASH_OAUTH_GOOGLE_CLIENT_SECRET?: unknown;
 	TURNSTILE_SECRET_KEY?: unknown;
-	EMDASH_TURNSTILE_SECRET_KEY?: unknown;
 	[key: string]: unknown;
 }
 
@@ -204,30 +198,18 @@ export function memberAuthOptions(
 		throw new MemberAuthConfigError("BETTER_AUTH_SECRET is missing or shorter than 32 characters");
 	const { baseURL, origin } = canonicalBaseUrl(env);
 
-	// Dedicated member client wins; otherwise fall back to the same
-	// Google OAuth client EmDash already uses (Henry 2026-12-17: one
-	// client per environment, both doors register their callback URI
-	// on it). A half-set pair is a config error, never a silent mix of
-	// one door's id with the other door's secret.
-	const memberGoogleId = envString(env, "MEMBER_GOOGLE_CLIENT_ID");
-	const memberGoogleSecret = envString(env, "MEMBER_GOOGLE_CLIENT_SECRET");
-	if (!!memberGoogleId !== !!memberGoogleSecret)
-		throw new MemberAuthConfigError(
-			"MEMBER_GOOGLE_CLIENT_ID and MEMBER_GOOGLE_CLIENT_SECRET must be set together",
-		);
-	const emdashGoogleId = envString(env, "EMDASH_OAUTH_GOOGLE_CLIENT_ID");
-	const emdashGoogleSecret = envString(env, "EMDASH_OAUTH_GOOGLE_CLIENT_SECRET");
-	if (!memberGoogleId && !!emdashGoogleId !== !!emdashGoogleSecret)
+	// One Google OAuth client per environment, both doors (Henry
+	// 2026-12-17). A half-set pair is a config error.
+	const googleClientId = envString(env, "EMDASH_OAUTH_GOOGLE_CLIENT_ID");
+	const googleClientSecret = envString(env, "EMDASH_OAUTH_GOOGLE_CLIENT_SECRET");
+	if (!!googleClientId !== !!googleClientSecret)
 		throw new MemberAuthConfigError(
 			"EMDASH_OAUTH_GOOGLE_CLIENT_ID and EMDASH_OAUTH_GOOGLE_CLIENT_SECRET must be set together",
 		);
-	const googleClientId = memberGoogleId || emdashGoogleId;
-	const googleClientSecret = memberGoogleSecret || emdashGoogleSecret;
 	if (!googleClientId)
 		console.error("[member-auth] google sign-in: client not configured (magic link only)");
 
-	const turnstileSecret =
-		envString(env, "TURNSTILE_SECRET_KEY") || envString(env, "EMDASH_TURNSTILE_SECRET_KEY");
+	const turnstileSecret = envString(env, "TURNSTILE_SECRET_KEY");
 	if (!turnstileSecret)
 		throw new MemberAuthConfigError(
 			"TURNSTILE_SECRET_KEY is not set (magic-link captcha is required, contract §11.7)",

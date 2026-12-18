@@ -4,14 +4,14 @@
 	"main": "./src/worker.ts",
 	"compatibility_date": "2026-02-24",
 	"compatibility_flags": ["nodejs_compat"],
-	// Member auth (Better Auth) B1 dark spike: flag OFF ("0") until the
-	// ba_* migration is applied and secrets are set per environment.
-	// Secrets are Worker secrets, names only here (never values):
-	// BETTER_AUTH_SECRET, TURNSTILE_SECRET_KEY
-	// (or the already-provisioned EMDASH_TURNSTILE_SECRET_KEY).
-	// Google: MEMBER_GOOGLE_CLIENT_ID/SECRET optional — unset falls
-	// back to EMDASH_OAUTH_GOOGLE_CLIENT_ID/SECRET (same GCP client;
-	// register <BETTER_AUTH_URL>/api/auth/callback/google on it).
+	// Member auth (Better Auth) is ON in every environment — staging and
+	// production are the same system (docs/environment-manifest.md).
+	// Secret names (values live in GitHub Environment secrets, synced by
+	// the deploy workflows): BETTER_AUTH_SECRET, TURNSTILE_SITE_KEY,
+	// TURNSTILE_SECRET_KEY, EMDASH_OAUTH_GOOGLE_CLIENT_ID/SECRET (one
+	// Google client per environment; register both callbacks:
+	// <BETTER_AUTH_URL>/_emdash/api/auth/oauth/google/callback and
+	// <BETTER_AUTH_URL>/api/auth/callback/google).
 	"vars": {
 		"MEMBER_AUTH_ENABLED": "1",
 		"BETTER_AUTH_URL": "https://dev.ilhamsafari.com",
@@ -78,6 +78,8 @@
 	"env": {
 		"staging": {
 			"name": "ilhamsafaricom-staging",
+			"routes": [{ "pattern": "dev.ilhamsafari.com", "custom_domain": true }],
+			"workers_dev": false,
 			// env blocks do not inherit durable_objects/exports/triggers:
 			// without these the staging deploy drops the rooms DO and
 			// the every-minute cron trigger (Stage 0).
@@ -88,7 +90,7 @@
 				"EmDashRoom": { "type": "durable-object", "storage": "sqlite" },
 			},
 			"triggers": { "crons": ["* * * * *"] },
-			// Member auth dark (B1): see top-level vars note for secret names.
+			// Member auth ON: see top-level vars note + environment manifest.
 			"vars": {
 				"MEMBER_AUTH_ENABLED": "1",
 				"BETTER_AUTH_URL": "https://dev.ilhamsafari.com",
@@ -131,6 +133,7 @@
 		},
 		"production": {
 			"name": "ilhamsafaricom-production",
+			"routes": [{ "pattern": "ilhamsafari.com", "custom_domain": true }],
 			// One canonical hostname (ilhamsafari.com). www 301s to apex at the
 			// zone Redirect Rule; workers.dev stays off so the host-only
 			// session cookie can never be minted on a second hostname.
@@ -146,10 +149,9 @@
 				"EmDashRoom": { "type": "durable-object", "storage": "sqlite" },
 			},
 			"triggers": { "crons": ["* * * * *"] },
-			// Member auth dark (B1): flag stays "0" in production until the
-			// production deploy contract turns it on; secret names at top.
+			// Member auth ON, same as staging (environment manifest).
 			"vars": {
-				"MEMBER_AUTH_ENABLED": "0",
+				"MEMBER_AUTH_ENABLED": "1",
 				"BETTER_AUTH_URL": "https://ilhamsafari.com",
 			},
 			"cache": { "enabled": true },

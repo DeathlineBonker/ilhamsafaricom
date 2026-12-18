@@ -1,0 +1,121 @@
+// @ts-ignore bun:test types are not in this project tsconfig
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+
+/**
+ * Environment parity guard (docs/environment-manifest.md): staging and
+ * production are the same system. The only allowed differences are the
+ * manifest §4 list — worker name, custom domain, BETTER_AUTH_URL
+ * hostname, resource names/IDs, secret values, production
+ * workers_dev:false. This test reads wrangler.jsonc + both workflows
+ * and goes red on any other difference, on a missing required secret
+ * in a workflow, or on a workflow that skips empty secrets silently.
+ */
+const ROOT = new URL("../../../", import.meta.url).pathname;
+
+function readJsonc(path: string): any {
+	const raw = readFileSync(path, "utf8");
+	// Strip // comments outside strings (wrangler.jsonc has no block
+	// comments and no // inside string values except https:// URLs,
+	// which the lookbehind for ':' protects).
+	const stripped = raw.replace(/(?<!:)\/\/[^\n]*/g, "");
+	return JSON.parse(stripped.replace(/,(\s*[}\]])/g, "$1"));
+}
+
+const wrangler = readJsonc(`${ROOT}wrangler.jsonc`);
+const staging = wrangler.env.staging;
+const production = wrangler.env.production;
+
+const REQUIRED_SECRETS = [
+	"CLOUDFLARE_API_TOKEN",
+	"CLOUDFLARE_ACCOUNT_ID",
+	"EMDASH_AUTH_SECRET",
+	"EMDASH_ENCRYPTION_KEY",
+	"EMDASH_PREVIEW_SECRET",
+	"EMDASH_OAUTH_GOOGLE_CLIENT_ID",
+	"EMDASH_OAUTH_GOOGLE_CLIENT_SECRET",
+	"BETTER_AUTH_SECRET",
+	"TURNSTILE_SITE_KEY",
+	"TURNSTILE_SECRET_KEY",
+	"COMMUNITY_HASH_SECRET",
+];
+
+/** Normalize an env block: replace manifest-allowed differences with a
+ *  placeholder so the two blocks must then be deep-equal. */
+function normalize(env: any): any {
+	const clone = JSON.parse(JSON.stringify(env));
+	delete clone.name;
+	clone.routes = (clone.routes ?? []).map((r: any) => ({
+		...r,
+		pattern: "<hostname>",
+	}));
+	if (clone.vars?.BETTER_AUTH_URL) clone.vars.BETTER_AUTH_URL = "<url>";
+	for (const db of clone.d1_databases ?? []) {
+		db.database_name = "<db>";
+		db.database_id = "<id>";
+	}
+	for (const b of clone.r2_buckets ?? []) b.bucket_name = "<bucket>";
+	for (const kv of clone.kv_namespaces ?? []) kv.id = "<id>";
+	return clone;
+}
+
+describe("environment parity (manifest)", () => {
+	test("member auth ON in every environment", () => {
+		expect(wrangler.vars.MEMBER_AUTH_ENABLED).toBe("1");
+		expect(staging.vars.MEMBER_AUTH_ENABLED).toBe("1");
+		expect(production.vars.MEMBER_AUTH_ENABLED).toBe("1");
+	});
+
+	test("BETTER_AUTH_URL hostname equals the custom domain route", () => {
+		for (const env of [staging, production]) {
+			const route = env.routes?.find((r: any) => r.custom_domain);
+			expect(route).toBeTruthy();
+			expect(env.vars.BETTER_AUTH_URL).toBe(`https://${route.pattern}`);
+		}
+	});
+
+	test("env blocks identical outside manifest-allowed differences", () => {
+		expect(normalize(production)).toEqual(normalize(staging));
+	});
+
+	test("top-level defaults match staging shape (no third system)", () => {
+		expect(wrangler.vars.MEMBER_AUTH_ENABLED).toBe(
+			staging.vars.MEMBER_AUTH_ENABLED,
+		);
+		expect(wrangler.triggers.crons).toEqual(staging.triggers.crons);
+		expect(wrangler.triggers.crons).toEqual(production.triggers.crons);
+	});
+
+	for (const [name, file, envName] of [
+		["staging", ".github/workflows/deploy-staging.yml", "staging"],
+		["production", ".github/workflows/deploy-production.yml", "production"],
+	] as const) {
+		test(`${name} workflow: required secrets, ba migration, verify, no silent skip`, () => {
+			const wf = readFileSync(`${ROOT}${file}`, "utf8");
+			for (const secret of REQUIRED_SECRETS) {
+				expect(wf.includes(`secrets.${secret}`)).toBe(true);
+			}
+			// Empty required secret must fail, never be skipped silently.
+			expect(wf.includes("if (process.env[k])")).toBe(false);
+			expect(wf.includes("missing required secret")).toBe(true);
+			// ba_* + bootstrap migrations applied to the target D1.
+			expect(wf.includes("migrations/0001_member_auth_ba_tables.sql")).toBe(true);
+			expect(wf.includes("migrations/0002_bootstrap_system_data.sql")).toBe(true);
+			expect(wf.includes(`--env ${envName}`)).toBe(true);
+			// Test suite gates the deploy.
+			expect(wf.includes("bun test")).toBe(true);
+			// Post-deploy machine verification exists.
+			expect(wf.includes("Verify deployed system")).toBe(true);
+		});
+	}
+
+	test("manifest declares every required secret", () => {
+		const manifest = readFileSync(
+			`${ROOT}docs/environment-manifest.md`,
+			"utf8",
+		);
+		for (const secret of REQUIRED_SECRETS) {
+			expect(manifest.includes(secret)).toBe(true);
+		}
+	});
+});

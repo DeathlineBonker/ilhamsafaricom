@@ -908,9 +908,13 @@ export async function liveStaffPersonIds(
  *  never writes links (ensureBetterAuthPerson / linkBothSessions own
  *  writes), so middleware can call it on every request.
  *
- *  Person precedence: a live EmDash session wins (legacy behavior is
- *  byte-identical in B2 parallel mode — person_id = EmDash id when
- *  unlinked); otherwise the Better Auth link's person. An unlinked
+ *  Person precedence: the Better Auth member session wins whenever
+ *  present — community follows the member door, and a different
+ *  EmDash session in the same browser never silently becomes the
+ *  community identity (contract codebase-valid-copyable Tahap 2).
+ *  Staff rights in that case come only from a trusted identity link.
+ *  EmDash-only resolution remains for the flag-off legacy path.
+ *  An unlinked
  *  Better Auth user resolves to a namespaced `better-auth:<id>`
  *  person that cannot collide with a membership user_id: B3 must run
  *  ensureBetterAuthPerson at sign-in before any domain use, and until
@@ -932,7 +936,7 @@ export async function resolvePerson(
 
   let personId: string;
   let staff: ResolvedPerson["staff"] = null;
-  if (emdashUser?.id) {
+  if (emdashUser?.id && !baUser?.id) {
     personId = (await personIdForEmDash(emdashUser.id, database))
       ?? emdashUser.id;
     const role = Number(emdashUser.role ?? 0) || 0;
@@ -993,9 +997,9 @@ export async function resolvePerson(
     staff,
     effectiveRole: staff
       ? staff.role
-      : emdashUser?.id
-        ? Math.max(Number(emdashUser.role ?? 0) || 0, baUser?.id ? SUBSCRIBER_ROLE : 0)
-        : SUBSCRIBER_ROLE,
+      : baUser?.id
+        ? SUBSCRIBER_ROLE
+        : Number(emdashUser?.role ?? 0) || 0,
   };
 }
 

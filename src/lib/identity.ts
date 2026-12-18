@@ -15,13 +15,10 @@
 // `better-auth:<id>` placeholder. This is the one provisioning
 // caller; no page/route provisions on its own (guard test).
 //
-// One deliberate exception: when an EmDash session is ALSO present,
-// provisioning is skipped. The EmDash session already identifies the
-// person (resolvePerson precedence), and pre-creating a fresh person
-// for the Better Auth id would poison the both-sessions link
-// ceremony in Manage — the two links would point at two different
-// people and the ceremony could only refuse as a manual merge.
-// Staff sign in on both doors, then press "Link my team access".
+// Provisioning runs whenever a member session exists, even beside
+// an EmDash session: the community identity is the member door's
+// person, and the both-sessions ceremony in Manage joins staff
+// rights to that person through the trusted identity link.
 //
 // While the flag is off the Better Auth lookup is skipped entirely
 // and the viewer is the legacy EmDash identity (person_id = EmDash
@@ -110,9 +107,13 @@ export async function resolveViewer(
 	const { flagOn, emdashUser, baUser } =
 		await resolveSessionIdentities(request, locals);
 	if (!flagOn) return emdashUser ? legacyViewer(emdashUser) : null;
-	if (!emdashUser && !baUser) return null;
+	// Community recognizes ONLY the Better Auth member session
+	// (Tahap 2): an EmDash admin session alone is not a community
+	// sign-in, and a different EmDash account beside a member
+	// session never becomes the community identity.
+	if (!baUser) return null;
 	let knownPersonId: string | null = null;
-	if (baUser && !emdashUser) {
+	if (baUser) {
 		// Tahap 3 §3.1: the one provisioning caller. Already-linked
 		// users cost one link lookup inside ensure; no write happens
 		// in steady state. A provisioning failure must not break
@@ -125,10 +126,9 @@ export async function resolveViewer(
 		}
 	}
 	try {
-		return (await resolvePerson({ emdashUser, baUser, knownPersonId }))
-			?? (emdashUser ? legacyViewer(emdashUser) : null);
+		return await resolvePerson({ baUser, knownPersonId });
 	} catch {
-		return emdashUser ? legacyViewer(emdashUser) : null;
+		return null;
 	}
 }
 
@@ -161,15 +161,10 @@ export function viewerUser(
 			avatarUrl: viewer.avatarUrl ?? locals?.user?.avatarUrl ?? null,
 		};
 	}
-	const user = locals?.user;
-	if (!user?.id) return null;
-	return {
-		id: user.id,
-		email: user.email ?? "",
-		name: user.name ?? "",
-		role: Number(user.role ?? 0) || 0,
-		avatarUrl: user.avatarUrl ?? null,
-	};
+	// No EmDash fallback: without a resolved member viewer there is
+	// no community user (Tahap 2). The flag-off legacy path resolves
+	// a viewer from the EmDash session in resolveViewer itself.
+	return null;
 }
 
 /** Stage 2: the ONE membership snapshot every community surface

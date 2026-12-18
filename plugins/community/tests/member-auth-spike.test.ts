@@ -93,8 +93,8 @@ function testEnv(DB: unknown, overrides: Record<string, unknown> = {}): MemberAu
 		MEMBER_AUTH_ENABLED: "1",
 		BETTER_AUTH_SECRET: TEST_SECRET,
 		BETTER_AUTH_URL: ORIGIN,
-		MEMBER_GOOGLE_CLIENT_ID: "dummy-google-client-id",
-		MEMBER_GOOGLE_CLIENT_SECRET: "dummy-google-client-secret",
+		EMDASH_OAUTH_GOOGLE_CLIENT_ID: "dummy-google-client-id",
+		EMDASH_OAUTH_GOOGLE_CLIENT_SECRET: "dummy-google-client-secret",
 		TURNSTILE_SECRET_KEY: "dummy-turnstile-secret",
 		...overrides,
 	};
@@ -164,7 +164,7 @@ describe("B1 member-auth config contract", () => {
 			[{ BETTER_AUTH_SECRET: "short" }, "BETTER_AUTH_SECRET"],
 			[{ BETTER_AUTH_URL: "" }, "BETTER_AUTH_URL"],
 			[{ BETTER_AUTH_URL: "http://dev.ilhamsafari.com" }, "https"],
-			[{ MEMBER_GOOGLE_CLIENT_SECRET: "" }, "MEMBER_GOOGLE"],
+			[{ EMDASH_OAUTH_GOOGLE_CLIENT_SECRET: "" }, "EMDASH_OAUTH_GOOGLE"],
 			[{ TURNSTILE_SECRET_KEY: "" }, "TURNSTILE_SECRET_KEY"],
 		];
 		for (const [overrides, needle] of cases) {
@@ -181,48 +181,33 @@ describe("B1 member-auth config contract", () => {
 		}
 	});
 
-	test("google client absent = magic-link only, not a crash; turnstile falls back to EMDASH_ name", () => {
+	test("google client absent = magic-link only, not a crash", () => {
 		const { DB } = fakeD1();
 		const options = memberAuthOptions(
 			testEnv(DB, {
-				MEMBER_GOOGLE_CLIENT_ID: "",
-				MEMBER_GOOGLE_CLIENT_SECRET: "",
-				TURNSTILE_SECRET_KEY: "",
-				EMDASH_TURNSTILE_SECRET_KEY: "dummy-emdash-turnstile",
+				EMDASH_OAUTH_GOOGLE_CLIENT_ID: "",
+				EMDASH_OAUTH_GOOGLE_CLIENT_SECRET: "",
 			}),
 		) as any;
 		expect(options.socialProviders).toBeUndefined();
 		expect(options.plugins.map((p: any) => p.id)).toEqual(["magic-link", "captcha"]);
 	});
 
-	test("google falls back to the EmDash OAuth client pair; dedicated pair wins", () => {
+	test("google uses the one EmDash OAuth client pair; half pair fails", () => {
 		const { DB } = fakeD1();
-		const fallback = memberAuthOptions(
-			testEnv(DB, {
-				MEMBER_GOOGLE_CLIENT_ID: "",
-				MEMBER_GOOGLE_CLIENT_SECRET: "",
-				EMDASH_OAUTH_GOOGLE_CLIENT_ID: "dummy-emdash-google-id",
-				EMDASH_OAUTH_GOOGLE_CLIENT_SECRET: "dummy-emdash-google-secret",
-			}),
-		) as any;
-		expect(fallback.socialProviders.google.clientId).toBe("dummy-emdash-google-id");
-		expect(fallback.socialProviders.google.clientSecret).toBe("dummy-emdash-google-secret");
-		expect(fallback.socialProviders.google.prompt).toBe("select_account");
-
-		const dedicated = memberAuthOptions(
+		const options = memberAuthOptions(
 			testEnv(DB, {
 				EMDASH_OAUTH_GOOGLE_CLIENT_ID: "dummy-emdash-google-id",
 				EMDASH_OAUTH_GOOGLE_CLIENT_SECRET: "dummy-emdash-google-secret",
 			}),
 		) as any;
-		expect(dedicated.socialProviders.google.clientId).toBe("dummy-google-client-id");
-
-		// Half-set fallback pair = config error, never a mixed pair.
+		expect(options.socialProviders.google.clientId).toBe("dummy-emdash-google-id");
+		expect(options.socialProviders.google.clientSecret).toBe("dummy-emdash-google-secret");
+		expect(options.socialProviders.google.prompt).toBe("select_account");
+		// Half-set pair = config error, never a mixed pair.
 		expect(() =>
 			memberAuthOptions(
 				testEnv(DB, {
-					MEMBER_GOOGLE_CLIENT_ID: "",
-					MEMBER_GOOGLE_CLIENT_SECRET: "",
 					EMDASH_OAUTH_GOOGLE_CLIENT_ID: "dummy-emdash-google-id",
 					EMDASH_OAUTH_GOOGLE_CLIENT_SECRET: "",
 				}),
@@ -271,7 +256,7 @@ describe("B1 dark flag + route surface", () => {
 		expect(await res.text()).not.toContain("short");
 	});
 
-	test("route file is a catch-all; wrangler flag on staging, off production", () => {
+	test("route file is a catch-all; member auth flag ON in every environment", () => {
 		const route = readFileSync(`${ROOT}src/pages/api/auth/[...all].ts`, "utf8");
 		expect(route).toContain("export const ALL");
 		expect(route).toContain("prerender = false");
@@ -279,8 +264,8 @@ describe("B1 dark flag + route surface", () => {
 		const wrangler = readFileSync(`${ROOT}wrangler.jsonc`, "utf8");
 		// Henry 2026-12-17: Better Auth door ON staging (top-level +
 		// env.staging), still OFF production until proven.
-		expect(wrangler.match(/"MEMBER_AUTH_ENABLED": "1"/g)?.length).toBe(2);
-		expect(wrangler.match(/"MEMBER_AUTH_ENABLED": "0"/g)?.length).toBe(1);
+		expect(wrangler.match(/"MEMBER_AUTH_ENABLED": "1"/g)?.length).toBe(3);
+		expect(wrangler).not.toContain('"MEMBER_AUTH_ENABLED": "0"');
 		expect(wrangler).toContain('"BETTER_AUTH_URL": "https://dev.ilhamsafari.com"');
 		expect(wrangler).toContain('"BETTER_AUTH_URL": "https://ilhamsafari.com"');
 		// Secret names documented, values never in repo config.
