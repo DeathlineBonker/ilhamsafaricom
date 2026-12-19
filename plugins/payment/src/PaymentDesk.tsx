@@ -30,7 +30,7 @@ const dateTime = (iso: string) => new Date(iso).toLocaleString("en-GB", {
 // Dense-row time: short form, full times stay in title + Audit.
 const shortTime = (iso: string) => new Date(iso).toLocaleString("en-GB", {
   timeZone: "Asia/Makassar", day: "numeric", month: "short",
-  hour: "2-digit", minute: "2-digit" });
+  hour: "2-digit", minute: "2-digit" }).replace(",", "");
 export interface PaymentDeskHost {
   call: <T>(route: string, body: Record<string, unknown>) => Promise<T>;
   notify: (msg: string) => void;
@@ -323,11 +323,11 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
             <Table className="block sm:min-w-[960px] sm:table sm:table-fixed">
               <colgroup className="hidden sm:table-column-group">
                 <col style={{ width: "24%" }} />
-                <col style={{ width: "22%" }} />
+                <col style={{ width: "20%" }} />
                 <col style={{ width: "11%" }} />
                 <col style={{ width: "11%" }} />
-                <col style={{ width: "14%" }} />
-                <col style={{ width: "18%" }} />
+                <col style={{ width: "15%" }} />
+                <col style={{ width: "19%" }} />
               </colgroup>
               <TableHeader className="hidden sm:table-header-group">
                 <TableRow>
@@ -392,15 +392,15 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
                           {o.paid_at
                             ? `paid ${shortTime(o.paid_at)}`
                             : o.claimed_at
-                              ? `proof submitted ${shortTime(o.claimed_at)}`
+                              ? `proof ${shortTime(o.claimed_at)}`
                               : `order ${shortTime(o.created_at)}`}
                         </div>
                       </TableCell>
                       <TableCell className="block sm:table-cell">
-                        <div className="flex flex-wrap items-center gap-1 sm:justify-end">
+                        <div className="flex flex-wrap items-center gap-1 sm:flex-nowrap sm:justify-end">
                           {o.proof_url && (
                             <Button type="button" variant="ghost" size="icon"
-                              className="h-8 w-8" asChild>
+                              className="h-8 w-8 shrink-0" asChild>
                               <a href={o.proof_url} target="_blank" rel="noreferrer"
                                 aria-label="View proof" title="View proof">
                                 <Eye />
@@ -409,16 +409,19 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
                           )}
                           {(o.status === "pending" || o.status === "expired") && (
                             <Button type="button" size="sm" disabled={!!busy}
-                              className="h-8 whitespace-nowrap px-2 text-xs"
-                              onClick={() => void act("mark-paid", o)}>
-                              {o.status === "expired" || o.method === "unselected"
+                              className="h-8 shrink-0 whitespace-nowrap px-2 text-xs"
+                              aria-label={o.status === "expired" || o.method === "unselected"
                                 ? "Mark paid (recovery)" : "Mark paid"}
+                              title={o.status === "expired" || o.method === "unselected"
+                                ? "Mark paid (recovery)" : "Mark paid"}
+                              onClick={() => void act("mark-paid", o)}>
+                              Mark paid
                             </Button>
                           )}
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                               <Button type="button" variant="ghost" size="icon"
-                                className="h-8 w-8"
+                                className="h-8 w-8 shrink-0"
                                 aria-label={`More actions for order ${o.id.slice(0, 8)}`}>
                                 <MoreHorizontal />
                               </Button>
