@@ -188,3 +188,35 @@ describe("Henry decisions: 3 breakpoints, sheet dialogs, shared plugin skin", ()
     expect(read("../../connected-apps/src/admin.tsx")).toContain('className="ca-root space-y-6"');
   });
 });
+
+describe("Manage lega: sidebar stays, width has one owner", () => {
+  test("overflow-x:hidden never returns to .cm-root (it kills sticky)", () => {
+    expect(styles).not.toContain(".cm-root{max-width:100%;overflow-x:hidden}");
+    expect(styles).toContain("overflow-x:clip");
+    expect(styles).toContain(".cm-manage-nav{position:sticky;top:18px");
+    expect(styles).toContain("max-height:calc(100dvh - 36px);overflow-y:auto");
+  });
+
+  test("Manage width 1440 only via marker class; focus page 1480", () => {
+    expect(styles).toContain(".cm-root.cm-root--manage{max-width:1440px}");
+    expect(read("../src/admin.tsx")).toContain('className="cm-root cm-root--manage"');
+    expect(layout).toContain(".cm--focus { padding-top: 28px; max-width: 1480px; }");
+    expect(page("manage.astro")).toContain("max-width: 1440px");
+    expect(styles).toContain(".cm-root--manage .cm-form-grid{max-width:880px}");
+  });
+
+  test("stats five columns, labels wrap; row titles clamp to two lines", () => {
+    expect(styles).toContain(".cm-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))");
+    expect(styles).not.toContain("white-space:nowrap;overflow:hidden;text-overflow:ellipsis}");
+    expect(styles).toContain("-webkit-line-clamp:2");
+    expect(read("../src/admin/ui.tsx")).toContain('className="cm-row-title-text"');
+  });
+
+  test("hidden content shows five first, then show-all + pager", () => {
+    const overview = read("../src/admin/OverviewTab.tsx");
+    expect(overview).toContain("hidden?.items.slice(0, 5)");
+    expect(overview).toContain("Show all ({hidden.total})");
+    expect(overview).toContain("hidden.pages > 1");
+    expect(overview).toContain("loadHidden(hidden.page + 1)");
+  });
+});

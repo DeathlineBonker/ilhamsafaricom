@@ -119,7 +119,7 @@ export function Row({
       <div className="cm-row-main">
         <div className="cm-row-title">
           {draggable && <span className="cm-drag-handle" title="Drag to reorder" aria-hidden="true" onPointerDown={onHandlePointerDown}>⠿</span>}
-          <span>{title}</span>
+          <span className="cm-row-title-text">{title}</span>
           {badges}
         </div>
         {meta && <div className="cm-row-meta">{meta}</div>}

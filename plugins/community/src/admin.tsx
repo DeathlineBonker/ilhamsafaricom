@@ -145,7 +145,7 @@ export function CommunityAdmin(props: {
     id === "overview" ? (props.pendingModeration ?? 0)
     : id === "quests" ? (props.pendingQuests ?? 0) : 0;
   return (
-    <div className="cm-root">
+    <div className="cm-root cm-root--manage">
       <style>{css}</style>
       {dialog}
       <header className="cm-manage-head">
