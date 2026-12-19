@@ -6,7 +6,23 @@
 // Short labels only — long explanations stay visible text.
 // Hover + keyboard focus, ~400ms delay, Escape/scroll/click close,
 // never covering the control it names.
+//
+// A modal <dialog> lives in the browser top layer, above every
+// body child whatever its z-index — a body-mounted tip is painted
+// BEHIND the dialog, so attach/send/like inside post/composer
+// dialogs never showed while the bell (outside) did. The one tip
+// element therefore moves into the trigger's closest open dialog
+// on show, and back to body for triggers outside any dialog.
+// Position stays fixed in viewport coordinates either way.
 export const TOOLTIP_DELAY_MS = 400;
+
+/** Host the tip must live in to paint above its trigger: the
+ *  closest open dialog, or null (caller uses document.body). */
+export function tooltipHostFor(
+  trigger: { closest: (selector: string) => Element | null },
+): Element | null {
+  return trigger.closest("dialog[open]");
+}
 
 const SELECTOR = "[data-tooltip], [data-share-btn][aria-label]";
 
@@ -56,8 +72,14 @@ export function installTooltips(): void {
     const text = el.dataset.tooltip || el.getAttribute("aria-label") || "";
     if (!text || !el.isConnected) return;
     current = el;
+    const host = tooltipHostFor(el) ?? document.body;
+    if (tip.parentElement !== host) host.appendChild(tip);
     tip.textContent = text;
     tip.hidden = false;
+    // Measure at natural width: a tip left near the right edge by
+    // the previous trigger would shrink-to-fit the remaining space.
+    tip.style.left = "0px";
+    tip.style.top = "0px";
     const pos = tooltipPosition(
       el.getBoundingClientRect(),
       { width: tip.offsetWidth, height: tip.offsetHeight },

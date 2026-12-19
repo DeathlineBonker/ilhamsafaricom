@@ -1,7 +1,7 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
-import { clampMenuPosition } from "../src/menu-position";
-import { TOOLTIP_DELAY_MS, tooltipPosition } from "../src/tooltip";
+import { clampMenuPosition, placeMenu } from "../src/menu-position";
+import { TOOLTIP_DELAY_MS, tooltipHostFor, tooltipPosition } from "../src/tooltip";
 
 const vp = { width: 1280, height: 800 };
 const menu = { width: 190, height: 300 };
@@ -93,5 +93,114 @@ describe("tooltipPosition (one tooltip system)", () => {
       expect(pos.left).toBeGreaterThanOrEqual(0);
       expect(pos.left + tip.width).toBeLessThanOrEqual(vp.width);
     }
+  });
+});
+
+describe("clampMenuPosition inside a dialog (Batch A fix)", () => {
+  // Post dialog on desktop: narrower than the viewport, clips at
+  // its own right edge. Viewport-only clamping let labels run past
+  // that edge; dialog bounds must win.
+  const dialog = { left: 100, right: 700, top: 0, bottom: 800 };
+
+  test("start-aligned menu never crosses the dialog's right edge", () => {
+    const trigger = { left: 600, right: 644, top: 100, bottom: 144 };
+    const pos = clampMenuPosition(trigger, menu, vp, "start", 6, 12, dialog);
+    expect(pos.left + menu.width).toBeLessThanOrEqual(dialog.right - 12);
+    // Without bounds the same menu fits the viewport and overflows
+    // the dialog — the exact clipped-label bug.
+    const unbounded = clampMenuPosition(trigger, menu, vp, "start");
+    expect(unbounded.left + menu.width).toBeGreaterThan(dialog.right);
+  });
+
+  test("end-aligned menu at the dialog edge shifts left, labels whole", () => {
+    const trigger = { left: 652, right: 696, top: 100, bottom: 144 };
+    const pos = clampMenuPosition(trigger, menu, vp, "end", 6, 12, dialog);
+    expect(pos.left + menu.width).toBe(dialog.right - 12);
+  });
+
+  test("menu never crosses the dialog's left edge either", () => {
+    const trigger = { left: 104, right: 148, top: 100, bottom: 144 };
+    const pos = clampMenuPosition(trigger, menu, vp, "start", 6, 12, dialog);
+    expect(pos.left).toBeGreaterThanOrEqual(dialog.left + 12);
+  });
+
+  test("full-width phone dialog behaves like the viewport clamp", () => {
+    const phone = { left: 0, right: 360, top: 0, bottom: 640 };
+    const trigger = { left: 300, right: 344, top: 100, bottom: 144 };
+    const pos = clampMenuPosition(
+      trigger, { width: 190, height: 160 }, { width: 360, height: 640 },
+      "end", 6, 12, phone,
+    );
+    expect(pos.left + 190).toBe(trigger.right);
+  });
+});
+
+describe("placeMenu re-measures one frame after opening", () => {
+  test("popover that grows after first measure is re-placed inside the dialog", () => {
+    const g = globalThis as unknown as Record<string, unknown>;
+    const prevWindow = g.window;
+    const prevRaf = g.requestAnimationFrame;
+    let raf: (() => void) | null = null;
+    g.window = { innerWidth: 1280, innerHeight: 800 };
+    g.requestAnimationFrame = (cb: () => void) => { raf = cb; return 1; };
+    try {
+      let width = 150;
+      const menuEl = {
+        style: {} as Record<string, string>,
+        isConnected: true,
+        get offsetWidth() { return width; },
+        get offsetHeight() { return 160; },
+      };
+      const dialogEl = {
+        getBoundingClientRect: () => ({ left: 100, right: 700, top: 0, bottom: 800 }),
+      };
+      const trigger = {
+        getBoundingClientRect: () => ({ left: 640, right: 684, top: 100, bottom: 144 }),
+        closest: (s: string) => (s === "dialog[open]" ? dialogEl : null),
+      };
+      placeMenu(
+        trigger as unknown as HTMLElement,
+        menuEl as unknown as HTMLElement,
+        "end",
+      );
+      // First measure: end-aligned to the trigger's right edge.
+      expect(menuEl.style.left).toBe("534px");
+      // CSS/fonts settle and the popover reaches its real width;
+      // the next frame must re-place it, right edge still aligned
+      // and inside the dialog, not drifting past it.
+      width = 210;
+      raf!();
+      expect(menuEl.style.left).toBe("474px");
+      expect(474 + width).toBeLessThanOrEqual(700 - 12);
+    } finally {
+      g.window = prevWindow;
+      g.requestAnimationFrame = prevRaf;
+    }
+  });
+});
+
+describe("tooltipHostFor (tip joins the dialog top layer)", () => {
+  test("trigger inside an open dialog hosts the tip in that dialog", () => {
+    const dialog = { tagName: "DIALOG" } as unknown as Element;
+    const trigger = {
+      closest: (s: string) => (s === "dialog[open]" ? dialog : null),
+    };
+    expect(tooltipHostFor(trigger)).toBe(dialog);
+  });
+
+  test("trigger outside any dialog falls back to body (null host)", () => {
+    const trigger = { closest: (_s: string) => null };
+    expect(tooltipHostFor(trigger)).toBeNull();
+  });
+
+  test("a closed dialog does not host the tip", () => {
+    // closest("dialog[open]") skips closed dialogs by selector;
+    // the helper must ask for open ones only.
+    const asked: string[] = [];
+    const trigger = {
+      closest: (s: string) => { asked.push(s); return null; },
+    };
+    expect(tooltipHostFor(trigger)).toBeNull();
+    expect(asked).toEqual(["dialog[open]"]);
   });
 });
