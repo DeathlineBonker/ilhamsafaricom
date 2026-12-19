@@ -62,34 +62,18 @@ export async function apiJson<T>(
   }
 }
 
-/** One sign-out, both doors (Henry's rule): member (Better Auth)
- *  session first when this page was rendered with one, then the team
- *  (EmDash) session. Throws on any real failure so the caller stays
- *  on the page and says "you may still be signed in" — never a
- *  redirect that pretends. 401/403 = that door was already closed.
- *  Retry is safe: signing out a closed door succeeds. */
-export async function signOutBothDoors(opts: {
+/** Community sign-out closes the Better Auth session only
+ *  (Henry, 2026-12-19: two doors fully separate). EmDash CMS
+ *  sign-out lives in the CMS admin. Throws on real failure. */
+export async function signOutMemberDoor(opts: {
   memberSession: boolean;
   fetchFn?: typeof fetch;
 }): Promise<void> {
   const doFetch = opts.fetchFn ?? ((p: string, i: ApiInit) => apiFetch(p, i));
-  const closed = (res: Response) => res.ok || res.status === 401 || res.status === 403;
-  // Both doors are attempted even if the first fails — close what
-  // can be closed, then report honestly if either stayed open.
-  let failed = false;
-  // Always attempt the member door: sign-out with no member session
-  // succeeds, and a viewer that failed to render must not leave the
-  // member session alive behind a "signed out" redirect.
   void opts.memberSession;
-  try {
-    if (!closed(await doFetch("/api/auth/sign-out", { method: "POST", body: "{}" })))
-      failed = true;
-  } catch { failed = true; }
-  try {
-    if (!closed(await doFetch("/_emdash/api/auth/logout?redirect=/", { method: "POST" })))
-      failed = true;
-  } catch { failed = true; }
-  if (failed) throw new Error("sign-out incomplete — you may still be signed in");
+  const res = await doFetch("/api/auth/sign-out", { method: "POST", body: "{}" });
+  if (!(res.ok || res.status === 401 || res.status === 403))
+    throw new Error("sign-out incomplete — you may still be signed in");
 }
 
 // --- Server side: the same envelope + the one CSRF guard. ---

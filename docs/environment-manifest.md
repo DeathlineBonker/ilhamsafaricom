@@ -88,8 +88,9 @@ Per environment, once, when copying the system:
    §2 secret filled. Production environment protection rules are the
    owner's choice.
 5. **First owner**: a fresh deployment has no community owner. The
-   first EmDash admin who signs in to the community claims ownership
-   through the link ceremony in Manage. No email or name is in code.
+   first member who signs in (Better Auth) claims ownership; after
+   that, owner moves only by transfer in Manage. Team roles are
+   granted by the owner in Manage → Members. No email/name in code.
 
 ## 6. Bootstrap data (declared, idempotent, applied by workflow)
 

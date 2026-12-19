@@ -1649,7 +1649,7 @@ const wordmarkLength = [...siteTitle].length;
 	
 <script>
   import { clearIntentCookiesClient } from "../../plugins/community/src/intent";
-  import { signOutBothDoors } from "../lib/api";
+  import { signOutMemberDoor } from "../lib/api";
   // One sign-out implementation (Kontrak G, src/lib/api.ts): closes
   // both doors, only leaves when both confirm; failure stays and
   // says so. Intent cookies cleared server-side + swept here.
@@ -1657,7 +1657,7 @@ const wordmarkLength = [...siteTitle].length;
     e.preventDefault();
     const form = e.currentTarget as HTMLFormElement;
     try {
-      await signOutBothDoors({ memberSession: form.dataset.memberSession === "1" });
+      await signOutMemberDoor({ memberSession: form.dataset.memberSession === "1" });
       clearIntentCookiesClient();
       location.href = "/";
     } catch {

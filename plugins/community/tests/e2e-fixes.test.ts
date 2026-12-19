@@ -17,10 +17,10 @@ describe("E2E fixes", () => {
   });
   test("owner receives staff alerts; checkout proof status copy", () => {
     const email = readFileSync(new URL("../src/email.ts", import.meta.url), "utf8");
-    // Kontrak D: staff-alert recipients come from the LIVE EmDash
-    // role roster plus the explicit owner (who may hold no staff
-    // role) — never the staff_role mirror, never a JOIN into core.
-    expect(email).toContain("liveStaffPersonIds(db)");
+    // Identity cleanup: staff-alert recipients come from the
+    // membership role roster plus the explicit owner — never an
+    // EmDash roster, never a JOIN into core.
+    expect(email).toContain("membershipStaffPersonIds(db)");
     expect(email).toContain("currentOwnerId(db)");
     expect(email).toContain("ids.add(ownerId)");
     expect(email).not.toContain("m.user_id = c.owner_user_id");

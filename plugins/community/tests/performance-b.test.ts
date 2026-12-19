@@ -12,7 +12,7 @@ import {
   __resetSchemaReadyForTests, ensureSchema, type D1DatabaseLike,
 } from "../src/schema";
 import { viewerBundle } from "../src/store";
-import { resolvePerson } from "../src/identity";
+import { resolveBetterAuthPerson } from "../src/identity";
 import { listResources, planBenefits } from "../src/resources";
 import { levelDistribution } from "../src/gamification";
 
@@ -91,36 +91,36 @@ describe("viewer bundle: one statement, snapshot-agreeing fields", () => {
 });
 
 describe("identity resolve: one joined query", () => {
-  test("BA-only member resolves in 1 statement; trusted staff in 2", async () => {
+  test("editor membership stamped with BA id resolves in 1 statement", async () => {
     const { raw } = await freshDb();
-    raw.query("INSERT INTO users (id, email, name, role, disabled) VALUES ('ed1', 's@example.com', 'S', 40, NULL)").run();
-    raw.query(`INSERT INTO community_identity_links
-      (person_id, provider, provider_user_id, email_at_link, link_method, created_at)
-      VALUES ('person1', 'better-auth', 'ba1', 's@example.com', 'both-sessions', ?),
-             ('person1', 'emdash', 'ed1', 's@example.com', 'both-sessions', ?)`)
-      .run(now(), now());
+    raw.query(`INSERT INTO community_memberships
+      (id, community_id, user_id, email, status, joined_at, role, ba_user_id)
+      VALUES ('sdq:person1', 'sdq', 'person1', 's@example.com', 'active', ?, 'editor', 'ba1')`)
+      .run(now());
     const counter = { prepares: 0, writes: 0 };
-    const person = await resolvePerson(
-      { baUser: { id: "ba1", email: "s@example.com", name: "S" } },
+    const person = await resolveBetterAuthPerson(
+      { id: "ba1", email: "s@example.com", name: "S", emailVerified: true },
       d1(raw, counter));
-    // Joined link query + by-id staff role read (A0: no JOIN users).
-    expect(counter.prepares).toBe(2);
-    expect(person?.personId).toBe("person1");
-    expect(person?.staff).toEqual({ emdashUserId: "ed1", role: 40 });
-    expect(person?.effectiveRole).toBe(40);
+    expect(counter.prepares).toBe(1);
+    expect(counter.writes).toBe(0);
+    expect(person.personId).toBe("person1");
+    expect(person.staff).toEqual({ role: 40 });
+    expect(person.effectiveRole).toBe(40);
   });
-  test("verified-email link never elevates staff", async () => {
+  test("EmDash admin row never elevates a plain membership", async () => {
     const { raw } = await freshDb();
+    // Same email is an EmDash admin — the CMS door grants no
+    // community rights; membership role 'member' decides.
     raw.query("INSERT INTO users (id, email, name, role, disabled) VALUES ('ed1', 's@example.com', 'S', 50, NULL)").run();
-    raw.query(`INSERT INTO community_identity_links
-      (person_id, provider, provider_user_id, email_at_link, link_method, created_at)
-      VALUES ('person1', 'better-auth', 'ba1', 's@example.com', 'verified-email', ?),
-             ('person1', 'emdash', 'ed1', 's@example.com', 'verified-email', ?)`)
-      .run(now(), now());
-    const person = await resolvePerson(
-      { baUser: { id: "ba1", email: "s@example.com" } }, d1(raw));
-    expect(person?.staff).toBeNull();
-    expect(person?.effectiveRole).toBe(10);
+    raw.query(`INSERT INTO community_memberships
+      (id, community_id, user_id, email, status, joined_at, role, ba_user_id)
+      VALUES ('sdq:person1', 'sdq', 'person1', 's@example.com', 'active', ?, 'member', 'ba1')`)
+      .run(now());
+    const person = await resolveBetterAuthPerson(
+      { id: "ba1", email: "s@example.com", emailVerified: true }, d1(raw));
+    expect(person.personId).toBe("person1");
+    expect(person.staff).toBeNull();
+    expect(person.effectiveRole).toBe(10);
   });
 });
 

@@ -1,6 +1,5 @@
-// MCP guard: the one place caller identity, membership gates, and
-// sensitive-field filtering for MCP tools live. Identity comes only from
-// ctx.user (resolved by the EmDash host); never from tool input.
+// MCP guard: caller gates + sensitive-field filtering for the
+// personal-token door. Identity comes only from the token.
 // No auto-join: calling a read tool never creates a membership.
 import { ADMIN_ROLE, COMMUNITY_ID, COMMUNITY_PATH, COMMUNITY_SLUG } from "../constants";
 import { canRoleNumber, isOwnerPerson, type Capability } from "../capability";
@@ -10,7 +9,6 @@ import {
   type LessonRow, type ModuleRow, type PostRow, type CommentRow,
 } from "../rules";
 import { currentOwnerId, getCommunityBySlug, getDb, membershipStatus } from "../store";
-import { personIdForEmDash, provisionExistingEmDashLinks } from "../identity";
 import type { D1DatabaseLike } from "../schema";
 import { parsePortableText, type PortableText } from "../portable";
 import { gateContext, type GateContext } from "../tiers";
@@ -62,83 +60,20 @@ export function isLessonVideoUrl(value: string): boolean {
 }
 
 export interface Caller {
-  /** Canonical person_id. Kept as `userId` for every existing domain
-   *  touch (membership, gate, confirmations, author checks): the
-   *  domain keys on person_id, and existing people have
-   *  person_id = EmDash id, so values are unchanged for them. */
+  /** Person id = membership.user_id, the domain key. */
   userId: string;
   personId: string;
-  /** The EmDash door id the host authenticated (ctx.user.id). */
-  emdashUserId: string;
-  /** Effective numeric role for legacy domain checks: host role on
-   *  the EmDash door, trusted-link live role (else Subscriber) on
-   *  the community-token door; the explicit owner person always
-   *  carries ADMIN_ROLE here because capability "owner" outranks
-   *  every numeric row and domain checks (pin, post) read the
-   *  number. Capability answers still come from capability.ts. */
+  /** Membership role number; owner carries ADMIN_ROLE. */
   role: number;
   staff: boolean;
   /** Assigned moderator categories ('' = global), [] when none. */
   moderatorCategories?: string[];
-  /** Which MCP door authenticated this caller. */
-  door?: "emdash" | "community-token";
+  door?: "community-token";
   community: Community;
   /** Membership status row: active | banned | left | removed | null. */
   status: string | null;
   activeMember: boolean;
   gate: GateContext;
-}
-
-/** Identity half of resolveCaller, split out so tests can drive it
- *  against a fixture database (person != emdash != ba). Maps the
- *  EmDash door id to person_id through community_identity_links,
- *  provisioning existing memberships/owner on first call (this is
- *  what maps any existing staff account). An unlinked STAFF caller with
- *  no membership fails closed with a named error — never a silent
- *  fallback identity (audit §0.3). An unlinked member keeps the
- *  legacy person_id = EmDash id. */
-export async function resolveCallerIdentity(input: {
-  emdashUserId: string;
-  role: number;
-  community: Community;
-  db: D1DatabaseLike;
-  membershipStatusFn?: typeof membershipStatus;
-  gateContextFn?: typeof gateContext;
-}): Promise<Caller> {
-  const { emdashUserId, role, community, db } = input;
-  let personId = await personIdForEmDash(emdashUserId, db);
-  if (!personId) {
-    await provisionExistingEmDashLinks(db);
-    personId = await personIdForEmDash(emdashUserId, db);
-  }
-  if (!personId) {
-    // Staff+ set = gate.view row (owner/admin/editor/staff).
-    if (canRoleNumber(role, "gate.view"))
-      fail("IDENTITY_NOT_LINKED",
-        "This staff account has no linked community identity. " +
-        "Ask the community owner to link it before using MCP tools.");
-    personId = emdashUserId;
-  }
-  const [status, gate, moderatorCategories] = await Promise.all([
-    (input.membershipStatusFn ?? membershipStatus)(community.id, personId!, db),
-    (input.gateContextFn ?? gateContext)(personId!),
-    moderatorCategoriesFor(personId!, db),
-  ]);
-  const owner = isOwnerPerson(personId, community.owner_user_id);
-  const staff = canRoleNumber(role, "gate.view", { isOwner: owner });
-  return {
-    userId: personId!,
-    personId: personId!,
-    emdashUserId,
-    role: owner ? Math.max(role, ADMIN_ROLE) : role,
-    staff,
-    moderatorCategories,
-    door: "emdash",
-    community,
-    status,
-    activeMember: status === "active" || staff,
-    gate,
-  };
 }
 
 /** Assigned moderator categories for a person ('' = global).
@@ -153,23 +88,6 @@ export async function moderatorCategoriesFor(
     ).bind(COMMUNITY_ID, personId).all<{ category_id: string }>();
     return (rows.results ?? []).map((r) => r.category_id);
   } catch { return []; }
-}
-
-/** Resolve the caller from ctx.user only. Host role is the authority
- *  truth; no mirror raises it (a downgraded host role must
- *  lose staff/admin immediately).
- *  Identity comes only from the host; never from tool input. */
-export async function resolveCaller(ctx: any): Promise<Caller> {
-  const user = ctx?.user;
-  if (!user?.id) fail("UNAUTHENTICATED", `Sign in required: ${COMMUNITY_PATH}/sign-in`);
-  const community = await getCommunityBySlug(COMMUNITY_SLUG);
-  if (!community) fail("NOT_FOUND", "Community not found.");
-  return resolveCallerIdentity({
-    emdashUserId: String(user.id),
-    role: Number(user.role ?? 0) || 0,
-    community: community!,
-    db: await getDb(),
-  });
 }
 
 /** Feed/search read gate (canReadPublic): banned/left read nothing. */
@@ -192,7 +110,7 @@ export function assertCanReadInside(c: Caller): void {
 /** Active-member gate for member-only reads (notifications, quests...). */
 export function assertActiveMemberCaller(c: Caller): void {
   if (!c.activeMember)
-    fail("FORBIDDEN", "Your membership is not active.");
+    fail("FORBIDDEN", `Sign in required: ${COMMUNITY_PATH}/sign-in`);
 }
 
 /** Capability answer for a caller, from the ONE table. Owner is the
@@ -207,10 +125,8 @@ export function callerCan(
   });
 }
 
-/** Staff gate for Stage 2 write tools. This handler check is the
- *  authority (Stage 5 host route floor is content:read; the numeric
- *  host role cannot express moderator/owner identity).
- *  Staff+ set = gate.view row, owner identity included. */
+/** Staff gate for write tools. Staff+ set = gate.view row,
+ *  owner identity included. */
 export function assertStaffCaller(c: Caller): void {
   if (!callerCan(c, "gate.view"))
     fail("FORBIDDEN", "Staff only.");
@@ -384,27 +300,11 @@ export async function claimClassroomConfirmation(
   return { summary: row!.summary };
 }
 
-// ---------- Token-scope defense (known host gap) ----------
-// Host finding (EmDash mcp route + PluginRouteRegistry, verified in
-// node_modules/emdash dist): a plugin MCP tool call is gated only by
-// the mcp:tools:community token scope plus hasPermission(role) for the
-// route permission. The token's content scopes are NOT checked, so a
-// token consented for content:read + mcp:tools:community can call a
-// write tool whenever the user's role passes the route permission.
-// The route ctx handed to this plugin ({ user, input, request,
-// requestMeta, ui, ...host context }) does not expose tokenScopes, so
-// we cannot distinguish a read-only token from a write token today.
-// Defense: if a future host exposes scopes on ctx (any of the shapes
-// below), write handlers require a write scope; while scopes are not
-// exposed this is a no-op so the owner flow keeps working. Handler
-// capability checks are the enforced authority (Stage 5 lowered
-// the host route floor to content:read).
-// Kontrak H §3d, stated plainly: host read-only scope is NOT
-// enforced today; compensation is the connected person's own role
-// (never an owner default) until the host exposes token scopes.
-// Stage 5: the community-token door DOES expose scopes
-// (community:read/write) and this check enforces them there; a
-// read-scoped personal token cannot write even for the owner.
+// ---------- Token-scope defense ----------
+// Community MCP is personal-token only (no EmDash host door). The
+// endpoint always supplies community:read|write; a read-scoped
+// token can never write, even for the owner. Handler capability
+// checks decide member vs staff vs owner.
 export function tokenScopesFromCtx(ctx: any): string[] | null {
   const raw = ctx?.tokenScopes ?? ctx?.scopes ?? ctx?.auth?.scopes
     ?? ctx?.token?.scopes ?? ctx?.user?.scopes;
@@ -417,27 +317,13 @@ export function tokenScopesFromCtx(ctx: any): string[] | null {
   return null;
 }
 
-/** Require a write-capable token scope when scopes are exposed.
- *  Community personal tokens carry community:read / community:write
- *  (Stage 5 door): community:write satisfies every level because
- *  the handler capability check — not the token scope — decides
- *  member vs staff vs owner; a read token can never write.
- *  Host tokens: member/staff writes need content:write,
- *  owner-sensitive writes an admin-class scope. "admin" both. */
-export function assertWriteScope(ctx: any, level: "member" | "staff" | "owner"): void {
+/** Require community:write when scopes are exposed. */
+export function assertWriteScope(ctx: any, _level: "member" | "staff" | "owner"): void {
   const scopes = tokenScopesFromCtx(ctx);
-  if (!scopes) return; // not exposed by host: see gap note above
+  if (!scopes) return;
   if (scopes.includes("community:write")) return;
-  // Only scopes a host token can actually hold (VALID_SCOPES):
-  // content:write (Contributor+) for member/staff writes,
-  // settings:manage/admin (Admin) for owner-sensitive writes.
-  // "plugins:manage" is a route permission, never a token scope.
-  const required = level === "owner"
-    ? ["settings:manage", "admin"]
-    : ["content:write", "admin"];
-  if (!required.some((s) => scopes.includes(s)))
-    fail("FORBIDDEN",
-      `This connection is read-only for community writes; reconnect with ${required[0]} scope.`);
+  fail("FORBIDDEN",
+    "This connection is read-only for community writes; reconnect with community:write scope.");
 }
 
 export function gateActor(c: Caller, override = false): GateActor {

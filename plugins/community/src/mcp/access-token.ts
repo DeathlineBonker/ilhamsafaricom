@@ -29,7 +29,7 @@ import type { D1DatabaseLike } from "../schema";
 import { getCommunityBySlug, getDb, membershipStatus } from "../store";
 import type { Community } from "../rules";
 import { gateContext } from "../tiers";
-import { liveEmDashRoleForPerson } from "../identity";
+import { membershipRoleNumber } from "../identity";
 import { fail, moderatorCategoriesFor, type Caller } from "./guard";
 
 export type McpTokenScope = "read" | "write";
@@ -143,45 +143,18 @@ export async function revokeMcpToken(
   return !!res.meta?.changes;
 }
 
-/** Trusted staff role for a person, identity.ts rule: an EmDash
- *  link plus a both-sessions / owner-approved link on the person,
- *  role read live from EmDash users (disable/demote applies at
- *  once). Anything else — verified email, provisioning, a Better
- *  Auth session alone — is a member, never staff. */
-export async function trustedStaffRoleForPerson(
+/** Staff role from the membership row (owner/admin/editor/staff
+ *  live in the community now; no EmDash door involved). */
+export async function membershipStaffRoleForPerson(
   personId: string, db: D1DatabaseLike,
-): Promise<{ emdashUserId: string; role: number } | null> {
-  try {
-    const link = await databaseLink(personId, db);
-    if (!link) return null;
-    // Live role through the identity seam (A0: the named by-id
-    // core read lives in identity.ts only).
-    const role = await liveEmDashRoleForPerson(personId, db);
-    return role !== null && canRoleNumber(role, "gate.view")
-      ? { emdashUserId: link.emdashUserId, role } : null;
-  } catch { return null; }
+): Promise<{ role: number } | null> {
+  const role = await membershipRoleNumber(personId, db);
+  return role !== null && canRoleNumber(role, "gate.view") ? { role } : null;
 }
 
-async function databaseLink(
-  personId: string, db: D1DatabaseLike,
-): Promise<{ emdashUserId: string } | null> {
-  const row = await db.prepare(
-    `SELECT el.provider_user_id AS emdash_id,
-            EXISTS (SELECT 1 FROM community_identity_links t
-                     WHERE t.person_id = ?
-                       AND t.link_method IN ('both-sessions', 'owner-approved'))
-              AS trusted
-       FROM community_identity_links el
-      WHERE el.person_id = ? AND el.provider = 'emdash' LIMIT 1`,
-  ).bind(personId, personId)
-    .first<{ emdash_id: string; trusted: number }>();
-  return row?.trusted ? { emdashUserId: row.emdash_id } : null;
-}
-
-/** Caller for a person on the community-token door. Role: owner
- *  person = ADMIN_ROLE (capability owner), trusted staff = live
- *  EmDash role, everyone else = Subscriber (member; moderator
- *  authority rides moderatorCategories, not the number). */
+/** Caller on the personal-token door. Role from membership:
+ *  owner = ADMIN_ROLE, staff/editor/admin as stamped, everyone
+ *  else Subscriber (moderator rides moderatorCategories). */
 export async function resolveTokenCaller(
   personId: string, db?: D1DatabaseLike,
   deps: {
@@ -196,7 +169,7 @@ export async function resolveTokenCaller(
     membershipStatus(community!.id, personId, database),
     (deps.gateContextFn ?? gateContext)(personId),
     moderatorCategoriesFor(personId, database),
-    trustedStaffRoleForPerson(personId, database),
+    membershipStaffRoleForPerson(personId, database),
   ]);
   const owner = isOwnerPerson(personId, community!.owner_user_id);
   const role = owner ? ADMIN_ROLE : staffLink?.role ?? SUBSCRIBER_ROLE;
@@ -204,7 +177,6 @@ export async function resolveTokenCaller(
   return {
     userId: personId,
     personId,
-    emdashUserId: staffLink?.emdashUserId ?? "",
     role,
     staff,
     moderatorCategories,

@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import {
-  apiFail, apiOk, apiResult, csrfGuard, readEnvelope, signOutBothDoors,
+  apiFail, apiOk, apiResult, csrfGuard, readEnvelope, signOutMemberDoor,
 } from "../../../src/lib/api";
 
 const ROOT = new URL("../../../", import.meta.url).pathname;
@@ -64,38 +64,47 @@ describe("envelope one shape", () => {
   });
 });
 
-describe("sign-out closes both doors, honest on failure", () => {
+describe("sign-out closes the member door only, honest on failure", () => {
   const fake = (statuses: Record<string, number>, calls: string[]) =>
     (async (path: string) => {
       calls.push(path);
       return new Response(null, { status: statuses[path] ?? 200 });
     }) as typeof fetch;
-  test("member + team both called, in order", async () => {
+  test("only /api/auth/sign-out called; EmDash logout NOT called", async () => {
     const calls: string[] = [];
-    await signOutBothDoors({ memberSession: true, fetchFn: fake({}, calls) });
-    expect(calls).toEqual(["/api/auth/sign-out", "/_emdash/api/auth/logout?redirect=/"]);
+    await signOutMemberDoor({ memberSession: true, fetchFn: fake({}, calls) });
+    expect(calls).toEqual(["/api/auth/sign-out"]);
+    expect(calls).not.toContain("/_emdash/api/auth/logout?redirect=/");
   });
-  test("no member session: both doors attempted; 401 = already closed", async () => {
+  test("no member session: member door still attempted; 401 = already closed", async () => {
     const calls: string[] = [];
-    await signOutBothDoors({
+    await signOutMemberDoor({
       memberSession: false,
-      fetchFn: fake({ "/api/auth/sign-out": 401, "/_emdash/api/auth/logout?redirect=/": 401 }, calls),
+      fetchFn: fake({ "/api/auth/sign-out": 401 }, calls),
     });
-    expect(calls).toEqual(["/api/auth/sign-out", "/_emdash/api/auth/logout?redirect=/"]);
+    expect(calls).toEqual(["/api/auth/sign-out"]);
   });
-  test("member failure still attempts team, then throws (no fake redirect)", async () => {
+  test("403 = already closed, not failure", async () => {
     const calls: string[] = [];
-    await expect(signOutBothDoors({
+    await signOutMemberDoor({
+      memberSession: true,
+      fetchFn: fake({ "/api/auth/sign-out": 403 }, calls),
+    });
+    expect(calls).toEqual(["/api/auth/sign-out"]);
+  });
+  test("member failure throws (no fake redirect), EmDash untouched", async () => {
+    const calls: string[] = [];
+    await expect(signOutMemberDoor({
       memberSession: true,
       fetchFn: fake({ "/api/auth/sign-out": 500 }, calls),
     })).rejects.toThrow("may still be signed in");
-    expect(calls.length).toBe(2);
+    expect(calls).toEqual(["/api/auth/sign-out"]);
   });
-  test("network failure throws", async () => {
-    await expect(signOutBothDoors({
+  test("network failure propagates (no fake signed-out)", async () => {
+    await expect(signOutMemberDoor({
       memberSession: true,
       fetchFn: (async () => { throw new Error("offline"); }) as typeof fetch,
-    })).rejects.toThrow("may still be signed in");
+    })).rejects.toThrow("offline");
   });
 });
 
@@ -133,7 +142,6 @@ describe("inventory: fetch/CSRF/locals.user only in declared owners", () => {
     // EmDash doors. Any new reader must be classified here first.
     const declared = [
       "src/components/PageView.astro",
-      "src/lib/identity.ts",
       "src/pages/api/connected-apps.ts",
       "src/pages/api/mailketing-settings.ts",
       "src/pages/community/[slug]/sign-in.astro",
@@ -159,7 +167,7 @@ describe("inventory: fetch/CSRF/locals.user only in declared owners", () => {
   test("sign-out: layouts call the one implementation, never the endpoints", () => {
     for (const rel of ["src/layouts/Base.astro", "src/layouts/CommunityLayout.astro"]) {
       const f = files.find((x) => x.rel === rel)!;
-      expect(f.code, rel).toContain("signOutBothDoors");
+      expect(f.code, rel).toContain("signOutMemberDoor");
       expect(f.code, rel).not.toContain("/api/auth/sign-out");
       expect(f.code, rel).not.toContain("/_emdash/api/auth/logout");
     }

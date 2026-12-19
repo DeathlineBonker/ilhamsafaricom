@@ -2,7 +2,7 @@
 // route, and plugin moderation routes call these functions only.
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import { canRoleNumber } from "./capability";
-import { liveStaffPersonIds } from "./identity";
+import { membershipStaffPersonIds } from "./identity";
 import { bodyExcerpt, normalizeRichBody } from "./portable";
 import {
   actionLevelAllowed,
@@ -597,7 +597,7 @@ async function mentionRecipients(
   const db = await getDb();
   const [ownerId, liveStaff] = await Promise.all([
     currentOwnerId().catch(() => null),
-    liveStaffPersonIds(db).catch(() => [] as string[]),
+    membershipStaffPersonIds(db).catch(() => [] as string[]),
   ]);
   const liveSet = new Set(liveStaff);
   const candidates = memberIds.filter((id) => liveSet.has(id));

@@ -57,11 +57,20 @@ describe("inconsistency contract (C2/C3)", () => {
   test("zero raw role comparisons outside constants predicates (D2)", () => {
     // Capability table (capability.ts) + ActorContext predicates
     // (admin-team) + staffRoleSql/adminRoleSql are the only owners.
-    // Two site API routes keep a local EmDash-admin constant (not a
-    // community role): connected-apps/mailketing-settings.
+    // Two doors, fully separate (Henry 2026-12-19): the community
+    // role lives on the membership (member|staff|editor|admin;
+    // owner = owner_user_id) and Better Auth is the only community
+    // door — no bridge/ceremony reads a live EmDash role at
+    // runtime. Two named exceptions, neither a community role
+    // check: schema.ts, whose v42 migration copies the legacy
+    // EmDash numeric role into membership.role once, in SQL where
+    // the capability table cannot run (same migration-owner
+    // exemption as D6 below); and two site API routes keeping a
+    // local EmDash-admin constant: connected-apps/
+    // mailketing-settings.
     const pat = /\b(?:role|staff_role|staffRole)\b[^\n]{0,16}?(?:>=|<)\s*(?:10|20|50)\b/;
     const offenders = [
-      ...files.filter((f) => f.rel !== "constants.ts" && pat.test(f.text)).map((f) => f.rel),
+      ...files.filter((f) => !["constants.ts", "schema.ts"].includes(f.rel) && pat.test(f.text)).map((f) => f.rel),
       ...siteFiles
         .filter((f) => !["pages/api/connected-apps.ts", "pages/api/mailketing-settings.ts"].includes(f.rel))
         .filter((f) => pat.test(f.text)).map((f) => `src/${f.rel}`),

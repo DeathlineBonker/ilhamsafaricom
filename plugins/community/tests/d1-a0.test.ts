@@ -9,6 +9,7 @@ import { RETENTION_BATCH, RETENTION_DAYS, retentionCutoff } from "../src/retenti
  * cheap and the single thread healthy:
  *  - DB access only through the two getDb() doors (seam)
  *  - no JOIN into EmDash core tables from community/payment
+ *    (sole exception: schema.ts v42 one-time identity copy)
  *  - hot-path query-site ceilings (budget: raising one needs a reason)
  *  - retention numbers + bounded batches + ledgers untouched
  *  - email inbox DDL exists in the repo (fresh DB must ingest)
@@ -38,25 +39,18 @@ describe("A0 seam: two getDb doors only", () => {
   test("no JOIN/FROM into EmDash core tables", () => {
     for (const f of [...tsFiles("plugins/community/src"), ...tsFiles("plugins/payment/src")]) {
       const src = read(f);
-      // Contract-backed exception (Better Auth §5.4 + Kontrak D):
-      // identity.ts reads EmDash users read-only in exactly four
-      // named places — live role/disabled BY ID (linked staff row +
-      // liveEmDashRoleForPerson), the live staff roster
-      // (liveStaffRoles: users by role, then identity links by
-      // chunked IN), and staff provisioning. Verified email never
-      // looks up EmDash users (Henry 2026-12-17: two user systems,
-      // not mixed). No JOIN into core, no write, no other core
-      // table, nowhere else.
-      if (f === "plugins/community/src/identity.ts") {
-        expect(src.match(/\bFROM\s+users\b/gi) ?? []).toHaveLength(4);
-        // Two by-id reads, one roster read, one provisioning read —
-        // together they account for every FROM users above.
-        expect(src.match(/SELECT role, disabled FROM users WHERE id = \?/g) ?? [])
-          .toHaveLength(2);
-        expect(src).toContain("SELECT id, role FROM users");
-        expect(src).toContain('FROM users WHERE ${staffRoleSql("role")}');
-        expect(src).not.toMatch(/FROM users\s+WHERE[^`]*lower\(email\)/i);
-        expect(src).not.toMatch(/\bJOIN\s+(users|content_entries|_plugin_storage|_emdash\w*)\b/i);
+      // Two doors, fully separate (Henry 2026-12-19): community
+      // identity is Better Auth only, role lives on the membership
+      // (member|staff|editor|admin; owner = owner_user_id), and
+      // identity.ts reads ZERO EmDash core rows — no bridge, no
+      // ceremony, no live EmDash role/roster/provisioning reads.
+      // Sole contract-backed exception: schema.ts, whose v42
+      // migration copies ba_user_id + role once from the dying
+      // identity-link table and the live EmDash role before
+      // dropping the bridge (kontrak refined identity §4). That
+      // copy may read `users` read-only; no other core table, no
+      // write to users, nowhere else — identity.ts included.
+      if (f === "plugins/community/src/schema.ts") {
         expect(src).not.toMatch(/\b(FROM|JOIN)\s+(content_entries|_plugin_storage|_emdash\w*)\b/i);
         expect(src).not.toMatch(/\b(INSERT INTO|UPDATE|DELETE FROM)\s+users\b/i);
         continue;
@@ -103,7 +97,7 @@ describe("A0 retention", () => {
   });
   test("retention indexes in schema v36", () => {
     const schema = read("plugins/community/src/schema.ts");
-    expect(schema).toContain("SCHEMA_VERSION = 41");
+    expect(schema).toContain("SCHEMA_VERSION = 42");
     for (const idx of ["idx_community_outbox_sent", "idx_community_notifications_read",
       "idx_community_admin_log_created", "idx_community_identity_created"])
       expect(schema).toContain(idx);

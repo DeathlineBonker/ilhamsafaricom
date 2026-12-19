@@ -19,7 +19,7 @@ import { z } from "astro/zod";
 import { actorContext, issueSanction, MODERATOR_BAN_MAX_DAYS } from "../admin-team";
 import { can, canRoleNumber, capabilityActorFromLegacy } from "../capability";
 import { formatIdr } from "../constants";
-import { liveEmDashRoleForPerson } from "../identity";
+import { membershipRoleNumber } from "../identity";
 import { broadcastAnnouncement, broadcastBrakeWaitMs } from "../email";
 import { createPost, getPost } from "../feed";
 import { memberDetail, setStatus } from "../members";
@@ -278,7 +278,7 @@ async function assertSensitiveCapability(
       fail("FORBIDDEN", "The community owner cannot be banned or muted.");
     // Team target (LIVE staff role or moderator assignment) is
     // owner-only; no mirror decides (Kontrak D).
-    const liveRole = await liveEmDashRoleForPerson(p.user_id).catch(() => null);
+    const liveRole = await membershipRoleNumber(p.user_id).catch(() => null);
     if (canRoleNumber(liveRole, "gate.view")
       || (target!.moderator_categories?.length ?? 0) > 0)
       fail("FORBIDDEN",

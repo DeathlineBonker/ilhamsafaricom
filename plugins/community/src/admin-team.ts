@@ -5,7 +5,7 @@
 // and can only issue a short, reasoned, reversible ban.
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import { can, canRoleNumber, capabilityActorFromLegacy, isOwnerPerson } from "./capability";
-import { liveEmDashRoleForPerson, liveStaffPersonIds } from "./identity";
+import { membershipRoleNumber, membershipStaffPersonIds } from "./identity";
 import { currentOwnerId, getDb, logAdmin } from "./store";
 import { levelConfigJson } from "./rules";
 import { notify } from "./notifications";
@@ -148,7 +148,7 @@ export async function protectedMemberIds(
 ): Promise<Set<string>> {
   if (a.isOwner || !userIds.length) return new Set();
   const db = await getDb();
-  const staff = new Set(await liveStaffPersonIds(db));
+  const staff = new Set(await membershipStaffPersonIds(db));
   const out = new Set(userIds.filter((id) => staff.has(id)));
   if (!isStaffActor(a)) {
     for (let i = 0; i < userIds.length; i += 50) {
@@ -168,7 +168,7 @@ export async function assertMemberActionAllowed(
   a: ActorContext, userId: string, verb: "ban" | "remove" | "sanction" | "lift a sanction on",
 ): Promise<void> {
   if (a.isOwner) return;
-  const liveRole = await liveEmDashRoleForPerson(userId);
+  const liveRole = await membershipRoleNumber(userId);
   const targetIsTeam = canRoleNumber(liveRole, "gate.view");
   if (isStaffActor(a)) {
     if (targetIsTeam)
@@ -202,21 +202,9 @@ export async function actorContext(
   ]);
   return {
     userId,
-    // Host role is the authority truth (Kontrak D); a stale
-    // mirror kept granting staff/admin after a downgrade. Callers pass the
-    // live effective role.
+    // Membership role number, passed live by callers.
     role,
-    // Owner also when this person's trusted EmDash link IS the
-    // owner id (pre-merge linked accounts): member sign-in alone
-    // must open owner controls, not read Admin.
-    isOwner: isOwnerPerson(userId, ownerId) || (!!ownerId && !!(await db.prepare(
-      `SELECT 1 AS x FROM community_identity_links
-        WHERE person_id = ? AND provider = 'emdash'
-          AND provider_user_id = ?
-          AND link_method IN ('both-sessions','owner-approved') LIMIT 1`,
-    ).bind(userId, ownerId).first().catch(() => null))),
-    // '' is the global-moderator assignment, not a missing value:
-    // a truthy filter silently dropped global moderators.
+    isOwner: isOwnerPerson(userId, ownerId),
     moderatorCategories: (rows.results ?? []).map((r) => r.category_id),
   };
 }

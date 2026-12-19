@@ -9,7 +9,7 @@
 import { z } from "astro/zod";
 import { isSafeUrl } from "../rules";
 import {
-  errorResult, isLessonVideoUrl, isOwnMediaImageUrl, resolveCaller,
+  errorResult, isLessonVideoUrl, isOwnMediaImageUrl, type Caller,
 } from "./guard";
 import {
   memberReadHandlers, staffReadHandlers,
@@ -127,78 +127,10 @@ const DESCRIPTIONS: Record<MemberReadTool, string> = {
     "Get a share URL and title for a post, course, or the community itself. Read-only; nothing is recorded.",
 };
 
-const routeName = (tool: string) => `mcp/${tool}`;
+type Handler = (caller: Caller, input: any, ctx: any) => Promise<unknown>;
 
-type Handler = (
-  caller: Awaited<ReturnType<typeof resolveCaller>>,
-  input: any,
-  ctx: any,
-) => Promise<unknown>;
-
-/** Private routes backing the MCP tools. One thin route per tool. */
-function makeRoutes(
-  handlers: Record<string, Handler>,
-  schemas: Record<string, z.ZodTypeAny>,
-  permissions: Record<string, string>,
-) {
-  const routes: Record<string, unknown> = {};
-  for (const tool of Object.keys(handlers)) {
-    const schema = schemas[tool];
-    const handler = handlers[tool];
-    routes[routeName(tool)] = {
-      input: schema,
-      permission: permissions[tool],
-      request: { body: "json" },
-      handler: async (ctx: any) => {
-        try {
-          const input = schema.parse(ctx?.input ?? {});
-          const caller = await resolveCaller(ctx);
-          return await handler(caller, input, ctx);
-        } catch (e) {
-          return errorResult(e);
-        }
-      },
-    };
-  }
-  return routes;
-}
-
-function makeTools(
-  handlers: Record<string, Handler>,
-  schemas: Record<string, z.ZodTypeAny>,
-  descriptions: Record<string, string>,
-  destructive: Record<string, boolean>,
-) {
-  const tools: Record<string, unknown> = {};
-  for (const tool of Object.keys(handlers)) {
-    tools[tool] = {
-      description: descriptions[tool],
-      route: routeName(tool),
-      input: schemas[tool],
-      destructive: destructive[tool],
-    };
-  }
-  return tools;
-}
-
-const readPermissions = Object.fromEntries(
-  Object.keys(memberReadHandlers).map((t) => [t, "content:read"]));
 const readDestructive = Object.fromEntries(
   Object.keys(memberReadHandlers).map((t) => [t, false]));
-
-export function memberReadRoutes() {
-  return makeRoutes(
-    memberReadHandlers as Record<string, Handler>,
-    memberReadSchemas, readPermissions);
-}
-
-/** mcp.tools declaration for definePlugin(). All Contract 1 tools are
- *  read-only, so destructive is false across the board. */
-export function memberReadTools() {
-  return makeTools(
-    memberReadHandlers as Record<string, Handler>,
-    memberReadSchemas, DESCRIPTIONS, readDestructive);
-}
 
 // ---------- Stages 1-3: write tools ----------
 
@@ -508,38 +440,6 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
   }).strict(),
 };
 
-/** Route permission per write tool: content:read (Subscriber 10)
- *  for EVERY community tool, handler capability is the authority.
- *  Stage 5 host finding (verified in node_modules/emdash
- *  src/mcp/server.ts + @emdash-cms/auth rbac.ts): the host gate is
- *  only hasPermission({role: payload.userRole}, tool.permission) —
- *  a numeric EmDash role. It cannot express this community's real
- *  authority: an assigned moderator is a member (role 10) with
- *  category rows, and the owner is an explicit person identity who
- *  may hold any EmDash role (or, Better-Auth-only, no EmDash user
- *  at all). The previous mapping (content:create staff /
- *  content:edit_any classroom / plugins:manage confirm) therefore
- *  blocked moderators and low-role owners at the host before the
- *  handler's capability check could allow them. Lowering the host
- *  floor to Subscriber lets the one capability table decide:
- *  member tools require active membership, moderate requires
- *  moderation.queue (moderator category enforced in the domain),
- *  staff tools gate.view, classroom classroom.manage, sensitive
- *  actions their per-action row, confirm the owner person. The
- *  mcp:tools:community token scope is still required by the host.
- *  Trade-off, stated plainly: a subscriber can now SEE staff tool
- *  names/descriptions and attempt a call; outside their capability
- *  the handler rejects it (never queued). Better-Auth-only members
- *  still cannot use this host door at all (no EmDash user for its
- *  OAuth/token auth) — their door is /api/community/mcp with a
- *  personal token (src/mcp/access-token.ts + endpoint.ts), same
- *  handlers, same capability checks. */
-export const writePermissions: Record<WriteTool, string> =
-  Object.fromEntries(
-    [...Object.keys(memberWriteHandlers), ...Object.keys(staffWriteHandlers),
-     ...Object.keys(staffReadHandlers), ...Object.keys(classroomWriteHandlers),
-     ...Object.keys(sensitiveHandlers)].map((t) => [t, "content:read"]),
-  ) as Record<WriteTool, string>;
 
 /** destructive per EmDash docs: publish / hide / charge-class actions
  *  are true; reversible member actions, pin, category, and the
@@ -658,19 +558,8 @@ const writeHandlers: Record<string, Handler> = {
   ...sensitiveHandlers,
 } as Record<string, Handler>;
 
-export function writeRoutes() {
-  return makeRoutes(writeHandlers, writeSchemas, writePermissions);
-}
 
-export function writeTools() {
-  return makeTools(writeHandlers, writeSchemas, WRITE_DESCRIPTIONS, writeDestructive);
-}
-
-// ---------- One registry for both MCP doors ----------
-// EmDash host door (plugin routes above) and the community token
-// door (/api/community/mcp, for Better-Auth-only members the host
-// cannot authenticate) dispatch the SAME handlers with the SAME
-// schemas; only caller resolution differs.
+// ---------- One registry, personal-token door ----------
 
 export interface CommunityTool {
   name: string;
@@ -712,7 +601,7 @@ export function communityTools(): CommunityTool[] {
 /** Dispatch one tool for an already-resolved caller. Unknown tool
  *  and invalid input are error envelopes, never throws. */
 export async function callCommunityTool(
-  caller: Awaited<ReturnType<typeof resolveCaller>>,
+  caller: Caller,
   name: string, input: unknown, ctx: any,
 ): Promise<Record<string, unknown>> {
   const tool = communityTools().find((t) => t.name === name);

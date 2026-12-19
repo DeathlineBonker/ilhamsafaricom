@@ -7,7 +7,7 @@
 // and owner/staff referrers are rejected by the system, not settings.
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import { canRoleNumber } from "./capability";
-import { liveEmDashRoleForPerson } from "./identity";
+import { membershipRoleNumber } from "./identity";
 import { TIER_LABELS, tierRank, type TierSlot } from "./rules";
 import { getDb } from "./store";
 import { normalizeRefCode, REFERRAL_COOKIE_NAME } from "./intent";
@@ -87,8 +87,8 @@ export async function recordReferral(codeRaw: string, referredId: string): Promi
   // onboarding, not a referred friend who might pay.
   if (referrer.user_id === s.ownerId || referredId === s.ownerId) return false;
   const [referrerRole, referredRole] = await Promise.all([
-    liveEmDashRoleForPerson(referrer.user_id, db),
-    liveEmDashRoleForPerson(referredId, db),
+    membershipRoleNumber(referrer.user_id, db),
+    membershipRoleNumber(referredId, db),
   ]);
   if (canRoleNumber(referrerRole, "gate.view")
     || canRoleNumber(referredRole, "gate.view")) return false;

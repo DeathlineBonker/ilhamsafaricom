@@ -5,16 +5,7 @@
 // enforced here server-side; plugin APIs re-check permissions on every call.
 // The CMS dashboard Community page is just a signpost here (Slice 6).
 //
-// Identity (Tahap 4 §3.2): Astro.locals.viewer (personId + effectiveRole
-// from the Tahap 3 identity bridge) wins, so staff signed in only through
-// Better Auth can open Manage — the same precedence the Manage data door
-// (src/pages/api/community/manage/[route].ts) already uses. Legacy
-// locals.user (EmDash session) is the fallback while the Better Auth flag
-// is dark / the resolver filled nothing. Flag-dark the middleware viewer
-// IS the legacy identity (personId = EmDash id, effectiveRole = EmDash
-// role), so behavior is identical to the pre-viewer gate. Rights are
-// unchanged: the capability table via actorContext/isModeratorActor
-// decides, classroom stays Editor 40.
+// Identity: Better Auth viewer only; role from membership.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { CommunityAdmin } from "../../../../plugins/community/src/admin";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
@@ -22,23 +13,15 @@ import { communityPageContext } from "../../../../plugins/community/src/page-con
 import { actorContext, isModeratorActor, isStaffActor } from "../../../../plugins/community/src/admin-team";
 import { listCategories, moderationQueue, pendingCounts } from "../../../../plugins/community/src/feed";
 import { manageRoleLabel } from "../../../../plugins/community/src/manage-nav";
-import { hasUnlinkedTeamIdentity } from "../../../../plugins/community/src/identity";
 
 let actorRef: Awaited<ReturnType<typeof actorContext>> | null = null;
-// Stage 2 §3.2: team member whose Better Auth person is not linked
-// to their team identity yet gets the human link path below, not a
-// silent dead end. Email alone opens NOTHING: the hint renders no
-// Manage data and grants no rights; ordinary members keep the
-// explicit manage-staff refusal.
-let linkHint = false;
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, {
   requireUser: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/manage`)}`,
   // Staff check before snapshot side effects, as before.
   guard: async ({ user }) => {
     actorRef = await actorContext(user.id, user.role ?? 0).catch(() => null);
     if (actorRef && isModeratorActor(actorRef)) return null;
-    linkHint = await hasUnlinkedTeamIdentity(user.email, user.id).catch(() => false);
-    return linkHint ? null : `${COMMUNITY_PATH}?notice=manage-staff`;
+    return `${COMMUNITY_PATH}?notice=manage-staff`;
   },
 });
 if (pageCtx.response) return pageCtx.response;
@@ -50,10 +33,10 @@ const actor = actorRef ?? { userId: user.id, role: user.role ?? 0, isOwner: fals
 // Header identity + sidebar queue badges, computed server-side so the
 // shell is truthful on first paint. Staff get global counts; an assigned
 // moderator gets their scoped queue total (quests tab is not theirs).
-const staff = !linkHint && isStaffActor(actor);
+const staff = isStaffActor(actor);
 const [pending, scopedQueue, categories] = await Promise.all([
   staff ? pendingCounts().catch(() => ({ moderation: 0, quests: 0 })) : Promise.resolve(null),
-  staff || linkHint ? Promise.resolve(null) : moderationQueue(1, actor).catch(() => null),
+  staff ? Promise.resolve(null) : moderationQueue(1, actor).catch(() => null),
   !staff && actor.moderatorCategories.length > 0
     ? listCategories().catch(() => [])
     : Promise.resolve([]),
@@ -69,34 +52,6 @@ const roleLabel = manageRoleLabel({
 
 <CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} title="Manage" community={community} isMember={true}
   role={user.role ?? 0} activeTab="manage" rail={false} focus={true} router={false}>
-  {linkHint ? (
-    <section class="link-hint">
-      <h1>Your team access is not linked yet</h1>
-      <p>
-        You are signed in with your member account, but it is not linked to
-        your team identity, so Manage cannot open yet. Linking is done once,
-        by you, in this browser:
-      </p>
-      <ol>
-        <li>Sign in to the team door (EmDash admin) in this same browser, with the same email.</li>
-        <li>Come back to this page and press the button below.</li>
-      </ol>
-      <button type="button" id="link-team-access" style="min-height:44px;padding:0 20px;border-radius:999px;cursor:pointer">Link my team access</button>
-      <p id="link-team-result" role="alert"></p>
-      <script>
-        import { apiJson } from "../../../lib/api";
-        document.getElementById("link-team-access")?.addEventListener("click", async () => {
-          const out = await apiJson("/api/community/manage/identity", {
-            method: "POST", body: JSON.stringify({ action: "link-my-team-access" }),
-          });
-          const el = document.getElementById("link-team-result");
-          if (out.ok) { window.location.href = window.location.pathname; return; }
-          if (el) el.textContent = out.error || "Linking failed. Sign in to the team door in this browser first, then try again.";
-        });
-      </script>
-      <p>After that, your member sign-in alone opens Manage. If your two accounts use different emails, ask the owner to approve the link.</p>
-    </section>
-  ) : (
   <CommunityAdmin client:only="react" communityName={community.name} roleLabel={roleLabel}
     pendingModeration={pending?.moderation ?? scopedQueue?.total ?? 0}
     pendingQuests={pending?.quests ?? 0}>
@@ -107,11 +62,6 @@ const roleLabel = manageRoleLabel({
       <span class="manage-skeleton__card"></span>
     </div>
   </CommunityAdmin>
-  )}
-  <style>
-    .link-hint { max-width: 640px; margin: 48px auto; padding: 0 20px; line-height: 1.65; }
-    .link-hint h1 { font-size: 24px; margin-bottom: 12px; }
-    .link-hint ol { padding-inline-start: 20px; }</style>
   <style>
     .manage-skeleton { display: flex; flex-direction: column; gap: 12px; max-width: 1120px; margin: 0 auto; padding: 4px 0 64px; }
     .manage-skeleton span { display: block; border-radius: 10px; background: color-mix(in srgb, currentColor 10%, transparent); animation: manage-pulse 1.4s ease-in-out infinite; }

@@ -85,7 +85,6 @@ const gamification = () => import("./gamification");
 const reviews = () => import("./reviews");
 const resources = () => import("./resources");
 const adminTeam = () => import("./admin-team");
-const identity = () => import("./identity");
 
 export interface ManageActorUser {
   id: string;
@@ -100,24 +99,7 @@ export interface ManageEmailMessage {
   html: string;
 }
 
-/** Raw door sessions for the identity link ceremony, resolved
- *  server-side by the site route (src/lib/identity.ts). Never client
- *  input: linkBothSessions trusts these ids/emails because they came
- *  from authenticated sessions. Absent = ceremony unavailable. */
-export interface ManageIdentitySessions {
-  emdashUser?: { id: string; email?: string | null; role?: number | null } | null;
-  baUser?: {
-    id: string; email?: string | null; name?: string | null;
-    emailVerified?: boolean | number | null;
-  } | null;
-}
-
 export interface ManageRouteDeps {
-  /** Lazy: only the identity route resolves door sessions, so other
-   *  Manage calls pay no extra Better Auth session lookup. */
-  resolveIdentitySessions?: () => Promise<ManageIdentitySessions>;
-  /** Test seam: identity link/audit DB (production: getDb()). */
-  identityDb?: import("./schema").D1DatabaseLike;
   /** Mailketing seam from the site route; absent = email unavailable
    *  (setting-confirmation / invite-email paths fail with the same
    *  message the plugin door used when ctx.email was missing). */
@@ -199,13 +181,6 @@ export const MANAGE_ROUTE_REGISTRY = {
   [EVENTS_ROUTE]: { access: "staff", input: eventInputSchema },
   [QUESTS_ROUTE]: { access: "staff", input: questInputSchema },
   [RESOURCES_ROUTE]: { access: "staff", input: resourceInputSchema },
-  // Identity bridge (Tahap 3 §3.2): the link ceremony needs the raw
-  // Better Auth + EmDash door sessions, which only the site door can
-  // resolve server-side; the plugin host door has no BA session.
-  identity: {
-    access: "staff",
-    websiteOnly: "Link ceremony needs both door sessions (Better Auth + EmDash), resolved only by the site door.",
-  },
   // Payment desk (Tahap 4 §3.3): team vs owner-identity (refund,
   // cashier settings) enforced inside payment's public desk door.
   "payment-desk": {
@@ -257,29 +232,8 @@ export async function handleManageRoute(
   const actor = deps.resolveActor
     ? await deps.resolveActor(user)
     : await actorContext(user.id, user.role);
-  if (!canAccessManageRoute(route, actor)) {
-    const body = (input ?? {}) as any;
-    // Ceremony exception, narrow: an unlinked team member (member
-    // session role 10 + live EmDash staff session, same email) may
-    // read own link status and link — otherwise the person who
-    // needs the ceremony is locked out of it. Proof is possession
-    // of BOTH sessions + live staff role, never email alone.
-    // Owner-approved/links/conflicts stay behind the staff gate.
-    const action = String(body.action ?? "status");
-    let ceremony = false;
-    if (route === "identity" && (action === "status" || action === "link-my-team-access")
-        && deps.resolveIdentitySessions) {
-      const sessions = await deps.resolveIdentitySessions().catch(() => ({} as ManageIdentitySessions));
-      const em = sessions.emdashUser, ba = sessions.baUser;
-      if (em?.id && ba?.id && canRoleNumber(em.role, "gate.view")) {
-        const idn = await identity();
-        ceremony = idn.normalizeEmail(em.email) !== ""
-          && idn.normalizeEmail(em.email) === idn.normalizeEmail(ba.email);
-      }
-    }
-    if (!ceremony)
-      throw new ManageRouteError(403, DENIED_MESSAGE[route] ?? "Staff only.");
-  }
+  if (!canAccessManageRoute(route, actor))
+    throw new ManageRouteError(403, DENIED_MESSAGE[route] ?? "Staff only.");
   // Validated once, here (registry input schema).
   const body = (def.input ? def.input.parse(input ?? {}) : (input ?? {})) as any;
   const url = deps.url ?? ((path: string) => path);
@@ -299,101 +253,6 @@ export async function handleManageRoute(
         const message = e instanceof Error ? e.message : "Payment desk request failed.";
         throw new ManageRouteError(message.startsWith("Only ") ? 403 : 400, message);
       }
-    }
-    case "identity": {
-      const idn = await identity();
-      const action = String(body.action ?? "status");
-      const sessions: ManageIdentitySessions = deps.resolveIdentitySessions
-        ? await deps.resolveIdentitySessions().catch(() => ({}))
-        : {};
-      const emdashUser = sessions.emdashUser?.id ? sessions.emdashUser : null;
-      const baUser = sessions.baUser?.id ? sessions.baUser : null;
-      const sessionState = {
-        emdash: !!emdashUser,
-        better_auth: !!baUser,
-        same_email: emdashUser && baUser
-          ? idn.normalizeEmail(emdashUser.email) !== ""
-            && idn.normalizeEmail(emdashUser.email) === idn.normalizeEmail(baUser.email)
-          : null,
-      };
-      const identityError = (e: unknown): never => {
-        if (e instanceof idn.IdentityLinkError) {
-          const status = e.code === "IDENTITY_NOT_OWNER" ? 403
-            : e.code === "IDENTITY_EMAIL_MISMATCH" ? 400
-            : 409; // person/link conflict: manual merge territory
-          throw new ManageRouteError(status, e.message);
-        }
-        throw e;
-      };
-      if (action === "status") {
-        return {
-          person_id: user.id,
-          is_owner: actor.isOwner,
-          sessions: sessionState,
-          links: await idn.linksForPerson(user.id, deps.identityDb),
-          // Owner sees refusals that need a manual merge; staff do not.
-          ...(actor.isOwner
-            ? { conflicts: await idn.listIdentityConflicts(50, deps.identityDb) }
-            : {}),
-        };
-      }
-      if (action === "link-my-team-access") {
-        if (!emdashUser)
-          throw new ManageRouteError(400,
-            "No team (EmDash) session in this browser. Sign in to the team door first, then link.");
-        if (!baUser)
-          throw new ManageRouteError(400,
-            "No member (Better Auth) session in this browser. Sign in with your member account in this browser, then link.");
-        // The ceremony must belong to the Manage actor: one of the
-        // two door identities must already resolve to this person.
-        // (Unlinked EmDash id = its own person, legacy identity.)
-        const [emdashPerson, baPerson] = await Promise.all([
-          idn.personIdForEmDash(emdashUser.id, deps.identityDb),
-          idn.personIdForBetterAuth(baUser.id, deps.identityDb),
-        ]);
-        if ((emdashPerson ?? emdashUser.id) !== user.id && baPerson !== user.id)
-          throw new ManageRouteError(403,
-            "These sessions do not belong to your Manage identity.");
-        try {
-          const linked = await idn.linkBothSessions({ emdashUser, baUser }, deps.identityDb);
-          return {
-            ok: true, person_id: linked.personId,
-            sessions: sessionState,
-            links: await idn.linksForPerson(linked.personId, deps.identityDb),
-          };
-        } catch (e) { return identityError(e); }
-      }
-      if (action === "owner-approved-link" || action === "links"
-        || action === "conflicts") {
-        if (!actor.isOwner)
-          throw new ManageRouteError(403,
-            "Only the community owner can approve an identity link.");
-        if (action === "conflicts")
-          return { conflicts: await idn.listIdentityConflicts(50, deps.identityDb) };
-        const personId = String(body.person_id ?? "").trim();
-        if (!personId || personId.length > 200)
-          throw new ManageRouteError(400, "A person_id is required.");
-        if (action === "links")
-          return { person_id: personId, links: await idn.linksForPerson(personId, deps.identityDb) };
-        const provider = String(body.provider ?? "");
-        const providerUserId = String(body.provider_user_id ?? "").trim();
-        const email = String(body.email ?? "").trim();
-        if (provider !== "better-auth" && provider !== "emdash")
-          throw new ManageRouteError(400, "Provider must be better-auth or emdash.");
-        if (!providerUserId || providerUserId.length > 200 || email.length > 320)
-          throw new ManageRouteError(400, "A provider_user_id is required.");
-        try {
-          const linked = await idn.ownerApprovedLink({
-            actorPersonId: user.id, personId,
-            provider, providerUserId, email: email || undefined,
-          }, deps.identityDb);
-          return {
-            ok: true, person_id: linked.personId,
-            links: await idn.linksForPerson(linked.personId, deps.identityDb),
-          };
-        } catch (e) { return identityError(e); }
-      }
-      throw new ManageRouteError(400, "Unknown identity action.");
     }
     case SUMMARY_ROUTE: {
       const st = await store();
@@ -876,6 +735,8 @@ export async function handleManageRoute(
         throw new Error("Only the community owner can grant or revoke tiers");
       if (i.action === "detail" || i.action === "transfer-owner")
         requireManageFields(i, i.action, ["user_id"]);
+      else if (i.action === "set-role")
+        requireManageFields(i, i.action, ["user_id", "role"]);
       else if (i.action === "moderator")
         requireManageFields(i, i.action, ["user_id", "assign"]);
       else if (i.action === "sanction")
@@ -898,6 +759,11 @@ export async function handleManageRoute(
       if (i.action === "detail" && i.user_id) {
         const d = await m.memberDetail(i.user_id);
         return d && redact ? { ...d, email: "" } : d;
+      }
+      if (i.action === "set-role" && i.user_id) {
+        if (!actor.isOwner)
+          throw new Error("Only the community owner can change team roles.");
+        return m.setMemberRole(actorId, i.user_id, i.role, i.reason ?? "");
       }
       if (i.action === "moderators") {
         const moderators = await at.listModerators() as Record<string, unknown>[];

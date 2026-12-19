@@ -1,5 +1,6 @@
-// S1 one sign-in door guards: one AuthCard (no mode/switch, email
-// asks BOTH EmDash endpoints), intent captured in sdq_intent and
+// S1 one sign-in door guards: one AuthCard (no mode/switch;
+// community sign-in is the Better Auth door, the flag-off legacy
+// branch still asks both EmDash endpoints), intent in sdq_intent and
 // consumed in one place, /join anon shim keeps old links alive,
 // sign-in IS joining (no JOIN GROUP confirm), banned/left honest.
 // @ts-ignore bun:test types are not installed in this repo
@@ -111,8 +112,11 @@ describe("one AuthCard", () => {
     expect(card).toContain('heading = "Sign in"');
     expect(card).toContain("Send sign-in link");
   });
-  test("email form calls BOTH EmDash endpoints", () => {
-    // Endpoint presence guarded in p1.test.ts; both-asked wiring here.
+  test("email form: Better Auth door, legacy branch asks both EmDash endpoints", () => {
+    // Endpoint presence guarded in p1.test.ts; wiring here. The
+    // memberAuth branch is the one community door; Promise.allSettled
+    // belongs only to the flag-off legacy branch.
+    expect(card).toContain('apiFetch("/api/auth/sign-in/magic-link"');
     expect(card).toContain("Promise.allSettled");
   });
   test("honest copy: conditional success, 15 minutes, passkey warning", () => {
@@ -172,13 +176,14 @@ describe("middleware consume + logout", () => {
     expect(mw).not.toContain('startsWith("//")');
   });
   test("logout clears intent cookies server-side", () => {
-    // Logout pathname guarded in identity-bridge.test.ts.
+    // Logout pathname guarded in identity-clean.test.ts.
     expect(mw).toContain("INTENT_COOKIE_NAMES");
     expect(mw).toContain("clearCookieHeader");
   });
   test("both layouts: one honest logout behavior", () => {
-    // Kontrak G: one signOutBothDoors implementation (src/lib/api.ts)
-    // closes both doors; layouts only call it + clear intent cookies.
+    // Identity cleanup: one signOutMemberDoor implementation
+    // (src/lib/api.ts) closes the member door only; layouts only
+    // call it + clear intent cookies. EmDash CMS sign-out is separate.
     // Endpoint/order/honesty behavior + layout delegation guarded
     // in api-one-g.test.ts; intent-cookie clearing is unique here.
     for (const layout of ["src/layouts/Base.astro", "src/layouts/CommunityLayout.astro"]) {
@@ -213,7 +218,7 @@ describe("anon redirects keep their destination", () => {
   });
 });
 
-describe("cutover: Better Auth community door (flag on)", () => {
+describe("Better Auth community door (flag on)", () => {
   const card = src("src/components/community/AuthCard.astro");
   const signIn = src("src/pages/community/[slug]/sign-in.astro");
   const join = src("src/pages/community/[slug]/join.astro");
@@ -239,7 +244,7 @@ describe("cutover: Better Auth community door (flag on)", () => {
   });
 });
 
-describe("cutover: community shell recognizes Better Auth viewer", () => {
+describe("community shell recognizes Better Auth viewer", () => {
   const layout = src("src/layouts/CommunityLayout.astro");
   const card = src("src/components/community/PostCard.astro");
   test("shell identity = viewer personId, account menu not persona", () => {
@@ -260,7 +265,7 @@ describe("cutover: community shell recognizes Better Auth viewer", () => {
   });
 });
 
-describe("cutover: feed recognizes Better Auth viewer", () => {
+describe("feed recognizes Better Auth viewer", () => {
   const feed = src("src/pages/community/[slug]/index.astro");
   test("membership/composer/rail keyed by viewer personId", () => {
     // Page-ritual wiring for feed guarded by the 5a sweep below.
@@ -333,7 +338,7 @@ describe("5a: viewer sweep — one pattern, every community surface", () => {
 
 describe("sign-out + post modal video/perf (Henry 2026-12-17)", () => {
   test("already-closed door (401/403) is signed out, not failure", () => {
-    // Kontrak G: the rule lives once in signOutBothDoors (behavior
+    // Kontrak G: the rule lives once in signOutMemberDoor (behavior
     // covered in api-one-g.test.ts); layouts delegate to it.
     expect(src("src/lib/api.ts")).toContain("res.status === 401 || res.status === 403");
   });

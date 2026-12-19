@@ -5,7 +5,7 @@ import { longDate } from "./dates";
 // cron hook. Nothing here sends synchronously inside a member request.
 import { COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_PATH } from "./constants";
 import { currentOwnerId, getDb, getLevelConfig } from "./store";
-import { liveStaffPersonIds } from "./identity";
+import { membershipStaffPersonIds } from "./identity";
 import { effectiveTierSql } from "./schema";
 import { effectiveGateAllows, gateForResource, levelForPoints, levelTitle } from "./rules";
 import { parsePortableText, renderPortableEmailHtml, truncatePortable } from "./portable";
@@ -319,7 +319,7 @@ async function activeMembers(excludeUserId?: string): Promise<Recipient[]> {
   return (rows.results ?? []).filter((r) => r.user_id !== excludeUserId);
 }
 
-/** One inbox, one alert: liveStaffPersonIds returns BOTH the EmDash
+/** One inbox, one alert: membershipStaffPersonIds returns BOTH the EmDash
  *  id and the linked person_id for one human, and each can hold an
  *  active membership with the same email — without this, the owner
  *  got the proof email twice (Stage 4 live, 15:35 + 15:38) and the
@@ -343,7 +343,7 @@ async function staffMembers(excludeUserId?: string): Promise<Recipient[]> {
   // Kontrak D: recipients by LIVE EmDash role (+ explicit owner,
   // who may hold no staff role), never a mirror — a
   // downgraded staff stops receiving admin alerts at once.
-  const ids = new Set(await liveStaffPersonIds(db));
+  const ids = new Set(await membershipStaffPersonIds(db));
   const ownerId = await currentOwnerId(db).catch(() => null);
   if (ownerId) ids.add(ownerId);
   const list = [...ids].filter((id) => id !== excludeUserId);

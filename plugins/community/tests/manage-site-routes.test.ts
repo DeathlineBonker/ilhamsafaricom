@@ -1,9 +1,8 @@
-// Manage registry + dispatch (Kontrak H §3b): ONE registry in
-// manage-routes.ts builds both doors — EmDash plugin routes (host
-// permission only, input validated once in dispatch) and
-// /api/community/manage/<route> so BA-only staff/moderators can
-// work without an EmDash session. 15 routes; identity +
-// payment-desk website-only with written reasons; approvals dead.
+// Manage registry + dispatch: ONE registry in manage-routes.ts
+// behind the one site door /api/community/manage/<route> (Better
+// Auth viewer + membership role). The EmDash plugin host registers
+// no Manage routes and no MCP tools. 14 routes; identity route and
+// approvals dead; payment-desk website-only with written reason.
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -34,13 +33,13 @@ const owner = actor({ role: 10, isOwner: true });
 const MODERATOR_ROUTES = ["summary", "moderation", "moderate", "members"];
 const STAFF_ROUTES = [
   "overview", "update", "categories", "tiers", "invites",
-  "events", "quests", "resources", "identity", "payment-desk",
+  "events", "quests", "resources", "payment-desk",
 ];
 // Classroom manager = Editor (40)+ (Henry 2026-12-17), not generic staff.
 const CLASSROOM_ROUTES = ["classroom"];
 
 describe("manage site routes: access table", () => {
-  test("all 15 registry routes have a base gate; approvals dead", () => {
+  test("all 14 registry routes have a base gate; approvals + identity dead", () => {
     expect([...MANAGE_ROUTES].sort()).toEqual(
       [...MODERATOR_ROUTES, ...STAFF_ROUTES, ...CLASSROOM_ROUTES].sort());
     for (const r of MODERATOR_ROUTES)
@@ -48,12 +47,12 @@ describe("manage site routes: access table", () => {
     for (const r of STAFF_ROUTES)
       expect(MANAGE_ROUTE_ACCESS[r as keyof typeof MANAGE_ROUTE_ACCESS]).toBe("staff");
     expect(MANAGE_ROUTE_ACCESS.classroom).toBe("classroom");
-    expect(MANAGE_ROUTES).toHaveLength(15);
+    expect(MANAGE_ROUTES).toHaveLength(14);
     expect(MANAGE_ROUTES).not.toContain("approvals" as never);
     // One door only: no plugin-door permission anywhere.
     for (const def of Object.values(MANAGE_ROUTE_REGISTRY) as ManageRouteDef[])
       expect((def as any).pluginPermission).toBeUndefined();
-    expect(MANAGE_ROUTE_REGISTRY.identity.websiteOnly).toContain("both door sessions");
+    expect(MANAGE_ROUTES).not.toContain("identity" as never);
     expect(MANAGE_ROUTE_REGISTRY["payment-desk"].websiteOnly).toContain("Cashier desk");
   });
 
@@ -188,7 +187,7 @@ describe("manage site routes: one door", () => {
       .toContain('memberJson<any>("/api/community/manage/events"');
   });
 
-  test("site route: origin + header + viewer/legacy identity + envelope", () => {
+  test("site route: origin + header + viewer identity + envelope", () => {
     const route = src("src/pages/api/community/manage/[route].ts");
     // Kontrak G: one csrfGuard (Origin + header) in src/lib/api.ts.
     expect(route).toContain("csrfGuard(request, HEADERS)");
@@ -231,8 +230,9 @@ describe("manage dispatch: one implementation, one door", () => {
       expect(plugin, marker).not.toContain(marker);
     const { createPlugin } = await import("../src/plugin");
     const routes = (createPlugin() as any).routes;
-    // Only MCP routes remain on the plugin host.
-    expect(Object.keys(routes).filter((r) => !r.startsWith("mcp/"))).toEqual([]);
+    // No routes at all on the plugin host: no Manage, no MCP
+    // (personal-token endpoint is the only community MCP door).
+    expect(routes ?? {}).toEqual({});
   });
 });
 

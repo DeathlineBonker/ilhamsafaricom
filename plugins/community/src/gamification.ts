@@ -4,7 +4,7 @@
 // Every award is deduped by dedupe_key; un-like/un-done removes the event.
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import { canRoleNumber } from "./capability";
-import { liveStaffRoles } from "./identity";
+import { membershipStaffRoles } from "./identity";
 import { effectiveTierSql, ownerUserIdSql } from "./schema";
 import { normalizeRichBody } from "./portable";
 import {
@@ -99,7 +99,7 @@ export type DirectoryFilter = "members" | "admins";
 /** Live admin roster (Kontrak D): personId -> live role, plus the
  *  explicit owner; returned rows carry the live role as label. */
 async function liveAdminRoles(db: Awaited<ReturnType<typeof getDb>>) {
-  const roles = await liveStaffRoles(db).catch(() => new Map<string, number>());
+  const roles = await membershipStaffRoles(db).catch(() => new Map<string, number>());
   const ownerId = await currentOwnerId(db).catch(() => null);
   if (ownerId && !roles.has(ownerId)) roles.set(ownerId, 0);
   return roles;
