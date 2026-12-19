@@ -47,7 +47,25 @@
 		--color-accent-soft: color-mix(in srgb, var(--color-accent) 22%, transparent);
 		--color-success: #22c55e;
 		--color-warning: #f59e0b;
-		--color-danger: light-dark(#dc2626, #f87171);
+		/* Batch 1 (2026-12-19): one owner for state/link/points/
+		   danger/toggle/secondary text. Surfaces use var() only;
+		   generic blue retired, points/link/liked follow brand.
+		   Danger text lightens in dark mode (AA on surface);
+		   danger-solid stays deep so white badge text keeps AA. */
+		--color-danger: light-dark(#c0392b, #e5735f);
+		--color-danger-solid: #c0392b;
+		--color-on-danger: #fff;
+		--color-link: var(--color-brand);
+		--color-points: var(--color-brand);
+		--color-liked: var(--color-brand);
+		--color-toggle: var(--color-text); /* active toggle/pager */
+		--color-on-toggle: var(--color-bg);
+		--color-highlight: light-dark(#b7791f, #c99a2b); /* ochre CTA */
+		--color-on-highlight: #1c1a18;
+		--color-mark: light-dark(#fde68a, #854d0e);
+		--color-rank-silver: #c9ccd1;
+		--color-rank-bronze: #d99a5c;
+		--color-on-rank: #1c1a18;
 
 		/* Night panels: stats, a closing call to action, the highlighted plan */
 		--color-night: light-dark(#141312, #1c1b19);
@@ -244,7 +262,9 @@
 			--color-border-strong: rgb(20 19 18 / 0.16);
 			--color-on-brand: #fafaf9;
 			--color-accent: #d97706;
-			--color-danger: #dc2626;
+			--color-danger: #c0392b;
+			--color-highlight: #b7791f;
+			--color-mark: #fde68a;
 			--color-night: #141312;
 			--glass-bg: rgb(255 255 255 / 0.78);
 			--chip-bg: rgb(250 250 249 / 0.78);

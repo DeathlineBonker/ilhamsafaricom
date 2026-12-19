@@ -17,7 +17,9 @@
   --pa-hairline:var(--color-border,light-dark(#E3DDD3,#2E2C27));
   --pa-sage:var(--color-brand,light-dark(#3F5244,#7C9282));
   --pa-sage-ink:var(--color-on-brand,light-dark(#FBF9F5,#181816));
-  --pa-danger:#c0392b;
+  --pa-danger:var(--color-danger,light-dark(#c0392b,#e5735f));
+  --pa-danger-solid:var(--color-danger-solid,var(--color-danger));
+  --pa-on-danger:var(--color-on-danger,#fff);
   --pa-radius-btn:8px;--pa-radius-input:10px;--pa-radius-card:14px;
   font-size:15px;line-height:1.5;
 }
@@ -46,7 +48,7 @@
   outline:2px solid var(--pa-sage);outline-offset:2px}
 .pay-status,.mk-status{font-size:12px;font-weight:600;padding:5px 9px;border-radius:999px;border:1px solid var(--pa-hairline);color:var(--pa-graphite)}
 .pay-ok,.mk-status--ok{border-color:transparent;background:light-dark(rgba(63,82,68,.14),rgba(124,146,130,.22));color:var(--pa-sage)}
-.pay-off,.mk-status--off{border-color:transparent;background:rgba(192,57,43,.12);color:var(--pa-danger)}
+.pay-off,.mk-status--off{border-color:transparent;background:color-mix(in srgb,var(--color-danger) 12%,transparent);color:var(--pa-danger)}
 .pay-err,.mk-error{color:var(--pa-danger);font-size:13px}
 .mk-ok{color:var(--pa-sage);font-size:13px;font-weight:600}
 .pay-table th{font-size:12px;font-weight:600;color:var(--pa-graphite);border-bottom:1px solid var(--pa-hairline)}

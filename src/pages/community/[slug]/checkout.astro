@@ -181,14 +181,14 @@ const consequence = (() => {
   .co-card{border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:var(--radius-card,14px);padding:24px;max-width:560px;width:100%;margin-inline:auto;box-sizing:border-box}
   .co-methods{display:grid;gap:10px;margin-top:14px}
   .co-method{display:flex;gap:12px;align-items:flex-start;min-height:56px;min-width:0;box-sizing:border-box;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:12px;padding:14px;cursor:pointer}
-  .co-method input{width:20px;height:20px;flex:0 0 auto;margin-top:2px;accent-color:#b7791f}
+  .co-method input{width:20px;height:20px;flex:0 0 auto;margin-top:2px;accent-color:var(--color-highlight)}
   .co-method:focus-within{outline:2px solid var(--color-highlight);outline-offset:2px}
   .co-method>span{flex:1;min-width:0}.co-method strong{display:block;overflow-wrap:anywhere}.co-method small{overflow-wrap:anywhere}
   .co-method:has(input:checked){border-color:var(--color-highlight);outline:1px solid var(--color-highlight)}
   .co-method small{display:block;opacity:.7;margin-top:2px;line-height:1.5}  .co-note{font-size:15px;opacity:.85;line-height:1.6;margin:0 0 14px}.co-periods{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}.co-periods a,.co-period-on{display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;border-radius:999px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);color:inherit;text-decoration:none;font-size:14px;font-weight:650}.co-period-on{background:color-mix(in srgb,currentColor 10%,transparent)}
   .co-btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;box-sizing:border-box;text-align:center;padding:12px 22px;border-radius:8px;border:0;cursor:pointer;
-    font-size:14px;font-weight:750;text-decoration:none;background:var(--color-highlight);color:#1c1a18;font:inherit}
-  .co-btn:disabled{opacity:.5}  .co-error{color:#c0392b;font-weight:600}.co-warn{font-size:14px;line-height:1.6;border:1px solid #b7791f;border-radius:12px;padding:12px 14px;overflow-wrap:anywhere}.co-warn a{color:inherit;font-weight:700}.co-status{font-size:13px;opacity:.75}
+    font-size:14px;font-weight:750;text-decoration:none;background:var(--color-highlight);color:var(--color-on-highlight);font:inherit}
+  .co-btn:disabled{opacity:.5}  .co-error{color:var(--color-danger);font-weight:600}.co-warn{font-size:14px;line-height:1.6;border:1px solid var(--color-highlight);border-radius:12px;padding:12px 14px;overflow-wrap:anywhere}.co-warn a{color:inherit;font-weight:700}.co-status{font-size:13px;opacity:.75}
   @media (max-width:640px){
     .co-title{font-size:22px}
     .co-card{padding:18px 16px;border-radius:12px}

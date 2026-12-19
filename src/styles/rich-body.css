@@ -8,7 +8,7 @@
 .rich-body>*:first-child{margin-top:0}
 .rich-body>*:last-child{margin-bottom:0}
 .rich-body p{margin:0 0 .75em}
-.rich-body a{color:light-dark(#2563eb,#7aa7ff);text-underline-offset:3px;overflow-wrap:anywhere}
+.rich-body a{color:var(--color-link,light-dark(#3f5244,#7c9282));text-underline-offset:3px;overflow-wrap:anywhere}
 .rich-body ul,.rich-body ol{margin:.5em 0;padding-left:1.4em}
 .rich-body li{margin:.25em 0}
 .rich-body li>ul,.rich-body li>ol{margin:0}
@@ -21,7 +21,7 @@
 .rich-body hr{border:0;border-top:1px solid color-mix(in srgb,currentColor 22%,transparent);margin:1em 0}
 .rich-body table{display:block;overflow-x:auto;max-width:100%;border-collapse:collapse;margin:.75em 0}
 .rich-body th,.rich-body td{border:1px solid color-mix(in srgb,currentColor 25%,transparent);padding:6px 10px;text-align:left}
-.rich-body mark{background:light-dark(#fde68a,#854d0e);color:inherit;padding:0 .15em;border-radius:3px}
+.rich-body mark{background:var(--color-mark,light-dark(#fde68a,#854d0e));color:inherit;padding:0 .15em;border-radius:3px}
 .rich-body .mention-chip{display:inline-block;padding:1px 9px;border-radius:999px;background:color-mix(in srgb,currentColor 10%,transparent);font-weight:650;text-decoration:none;color:inherit;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:baseline}
 .rich-body a.mention-chip:hover{background:color-mix(in srgb,currentColor 16%,transparent)}
 .rich-body .pt-task-list{list-style:none;padding-left:.2em}

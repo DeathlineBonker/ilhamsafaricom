@@ -451,7 +451,7 @@ const groups = [
 
 <style>
   .locked { text-align: center; padding: 28px 16px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; }
-  .locked a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; margin-top: 12px; padding: 10px 22px; border-radius: 8px; background: var(--color-highlight); color: #1c1a18; font-weight: 750; font-size: 13px; text-decoration: none; }
+  .locked a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; margin-top: 12px; padding: 10px 22px; border-radius: 8px; background: var(--color-highlight); color: var(--color-on-highlight); font-weight: 750; font-size: 13px; text-decoration: none; }
   /* Sticky course bar: back and outline toggle at opposite ends, so
      they can never overlap; title truncates between them. */
   .coursebar { position: sticky; top: max(8px, env(safe-area-inset-top, 0px)); z-index: var(--z-sticky, 30); display: flex; align-items: center; gap: 10px; min-height: 56px; box-sizing: border-box; margin-bottom: 16px; padding: 6px 8px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; background: var(--color-surface); box-shadow: 0 6px 20px rgb(0 0 0 / 0.06); }
@@ -459,7 +459,7 @@ const groups = [
   .coursebar__title { flex: 1; min-width: 0; }
   .coursebar__title strong, .coursebar__title small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .coursebar__title strong { font-size: 15.5px; line-height: 1.25; }
-  .coursebar__title small { font-size: 12.5px; opacity: 0.6; }
+  .coursebar__title small { font-size: 12.5px; color:var(--color-muted); }
   .outline-toggle { flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 44px; box-sizing: border-box; padding: 0 14px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; }
   .outline-toggle:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
   .outline-toggle[aria-expanded="true"] { background: color-mix(in srgb, currentColor 9%, transparent); }
@@ -477,7 +477,7 @@ const groups = [
   .side { position: sticky; top: 72px; max-height: calc(100dvh - 88px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-right: 4px; box-sizing: border-box; }
   .side__head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
   .side__head h2 { flex: 1; min-width: 0; font-size: 16px; margin: 0; overflow-wrap: anywhere; }
-  .side__head small { font-size: 12.5px; font-weight: 500; opacity: 0.55; white-space: nowrap; }
+  .side__head small { font-size: 12.5px; font-weight: 500; color:var(--color-muted); white-space: nowrap; }
   .side__close { display: none; }
   .outline-backdrop { display: none; }
   .staff-menu { position: relative; flex: none; width: 44px; height: 44px; }
@@ -506,9 +506,9 @@ const groups = [
   @media (prefers-reduced-motion: reduce) {
     .side, .outline-backdrop { transition: none; }
   }
-  .back { font-size: 13px; font-weight: 600; color: inherit; opacity: 0.6; text-decoration: none; }
+  .back { font-size: 13px; font-weight: 600;  color:var(--color-muted); text-decoration: none; }
   .bar { position: relative; height: 20px; border-radius: 999px; background: color-mix(in srgb, currentColor 10%, transparent); overflow: hidden; margin-bottom: 16px; }
-  .bar span { position: absolute; inset: 0 auto 0 0; background: #3f5244; transition: width 200ms ease; }
+  .bar span { position: absolute; inset: 0 auto 0 0; background: var(--color-brand); transition: width 200ms ease; }
   @media (prefers-reduced-motion: reduce) { .bar span { transition: none; } }
   .bar em { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-size: 11.5px; font-style: normal; font-weight: 650; mix-blend-mode: difference; color: #fff; }
   .group__title { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; margin: 16px 0 6px; cursor: pointer; list-style: none; }
@@ -516,20 +516,20 @@ const groups = [
   .group__title::before { content: "▾"; font-size: 11px; opacity: 0.55; }
   details.group:not([open]) .group__title::before { content: "▸"; }
   .group__title span { flex: 1; }
-  .group__title small { font-weight: 500; opacity: 0.55; }
+  .group__title small { font-weight: 500; color:var(--color-muted); }
   .side__row { display: flex; align-items: center; gap: 2px; border-radius: 8px; }
   .side__row--nested { margin-left: 18px; }
   .side__row:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
   .side__row.active { background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface)); color: var(--color-text); font-weight: 600; }
   .side__lesson { flex: 1; min-width: 0; display: block; padding: 10px; color: inherit; text-decoration: none; font-size: 14px; overflow-wrap: anywhere; }
-  .lesson__pos { margin: 0 0 6px; font-size: 12.5px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; opacity: 0.55; }
+  .lesson__pos { margin: 0 0 6px; font-size: 12.5px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color:var(--color-muted); }
   .prevnext { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 28px; }
   .prevnext__card { display: flex; flex-direction: column; gap: 3px; min-height: 64px; justify-content: center; padding: 12px 16px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
   a.prevnext__card:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
   .prevnext__card--next { text-align: right; align-items: end; }
   .prevnext__card--empty { border: 0; }
-  .prevnext__card small { font-size: 12px; font-weight: 650; opacity: 0.6; }
-  .prevnext__lock { font-size: 11.5px; opacity: 0.65; }
+  .prevnext__card small { font-size: 12px; font-weight: 650; color:var(--color-muted); }
+  .prevnext__lock { font-size: 11.5px; color:var(--color-muted);; }
   @media (max-width: 640px) { .prevnext { grid-template-columns: 1fr; } .prevnext__card--empty { display: none; } .lesson { padding: 18px 16px; } }
   .lesson { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; padding: 24px; min-height: 300px; }
   .lesson__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: 10px 16px; }
@@ -537,28 +537,28 @@ const groups = [
   .lesson h3 { margin: 0 0 16px; font-size: 23px; }
   .done { flex: none; display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; gap: 8px; padding: 7px 14px 7px 8px; border-radius: 999px; border: 1.5px solid color-mix(in srgb, currentColor 35%, transparent); background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: 13.5px; font-weight: 650; }
   .done__check { width: 24px; height: 24px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 45%, transparent); display: grid; place-items: center; font-size: 13px; color: color-mix(in srgb, currentColor 45%, transparent); }
-  .done:hover { border-color: #3f5244; }
-  .done:hover .done__check { border-color: #3f5244; color: #3f5244; }
-  .done.on { background: #3f5244; border-color: #3f5244; color: #fff; }
-  .done.on .done__check { border-color: #fff; background: #fff; color: #3f5244; }
+  .done:hover { border-color: var(--color-brand); }
+  .done:hover .done__check { border-color: var(--color-brand); color: var(--color-brand); }
+  .done.on { background: var(--color-brand); border-color: var(--color-brand); color: var(--color-on-brand); }
+  .done.on .done__check { border-color: var(--color-on-brand); background: var(--color-on-brand); color: var(--color-brand); }
   .done-row { display: flex; justify-content: flex-end; margin-top: 24px; }
   .done-row + .prevnext { margin-top: 14px; }
   .body { line-height: 1.7; max-width: 68ch; }
   /* Inner typography is rich-body.css only: scoped rules here
      never matched set:html content (no Astro cid inside). */
   .plain { white-space: pre-wrap; }
-  .side__lock { display: block; font-size: 11.5px; opacity: 0.65; margin-top: 2px; }
+  .side__lock { display: block; font-size: 11.5px; color:var(--color-muted);; margin-top: 2px; }
   .gate { position: relative; }
   .gate__preview { max-height: 340px; overflow: hidden; }
   .gate__preview-wrap { position: relative; }
   /* Fade anchored to the preview box: a short preview can no
      longer pull the gradient over the content above it. */
-  .gate__fade { position: absolute; left: 0; right: 0; bottom: 0; height: min(140px, 100%); background: linear-gradient(to bottom, transparent, var(--color-bg, #fbf9f5)); pointer-events: none; }
+  .gate__fade { position: absolute; left: 0; right: 0; bottom: 0; height: min(140px, 100%); background: linear-gradient(to bottom, transparent, var(--color-bg)); pointer-events: none; }
   .gate__card { text-align: center; padding: 8px 16px 20px; }
   .gate__label { font-weight: 700; margin: 0 0 12px; }
-  .gate__cta { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; padding: 12px 26px; border-radius: 8px; background: var(--color-highlight); color: #1c1a18; font-weight: 750; font-size: 14px; text-decoration: none; }
+  .gate__cta { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; padding: 12px 26px; border-radius: 8px; background: var(--color-highlight); color: var(--color-on-highlight); font-weight: 750; font-size: 14px; text-decoration: none; }
   .gate__xp { position: relative; height: 20px; max-width: 320px; margin: 0 auto 14px; border-radius: 999px; background: color-mix(in srgb, currentColor 10%, transparent); overflow: hidden; }
-  .gate__xp span { position: absolute; inset: 0 auto 0 0; background: #3f5244; }
+  .gate__xp span { position: absolute; inset: 0 auto 0 0; background: var(--color-brand); }
   .gate__xp em { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11.5px; font-style: normal; font-weight: 650; mix-blend-mode: difference; color: #fff; }
 @media(max-width:1024px){.group__title{min-height:44px;display:flex;align-items:center;box-sizing:border-box}
 /* Drawer lock row: title full width, lock label below it -- never

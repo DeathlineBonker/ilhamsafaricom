@@ -75,13 +75,13 @@ const initials = (name || "?").split(" ").map((w) => w[0]).filter(Boolean).slice
     height: 1.7em;
     padding: 0 4px;
     border-radius: 999px;
-    background: #2563eb;
-    color: #fff;
+    background: var(--color-points);
+    color: var(--color-on-brand);
     font-size: clamp(10px, 0.45em, 12px);
     font-style: normal;
     display: grid;
     place-items: center;
-    border: 2px solid var(--color-bg, #fff);
+    border: 2px solid var(--color-bg);
     box-sizing: border-box;
   }
 </style>
