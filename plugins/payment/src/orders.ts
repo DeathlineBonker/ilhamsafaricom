@@ -517,12 +517,38 @@ async function alertRecipients(seller = "", excludeEmail = ""): Promise<string[]
   const fallback = seller ? await resolveSellerAlertEmails(seller) : [];
   return [...new Set(fallback.map((e) => e.trim().toLowerCase()).filter((e) => e.includes("@") && e !== buyer))];
 }
+/** Stopped-address list (community schema v45, Batch 3): honored
+ *  for buyer mail on a non-active order; an active (pending/paid)
+ *  order the buyer just asked about always passes. Table absent
+ *  (pre-migration / non-community seller) = nobody stopped. */
+async function buyerAddressStopped(db: any, email: string): Promise<boolean> {
+  try {
+    const row = await db.prepare(
+      "SELECT email FROM community_email_stopped WHERE email = ?",
+    ).bind(email.trim().toLowerCase()).first();
+    return !!row;
+  } catch { return false; }
+}
 async function enqueueCashier(
   db: any, kind: CashierEmailKind, order: Order,
   opts: { guestToken?: string; dedupeSuffix?: string; toAlerts?: boolean; outcomeLine?: string } = {},
 ): Promise<void> {
   try {
-    let payUrl = await cashierPayUrl(order, opts.guestToken);
+    if (!opts.toAlerts && order.email
+      && order.status !== "pending" && order.status !== "paid"
+      && await buyerAddressStopped(db, order.email)) return;
+    // Guest CTA carries a token where the buyer must act
+    // (expiry warning/expired/proof rejected): the plain token is
+    // never stored, so those emails rotate a fresh one and the
+    // newest link works. Informational mail (proof received,
+    // paid, refund) must NOT rotate — it would kill the token
+    // link the buyer already holds.
+    let guestToken = opts.guestToken;
+    if (!opts.toAlerts && !guestToken && !order.user_id && order.email
+      && (kind === "expiry-warning" || kind === "expired"
+        || kind === "proof-rejected"))
+      guestToken = await issueGuestToken(db, order).catch(() => undefined);
+    let payUrl = await cashierPayUrl(order, guestToken);
     if (opts.toAlerts) {
       // Alert CTA goes to the seller desk, never the buyer /pay page.
       const deskPath = resolveSellerAlertPath(order.source_plugin);

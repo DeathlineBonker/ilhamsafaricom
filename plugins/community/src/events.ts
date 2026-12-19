@@ -1,7 +1,8 @@
 // Calendar (Slice 6): events + RSVPs. One file, one job; SQL only here.
-// TODO(reminder): Mailketing reminder before start needs a cron/scheduled
-// hook that does not exist yet — RSVP data is stored so it can send later.
-import { COMMUNITY_ID } from "./constants";
+// Reminders ride the daily summary (email.ts sweep); a cancelled or
+// changed published event is mandatory email to RSVP-going members.
+import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
+import { notifyEvent } from "./email";
 import { canRoleNumber } from "./capability";
 import { normalizeRichBody } from "./portable";
 import { gateForResource, isSafeUrl, resolveEffectiveGate, validEventTimes, type EventInput, type EventRow } from "./rules";
@@ -85,8 +86,69 @@ export async function createEvent(input: EventInput): Promise<{ id: string }> {
   return { id };
 }
 
+interface EventSnapshot {
+  title: string; starts_at: string; ends_at: string; timezone: string;
+  location: string; join_url: string; status: string;
+}
+async function eventSnapshot(id: string): Promise<EventSnapshot | null> {
+  const db = await getDb();
+  return db.prepare(
+    `SELECT title, starts_at, ends_at, timezone, location, join_url, status
+      FROM community_events WHERE id = ? AND community_id = ?`,
+  ).bind(id, COMMUNITY_ID).first<EventSnapshot>();
+}
+async function goingRecipients(id: string) {
+  const db = await getDb();
+  const rows = await db.prepare(
+    `SELECT m.user_id, m.email FROM community_rsvps r
+      JOIN community_memberships m ON m.user_id = r.user_id
+        AND m.community_id = r.community_id
+        AND m.status = 'active' AND m.email <> ''
+      WHERE r.community_id = ? AND r.event_id = ? AND r.status = 'going'`,
+  ).bind(COMMUNITY_ID, id).all<{ user_id: string; email: string }>();
+  return rows.results ?? [];
+}
+/** Cancelled/changed published event: bell + mandatory email to
+ *  every RSVP-going member (matrix). Dedupe carries the new start
+ *  so a second real change notifies again, a replay does not. */
+async function notifyEventChange(
+  id: string, before: EventSnapshot, after: EventSnapshot | null,
+): Promise<void> {
+  if (before.status !== "published") return;
+  const cancelled = !after || after.status !== "published";
+  const changed = !!after && (after.starts_at !== before.starts_at
+    || after.ends_at !== before.ends_at
+    || after.location !== before.location
+    || after.join_url !== before.join_url);
+  if (!cancelled && !changed) return;
+  const recipients = await goingRecipients(id);
+  if (!recipients.length) return;
+  const when = after
+    ? new Date(after.starts_at).toLocaleString("en-GB",
+        { timeZone: after.timezone || "Asia/Makassar", dateStyle: "medium", timeStyle: "short" })
+    : "";
+  const title = after?.title ?? before.title;
+  await notifyEvent({
+    kind: "event", actorId: "system", recipients, lane: "mandatory",
+    text: cancelled ? `${title} was cancelled` : `${title} changed: now ${when}`,
+    href: `${COMMUNITY_PATH}/calendar`,
+    email: cancelled
+      ? { subject: `Cancelled: ${title}`,
+          body: `The event "${title}" was cancelled. You no longer need to attend.`,
+          ctaLabel: "Open calendar", ctaPath: `${COMMUNITY_PATH}/calendar` }
+      : { subject: `Changed: ${title}`,
+          body: `"${title}" now starts ${when} (${after!.timezone || "Asia/Makassar"}).${after!.location ? ` Location: ${after!.location}.` : ""}${after!.join_url ? ` Join: ${after!.join_url}` : ""}`,
+          ctaLabel: "Open calendar", ctaPath: `${COMMUNITY_PATH}/calendar` },
+    emailKind: cancelled ? "event_cancelled" : "event_changed",
+    dedupeKey: cancelled
+      ? `event-cancelled:${id}:${before.starts_at}`
+      : `event-changed:${id}:${after!.starts_at}:${after!.location}:${after!.join_url}`,
+  }).catch(() => { /* bell/email never break the manage action */ });
+}
+
 export async function updateEvent(id: string, input: EventInput): Promise<{ id: string }> {
   const v = checked(input);
+  const before = await eventSnapshot(id);
   const db = await getDb();
   await db.prepare(
     `UPDATE community_events SET title = ?, description = ?, description_pt = ?, starts_at = ?, ends_at = ?,
@@ -95,14 +157,34 @@ export async function updateEvent(id: string, input: EventInput): Promise<{ id: 
      WHERE id = ? AND community_id = ?`,
   ).bind(v.title, v.description, v.description_pt, v.starts_at, v.ends_at, v.timezone, v.location,
     v.join_url, v.cover_url, v.gate_tier, v.gate_level, v.capacity, v.status, new Date().toISOString(), id, COMMUNITY_ID).run();
+  if (before) await notifyEventChange(id, before, {
+    title: v.title, starts_at: v.starts_at, ends_at: v.ends_at,
+    timezone: v.timezone, location: v.location, join_url: v.join_url,
+    status: v.status,
+  });
   return { id };
 }
 
 export async function deleteEvent(id: string): Promise<{ id: string; deleted: true }> {
+  const before = await eventSnapshot(id);
+  const recipients = before?.status === "published" ? await goingRecipients(id) : [];
   const db = await getDb();
   await db.prepare("DELETE FROM community_rsvps WHERE event_id = ?").bind(id).run();
   await db.prepare("DELETE FROM community_events WHERE id = ? AND community_id = ?")
     .bind(id, COMMUNITY_ID).run();
+  // RSVPs are gone; notify the captured going list directly.
+  if (before && recipients.length) {
+    await notifyEvent({
+      kind: "event", actorId: "system", recipients, lane: "mandatory",
+      text: `${before.title} was cancelled`,
+      href: `${COMMUNITY_PATH}/calendar`,
+      email: { subject: `Cancelled: ${before.title}`,
+        body: `The event "${before.title}" was cancelled. You no longer need to attend.`,
+        ctaLabel: "Open calendar", ctaPath: `${COMMUNITY_PATH}/calendar` },
+      emailKind: "event_cancelled",
+      dedupeKey: `event-cancelled:${id}:${before.starts_at}`,
+    }).catch(() => {});
+  }
   return { id, deleted: true };
 }
 

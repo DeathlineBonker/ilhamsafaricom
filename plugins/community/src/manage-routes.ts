@@ -78,6 +78,16 @@ const store = () => import("./store");
 const feed = () => import("./feed");
 const tiers = () => import("./tiers");
 const invites = () => import("./invites");
+const emailModule = () => import("./email");
+/** Path+query from a possibly-absolute manage URL, for the shared
+ *  email template (origin is resolved once in email.ts). */
+function emailPath(link: string): string {
+  try { const u = new URL(link); return `${u.pathname}${u.search}`; }
+  catch { return link; }
+}
+function emailOrigin(link: string): string | undefined {
+  try { return new URL(link).origin; } catch { return undefined; }
+}
 const classroom = () => import("./classroom");
 const members = () => import("./members");
 const events = () => import("./events");
@@ -100,9 +110,9 @@ export interface ManageEmailMessage {
 }
 
 export interface ManageRouteDeps {
-  /** Mailketing seam from the site route; absent = email unavailable
-   *  (setting-confirmation / invite-email paths fail with the same
-   *  message the plugin door used when ctx.email was missing). */
+  /** Mailketing seam from the site route, payment-desk only.
+   *  Invite + setting confirmation queue via the community outbox
+   *  (Batch 3) and no longer need this direct seam. */
   sendEmail?: (msg: ManageEmailMessage) => Promise<unknown>;
   /** Absolute-URL builder (plugin ctx.url equivalent). */
   url?: (path: string) => string;
@@ -350,16 +360,24 @@ export async function handleManageRoute(
       // (non-owners already rejected above as business change).
       const email = String(user.email ?? "");
       if (!email) throw new Error("Your account has no email for confirmation.");
-      if (!sendEmail) throw new Error("Email is not configured yet. Set up Mailketing first.");
       const token = await st.createSettingConfirmation(critical, user.id, email);
       const link = url(`${COMMUNITY_PATH}/confirm-setting?token=${token}`);
       const desc = Object.entries(critical).map(([k, v]) => `${k} -> ${v}`).join(", ");
-      await sendEmail({
-        to: email,
+      // Outbox + shared template (Batch 3): recorded, retried,
+      // escaped — never a direct send. Dedupe hashes the token.
+      const digest = await crypto.subtle.digest(
+        "SHA-256", new TextEncoder().encode(token));
+      const dedupe = [...new Uint8Array(digest)]
+        .map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+      const queued = await (await emailModule()).enqueueManageEmail({
+        to: email, userId: user.id, kind: "setting-confirm",
         subject: "Confirm community setting change",
-        text: `Confirm this change (${desc}) within 30 minutes: ${link}\nIf you did not request it, ignore this email.`,
-        html: `<p>Confirm this change (<strong>${desc}</strong>) within 30 minutes.</p><p><a href="${link}">CONFIRM CHANGE</a></p><p>If you did not request it, ignore this email.</p>`,
+        heading: "Confirm community setting change",
+        body: `Confirm this change (${desc}) within 30 minutes.\n\nIf you did not request it, ignore this email.`,
+        ctaLabel: "Confirm change", ctaPath: emailPath(link),
+        dedupeKey: `setting-confirm:${dedupe}`, origin: emailOrigin(link),
       });
+      if (!queued) throw new Error("Confirmation email could not be queued. Nothing was saved.");
       // Non-critical fields save now; critical ones stay until confirmed.
       const saved = await st.updateCommunity({ ...update, visibility: undefined, join_mode: undefined }, user.id, String(body.reason ?? ""));
       return { ...saved, pending_confirmation: critical };
@@ -470,14 +488,18 @@ export async function handleManageRoute(
         const existing = await inv.getInvite(i.id);
         if (!existing?.email) throw new Error("Only email invites can be resent");
         if (existing.status !== "active") throw new Error("This invite is no longer active");
-        if (!sendEmail) throw new Error("Email is not configured yet. Set up Mailketing first.");
         const link = url(`${COMMUNITY_PATH}/join?invite=${existing.code}`);
-        await sendEmail({
-          to: existing.email,
+        const queued = await (await emailModule()).enqueueManageEmail({
+          to: existing.email, userId: `invite:${existing.id}`, kind: "invite",
           subject: "You're invited to Self Dev Quest",
-          text: `Join Self Dev Quest: ${link}`,
-          html: `<p>You're invited to <strong>Self Dev Quest</strong>.</p><p><a href="${link}">JOIN NOW</a></p>`,
+          heading: "You're invited to Self Dev Quest",
+          body: "You have been invited to join Self Dev Quest.",
+          ctaLabel: "Join now", ctaPath: emailPath(link),
+          // Resend is intentional: a fresh dedupe key per resend.
+          dedupeKey: `invite-resend:${existing.id}:${Date.now()}`,
+          origin: emailOrigin(link),
         });
+        if (!queued) throw new Error("Invite email could not be queued.");
         await (await members()).logAdmin(actorId, "invite.resend", existing.email, "", String((i as any).reason ?? ""));
         return { ok: true };
       }
@@ -493,14 +515,16 @@ export async function handleManageRoute(
         });
         if (i.action === "email" && i.email) {
           try {
-            if (!sendEmail) throw new Error("Email is not configured yet. Set up Mailketing first.");
             const link = url(`${COMMUNITY_PATH}/join?invite=${created.code}`);
-            await sendEmail({
-              to: i.email,
+            const queued = await (await emailModule()).enqueueManageEmail({
+              to: i.email, userId: `invite:${created.id}`, kind: "invite",
               subject: "You're invited to Self Dev Quest",
-              text: `Join Self Dev Quest: ${link}`,
-              html: `<p>You're invited to <strong>Self Dev Quest</strong>.</p><p><a href="${link}">JOIN NOW</a></p>`,
+              heading: "You're invited to Self Dev Quest",
+              body: "You have been invited to join Self Dev Quest.",
+              ctaLabel: "Join now", ctaPath: emailPath(link),
+              dedupeKey: `invite:${created.id}`, origin: emailOrigin(link),
             });
+            if (!queued) throw new Error("Invite email could not be queued.");
           } catch (e) {
             // No orphan invite when the email never left (audit M5).
             await inv.revokeInvite(created.id);

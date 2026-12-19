@@ -55,7 +55,7 @@ export function createPlugin() {
         timeout: 50_000,
         handler: async (event: any, ctx: any) => {
           if (event?.name !== COMMUNITY_CRON_NAME) return;
-          const { drainOutbox, sweepEventReminders, sweepTierExpiryReminders } = await import("./email");
+          const { drainOutbox, sweepDailySummary, sweepEventReminders, sweepTierExpiryReminders } = await import("./email");
           // Non-email sweeps run whether or not an email provider is
           // selected: plan transitions and retention must not die with
           // the transport (kontrak §3.1). Each isolated, failures loud.
@@ -72,6 +72,14 @@ export function createPlugin() {
               "[community] email provider unavailable (ctx.email absent): outbox drain skipped, non-email sweeps still ran. Select Mailketing in Settings > Email.",
             );
           }
+          // Daily summary (Batch 3): after the drain so it can never
+          // starve mandatory mail; bounded per minute, due only
+          // at/after 07:00 Asia/Makassar (catch-up same day).
+          await sweepLoud("daily-summary", async () => {
+            const queued = await sweepDailySummary();
+            if (queued) console.log(JSON.stringify(
+              { event: "daily-summary", scope: "community", queued }));
+          });
           // A0 retention: hourly (minute 0), bounded batches, counts
           // logged so queue/size trends are measured, not guessed.
           if (new Date().getUTCMinutes() === 0) {

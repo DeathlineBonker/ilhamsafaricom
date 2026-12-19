@@ -26,3 +26,13 @@ describe("stage 5 reminders onboarding", () => {
     expect(a).toContain("order was refunded");
   });
 });
+
+describe("Batch 3: reminders into summary, catch-up windows", () => {
+  test("event/tier reminders are bell-only summary lane", () => {
+    const e = src("plugins/community/src/email.ts");
+    // No exact-24h slice that a cron outage loses forever.
+    expect(e).not.toContain("`+${days - 1} days`");
+    expect(e).toContain("ORDER BY e.starts_at ASC LIMIT 500");
+    expect(e).toContain('lane: days === 1 ? "mandatory" : "summary"');
+  });
+});
