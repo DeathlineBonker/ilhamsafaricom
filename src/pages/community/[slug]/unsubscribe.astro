@@ -41,7 +41,7 @@ if (Astro.request.method === "POST") {
   <section class="unsub">
     <h2>Unsubscribe</h2>
     {done ? (
-      <p>You will no longer receive {label} from {community.name}. Mandatory email (payments, security, invites, ban and plan changes) still sends and cannot be turned off.</p>
+      <p>Done — {label} email is off. Mandatory email still sends.</p>
     ) : (
       <>
         <p>Stop receiving {label} from {community.name}?</p>

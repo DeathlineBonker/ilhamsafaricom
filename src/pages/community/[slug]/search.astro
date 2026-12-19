@@ -102,7 +102,7 @@ const href = (t: string, p = 1) =>
 ---
 <CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Search" community={community} isMember={isActiveMember} role={user?.role ?? 0} activeTab="none" rail={false}>
   <form class="sr__form" method="get" role="search">
-    <input type="search" name="q" value={q} placeholder="Search" aria-label="Search community" maxlength="100" autofocus />
+    <input type="search" name="q" value={q} placeholder={isActiveMember ? "Search posts, courses, members" : "Search posts, courses"} aria-label="Search community" maxlength="100" autofocus />
     <button type="submit">Search</button>
   </form>
   {q && (
@@ -112,7 +112,6 @@ const href = (t: string, p = 1) =>
       {isActiveMember && <a href={href("members")} class:list={[{ "is-active": tab === "members" }]}>Members {counts.members}</a>}
     </nav>
   )}
-  {!q && <p class="sr__empty">Search posts, courses{isActiveMember ? " and members" : ""}.</p>}
   {q && tab === "community" && (feed.posts.length === 0
     ? <p class="sr__empty">0 results for "{q}"</p>
     : <div class="sr__list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={canRoleNumber(user?.role, "gate.view", { isOwner: isOwner })} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={isOwner} levelConfig={parseLevelConfig(community.level_config)} />)}</div>)}

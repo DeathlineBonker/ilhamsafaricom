@@ -28,7 +28,7 @@ const ago = displayDate;
 <CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} title="Notifications" community={community} isMember={member} role={user.role ?? 0} activeTab="none" rail={false}>
   <h2 class="nt__title">Notifications</h2>
   {items.length === 0
-    ? <p class="nt__empty">No notifications yet. <a href={`/community/${community.slug}`}>Browse the feed</a> to get started.</p>
+    ? <p class="nt__empty">No notifications yet.</p>
     : (
       <>
         <button type="button" id="nt-read" class="nt__read">Mark all read</button>
@@ -48,24 +48,15 @@ const ago = displayDate;
     <h3>Email preferences</h3>
     <label class="nt__pref">
       <input type="checkbox" data-pref="daily_summary" checked={prefs.daily_summary} />
-      <span><strong>Daily summary</strong><small>One email at 07:00 with notifications you have not read. Nothing unread, no email.</small></span>
+      <span><strong>Daily summary</strong><small>Unread notifications, daily at 07:00. None unread, no email.</small></span>
     </label>
     <label class="nt__pref">
       <input type="checkbox" data-pref="announcements" checked={prefs.announcements} />
-      <span><strong>Announcements</strong><small>Occasional announcement email from the team.</small></span>
+      <span><strong>Announcements</strong><small>Occasional team announcements.</small></span>
     </label>
-    <div class="nt__locked">
-      <h4>Always on</h4>
-      <p>These mandatory emails cannot be turned off:</p>
-      <ul>
-        <li>Payments, orders, receipts and refunds</li>
-        <li>Security, sign-in links and invites</li>
-        <li>Ban, role, ownership and plan changes</li>
-        <li>Plan expiry reminders</li>
-      </ul>
-    </div>
+    <p class="nt__locked">Always on: payments, security, invites, bans, plan changes.</p>
     {isTeam && (
-      <p class="nt__pref-note">Team note: moderation queue, reports, quest submissions and payment proofs appear in your notifications bell and daily summary. Mandatory money and security email always sends.</p>
+      <p class="nt__pref-note">Queue, reports, quests and proofs: bell + daily summary.</p>
     )}
   </section>
   <script>

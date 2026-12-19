@@ -109,8 +109,8 @@ describe("batch2 prefs + mark-read guards", () => {
     // other key is ignored, and the dead get-email-prefs is gone.
     expect(feedApi).toContain('["daily_summary", "announcements"]');
     expect(feedApi).not.toContain("get-email-prefs");
-    expect(notifPage).toContain("cannot be turned off");
-    expect(layout).toContain("cannot be turned off");
+    expect(notifPage).toContain("Always on: payments, security, invites, bans, plan changes.");
+    expect(layout).not.toContain("cannot be turned off");
   });
 
   test("prefs/mark-read require membership, never auto-join", () => {

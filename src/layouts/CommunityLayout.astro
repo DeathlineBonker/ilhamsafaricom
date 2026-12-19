@@ -181,7 +181,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
             {unread > 0 && <span class="cm__tab-badge" data-bell-badge>{unread > 99 ? "99+" : unread}</span>}
           </summary>
           <div class="cm__bell-pop" role="menu" aria-label="Notifications">
-            <div class="cm__bell-head"><strong>Notifications</strong>{unread > 0 && <button type="button" data-bell-read>Mark all as read</button>}</div>
+            <div class="cm__bell-head"><strong>Notifications</strong>{unread > 0 && <button type="button" data-bell-read>Mark all read</button>}</div>
             <ul class="cm__bell-list" data-bell-list aria-busy="true"><li class="cm__bell-skeleton" aria-hidden="true"></li><li class="cm__bell-skeleton" aria-hidden="true"></li><li class="cm__bell-skeleton" aria-hidden="true"></li></ul>
             <a class="cm__bell-all" href={`${base}/notifications`}>See all notifications</a>
           </div>
@@ -259,7 +259,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
               </a>
             )}
             {showUpgrade && <a class="cm__upgrade cm__upgrade--member" href={viewerTier === "premium" ? checkoutPath("vip") : `${base}/plans`} data-astro-reload={viewerTier === "premium" ? true : undefined}>{upgradeLabel}</a>}
-            {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "REJOIN GROUP" : !shellUser ? "Sign in" : joinPrice ? `JOIN GROUP · ${joinPrice}` : "JOIN GROUP"}</a>}
+            {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "Rejoin" : !shellUser ? "Sign in" : joinPrice ? `Join · ${joinPrice}` : "Join"}</a>}
             {isMember && !showUpgrade && <button type="button" class="cm__upgrade" data-settings-open="invite">INVITE MEMBERS</button>}
             {isMember && <button type="button" class="cm__settings-btn" data-settings-open="invite">SETTINGS</button>}
             </div>
@@ -282,7 +282,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     {showJoinBar && (
     <div class="cm__join-bar">
       {shellUser && joinPrice && <span class="cm__join-bar-text">{joinPrice}</span>}
-      <a class="cm__join-bar-btn" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "REJOIN GROUP" : shellUser ? "JOIN GROUP" : "Sign in"}</a>
+      <a class="cm__join-bar-btn" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "Rejoin" : shellUser ? "Join" : "Sign in"}</a>
     </div>
     )}
     {isMember && (
@@ -302,7 +302,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
         </section>
         <section data-settings-panel="notifications" hidden>
           <h2>Notifications</h2>
-          <p class="cm__settings-note">Email preferences are two toggles — daily summary and announcements — on one page. Mandatory email (payments, security, invites, ban and plan changes) always sends and cannot be turned off.</p>
           <p><a href={`${base}/notifications`}>Notification settings</a></p>
         </section>
         <section data-settings-panel="membership" hidden>
@@ -568,9 +567,9 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       const input = document.getElementById("cm-invite-link") as HTMLInputElement | null;
       if (input) input.value = `${location.origin}${communityBase}/join?ref=${ref.code}`;
       const copy = document.querySelector("[data-invite-copy]");
-      if (copy) copy.innerHTML = `Share your link. When a friend joins and first pays for Premium or VIP, you get <strong>${ref.rewardDays} days</strong> of the same plan, added to your expiry.`;
+      if (copy) copy.innerHTML = `Friend pays Premium/VIP first time → you get <strong>${ref.rewardDays} days</strong> of the same plan.`;
       const stats = document.querySelector<HTMLElement>("[data-invite-stats]");
-      if (stats) { stats.hidden = false; stats.textContent = `${ref.joined} joined through your link · ${ref.paying} paying · ${ref.daysEarned} reward days earned`; }
+      if (stats) { stats.hidden = false; stats.textContent = `${ref.joined} joined · ${ref.paying} paying · ${ref.daysEarned} days earned`; }
     }
   };
   document.querySelector("[data-bell-read]")?.addEventListener("click", async (e) => {

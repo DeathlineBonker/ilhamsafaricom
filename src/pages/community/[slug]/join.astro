@@ -162,13 +162,13 @@ formParams.delete("join");
 
 {banned ? (
   <AuthCard community={community} heading="Membership suspended"
-    notice="Your membership is suspended, so joining is not available for this account. Contact the admin if you think this is a mistake." />
+    notice="Membership suspended. Contact the admin if you think this is a mistake." />
 ) : raidPaused ? (
   <AuthCard community={community} heading="Joining is paused"
-    notice="New joins are temporarily paused while we handle a wave of spam. Existing members can sign in as usual — please try again soon." />
+    notice="Joins are paused briefly. Members can sign in as usual." />
 ) : inviteOnly ? (
   <AuthCard community={community} heading="Invite only"
-    notice="This community is invite only. If you have an invite link, open it to join." />
+    notice="Invite only — open your invite link to join." />
 ) : (
   <AuthCard community={community}
     heading={hasLeft ? "Rejoin the community" : "Join the community"}
@@ -177,8 +177,8 @@ formParams.delete("join");
           ? "That verification did not pass — please try the check again."
           : "We are handling a wave of spam, so joining needs one quick verification.")
       : hasLeft
-        ? "Welcome back — one click and you are in again."
-        : `One click and you are in${planLabel && planParam !== "standard" ? ` — then pick your ${planLabel} access` : ""}.`}>
+        ? "Welcome back."
+        : planLabel && planParam !== "standard" ? `Then pick your ${planLabel} access.` : undefined}>
     <form method="POST" action={`${COMMUNITY_PATH}/join?${formParams.toString()}`}>
       {community.raid_mode === 1 && turnstile && (
         <>
@@ -186,7 +186,7 @@ formParams.delete("join");
           <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer is:inline></script>
         </>
       )}
-      <button type="submit" style="width:100%;padding:14px;background:#111;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer">{hasLeft ? "REJOIN GROUP" : "JOIN GROUP"}</button>
+      <button type="submit" style="width:100%;padding:14px;background:#111;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer">{hasLeft ? "Rejoin" : "Join"}</button>
     </form>
   </AuthCard>
 )}

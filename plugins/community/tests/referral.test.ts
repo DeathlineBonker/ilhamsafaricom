@@ -45,7 +45,7 @@ describe("simple referral", () => {
     // business/operational split (admin-team), not a per-field check.
     expect(src("plugins/community/src/manage-routes.ts")).toContain("businessSettingChanges(");
     expect(src("plugins/community/src/admin-team.ts")).toContain('"referral_reward_days"');
-    expect(src("src/pages/community/[slug]/profile.astro")).toContain("Invite friends, earn access");
+    expect(src("src/pages/community/[slug]/profile.astro")).toContain("Invite friends");
   });
 });
 
