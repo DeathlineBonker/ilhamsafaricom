@@ -72,7 +72,10 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
     expect(layout).toContain(".cm__bell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none;");
     expect(layout).toContain(".cm__bell .cm__tab-badge { position: absolute; top: 2px; right: 2px; margin: 0;");
     expect(layout).not.toContain("right: -12px");
-    expect(layout).toContain(".cm__me summary{list-style:none;cursor:pointer;display:grid;place-items:center;width:44px;height:44px;");
+    // Account trigger is a 44px button invoker (details/summary
+    // retired in O1), same fixed box as the bell.
+    expect(layout.match(/\.cm__me-btn\{cursor:pointer;display:grid;place-items:center;width:44px;height:44px;/g)).toHaveLength(1);
+    expect(layout.match(/popovertarget="cm-me-menu"/g)).toHaveLength(1);
     expect(layout).toContain(".cm__bell-wrap{position:relative;flex:none}");
     expect(layout).toContain('{unread > 99 ? "99+" : unread}');
     // exact count stays in the accessible label

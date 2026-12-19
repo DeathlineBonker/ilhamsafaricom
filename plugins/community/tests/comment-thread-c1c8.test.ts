@@ -376,7 +376,10 @@ describe("Batch A menu/tooltip/edit (behaviour + absence)", () => {
     // The bug: menu rendered only for non-author or staff, so a
     // non-staff author could never reach Edit post.
     expect(postModalAstro).not.toContain("user.id !== post.author_id || staff");
-    expect(postModalAstro).not.toContain('placeMenu(summary, pop, "start")');
+    // Menu is an end-aligned overlay popover, never start-placed
+    // hand maths hanging away from the trigger.
+    expect(postModalAstro.match(/data-overlay-align="end"/g)).toHaveLength(1);
+    expect(postModalAstro).not.toContain('data-overlay-align="start"');
   });
   test("no one-action menu: Copy link joins every post/comment menu", () => {
     for (const src of [postModalAstro, postCard])
@@ -394,8 +397,9 @@ describe("Batch A menu/tooltip/edit (behaviour + absence)", () => {
     const tips = [threadAstro, postModalAstro, postCard, layout]
       .join("").match(/data-tooltip/g)?.length ?? 0;
     expect(tips).toBeGreaterThanOrEqual(12);
-    // Installed once from the layout, delegated in tooltip.ts.
-    expect(layout.match(/installTooltips\(\)/g)?.length).toBe(1);
+    // One overlay door installed once from the layout (menus +
+    // tooltip); install is idempotent for fragment surfaces.
+    expect(layout.match(/installOverlay\(\)/g)?.length).toBe(1);
   });
   test("attach icon is the recognisable paperclip everywhere", () => {
     const media = SLASH_COMMANDS.find((c) => c.id === "media");

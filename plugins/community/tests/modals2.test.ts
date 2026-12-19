@@ -8,11 +8,12 @@ describe("modals2 reaudit",()=>{
    expect(read(p)).not.toContain("inset: 0; margin: auto");
  });
  test("escape stacking guards",()=>{
-  // Kontrak F slice 1: layout menus/dialogs go through the one
-  // wiring (wireMenuLayer/openDialog -> escape-stack); behavior is
-  // proven in dialog-primitives-f.test.ts, no dialog[open] guard.
+  // Layout menus/dialogs go through the one wiring (overlay
+  // popovers + openDialog -> escape-stack); behavior is proven in
+  // dialog-primitives-f.test.ts, no dialog[open] guard.
   const layout=read("../../../src/layouts/CommunityLayout.astro");
-  expect(layout).toContain("wireMenuLayer");
+  expect(layout.match(/installOverlay\(\)/g)).toHaveLength(1);
+  expect(layout.match(/popover="auto" data-overlay="menu"/g)?.length).toBeGreaterThanOrEqual(2);
   expect(layout).toContain("openDialog");
   expect(layout).not.toContain('document.querySelector("dialog[open]")');
   expect(read("../../../src/pages/community/[slug]/index.astro")).toContain("getClientRects().length");

@@ -50,14 +50,17 @@
     .cm-postmodal-content .post-image { border-radius: 12px; }
     .cm-postmodal-content .post-actions{gap:14px}
   }
-.cm-postmodal-content .post-menu{position:relative;display:inline-block;margin-left:auto}.cm-postmodal-content .post-menu summary{cursor:pointer;list-style:none;padding:4px 8px;min-height:44px;display:inline-flex;align-items:center}.cm-postmodal-content .post-menu summary::-webkit-details-marker{display:none}.cm-postmodal-content .post-menu__pop{position:absolute;right:0;box-shadow:0 12px 32px rgba(20,18,16,.18);top:calc(100% + 4px);background:var(--color-surface);color:var(--color-text);border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:12px;padding:6px;display:flex;flex-direction:column;z-index:30;min-width:184px}.cm-postmodal-content .post-menu__pop button{text-align:left;background:none;border:0;padding:8px 12px;border-radius:8px;cursor:pointer;color:inherit;font:inherit;font-size:14px;font-weight:550}.cm-postmodal-content .post-menu__pop button:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
+/* O1: menus are popovers (overlay.ts owns layer + position); this
+   file owns only the skin. No absolute/right anchoring remains. */
+.cm-postmodal-content .post-menu{position:relative;display:inline-block;margin-left:auto}.cm-postmodal-content .post-menu__btn{cursor:pointer;padding:4px 8px;min-height:44px;display:inline-flex;align-items:center;border:0;background:none;color:inherit;font:inherit}.cm-postmodal-content .post-menu__pop{box-shadow:0 12px 32px rgba(20,18,16,.18);background:var(--color-surface);color:var(--color-text);border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:12px;padding:6px;display:flex;flex-direction:column;min-width:184px;max-height:min(420px,calc(100dvh - 24px));overflow-y:auto}.cm-postmodal-content .post-menu__pop button{text-align:left;background:none;border:0;padding:8px 12px;border-radius:8px;cursor:pointer;color:inherit;font:inherit;font-size:14px;font-weight:550}.cm-postmodal-content .post-menu__pop button:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
+.cm-postmodal-content .post-menu__pop[hidden],.cm-postmodal-content .comment-menu__pop[hidden]{display:none}
 
 /* Responsive pass: 44px back/more/pending/edit/delete/menu targets and
    long-word/URL overflow safety (comment actions live in CommentThread). */
 .cm-postmodal-content .back-btn{width:44px;height:44px;min-width:44px;min-height:44px}
 .cm-postmodal-content .pending-bar button,.cm-postmodal-content .pending-bar a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;border-radius:8px;box-sizing:border-box}
 .cm-postmodal-content .pending-bar a{color:inherit;font-weight:650}
-.cm-postmodal-content .post-menu summary{width:44px;height:44px;min-width:44px;justify-content:center;padding:0;box-sizing:border-box}
+.cm-postmodal-content .post-menu__btn{width:44px;height:44px;min-width:44px;justify-content:center;padding:0;box-sizing:border-box}
 .cm-postmodal-content .post-menu__pop{width:max-content;max-width:calc(100vw - 24px);box-sizing:border-box}
 .cm-postmodal-content .post-menu__pop button{display:flex;align-items:center;min-height:44px;padding:8px 10px;box-sizing:border-box;white-space:nowrap}
 .cm-postmodal-content #edit-post input,.cm-postmodal-content #edit-post textarea{min-height:44px;box-sizing:border-box;max-width:100%}
@@ -80,7 +83,7 @@
      the title below uses the full width. */
   .cm-postmodal-content .meta--author{padding-right:52px}
   .cm-postmodal-content .post-actions button{padding:6px 12px;border-radius:999px;background:color-mix(in srgb,currentColor 7%,transparent)}
-  .cm-postmodal-content .post-menu summary{background:color-mix(in srgb,currentColor 7%,transparent);border-radius:999px}
+  .cm-postmodal-content .post-menu__btn{background:color-mix(in srgb,currentColor 7%,transparent);border-radius:999px}
   .cm-postmodal-content #edit-post input{font-size:16px}
   .cm-postmodal-content .edit-post__row button{flex:1 1 auto}
 }
@@ -229,7 +232,7 @@
   }
   .cm-postmodal-content .comment__action:first-child { margin-left: -10px; }
   .cm-postmodal-content .comment__action:hover { color: var(--color-text); text-decoration: underline; text-underline-offset: 3px; }
-  .cm-postmodal-content .comment__action:focus-visible, .cm-postmodal-content .comment-menu summary:focus-visible, .cm-postmodal-content .comment-menu__pop button:focus-visible, .cm-postmodal-content .comment__more-replies:focus-visible, .cm-postmodal-content .comments__more:focus-visible, .cm-postmodal-content .comment-form__send:focus-visible {
+  .cm-postmodal-content .comment__action:focus-visible, .cm-postmodal-content .comment-menu__btn:focus-visible, .cm-postmodal-content .comment-menu__pop button:focus-visible, .cm-postmodal-content .comment__more-replies:focus-visible, .cm-postmodal-content .comments__more:focus-visible, .cm-postmodal-content .comment-form__send:focus-visible {
     outline: 2px solid color-mix(in srgb, currentColor 55%, transparent);
     outline-offset: 1px; border-radius: 8px;
   }
@@ -249,17 +252,17 @@
   .cm-postmodal-content .comment__action { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
   .cm-postmodal-content .post-actions button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
   .cm-postmodal-content .comment__like [data-like-count][hidden] { display: none; }
-  .cm-postmodal-content .comment-menu { position: relative; margin-left: auto; }
-  .cm-postmodal-content .comment-menu summary {
+  .cm-postmodal-content .comment-menu { position: relative; margin-left: auto; display: inline-flex; }
+  .cm-postmodal-content .comment-menu__btn {
     display: grid; place-items: center; width: 44px; height: 44px;
-    list-style: none; cursor: pointer; font-size: 18px; line-height: 1;
+    cursor: pointer; font-size: 18px; line-height: 1;
     color: var(--color-text-secondary); border-radius: 999px;
+    border: 0; background: none; font-family: inherit; padding: 0;
   }
-  .cm-postmodal-content .comment-menu summary::-webkit-details-marker { display: none; }
-  .cm-postmodal-content .comment-menu summary:hover { color: var(--color-text); background: color-mix(in srgb, currentColor 7%, transparent); }
+  .cm-postmodal-content .comment-menu__btn:hover { color: var(--color-text); background: color-mix(in srgb, currentColor 7%, transparent); }
   .cm-postmodal-content .comment-menu__pop {
-    position: absolute; right: 0; top: calc(100% + 4px); z-index: 30;
     min-width: 184px; max-width: calc(100vw - 24px); box-sizing: border-box;
+    max-height: min(420px, calc(100dvh - 24px)); overflow-y: auto;
     padding: 6px; border-radius: 12px;
     background: var(--color-surface); color: var(--color-text);
     border: 1px solid color-mix(in srgb, currentColor 15%, transparent);

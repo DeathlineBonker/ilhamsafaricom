@@ -142,10 +142,15 @@ describe("C1 toast above dialog + Escape layered (§2.4/§2.10)", () => {
     expect(css).toContain("dialog.cm-window{padding:0;position:fixed;left:50%;top:50%;right:auto;bottom:auto;translate:-50% -50%;margin:0}");
   });
   test("Escape closes PostModal/share menu only, not the dialog", () => {
-    // Kontrak F slice 1: both menus register via wireMenuLayer
-    // (escape-stack under it); behavior in dialog-primitives-f.
-    expect(src("src/components/community/PostModal.astro")).toContain("wireMenuLayer");
-    expect(src("src/components/community/ShareButton.astro")).toContain("wireMenuLayer");
+    // O1: both menus are declarative overlay popovers (top layer,
+    // one Escape order); open/close behaviour in menu-position.test.
+    for (const p of ["src/components/community/PostModal.astro",
+      "src/components/community/ShareButton.astro"]) {
+      const s = src(p);
+      expect(s.match(/popover="auto" data-overlay="menu"/g)?.length).toBeGreaterThanOrEqual(1);
+      expect(s.match(/popovertarget=/g)?.length).toBeGreaterThanOrEqual(1);
+      expect(s).not.toContain("<details");
+    }
   });
 });
 

@@ -3,7 +3,7 @@
 // so every card menu behaves the same, pinned or not.
 import { COMMUNITY_PATH } from "./constants";
 import { api, envelopeMessage, readEnvelope } from "./member-api";
-import { clearMenuPosition, placeMenu, wireMenuLayer } from "./menu-position";
+import { attachMenu, installOverlay } from "./overlay";
 import { closeDialog, openDialog } from "./dialog";
 import { showToast } from "./toast";
 async function postAction(body: Record<string, unknown>): Promise<Response | null> {
@@ -183,31 +183,35 @@ export function initPostCardActions(): void {
     if (action === "open") document.dispatchEvent(new CustomEvent("cm:open-post", { detail: { href, trigger: card } }));
     else if (action === "new-tab") window.open(href, "_blank", "noopener");
   });
-  const closeAll = (except?: HTMLElement | null) =>
-    document.querySelectorAll(".post__menu-pop").forEach((p) => {
-      if (p !== except) { (p as HTMLElement).hidden = true; clearMenuPosition(p as HTMLElement); }
-    });
+  // O1: card ⋯ menus are popovers owned by overlay.ts. Attach each
+  // trigger/pop pair before it can be clicked (initial cards, feed
+  // prepends, ClientRouter swaps) so the trigger is the native
+  // popover invoker — no click toggling, no hand placement.
+  installOverlay();
+  const attachedMenus = new WeakSet<HTMLElement>();
+  const attachCardMenu = (btn: HTMLElement) => {
+    if (attachedMenus.has(btn)) return;
+    const pop = btn.parentElement?.querySelector<HTMLElement>(".post__menu-pop");
+    if (!pop) return;
+    attachedMenus.add(btn);
+    attachMenu(btn, pop, { align: "end", closeOnInsideClick: true });
+  };
+  const attachCardMenusIn = (root: Document | HTMLElement) => {
+    if (root instanceof HTMLElement && root.classList.contains("post__menu-btn"))
+      attachCardMenu(root);
+    root.querySelectorAll?.<HTMLElement>(".post__menu-btn").forEach(attachCardMenu);
+  };
+  attachCardMenusIn(document);
+  new MutationObserver((mutations) => {
+    for (const m of mutations) for (const node of m.addedNodes) {
+      if (node instanceof HTMLElement) attachCardMenusIn(node);
+    }
+  }).observe(document.documentElement, { childList: true, subtree: true });
   // LT-17: menu/pin/delete/report delegated like like/card-click.
   // Element binding inside the bind-once guard died for every card
   // rendered after a ClientRouter swap (and for prepended cards).
   document.addEventListener("click", async (e) => {
     const target = e.target as HTMLElement;
-    const menuBtn = target.closest<HTMLElement>(".post__menu-btn");
-    if (menuBtn) {
-      // Same-element listeners: stopImmediate, or wireMenuLayer's
-      // document click (registered after this) closes the menu in
-      // the same click that opened it.
-      e.stopImmediatePropagation();
-      const pop = menuBtn.parentElement?.querySelector(".post__menu-pop") as HTMLElement | null;
-      closeAll(pop);
-      if (!pop) return;
-      pop.hidden = !pop.hidden;
-      // Fixed + clamped: escapes the shell's overflow-x clip and can
-      // never slide past either viewport edge, pinned offset or not.
-      if (!pop.hidden) placeMenu(menuBtn, pop, "end");
-      else clearMenuPosition(pop);
-      return;
-    }
     const pinBtn = target.closest<HTMLButtonElement>("[data-pin-post]");
     if (pinBtn) {
       const postId = pinBtn.dataset.pinPost ?? "";
@@ -236,16 +240,6 @@ export function initPostCardActions(): void {
       reportBtn.textContent = ok ? "Reported" : "Report";
       reportBtn.disabled = ok;
     }
-  });
-  // One menu wiring (wireMenuLayer): outside click / Escape /
-  // scroll-resize close; declines Escape when no card menu is open
-  // so a dialog above/below keeps its own layer.
-  wireMenuLayer({
-    isOpen: () => !!document.querySelector(".post__menu-pop:not([hidden])"),
-    isOutside: (t) => !(t as HTMLElement).closest?.(".post__menu-pop"),
-    onClose: () => closeAll(),
-    closeOnScrollResize: true,
-    closeOnInsideClick: true,
   });
   // Delegated: cards prepended after posting like the same way.
   document.addEventListener("click", async (e) => {

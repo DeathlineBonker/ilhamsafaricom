@@ -53,7 +53,11 @@ const win = new FakeEl() as any;
 (globalThis as any).window = win;
 
 const { openDialog, closeDialog } = await import("../src/dialog");
-const { wireMenuLayer } = await import("../src/menu-position");
+// Overlay menus/tooltip/edit register on this stack through
+// overlay.ts registerOverlayLayer; importing overlay here would
+// pull Floating UI into this fake-DOM file (menu/tooltip behaviour
+// itself is proven in menu-position.test.ts).
+const { pushEscape } = await import("../src/escape-stack");
 
 const escape = () => doc.dispatch("keydown", { key: "Escape" });
 
@@ -119,25 +123,26 @@ describe("dialog.ts one wiring", () => {
   });
 });
 
-describe("wireMenuLayer one wiring", () => {
-  test("outside click and Escape close; inside click does not", () => {
-    const root = new FakeEl() as any;
+describe("escape layer one order (overlay registers here)", () => {
+  test("Escape claims exactly the top layer; closed layer declines", () => {
+    // Menu/tooltip/edit layers register through overlay.ts onto the
+    // one escape-stack (menu open/close/outside-dismiss behaviour is
+    // proven in menu-position.test.ts). Here: one press closes only
+    // the registered layer and returns focus; once closed/unregistered
+    // it declines so a dialog below can claim the next press.
     const trigger = new FakeEl() as any;
     let open = true;
-    const unwire = wireMenuLayer({
-      root, isOpen: () => open,
-      onClose: () => { open = false; },
-      focusOnEscape: trigger,
+    const unregister = pushEscape(() => {
+      if (!open) return false;
+      open = false;
+      trigger.focus();
     });
-    doc.dispatch("click", { target: root });
-    expect(open).toBe(true);
     escape();
     expect(open).toBe(false);
     expect(trigger.focused).toBe(true);
-    // Declines Escape while closed so a layer below can claim it.
     const e = escape();
     expect(e.defaultPrevented).toBeUndefined();
-    unwire();
+    unregister();
   });
 });
 
@@ -176,7 +181,9 @@ describe("slice 2 responsive ownership", () => {
           for (const m of src.matchAll(/<dialog[\s\S]{0,200}?>/g)) {
             if (!/cm-(sheet|work)/.test(m[0])) offenders.push(`${path}: ${m[0].slice(0, 60)}`);
           }
-          for (const m of src.matchAll(/className = "([^"]*)";\s*\n\s*\w+\.setAttribute\("aria-label"/g)) {
+          // Only elements created as dialogs: a menu button with
+          // className + aria-label is not a dialog (O1 comment menu).
+          for (const m of src.matchAll(/createElement\("dialog"\)[\s\S]{0,300}?className = "([^"]*)"/g)) {
             if (!/cm-(sheet|work)/.test(m[1])) offenders.push(`${path}: JS dialog ${m[1]}`);
           }
         }

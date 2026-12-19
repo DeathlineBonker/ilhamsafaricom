@@ -274,14 +274,14 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
         </a>
       ))}
     </nav>
-    <details class="sort-menu">
-      <summary aria-label="Sort posts" title="Sort"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></summary>
-      <nav class="sort" aria-label="Sort posts">
+    <span class="sort-menu">
+      <button type="button" class="sort-menu__btn" aria-label="Sort posts" data-tooltip="Sort" aria-haspopup="true" aria-expanded="false" aria-controls="cm-sort-menu" popovertarget="cm-sort-menu"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
+      <nav class="sort" id="cm-sort-menu" popover="auto" data-overlay="menu" data-overlay-align="end" aria-label="Sort posts" hidden>
       <a href={feedHref({ sort: "default" })} class:list={[{ "is-active": sort === "default" }]}>Default</a>
       <a href={feedHref({ sort: "new" })} class:list={[{ "is-active": sort === "new" }]}>New</a>
       <a href={feedHref({ sort: "top" })} class:list={[{ "is-active": sort === "top" }]}>Top</a>
       </nav>
-    </details>
+    </span>
   </div>
   <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={staff} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={viewerIsOwner} mentionNames={feedMentionNames} levelConfig={levelConfig} />)}</div>
   {privateGate ? (
@@ -326,7 +326,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   import { postPath } from "../../../../plugins/community/src/constants";
   import { api, memberJson } from "../../../../plugins/community/src/member-api";
   import { closeDialog, openDialog } from "../../../../plugins/community/src/dialog";
-  import { wireMenuLayer } from "../../../../plugins/community/src/menu-position";
+  import { installOverlay } from "../../../../plugins/community/src/overlay";
   import { clearDraft, draftKey, loadTextDraft, pruneDrafts, saveTextDraft } from "../../../../plugins/community/src/editor-drafts";
   import { onPageLoad } from "../../../../plugins/community/src/page-init";
   // LT-17: re-wire elemen halaman ini tiap astro:page-load
@@ -357,17 +357,8 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
       if (dlg) openDialog(dlg, { returnFocus: el as HTMLElement });
     });
   });
-  // Sort menu: one menu wiring (outside click / Escape).
-  const sortMenu = document.querySelector<HTMLDetailsElement>(".sort-menu");
-  let unwireSort: (() => void) | null = null;
-  sortMenu?.addEventListener("toggle", () => {
-    if (sortMenu.open) {
-      unwireSort?.();
-      unwireSort = wireMenuLayer({ root: sortMenu, isOpen: () => sortMenu.open,
-        onClose: () => { sortMenu.open = false; },
-        focusOnEscape: sortMenu.querySelector<HTMLElement>("summary") });
-    } else { unwireSort?.(); unwireSort = null; }
-  });
+  // Sort menu: popover owned by overlay.ts (O1).
+  installOverlay();
   // Optimistic moderation: the card leaves the queue the moment
   // Approve/Hide/Trust is clicked; the server confirms behind it.
   // Failure puts the card back with a toast — never a page reload.
@@ -665,8 +656,9 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   .composer__cat button { min-height: 44px; background: none; border: 0; color: var(--color-link); font: inherit; font-weight: 650; cursor: pointer; }
   .form-note { font-size: 13px; opacity: 0.75; }
   .pills-row { display: flex; flex-wrap: nowrap; gap: 10px; align-items: center; margin-bottom: 18px; }
-  .sort-menu{position:relative;margin-left:auto} .sort-menu summary{list-style:none;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:50%} .sort-menu summary::-webkit-details-marker{display:none} .sort-menu summary:hover{background:color-mix(in srgb,currentColor 8%,transparent)} .sort-menu .sort{position:absolute;right:0;top:44px;z-index:30;flex-direction:column;min-width:150px;padding:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:12px;background:var(--color-surface);box-shadow:0 12px 32px rgb(0 0 0/.14)} .pills { display: flex; flex-wrap: nowrap; gap: 8px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding: 2px 28px 2px 2px; scroll-padding-right: 28px; mask-image: linear-gradient(to right, black calc(100% - 28px), transparent); -webkit-mask-image: linear-gradient(to right, black calc(100% - 28px), transparent); } .pills::-webkit-scrollbar{display:none} .pills .cm-pill{flex:none} .sort{flex:none;margin-left:auto}
+  .sort-menu{position:relative;margin-left:auto;display:inline-flex} .sort-menu__btn{cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:50%;border:0;background:none;color:inherit;font:inherit;padding:0} .sort-menu__btn:hover{background:color-mix(in srgb,currentColor 8%,transparent)} .sort-menu .sort{flex-direction:column;min-width:150px;padding:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:12px;background:var(--color-surface);color:var(--color-text);box-shadow:0 12px 32px rgb(0 0 0/.14)} .pills { display: flex; flex-wrap: nowrap; gap: 8px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding: 2px 28px 2px 2px; scroll-padding-right: 28px; mask-image: linear-gradient(to right, black calc(100% - 28px), transparent); -webkit-mask-image: linear-gradient(to right, black calc(100% - 28px), transparent); } .pills::-webkit-scrollbar{display:none} .pills .cm-pill{flex:none} .sort{flex:none;margin-left:auto}
   .sort { display: flex; gap: 4px; }
+  .sort[hidden] { display: none; }
   .sort a { padding: 6px 12px; border-radius: 999px; font-size: 13.5px; font-weight: 600;  text-decoration: none; color:var(--color-muted);; }
   .sort a.is-active { background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface)); color: var(--color-text); opacity: 1; }
   .event-line { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; text-align: center; margin: 0 0 16px; font-size: 14px; }
@@ -684,7 +676,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   .feed-search a { color: inherit; font-size: 13.5px; font-weight: 600; }
   .pager{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;align-items:center;margin-top:24px;font-size:14px} .pager a,.pager__cur,.pager__off{padding:6px 11px;border-radius:8px;text-decoration:none;color:inherit} .pager__cur{background:var(--color-toggle);color:var(--color-on-toggle);font-weight:700} .pager__off{opacity:.4} .pager__range{width:100%;text-align:center;color:var(--color-muted);font-size:13px;margin-top:4px} .pager__gap{padding:6px 2px;opacity:.5}
   .pager a { color: inherit; font-weight: 600; }
-@media(max-width:640px){.pills-row{max-width:100%;min-width:0;gap:6px}.pills{flex:1 1 auto;min-width:0;padding-right:8px;scroll-padding-right:8px;mask-image:linear-gradient(to right,black calc(100% - 28px),transparent)}.sort-menu{flex:none;margin-left:0}.sort-menu summary{width:44px;height:44px}.sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.composer__row{flex-wrap:wrap}.pager a{display:inline-flex;align-items:center;min-height:44px}}
+@media(max-width:640px){.pills-row{max-width:100%;min-width:0;gap:6px}.pills{flex:1 1 auto;min-width:0;padding-right:8px;scroll-padding-right:8px;mask-image:linear-gradient(to right,black calc(100% - 28px),transparent)}.sort-menu{flex:none;margin-left:0}.sort-menu__btn{width:44px;height:44px}.sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.composer__row{flex-wrap:wrap}.pager a{display:inline-flex;align-items:center;min-height:44px}}
 
 /* Responsive pass: every feed control is a 44px target; menus/dialogs
    clamp to the viewport; pills keep slide + edge fade. */
@@ -700,7 +692,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
 .event-line a{display:inline-flex;align-items:center;min-height:44px;padding-inline:2px;overflow-wrap:anywhere}
 .pager a,.pager__cur,.pager__off,.pager__gap{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:6px 10px;box-sizing:border-box}
 .sort-menu .sort{max-width:calc(100vw - 24px);min-width:min(150px,calc(100vw - 24px));box-sizing:border-box}
-.sort-menu summary{width:44px;height:44px}
+.sort-menu__btn{width:44px;height:44px}
 .sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}
 .pills{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
 .profile{max-width:calc(100vw - 24px)}

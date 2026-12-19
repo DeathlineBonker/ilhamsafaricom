@@ -11,7 +11,6 @@ import {
 import { businessSettingChanges, canModerateCategory, type ActorContext } from "../src/admin-team";
 import { derivedBenefits, effectiveGateAllows, paidBypassesPostingLevelGate, resolveGate } from "../src/rules";
 import { resourceGateRow } from "../src/resources";
-import { clampMenuPosition } from "../src/menu-position";
 
 const src = (p: string) => readFileSync(p, "utf8");
 const pt = (text: string) => JSON.stringify([{
@@ -49,15 +48,15 @@ describe("stage 1: lesson PT never silently empties", () => {
     expect(editor).not.toContain("document.body.appendChild");
     expect(editor).not.toContain("Suggestion");
   });
-  test("bell popover is viewport-clamped via placeMenu", () => {
+  test("bell is a declarative overlay popover (top layer, end-aligned)", () => {
+    // Behaviour contract, not placement maths: the invoker points at
+    // the popover, overlay.ts owns flip/shift clamping (proven in
+    // menu-position.test.ts overlay behaviour at viewport edges).
     const layout = src("src/layouts/CommunityLayout.astro");
-    expect(layout).toContain("placeMenu(bellBtn, bellPop, \"end\")");
-    // Geometry: 390px phone, bell right edge ~330, popover 362 wide.
-    const pos = clampMenuPosition(
-      { left: 286, right: 330, top: 20, bottom: 64 },
-      { width: 362, height: 400 }, { width: 390, height: 844 }, "end");
-    expect(pos.left).toBeGreaterThanOrEqual(12);
-    expect(pos.left + 362).toBeLessThanOrEqual(390 - 12);
+    // Exactly one invoker -> one end-aligned popover pair.
+    expect(layout.match(/popovertarget="cm-bell-pop"/g)).toHaveLength(1);
+    expect(layout.match(/id="cm-bell-pop" popover="auto" data-overlay="menu" data-overlay-align="end"/g)).toHaveLength(1);
+    expect(layout).not.toContain("<details");
   });
 });
 

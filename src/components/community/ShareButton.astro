@@ -6,6 +6,8 @@ interface Props { url: string; title: string; medium: "community" | "course" | "
 const { url, title, medium, label = "Share", iconOnly = false } = Astro.props;
 const shareUrl = `${url}${url.includes("?") ? "&" : "?"}utm_source=share&utm_medium=${medium}`;
 const enc = encodeURIComponent;
+// Unique popover id per instance (several share buttons can share a page).
+const menuId = `cm-share-menu-${Math.random().toString(36).slice(2, 9)}`;
 const intents = [
   ["WhatsApp", `https://wa.me/?text=${enc(`${title} ${shareUrl}`)}`],
   ["Telegram", `https://t.me/share/url?url=${enc(shareUrl)}&text=${enc(title)}`],
@@ -15,12 +17,12 @@ const intents = [
 ] as const;
 ---
 <span class:list={["share", { "share--icon": iconOnly }]} data-share data-url={shareUrl} data-title={title}>
-  <button type="button" class="share__btn" data-share-btn aria-haspopup="menu" aria-expanded="false" aria-label={iconOnly ? label : undefined}>
+  <button type="button" class="share__btn" data-share-btn aria-haspopup="menu" aria-expanded="false" aria-controls={menuId} popovertarget={menuId} aria-label={iconOnly ? label : undefined}>
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>
     {!iconOnly && label}
   </button>
   <span class="share__overlay" data-share-overlay hidden></span>
-  <span class="share__menu" role="menu" aria-label="Share" hidden>
+  <span class="share__menu" id={menuId} popover="auto" data-overlay="menu" data-overlay-align="auto" data-overlay-skip-position="(max-width: 640px)" data-overlay-focus-first="1" role="menu" aria-label="Share" hidden>
     <span class="share__sheet-title">Share</span>
     <button type="button" role="menuitem" data-share-native hidden>Share via…</button>
     <button type="button" role="menuitem" data-share-copy>Copy link</button>
@@ -28,65 +30,53 @@ const intents = [
   </span>
 </span>
 <script>
-  import { clearMenuPosition, placeMenu, wireMenuLayer } from "../../../plugins/community/src/menu-position";
+  import { closeMenu, installOverlay } from "../../../plugins/community/src/overlay";
   import { showToast } from "../../../plugins/community/src/toast";
   // LT-17: delegated once (same pattern as PostModal/CommentThread).
   // Per-element binding died twice over: fragment-injected share
   // buttons after the first post, and every share button after a
   // ClientRouter swap. One document listener serves all of them.
+  // O1: the menu itself is a popover owned by overlay.ts (top
+  // layer, Floating UI position on desktop, CSS bottom sheet on
+  // mobile via data-overlay-skip-position, native light-dismiss,
+  // Escape menu-before-dialog). This script only prepares the
+  // native-share item, syncs the mobile backdrop, and runs actions.
   const w = window as unknown as { __cmShareBound?: boolean };
   if (!w.__cmShareBound) {
     w.__cmShareBound = true;
-    const unwires = new WeakMap<HTMLElement, () => void>();
+    installOverlay();
     const parts = (root: HTMLElement) => ({
-      btn: root.querySelector("[data-share-btn]") as HTMLButtonElement,
       menu: root.querySelector(".share__menu") as HTMLElement,
       overlay: root.querySelector("[data-share-overlay]") as HTMLElement,
       nativeBtn: root.querySelector("[data-share-native]") as HTMLButtonElement,
     });
-    const close = (root: HTMLElement) => {
-      const { btn, menu, overlay } = parts(root);
-      menu.hidden = true; overlay.hidden = true; clearMenuPosition(menu);
-      btn.setAttribute("aria-expanded", "false");
-      unwires.get(root)?.(); unwires.delete(root);
-    };
-    const open = (root: HTMLElement) => {
-      const { btn, menu, overlay, nativeBtn } = parts(root);
-      if (typeof navigator.share === "function") nativeBtn.hidden = false;
-      document.querySelectorAll(".share__menu").forEach((m) => { if (m !== menu) (m as HTMLElement).hidden = true; });
-      document.querySelectorAll("[data-share-overlay]").forEach((o) => { if (o !== overlay) (o as HTMLElement).hidden = true; });
-      menu.hidden = false; overlay.hidden = false; btn.setAttribute("aria-expanded", "true");
-      // Desktop: fixed + viewport-clamped so the menu escapes clipping
-      // ancestors (shell overflow-x clip, rail card overflow hidden)
-      // and never extends past the left edge from a left-side trigger.
-      // Mobile keeps the CSS bottom sheet.
-      // Triggers on the right half (post author row) align the menu to
-      // their right edge; left-side triggers open rightward.
-      if (window.innerWidth > 640) {
-        const rect = btn.getBoundingClientRect();
-        placeMenu(btn, menu, rect.right > window.innerWidth / 2 ? "end" : "start");
-      }
-      (menu.querySelector("button:not([hidden]), a") as HTMLElement | null)?.focus();
-      // One menu wiring: outside click / Escape / scroll-resize.
-      unwires.get(root)?.();
-      unwires.set(root, wireMenuLayer({ root, isOpen: () => !menu.hidden,
-        onClose: () => close(root), closeOnScrollResize: true, focusOnEscape: btn }));
-    };
+    // Mobile backdrop follows the popover state (toggle does not
+    // bubble; capture sees every share menu, fragment ones too).
+    document.addEventListener("toggle", (e) => {
+      const menu = e.target as HTMLElement;
+      if (!menu.classList?.contains("share__menu")) return;
+      const root = menu.closest<HTMLElement>("[data-share]");
+      if (!root) return;
+      parts(root).overlay.hidden =
+        (e as Event & { newState?: string }).newState !== "open";
+    }, true);
     document.addEventListener("click", async (e) => {
       const target = e.target as HTMLElement;
       const root = target.closest<HTMLElement>("[data-share]");
       if (!root) return;
-      const { menu } = parts(root);
-      if (target.closest("[data-share-btn]")) { menu.hidden ? open(root) : close(root); }
-      else if (target.closest("[data-share-overlay]")) close(root);
+      const { menu, nativeBtn } = parts(root);
+      if (target.closest("[data-share-btn]")) {
+        // Prepare before the invoker activation opens the popover.
+        if (typeof navigator.share === "function") nativeBtn.hidden = false;
+      } else if (target.closest("[data-share-overlay]")) closeMenu(menu);
       else if (target.closest("[data-share-native]")) {
         const url = root.getAttribute("data-url") || location.href;
         const title = root.getAttribute("data-title") || document.title;
-        close(root);
+        closeMenu(menu);
         try { await navigator.share({ title, url }); } catch {}
       } else if (target.closest("[data-share-copy]")) {
         await navigator.clipboard.writeText(root.getAttribute("data-url") || location.href).catch(() => {});
-        close(root);
+        closeMenu(menu);
         showToast("Link copied");
       }
     });
