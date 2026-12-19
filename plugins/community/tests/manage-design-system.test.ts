@@ -13,6 +13,7 @@ const manageCss = read("../../../src/styles/manage.css");
 const desk = read("../../payment/src/PaymentDesk.tsx");
 const managePage = read("../../../src/pages/community/[slug]/manage.astro");
 const astroConfig = read("../../../astro.config.mjs");
+const adminStyles = read("../src/admin/styles.ts");
 const pkg = JSON.parse(read("../../../package.json"));
 
 describe("Manage design system pilot", () => {
@@ -58,7 +59,7 @@ describe("Manage design system pilot", () => {
     // win width and crushed Buyer to a tall wrap (1 order/screen).
     expect(desk).toContain("sm:table-fixed");
     expect(desk).toContain("sm:min-w-[960px]");
-    for (const w of ["24%", "22%", "11%", "14%", "18%"])
+    for (const w of ["24%", "20%", "11%", "15%", "19%"])
       expect(desk).toContain(`width: "${w}"`);
     expect(desk.match(/<col /g)).toHaveLength(6);
     expect(desk).toContain('className="truncate font-medium"');
@@ -68,6 +69,23 @@ describe("Manage design system pilot", () => {
     expect(desk).not.toContain("<div>order {dateTime(o.created_at)}</div>");
     expect(desk).not.toContain("proof submitted {dateTime(o.claimed_at)}");
     expect(desk).toContain("shortTime(");
+  });
+
+  test("Payment rows stay dense; Actions never wrap on desktop", () => {
+    // Acceptance after PR #277: 5/9 orders per screen because legacy
+    // 14px cell padding beat the design system p-2 and the long
+    // "Mark paid (recovery)" label wrapped Actions onto extra lines.
+    expect(desk).toContain("flex flex-wrap items-center gap-1 sm:flex-nowrap sm:justify-end");
+    expect(desk).toContain('aria-label={o.status === "expired" || o.method === "unselected"');
+    expect(desk).toContain('"Mark paid (recovery)"');
+    expect(desk).toContain("\n                              Mark paid\n");
+    expect(desk).toContain("`proof ${shortTime(o.claimed_at)}`");
+    expect(desk).not.toContain("`proof submitted ${shortTime(o.claimed_at)}`");
+    for (const sel of [
+      ".cm-root table:not([data-manage-ds] *)",
+      ".cm-root th:not([data-manage-ds] *)",
+      ".cm-root td:not([data-manage-ds] *)",
+    ]) expect(adminStyles).toContain(sel);
   });
 
   test("pilot dependencies are the approved set", () => {
