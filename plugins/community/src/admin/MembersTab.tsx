@@ -5,15 +5,21 @@ import { longDate, dateTime } from "../dates";
 import { call, callCached } from "./api";
 import { TIER_LABELS, TIER_SLOTS, tierSlotForGate } from "../rules";
 import { tierRank } from "../constants";
-import { canRoleNumber } from "../capability";
 import type { CourseRow, MemberDetail, MemberListResult } from "../rules";
-import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
+import { Badge, Disclosure, EmptyState, Row, SectionHeader, SidePanel, WindowTabs, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 import { closeDialog, openDialog } from "../dialog";
 
-/** Display label from the live role; never drives a decision.
+/** Honest display label from the membership role; never drives a
+ *  decision. Staff/editor are not "(Admin)".
  *  Show/hide decisions come from summary.capabilities via props. */
-const adminLabel = (liveRole: number | undefined) =>
-  canRoleNumber(liveRole, "gate.view");
+const TEAM_ROLE_LABEL: Record<string, string> = {
+  staff: "Staff", editor: "Editor", admin: "Admin",
+};
+const teamRoleLabel = (role: string | undefined): string | null =>
+  role ? TEAM_ROLE_LABEL[role] ?? null : null;
+const TEAM_RANK: Record<string, number> = {
+  member: 0, staff: 1, editor: 2, admin: 3,
+};
 
 export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner = false, isAdmin = false, canExport = false, canBanPermanent = false }: {
   notify: (msg: string) => void;
@@ -48,7 +54,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
   // was two confusing buttons. target: single member or bulk selection.
   const [removing, setRemoving] = useState<null | { bulk: boolean }>(null);
   const removeDialogRef = useRef<HTMLDialogElement>(null);
-  // One dialog wiring (dialog.ts): top layer above the EditorWindow,
+  // One dialog wiring (dialog.ts): top layer above the SidePanel,
   // Escape/backdrop request removal-cancel (veto default close;
   // unmount cleanup closes), one press closes only this dialog.
   useEffect(() => {
@@ -86,14 +92,9 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
       : "");
   }, [isAdmin]);
   useEffect(() => { void loadTeam(); }, [loadTeam]);
-  const filterDetailsRef = useRef<HTMLDetailsElement>(null);
-  // M4: secondary filters start collapsed on phone only (one-time
-  // mount check; resizing never overrides the user's toggle).
-  useEffect(() => {
-    if (window.innerWidth <= 640) filterDetailsRef.current?.removeAttribute("open");
-  }, []);
   const [result, setResult] = useState<MemberListResult | null>(null);
   const [detail, setDetail] = useState<MemberDetail | null>(null);
+  const [detailTab, setDetailTab] = useState("profile");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState("");
@@ -145,6 +146,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
   }, [load, search]);
 
   useEffect(() => {
+    setDetailTab("profile");
     if (!selection) { setDetail(null); return; }
     if (detail?.user_id === selection) return;
     void call<MemberDetail | null>("members", { action: "detail", user_id: selection })
@@ -166,6 +168,41 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
     } finally {
       setBusy("");
     }
+  };
+
+  const closeDetail = () => {
+    setReason("");
+    setGranting(false);
+    onSelect("");
+  };
+
+  // Raising a team role to Editor/Admin is confirmed first; lowering
+  // or returning to Member applies directly. Cancel = no API call
+  // and the select returns to the current role.
+  const setTeamRole = async (role: string, el: HTMLSelectElement) => {
+    if (!detail) return;
+    const current = detail.role ?? "member";
+    if (role === current) return;
+    if ((role === "editor" || role === "admin")
+      && (TEAM_RANK[role] ?? 0) > (TEAM_RANK[current] ?? 0)) {
+      el.value = current;
+      const label = TEAM_ROLE_LABEL[role];
+      const ok = await ask({
+        title: `Make ${detail.display_name || detail.email || "this member"} ${label}?`,
+        body: role === "editor"
+          ? "Editors can manage classroom content (courses, modules, lessons). "
+            + "You can lower the role again any time."
+          : "Admins can manage members, moderation and community settings. "
+            + "Owner-only actions stay with the owner. You can lower the role again any time.",
+        confirmLabel: `Make ${label}`,
+      });
+      if (!ok) return;
+    }
+    await act(
+      { action: "set-role", user_id: detail.user_id, role, reason: reason || undefined },
+      "Team role updated.",
+    );
+    setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
   };
 
   const assignTier = async (userId: string, slot: string, current?: string, name?: string) => {
@@ -300,6 +337,11 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
   };
 
   const totalPages = result ? Math.max(1, Math.ceil(result.total / result.page_size)) : 1;
+  const activeFilters = [
+    tier ? TIER_LABELS[tier as keyof typeof TIER_LABELS] ?? tier : "",
+    status ? status[0].toUpperCase() + status.slice(1) : "",
+    sort !== "newest" ? (sort === "oldest" ? "Oldest first" : "Name") : "",
+  ].filter(Boolean);
 
   return (
     <div className="cm-card sec-members">
@@ -313,8 +355,9 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
           onChange={(e) => { setSearch(e.target.value); setPage(1); }}
         />
       </div>
-      <details className="cm-filter-details" open ref={filterDetailsRef}>
-        <summary>Filters{(() => { const n = [tier, status, sort !== "newest" ? sort : ""].filter(Boolean).length; return n ? ` (${n} active)` : ""; })()}</summary>
+      <div className="cm-filter-details">
+      <Disclosure title="Filters"
+        hint={activeFilters.length ? activeFilters.join(" · ") : undefined}>
       <div className="cm-filters">
         <select value={tier} aria-label="Filter by tier" onChange={(e) => { setTier(e.target.value); setPage(1); }}>
           <option value="">All tiers</option>
@@ -322,31 +365,21 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
             <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
           ))}
         </select>
-        <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+        <select value={status} aria-label="Filter by status" onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
           <option value="">All statuses</option>
           <option value="active">Active</option>
           <option value="banned">Banned</option>
         </select>
-        <select value={sort} onChange={(e) => setSort(e.target.value)}>
+        <select value={sort} aria-label="Sort members" onChange={(e) => setSort(e.target.value)}>
           <option value="newest">Newest first</option>
           <option value="oldest">Oldest first</option>
           <option value="name">Name</option>
         </select>
-        <label className="cm-muted">Grant duration{" "}
-          <select value={grantDuration} disabled={!isOwner} onChange={(e) => setGrantDuration(e.target.value)} aria-label="Access duration for tier grants">
-            <option value="30">30 days</option>
-            <option value="365">365 days</option>
-            <option value="lifetime">Lifetime</option>
-          </select>
-        </label>
         {canExport
           ? <button type="button" className="cm-secondary" disabled={!!busy || !result?.total} onClick={() => void exportCsv()}>Export CSV{result ? ` (${result.total})` : ""}</button>
           : <span className="cm-muted" title="Export contains member emails">Export is owner/admin only</span>}
       </div>
-      </details>
-      <div className="cm-filters">
-        <input placeholder="Reason for ban / sanction / export (audit log)" aria-label="Reason for moderation action"
-          value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} style={{ flex: 1 }} />
+      </Disclosure>
       </div>
       {error && <p className="cm-error">{error}</p>}
       {teamError && <p className="cm-error">{teamError}{" "}
@@ -365,13 +398,8 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
               <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
             ))}
           </select>
-          <select value={grantDuration} disabled={!isOwner} onChange={(e) => setGrantDuration(e.target.value)} aria-label="Bulk grant duration">
-            <option value="30">30 days</option>
-            <option value="365">365 days</option>
-            <option value="lifetime">Lifetime</option>
-          </select>
-          <button type="button" className="cm-secondary" disabled={!!busy}
-            disabled={!isOwner} title={!isOwner ? "Owner only" : undefined}
+          <button type="button" className="cm-secondary" disabled={!!busy || !isOwner}
+            title={!isOwner ? "Owner only" : undefined}
             onClick={() => void bulk("tier", bulkTier === "standard"
               ? "Reset tier to Standard for"
               : `Grant ${TIER_LABELS[bulkTier as keyof typeof TIER_LABELS]} (${grantDurationLabel}) to`)}>
@@ -416,7 +444,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                       });
                     }} />
                 </td>
-                <td data-label="Name">{m.display_name || "—"}{m.is_owner ? " 👑 Owner" : adminLabel(m.live_role) ? " (Admin)" : ""}</td>
+                <td data-label="Name">{m.display_name || "—"}{m.is_owner ? " 👑 Owner" : teamRoleLabel(m.role) ? ` (${teamRoleLabel(m.role)})` : ""}</td>
                 <td data-label="Email">{m.email || "—"}</td>
                 <td data-label="Status"><Badge variant={statusVariant(m.status)}>{m.status}</Badge></td>
                 <td data-label="Tier">
@@ -453,30 +481,35 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
       )}
         </>
       {detail && (
-        <EditorWindow title={detail.display_name || detail.email || "Member"} onClose={() => onSelect("")}>
+        <SidePanel title={detail.display_name || detail.email || "Member"} onClose={closeDetail}>
           <div>
             <h3>
               {detail.display_name || detail.email || "Member"}{" "}
               <Badge variant={statusVariant(detail.status)}>{detail.status}</Badge>
               <Badge variant={tierVariant(detail.tier)}>{TIER_LABELS[detail.tier as keyof typeof TIER_LABELS] ?? detail.tier}</Badge>
               {detail.trusted ? <Badge variant="sage">Trusted</Badge> : null}
-              {detail.is_owner ? <Badge variant="sage">Owner</Badge> : adminLabel(detail.live_role) ? <Badge variant="muted">Admin</Badge> : null}
+              {detail.is_owner ? <Badge variant="sage">Owner</Badge> : teamRoleLabel(detail.role) ? <Badge variant="muted">{teamRoleLabel(detail.role)}</Badge> : null}
             </h3>
             <p className="cm-muted" style={{ marginTop: 4 }}>
               {detail.email} · joined {longDate(detail.joined_at)}{detail.tier!=='standard' ? detail.tier_expires_at ? ` · ${detail.tier} until ${longDate(detail.tier_expires_at)}` : ` · Lifetime ${detail.tier}` : ' · Standard'}{detail.pending_tier ? ` · then ${detail.pending_tier} from ${longDate(detail.pending_starts_at!)}` : ''}
               {" · "}{detail.post_count} posts · {detail.comment_count} comments · {detail.lessons_done} lessons done
             </p>
 
+            <WindowTabs
+              tabs={[["profile", "Profile & tier"], ["moderation", "Moderation"], ["access", "Access"]]}
+              active={detailTab} onChange={setDetailTab} />
+            {detailTab === "profile" && (
+              <>
             <h4>Team role</h4>
             <div className="cm-actions">
               <select value={detail.is_owner ? "owner" : (detail.role ?? "member")}
                 disabled={!!busy || !isOwner || !!detail.is_owner}
                 title={!isOwner ? "Team roles are owner-only" : undefined}
                 aria-label="Team role"
-                onChange={(e) => void act(
-                  { action: "set-role", user_id: detail.user_id, role: e.target.value, reason: reason || undefined },
-                  "Team role updated.",
-                ).then(() => call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }).then(setDetail))}>
+                onChange={(e) => {
+                  const el = e.currentTarget;
+                  void setTeamRole(e.target.value, el);
+                }}>
                 {detail.is_owner && <option value="owner">Owner</option>}
                 <option value="member">Member</option>
                 <option value="staff">Staff</option>
@@ -531,10 +564,20 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
               )}
             </div>
 
+              </>
+            )}
+            {detailTab === "moderation" && (
+              <>
             {detail.author_history && (
               <p className="cm-muted">History: {detail.author_history.posts_published} published posts · {detail.author_history.comments_published} comments · {detail.author_history.posts_hidden + detail.author_history.comments_hidden} hidden · {detail.author_history.reports_received} reports ({detail.author_history.reports_open} open) · {detail.author_history.sanctions} sanctions ({detail.author_history.warnings} warnings) · {detail.author_history.trusted ? "trusted" : `${detail.author_history.approved_count}/3 approvals`}</p>
             )}
             <h4>Warn / mute / timeout</h4>
+            <div className="cm-filters">
+              <input placeholder="Reason for sanction / ban / remove (audit log)"
+                aria-label="Reason for moderation action"
+                value={reason} onChange={(e) => setReason(e.target.value)}
+                maxLength={500} style={{ flex: 1 }} />
+            </div>
             {(detail.sanctions ?? []).map((sn) => (
               <Row key={sn.id} title={`${sn.kind}${sn.expires_at ? ` until ${longDate(sn.expires_at)}` : ""}`}
                 meta={<>{sn.reason} · {dateTime(sn.created_at)}</>}
@@ -611,6 +654,23 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
               <p className="cm-muted">Team: {moderators.map((m) => `${m.display_name || m.user_id} (${m.category_id ? m.category_label || m.category_id : "global"})`).join(" · ")}</p>
             )}
 
+            <div className="cm-danger-zone">
+            <h4>Danger zone</h4>
+            <p className="cm-muted">
+              Remove this member from the community. You choose in the next step
+              whether they may join again later or stay blocked.
+            </p>
+            <div className="cm-actions">
+              <button type="button" className="cm-danger" disabled={!!busy}
+                onClick={() => { setRemoveMode("remove"); setRemoving({ bulk: false }); }}>
+                Remove member…
+              </button>
+            </div>
+            </div>
+              </>
+            )}
+            {detailTab === "access" && (
+              <>
             <h4>Course overrides</h4>
             {!isOwner && <p className="cm-muted">Overrides grant paid access for free — owner-only.</p>}
             {granting ? (
@@ -688,22 +748,10 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
               </div>
             )}
 
-            <div className="cm-danger-zone">
-            <h4>Danger zone</h4>
-            <p className="cm-muted">
-              Remove this member from the community. You choose in the next step
-              whether they may join again later or stay blocked.
-            </p>
-            <div className="cm-actions">
-              <button type="button" className="cm-danger" disabled={!!busy}
-                onClick={() => { setRemoveMode("remove"); setRemoving({ bulk: false }); }}>
-                Remove member…
-              </button>
-              <button type="button" className="cm-ghost" onClick={() => onSelect("")}>Close</button>
-            </div>
-            </div>
+              </>
+            )}
           </div>
-        </EditorWindow>
+        </SidePanel>
       )}
 
       {removing && (
@@ -745,12 +793,20 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                 <span className="cm-pickrow-sub">Recommended for spam. Hidden content can be approved back from the moderation queue.</span>
               </span>
             </label>
+            <div className="cm-filters">
+              <input placeholder="Reason (audit log)" aria-label="Reason for remove or ban"
+                value={reason} onChange={(e) => setReason(e.target.value)}
+                maxLength={500} style={{ flex: 1 }} />
+            </div>
             <div className="cm-actions">
               <button type="button" className="cm-danger-solid" disabled={!!busy}
                 onClick={() => {
                   const mode = removeMode;
                   const isBulk = removing.bulk;
                   setRemoving(null);
+                  // bulk()/act() read `reason` synchronously above the
+                  // first await, so clearing after dispatch is safe.
+                  queueMicrotask(() => setReason(""));
                   if (isBulk) void bulk(mode, mode === "ban" ? "Ban" : "Remove", true, true);
                   else if (detail) void act(
                     { action: "status", user_id: detail.user_id, status: mode === "ban" ? "banned" : "removed", hide_content: hideContent,
@@ -761,7 +817,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                 }}>
                 {removeMode === "ban" ? "Ban" : "Remove"}
               </button>
-              <button type="button" className="cm-ghost" autoFocus onClick={() => setRemoving(null)}>Cancel</button>
+              <button type="button" className="cm-ghost" autoFocus onClick={() => { setRemoving(null); setReason(""); }}>Cancel</button>
             </div>
         </dialog>
       )}

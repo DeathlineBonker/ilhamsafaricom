@@ -8,6 +8,11 @@ import type { DerivedBenefits, InviteRow, OfferRow, TierRow, TierSlot } from "..
 import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 import { COMMUNITY_PATH, formatIdr } from "../constants";
 
+// One save model: offer price/active edits are a local draft, applied
+// only by the footer Save together with benefits. Closing without Save
+// discards them (dirty guard below); no mid-popup price save.
+interface OfferDraft { id?: string; duration_days: number | null; price_idr: number; active: number }
+
 interface InviteResult {
   invites: InviteRow[];
   total: number;
@@ -45,6 +50,8 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
   const [copied, setCopied] = useState("");
   const [resending, setResending] = useState("");
   const [editingSlot, setEditingSlot] = useState("");
+  const [offerDraft, setOfferDraft] = useState<OfferDraft[] | null>(null);
+  const [offerDraftSlot, setOfferDraftSlot] = useState("");
   const [creatingInvite, setCreatingInvite] = useState(false);
   // Invite filter state lives in the URL hash (shareable, refresh-safe).
   useEffect(() => {
@@ -55,7 +62,10 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
     window.history.replaceState(null, "", `#plans${qs ? `?${qs}` : ""}`);
   }, [filterStatus, search]);
   const [dialog, ask] = useConfirm();
-  const anyDirty = tiers.some((t) => saved[t.slot] !== JSON.stringify(t));
+  const savedOffers = offers.filter((o) => o.tier === offerDraftSlot)
+    .map((o) => ({ id: o.id, duration_days: o.duration_days, price_idr: o.price_idr, active: o.active }));
+  const offersDirty = !!offerDraft && JSON.stringify(offerDraft) !== JSON.stringify(savedOffers);
+  const anyDirty = offersDirty || tiers.some((t) => saved[t.slot] !== JSON.stringify(t));
   useEffect(() => { onDirtyChange(anyDirty); }, [anyDirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
@@ -105,34 +115,85 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
     return "";
   };
 
-  const saveTier = async (tier: TierRow) => {
+  const openPlan = (slot: string) => {
+    setEditingSlot(slot);
+    setOfferDraftSlot(slot);
+    setOfferDraft(offers.filter((o) => o.tier === slot)
+      .map((o) => ({ id: o.id, duration_days: o.duration_days, price_idr: o.price_idr, active: o.active })));
+    setOfferDays("30"); setOfferPrice(0); setError("");
+  };
+
+  // The one Save: benefits/active + offer prices, applied together.
+  // Same API payloads as before (tiers update / offer-upsert /
+  // offer-delete); only the timing changed — nothing saves mid-popup.
+  const savePlan = async (tier: TierRow) => {
+    if (busy) return;
     const invalid = tierError(tier);
     if (invalid) { setError(invalid); return; }
+    const draft = offerDraftSlot === tier.slot ? offerDraft ?? [] : [];
+    if (draft.some((o) => o.active === 1 && o.price_idr <= 0)) {
+      setError("Offer price must be above Rp0 — enter a price, or deactivate the offer instead. Nothing was saved.");
+      return;
+    }
+    const tierDirty = saved[tier.slot] !== JSON.stringify(tier);
     const wasActive = JSON.parse(saved[tier.slot] ?? "{}").active === 1;
     if (wasActive && !tier.active && tier.member_count > 0) {
       const ok = await ask({
         title: `Hide the ${TIER_LABELS[tier.slot]} plan?`,
-        body: `${tier.member_count} member${tier.member_count === 1 ? " is" : "s are"} on this tier. They keep access, but the plan disappears from the plans page and new members cannot join it.`,
+        body: `${tier.member_count} member${tier.member_count === 1 ? " is" : "s are"} on this tier. They keep access, but new members cannot join this plan.`,
         confirmLabel: "Hide plan", danger: true,
       });
       if (!ok) return;
     }
+    setBusy(true);
+    let latestOffers: OfferRow[] | null = null;
     try {
-      const { tiers: rows } = await call<{ tiers: TierRow[] }>("tiers", {
-        action: "update", slot: tier.slot,
-        benefits: tier.benefits, active: tier.active === 1,
-        benefit_hidden: parseBenefitHidden(tier.benefit_hidden),
-      });
-      // Merge only the saved tier; keep other cards' unsaved edits (audit M6).
-      const fresh = rows.find((t) => t.slot === tier.slot);
-      if (fresh) {
-        setTiers((prev) => prev.map((t) => (t.slot === tier.slot ? fresh : t)));
-        setSaved((prev) => ({ ...prev, [tier.slot]: JSON.stringify(fresh) }));
+      if (tierDirty) {
+        const { tiers: rows } = await call<{ tiers: TierRow[] }>("tiers", {
+          action: "update", slot: tier.slot,
+          benefits: tier.benefits, active: tier.active === 1,
+          benefit_hidden: parseBenefitHidden(tier.benefit_hidden),
+        });
+        // Merge only the saved tier; keep other cards' unsaved edits (audit M6).
+        const fresh = rows.find((t) => t.slot === tier.slot);
+        if (fresh) {
+          setTiers((prev) => prev.map((t) => (t.slot === tier.slot ? fresh : t)));
+          setSaved((prev) => ({ ...prev, [tier.slot]: JSON.stringify(fresh) }));
+        }
       }
+      for (const row of draft) {
+        const before = offers.find((o) => o.id === row.id);
+        if (row.id && before?.active === 1 && row.active !== 1) {
+          const r = await call<{ offers: OfferRow[] }>("tiers", { action: "offer-delete", offer_id: row.id });
+          latestOffers = r.offers;
+        } else if (row.active === 1 && (!row.id || before?.active !== 1 || before?.price_idr !== row.price_idr)) {
+          const r = await call<{ offers: OfferRow[] }>("tiers", {
+            action: "offer-upsert", slot: tier.slot,
+            duration_days: row.duration_days, price_idr: row.price_idr, active: true,
+          });
+          latestOffers = r.offers;
+        }
+        // A brand-new row deactivated before Save never reaches the API.
+      }
+      if (latestOffers) setOffers(latestOffers);
+      const finalOffers = latestOffers ?? offers;
+      setOfferDraft(finalOffers.filter((o) => o.tier === tier.slot)
+        .map((o) => ({ id: o.id, duration_days: o.duration_days, price_idr: o.price_idr, active: o.active })));
+      setError("");
       notify(`${TIER_LABELS[tier.slot]} plan saved.`);
     } catch (e) {
+      // Partial save: keep the draft; rows already applied now match the
+      // server (new rows adopt their server id), so Save retries the rest.
+      if (latestOffers) {
+        setOffers(latestOffers);
+        const applied = latestOffers;
+        setOfferDraft((prev) => prev?.map((row) => row.id ? row : {
+          ...row,
+          id: applied.find((o) => o.tier === tier.slot && o.duration_days === row.duration_days)?.id,
+        }) ?? prev);
+      }
       setError(e instanceof Error ? e.message : "Save failed.");
-    }
+    } finally { setBusy(false); }
   };
 
   const createInvite = async (byEmail: boolean) => {
@@ -156,9 +217,10 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
 
   const patch = (slot: string, fields: Partial<TierRow>) =>
     setTiers(tiers.map((t) => (t.slot === slot ? { ...t, ...fields } : t)));
-  const offerSummary = (slot: string): string => {
+  const offerSummary = (slot: string, rows?: OfferDraft[]): string => {
     if (slot === "standard") return "Free";
-    const active = offers.filter((o) => o.tier === slot && o.active === 1 && o.price_idr > 0);
+    const active = (rows ?? offers.filter((o) => o.tier === slot))
+      .filter((o) => o.active === 1 && o.price_idr > 0);
     if (!active.length) return "No offers yet — add duration + price";
     return active.map((o) => `${o.duration_days === null ? "Lifetime" : `${o.duration_days} days`} · ${formatIdr(o.price_idr)}`).join(" · ");
   };
@@ -168,18 +230,19 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
       {dialog}
       <div className="cm-card">
         <SectionHeader title="Plans" />
-        {!isOwner && <p className="cm-muted">Plans, offers, and paid invites are owner-only — you can view them here, but changing prices or granting paid access needs the community owner.</p>}
+        {!isOwner && <p className="cm-muted">Owner-only: prices and paid invites. You can view plans here.</p>}
         {error && <p className="cm-error">{error}</p>}
         {derivedError && <p className="cm-error">{derivedError}{" "}
           <button type="button" className="cm-ghost" onClick={() => void loadDerived()}>Retry</button></p>}
         {tiers.length === 0 && <Skeleton label="Loading plans…" />}
         {tiers.map((tier) => {
-          const dirty = saved[tier.slot] !== JSON.stringify(tier);
+          const dirty = saved[tier.slot] !== JSON.stringify(tier)
+            || (offerDraftSlot === tier.slot && offersDirty);
           const benefitCount = tier.benefits.split("\n").filter((l) => l.trim()).length;
           return (
             <Row
               key={tier.slot}
-              onClick={() => setEditingSlot(tier.slot)}
+              onClick={() => openPlan(tier.slot)}
               title={TIER_LABELS[tier.slot]}
               badges={<>
                 <Badge variant={tierVariant(tier.slot)}>{tier.member_count} members</Badge>
@@ -189,7 +252,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
               meta={<>{offerSummary(tier.slot)} · {benefitCount} benefit{benefitCount === 1 ? "" : "s"}</>}
               actions={(
                 <button type="button" className="cm-ghost"
-                  onClick={(e) => { e.stopPropagation(); setEditingSlot(tier.slot); }}>
+                  onClick={(e) => { e.stopPropagation(); openPlan(tier.slot); }}>
                   {isOwner ? "Edit" : "View"}
                 </button>
               )}
@@ -201,7 +264,8 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
       {(() => {
         const tier = tiers.find((t) => t.slot === editingSlot);
         if (!tier) return null;
-        const dirty = saved[tier.slot] !== JSON.stringify(tier);
+        const dirty = saved[tier.slot] !== JSON.stringify(tier) || offersDirty;
+        const draftOffers = offerDraftSlot === tier.slot ? offerDraft ?? [] : [];
         const benefits = tier.benefits.split("\n");
         const close = async () => {
           if (dirty && !(await ask({
@@ -213,6 +277,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
             const original = JSON.parse(saved[tier.slot]) as TierRow;
             setTiers((prev) => prev.map((t) => (t.slot === tier.slot ? original : t)));
           }
+          setOfferDraft(null); setOfferDraftSlot("");
           setEditingSlot("");
         };
         return (
@@ -222,8 +287,8 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
             footer={<>
               <span className="cm-foot-note">{dirty ? "Unsaved changes" : "Saved"}</span>
               <button type="button" className="cm-ghost" onClick={() => void close()}>Cancel</button>
-              <button type="button" disabled={!isOwner || !dirty || !!tierError(tier)} title={!isOwner ? "Owner only" : undefined} onClick={() => void saveTier(tier)}>
-                Save {TIER_LABELS[tier.slot]}
+              <button type="button" disabled={!isOwner || !dirty || busy || !!tierError(tier)} title={!isOwner ? "Owner only" : undefined} onClick={() => void savePlan(tier)}>
+                {busy ? "Saving…" : `Save ${TIER_LABELS[tier.slot]}`}
               </button>
             </>}
           >
@@ -233,8 +298,8 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
             </p>
             <fieldset disabled={!isOwner} style={{border:0,margin:0,padding:0}}><div className="cm-plan-grid">
               <div>
-                <p className="cm-muted">One price per period: 30 days, 365 days, or lifetime. Prepaid, no auto-renew.</p>
-                <label>System benefits shown (owner selects categories)</label>
+                <p className="cm-muted">30 days, 365 days, or lifetime. Prepaid, no auto-renew.</p>
+                <label>System benefits shown</label>
                 {BENEFIT_CATEGORIES.map((cat) => {
                   const hidden = parseBenefitHidden(tier.benefit_hidden);
                   return (
@@ -246,7 +311,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
                     </label>
                   );
                 })}
-                <label>Additional benefits (manual, added below the system benefits)</label>
+                <label>Additional benefits</label>
                 {benefits.map((line, i) => (
                   <div key={i} className="cm-benefit-row">
                     <input value={line} placeholder="Benefit" aria-label={`Benefit ${i + 1}`}
@@ -269,21 +334,28 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
                     onChange={(e) => patch(tier.slot, { active: e.target.checked ? 1 : 0 })} />
                   {" "}{tier.slot === "standard" ? "Always on (free plan)" : "Sell this plan (shown on the plans page)"}
                 </label>
-                {tier.slot !== "standard" && tier.active !== 1 && <p className="cm-muted">Not sold: hidden from Plans, checkout, and new invites. Existing members keep their access (grandfathered). Annual/lifetime appear only while an offer for that period exists.</p>}
+                {tier.slot !== "standard" && tier.active !== 1 && <p className="cm-muted">Not sold: hidden from Plans and checkout. Existing members keep access.</p>}
                 {tier.slot !== "standard" && (<div>
                   <label>Access offers (owner only)</label>
-                  {offers.filter(o=>o.tier===tier.slot).length===0 && <p className="cm-muted">No offers yet — add duration + price below. Members cannot buy this plan until an offer exists.</p>}
-                  {offers.filter(o=>o.tier===tier.slot).map(o=>(
-                    <p key={o.id}>{o.duration_days===null?"Lifetime":`${o.duration_days} days`} · {formatIdr(o.price_idr)} {o.active?"":"(inactive)"}
-                    {o.active===1 && <button type="button" className="cm-ghost" onClick={async()=>{
-                      try {
-                        const r=await call<any>("tiers",{action:"offer-delete",offer_id:o.id});
-                        setOffers(r.offers); setError(""); notify("Offer deactivated.");
-                      } catch (e) {
-                        const m=e instanceof Error?e.message:"Could not deactivate offer.";
-                        setError(m); notify(m);
-                      }
-                    }}>Deactivate</button>}</p>
+                  <p className="cm-muted">Prices save with the plan — footer Save.</p>
+                  {draftOffers.length===0 && <p className="cm-muted">No offers yet — members cannot buy this plan.</p>}
+                  {draftOffers.map((o,i)=>(
+                    <div key={o.id ?? `new-${o.duration_days}`} className="cm-benefit-row">
+                      <span>{o.duration_days===null?"Lifetime":`${o.duration_days} days`}{o.active?"":" (inactive)"}</span>
+                      <input aria-label={`Price for ${o.duration_days===null?"lifetime":`${o.duration_days} days`}`}
+                        type="number" min={1} step={1000} value={o.price_idr} disabled={o.active!==1}
+                        onChange={(e)=>setOfferDraft(draftOffers.map((r,j)=>j===i
+                          ? {...r, price_idr: Math.max(0,Math.floor(Number(e.target.value)||0))} : r))} />
+                      {o.active===1
+                        ? <button type="button" className="cm-ghost" onClick={()=>
+                            setOfferDraft(o.id
+                              ? draftOffers.map((r,j)=>j===i ? {...r, active:0} : r)
+                              : draftOffers.filter((_,j)=>j!==i))}>
+                            {o.id ? "Deactivate" : "Remove"}</button>
+                        : <button type="button" className="cm-ghost" onClick={()=>
+                            setOfferDraft(draftOffers.map((r,j)=>j===i ? {...r, active:1} : r))}>
+                            Reactivate</button>}
+                    </div>
                   ))}
                   <label>Period</label>
                   <select aria-label="Offer period" value={offerDays} onChange={e=>setOfferDays(e.target.value)}>
@@ -293,31 +365,29 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
                   </select>
                   <label>Price (IDR)</label>
                   <input aria-label="Offer price IDR" type="number" min={1} step={1000} value={offerPrice} onChange={e=>setOfferPrice(Math.max(0,Math.floor(Number(e.target.value)||0)))} />
-                  <button type="button" className="cm-ghost" onClick={async()=>{
+                  <button type="button" className="cm-ghost" onClick={()=>{
                     if (offerPrice <= 0) {
                       const m="Offer price must be above Rp0 — enter a price, or deactivate the offer instead. Nothing was saved.";
                       setError(m); notify(m); return;
                     }
-                    try {
-                      const d = offerDays==="lifetime" ? null : Number(offerDays);
-                      const r=await call<any>("tiers",{action:"offer-upsert",slot:tier.slot,duration_days:d,price_idr:offerPrice,active:true});
-                      setOffers(r.offers); setError(""); notify("Offer saved.");
-                    } catch (e) {
-                      const m=e instanceof Error?e.message:"Could not save offer.";
-                      setError(m); notify(m);
-                    }
-                  }}>Save offer</button>
+                    const d = offerDays==="lifetime" ? null : Number(offerDays);
+                    setError("");
+                    setOfferDraft(draftOffers.some((r)=>r.duration_days===d)
+                      ? draftOffers.map((r)=>r.duration_days===d ? {...r, price_idr:offerPrice, active:1} : r)
+                      : [...draftOffers, {duration_days:d, price_idr:offerPrice, active:1}]);
+                    setOfferPrice(0);
+                  }}>Add offer</button>
                 </div>)}
                 {dirty && tierError(tier) && <p className="cm-error">{tierError(tier)}</p>}
               </div>
               <div className="cm-plan-preview" aria-label="Preview">
                 <strong>{TIER_LABELS[tier.slot]}</strong>
-                <p className="cm-plan-price">{offerSummary(tier.slot)}</p>
+                <p className="cm-plan-price">{offerSummary(tier.slot, draftOffers)}</p>
                 <ul>
                   {planBenefitLines(tier.slot, derived, { hidden: tier.benefit_hidden, manual: tier.benefits, soldSlots: soldPlanSlots(tiers) })
                     .map((line, i) => <li key={`${line}-${i}`}>✓ {line}</li>)}
                 </ul>
-                <p className="cm-muted">Preview is exactly the member Plans card list. System benefits come from Access gates; manual lines are additional.</p>
+                <p className="cm-muted">Exactly the member Plans card. System benefits come from Access gates.</p>
                 {!tier.active && <p className="cm-muted">Hidden from plans page</p>}
               </div>
             </div></fieldset>
@@ -383,7 +453,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
           </div>
         </div>
         <p className="cm-muted" style={{ marginTop: 16 }}>
-          Create a shareable link, or send the invite to one email address.
+          Shareable link, or send to one email.
         </p>
         </EditorWindow>
         )}

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS, planBenefitLines, soldPlanSlots } from "../rules";
 import type { DerivedBenefits, ResourceGateRow, ResourceKind, TierRow, TierSlot } from "../rules";
-import { Badge, EmptyState, SectionHeader, Skeleton } from "./ui";
+import { Badge, Disclosure, EmptyState, SectionHeader, Skeleton, useConfirm } from "./ui";
 
 interface ResourceList {
   resources: ResourceGateRow[];
@@ -36,6 +36,7 @@ export function ResourcesTab({ notify, isOwner = false }: {
   const [bulkAudience, setBulkAudience] = useState("premium");
   const [bulkLevel, setBulkLevel] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [dialog, ask] = useConfirm();
 
   const loadTiers = useCallback(async () => {
     try {
@@ -92,8 +93,55 @@ export function ResourcesTab({ notify, isOwner = false }: {
     return next;
   });
 
+  const groups = (Object.keys(KIND_LABEL) as ResourceKind[])
+    .map((kind) => ({ kind, rows: visible.filter((r) => r.kind === kind) }))
+    .filter((g) => g.rows.length > 0);
+
+  // Opening a gate to Free is the owner's business decision: confirm
+  // first, naming the consequence. Cancel = no API call and the
+  // select returns to its previous value.
+  const changeAudience = async (
+    r: ResourceGateRow, audience: string, current: string, el: HTMLSelectElement,
+  ) => {
+    if (audience === "free" && current !== "free") {
+      el.value = current;
+      const ok = await ask({
+        title: `Make "${r.title || "(untitled)"}" free?`,
+        body: "Everyone can access it — visitors without an account included, "
+          + "no membership or payment needed. You can change the gate back any time.",
+        confirmLabel: "Make free",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    setOne(r, { audience });
+  };
+
+  const applyBulk = async () => {
+    if (bulkAudience === "free") {
+      const ok = await ask({
+        title: `Make ${checked.size} resource${checked.size === 1 ? "" : "s"} free?`,
+        body: "Everyone can access them — visitors without an account included, "
+          + "no membership or payment needed. You can change the gates back any time.",
+        confirmLabel: "Make free",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    const items = [...checked].map((key) => {
+      const [kind, id] = key.split(/:(.*)/s).filter(Boolean);
+      return { kind, id };
+    });
+    await apply({
+      action: "bulk-set", items,
+      gate_tier: bulkAudience, gate_level: bulkLevel,
+    }, `Access applied to ${items.length} resources.`);
+    setChecked(new Set());
+  };
+
   return (
     <>
+      {dialog}
       <div className="cm-card">
         <SectionHeader title="Access — resource × tier" />
         <p className="cm-muted">
@@ -125,32 +173,20 @@ export function ResourcesTab({ notify, isOwner = false }: {
                     <option key={i} value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>
                   ))}
                 </select>
-                <button type="button" className="cm-secondary" disabled={busy} onClick={() => {
-                  const items = [...checked].map((key) => {
-                    const [kind, id] = key.split(/:(.*)/s).filter(Boolean);
-                    return { kind, id };
-                  });
-                  void apply({
-                    action: "bulk-set", items,
-                    gate_tier: bulkAudience, gate_level: bulkLevel,
-                  }, `Access applied to ${items.length} resources.`)
-                    .then(() => setChecked(new Set()));
-                }}>Apply to selected</button>
+                <button type="button" className="cm-secondary" disabled={busy}
+                  onClick={() => void applyBulk()}>Apply to selected</button>
                 <button type="button" className="cm-ghost" onClick={() => setChecked(new Set())}>
                   Clear
                 </button>
               </div>
             )}
-            {(Object.keys(KIND_LABEL) as ResourceKind[]).map((kind) => {
-              const rows = visible.filter((r) => r.kind === kind);
-              if (!rows.length) return null;
-              return (
-                <div key={kind}>
-                  <h4>{KIND_LABEL[kind]}</h4>
-                  {rows.map((r) => {
+            {groups.map(({ kind, rows }) => {
+              const list = rows.map((r) => {
                     const key = `${r.kind}:${r.id}`;
                     const inheriting = INHERITABLE.includes(r.kind)
                       && (r.gate_mode === "inherit" || (r.kind === "post" && r.stored_gate_tier === null));
+                    const audienceValue = inheriting ? "inherit"
+                      : r.stored_gate_tier ?? r.gate_tier ?? "member";
                     return (
                       <div className="cm-row" key={key}>
                         <div className="cm-row-main">
@@ -174,10 +210,13 @@ export function ResourcesTab({ notify, isOwner = false }: {
                         </div>
                         <div className="cm-row-actions">
                           <select
-                            value={inheriting ? "inherit" : r.stored_gate_tier ?? r.gate_tier ?? "member"}
+                            value={audienceValue}
                             disabled={busy || !isOwner} title={!isOwner ? "Owner only" : undefined}
                             aria-label={`Audience for ${r.title}`}
-                            onChange={(e) => setOne(r, { audience: e.target.value })}>
+                            onChange={(e) => {
+                              const el = e.currentTarget;
+                              void changeAudience(r, e.target.value, audienceValue, el);
+                            }}>
                             {INHERITABLE.includes(r.kind) && (
                               <option value="inherit">
                                 Inherit{r.kind === "post" ? " category" : " parent"}
@@ -206,8 +245,20 @@ export function ResourcesTab({ notify, isOwner = false }: {
                         </div>
                       </div>
                     );
-                  })}
+              });
+              // One kind only: nothing to fold. Otherwise each kind
+              // starts closed; an active search opens the matches.
+              return groups.length === 1 ? (
+                <div key={kind}>
+                  <h4>{KIND_LABEL[kind]} ({rows.length})</h4>
+                  {list}
                 </div>
+              ) : (
+                <Disclosure key={`${kind}:${search.trim() ? "search" : "all"}`}
+                  title={`${KIND_LABEL[kind]} (${rows.length})`}
+                  defaultOpen={!!search.trim()}>
+                  {list}
+                </Disclosure>
               );
             })}
             {visible.length === 0 && <EmptyState>No resources match.</EmptyState>}
@@ -216,7 +267,8 @@ export function ResourcesTab({ notify, isOwner = false }: {
       </div>
       {data && (
         <div className="cm-card">
-          <SectionHeader title="What Plans will promise" />
+          <Disclosure title="What Plans will promise"
+            hint="Derived automatically from the gates above">
           <p className="cm-muted">
             Derived automatically from the gates above, plus your supplementary
             benefit text in Plans &amp; Invites.
@@ -234,6 +286,7 @@ export function ResourcesTab({ notify, isOwner = false }: {
             </div>
             );
           })}
+          </Disclosure>
         </div>
       )}
     </>

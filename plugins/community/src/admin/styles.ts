@@ -26,6 +26,9 @@ export const css = `
   /* Canonical scale aliases (tokens.css); literal fallbacks for the
      EmDash-admin host, which does not load the site tokens. */
   --cm-radius-btn:var(--radius-btn,8px);--cm-radius-input:var(--radius-input,10px);--cm-radius-card:var(--radius-card,14px);
+  /* One motion token (Manage focused): every entrance/fold uses it,
+     so reduced-motion and timing stay a single decision. */
+  --cm-anim:200ms ease-out;
   width:100%;max-width:1120px;margin:0 auto;padding:4px 0 64px;font-size:15px;line-height:1.5;overflow-x:clip;
 }
 /* Manage workspace only (not the EmDash CMS panel sharing .cm-root):
@@ -494,6 +497,49 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 .cm-members-table td:last-child button{min-height:44px;padding:10px 18px}
 .cm-members-table td select{min-width:140px;min-height:44px;font-size:16px}
 .cm-root td:first-child.cm-members-check{min-width:44px}
+}
+
+/* Manage focused primitives (ui.tsx): Disclosure fold, SidePanel
+   (head/body/foot reuse cm-window; desktop geometry lives in
+   dialog.ts), StickySaveBar, compact empty, settings subtabs.
+   One entrance motion: fade + small shift on --cm-anim. */
+.cm-disclosure{border:1px solid var(--cm-hairline);border-radius:var(--cm-radius-card);margin-top:16px;max-width:100%;min-width:0}
+.cm-root button.cm-disclosure-head{display:flex;align-items:center;gap:12px;width:100%;margin:0;padding:16px 20px;min-height:52px;background:transparent;color:inherit;border:0;border-radius:var(--cm-radius-card);text-align:left;font-size:15px;font-weight:650}
+.cm-root button.cm-disclosure-head:hover:not(:disabled){background:var(--cm-linen);filter:none}
+.cm-disclosure-title{min-width:0;overflow-wrap:anywhere}
+.cm-disclosure-hint{color:var(--cm-graphite);font-size:13px;font-weight:400;min-width:0;overflow-wrap:anywhere}
+.cm-disclosure-chevron{margin-left:auto;flex:none;color:var(--cm-graphite);font-size:13px;line-height:1;transition:transform var(--cm-anim)}
+.cm-disclosure--open .cm-disclosure-chevron{transform:rotate(180deg)}
+.cm-disclosure--open .cm-disclosure-head{border-radius:var(--cm-radius-card) var(--cm-radius-card) 0 0}
+.cm-disclosure-body{padding:16px 20px 20px;border-top:1px solid var(--cm-hairline);min-width:0}
+.cm-disclosure-body>.cm-card:first-child{margin-top:0}
+.cm-side-panel-head{padding:16px 20px}
+.cm-side-panel-body{padding:20px 24px 28px}
+.cm-side-panel-foot{padding:14px 20px}
+.cm-sticky-save{position:sticky;bottom:16px;z-index:30;display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:24px;padding:12px 16px;border:1px solid var(--cm-hairline);border-radius:12px;background:var(--cm-paper);box-shadow:0 12px 32px rgba(0,0,0,.18);animation:cm-sticky-save-in var(--cm-anim)}
+.cm-sticky-save-text{margin-right:auto;font-size:13.5px;font-weight:600;color:var(--cm-graphite)}
+.cm-sticky-save button{margin-top:0}
+@keyframes cm-sticky-save-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.cm-empty--compact{padding:8px 0;font-size:13.5px}
+.cm-window-tabs.cm-settings-subtabs,.cm-settings-subtabs .cm-window-tabs{margin:8px 0 20px}
+@keyframes cm-window-in{from{opacity:0;transform:translateY(8px) scale(.995)}to{opacity:1;transform:none}}
+@keyframes cm-side-panel-in{from{opacity:0;transform:translateX(32px)}to{opacity:1;transform:none}}
+.cm-root dialog.cm-window[open]{animation:cm-window-in var(--cm-anim)}
+.cm-root dialog.cm-window.cm-side-panel[open]{animation-name:cm-side-panel-in}
+@media(max-width:1024px){
+.cm-window-tabs.cm-settings-subtabs,.cm-settings-subtabs .cm-window-tabs{margin-inline:0;padding-inline:0}
+.cm-side-panel-body{padding:16px 16px 24px}
+.cm-side-panel-head,.cm-side-panel-foot{padding-inline:16px}
+}
+@media(max-width:640px){
+.cm-root button.cm-disclosure-head{padding:14px 16px;min-height:52px}
+.cm-disclosure-body{padding:14px 16px 18px}
+.cm-sticky-save{bottom:max(12px,env(safe-area-inset-bottom))}
+.cm-sticky-save-text{flex:1 1 100%}
+}
+@media (prefers-reduced-motion:reduce){
+.cm-disclosure-chevron{transition:none}
+.cm-sticky-save,.cm-root dialog.cm-window[open],.cm-root dialog.cm-window.cm-side-panel[open]{animation:none}
 }
 ` + richBodyCss.replaceAll(".rich-body", ".cm-root .rich-body") + DIALOG_SHEET_CSS;
 

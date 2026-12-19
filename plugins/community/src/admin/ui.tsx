@@ -1,7 +1,7 @@
 // Shared dashboard UI primitives (UI/UX refactor): one row pattern, one
 // badge pattern, destructive actions behind an overflow menu. Markup only;
 // all state and handlers stay in the tabs.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { placeMenu, clearMenuPosition, wireMenuLayer } from "../menu-position";
 import { closeDialog, openDialog } from "../dialog";
@@ -135,6 +135,37 @@ export function EmptyState({ children }: { children: ReactNode }) {
 }
 
 /**
+ * The one fold (Manage focused): a quiet section that stays closed
+ * until asked. Content renders only while open, so a closed fold
+ * mounts nothing (no hidden forms, no queries). State is internal;
+ * defaultOpen only seeds it.
+ */
+export function Disclosure({ title, hint, defaultOpen = false, children }: {
+  title: ReactNode; hint?: ReactNode; defaultOpen?: boolean; children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const bodyId = useId();
+  return (
+    <div className={`cm-disclosure${open ? " cm-disclosure--open" : ""}`}>
+      <button
+        type="button"
+        className="cm-disclosure-head"
+        aria-expanded={open}
+        aria-controls={bodyId}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="cm-disclosure-title">{title}</span>
+        {hint && <span className="cm-disclosure-hint">{hint}</span>}
+        <span className="cm-disclosure-chevron" aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <div className="cm-disclosure-body" id={bodyId}>{children}</div>
+      )}
+    </div>
+  );
+}
+
+/**
  * Overflow menu (⋯) holding low-frequency / destructive actions so rows
  * stay scannable. Closes on outside click and Escape.
  */
@@ -237,15 +268,98 @@ export function EditorWindow({ title, onClose, onBack, backLabel = "Back", foote
   );
 }
 
-/** Tabs inside an EditorWindow: one level of content at a time. */
-export function WindowTabs({ tabs, active, onChange }: {
-  tabs: [string, string][]; active: string; onChange: (id: string) => void;
+/**
+ * SidePanel (Manage focused): the EditorWindow variant for a quick
+ * edit that should not cover the list — a right-hand panel on
+ * desktop (geometry in dialog.ts), the same cm-work fullscreen
+ * sheet as EditorWindow on phone/tablet. Same openDialog wiring:
+ * Escape/backdrop request onClose and veto the default close, so
+ * onClose owns the dirty guard and unmount is what closes.
+ */
+export function SidePanel({ title, onClose, footer, children }: {
+  title: ReactNode; onClose: () => void; footer?: ReactNode; children: ReactNode;
 }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const dlg = dialogRef.current;
+    if (!dlg) return;
+    openDialog(dlg, { onRequestClose: () => { closeRef.current(); return false; } });
+    return () => closeDialog(dlg);
+  }, []);
   return (
-    <div className="cm-window-tabs" role="tablist">
-      {tabs.map(([id, label]) => (
+    <dialog
+      ref={dialogRef}
+      className="cm-window cm-work cm-side-panel"
+      aria-label={typeof title === "string" ? title : "Panel"}
+    >
+      <div className="cm-window-head cm-side-panel-head">
+        <div className="cm-window-heading">
+          <h3 className="cm-window-title">{title}</h3>
+        </div>
+        <div className="cm-window-tools">
+          <button type="button" className="cm-icon-btn" aria-label="Close panel" onClick={onClose}>✕</button>
+        </div>
+      </div>
+      <div className="cm-window-body cm-side-panel-body">{children}</div>
+      {footer && <div className="cm-window-foot cm-side-panel-foot">{footer}</div>}
+    </dialog>
+  );
+}
+
+/**
+ * StickySaveBar (Manage focused): appears only while there is
+ * something unsaved, pinned to the bottom of the scroll area so
+ * Save is never hunted for. Renders nothing at zero changes.
+ */
+export function StickySaveBar({ changes, saving = false, onSave, onDiscard }: {
+  changes: number; saving?: boolean; onSave: () => void; onDiscard?: () => void;
+}) {
+  if (changes <= 0) return null;
+  return (
+    <div className="cm-sticky-save" role="region" aria-label="Unsaved changes">
+      <span className="cm-sticky-save-text" aria-live="polite">
+        {changes} unsaved change{changes === 1 ? "" : "s"}
+      </span>
+      {onDiscard && (
+        <button type="button" className="cm-ghost" disabled={saving} onClick={onDiscard}>
+          Discard
+        </button>
+      )}
+      <button type="button" className="cm-sticky-save-btn" disabled={saving} onClick={onSave}>
+        {saving ? "Saving…" : "Save changes"}
+      </button>
+    </div>
+  );
+}
+
+/** Tabs inside an EditorWindow: one level of content at a time.
+ *  Roving tabIndex + arrow/Home/End keys per the tablist pattern;
+ *  selection follows focus. */
+export function WindowTabs({ tabs, active, onChange, className }: {
+  tabs: [string, string][]; active: string; onChange: (id: string) => void; className?: string;
+}) {
+  const activeIndex = Math.max(0, tabs.findIndex(([id]) => id === active));
+  const onKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let next: number | null = null;
+    if (e.key === "ArrowRight") next = (index + 1) % tabs.length;
+    else if (e.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = tabs.length - 1;
+    if (next === null || tabs.length === 0) return;
+    e.preventDefault();
+    onChange(tabs[next][0]);
+    const sibling = e.currentTarget.parentElement?.children[next] as HTMLElement | undefined;
+    sibling?.focus();
+  };
+  return (
+    <div className={`cm-window-tabs${className ? ` ${className}` : ""}`} role="tablist">
+      {tabs.map(([id, label], index) => (
         <button key={id} type="button" role="tab" aria-selected={active === id}
-          className={active === id ? "cm-tab--on" : ""} onClick={() => onChange(id)}>
+          tabIndex={index === activeIndex ? 0 : -1}
+          className={active === id ? "cm-tab--on" : ""} onClick={() => onChange(id)}
+          onKeyDown={(e) => onKeyDown(e, index)}>
           {label}
         </button>
       ))}
