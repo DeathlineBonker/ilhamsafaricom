@@ -292,7 +292,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 44;
+export const SCHEMA_VERSION = 45;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1640,6 +1640,18 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       if (await hasColumn("community_notification_prefs", column))
         await db.prepare(`ALTER TABLE community_notification_prefs DROP COLUMN ${column}`).run();
     }
+    // v45 (Batch 3 kontrak notifikasi/email): stopped-address list.
+    // A permanently-invalid address lands here once and receives no
+    // non-mandatory email again (mandatory money/security/invite and
+    // a freshly requested active order still pass). Additive only.
+    await db.prepare(
+      `CREATE TABLE IF NOT EXISTS community_email_stopped (
+         email TEXT PRIMARY KEY, reason TEXT NOT NULL DEFAULT '',
+         stopped_at TEXT NOT NULL)`,
+    ).run();
+    await db.prepare(
+      "CREATE INDEX IF NOT EXISTS idx_community_notifications_summary ON community_notifications (community_id, read_at, emailed_at, created_at)",
+    ).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

@@ -34,14 +34,32 @@ async function cronStatus(): Promise<Record<string, boolean | null>> {
   try {
     const { getDb } = await import("emdash/runtime");
     const db = await getDb() as unknown as {
-      prepare: (sql: string) => { all: <T>() => Promise<{ results?: T[] }> };
+      prepare: (sql: string) => {
+        bind: (...args: unknown[]) => { first: <T>() => Promise<T | null> };
+      };
     };
-    const rows = await db.prepare("SELECT * FROM _emdash_cron_tasks LIMIT 100")
-      .all<Record<string, unknown>>();
-    const text = (rows.results ?? []).map((r) => JSON.stringify(r)).join("\n");
+    // Honest status (Batch 3): exact task row, enabled, and alive —
+    // a dead cron (next run long past, no recent run) must not read
+    // "registered" from a substring match. Unknown columns = null.
+    const alive = async (taskName: string): Promise<boolean | null> => {
+      const row = await db.prepare(
+        "SELECT enabled, status, last_run_at, next_run_at FROM _emdash_cron_tasks WHERE task_name = ? LIMIT 1",
+      ).bind(taskName).first<{
+        enabled: number; status: string;
+        last_run_at: string | null; next_run_at: string | null;
+      }>();
+      if (!row) return false;
+      if (!row.enabled) return false;
+      const now = Date.now();
+      const last = row.last_run_at ? Date.parse(row.last_run_at) : NaN;
+      const next = row.next_run_at ? Date.parse(row.next_run_at) : NaN;
+      if (Number.isFinite(last) && now - last < 5 * 60_000) return true;
+      if (Number.isFinite(next) && next > now - 5 * 60_000) return true;
+      return false;
+    };
     return {
-      "email-outbox-drain": text.includes("email-outbox-drain"),
-      "payment-cashier": text.includes("payment-cashier"),
+      "email-outbox-drain": await alive("email-outbox-drain"),
+      "payment-cashier": await alive("payment-cashier"),
     };
   } catch { return unknown; }
 }

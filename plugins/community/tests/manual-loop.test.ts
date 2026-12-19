@@ -23,6 +23,6 @@ describe("manual loop + notifications", () => {
   test("announcement UI + two-toggle prefs", () => {
     expect(src("src/pages/community/[slug]/index.astro")).toContain("email_members");
     expect(src("src/pages/community/[slug]/notifications.astro")).toContain("daily_summary");
-    expect(src("plugins/community/src/schema.ts")).toContain("SCHEMA_VERSION = 44");
+    expect(src("plugins/community/src/schema.ts")).toContain("SCHEMA_VERSION = 45");
   });
 });

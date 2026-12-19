@@ -31,7 +31,7 @@ describe("notifications complete (Batch 2: one registry, two toggles)", () => {
       "staffRecipients", "EMAIL_CATEGORIES"])
       expect(email).not.toContain(dead);
     expect(src("plugins/community/src/notifications.ts")).toContain("export async function audience");
-    expect(src("plugins/community/src/schema.ts")).toContain("SCHEMA_VERSION = 44");
+    expect(src("plugins/community/src/schema.ts")).toContain("SCHEMA_VERSION = 45");
     for (const f of ["feed", "member-mentions", "gamification", "admin-team",
       "members", "tiers", "store", "referral", "payment-adapter"]) {
       const s = src(`plugins/community/src/${f}.ts`);
@@ -48,5 +48,23 @@ describe("notifications complete (Batch 2: one registry, two toggles)", () => {
     expect(src("plugins/community/src/payment-adapter.ts")).toContain("paymentAlertRecipients");
     expect(src("plugins/payment/src/orders.ts")).toContain('"proof-alert"');
     expect(src("plugins/community/src/feed.ts")).toContain("queue_pending");
+  });
+});
+
+describe("Batch 3: summary kinds + event cancel mandatory", () => {
+  test("summary carries exactly the registry summary lane", async () => {
+    const { SUMMARY_KINDS } = await import("../src/email");
+    const summaryLane = Object.entries(NOTIFICATION_REGISTRY)
+      .filter(([, r]) => r.lane === "summary").map(([k]) => k).sort();
+    expect([...SUMMARY_KINDS].sort()).toEqual(summaryLane);
+  });
+  test("event cancelled/changed is mandatory to RSVP going", () => {
+    const events = src("plugins/community/src/events.ts");
+    expect(events).toContain('lane: "mandatory"');
+    expect(events).toContain("event_cancelled");
+    expect(events).toContain("r.status = 'going'");
+    const manage = src("plugins/community/src/manage-routes.ts");
+    expect(manage).toContain("enqueueManageEmail");
+    expect(manage).not.toContain("JOIN NOW");
   });
 });

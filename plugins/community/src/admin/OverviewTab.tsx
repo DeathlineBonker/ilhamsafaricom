@@ -66,11 +66,18 @@ interface EmailStatusView {
 }
 function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
   const [status, setStatus] = useState<EmailStatusView | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
     try {
       setStatus(await call<EmailStatusView>("overview", { action: "email-status" }));
-    } catch { setStatus(null); /* non-owner: panel tidak tampil */ }
+      setLoadError("");
+    } catch (e) {
+      // Batch 3: health errors are visible, never a silently
+      // missing panel (non-owner sees the owner-only reason).
+      setStatus(null);
+      setLoadError(e instanceof Error ? e.message : "Email health could not be loaded.");
+    }
   }, []);
   useEffect(() => { void load(); }, [load]);
   const requeue = async (scope: string, id?: string) => {
@@ -84,7 +91,18 @@ function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
       notify(e instanceof Error ? e.message : "Requeue failed.");
     } finally { setBusy(false); }
   };
-  if (!status) return null;
+  if (!status) return (
+    <div className="cm-card">
+      <SectionHeader title="Email outbox health" />
+      <p className="cm-muted">
+        {loadError || "Loading email health…"}{" "}
+        {loadError && (
+          <button type="button" className="cm-secondary"
+            onClick={() => void load()}>Retry</button>
+        )}
+      </p>
+    </div>
+  );
   const block = (label: string, scope: string, s: OutboxStatusView | null) => (
     <div key={scope}>
       <p className="cm-muted">

@@ -283,7 +283,7 @@ describe("Batch 1: satu mesin bersama", () => {
       expect(src).not.toContain("ensureCommunityOutboxColumns");
     }
     const schema = readFileSync(new URL("../src/schema.ts", import.meta.url), "utf8");
-    expect(schema).toContain("SCHEMA_VERSION = 44");
+    expect(schema).toContain("SCHEMA_VERSION = 45");
     expect(schema).toContain("community_email_drain_log");
   });
 });
@@ -301,5 +301,39 @@ describe("Stage 4: staff alert satu inbox satu email", () => {
       { user_id: "owner-person", email: "owner@example.com" },
       { user_id: "staff-1", email: "staff@example.com" },
     ]);
+  });
+});
+
+describe("Batch 3: daily summary + brakes", () => {
+  test("summary due 07:00 Makassar, catch-up later same day", async () => {
+    const { dailySummaryDue, makassarDay, makassarMidnightUtc } =
+      await import("../src/email");
+    // 2026-12-19T23:00Z = 2026-12-20 07:00 Makassar.
+    expect(dailySummaryDue(new Date("2026-12-19T22:59:00Z"))).toBe(false);
+    expect(dailySummaryDue(new Date("2026-12-19T23:00:00Z"))).toBe(true);
+    expect(dailySummaryDue(new Date("2026-12-20T10:00:00Z"))).toBe(true);
+    expect(makassarDay(new Date("2026-12-19T23:00:00Z")).date).toBe("2026-12-20");
+    expect(makassarMidnightUtc(new Date("2026-12-19T23:00:00Z")))
+      .toBe("2026-12-19T16:00:00.000Z");
+  });
+  test("cap + stopped-address classification", async () => {
+    const { nonMandatoryCapReached, NON_MANDATORY_DAILY_CAP,
+      isPermanentAddressFailure } = await import("../src/email");
+    expect(nonMandatoryCapReached(NON_MANDATORY_DAILY_CAP - 1)).toBe(false);
+    expect(nonMandatoryCapReached(NON_MANDATORY_DAILY_CAP)).toBe(true);
+    expect(isPermanentAddressFailure("Invalid recipient email address")).toBe(true);
+    expect(isPermanentAddressFailure("Mailbox not found")).toBe(true);
+    // A bad provider token must never stop every recipient.
+    expect(isPermanentAddressFailure("HTTP 401 Unauthorized")).toBe(false);
+    expect(isPermanentAddressFailure("HTTP 503 unavailable")).toBe(false);
+  });
+  test("no per-event social email: summary lane is bell-only", () => {
+    const e = readFileSync(new URL("../src/email.ts", import.meta.url), "utf8");
+    expect(e).toContain('lane === "summary") return 0');
+    expect(e).toContain("sweepDailySummary");
+    expect(e).toContain("community_email_stopped");
+    const plugin = readFileSync(new URL("../src/plugin.ts", import.meta.url), "utf8");
+    expect(plugin.indexOf("drainOutbox("))
+      .toBeLessThan(plugin.indexOf("sweepDailySummary()"));
   });
 });
