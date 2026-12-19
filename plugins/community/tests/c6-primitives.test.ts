@@ -18,7 +18,7 @@ describe("C6 safe core primitives", () => {
   });
 
   test(".cm-empty adopted everywhere; only calendar keeps its margin (D4)", () => {
-    expect(layout).toContain(":global(.cm .cm-empty:not(.cm-root *)){opacity:.65}");
+    expect(layout).toContain(":global(.cm .cm-empty:not(.cm-root *)){color:var(--color-muted);");
     expect(layout).not.toContain(":global(.cm .empty)");
     for (const p of ["index.astro", "members.astro", "leaderboard.astro", "quests.astro",
       "calendar.astro", "classroom/index.astro", "classroom/[course].astro"]) {
@@ -39,6 +39,82 @@ describe("C6 safe core primitives", () => {
   test("admin --cm-* alias theme tokens where values are identical", () => {
     expect(styles).toContain("--cm-paper:var(--color-bg,");
     expect(styles).toContain("--cm-sage:var(--color-brand,");
-    expect(styles).toContain("--cm-danger:#c0392b"); // differs from --color-danger, kept
+    expect(styles).toContain("--cm-danger:var(--color-danger,light-dark(#c0392b,#e5735f))");
+  });
+});
+
+// Batch 1 token pemilik tunggal (Henry, 2026-12-19): state/link/
+// points/danger/toggle/secondary text have one owner in tokens.css
+// (+ brand values in theme.css). Generic blue is retired. Hex
+// literals outside the token owners only shrink: ceilings below are
+// the post-batch counts (mask #000, video/blend #fff, and literal
+// fallbacks for the EmDash-admin host, which loads no site tokens).
+describe("batch 1 token owner", () => {
+  const surfaces: Record<string, number> = {
+    "../../../src/layouts/CommunityLayout.astro": 8,
+    "../../../src/styles/post-modal.css": 0,
+    "../../../src/styles/rich-body.css": 4,
+    "../../../src/styles/plugin-admin.css": 17,
+    "../../../src/components/community/Avatar.astro": 0,
+    "../../../src/components/community/PostCard.astro": 1,
+    "../../../src/pages/community/[slug]/index.astro": 0,
+    "../../../src/pages/community/[slug]/plans.astro": 0,
+    "../../../src/pages/community/[slug]/about.astro": 0,
+    "../../../src/pages/community/[slug]/leaderboard.astro": 0,
+    "../../../src/pages/community/[slug]/members.astro": 0,
+    "../../../src/pages/community/[slug]/notifications.astro": 0,
+    "../../../src/pages/community/[slug]/quests.astro": 0,
+    "../../../src/pages/community/[slug]/profile.astro": 0,
+    "../../../src/pages/community/[slug]/classroom/index.astro": 1,
+    "../../../src/pages/community/[slug]/classroom/[course].astro": 2,
+    "../../../src/pages/community/[slug]/calendar.astro": 0,
+    "../../../src/pages/community/[slug]/search.astro": 0,
+    "../../../src/pages/community/[slug]/checkout.astro": 0,
+    "../src/admin/styles.ts": 21,
+  };
+
+  test("generic blue retired; hex literals only shrink", () => {
+    for (const [path, ceiling] of Object.entries(surfaces)) {
+      const text = read(path).replace(/PR #\d+/g, "PR");
+      expect(text.toLowerCase()).not.toContain("#2563eb");
+      expect(text.toLowerCase()).not.toContain("#175cd3");
+      const hexes = text.match(/#[0-9a-fA-F]{3,8}\b/g) ?? [];
+      expect(hexes.length).toBeLessThanOrEqual(ceiling);
+    }
+  });
+
+  test("state tokens live in tokens.css, brand values in theme.css", () => {
+    const tokens = read("../../../src/styles/tokens.css");
+    for (const name of ["--color-link", "--color-points", "--color-liked",
+      "--color-toggle", "--color-on-toggle", "--color-danger-solid",
+      "--color-on-danger", "--color-highlight", "--color-on-highlight"]) {
+      expect(tokens).toContain(`${name}:`);
+    }
+    const theme = read("../../../src/styles/theme.css");
+    expect(theme).toContain("--color-muted: light-dark(#6B655C, #9A948A)");
+    expect(theme).toContain("--color-danger: light-dark(#C0392B, #E5735F)");
+  });
+
+  test("liked/toggle/danger/link/secondary contrast >= 4.5 both modes", () => {
+    const lum = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+        .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const ratio = (a: string, b: string) => {
+      const [x, y] = [lum(a), lum(b)];
+      return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+    };
+    // theme.css brand values: bg/surface/brand/muted/danger/highlight
+    const pairs: [string, string][] = [
+      ["#3F5244", "#FBF9F5"], ["#7C9282", "#181816"], // link/points/liked
+      ["#7C9282", "#23221E"], // liked on dark surface
+      ["#FBF9F5", "#1C1A18"], ["#181816", "#EAE6DF"], // toggle pair
+      ["#C0392B", "#FBF9F5"], ["#E5735F", "#23221E"], // danger text
+      ["#FFFFFF", "#C0392B"], // on-danger on danger-solid
+      ["#6B655C", "#F4F0E8"], ["#9A948A", "#23221E"], // muted secondary
+      ["#1C1A18", "#B7791F"], ["#1C1A18", "#C99A2B"], // on-highlight
+    ];
+    for (const [fg, bg] of pairs) expect(ratio(fg, bg)).toBeGreaterThanOrEqual(4.5);
   });
 });

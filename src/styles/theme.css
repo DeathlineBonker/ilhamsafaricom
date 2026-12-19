@@ -118,7 +118,7 @@
 	--color-sunken: light-dark(#EFE9DD, #1E1D1A);
 	--color-text: light-dark(#1C1A18, #EAE6DF);
 	--color-text-secondary: light-dark(#5E5953, #B8B2A6);
-	--color-muted: light-dark(#7A746B, #9A948A);
+	--color-muted: light-dark(#6B655C, #9A948A); /* AA on surface both modes */
 	--color-border: light-dark(#E3DDD3, #2E2C27);
 	--color-border-strong: light-dark(#CFC6B4, #45423A);
 	--color-brand: light-dark(#3F5244, #7C9282);
@@ -127,7 +127,10 @@
 	/* Highlight (14 Dec 2026): archival ochre, CTA/badge only, never large bg.
 	   Amended ban: desaturated ochre allowed; saturated gold/orange still banned. */
 	--color-highlight: light-dark(#B7791F, #C99A2B);
-	--color-on-highlight: #1C1A18;
+	--color-on-highlight: #1C1A18; /* AA pair on highlight both modes */
+	--color-danger: light-dark(#C0392B, #E5735F);
+	--color-danger-solid: #C0392B;
+	--color-on-danger: #FFFFFF;
 	--color-night: light-dark(#1C1A18, #23221E);
 	--color-on-night: #EAE6DF;
 	--color-on-night-muted: rgb(234 230 223 / 0.64);

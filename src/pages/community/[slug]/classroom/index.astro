@@ -81,14 +81,14 @@ const pct = (c: (typeof courses)[number]) =>
   @media (max-width: 1024px) { .grid { grid-template-columns: repeat(2, minmax(0,1fr)); } }
   @media (max-width: 640px) { .grid { gap: 14px; } .course { padding: 12px; } }
   @media (max-width: 640px) { .grid { grid-template-columns: minmax(0,1fr); } }
-  .count { text-align: center; opacity: 0.6; font-size: 13.5px; margin-top: 22px; }
+  .count { text-align: center; color:var(--color-muted); font-size: 13.5px; margin-top: 22px; }
   .course { position: relative; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 14px; }
   .cover { position: relative; display: block; aspect-ratio: 16/9; border-radius: 10px; overflow: hidden; margin-bottom: 12px; }
   .cover img, .cover__blank { width: 100%; height: 100%; max-width: none; object-fit: cover; object-position: center; display: block; background: color-mix(in srgb, currentColor 10%, transparent); }
   .course__title::after { content: ""; position: absolute; inset: 0; } .course__title { font-size: 16.5px; font-weight: 700; color: inherit; text-decoration: none; }
   .course__desc { font-size: 13.5px; opacity: 0.75; line-height: 1.5; min-height: 40px; margin: 6px 0 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .bar { position: relative; height: 20px; border-radius: 999px; background: color-mix(in srgb, currentColor 10%, transparent); overflow: hidden; }
-  .bar span { position: absolute; inset: 0 auto 0 0; background: #3f5244; border-radius: 999px; }
+  .bar span { position: absolute; inset: 0 auto 0 0; background: var(--color-brand); border-radius: 999px; }
   .bar em { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-size: 11.5px; font-style: normal; font-weight: 650; mix-blend-mode: difference; color: #fff; }
   .cover--locked { width: 100%; border: 0; padding: 0; cursor: pointer; font: inherit; }
   .course__title--btn { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; font: inherit; }
