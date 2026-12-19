@@ -21,6 +21,7 @@
     "@emdash-cms/cloudflare": "^1.7.0",
     "@floating-ui/dom": "^1.8.0",
     "@iconify-json/ph": "^1.2.2",
+    "@tailwindcss/vite": "^4.3.5",
     "@tiptap/extension-bubble-menu": "^3.32.0",
     "@tiptap/extension-character-count": "^3.32.0",
     "@tiptap/extension-file-handler": "^3.32.0",
@@ -45,11 +46,17 @@
     "astro": "^7.3.2",
     "astro-iconset": "^0.0.4",
     "better-auth": "1.7.30",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
     "emdash": "^1.7.0",
+    "lucide-react": "^1.94.0",
     "postal-mime": "^4.2.1",
+    "radix-ui": "^1.9.1",
     "react": "19.2.4",
     "react-dom": "19.2.4",
-    "sanitize-html": "^2.18.1"
+    "sanitize-html": "^2.18.1",
+    "tailwind-merge": "^3.7.3",
+    "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.10",

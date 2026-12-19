@@ -7,6 +7,7 @@
 //
 // Identity: Better Auth viewer only; role from membership.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import "../../../styles/manage.css";
 import { CommunityAdmin } from "../../../../plugins/community/src/admin";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
@@ -52,6 +53,7 @@ const roleLabel = manageRoleLabel({
 
 <CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} title="Manage" community={community} isMember={true}
   role={user.role ?? 0} activeTab="manage" rail={false} focus={true} router={false}>
+  <div class="manage-root">
   <CommunityAdmin client:only="react" communityName={community.name} roleLabel={roleLabel}
     pendingModeration={pending?.moderation ?? scopedQueue?.total ?? 0}
     pendingQuests={pending?.quests ?? 0}>
@@ -62,6 +64,7 @@ const roleLabel = manageRoleLabel({
       <span class="manage-skeleton__card"></span>
     </div>
   </CommunityAdmin>
+  </div>
   <style>
     .manage-skeleton { display: flex; flex-direction: column; gap: 12px; max-width: 1440px; margin: 0 auto; padding: 4px 0 64px; }
     .manage-skeleton span { display: block; border-radius: 10px; background: color-mix(in srgb, currentColor 10%, transparent); animation: manage-pulse 1.4s ease-in-out infinite; }

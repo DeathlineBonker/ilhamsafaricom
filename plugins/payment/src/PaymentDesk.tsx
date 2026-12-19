@@ -3,8 +3,27 @@
 // another plugin tomorrow — the desk does not live in community.
 // Host injects transport (call), notify, confirm and dirty tracking;
 // authorization is enforced server-side in payment's desk door.
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
+import { MoreHorizontal } from "lucide-react";
 import { formatIdr } from "./format";
+import { Badge } from "../../../src/components/ui/badge";
+import { Button } from "../../../src/components/ui/button";
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter,
+  DialogHeader, DialogTitle,
+} from "../../../src/components/ui/dialog";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
+  DropdownMenuSeparator, DropdownMenuTrigger,
+} from "../../../src/components/ui/dropdown-menu";
+import { Input } from "../../../src/components/ui/input";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "../../../src/components/ui/select";
+import { Separator } from "../../../src/components/ui/separator";
+import {
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+} from "../../../src/components/ui/table";
 const dateTime = (iso: string) => new Date(iso).toLocaleString("en-GB", {
   timeZone: "Asia/Makassar", day: "numeric", month: "short",
   hour: "2-digit", minute: "2-digit" }) + " WITA";
@@ -41,7 +60,7 @@ const STATUSES = ["", "pending", "paid", "expired", "cancelled", "refunded"] as 
 const money = (o: DeskOrder) => (!o.currency || o.currency === "IDR")
   ? formatIdr(o.total) : `${o.currency} ${o.total.toLocaleString("id-ID")}`;
 
-export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, confirm: ask, confirmNode }: PaymentDeskHost) {
+export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: PaymentDeskHost) {
   const [orders, setOrders] = useState<DeskOrder[] | null>(null);
   const [permissions, setPermissions] = useState<DeskPermissions | null>(null);
   const [status, setStatus] = useState("");
@@ -52,7 +71,10 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, conf
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const dialog = confirmNode;
+  const [pending, setPending] = useState<null | {
+    action: string; order: DeskOrder; title: string; body: string;
+    confirmLabel: string; danger?: boolean;
+  }>(null);
   // Cashier settings (owner only; server refuses staff reads too).
   const [settings, setSettings] = useState<CashierSettings | null>(null);
   const [secrets, setSecrets] = useState({ apiToken: "", webhookSecret: "" });
@@ -134,7 +156,11 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, conf
       },
     };
     const confirm = confirms[action];
-    if (confirm && !(await ask(confirm))) return;
+    if (confirm) { setPending({ action, order, ...confirm }); return; }
+    await runAction(action, order);
+  };
+
+  const runAction = async (action: string, order: DeskOrder) => {
     setBusy(order.id + action); setError("");
     try {
       const data = await call<{ message: string }>(
@@ -194,144 +220,275 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, conf
   const field = (
     label: string, key: keyof CashierSettings, placeholder = "",
   ) => settings && (
-    <div className="cm-field"><label>{label}</label>
-      <input value={String(settings[key] ?? "")} placeholder={placeholder}
+    <div className="space-y-1.5">
+      <label className="text-sm font-medium">{label}</label>
+      <Input value={String(settings[key] ?? "")} placeholder={placeholder}
         onChange={(e) => patchSettings({ [key]: e.target.value } as Partial<CashierSettings>)} />
     </div>
   );
   const secretField = (label: string, key: "apiToken" | "webhookSecret") => settings && (
-    <div className="cm-field">
-      <label>{label}{settings.secretsSet[key] ? " (saved — leave blank to keep)" : ""}</label>
-      <input type="password" autoComplete="off" value={secrets[key]}
+    <div className="space-y-1.5">
+      <label className="text-sm font-medium">{label}{settings.secretsSet[key] ? " (saved — leave blank to keep)" : ""}</label>
+      <Input type="password" autoComplete="off" value={secrets[key]}
         placeholder={settings.secretsSet[key] ? "••••••••" : ""}
         onChange={(e) => { setSecrets({ ...secrets, [key]: e.target.value }); setSettingsDirty(true); }} />
     </div>
   );
 
-  if (orders === null) return <p className="cm-muted">Loading payment desk…</p>;
+  if (orders === null)
+    return <p className="text-sm text-muted-foreground">Loading payment desk…</p>;
   const canRefund = permissions?.canRefund ?? isOwner;
+  const badgeVariant = (o: DeskOrder) =>
+    o.fulfillment_status === "failed" || o.status === "refunded"
+      ? "destructive" as const
+      : o.status === "paid" ? "default" as const
+      : o.status === "pending" ? "secondary" as const
+      : "outline" as const;
+  const methodLabel = (o: DeskOrder) =>
+    o.method === "unselected" ? "method not chosen"
+    : o.method !== "bank-transfer" ? `${o.method} (legacy hosted, dormant)`
+    : o.provider === "moota" ? "bank transfer (auto-verification)"
+    : "bank transfer (manual)";
+
   return (
-    <div>
-      {dialog}
-      <div className="cm-row-head"><h3>Payment</h3>        <button type="button" className="cm-ghost" disabled={!!busy}
+    <div data-manage-ds className="space-y-4 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-base font-semibold">Payment</h3>
+          <p className="text-sm text-muted-foreground" role="status">
+            {queues
+              ? `${queues.proofWaiting} proof waiting · ${queues.stalePending} stale pending/expired · ${queues.fulfillmentFailed} fulfillment failed`
+              : `${orders.length} orders`}
+          </p>
+        </div>
+        <Button type="button" variant="outline" size="sm" disabled={!!busy}
           onClick={() => void deskCall("check")}>
           {busy === "check" ? "Checking…" : "Check payments"}
-        </button></div>
-      <p className="cm-muted">
-        One central cashier for every seller. Buyers pay by bank transfer —
-        one method, exact total with a unique code.
-        Mark paid, reject proof, cancel and retry are team actions; refund is
-        owner-only and the money is always sent back manually.
-      </p>
-      {error && <p className="cm-error">{error}</p>}
-      {queues && (queues.proofWaiting > 0 || queues.stalePending > 0 || queues.fulfillmentFailed > 0) && (
-        <p className="cm-muted" role="status">
-          Reconciliation queue: {queues.proofWaiting} proof waiting ·{" "}
-          {queues.stalePending} stale pending/expired ·{" "}
-          {queues.fulfillmentFailed} fulfillment failed.
+        </Button>
+      </div>
+
+      {error && (
+        <p className="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
+          {error}
         </p>
       )}
-      <div className="cm-filters">
-        <select aria-label="Filter by status" value={status}
-          onChange={(e) => { setStatus(e.target.value); reload(e.target.value, search); }}>
-          {STATUSES.map((s) => (
-            <option key={s} value={s}>{s === "" ? "All statuses" : s}</option>
-          ))}
-        </select>
-        <select aria-label="Filter by seller" value={seller}
-          onChange={(e) => { setSeller(e.target.value); reload(status, search, e.target.value); }}>
-          <option value="">All sellers</option>
-          {sellers.map((x) => <option key={x} value={x}>{x}</option>)}
-        </select>
-        <input aria-label="Search orders" placeholder="Search buyer, email, product, order id…"
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Select value={status || "all"}
+          onValueChange={(v) => {
+            const next = v === "all" ? "" : v;
+            setStatus(next); reload(next, search);
+          }}>
+          <SelectTrigger aria-label="Filter by status" className="w-40">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {STATUSES.map((s) => (
+              <SelectItem key={s || "all"} value={s || "all"}>
+                {s === "" ? "All statuses" : s}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={seller || "all"}
+          onValueChange={(v) => {
+            const next = v === "all" ? "" : v;
+            setSeller(next); reload(status, search, next);
+          }}>
+          <SelectTrigger aria-label="Filter by seller" className="w-40">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All sellers</SelectItem>
+            {sellers.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Input aria-label="Search orders" className="min-w-48 flex-1"
+          placeholder="Search buyer, email, product, order id…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") reload(status, search); }} />
-        <button type="button" className="cm-ghost" disabled={!!busy}
-          onClick={() => reload()}>Search</button>
+        <Button type="button" variant="secondary" disabled={!!busy}
+          onClick={() => reload()}>Search</Button>
       </div>
+
       {orders.length === 0
-        ? <p className="cm-muted">No orders match.</p>
-        : orders.map((o) => (
-          <div key={o.id} className="cm-card">
-            <p><strong>{o.buyer_name || o.email || o.id.slice(0, 8)} · {money(o)}</strong>{" "}
-              <span className="cm-badge">{o.status}</span>
-              {o.fulfillment_status === "failed" && <span className="cm-badge">fulfillment failed</span>}
-              {" "}<span className="cm-muted">seller: {o.source_plugin}</span></p>
-            <p className="cm-muted">
-              {o.product_title || o.product_ref || "Purchase"}
-              {o.email && o.buyer_name ? ` · ${o.email}` : ""}
-              {" · "}{o.method === "unselected" ? "method not chosen"
-                : o.method !== "bank-transfer" ? `${o.method} (legacy hosted, dormant)`
-                : o.provider === "moota" ? "bank transfer (auto-verification)" : "bank transfer (manual)"}
-              {" · order "}{dateTime(o.created_at)}
-              {o.claimed_at ? ` · proof submitted ${dateTime(o.claimed_at)}` : ""}
-              {o.fulfillment_error ? ` · ${o.fulfillment_error}` : ""}
-              {o.proof_url && <>{" · "}<a href={o.proof_url} target="_blank" rel="noreferrer">View proof</a></>}
-            </p>
-            {(o.status === "pending" || o.status === "expired")
-              && o.method === "unselected" && (
-              <p className="cm-muted">
-                Method not chosen — mark paid only if you verified the
-                transfer in the bank account (late-transfer recovery).
-              </p>)}
-            <div className="cm-actions">
-              {(o.status === "pending" || o.status === "expired") &&
-                <button type="button" disabled={!!busy}
-                  onClick={() => void act("mark-paid", o)}>
-                  {o.status === "expired" || o.method === "unselected"
-                    ? "Mark paid (recovery)" : "Mark paid"}
-                </button>}
-              {o.proof_url && (o.status === "pending" || o.status === "expired") &&
-                <button type="button" className="cm-ghost" disabled={!!busy}
-                  onClick={() => void act("reject-proof", o)}>Reject proof</button>}
-              {o.status === "pending" &&
-                <button type="button" className="cm-ghost" disabled={!!busy}
-                  onClick={() => void act("cancel", o)}>Cancel</button>}
-              {o.status === "paid" && o.fulfillment_status !== "done" &&
-                <button type="button" className="cm-ghost" disabled={!!busy}
-                  onClick={() => void act("retry-fulfillment", o)}>Retry fulfillment</button>}
-              {o.status === "paid" && (canRefund
-                ? <button type="button" className="cm-danger" disabled={!!busy}
-                    onClick={() => void act("refund", o)}>Refund + revoke</button>
-                : <span className="cm-muted">Refund: owner only</span>)}
-              <button type="button" className="cm-ghost" onClick={() => void toggleAudit(o)}>
-                {audit[o.id] ? "Hide audit" : "Audit"}
-              </button>
-            </div>
-            {audit[o.id] && (
-              <ul className="cm-muted">
-                {audit[o.id].length === 0 ? <li>No audit entries.</li>
-                  : audit[o.id].map((a: any, i: number) => (
-                    <li key={i}>{dateTime(a.created_at)} · {a.actor} · {a.action}{a.detail ? ` — ${a.detail}` : ""}</li>))}
-              </ul>
-            )}
+        ? <p className="py-6 text-sm text-muted-foreground">No orders match.</p>
+        : (
+          <div className="rounded-lg border">
+            <Table className="block sm:table">
+              <TableHeader className="hidden sm:table-header-group">
+                <TableRow>
+                  <TableHead>Buyer</TableHead>
+                  <TableHead>Product</TableHead>
+                  <TableHead className="text-right">Total</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Time</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody className="block sm:table-row-group">
+                {orders.map((o) => (
+                  <Fragment key={o.id}>
+                    <TableRow className="block py-2 sm:table-row sm:py-0">
+                      <TableCell className="block sm:table-cell">
+                        <div className="font-medium">
+                          {o.buyer_name || o.email || o.id.slice(0, 8)}
+                        </div>
+                        {o.email && o.buyer_name && (
+                          <div className="text-xs text-muted-foreground">{o.email}</div>
+                        )}
+                        <div className="text-xs text-muted-foreground">
+                          seller: {o.source_plugin}
+                        </div>
+                      </TableCell>
+                      <TableCell className="block sm:table-cell">
+                        <div>{o.product_title || o.product_ref || "Purchase"}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {methodLabel(o)}
+                          {o.fulfillment_error ? ` · ${o.fulfillment_error}` : ""}
+                        </div>
+                        {(o.status === "pending" || o.status === "expired")
+                          && o.method === "unselected" && (
+                          <div className="text-xs text-muted-foreground">
+                            Method not chosen — mark paid only if you verified
+                            the transfer in the bank account (late-transfer recovery).
+                          </div>)}
+                      </TableCell>
+                      <TableCell className="block font-medium tabular-nums sm:table-cell sm:text-right">
+                        {money(o)}
+                      </TableCell>
+                      <TableCell className="block sm:table-cell">
+                        <div className="flex flex-wrap gap-1">
+                          <Badge variant={badgeVariant(o)}>{o.status}</Badge>
+                          {o.fulfillment_status === "failed" && (
+                            <Badge variant="destructive">fulfillment failed</Badge>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="block whitespace-nowrap text-xs text-muted-foreground sm:table-cell">
+                        <div>order {dateTime(o.created_at)}</div>
+                        {o.claimed_at && (
+                          <div>proof submitted {dateTime(o.claimed_at)}</div>
+                        )}
+                        {o.paid_at && <div>paid {dateTime(o.paid_at)}</div>}
+                      </TableCell>
+                      <TableCell className="block sm:table-cell">
+                        <div className="flex items-center gap-1 sm:justify-end">
+                          {o.proof_url && (
+                            <Button type="button" variant="ghost" size="sm" asChild>
+                              <a href={o.proof_url} target="_blank" rel="noreferrer">
+                                View proof
+                              </a>
+                            </Button>
+                          )}
+                          {(o.status === "pending" || o.status === "expired") && (
+                            <Button type="button" size="sm" disabled={!!busy}
+                              onClick={() => void act("mark-paid", o)}>
+                              {o.status === "expired" || o.method === "unselected"
+                                ? "Mark paid (recovery)" : "Mark paid"}
+                            </Button>
+                          )}
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button type="button" variant="ghost" size="icon"
+                                className="h-8 w-8"
+                                aria-label={`More actions for order ${o.id.slice(0, 8)}`}>
+                                <MoreHorizontal />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              {o.proof_url
+                                && (o.status === "pending" || o.status === "expired") && (
+                                <DropdownMenuItem disabled={!!busy}
+                                  onSelect={() => void act("reject-proof", o)}>
+                                  Reject proof
+                                </DropdownMenuItem>
+                              )}
+                              {o.status === "pending" && (
+                                <DropdownMenuItem disabled={!!busy}
+                                  onSelect={() => void act("cancel", o)}>
+                                  Cancel order
+                                </DropdownMenuItem>
+                              )}
+                              {o.status === "paid"
+                                && o.fulfillment_status !== "done" && (
+                                <DropdownMenuItem disabled={!!busy}
+                                  onSelect={() => void act("retry-fulfillment", o)}>
+                                  Retry fulfillment
+                                </DropdownMenuItem>
+                              )}
+                              {o.status === "paid" && (canRefund
+                                ? (
+                                  <DropdownMenuItem disabled={!!busy}
+                                    onSelect={() => void act("refund", o)}>
+                                    Refund + revoke
+                                  </DropdownMenuItem>
+                                )
+                                : (
+                                  <DropdownMenuItem disabled>
+                                    Refund: owner only
+                                  </DropdownMenuItem>
+                                ))}
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                onSelect={() => void toggleAudit(o)}>
+                                {audit[o.id] ? "Hide audit" : "Audit"}
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                    {audit[o.id] && (
+                      <TableRow key={`${o.id}-audit`} className="block sm:table-row">
+                        <TableCell colSpan={6} className="block sm:table-cell">
+                          {audit[o.id].length === 0
+                            ? <span className="text-muted-foreground">No audit entries.</span>
+                            : (
+                              <ul className="space-y-1 text-xs text-muted-foreground">
+                                {audit[o.id].map((a: any, i: number) => (
+                                  <li key={i}>
+                                    {dateTime(a.created_at)} · {a.actor} · {a.action}
+                                    {a.detail ? ` — ${a.detail}` : ""}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </Fragment>
+                ))}
+              </TableBody>
+            </Table>
           </div>
-        ))}
+        )}
 
       {settings && (
-        <div className="cm-card">
-          <h3>Cashier settings</h3>
-          <p className="cm-muted">
-            Owner-only. Bank account{" "}
-            {settings.bankConfigured ? "configured" : "not configured — checkout refuses new orders until it is"}.
-            {" "}Moota {settings.mootaConfigured
-              ? "connected (automatic confirmation)"
-              : settings.secretsSet.apiToken
-                ? "token saved but webhook secret missing — polling check works, webhook will be refused until the secret is saved"
-                : settings.secretsSet.webhookSecret
-                  ? "webhook secret saved but access token missing — webhook can confirm, polling check cannot"
-                  : "not connected (proof upload + Mark paid still work)"}.
-            Credentials are write-only and never shown back.
-          </p>
-          <div className="cm-field">
-            <label>
-              <input type="checkbox" checked={settings.bankTransferEnabled}
-                onChange={(e) => patchSettings({ bankTransferEnabled: e.target.checked })} />
-              {" "}Bank transfer enabled at checkout
-            </label>
+        <div className="space-y-4 rounded-lg border p-4">
+          <div>
+            <h3 className="text-base font-semibold">Cashier settings</h3>
+            <p className="text-sm text-muted-foreground">
+              Owner-only. Bank account{" "}
+              {settings.bankConfigured ? "configured" : "not configured — checkout refuses new orders until it is"}.
+              {" "}Moota {settings.mootaConfigured
+                ? "connected (automatic confirmation)"
+                : settings.secretsSet.apiToken
+                  ? "token saved but webhook secret missing — polling check works, webhook will be refused until the secret is saved"
+                  : settings.secretsSet.webhookSecret
+                    ? "webhook secret saved but access token missing — webhook can confirm, polling check cannot"
+                    : "not connected (proof upload + Mark paid still work)"}.
+              Credentials are write-only and never shown back.
+            </p>
           </div>
-          <div className="cm-form-grid">
+          <label className="flex w-fit cursor-pointer items-center gap-2 text-sm font-medium">
+            <input type="checkbox" className="h-4 w-4"
+              checked={settings.bankTransferEnabled}
+              onChange={(e) => patchSettings({ bankTransferEnabled: e.target.checked })} />
+            Bank transfer enabled at checkout
+          </label>
+          <div className="grid gap-4 sm:grid-cols-2">
             {field("Bank name", "bankName", "BCA")}
             {field("Account number", "bankAccountNumber")}
             {field("Account holder name", "bankAccountName")}
@@ -341,17 +498,19 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, conf
             {secretField("Moota access token", "apiToken")}
             {secretField("Moota webhook secret", "webhookSecret")}
           </div>
-          <p className="cm-muted">
+          <p className="text-sm text-muted-foreground">
             Webhook URL to paste into Moota:{" "}
             <code>{typeof window !== "undefined" ? window.location.origin : ""}/api/payment</code>{" "}
             (POST, Signature header verified against the webhook secret
             above — the same secret must be set in Moota).
           </p>
-          <div className="cm-actions">
-            <button type="button" disabled={!!busy} onClick={() => void saveSettings()}>
+          <Separator />
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={!!busy}
+              onClick={() => void saveSettings()}>
               {busy === "settings" ? "Saving…" : "Save cashier settings"}
-            </button>
-            <button type="button" className="cm-ghost"
+            </Button>
+            <Button type="button" variant="outline"
               disabled={!!busy || settingsDirty
                 || !!secrets.apiToken.trim() || !!secrets.webhookSecret.trim()}
               title={settingsDirty || secrets.apiToken.trim() || secrets.webhookSecret.trim()
@@ -362,15 +521,41 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, conf
                 : settingsDirty || secrets.apiToken.trim() || secrets.webhookSecret.trim()
                   ? "Save first, then test Moota"
                   : "Test Moota connection"}
-            </button>
+            </Button>
           </div>
         </div>
       )}
       {permissions && !permissions.canEditSettings && (
-        <p className="cm-muted">
+        <p className="text-sm text-muted-foreground">
           Cashier settings (bank account, Moota, alert emails) are owner-only.
         </p>
       )}
+
+      <Dialog open={!!pending}
+        onOpenChange={(open) => { if (!open) setPending(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{pending?.title}</DialogTitle>
+            <DialogDescription>{pending?.body}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline"
+              onClick={() => setPending(null)}>
+              Cancel
+            </Button>
+            <Button type="button"
+              variant={pending?.danger ? "destructive" : "default"}
+              disabled={!!busy}
+              onClick={() => {
+                const p = pending;
+                setPending(null);
+                if (p) void runAction(p.action, p.order);
+              }}>
+              {pending?.confirmLabel}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

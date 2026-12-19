@@ -5,7 +5,9 @@ import { join } from "node:path";
 
 // Manage focused contract: one task per screen. Settings one Save,
 // Overview queue before System, Access folded + confirm Free,
-// primitives exist, no new dependency.
+// primitives exist. Dependency guard updated by the approved public
+// design-system pilot (19-file revision, 2026-12-19): the pilot deps
+// are the single Manage foundation; anything beyond them stays banned.
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 const admin = (f: string) => read(`../src/admin/${f}`);
 
@@ -45,7 +47,7 @@ describe("manage focused", () => {
     expect(admin("ClassroomTab.tsx")).toContain("Change access");
   });
 
-  test("primitives + animation + reduced motion, no new dependency", () => {
+  test("primitives + animation + reduced motion, only approved pilot deps", () => {
     const ui = admin("ui.tsx");
     for (const name of ["Disclosure", "SidePanel", "StickySaveBar"])
       expect(ui).toContain(`export function ${name}`);
@@ -54,7 +56,16 @@ describe("manage focused", () => {
     expect(styles).toContain("prefers-reduced-motion");
     const pkg = JSON.parse(read("../../../package.json"));
     const deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
-    for (const banned of ["tailwindcss", "@radix-ui/react-dialog", "shadcn"])
+    // Approved pilot foundation (shadcn copy-in + Radix + Tailwind v4):
+    for (const approved of [
+      "tailwindcss", "@tailwindcss/vite", "radix-ui",
+      "class-variance-authority", "clsx", "tailwind-merge", "lucide-react",
+    ])
+      expect(deps).toContain(approved);
+    // Still banned: shadcn as a package (copy-in only) and per-widget
+    // Radix packages beside the single radix-ui umbrella.
+    for (const banned of ["@radix-ui/react-dialog", "shadcn"])
       expect(deps).not.toContain(banned);
+    expect(deps.filter((d) => d.startsWith("@radix-ui/"))).toEqual([]);
   });
 });
