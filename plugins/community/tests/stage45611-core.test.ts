@@ -114,8 +114,8 @@ describe("stage 5 notification/email", () => {
   });
   test("no Date.now dedupe keys; event identity instead", () => {
     expect(email).not.toMatch(/dedupePrefix:.*Date\.now/);
-    expect(email).toContain("eventKey");
-    expect(src("plugins/community/src/gamification.ts")).toContain("submissionId })");
+    expect(email).toContain("dedupeKey: string;");
+    expect(src("plugins/community/src/gamification.ts")).toContain("quest-decision:${submissionId}");
   });
   test("event reminder bell deduped and independent of email queue", () => {
     expect(email).not.toContain("if (queued) { const { notify }");

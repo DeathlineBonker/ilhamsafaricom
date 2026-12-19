@@ -35,15 +35,13 @@ describe("approve pending: comment recipients", () => {
 
   test("approve + trust notify recipients; create reuses the same door", () => {
     // One helper, three call sites: create-published, approve, trust.
+    // Batch2: comment/category activity is bell + daily summary,
+    // never a per-event pref-gated email category.
     expect(feed.match(/notifyCommentRecipients\(\{/g)?.length).toBe(3);
-    expect(feed.match(/notifyPostCategoryRecipients\(\{/g)?.length).toBe(3);
     const approve = feed.slice(feed.indexOf('action === "approve" && row && row.status === "pending") {'));
     expect(approve).toContain("notifyCommentRecipients");
-    expect(approve).toContain("notifyPostCategoryRecipients");
-    // Pref-gated categories, deduped per comment/post.
-    expect(feed).toContain('category: "comments"');
-    expect(feed).toContain("dedupePrefix: `comment:${opts.commentId}`");
-    expect(feed).toContain("comment-recipient:${opts.commentId}");
+    expect(feed).not.toContain('category: "comments"');
+    expect(feed).not.toContain("category_subs");
     // Trust also tells the author (was silent publish).
     expect(feed).toContain("trust-approve:");
   });
@@ -69,12 +67,14 @@ describe("bulk ban/remove email = single", () => {
     const bulk = members.slice(members.indexOf("export async function bulkMembers"));
     expect(bulk).toContain("bulkEmails");
     expect(bulk.indexOf("bulkEmails.set")).toBeLessThan(bulk.indexOf("DELETE FROM community_memberships"));
-    expect(bulk).toContain("notifyMemberMandatory({ userId: id, email, ...mail })");
+    // Ban/remove mail is mandatory: never gated by email prefs.
+    expect(bulk).not.toContain("getPrefs");
+    expect(bulk).not.toContain("daily_summary");
     // Effective days (moderator default) drive tombstone + email alike.
     expect(bulk).toContain("banLimitDays(opts.actorContext, opts.banDays)");
     expect(bulk).toContain("bulkBanDays ? new Date");
     // Single path uses the same copy helper (no parallel wording).
-    expect(members.match(/memberStatusEmail\(/g)?.length).toBeGreaterThanOrEqual(3);
+    expect(members.match(/memberStatusEmail\(/g)?.length).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -86,5 +86,40 @@ describe("quest self-review prevented", () => {
     expect(guard).toBeGreaterThan(-1);
     expect(guard).toBeLessThan(claim);
     expect(review).toContain("You cannot review your own quest submission");
+  });
+});
+
+describe("batch2 prefs + mark-read guards", () => {
+  const feedApi = src("src/pages/api/community/feed.ts");
+  const notifPage = src("src/pages/community/[slug]/notifications.astro");
+  const layout = src("src/layouts/CommunityLayout.astro");
+  const shellApi = src("src/pages/api/community/shell.ts");
+  const ADMIN_PREFS = ["admin_alerts", "admin_reports", "admin_queue",
+    "admin_payments", "admin_quests", "admin_system"];
+
+  test("no admin_* prefs or category_subs on any member surface", () => {
+    for (const [name, text] of [["feedApi", feedApi], ["notifPage", notifPage],
+      ["layout", layout], ["shellApi", shellApi]] as const)
+      for (const k of [...ADMIN_PREFS, "category_subs"])
+        expect(text, `${name}:${k}`).not.toContain(k);
+  });
+
+  test("mandatory email cannot be turned off from the feed api", () => {
+    // Only the two optional toggles are read from the body; every
+    // other key is ignored, and the dead get-email-prefs is gone.
+    expect(feedApi).toContain('["daily_summary", "announcements"]');
+    expect(feedApi).not.toContain("get-email-prefs");
+    expect(notifPage).toContain("cannot be turned off");
+    expect(layout).toContain("cannot be turned off");
+  });
+
+  test("prefs/mark-read require membership, never auto-join", () => {
+    expect(feedApi).toContain('"mark-notification-read"');
+    expect(feedApi).toContain("markOneRead(user.id, id)");
+    expect(feedApi.indexOf("assertActiveMember"))
+      .toBeLessThan(feedApi.indexOf("joinCommunity(COMMUNITY_ID"));
+    // reportContent lives in reports.ts now, not notifications.ts
+    expect(feedApi).toContain('from "../../../../plugins/community/src/reports"');
+    expect(feedApi).not.toContain("reportContent } from \"../../../../plugins/community/src/notifications\"");
   });
 });

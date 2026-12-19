@@ -15,14 +15,14 @@ describe("manual loop + notifications", () => {
     expect(src("plugins/community/src/payment-adapter.ts")).not.toContain("notifyPlanActive");
     expect(src("plugins/community/src/payment-adapter.ts")).toContain("outcomeLine");
     expect(src("plugins/community/src/payment-adapter.ts")).toContain("plan is active");
-    expect(src("plugins/community/src/gamification.ts")).toContain("notifyQuestDecision");
-    expect(src("plugins/community/src/feed.ts")).toContain("notifyModerationDecision");
-    expect(src("plugins/community/src/feed.ts")).toContain("notifyCategorySubscribers");
+    expect(src("plugins/community/src/gamification.ts")).toContain("notifyEvent");
+    expect(src("plugins/community/src/feed.ts")).toContain("notifyEvent");
+    expect(src("plugins/community/src/feed.ts")).not.toContain("notifyCategorySubscribers");
     expect(src("plugins/community/src/email.ts")).toContain("gatedMembers");
   });
-  test("announcement UI + category checklist", () => {
+  test("announcement UI + two-toggle prefs", () => {
     expect(src("src/pages/community/[slug]/index.astro")).toContain("email_members");
-    expect(src("src/pages/community/[slug]/notifications.astro")).toContain("data-cat");
-    expect(src("plugins/community/src/schema.ts")).toContain("SCHEMA_VERSION = 43");
+    expect(src("src/pages/community/[slug]/notifications.astro")).toContain("daily_summary");
+    expect(src("plugins/community/src/schema.ts")).toContain("SCHEMA_VERSION = 44");
   });
 });

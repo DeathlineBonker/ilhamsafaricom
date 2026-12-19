@@ -2,7 +2,7 @@
 // One active plan per member (v17): the membership row holds the plan
 // (tier + expiry + optional pending downgrade + price basis); the
 // grants table is the ledger/history of purchases and grants.
-import { COMMUNITY_ID, formatIdr } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH, formatIdr } from "./constants";
 import { canRoleNumber } from "./capability";
 import {
   TIER_SLOTS, assertPendingPaidPlanKept, dailyPrice, levelForPoints, offerDailyPrice,
@@ -15,6 +15,7 @@ import {
 import { effectiveTierSql } from "./schema";
 import { getDb, getLevelConfig, logAdmin, type ViewerBundle } from "./store";
 import { purgeShared, sharedCached } from "./shared-cache";
+import { emailForUser, notifyEvent } from "./email";
 
 /** Owner-change purge for every shared part derived from tiers /
  *  offers (Kontrak B: purge on change + TTL 300s backstop). */
@@ -22,6 +23,22 @@ async function purgeTierShared(): Promise<void> {
   await purgeShared(["tiers", "offers", "offers-active", "join-price"])
     .catch(() => {});
 }
+
+/** Bell + mandatory email for a plan change (one door). Caller
+ *  supplies the stable dedupeKey for the event. */
+async function notifyPlan(
+  actor: string, userId: string, emailKind: string,
+  subject: string, body: string, dedupeKey: string,
+): Promise<void> {
+  await notifyEvent({
+    kind: "plan", actorId: actor === userId ? "system" : actor,
+    recipients: [{ user_id: userId, email: await emailForUser(userId).catch(() => "") }],
+    text: subject, href: `${COMMUNITY_PATH}/plans`,
+    email: { subject, body, ctaLabel: "See plans", ctaPath: `${COMMUNITY_PATH}/plans` },
+    emailKind, dedupeKey,
+  }).catch(() => {});
+}
+const dayKey = () => new Date().toISOString().slice(0, 10);
 
 export async function listTiers(): Promise<TierRow[]> {
   // Viewer-independent (incl. per-tier member_count): shared cache
@@ -181,11 +198,12 @@ export async function materializePlan(
   if (changed && !plan.read_only) {
     await writePlan(userId, plan);
     if (plan.tier !== row.tier)
-      void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: "plan_transition",
-        subject: `Your plan is now ${plan.tier}`,
-        body: plan.tier === "standard"
+      await notifyPlan("system", userId, "plan_transition",
+        `Your plan is now ${plan.tier}`,
+        plan.tier === "standard"
           ? "Your paid plan and grace period ended. You are back on Standard — renew anytime from Plans."
-          : `Your scheduled ${plan.tier} plan has started.` })).catch(() => {});
+          : `Your scheduled ${plan.tier} plan has started.`,
+        `plan-transition:${userId}:${plan.tier}:${plan.expires_at ?? row.expires_at ?? ""}`);
   }
   // During grace the stored row keeps the expired plan (that is how
   // grace is derived); it flips to Standard/pending when grace ends
@@ -291,9 +309,12 @@ export async function grantEntitlement(
   }
   const plan = duplicate ? current : resolvePlan(transition, now);
   if (!duplicate && source !== "payment")
-    void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: "access_granted",
-      subject: `Your ${slot} access was updated`,
-      body: `${transition.explanation}${grantExpiry ? ` Until ${grantExpiry.slice(0, 10)}.` : ""}` })).catch(() => {});
+    await notifyPlan(actor, userId, "access_granted",
+      `Your ${slot} access was updated`,
+      `${transition.explanation}${grantExpiry ? ` Until ${grantExpiry.slice(0, 10)}.` : ""}`,
+      opts.sourceRef
+        ? `access-granted:${source}:${opts.sourceRef}`
+        : `access-granted:${userId}:${slot}:${grantExpiry ?? "lifetime"}:${dayKey()}`);
   if (!duplicate && opts.log !== false)
     await logAdmin(actor, `member.plan.${transition.action}`,
       `${userId} ${slot} ${duration === null ? "lifetime" : `${duration}d`} via ${source}: ${transition.explanation}`,
@@ -339,8 +360,9 @@ export async function scheduleDowngrade(
   const transition = planTransition(current, { tier: "standard", duration_days: null, mode });
   await writePlan(userId, transition);
   await logAdmin(actor, `member.plan.${transition.action}`, `${userId}: ${transition.explanation}`, reason);
-  void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: "downgrade_scheduled",
-    subject: "Your plan change is scheduled", body: transition.explanation })).catch(() => {});
+  await notifyPlan(actor, userId, "downgrade_scheduled",
+    "Your plan change is scheduled", transition.explanation,
+    `downgrade-scheduled:${userId}:${transition.pending_tier ?? slot}:${transition.pending_starts_at ?? ""}:${dayKey()}`);
   return resolvePlan(transition);
 }
 
@@ -351,8 +373,10 @@ export async function cancelPendingPlan(userId: string, actor = "member"): Promi
     pending_starts_at: null, pending_price_idr: null };
   await writePlan(userId, cleared);
   await logAdmin(actor, "member.plan.pending-cancelled", userId);
-  void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: "pending_cancelled",
-    subject: "Scheduled plan change cancelled", body: "Your scheduled plan change was cancelled. Your current plan continues." })).catch(() => {});
+  await notifyPlan(actor, userId, "pending_cancelled",
+    "Scheduled plan change cancelled",
+    "Your scheduled plan change was cancelled. Your current plan continues.",
+    `pending-cancelled:${userId}:${plan.pending_tier ?? ""}:${plan.pending_starts_at ?? ""}:${dayKey()}`);
   return cleared;
 }
 
@@ -382,9 +406,10 @@ export async function revokeTier(userId: string, actor = "admin",
   ).bind(COMMUNITY_ID, userId).run();
   if (opts.log !== false) await logAdmin(actor, "member.plan.revoke", userId, "", opts.reason ?? "");
   if (!String(opts.reason ?? "").startsWith("refund"))
-    void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: "access_revoked",
-      subject: "Your paid access was removed",
-      body: `Your plan was reset to Standard.${opts.reason ? ` Reason: ${opts.reason}` : ""}` })).catch(() => {});
+    await notifyPlan(actor, userId, "access_revoked",
+      "Your paid access was removed",
+      `Your plan was reset to Standard.${opts.reason ? ` Reason: ${opts.reason}` : ""}`,
+      `access-revoked:${userId}:${dayKey()}`);
   return listTiers();
 }
 
@@ -477,9 +502,11 @@ export async function setOverride(
       .run();
   }
   await logAdmin(actor, grant ? "member.override-grant" : "member.override-revoke", `${userId} ${resourceType}:${resourceId}`, "", reason);
-  void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: grant ? "override_granted" : "override_revoked",
-    subject: grant ? "Extra access granted" : "Extra access removed",
-    body: grant ? "An admin granted you access to a specific resource." : "An admin removed your access to a specific resource." })).catch(() => {});
+  await notifyPlan(actor, userId, grant ? "override_granted" : "override_revoked",
+    grant ? "Extra access granted" : "Extra access removed",
+    grant ? "An admin granted you access to a specific resource."
+      : "An admin removed your access to a specific resource.",
+    `override:${grant ? "granted" : "revoked"}:${userId}:${resourceType}:${resourceId}:${dayKey()}`);
   return listTiers();
 }
 

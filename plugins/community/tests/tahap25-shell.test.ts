@@ -10,6 +10,9 @@ const plans = readFileSync("src/pages/community/[slug]/plans.astro", "utf8");
 const shellApi = readFileSync("src/pages/api/community/shell.ts", "utf8");
 const notifications = readFileSync("plugins/community/src/notifications.ts", "utf8");
 const planApi = readFileSync("src/pages/api/community/plan.ts", "utf8");
+const notifPage = readFileSync("src/pages/community/[slug]/notifications.astro", "utf8");
+const feedApi = readFileSync("src/pages/api/community/feed.ts", "utf8");
+const unsubscribe = readFileSync("src/pages/community/[slug]/unsubscribe.astro", "utf8");
 
 describe("tahap 2.5 shell modal/rail Skool pattern", () => {
   test("MR-01/MR-02 rail static (not sticky), container wide 1280", () => {
@@ -81,8 +84,9 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
     // server bell door: LIMIT 12, no COUNT, honest failure
     expect(shellApi).toContain("bellNotifications(user.id, 12)");
     expect(shellApi).not.toContain("listNotifications");
-    const bellFn = notifications.slice(notifications.indexOf("export async function bellNotifications"),
-      notifications.indexOf("export async function listNotifications"));
+    const bellStart = notifications.indexOf("export async function bellNotifications");
+    const bellEnd = notifications.indexOf("\nexport ", bellStart + 1);
+    const bellFn = notifications.slice(bellStart, bellEnd === -1 ? undefined : bellEnd);
     expect(bellFn).not.toContain("COUNT");
   });
 
@@ -105,5 +109,81 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
     expect(search).toContain('href("members")');
     expect(plans).toContain('title="Plans"');
     expect(plans).toContain("rail={false}");
+  });
+});
+
+describe("batch2 one prefs surface + bell mark-one", () => {
+  const ADMIN_PREFS = ["admin_alerts", "admin_reports", "admin_queue",
+    "admin_payments", "admin_quests", "admin_system"];
+
+  test("settings Notifications panel is a link, no prefs checkboxes/handler", () => {
+    expect(layout).toContain('data-settings-panel="notifications"');
+    expect(layout).toContain("Notification settings</a>");
+    expect(layout).toContain("href={`${base}/notifications`}");
+    expect(layout).not.toContain("data-cm-pref");
+    expect(layout).not.toContain("cm__pref");
+    expect(layout).not.toContain("update-email-prefs");
+    for (const k of [...ADMIN_PREFS, "category_subs", "email_all"])
+      expect(layout, k).not.toContain(k);
+  });
+
+  test("shell settings is referral only; bell rows carry id + actor_count", () => {
+    expect(shellApi).toContain("return json({ referral });");
+    expect(shellApi).not.toContain("getPrefs");
+    expect(shellApi).not.toContain(", prefs");
+    expect(shellApi).toContain("id: n.id");
+    expect(shellApi).toContain("actor_count: n.actor_count");
+  });
+
+  test("bell item click marks one read and decrements the badge", () => {
+    expect(layout).toContain("li.dataset.id = n.id");
+    expect(layout).toContain("n.actor_count > 1");
+    expect(layout).toContain('action: "mark-notification-read", id: n.id');
+    expect(layout).toContain("keepalive: true");
+    expect(layout).toContain("const left = exact - 1;");
+    // mark-all stays
+    expect(layout).toContain("mark-notifications-read");
+  });
+
+  test("notifications page: two toggles, locked mandatory, team note", () => {
+    expect(notifPage).toContain('data-pref="daily_summary"');
+    expect(notifPage).toContain('data-pref="announcements"');
+    expect(notifPage).toContain("Daily summary");
+    expect(notifPage).toContain("Announcements");
+    expect(notifPage).toContain("Always on");
+    expect(notifPage).toContain("cannot be turned off");
+    expect(notifPage).toContain("Team note:");
+    expect(notifPage).toContain("data-id={n.id}");
+    expect(notifPage).toContain('action: "mark-notification-read", id: item.dataset.id');
+    expect(notifPage).toContain("mark-notifications-read"); // mark-all kept
+    expect(notifPage).not.toContain("data-cat");
+    expect(notifPage).not.toContain("New posts by category");
+    for (const k of [...ADMIN_PREFS, "category_subs", "email_all"])
+      expect(notifPage, k).not.toContain(k);
+  });
+
+  test("feed api: two toggles, no get-email-prefs, mark-one, no auto-join", () => {
+    expect(feedApi).not.toContain("get-email-prefs");
+    expect(feedApi).toContain('["daily_summary", "announcements"]');
+    expect(feedApi).toContain('body.action === "mark-notification-read"');
+    expect(feedApi).toContain("markOneRead(user.id, id)");
+    expect(feedApi).toContain('from "../../../../plugins/community/src/reports"');
+    expect(feedApi).toContain("assertActiveMember({ id: user.id, role: user.role })");
+    // membership check runs before any auto-join door
+    expect(feedApi.indexOf("noAutoJoin"))
+      .toBeLessThan(feedApi.indexOf("joinCommunity(COMMUNITY_ID"));
+    for (const k of [...ADMIN_PREFS, "category_subs", "email_all"])
+      expect(feedApi, k).not.toContain(k);
+  });
+
+  test("unsubscribe labels: two toggles + all + legacy map, mandatory stays", () => {
+    expect(unsubscribe).toContain('daily_summary: "daily summary email"');
+    expect(unsubscribe).toContain('announcements: "announcement email"');
+    expect(unsubscribe).toContain('all: "daily summary and announcement email"');
+    // legacy social scopes read as the daily summary they now map to
+    for (const legacy of ["quests", "events", "comments", "level_up"])
+      expect(unsubscribe, legacy).toContain(`${legacy}: "daily summary email"`);
+    expect(unsubscribe).toContain("cannot be turned off");
+    expect(unsubscribe).not.toContain("category_subs");
   });
 });

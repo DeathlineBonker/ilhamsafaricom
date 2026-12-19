@@ -13,7 +13,7 @@ import {
 } from "./portable";
 import { levelForPoints } from "./rules";
 import { assertActiveMember, chunkBinds, getDb, getLevelConfig } from "./store";
-import { notify } from "./notifications";
+import { emailForUser, notifyEvent } from "./email";
 
 export interface MemberSearchResult {
   id: string;
@@ -225,11 +225,11 @@ export async function mentionNamesRecord(
 }
 
 /**
- * Notify mentioned members once per piece of content (ED-19): in-app
- * always, email under the existing "comments" preference. Deduped
- * against prior mention notifications for the same href, so approving
- * held content or editing never re-notifies the same member for the
- * same post/comment. Best-effort: never breaks the write.
+ * Notify mentioned members once per piece of content (ED-19): bell +
+ * summary-lane email through the one notifyEvent door. The stable
+ * dedupeKey (mention:<contentKey>:<user>) makes approving held
+ * content or editing a replay no-op — no href scan. Best-effort:
+ * never breaks the write.
  */
 export async function notifyMentions(opts: {
   actorId: string;
@@ -240,39 +240,23 @@ export async function notifyMentions(opts: {
 }): Promise<void> {
   const targets = [...new Set(opts.memberIds)].filter((id) => id && id !== opts.actorId);
   if (!targets.length) return;
+  const text = opts.kind === "post"
+    ? "mentioned you in a post" : "mentioned you in a comment";
   try {
-    const db = await getDb();
-    const already = new Set<string>();
-    for (const chunk of chunkBinds(targets)) {
-      const rows = await db.prepare(
-        `SELECT DISTINCT user_id FROM community_notifications
-          WHERE community_id = ? AND kind = 'mention' AND href = ?
-            AND user_id IN (${chunk.map(() => "?").join(",")})`,
-      ).bind(COMMUNITY_ID, opts.href, ...chunk).all<{ user_id: string }>()
-        .catch(() => ({ results: [] as { user_id: string }[] }));
-      for (const r of rows.results ?? []) already.add(r.user_id);
-    }
-    const fresh = targets.filter((id) => !already.has(id));
-    if (!fresh.length) return;
-    const text = opts.kind === "post"
-      ? "mentioned you in a post" : "mentioned you in a comment";
-    for (const id of fresh) await notify(id, opts.actorId, "mention", text, opts.href);
-    const { emailForUser, enqueueEmails } = await import("./email");
-    const recipients = (await Promise.all(fresh.map(async (id) => ({
-      user_id: id, email: await emailForUser(id),
-    })))).filter((r) => r.email);
-    if (recipients.length)
-      await enqueueEmails({
-        kind: "mention", category: "comments", recipients,
-        content: {
+    for (const id of targets)
+      await notifyEvent({
+        kind: "mention", actorId: opts.actorId,
+        recipients: [{ user_id: id, email: await emailForUser(id).catch(() => "") }],
+        text, href: opts.href,
+        email: {
           subject: "You were mentioned",
-          heading: "You were mentioned",
           body: opts.kind === "post"
             ? "Someone mentioned you in a post."
             : "Someone mentioned you in a comment.",
           ctaLabel: "Read it", ctaPath: opts.href,
         },
-        dedupePrefix: `mention:${opts.contentKey}`,
+        emailKind: "mention",
+        dedupeKey: `mention:${opts.contentKey}:${id}`,
       });
   } catch { /* best effort */ }
 }

@@ -111,7 +111,7 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, ra
   // (joinPricePromise, same as About/Plans), shared-cached.
   !isMemberProp && !focus && activeTab !== "plans" ? sharedCached("join-price", async () =>
     joinPricePromise(await listTiers(), await listOffers(true)), undefined, { waitUntil: defer }).catch(() => "") : Promise.resolve(""),
-  // Perf Stage C: bell items / referral / prefs are lazy — loaded
+  // Perf Stage C: bell items / referral are lazy — loaded
   // from /api/community/shell on first open, not on every render.
 ]);
 // Manage menu only for staff/owner/assigned moderators — never ordinary
@@ -302,10 +302,8 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
         </section>
         <section data-settings-panel="notifications" hidden>
           <h2>Notifications</h2>
-          {[["email_all","All community email"],["announcements","Admin announcements"],["quests","Quest updates"],["events","Event reminders"],["comments","Comments on my posts"],["level_up","Level up"]].map(([key,label]) => (
-            <label class="cm__pref"><span>{label}</span><input type="checkbox" data-cm-pref={key} disabled /></label>
-          ))}
-          <p class="cm__settings-note">Transactional email (invites, payments, moderation, security) always sends. <a href={`${base}/notifications`}>All notification settings</a></p>
+          <p class="cm__settings-note">Email preferences are two toggles — daily summary and announcements — on one page. Mandatory email (payments, security, invites, ban and plan changes) always sends and cannot be turned off.</p>
+          <p><a href={`${base}/notifications`}>Notification settings</a></p>
         </section>
         <section data-settings-panel="membership" hidden>
           <h2>Membership</h2>
@@ -344,7 +342,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // modal) tinggal di module scope; binding elemen diulang tiap
   // astro:page-load; listener dokumen/jendela hanya sekali (once)
   // dan selalu query DOM terkini, bukan elemen halaman pertama.
-  type BellItem = { href: string; actor_name: string; text: string; read_at: string | null };
+  type BellItem = { id: string; href: string; actor_name: string; actor_count: number; text: string; read_at: string | null };
   let bellCache: { at: number; items: BellItem[] } | null = null;
   let bellInFlight: Promise<BellItem[]> | null = null;
   let settingsLoaded = false;
@@ -449,10 +447,36 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     list.replaceChildren(...items.map((n) => {
       const li = document.createElement("li");
       li.className = "cm__bell-item" + (n.read_at ? "" : " cm__bell-item--unread");
+      li.dataset.id = n.id;
       const a = document.createElement("a");
       a.href = n.href || communityBase;
       if (n.actor_name) { const s = document.createElement("strong"); s.textContent = n.actor_name + " "; a.appendChild(s); }
+      if (n.actor_count > 1) a.appendChild(document.createTextNode(`and ${n.actor_count - 1} others `));
       a.appendChild(document.createTextNode(n.text));
+      // Click marks only this item read; badge drops by one.
+      // keepalive: the navigation that follows must not cancel it.
+      a.addEventListener("click", () => {
+        if (n.read_at) return;
+        n.read_at = new Date().toISOString();
+        li.classList.remove("cm__bell-item--unread");
+        const badge = document.querySelector("[data-bell-badge]");
+        if (badge) {
+          const exact = Number(document.querySelector(".cm__bell")
+            ?.getAttribute("aria-label")?.match(/(\d+) unread/)?.[1]
+            ?? badge.textContent);
+          const left = exact - 1;
+          if (left > 0) {
+            badge.textContent = left > 99 ? "99+" : String(left);
+            document.querySelector(".cm__bell")?.setAttribute("aria-label", `Notifications, ${left} unread`);
+          } else {
+            badge.remove();
+            document.querySelector("[data-bell-read]")?.remove();
+            document.querySelector(".cm__bell")?.setAttribute("aria-label", "Notifications");
+          }
+        }
+        void api("/api/community/feed", { method: "POST", keepalive: true,
+          body: JSON.stringify({ action: "mark-notification-read", id: n.id }) }).catch(() => null);
+      });
       li.appendChild(a); return li;
     }));
     placeBell(); // height changed once items land: re-clamp
@@ -538,7 +562,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     if (settingsLoaded) return; settingsLoaded = true;
     const { data } = await memberJson<{
         referral?: { enabled: boolean; rewardDays: number; code: string; joined: number; paying: number; daysEarned: number } | null;
-        prefs?: Record<string, boolean> | null }>("/api/community/shell?part=settings");
+        }>("/api/community/shell?part=settings");
     const ref = data?.referral;
     if (ref?.enabled && ref.code) {
       const input = document.getElementById("cm-invite-link") as HTMLInputElement | null;
@@ -548,10 +572,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       const stats = document.querySelector<HTMLElement>("[data-invite-stats]");
       if (stats) { stats.hidden = false; stats.textContent = `${ref.joined} joined through your link · ${ref.paying} paying · ${ref.daysEarned} reward days earned`; }
     }
-    document.querySelectorAll<HTMLInputElement>("[data-cm-pref]").forEach((input) => {
-      if (data?.prefs) input.checked = !!data.prefs[input.dataset.cmPref as string];
-      input.disabled = false;
-    });
   };
   document.querySelector("[data-bell-read]")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget as HTMLButtonElement;
@@ -592,16 +612,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     try { await navigator.clipboard.writeText(input.value); showToast("Invite link copied"); }
     catch { input.select(); }
   });
-  settings?.querySelectorAll("[data-cm-pref]").forEach((el) =>
-    el.addEventListener("change", async () => {
-      const input = el as HTMLInputElement;
-      const next = input.checked;
-      input.disabled = true;
-      const res = await api("/api/community/feed", { method: "POST",
-                body: JSON.stringify({ action: "update-email-prefs", [input.dataset.cmPref as string]: next }) }).catch(() => null);
-      if (!res?.ok) input.checked = !next; // rollback: UI must not lie
-      input.disabled = false;
-    }));
   settings?.querySelector("[data-leave-group]")?.addEventListener("click", async () => {
     const { confirmDialog } = await import("../../plugins/community/src/confirm-dialog");
     if (!(await confirmDialog({ title: "Leave this group?", body: "Your posts and progress are kept. Any paid plan access ends when you leave.", confirmLabel: "Leave group", danger: true }))) return;
@@ -1061,8 +1071,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__invite-row input{flex:1;min-width:0;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:transparent;color:inherit;font-size:13px}
   .cm__invite-row button{min-height:44px;padding:0 20px;border-radius:10px;border:0;background:var(--color-highlight);color:var(--color-on-highlight);font-weight:750;cursor:pointer}
   .cm__settings-note{font-size:13.5px;opacity:.75;line-height:1.5}
-  .cm__pref{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:48px;border-top:1px solid color-mix(in srgb,currentColor 10%,transparent);font-size:14.5px;cursor:pointer}
-  .cm__pref input{width:20px;height:20px;flex:none}
   .cm__leave{border:0;background:none;color:var(--color-danger);font:inherit;font-weight:700;cursor:pointer;padding:8px 0}
   /* Post modal (Henry 2026-12-17): bigger + full height, Skool
      column — 1120px wide, viewport-tall, square corners, backdrop

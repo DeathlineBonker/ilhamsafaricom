@@ -1,39 +1,136 @@
-// In-app notifications + member reports (P2). One table each, created in
-// schema v6. Notifications are best-effort: a failed insert never breaks
-// the action that triggered it.
-import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
-import { canRoleNumber } from "./capability";
-import { getDb, assertActiveMember, logAdmin, type DeferFn } from "./store";
+// In-app notifications (bell) + the ONE notification registry
+// (Batch 2 kontrak notifikasi/email). Every kind has exactly one
+// declarative row: bell, email lane, audience. Producers call
+// notify()/notifyEvent (email.ts); a kind without a registry row
+// is a red guard test. Reports/moderation live in reports.ts.
+import { COMMUNITY_ID } from "./constants";
+import { getDb, currentOwnerId } from "./store";
+import { membershipStaffPersonIds } from "./identity";
 
 const uid = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
 
-export type NotificationKind = "system" | "comment" | "like" | "mention" | "quest_review" | "report" | "moderation" | "plan" | "event" | "level_up";
+export type NotificationKind =
+  | "system" | "comment" | "like" | "mention" | "quest_review"
+  | "moderation" | "plan" | "event" | "level_up" | "team" | "announcement";
 
+export type EmailLane = "mandatory" | "summary" | "broadcast" | "none";
+export type AudienceScope = "self" | "team" | "moderators" | "owner";
+
+/** The one rule table. mandatory = realtime email, locked, never
+ *  batched; summary = daily-summary lane (Batch 3 engine; until
+ *  then gated by the daily_summary toggle); broadcast = manual
+ *  announcement with the 72h brake; none = bell only. */
+export const NOTIFICATION_REGISTRY: Record<NotificationKind, {
+  bell: true; lane: EmailLane; audience: AudienceScope;
+}> = {
+  system: { bell: true, lane: "none", audience: "self" },
+  comment: { bell: true, lane: "summary", audience: "self" },
+  like: { bell: true, lane: "summary", audience: "self" },
+  mention: { bell: true, lane: "summary", audience: "self" },
+  quest_review: { bell: true, lane: "summary", audience: "self" },
+  moderation: { bell: true, lane: "mandatory", audience: "self" },
+  plan: { bell: true, lane: "mandatory", audience: "self" },
+  event: { bell: true, lane: "summary", audience: "self" },
+  level_up: { bell: true, lane: "summary", audience: "self" },
+  team: { bell: true, lane: "summary", audience: "team" },
+  announcement: { bell: true, lane: "broadcast", audience: "self" },
+};
+
+export interface Recipient { user_id: string; email: string }
+
+/** One inbox, one alert: dedupe recipients by email, owner row wins. */
+export function dedupeStaffRecipients(
+  rows: Recipient[], ownerId?: string | null,
+): Recipient[] {
+  const byEmail = new Map<string, Recipient>();
+  for (const r of rows) {
+    const key = r.email.trim().toLowerCase();
+    if (!key) continue;
+    const kept = byEmail.get(key);
+    if (!kept || (ownerId && r.user_id === ownerId)) byEmail.set(key, r);
+  }
+  return [...byEmail.values()];
+}
+
+async function recipientsForIds(ids: string[]): Promise<Recipient[]> {
+  const db = await getDb();
+  const out: Recipient[] = [];
+  for (let i = 0; i < ids.length; i += 50) {
+    const part = ids.slice(i, i + 50);
+    if (!part.length) continue;
+    const rows = await db.prepare(
+      `SELECT user_id, email FROM community_memberships
+        WHERE community_id = ? AND status = 'active' AND email <> ''
+          AND user_id IN (${part.map(() => "?").join(",")})`,
+    ).bind(COMMUNITY_ID, ...part).all<Recipient>();
+    out.push(...(rows.results ?? []));
+  }
+  return out;
+}
+
+/** THE audience definition (was three): team = staff roles + owner,
+ *  moderators = team + category moderators, owner = owner only.
+ *  Always deduped by email. */
+export async function audience(
+  scope: Exclude<AudienceScope, "self">,
+  opts: { categoryId?: string | null; excludeUserId?: string } = {},
+): Promise<Recipient[]> {
+  const db = await getDb();
+  const ownerId = await currentOwnerId(db).catch(() => null);
+  if (scope === "owner") {
+    if (!ownerId || ownerId === opts.excludeUserId) return [];
+    return dedupeStaffRecipients(await recipientsForIds([ownerId]), ownerId);
+  }
+  const ids = new Set(await membershipStaffPersonIds(db));
+  if (ownerId) ids.add(ownerId);
+  let rows = await recipientsForIds([...ids].filter((id) => id !== opts.excludeUserId));
+  if (scope === "moderators") {
+    const mods = await db.prepare(
+      `SELECT DISTINCT m.user_id, mem.email FROM community_moderators m
+       JOIN community_memberships mem ON mem.community_id = m.community_id
+         AND mem.user_id = m.user_id AND mem.status = 'active' AND mem.email <> ''
+       WHERE m.community_id = ? AND (m.category_id = '' OR m.category_id = ?)`,
+    ).bind(COMMUNITY_ID, opts.categoryId ?? "").all<Recipient>()
+      .catch(() => ({ results: [] as Recipient[] }));
+    rows = [...rows, ...(mods.results ?? []).filter((r) => r.user_id !== opts.excludeUserId)];
+  }
+  return dedupeStaffRecipients(rows, ownerId);
+}
+
+/** Bell insert. dedupeKey: replay = no-op. groupKey: aggregate into
+ *  the unread row for that group (100 likes = 1 row, actor_count). */
 export async function notify(
   userId: string, actorId: string, kind: NotificationKind,
   text: string, href: string,
-  opts: { dedupeKey?: string } = {},
+  opts: { dedupeKey?: string; groupKey?: string } = {},
 ): Promise<void> {
   if (!userId || userId === actorId) return;
   try {
     const db = await getDb();
-    // Optional dedupeKey: retry-safe callers (payment fulfillment,
-    // refund, proof-reject) pass a stable key per event; the partial
-    // unique index (community_id, user_id, dedupe_key) makes a replay
-    // a no-op instead of a second bell entry. No key = always insert.
+    if (opts.groupKey) {
+      const updated = await db.prepare(
+        `UPDATE community_notifications
+           SET actor_id = ?, text = ?, href = ?, actor_count = actor_count + 1,
+               created_at = ?
+         WHERE community_id = ? AND user_id = ? AND group_key = ? AND read_at IS NULL`,
+      ).bind(actorId, text.slice(0, 300), href, now(), COMMUNITY_ID, userId,
+        opts.groupKey.slice(0, 200)).run() as { meta?: { changes?: number } };
+      if (updated.meta?.changes) return;
+    }
     await db.prepare(
       `INSERT OR IGNORE INTO community_notifications
-         (id, community_id, user_id, actor_id, kind, text, href, read_at, created_at, dedupe_key)
-       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+         (id, community_id, user_id, actor_id, kind, text, href, read_at, created_at, dedupe_key, group_key, actor_count)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 1)`,
     ).bind(uid(), COMMUNITY_ID, userId, actorId, kind, text.slice(0, 300), href, now(),
-      opts.dedupeKey?.slice(0, 200) || null).run();
-  } catch { /* best effort */ }
+      opts.dedupeKey?.slice(0, 200) || null,
+      opts.groupKey?.slice(0, 200) || null).run();
+  } catch { /* best effort: bell never breaks the action */ }
 }
 
 export interface NotificationRow {
   id: string; kind: string; text: string; href: string;
-  read_at: string | null; created_at: string;
+  read_at: string | null; created_at: string; actor_count: number;
   actor_name?: string; actor_avatar_url?: string;
 }
 
@@ -41,7 +138,7 @@ export const NOTIFICATIONS_PER_PAGE = 30;
 type Db = Awaited<ReturnType<typeof getDb>>;
 async function notificationRows(db: Db, userId: string, limit: number, offset: number) {
   const rows = await db.prepare(
-    `SELECT n.id, n.kind, n.text, n.href, n.read_at, n.created_at,
+    `SELECT n.id, n.kind, n.text, n.href, n.read_at, n.created_at, n.actor_count,
             COALESCE(p.display_name, '') AS actor_name,
             COALESCE(p.avatar_url, '') AS actor_avatar_url
      FROM community_notifications n
@@ -50,8 +147,7 @@ async function notificationRows(db: Db, userId: string, limit: number, offset: n
   ).bind(COMMUNITY_ID, userId, limit, offset).all<NotificationRow>();
   return rows.results ?? [];
 }
-/** Bell dropdown door (LT-13): newest 12 only, NO COUNT — the count
- *  query is page furniture (/notifications + MCP), not bell latency. */
+/** Bell dropdown door (LT-13): newest 12 only, NO COUNT. */
 export async function bellNotifications(userId: string, limit = 12): Promise<NotificationRow[]> {
   const db = await getDb();
   return notificationRows(db, userId, Math.min(12, Math.max(1, limit)), 0);
@@ -68,6 +164,7 @@ export async function listNotifications(userId: string, page = 1): Promise<{ ite
   return { items, total, page: p, pages };
 }
 
+/** The one unread count. */
 export async function unreadCount(userId: string): Promise<number> {
   try {
     const db = await getDb();
@@ -78,6 +175,14 @@ export async function unreadCount(userId: string): Promise<number> {
   } catch { return 0; }
 }
 
+export async function markOneRead(userId: string, id: string): Promise<{ ok: true }> {
+  const db = await getDb();
+  await db.prepare(
+    "UPDATE community_notifications SET read_at = ? WHERE community_id = ? AND user_id = ? AND id = ? AND read_at IS NULL",
+  ).bind(now(), COMMUNITY_ID, userId, id).run();
+  return { ok: true };
+}
+
 export async function markAllRead(userId: string): Promise<{ ok: true }> {
   const db = await getDb();
   await db.prepare(
@@ -86,96 +191,8 @@ export async function markAllRead(userId: string): Promise<{ ok: true }> {
   return { ok: true };
 }
 
-export const REPORT_REASONS = [
-  "spam", "harassment", "hate", "sexual", "violence", "misinformation", "other",
-] as const;
-export const AUTO_HIDE_WEIGHT = 5;
-
-/** Pure: reporter weight. Staff report alone can auto-hide; trusted and
- *  established members count more; a fresh account counts least. */
-export function reportWeight(input: { role?: number; trusted?: boolean; points?: number }): number {
-  if (canRoleNumber(input.role, "gate.view")) return AUTO_HIDE_WEIGHT;
-  if (input.trusted) return 3;
-  if ((input.points ?? 0) >= 100) return 2;
-  return 1;
-}
-export function shouldAutoHide(totalWeight: number): boolean {
-  return totalWeight >= AUTO_HIDE_WEIGHT;
-}
-
-/** Member report -> moderation queue. Deduped per reporter+target while
- *  open. Weighted: crossing AUTO_HIDE_WEIGHT hides the content pending
- *  review (hold_reason='reported') and notifies the author. */
-export async function reportContent(
-  reporter: { id: string; role?: number },
-  targetType: "post" | "comment", targetId: string, reason: string,
-  opts: { defer?: DeferFn } = {},
-): Promise<{ ok: true; already?: boolean; auto_hidden?: boolean }> {
-  const db = await getDb();
-  const cleanReason = (REPORT_REASONS as readonly string[]).includes(reason) ? reason : "other";
-  // Stage D wave: active assert, target, dedupe, and reporter weight
-  // inputs are independent reads; throws keep original order.
-  const activeP = assertActiveMember(reporter);
-  const targetP = targetType === "post"
-    ? db.prepare("SELECT author_id, status, slug, category_id FROM community_posts WHERE id = ? AND community_id = ? AND deleted_at IS NULL")
-        .bind(targetId, COMMUNITY_ID).first<{ author_id: string; status: string; slug: string | null }>()
-    : db.prepare("SELECT c.author_id, c.post_id, c.status, p.category_id FROM community_comments c LEFT JOIN community_posts p ON p.id = c.post_id WHERE c.id = ? AND c.community_id = ? AND c.deleted_at IS NULL")
-        .bind(targetId, COMMUNITY_ID).first<{ author_id: string; post_id: string; status: string }>();
-  const existingP = db.prepare(
-    `SELECT id FROM community_reports WHERE community_id = ? AND reporter_id = ?
-       AND target_type = ? AND target_id = ? AND status = 'open'`,
-  ).bind(COMMUNITY_ID, reporter.id, targetType, targetId).first<{ id: string }>();
-  const meP = db.prepare(
-    "SELECT trusted, points_total FROM community_memberships WHERE community_id = ? AND user_id = ?",
-  ).bind(COMMUNITY_ID, reporter.id).first<{ trusted: number; points_total: number }>();
-  for (const p of [targetP, existingP, meP]) p.catch(() => {});
-  await activeP;
-  const target = await targetP;
-  if (!target) throw new Error("Content not found");
-  if (target.author_id === reporter.id) throw new Error("You cannot report your own content");
-  const [existing, me] = await Promise.all([existingP, meP]);
-  if (existing) return { ok: true, already: true };
-  // Kontrak D: live reporter role only — never max() with a
-  // mirror (a downgraded staff kept auto-hide weight).
-  const weight = reportWeight({
-    role: reporter.role ?? 0,
-    trusted: me?.trusted === 1, points: me?.points_total ?? 0,
-  });
-  await db.prepare(
-    `INSERT INTO community_reports
-       (id, community_id, reporter_id, target_type, target_id, reason, status, weight, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
-  ).bind(uid(), COMMUNITY_ID, reporter.id, targetType, targetId, cleanReason, weight, now()).run();
-  const total = await db.prepare(
-    `SELECT COALESCE(SUM(weight), 0) AS w FROM community_reports
-     WHERE community_id = ? AND target_type = ? AND target_id = ? AND status = 'open'`,
-  ).bind(COMMUNITY_ID, targetType, targetId).first<{ w: number }>();
-  let autoHidden = false;
-  if (shouldAutoHide(total?.w ?? 0) && target.status === "published") {
-    const table = targetType === "post" ? "community_posts" : "community_comments";
-    await db.prepare(`UPDATE ${table} SET status = 'hidden', hold_reason = 'reported' WHERE id = ?`)
-      .bind(targetId).run();
-    autoHidden = true;
-    await logAdmin("system", "moderation.auto-hide", `${targetType}:${targetId}`,
-      `weight ${total?.w ?? 0}`, cleanReason);
-    const href = targetType === "post"
-      ? `${COMMUNITY_PATH}/feed/${(target as { slug?: string | null }).slug ?? targetId}`
-      : `${COMMUNITY_PATH}/feed/${(target as { post_id?: string }).post_id ?? ""}?comment=${targetId}`;
-    const note = notify(target.author_id, reporter.id, "moderation",
-      `Your ${targetType} was hidden after member reports and is waiting for moderator review.`, href);
-    if (opts.defer) opts.defer(note); else await note;
-  }
-  // Alert staff on the first open report and again if it auto-hides;
-  // intermediate reports just join the queue (no email flood).
-  if ((total?.w ?? 0) === weight || autoHidden) {
-    const alert = import("./email").then((m) => m.notifyReport({
-      reportKey: `${targetType}:${targetId}:${autoHidden ? "hidden" : "open"}:${now().slice(0, 10)}`,
-      targetType, reporterId: reporter.id,
-      categoryId: (target as { category_id?: string | null }).category_id ?? null,
-    }));
-    if (opts.defer) opts.defer(alert);
-    else void alert.catch(() => {});
-  }
-  return { ok: true, auto_hidden: autoHidden };
-}
-
+// Reports moved to reports.ts (Batch 2); re-exported so existing
+// importers outside this batch keep working.
+export {
+  REPORT_REASONS, AUTO_HIDE_WEIGHT, reportWeight, shouldAutoHide, reportContent,
+} from "./reports";

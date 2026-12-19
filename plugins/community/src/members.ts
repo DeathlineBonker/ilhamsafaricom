@@ -1,6 +1,6 @@
 // Member management (Admin Depth A): server-side search/filter/sort/pagination
 // so the dashboard stays usable at 10,000 members. One data door, like store.ts.
-import { COMMUNITY_ID } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import { assertActivatableEmail, currentOwnerId, getDb, logAdmin } from "./store";
 import { effectiveTierExpirySql, effectiveTierSql, ownerUserIdSql } from "./schema";
 import { requireExplicitDuration, type MemberDetail, type MemberListResult, type MemberRow, type TierSlot } from "./rules";
@@ -8,6 +8,7 @@ import { grantEntitlement, revokeTier } from "./tiers";
 import { activeSanctions, assertMemberActionAllowed, banLimitDays, isModeratorActor, isStaffActor, protectedMemberIds, type ActorContext } from "./admin-team";
 import { membershipRoleOf, membershipStaffRoles, revokeBetterAuthSessionsForPerson, revokeBetterAuthSessionsForPersons } from "./identity";
 import { canRoleNumber } from "./capability";
+import { notifyEvent } from "./email";
 
 // Re-exported for existing importers; implementation lives in store.ts
 // (tiers.ts logs grants through it without an import cycle).
@@ -233,6 +234,25 @@ export function memberStatusEmail(
     body: "Your ban was lifted and your membership is active again." };
 }
 
+/** Bell + mandatory email for a member-status change (one door).
+ *  Dedupe per status+user+day: replaying the same ban/remove/
+ *  reinstate the same day is one bell + one email. */
+async function notifyMemberStatus(
+  actor: string, userId: string, email: string,
+  status: "banned" | "removed" | "active",
+  opts: { reason?: string; banDays?: number | null } = {},
+): Promise<void> {
+  const mail = memberStatusEmail(status, opts);
+  await notifyEvent({
+    kind: "moderation", actorId: actor === userId ? "system" : actor,
+    recipients: [{ user_id: userId, email }],
+    text: mail.subject, href: COMMUNITY_PATH,
+    email: { subject: mail.subject, body: mail.body },
+    emailKind: mail.kind,
+    dedupeKey: `member-status:${status}:${userId}:${new Date().toISOString().slice(0, 10)}`,
+  }).catch(() => {});
+}
+
 // active | banned | removed. Banned/removed members cannot post or comment
 // (feed.ts checks status) and lose tier access (tiers.ts checks status).
 // Ban vs Remove semantics (audit C4):
@@ -252,12 +272,25 @@ export async function setMemberRole(
   const ownerId = await currentOwnerId(db);
   if (ownerId === userId)
     throw new Error("The owner role cannot be changed here; transfer ownership instead.");
+  const before = await memberDetail(userId).catch(() => null);
   const res = await db.prepare(
     `UPDATE community_memberships SET role = ?
       WHERE community_id = ? AND user_id = ? AND status = 'active'`,
   ).bind(next, COMMUNITY_ID, userId).run() as { meta?: { changes?: number } };
   if (!res.meta?.changes) throw new Error("Active member not found.");
   await logAdmin(actor, "member.role", userId, reason || next).catch(() => {});
+  if (before && before.role !== next)
+    await notifyEvent({
+      kind: "moderation", actorId: actor === userId ? "system" : actor,
+      recipients: [{ user_id: userId, email: before.email ?? "" }],
+      text: `Your community role is now ${next}`, href: COMMUNITY_PATH,
+      email: {
+        subject: "Your community role changed",
+        body: `Your community role is now ${next}.${reason ? ` Reason: ${reason}` : ""}`,
+      },
+      emailKind: "member_role",
+      dedupeKey: `member-role:${userId}:${next}:${new Date().toISOString().slice(0, 10)}`,
+    }).catch(() => {});
   return memberDetail(userId);
 }
 
@@ -295,8 +328,7 @@ export async function setStatus(actor: string, userId: string, status: string, o
     await db.prepare("DELETE FROM community_entitlement_grants WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
     await db.prepare("DELETE FROM community_memberships WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
     await logAdmin(actor, "member.removed", userId, opts.hideContent ? "content hidden" : "", opts.reason ?? "");
-    void import("./email").then((m) => m.notifyMemberMandatory({ userId, email: targetEmail,
-      ...memberStatusEmail("removed", opts) })).catch(() => {});
+    await notifyMemberStatus(actor, userId, targetEmail, "removed", opts);
     return null;
   }
   if (status === "banned") {
@@ -328,9 +360,9 @@ export async function setStatus(actor: string, userId: string, status: string, o
   const effectiveBanDays = status === "banned"
     ? (opts.actorContext ? banLimitDays(opts.actorContext, opts.banDays) : (opts.banDays ?? null))
     : null;
-  void import("./email").then((m) => m.notifyMemberMandatory({ userId, email: targetEmail,
-    ...memberStatusEmail(status === "banned" ? "banned" : "active",
-      { reason: opts.reason, banDays: effectiveBanDays }) })).catch(() => {});
+  await notifyMemberStatus(actor, userId, targetEmail,
+    status === "banned" ? "banned" : "active",
+    { reason: opts.reason, banDays: effectiveBanDays });
   await logAdmin(actor, `member.${status}`, userId,
     [opts.hideContent ? "content hidden" : opts.purgeContent ? "content purged" : "",
      opts.banDays ? `${opts.banDays}d` : ""].filter(Boolean).join("; "), opts.reason ?? "");
@@ -483,16 +515,11 @@ export async function bulkMembers(
     // Awaited (chunked) so the outbox rows exist before the response —
     // a void promise can die with the isolate. Per-recipient failure
     // never fails the bulk action, same best-effort as single.
-    const mail = memberStatusEmail(opts.action === "ban" ? "banned" : "removed",
-      { reason: opts.reason, banDays: bulkBanDays });
-    const { notifyMemberMandatory } = await import("./email");
     for (const part of chunks(ids, 50))
-      await Promise.all(part.map((id) => {
-        const email = bulkEmails.get(id);
-        return email
-          ? notifyMemberMandatory({ userId: id, email, ...mail }).catch(() => {})
-          : Promise.resolve();
-      }));
+      await Promise.all(part.map((id) =>
+        notifyMemberStatus(actor, id, bulkEmails.get(id) ?? "",
+          opts.action === "ban" ? "banned" : "removed",
+          { reason: opts.reason, banDays: bulkBanDays })));
   }
   await logAdmin(actor, `member.bulk-${opts.action}`, `${ids.length} members; ids=${ids.slice(0, 100).join(",")}`, opts.reason ?? "");
   return { count: ids.length };

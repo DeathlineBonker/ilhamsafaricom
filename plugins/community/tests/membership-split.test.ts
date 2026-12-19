@@ -66,7 +66,7 @@ describe("membership doors (Tahap 3 §3.4)", () => {
     expect(join).toContain("emailMembershipClash");
     expect(join).toContain("sendWelcome");
     expect(join).toContain("raid-paused");
-    expect(store.match(/sendWelcome/g)).toHaveLength(1);
+    expect(store.match(/sendWelcome\(user\)/g)).toHaveLength(1);
   });
 
   test("owner claim is one atomic site, never overwrites", () => {

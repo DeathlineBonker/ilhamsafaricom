@@ -17,12 +17,13 @@ describe("E2E fixes", () => {
   });
   test("owner receives staff alerts; checkout proof status copy", () => {
     const email = readFileSync(new URL("../src/email.ts", import.meta.url), "utf8");
-    // Identity cleanup: staff-alert recipients come from the
-    // membership role roster plus the explicit owner — never an
-    // EmDash roster, never a JOIN into core.
-    expect(email).toContain("membershipStaffPersonIds(db)");
-    expect(email).toContain("currentOwnerId(db)");
-    expect(email).toContain("ids.add(ownerId)");
+    // Batch 2: ONE audience definition lives in the registry —
+    // membership role roster plus explicit owner, never EmDash.
+    const registry = readFileSync(new URL("../src/notifications.ts", import.meta.url), "utf8");
+    expect(registry).toContain("membershipStaffPersonIds(db)");
+    expect(registry).toContain("currentOwnerId(db)");
+    expect(registry).toContain("ids.add(ownerId)");
+    expect(email).toContain('audience("team")');
     expect(email).not.toContain("m.user_id = c.owner_user_id");
     expect(email).not.toMatch(/staff_role\s*>=/);
     // Proof status copy lives on payment's /pay page (boundary #162),

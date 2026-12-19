@@ -11,6 +11,7 @@ import {
   gateForResource,
   isSafeUrl,
   levelForPoints,
+  levelTitle,
   resolveEffectiveGate,
   levelProgress,
   summarizeUnlocks,
@@ -26,7 +27,7 @@ import {
 export { levelForPoints, levelProgress, levelTitle, pointsToNextLevel } from "./rules";
 import { assertActiveMember, currentOwnerId, getDb, getLevelConfig } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
-import { notify } from "./notifications";
+import { emailForUser, notifyEvent } from "./email";
 import { sharedCached } from "./shared-cache";
 import { mentionNamesRecord } from "./member-mentions";
 
@@ -51,9 +52,20 @@ export async function awardPoints(
     const oldLevel = levelForPoints(before?.points_total ?? 0, levelConfig);
     const newLevel = levelForPoints((before?.points_total ?? 0) + points, levelConfig);
     if (newLevel > oldLevel) {
-      await notify(userId, "system", "level_up",
-        `You reached Level ${newLevel}. Level-gated content is now open.`, `${COMMUNITY_PATH}/leaderboard`).catch(() => {});
-      void import("./email").then((m) => m.notifyLevelUp(userId, newLevel)).catch(() => {});
+      const title = levelTitle(newLevel, levelConfig);
+      await notifyEvent({
+        kind: "level_up", actorId: "system",
+        recipients: [{ user_id: userId, email: await emailForUser(userId).catch(() => "") }],
+        text: `You reached Level ${newLevel}. Level-gated content is now open.`,
+        href: `${COMMUNITY_PATH}/leaderboard`,
+        email: {
+          subject: `You reached Level ${newLevel}`,
+          body: `You reached Level ${newLevel} - ${title}. Anything gated at this level is now open to you. Keep creating — progress here is earned, never bought.`,
+          ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH,
+        },
+        emailKind: "level_up",
+        dedupeKey: `level-up:${userId}:${newLevel}`,
+      }).catch(() => {});
     }
   }
 }
@@ -362,14 +374,23 @@ export async function submitQuest(
        (id, community_id, quest_id, user_id, body, body_pt, link_url, status, points_snapshot, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
   ).bind(id, COMMUNITY_ID, questId, user.id, body.trim(), rich.body_pt, linkUrl.trim(), quest.points, now()).run();
-  // Phase 2: mentor/admin alert (queued email, deduped per submission).
+  // Team bell + summary-lane email (deduped per submission).
   const profile = await db.prepare(
     "SELECT display_name FROM community_profiles WHERE user_id = ?",
   ).bind(user.id).first<{ display_name: string }>().catch(() => null);
-  void import("./email").then((m) => m.notifyQuestSubmission({
-    submissionId: id, questTitle: quest.title,
-    memberName: profile?.display_name ?? "", submitterId: user.id,
-  })).catch(() => {});
+  const memberName = profile?.display_name ?? "";
+  await notifyEvent({
+    kind: "team", actorId: user.id, audience: "team", excludeUserId: user.id,
+    text: `${memberName || "A member"} submitted work for "${quest.title}" — quest submission waiting for review`,
+    href: `${COMMUNITY_PATH}/quests`,
+    email: {
+      subject: "Quest submission waiting for review",
+      body: `${memberName || "A member"} submitted work for "${quest.title}". Review it in Manage or the Quests tab.`,
+      ctaLabel: "Review submissions", ctaPath: `${COMMUNITY_PATH}/quests`,
+    },
+    emailKind: "quest_submission",
+    dedupeKey: `quest-submission:${id}`,
+  }).catch(() => {});
   return { id, status: "pending" };
 }
 
@@ -420,13 +441,22 @@ export async function reviewSubmission(
   if (!claim.meta?.changes) throw new Error("Submission already reviewed");
   if (decision === "approved")
     await awardPoints(sub.user_id, "quest", sub.points, `quest:${sub.quest_id}:${sub.user_id}`);
-  { const { notifyQuestDecision } = await import("./email");
-    const { getDb: _db } = await import("./store");
-    const m = await (await _db()).prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?").bind(sub.user_id, COMMUNITY_ID).first<{email:string}>().catch(()=>null);
-    if (m?.email) void notifyQuestDecision({ userId: sub.user_id, email: m.email, approved: decision==="approved", points: sub.points, submissionId }).catch(()=>0); }
-  await notify(sub.user_id, reviewerId, "quest_review",
-    decision === "approved" ? `quest approved (+${sub.points} pts)` : "quest sent back for revision",
-    `${COMMUNITY_PATH}/quests`);
+  await notifyEvent({
+    kind: "quest_review", actorId: reviewerId,
+    recipients: [{ user_id: sub.user_id, email: await emailForUser(sub.user_id).catch(() => "") }],
+    text: decision === "approved"
+      ? `quest approved (+${sub.points} pts)` : "quest sent back for revision",
+    href: `${COMMUNITY_PATH}/quests`,
+    email: {
+      subject: decision === "approved" ? "Quest approved" : "Quest sent back for revision",
+      body: decision === "approved"
+        ? "Your quest submission was approved and points were added."
+        : "Your quest submission needs another pass. Open Quests to see the review.",
+      ctaLabel: "Open Quests", ctaPath: `${COMMUNITY_PATH}/quests`,
+    },
+    emailKind: "quest_decision",
+    dedupeKey: `quest-decision:${submissionId}`,
+  }).catch(() => {});
   return { id: submissionId, status: decision };
 }
 

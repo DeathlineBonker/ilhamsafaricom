@@ -1,11 +1,12 @@
 // The one door to community data (data layer B: plugin-owned D1 tables).
 // Astro pages and plugin routes both go through here; no SQL anywhere else.
-import { COMMUNITY_ID, COMMUNITY_SLUG } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH, COMMUNITY_SLUG } from "./constants";
 import { canRoleNumber } from "./capability";
 import { autoJoinAllowed, avatarUrlFromIdentity, levelConfigJson, parseLevelConfig, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate, type LevelConfig } from "./rules";
 import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
 import { normalizeRichBody } from "./portable";
 import { purgeShared, sharedCached } from "./shared-cache";
+import { emailForUser, notifyEvent, sendWelcome } from "./email";
 
 export const getDb = async (): Promise<D1DatabaseLike> => {
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
@@ -386,7 +387,7 @@ export async function joinCommunity(
   // Shadow rows skip it: that human already has a membership (and
   // got welcomed) under the row that owns the email.
   if (membershipEmail === email)
-    void import("./email").then((m) => m.sendWelcome(user)).catch(() => {});
+    void sendWelcome(user).catch(() => {});
   return "active";
 }
 
@@ -708,12 +709,27 @@ export async function transferOwnership(
   if (!res.meta?.changes) return { ok: false, error: "Ownership changed concurrently; try again" };
   await purgeShared([communityCachePart()]).catch(() => {});
   await audit(actorId, "community.transfer-owner", newOwnerId);
-  void import("./email").then(async (m) => {
-    await m.notifyMemberMandatory({ userId: newOwnerId, kind: "ownership_received",
-      subject: "You are now the community owner", body: "Ownership of the community was transferred to you." });
-    await m.notifyMemberMandatory({ userId: actorId, kind: "ownership_transferred",
-      subject: "Community ownership transferred", body: "You transferred community ownership. This is a security record." });
-  }).catch(() => {});
+  const day = new Date().toISOString().slice(0, 10);
+  await Promise.all([
+    notifyEvent({
+      kind: "moderation", actorId: "system",
+      recipients: [{ user_id: newOwnerId, email: await emailForUser(newOwnerId).catch(() => "") }],
+      text: "You are now the community owner", href: COMMUNITY_PATH,
+      email: { subject: "You are now the community owner",
+        body: "Ownership of the community was transferred to you." },
+      emailKind: "ownership_received",
+      dedupeKey: `ownership-received:${newOwnerId}:${actorId}:${day}`,
+    }),
+    notifyEvent({
+      kind: "moderation", actorId: "system",
+      recipients: [{ user_id: actorId, email: await emailForUser(actorId).catch(() => "") }],
+      text: "Community ownership transferred", href: COMMUNITY_PATH,
+      email: { subject: "Community ownership transferred",
+        body: "You transferred community ownership. This is a security record." },
+      emailKind: "ownership_transferred",
+      dedupeKey: `ownership-transferred:${actorId}:${newOwnerId}:${day}`,
+    }),
+  ]).catch(() => {});
   return { ok: true, owner_user_id: newOwnerId };
 }
 

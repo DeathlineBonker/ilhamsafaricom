@@ -292,7 +292,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 43;
+export const SCHEMA_VERSION = 44;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1609,6 +1609,37 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     await db.prepare(
       "CREATE INDEX IF NOT EXISTS idx_community_email_outbox_drain ON community_email_outbox (community_id, status, priority, scheduled_at, created_at)",
     ).run();
+    // v44 (Batch 2 kontrak notifikasi/email): bell aggregation
+    // columns + ONE prefs shape (daily_summary, announcements).
+    // Mapping before drop, no silent reset: a member who turned
+    // every social category (or the master switch) off keeps the
+    // summary off; announcements=0 stays off; everyone else on.
+    await addColumn("community_notifications", "group_key", "group_key TEXT");
+    await addColumn("community_notifications", "actor_count", "actor_count INTEGER NOT NULL DEFAULT 1");
+    await addColumn("community_notifications", "emailed_at", "emailed_at TEXT");
+    await db.prepare(
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_community_notifications_group
+         ON community_notifications (community_id, user_id, group_key)
+         WHERE group_key IS NOT NULL AND read_at IS NULL`,
+    ).run();
+    await addColumn("community_notification_prefs", "daily_summary", "daily_summary INTEGER NOT NULL DEFAULT 1");
+    if (await hasColumn("community_notification_prefs", "email_all")) {
+      await db.prepare(
+        `UPDATE community_notification_prefs SET daily_summary = CASE
+           WHEN email_all = 0 THEN 0
+           WHEN comments = 0 AND quests = 0 AND events = 0 AND level_up = 0 THEN 0
+           ELSE 1 END`,
+      ).run();
+      await db.prepare(
+        "UPDATE community_notification_prefs SET announcements = 0 WHERE email_all = 0",
+      ).run();
+    }
+    for (const column of ["quests", "events", "comments", "level_up", "welcome",
+      "admin_alerts", "admin_reports", "admin_queue", "admin_payments",
+      "admin_quests", "admin_system", "email_all", "category_subs"]) {
+      if (await hasColumn("community_notification_prefs", column))
+        await db.prepare(`ALTER TABLE community_notification_prefs DROP COLUMN ${column}`).run();
+    }
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

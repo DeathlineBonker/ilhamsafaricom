@@ -7,8 +7,6 @@ import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { isMember } from "../../../../plugins/community/src/store";
 import { listNotifications } from "../../../../plugins/community/src/notifications";
 import { getPrefs } from "../../../../plugins/community/src/email";
-import { listCategories } from "../../../../plugins/community/src/feed";
-import { sharedCached } from "../../../../plugins/community/src/shared-cache";
 export const prerender = false;
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { slug: "fallback", snapshot: false, requireUser: (c) => `/community/${c.slug}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}` });
 if (pageCtx.response) return pageCtx.response;
@@ -17,12 +15,12 @@ const { community, bundle, gateCtx } = pageCtx;
 const user = pageCtx.user!;
 const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
 // Kontrak B: one parallel wave instead of 4 sequential round trips.
-const [member, notif, prefs, categories] = await Promise.all([
+const [member, notif, prefs] = await Promise.all([
   isMember(community.id, user.id),
   listNotifications(user.id, page),
   getPrefs(user.id),
-  sharedCached("categories", () => listCategories()).catch(() => []),
 ]);
+const isTeam = canRoleNumber(user.role, "moderation.queue", { isOwner: community.owner_user_id === user.id });
 if (!member) return Astro.redirect(`/community/${community.slug}`);
 const { items, total, pages } = notif;
 const ago = displayDate;
@@ -36,9 +34,9 @@ const ago = displayDate;
         <button type="button" id="nt-read" class="nt__read">Mark all read</button>
         <ul class="nt__list">
           {items.map((n) => (
-            <li class:list={["nt__item", { "nt__item--unread": !n.read_at }]}>
+            <li class:list={["nt__item", { "nt__item--unread": !n.read_at }]} data-id={n.id}>
               <Avatar name={n.actor_name} avatarUrl={n.actor_avatar_url} size={32} title={n.actor_name || undefined} />
-              <a href={n.href || `/community/${community.slug}`}>{n.actor_name && <strong>{n.actor_name} </strong>}{n.text}</a>
+              <a href={n.href || `/community/${community.slug}`}>{n.actor_name && <strong>{n.actor_name} </strong>}{n.actor_count > 1 && <span>and {n.actor_count - 1} others </span>}{n.text}</a>
               <small><time datetime={n.created_at} title={fullDateTime(n.created_at)}>{ago(n.created_at)}</time></small>
             </li>
           ))}
@@ -48,34 +46,27 @@ const ago = displayDate;
     )}
   <section class="nt__prefs" aria-label="Email preferences">
     <h3>Email preferences</h3>
-    {[
-      ["email_all", "All community email", prefs.email_all],
-      ["announcements", "Admin announcements", prefs.announcements],
-      ["quests", "Quest updates", prefs.quests],
-      ["events", "Event reminders", prefs.events],
-      ["comments", "Comments on my posts", prefs.comments],
-      ["level_up", "Level up", prefs.level_up],
-      ["welcome", "Welcome email", prefs.welcome],
-      ...(canRoleNumber(user.role, "moderation.queue", { isOwner: community.owner_user_id === user.id }) ? [
-        ["admin_alerts", "Admin alerts (master)", prefs.admin_alerts],
-        ["admin_reports", "Admin: reports", prefs.admin_reports],
-        ["admin_queue", "Admin: moderation queue", prefs.admin_queue],
-        ["admin_payments", "Admin: payments", prefs.admin_payments],
-        ["admin_quests", "Admin: quest submissions", prefs.admin_quests],
-        ["admin_system", "Admin: system failures", prefs.admin_system],
-      ] : []),
-    ].map(([key, label, on]) => (
-      <label class="nt__pref">
-        <input type="checkbox" data-pref={key} checked={on as boolean} /> {label}
-      </label>
-    ))}
-    <h3>New posts by category</h3>
-    {categories.map((c) => (
-      <label class="nt__pref">
-        <input type="checkbox" data-cat={c.slug} checked={prefs.category_subs.includes(c.slug)} /> {c.label}
-      </label>
-    ))}
-    <p class="nt__pref-note">Transactional email (invites, payments, moderation, security) always sends and cannot be turned off.</p>
+    <label class="nt__pref">
+      <input type="checkbox" data-pref="daily_summary" checked={prefs.daily_summary} />
+      <span><strong>Daily summary</strong><small>One email at 07:00 with notifications you have not read. Nothing unread, no email.</small></span>
+    </label>
+    <label class="nt__pref">
+      <input type="checkbox" data-pref="announcements" checked={prefs.announcements} />
+      <span><strong>Announcements</strong><small>Occasional announcement email from the team.</small></span>
+    </label>
+    <div class="nt__locked">
+      <h4>Always on</h4>
+      <p>These mandatory emails cannot be turned off:</p>
+      <ul>
+        <li>Payments, orders, receipts and refunds</li>
+        <li>Security, sign-in links and invites</li>
+        <li>Ban, role, ownership and plan changes</li>
+        <li>Plan expiry reminders</li>
+      </ul>
+    </div>
+    {isTeam && (
+      <p class="nt__pref-note">Team note: moderation queue, reports, quest submissions and payment proofs appear in your notifications bell and daily summary. Mandatory money and security email always sends.</p>
+    )}
   </section>
   <script>
     import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
@@ -87,19 +78,40 @@ const ago = displayDate;
     document.querySelectorAll("[data-pref]").forEach((el) => {
       el.addEventListener("change", async () => {
         const input = el as HTMLInputElement;
+        const next = input.checked;
         input.disabled = true;
-        await api("/api/community/feed", {
+        const res = await api("/api/community/feed", {
           method: "POST",
-                    body: JSON.stringify({ action: "update-email-prefs", [input.dataset.pref as string]: input.checked }),
+          body: JSON.stringify({ action: "update-email-prefs", [input.dataset.pref as string]: next }),
         }).catch(() => null);
+        if (!res?.ok) input.checked = !next; // rollback: UI must not lie
         input.disabled = false;
       });
     });
-    document.querySelectorAll("[data-cat]").forEach((el) => {
-      el.addEventListener("change", async () => {
-        const subs = [...document.querySelectorAll("[data-cat]:checked")].map((x) => (x as HTMLInputElement).dataset.cat);
-        await api("/api/community/feed", { method: "POST",
-                    body: JSON.stringify({ action: "update-email-prefs", category_subs: subs }) }).catch(() => null);
+    // Clicking one item marks only that item read (keepalive so the
+    // navigation that follows cannot cancel the request).
+    document.querySelectorAll<HTMLElement>(".nt__item[data-id]").forEach((item) => {
+      item.querySelector("a")?.addEventListener("click", () => {
+        if (!item.classList.contains("nt__item--unread")) return;
+        item.classList.remove("nt__item--unread");
+        const badge = document.querySelector("[data-bell-badge]");
+        if (badge) {
+          const bell = document.querySelector(".cm__bell");
+          const exact = Number(bell?.getAttribute("aria-label")
+            ?.match(/(\d+) unread/)?.[1] ?? badge.textContent);
+          const left = exact - 1;
+          if (left > 0) {
+            badge.textContent = left > 99 ? "99+" : String(left);
+            bell?.setAttribute("aria-label", `Notifications, ${left} unread`);
+          } else {
+            badge.remove();
+            bell?.setAttribute("aria-label", "Notifications");
+          }
+        }
+        void api("/api/community/feed", {
+          method: "POST", keepalive: true,
+          body: JSON.stringify({ action: "mark-notification-read", id: item.dataset.id }),
+        }).catch(() => null);
       });
     });
     document.getElementById("nt-read")?.addEventListener("click", async (e) => {
@@ -149,6 +161,11 @@ const ago = displayDate;
   .nt__pref { display: flex; gap: 10px; align-items: center; min-height: 44px; font-size: 15px; cursor: pointer; }
   .nt__pref input { width: 20px; height: 20px; flex: none; }
   .nt__pref-note { margin: 8px 0 0; font-size: 13px; color:var(--color-muted);; }
+  .nt__pref small { display: block; font-size: 13px; color: var(--color-muted); }
+  .nt__locked { margin-top: 14px; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); padding-top: 12px; }
+  .nt__locked h4 { margin: 0 0 6px; font-size: 14px; }
+  .nt__locked p, .nt__locked li { font-size: 13.5px; color: var(--color-muted); }
+  .nt__locked p { margin: 0 0 6px; } .nt__locked ul { margin: 0; padding-left: 18px; }
     .nt__empty { opacity: .7; } .nt__empty a { font-weight: 650; }
     .nt__read { margin-bottom: 12px; padding: 7px 16px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: none; color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
     .nt__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
