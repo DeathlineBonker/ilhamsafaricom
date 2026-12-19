@@ -1,10 +1,10 @@
 ---
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
+import NotificationList from "../../../components/community/NotificationList.astro";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
-import { displayDate, fullDateTime } from "../../../../plugins/community/src/dates";
-import Avatar from "../../../components/community/Avatar.astro";
 import { isMember } from "../../../../plugins/community/src/store";
 import { listNotifications } from "../../../../plugins/community/src/notifications";
+import { buildNotificationGroups } from "../../../../plugins/community/src/notification-row";
 export const prerender = false;
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { slug: "fallback", snapshot: false, requireUser: (c) => `/community/${c.slug}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}` });
 if (pageCtx.response) return pageCtx.response;
@@ -12,34 +12,28 @@ if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
 const { community, bundle, gateCtx } = pageCtx;
 const user = pageCtx.user!;
 const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
+const filter = Astro.url.searchParams.get("filter") === "unread" ? "unread" : "all";
 // Kontrak B: one parallel wave instead of 4 sequential round trips.
 const [member, notif] = await Promise.all([
   isMember(community.id, user.id),
-  listNotifications(user.id, page),
+  listNotifications(user.id, page, { unreadOnly: filter === "unread" }),
 ]);
 if (!member) return Astro.redirect(`/community/${community.slug}`);
 const { items, total, pages } = notif;
-const ago = displayDate;
+const basePath = `/community/${community.slug}/notifications`;
+const pageHref = (p: number) =>
+  `${basePath}?${filter === "unread" ? "filter=unread&" : ""}page=${p}`;
 ---
 <CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} title="Notifications" community={community} isMember={member} role={user.role ?? 0} activeTab="none" rail={false}>
-  <h2 class="nt__title">Notifications</h2>
-  {items.length === 0
-    ? <p class="nt__empty">No notifications yet.</p>
-    : (
-      <>
-        <button type="button" id="nt-read" class="nt__read">Mark all read</button>
-        <ul class="nt__list">
-          {items.map((n) => (
-            <li class:list={["nt__item", { "nt__item--unread": !n.read_at }]} data-id={n.id}>
-              <Avatar name={n.actor_name} avatarUrl={n.actor_avatar_url} size={32} title={n.actor_name || undefined} />
-              <a href={n.href || `/community/${community.slug}`}>{n.actor_name && <strong>{n.actor_name} </strong>}{n.actor_count > 1 && <span>and {n.actor_count - 1} others </span>}{n.text}</a>
-              <small><time datetime={n.created_at} title={fullDateTime(n.created_at)}>{ago(n.created_at)}</time></small>
-            </li>
-          ))}
-        </ul>
-        {pages > 1 && <nav class="nt__pager">{page > 1 && <a href={`?page=${page - 1}`} aria-label="Previous page">‹</a>}<span>{page} / {pages} · {total}</span>{page < pages && <a href={`?page=${page + 1}`} aria-label="Next page">›</a>}</nav>}
-      </>
-    )}
+  <NotificationList
+    variant="page"
+    groups={buildNotificationGroups(items)}
+    unread={bundle?.unread ?? 0}
+    filter={filter}
+    basePath={basePath}
+    fallbackHref={`/community/${community.slug}`}
+  />
+  {pages > 1 && <nav class="nt-pager">{page > 1 && <a href={pageHref(page - 1)} aria-label="Previous page">‹</a>}<span>{page} / {pages} · {total}</span>{page < pages && <a href={pageHref(page + 1)} aria-label="Next page">›</a>}</nav>}
   <script>
     import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
     import { api } from "../../../../plugins/community/src/member-api";
@@ -47,52 +41,68 @@ const ago = displayDate;
     // LT-17: re-wire elemen halaman ini tiap astro:page-load
     // (script module tidak jalan ulang sesudah router swap).
     onPageLoad(() => {
-    // Clicking one item marks only that item read (keepalive so the
-    // navigation that follows cannot cancel the request).
-    document.querySelectorAll<HTMLElement>(".nt__item[data-id]").forEach((item) => {
-      item.querySelector("a")?.addEventListener("click", () => {
-        if (!item.classList.contains("nt__item--unread")) return;
-        item.classList.remove("nt__item--unread");
-        const badge = document.querySelector("[data-bell-badge]");
-        if (badge) {
-          const bell = document.querySelector(".cm__bell");
-          const exact = Number(bell?.getAttribute("aria-label")
-            ?.match(/(\d+) unread/)?.[1] ?? badge.textContent);
-          const left = exact - 1;
-          if (left > 0) {
-            badge.textContent = left > 99 ? "99+" : String(left);
-            bell?.setAttribute("aria-label", `Notifications, ${left} unread`);
-          } else {
-            badge.remove();
-            bell?.setAttribute("aria-label", "Notifications");
-          }
-        }
-        void api("/api/community/feed", {
-          method: "POST", keepalive: true,
-          body: JSON.stringify({ action: "mark-notification-read", id: item.dataset.id }),
-        }).catch(() => null);
+    const setBadge = (left: number) => {
+      const badge = document.querySelector("[data-bell-badge]");
+      const bell = document.querySelector(".cm__bell");
+      if (left > 0) {
+        if (badge) badge.textContent = left > 99 ? "99+" : String(left);
+        bell?.setAttribute("aria-label", `Notifications, ${left} unread`);
+      } else {
+        badge?.remove();
+        bell?.setAttribute("aria-label", "Notifications");
+        document.querySelector("[data-bell-read]")?.remove();
+        document.querySelector("[data-nlist-read-all]")?.remove();
+      }
+      document.querySelectorAll("[data-nlist-unread-count]").forEach((el) => {
+        if (left > 0) el.textContent = `${left} unread`;
+        else el.remove();
+      });
+    };
+    const exactUnread = () => {
+      const badge = document.querySelector("[data-bell-badge]");
+      return Number(document.querySelector(".cm__bell")
+        ?.getAttribute("aria-label")?.match(/(\d+) unread/)?.[1]
+        ?? badge?.textContent ?? 0);
+    };
+    // Clicking one row marks that row read — every id folded into
+    // it (×N) — keepalive so the navigation that follows cannot
+    // cancel the requests. Badge drops by the folded unread count.
+    document.querySelectorAll<HTMLElement>(".nlist--page .nlist__row[data-ids]").forEach((row) => {
+      row.querySelector("a")?.addEventListener("click", () => {
+        if (!row.classList.contains("nlist__row--unread")) return;
+        const drop = Number(row.dataset.unreadCount ?? 1);
+        row.classList.remove("nlist__row--unread");
+        row.querySelector(".nlist__sr")?.remove();
+        setBadge(Math.max(0, exactUnread() - drop));
+        for (const id of (row.dataset.ids ?? "").split(",").filter(Boolean))
+          void api("/api/community/feed", {
+            method: "POST", keepalive: true,
+            body: JSON.stringify({ action: "mark-notification-read", id }),
+          }).catch(() => null);
       });
     });
-    document.getElementById("nt-read")?.addEventListener("click", async (e) => {
+    document.querySelector("[data-nlist-read-all]")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget as HTMLButtonElement;
       if (btn.disabled) return;
-      // Optimistic: clear unread styling + the bell badge now, roll
+      // Optimistic: clear unread styling (page + bell rows share
+      // the component classes) and the bell badge now, roll
       // everything back if the server refuses — no page reload.
-      const unreadItems = [...document.querySelectorAll(".nt__item--unread")];
-      const bellItems = [...document.querySelectorAll(".cm__bell-item--unread")];
+      const unreadRows = [...document.querySelectorAll(".nlist__row--unread")];
       const badge = document.querySelector("[data-bell-badge]");
       const badgeParent = badge?.parentElement ?? null;
       const badgeNext = badge?.nextSibling ?? null;
       const bellRead = document.querySelector<HTMLElement>("[data-bell-read]");
+      const counts = [...document.querySelectorAll<HTMLElement>("[data-nlist-unread-count]")]
+        .map((el) => ({ el, parent: el.parentElement, next: el.nextSibling }));
       const bell = document.querySelector(".cm__bell");
       const bellLabel = bell?.getAttribute("aria-label") ?? null;
       const prevText = btn.textContent;
       btn.disabled = true;
       btn.textContent = "Marking…";
-      unreadItems.forEach((el) => el.classList.remove("nt__item--unread"));
-      bellItems.forEach((el) => el.classList.remove("cm__bell-item--unread"));
+      unreadRows.forEach((el) => el.classList.remove("nlist__row--unread"));
       badge?.remove();
       if (bellRead) bellRead.hidden = true;
+      counts.forEach(({ el }) => el.remove());
       bell?.setAttribute("aria-label", "Notifications");
       const res = await api("/api/community/feed", {
         method: "POST",
@@ -101,10 +111,10 @@ const ago = displayDate;
       if (res?.ok) {
         btn.textContent = "All read";
       } else {
-        unreadItems.forEach((el) => el.classList.add("nt__item--unread"));
-        bellItems.forEach((el) => el.classList.add("cm__bell-item--unread"));
+        unreadRows.forEach((el) => el.classList.add("nlist__row--unread"));
         if (badge && badgeParent) badgeParent.insertBefore(badge, badgeNext);
         if (bellRead) bellRead.hidden = false;
+        counts.forEach(({ el, parent, next }) => parent?.insertBefore(el, next));
         if (bell && bellLabel) bell.setAttribute("aria-label", bellLabel);
         btn.disabled = false;
         btn.textContent = prevText;
@@ -114,28 +124,7 @@ const ago = displayDate;
     });
   </script>
   <style>
-    .nt__title { margin: 0 0 14px; font-size: 20px; }
-    .nt__empty { opacity: .7; } .nt__empty a { font-weight: 650; }
-    .nt__read { margin-bottom: 12px; padding: 7px 16px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: none; color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
-    .nt__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-    .nt__item { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; }
-    .nt__item a { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; column-gap: .3em; min-height: 44px; box-sizing: border-box; overflow-wrap: anywhere; }
-    .nt__item--unread { border-color: var(--color-points); font-weight: 650; }
-    .nt__item a { color: inherit; text-decoration: none; } .nt__item small { color:var(--color-muted); flex: none; white-space: nowrap; }
-  @media(max-width:640px){.nt__item{flex-wrap:wrap}.nt__read{min-height:44px}}
-.nt__read{background:none;border:0;font-size:13px;opacity:.7;cursor:pointer;color:inherit;text-decoration:underline}
-    .nt__read { min-height: 44px; }
-    .nt__empty a { display: inline-flex; align-items: center; min-height: 44px; }
-    .nt__pager { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
-    .nt__pager a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; box-sizing: border-box; color: inherit; text-decoration: none; font-weight: 650; }
-    @media (max-width: 640px) {
-      .nt__item { align-items: flex-start; }
-      /* timestamp drops to its own full row, aligned under the text */
-      .nt__item small { flex: 1 1 100%; order: 3; padding-left: 44px; box-sizing: border-box; }
-    }
-    @media (max-width: 360px) {
-      .nt__item { padding: 10px 12px; gap: 10px; }
-      .nt__item small { padding-left: 42px; }
-    }
-</style>
+    .nt-pager { display: flex; align-items: center; gap: 8px; margin-top: 16px; max-width: 640px; }
+    .nt-pager a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; box-sizing: border-box; color: inherit; text-decoration: none; font-weight: 650; }
+  </style>
 </CommunityLayout>

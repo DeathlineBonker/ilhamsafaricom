@@ -1,0 +1,276 @@
+---
+/*
+ * NotificationList — one inbox component, two variants:
+ * "compact" (bell dropdown, rows filled client-side from the same
+ * view-model) and "page" (/notifications, server-rendered).
+ *
+ * Adapted from public notification-centre components:
+ * - PrequelUI Animate "Notification Center" via 21st.dev (MIT):
+ *   day groups, All/Unread filter, mark-all, empty state.
+ * - shadcn/ui notification blocks (MIT): avatar + bold actor +
+ *   relative time + unread dot, semantic tokens only.
+ * - shadcn.io bell dropdown pattern: per-kind icon tile, sr-only
+ *   "Unread" (never colour alone), one control per row.
+ * Changed for this stack: React/Tailwind copy-in became one Astro
+ * component + plugins/community/src/notification-row.ts view-model;
+ * colours stay owned by tokens.css (dark follows the OS), no new
+ * dependency, no hydration on member surfaces. Stacking/swipe
+ * animations from other public inboxes were rejected on purpose.
+ */
+import {
+  NOTIFICATION_ICON_SVG,
+  type NotificationGroup,
+} from "../../../plugins/community/src/notification-row";
+
+interface Props {
+  variant: "page" | "compact";
+  groups?: NotificationGroup[];
+  unread?: number;
+  filter?: "all" | "unread";
+  /** Page variant: path the All/Unread filter links point at. */
+  basePath?: string;
+  /** Compact variant: footer "See all notifications" target. */
+  seeAllHref?: string;
+  /** Row link fallback when a notification carries no href. */
+  fallbackHref: string;
+}
+const {
+  variant, groups = [], unread = 0, filter = "all",
+  basePath = "", seeAllHref = "", fallbackHref,
+} = Astro.props;
+const isPage = variant === "page";
+const hasRows = groups.some((g) => g.rows.length > 0);
+const icon = (name: string) => NOTIFICATION_ICON_SVG[name] ?? NOTIFICATION_ICON_SVG.bell;
+---
+
+<div class:list={["nlist", `nlist--${variant}`]}>
+  <div class="nlist__head">
+    {isPage
+      ? <h2 class="nlist__title">Notifications</h2>
+      : <strong class="nlist__title">Notifications</strong>}
+    {unread > 0 && (
+      <span class="nlist__unread-count" data-nlist-unread-count>{unread} unread</span>
+    )}
+    {unread > 0 && (isPage
+      ? <button type="button" class="nlist__read-all" data-nlist-read-all>Mark all read</button>
+      : <button type="button" class="nlist__read-all" data-bell-read>Mark all read</button>)}
+  </div>
+  {isPage && (
+    <nav class="nlist__filter" aria-label="Filter notifications">
+      <a href={basePath} aria-current={filter === "all" ? "page" : undefined}
+        class:list={["nlist__filter-link", { "nlist__filter-link--active": filter === "all" }]}>All</a>
+      <a href={`${basePath}?filter=unread`} aria-current={filter === "unread" ? "page" : undefined}
+        class:list={["nlist__filter-link", { "nlist__filter-link--active": filter === "unread" }]}>Unread</a>
+    </nav>
+  )}
+  {isPage && !hasRows ? (
+    <div class="nlist__empty">
+      <span class="nlist__empty-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" set:html={icon("bell")} />
+      </span>
+      {filter === "unread"
+        ? <><p>No unread notifications.</p><a href={basePath}>See all notifications</a></>
+        : <p>You're all caught up.</p>}
+    </div>
+  ) : (
+    <div class="nlist__groups" data-bell-list={isPage ? undefined : ""} aria-busy={isPage ? undefined : "true"}>
+      {isPage ? groups.map((group) => (
+        <section class="nlist__group" aria-label={group.label || undefined}>
+          {group.label && <h3 class="nlist__group-label">{group.label}</h3>}
+          <ul class="nlist__rows">
+            {group.rows.map((row) => (
+              <li class:list={["nlist__row", { "nlist__row--unread": row.unread }]}
+                data-ids={row.ids.join(",")} data-unread-count={row.unreadCount}>
+                <a class="nlist__link" href={row.href || fallbackHref}>
+                  <span class="nlist__dot" aria-hidden="true"></span>
+                  <span class="nlist__face" aria-hidden="true">
+                    {row.initials ? (
+                      <>
+                        <span class="nlist__avatar">{row.initials}
+                          {row.avatarUrl && <img src={row.avatarUrl} alt="" width="36" height="36" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />}
+                        </span>
+                        <span class="nlist__kind">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" set:html={icon(row.icon)} />
+                        </span>
+                      </>
+                    ) : (
+                      <span class="nlist__tile">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" set:html={icon(row.icon)} />
+                      </span>
+                    )}
+                  </span>
+                  <span class="nlist__body">
+                    <span class="nlist__text">
+                      {row.unread && <span class="nlist__sr">Unread. </span>}
+                      {row.actorName && <strong>{row.actorName} </strong>}
+                      {row.othersCount > 0 && <span>and {row.othersCount} others </span>}
+                      {row.text}
+                      {row.foldCount > 1 && <span class="nlist__fold"> ×{row.foldCount}</span>}
+                    </span>
+                    {row.timeLabel && (
+                      <span class="nlist__time">
+                        <time datetime={row.createdAt} title={row.fullTimeLabel}>{row.timeLabel}</time>
+                      </span>
+                    )}
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )) : (
+        <ul class="nlist__rows" aria-hidden="true">
+          <li class="nlist__skeleton"></li>
+          <li class="nlist__skeleton"></li>
+          <li class="nlist__skeleton"></li>
+        </ul>
+      )}
+    </div>
+  )}
+  {!isPage && <a class="nlist__see-all" href={seeAllHref}>See all notifications</a>}
+</div>
+
+<style is:global>
+  /* Global on purpose: bell rows are built client-side by
+     CommunityLayout from the same view-model and must share this
+     one stylesheet with the server-rendered page rows. Token
+     colours only — dark follows the OS via tokens.css. */
+  .nlist { min-width: 0; }
+  .nlist--page { max-width: 640px; }
+  .nlist__head { display: flex; align-items: center; gap: 10px; padding: 4px 8px 8px; }
+  .nlist--page .nlist__head { padding: 0 0 10px; }
+  .nlist__title { margin: 0; font-size: 16px; }
+  .nlist--page .nlist__title { font-size: 20px; }
+  .nlist__unread-count {
+    font-size: 12px; font-weight: 650; color: var(--color-muted);
+    background: var(--color-sunken); border-radius: 999px; padding: 2px 8px;
+    white-space: nowrap;
+  }
+  .nlist__read-all {
+    margin-left: auto; border: 0; background: none; color: inherit;
+    font: inherit; font-size: 13px; font-weight: 650; cursor: pointer;
+    opacity: .75; min-height: 44px; padding: 0 4px; white-space: nowrap;
+  }
+  .nlist__read-all:hover { opacity: 1; text-decoration: underline; }
+  .nlist__read-all:disabled { opacity: .5; cursor: default; text-decoration: none; }
+  .nlist__filter { display: flex; gap: 6px; padding: 0 0 12px; }
+  .nlist__filter-link {
+    display: inline-flex; align-items: center; min-height: 44px;
+    padding: 0 16px; border-radius: 999px; color: inherit;
+    text-decoration: none; font-size: 13.5px; font-weight: 600;
+    background: color-mix(in srgb, currentColor 7%, transparent);
+    box-sizing: border-box;
+  }
+  .nlist__filter-link--active { background: var(--color-text); color: var(--color-bg); }
+  .nlist__group-label {
+    margin: 14px 0 2px; padding: 6px 8px 4px; font-size: 11.5px;
+    font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--color-muted);
+  }
+  .nlist__group:first-child .nlist__group-label { margin-top: 0; }
+  .nlist--page .nlist__group-label {
+    position: sticky; top: calc(var(--safe-top, 0px) + 45px); z-index: 5;
+    background: var(--color-bg); padding-left: 0;
+  }
+  .nlist__rows { list-style: none; margin: 0; padding: 0; }
+  .nlist__row { border-top: 1px solid var(--color-border); }
+  .nlist__row:first-child { border-top: 0; }
+  .nlist__link {
+    display: flex; align-items: flex-start; gap: 10px;
+    padding: 10px 8px; min-height: 56px; box-sizing: border-box;
+    color: inherit; text-decoration: none; border-radius: 8px;
+    transition: background-color .15s ease;
+  }
+  .nlist__link:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
+  .nlist__link:focus-visible { outline: 2px solid var(--color-brand); outline-offset: -2px; }
+  .nlist__row--unread .nlist__link {
+    background: color-mix(in srgb, var(--color-points) 6%, transparent);
+  }
+  .nlist__row--unread .nlist__link:hover {
+    background: color-mix(in srgb, var(--color-points) 10%, transparent);
+  }
+  .nlist__dot { flex: none; width: 8px; height: 8px; margin-top: 14px; border-radius: 50%; }
+  .nlist__row--unread .nlist__dot { background: var(--color-points); }
+  .nlist__face { position: relative; flex: none; width: 36px; height: 36px; }
+  .nlist__avatar, .nlist__tile {
+    position: relative; display: grid; place-items: center;
+    width: 36px; height: 36px; border-radius: 50%; box-sizing: border-box;
+    font-size: 12px; font-weight: 700; line-height: 1;
+    background: color-mix(in srgb, currentColor 12%, transparent);
+  }
+  .nlist__tile { background: var(--color-sunken); color: var(--color-text-secondary); }
+  .nlist__tile svg { width: 18px; height: 18px; }
+  .nlist__avatar img {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    max-width: none; border-radius: 50%; object-fit: cover; display: block;
+  }
+  .nlist__kind {
+    position: absolute; right: -3px; bottom: -3px; z-index: 1;
+    display: grid; place-items: center; width: 16px; height: 16px;
+    border-radius: 50%; background: var(--color-surface);
+    color: var(--color-text-secondary);
+    border: 1px solid var(--color-border); box-sizing: border-box;
+  }
+  .nlist__kind svg { width: 10px; height: 10px; }
+  .nlist__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding-top: 1px; }
+  .nlist__text {
+    font-size: 14px; line-height: 1.4; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .nlist__row--unread .nlist__text { font-weight: 600; }
+  .nlist__text strong { font-weight: 700; }
+  .nlist__fold { color: var(--color-muted); font-weight: 650; white-space: nowrap; }
+  .nlist__time { font-size: 12px; color: var(--color-muted); }
+  .nlist__sr {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap;
+  }
+  .nlist__empty {
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    padding: 40px 16px; text-align: center; color: var(--color-muted);
+  }
+  .nlist__empty p { margin: 0; font-size: 14.5px; }
+  .nlist__empty a {
+    display: inline-flex; align-items: center; min-height: 44px;
+    color: inherit; font-weight: 650; font-size: 13.5px;
+  }
+  .nlist__empty-icon {
+    display: grid; place-items: center; width: 52px; height: 52px;
+    border-radius: 50%; background: var(--color-sunken);
+  }
+  .nlist__see-all {
+    display: flex; align-items: center; min-height: 44px;
+    padding: 6px 8px 2px; font-size: 13.5px; font-weight: 650; color: inherit;
+  }
+  .nlist__skeleton {
+    height: 52px; margin: 4px 8px; border-radius: 8px;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    animation: nlist-pulse 1.2s ease-in-out infinite;
+  }
+  @keyframes nlist-pulse { 50% { opacity: .45; } }
+  .nlist__error {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px; font-size: 14px;
+  }
+  .nlist__error button {
+    border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+    background: none; color: inherit; font: inherit; font-size: 13px;
+    font-weight: 650; border-radius: 8px; padding: 6px 12px;
+    cursor: pointer; min-height: 44px;
+  }
+  .nlist__empty--compact { padding: 24px 16px; }
+  @media (max-width: 640px) {
+    .nlist__link { padding: 10px 4px; }
+    .nlist--page .nlist__group-label { padding-left: 4px; }
+  }
+  @media (max-width: 360px) {
+    .nlist__face, .nlist__avatar, .nlist__tile { width: 32px; height: 32px; }
+    .nlist__link { gap: 8px; }
+    .nlist__dot { margin-top: 12px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .nlist__skeleton { animation: none; }
+    .nlist__link { transition: none; }
+  }
+</style>

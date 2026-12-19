@@ -24,9 +24,13 @@ export const GET: APIRoute = async ({ locals, url }) => {
     // old catch-to-empty told members with a badge "no notifications".
     try {
       const items = await bellNotifications(user.id, 12);
+      // kind/avatar/created_at feed the shared NotificationList row
+      // (icon tile, actor photo, time, day group) — same fields the
+      // page rows carry, no second bell shape.
       return json({ items: items.map((n) => ({
-        id: n.id, href: n.href, actor_name: n.actor_name,
-        actor_count: n.actor_count, text: n.text, read_at: n.read_at })) });
+        id: n.id, kind: n.kind, href: n.href, actor_name: n.actor_name,
+        actor_avatar_url: n.actor_avatar_url, actor_count: n.actor_count,
+        text: n.text, read_at: n.read_at, created_at: n.created_at })) });
     } catch { return fail("Could not load notifications. Try again.", 500); }
   }
   if (part === "settings") {

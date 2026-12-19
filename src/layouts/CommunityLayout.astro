@@ -20,6 +20,7 @@ import { longDate } from "../../plugins/community/src/dates";
 import { TIER_LABELS } from "../../plugins/community/src/rules";
 import { sharedCached } from "../../plugins/community/src/shared-cache";
 import Avatar from "../components/community/Avatar.astro";
+import NotificationList from "../components/community/NotificationList.astro";
 import MediaViewer from "../components/community/MediaViewer.astro";
 import "../styles/post-modal.css";
 import "../styles/share-button.css";
@@ -182,9 +183,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
             {unread > 0 && <span class="cm__tab-badge" data-bell-badge>{unread > 99 ? "99+" : unread}</span>}
           </summary>
           <div class="cm__bell-pop" role="menu" aria-label="Notifications">
-            <div class="cm__bell-head"><strong>Notifications</strong>{unread > 0 && <button type="button" data-bell-read>Mark all read</button>}</div>
-            <ul class="cm__bell-list" data-bell-list aria-busy="true"><li class="cm__bell-skeleton" aria-hidden="true"></li><li class="cm__bell-skeleton" aria-hidden="true"></li><li class="cm__bell-skeleton" aria-hidden="true"></li></ul>
-            <a class="cm__bell-all" href={`${base}/notifications`}>See all notifications</a>
+            <NotificationList variant="compact" unread={unread} seeAllHref={`${base}/notifications`} fallbackHref={base} />
           </div>
         </details>
       )}
@@ -344,6 +343,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   import { placeMenu, clearMenuPosition, wireMenuLayer } from "../../plugins/community/src/menu-position";
   import { onPageLoad } from "../../plugins/community/src/page-init";
   import { installTabNav } from "../../plugins/community/src/tab-nav";
+  import { buildNotificationGroups, NOTIFICATION_ICON_SVG } from "../../plugins/community/src/notification-row";
   import { navigate } from "astro:transitions/client";
   // LT-17 ClientRouter pilot: shell script ini jalan sekali sebagai
   // module; DOM diganti router tiap pindah tab. State yang harus
@@ -351,7 +351,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // modal) tinggal di module scope; binding elemen diulang tiap
   // astro:page-load; listener dokumen/jendela hanya sekali (once)
   // dan selalu query DOM terkini, bukan elemen halaman pertama.
-  type BellItem = { id: string; href: string; actor_name: string; actor_count: number; text: string; read_at: string | null };
+  type BellItem = { id: string; kind?: string; href: string; actor_name: string; actor_avatar_url?: string; actor_count: number; text: string; read_at: string | null; created_at?: string };
   let bellCache: { at: number; items: BellItem[] } | null = null;
   let bellInFlight: Promise<BellItem[]> | null = null;
   let settingsLoaded = false;
@@ -448,45 +448,165 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // fetch is an error with retry, never "No notifications yet", and
   // never locks the bell shut.
   const BELL_TTL = 60_000;
+  // One inbox component: bell rows are built from the same
+  // view-model + classes as the server-rendered /notifications
+  // page (NotificationList.astro owns the markup contract + CSS).
+  const bellIcon = (name: string) => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.8");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.innerHTML = NOTIFICATION_ICON_SVG[name] ?? NOTIFICATION_ICON_SVG.bell;
+    return svg;
+  };
+  const setBellBadge = (left: number) => {
+    const badge = document.querySelector("[data-bell-badge]");
+    const bellEl = document.querySelector(".cm__bell");
+    if (left > 0) {
+      if (badge) badge.textContent = left > 99 ? "99+" : String(left);
+      bellEl?.setAttribute("aria-label", `Notifications, ${left} unread`);
+    } else {
+      badge?.remove();
+      bellEl?.setAttribute("aria-label", "Notifications");
+      document.querySelector("[data-bell-read]")?.remove();
+    }
+    document.querySelectorAll("[data-nlist-unread-count]").forEach((el) => {
+      if (left > 0) el.textContent = `${left} unread`;
+      else el.remove();
+    });
+  };
   const renderBell = (items: BellItem[]) => {
     const list = document.querySelector("[data-bell-list]");
     if (!list) return;
     list.removeAttribute("aria-busy");
-    if (!items.length) { list.innerHTML = '<li class="cm__bell-empty">No notifications yet.</li>'; placeBell(); return; }
-    list.replaceChildren(...items.map((n) => {
-      const li = document.createElement("li");
-      li.className = "cm__bell-item" + (n.read_at ? "" : " cm__bell-item--unread");
-      li.dataset.id = n.id;
-      const a = document.createElement("a");
-      a.href = n.href || communityBase;
-      if (n.actor_name) { const s = document.createElement("strong"); s.textContent = n.actor_name + " "; a.appendChild(s); }
-      if (n.actor_count > 1) a.appendChild(document.createTextNode(`and ${n.actor_count - 1} others `));
-      a.appendChild(document.createTextNode(n.text));
-      // Click marks only this item read; badge drops by one.
-      // keepalive: the navigation that follows must not cancel it.
-      a.addEventListener("click", () => {
-        if (n.read_at) return;
-        n.read_at = new Date().toISOString();
-        li.classList.remove("cm__bell-item--unread");
-        const badge = document.querySelector("[data-bell-badge]");
-        if (badge) {
+    if (!items.length) {
+      const empty = document.createElement("div");
+      empty.className = "nlist__empty nlist__empty--compact";
+      const face = document.createElement("span");
+      face.className = "nlist__empty-icon";
+      face.setAttribute("aria-hidden", "true");
+      const svg = bellIcon("bell");
+      svg.setAttribute("width", "28"); svg.setAttribute("height", "28");
+      face.appendChild(svg);
+      const msg = document.createElement("p");
+      msg.textContent = "You're all caught up.";
+      empty.appendChild(face); empty.appendChild(msg);
+      list.replaceChildren(empty);
+      placeBell(); return;
+    }
+    const byId = new Map(items.map((n) => [n.id, n]));
+    list.replaceChildren(...buildNotificationGroups(items).map((group) => {
+      const section = document.createElement("section");
+      section.className = "nlist__group";
+      if (group.label) {
+        section.setAttribute("aria-label", group.label);
+        const label = document.createElement("h3");
+        label.className = "nlist__group-label";
+        label.textContent = group.label;
+        section.appendChild(label);
+      }
+      const ul = document.createElement("ul");
+      ul.className = "nlist__rows";
+      for (const row of group.rows) {
+        const li = document.createElement("li");
+        li.className = "nlist__row" + (row.unread ? " nlist__row--unread" : "");
+        li.dataset.ids = row.ids.join(",");
+        li.dataset.unreadCount = String(row.unreadCount);
+        const a = document.createElement("a");
+        a.className = "nlist__link";
+        a.href = row.href || communityBase;
+        const dot = document.createElement("span");
+        dot.className = "nlist__dot";
+        dot.setAttribute("aria-hidden", "true");
+        const face = document.createElement("span");
+        face.className = "nlist__face";
+        face.setAttribute("aria-hidden", "true");
+        if (row.initials) {
+          const avatar = document.createElement("span");
+          avatar.className = "nlist__avatar";
+          avatar.textContent = row.initials;
+          if (row.avatarUrl) {
+            const img = document.createElement("img");
+            img.src = row.avatarUrl; img.alt = "";
+            img.width = 36; img.height = 36;
+            img.loading = "lazy"; img.decoding = "async";
+            img.referrerPolicy = "no-referrer";
+            img.addEventListener("error", () => img.remove());
+            avatar.appendChild(img);
+          }
+          const kind = document.createElement("span");
+          kind.className = "nlist__kind";
+          kind.appendChild(bellIcon(row.icon));
+          face.appendChild(avatar); face.appendChild(kind);
+        } else {
+          const tile = document.createElement("span");
+          tile.className = "nlist__tile";
+          tile.appendChild(bellIcon(row.icon));
+          face.appendChild(tile);
+        }
+        const body = document.createElement("span");
+        body.className = "nlist__body";
+        const text = document.createElement("span");
+        text.className = "nlist__text";
+        if (row.unread) {
+          const sr = document.createElement("span");
+          sr.className = "nlist__sr";
+          sr.textContent = "Unread. ";
+          text.appendChild(sr);
+        }
+        if (row.actorName) {
+          const strong = document.createElement("strong");
+          strong.textContent = row.actorName + " ";
+          text.appendChild(strong);
+        }
+        if (row.othersCount > 0)
+          text.appendChild(document.createTextNode(`and ${row.othersCount} others `));
+        text.appendChild(document.createTextNode(row.text));
+        if (row.foldCount > 1) {
+          const fold = document.createElement("span");
+          fold.className = "nlist__fold";
+          fold.textContent = ` \u00d7${row.foldCount}`;
+          text.appendChild(fold);
+        }
+        body.appendChild(text);
+        if (row.timeLabel) {
+          const timeWrap = document.createElement("span");
+          timeWrap.className = "nlist__time";
+          const time = document.createElement("time");
+          time.dateTime = row.createdAt;
+          time.title = row.fullTimeLabel;
+          time.textContent = row.timeLabel;
+          timeWrap.appendChild(time);
+          body.appendChild(timeWrap);
+        }
+        a.appendChild(dot); a.appendChild(face); a.appendChild(body);
+        // Click marks this row read — every id folded into it;
+        // badge drops by the folded unread count. keepalive: the
+        // navigation that follows must not cancel the requests.
+        a.addEventListener("click", () => {
+          if (!li.classList.contains("nlist__row--unread")) return;
+          li.classList.remove("nlist__row--unread");
+          li.querySelector(".nlist__sr")?.remove();
+          const badge = document.querySelector("[data-bell-badge]");
           const exact = Number(document.querySelector(".cm__bell")
             ?.getAttribute("aria-label")?.match(/(\d+) unread/)?.[1]
-            ?? badge.textContent);
-          const left = exact - 1;
-          if (left > 0) {
-            badge.textContent = left > 99 ? "99+" : String(left);
-            document.querySelector(".cm__bell")?.setAttribute("aria-label", `Notifications, ${left} unread`);
-          } else {
-            badge.remove();
-            document.querySelector("[data-bell-read]")?.remove();
-            document.querySelector(".cm__bell")?.setAttribute("aria-label", "Notifications");
+            ?? badge?.textContent ?? 0);
+          setBellBadge(Math.max(0, exact - row.unreadCount));
+          for (const id of row.ids) {
+            const item = byId.get(id);
+            if (item && !item.read_at) item.read_at = new Date().toISOString();
+            void api("/api/community/feed", { method: "POST", keepalive: true,
+              body: JSON.stringify({ action: "mark-notification-read", id }) }).catch(() => null);
           }
-        }
-        void api("/api/community/feed", { method: "POST", keepalive: true,
-          body: JSON.stringify({ action: "mark-notification-read", id: n.id }) }).catch(() => null);
-      });
-      li.appendChild(a); return li;
+        });
+        li.appendChild(a);
+        ul.appendChild(li);
+      }
+      section.appendChild(ul);
+      return section;
     }));
     placeBell(); // height changed once items land: re-clamp
   };
@@ -494,14 +614,14 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     const list = document.querySelector("[data-bell-list]");
     if (!list) return;
     list.removeAttribute("aria-busy");
-    const li = document.createElement("li");
-    li.className = "cm__bell-error";
-    li.appendChild(document.createTextNode("Couldn't load notifications."));
+    const box = document.createElement("div");
+    box.className = "nlist__error";
+    box.appendChild(document.createTextNode("Couldn't load notifications."));
     const retry = document.createElement("button");
     retry.type = "button"; retry.textContent = "Retry";
     retry.addEventListener("click", () => void loadBell(true));
-    li.appendChild(retry);
-    list.replaceChildren(li);
+    box.appendChild(retry);
+    list.replaceChildren(box);
     placeBell();
   };
   const fetchBell = (): Promise<BellItem[]> => {
@@ -609,7 +729,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       if (bellCache) bellCache = { at: Date.now(),
         items: bellCache.items.map((n) => ({ ...n, read_at: n.read_at ?? new Date().toISOString() })) };
       document.querySelector("[data-bell-badge]")?.remove();
-      document.querySelectorAll(".cm__bell-item--unread").forEach((el) => el.classList.remove("cm__bell-item--unread"));
+      document.querySelectorAll(".nlist__row--unread").forEach((el) => el.classList.remove("nlist__row--unread"));
+      document.querySelectorAll("[data-nlist-unread-count]").forEach((el) => el.remove());
+      document.querySelector(".cm__bell")?.setAttribute("aria-label", "Notifications");
+      document.querySelector("[data-nlist-read-all]")?.remove();
       btn.remove();
     } else btn.disabled = false;
   });
@@ -1080,20 +1203,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__bell-wrap summary{list-style:none;cursor:pointer}
   .cm__bell-wrap summary::-webkit-details-marker{display:none}
   .cm__bell-pop{position:absolute;right:0;top:48px;z-index:var(--cm-z-popover);width:min(380px,calc(100vw - 28px));max-height:min(calc(var(--vvh,100dvh)*.7),560px);overflow:auto;box-sizing:border-box;padding:10px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;background:var(--color-surface);box-shadow:0 16px 40px rgb(0 0 0/.16)}
-  .cm__bell-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 8px 10px}
-  .cm__bell-head button{border:0;background:none;color:inherit;font:inherit;font-size:13px;font-weight:650;cursor:pointer;opacity:.75}
-  .cm__bell-head button:hover{opacity:1;text-decoration:underline}
-  .cm__bell-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
-  .cm__bell-item a{display:block;padding:10px 8px 10px 20px;border-radius:8px;color:inherit;text-decoration:none;font-size:14px;line-height:1.45;position:relative}
-  .cm__bell-item a:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
-  .cm__bell-item--unread a::before{content:"";position:absolute;left:6px;top:17px;width:7px;height:7px;border-radius:50%;background:var(--color-points)}
-  .cm__bell-empty{padding:8px;font-size:14px;opacity:.7}
-  .cm__bell-skeleton{height:44px;margin:4px 8px;border-radius:8px;background:color-mix(in srgb,currentColor 10%,transparent);animation:cm-bell-pulse 1.2s ease-in-out infinite}
-  @keyframes cm-bell-pulse{50%{opacity:.45}}
-  @media (prefers-reduced-motion:reduce){.cm__bell-skeleton{animation:none}}
-  .cm__bell-error{padding:8px;font-size:14px;display:flex;align-items:center;gap:10px}
-  .cm__bell-error button{border:1px solid color-mix(in srgb,currentColor 25%,transparent);background:none;color:inherit;font:inherit;font-size:13px;font-weight:650;border-radius:8px;padding:6px 12px;cursor:pointer;min-height:44px}
-  .cm__bell-all{display:block;padding:10px 8px 4px;font-size:13.5px;font-weight:650;color:inherit}
   .cm__settings-btn{display:block;width:100%;margin-top:8px;padding:10px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:8px;background:none;color:inherit;font:inherit;font-size:13px;font-weight:750;letter-spacing:.04em;cursor:pointer}
   button.cm__upgrade{width:100%;border:0;font:inherit;cursor:pointer}
   .cm__settings{height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);width:min(680px,calc(100vw - 24px));padding:0;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:16px;background:var(--color-surface);color:inherit}
@@ -1252,7 +1361,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   @media (max-width:640px){.cm{--gutter:16px;--card-pad:16px}}
   @media (max-width:360px){.cm{--gutter:12px;--card-pad:12px}}
   :global(.cm .cm-pill:not(.cm-root *)::after){content:"";position:absolute;inset:-2px 0}
-  .cm__bell-item a{min-height:var(--control-h-sm,44px);box-sizing:border-box}
   :global(.cm .cm-btn:not(.cm-root *)){display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:var(--control-h-sm,44px);padding:9px 18px;border:0;border-radius:var(--radius-btn,8px);background:var(--color-brand);color:var(--color-on-brand);font:inherit;font-weight:650;text-decoration:none;cursor:pointer;box-sizing:border-box}
   :global(.cm .cm-btn:not(.cm-root *):disabled){opacity:.55;cursor:not-allowed}
   :global(.cm .cm-btn:not(.cm-root *):focus-visible),:global(.cm .cm-input:not(.cm-root *):focus-visible),:global(.cm .cm-pill:not(.cm-root *):focus-visible){outline:2px solid var(--color-brand);outline-offset:2px}
@@ -1303,7 +1411,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     :global(dialog .profile__close){width:44px;height:44px}
     .cm__join{display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box}
     .cm__stats-row a,.cm__board-all,.cm__board-row{min-height:44px}
-    .cm__bell-head button{min-height:44px}
     .cm__invite-row input{font-size:16px}
   }
   /* Stage 7 safe-area (viewport-fit=cover in Base): env() is 0
