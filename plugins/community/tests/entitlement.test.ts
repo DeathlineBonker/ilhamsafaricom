@@ -138,8 +138,8 @@ describe("adapter order building helpers", () => {
     expect(a).not.toContain("order_created");
     expect(a).not.toContain("notifyRefund");
     expect(a).not.toContain("notifyProofRejected");
-    // notifyPlanActive wiring stays locked in manual-loop.test.ts +
-    // notifications-complete.test.ts (Kontrak I: no duplicate lock).
+    // One-door wiring (outcome line + bell, no community money
+    // email) stays locked in manual-loop + notifications-complete.
   });
 });
 

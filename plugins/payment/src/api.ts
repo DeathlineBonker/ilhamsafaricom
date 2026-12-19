@@ -485,7 +485,11 @@ export function confirmedOrderFromRow(row: {
   };
 }
 
-export type ConfirmationHandler = (order: ConfirmedOrder, actor: string) => Promise<void>;
+/** Seller handler result: onPaid may return ONE declarative outcome
+ *  line (e.g. "VIP is active now") that payment loads into its own
+ *  receipt email — seller supplies the sentence, payment sends. */
+export type ConfirmationHandler = (order: ConfirmedOrder, actor: string) =>
+  Promise<void | string | { outcomeLine?: string }>;
 const handlers = new Map<string, ConfirmationHandler>();
 const refundHandlers = new Map<string, ConfirmationHandler>();
 const rejectHandlers = new Map<string, ConfirmationHandler>();
@@ -503,9 +507,10 @@ export interface SellerHandlers {
    *  execute; rejection without it throws explicitly. Cashier email is
    *  sent by payment either way once rejection proceeds. */
   onProofRejected?: ConfirmationHandler;
-  /** Stage 3 (LT-11): proof landed — seller builds its own bell/inbox
-   *  notice (payment owns the event, seller owns its surface).
-   *  Best-effort: failure never undoes the stored proof. */
+  /** Proof landed — seller builds ONLY its bell/inbox notice.
+   *  The proof-alert EMAIL is payment's, always sent by payment;
+   *  this handler never sends money email. Best-effort: failure
+   *  never undoes the stored proof or the alert email. */
   onProofSubmitted?: ConfirmationHandler;
   /** Fallback cashier-alert recipients when alertEmails setting is
    *  empty (owner/staff who can mark paid). Seller answers, payment
@@ -586,7 +591,7 @@ export async function dispatchProofReject(order: ConfirmedOrder, actor: string):
   await h(order, actor);
 }
 
-export type DispatchResult = { ok: true } | { ok: false; error: string };
+export type DispatchResult = { ok: true; outcomeLine?: string } | { ok: false; error: string };
 
 /** The single fulfillment path. Never throws: a missing handler or a
  *  handler error is reported so the order can be marked
@@ -596,8 +601,10 @@ export async function dispatchConfirmation(order: ConfirmedOrder, actor: string)
   if (!handler)
     return { ok: false, error: `No confirmation handler registered for source plugin "${order.sourcePlugin}".` };
   try {
-    await handler(order, actor);
-    return { ok: true };
+    const out = await handler(order, actor);
+    const outcomeLine = typeof out === "string" ? out
+      : out && typeof out === "object" ? out.outcomeLine : undefined;
+    return { ok: true, outcomeLine: outcomeLine?.trim().slice(0, 300) || undefined };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }

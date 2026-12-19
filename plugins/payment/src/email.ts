@@ -3,8 +3,8 @@
 // Physical transport is the host email capability (Mailketing via
 // ctx.email) injected by plugin.ts cron / configurePaymentCore —
 // payment never builds its own transport, and enqueueing never blocks
-// a money transition. Sellers only send product email (plan active,
-// ticket issued), never order email.
+// a money transition. Sellers never send money email: onPaid only
+// returns one declarative outcome line for payment's receipt.
 import { escapeHtml, formatIdr, fullDateTime } from "./format";
 
 export type CashierEmailKind =
@@ -24,6 +24,8 @@ export interface CashierOrderInfo {
   paid_at?: string | null;
   source_plugin?: string | null;
   proof_reject_reason?: string | null;
+  /** Seller-declared outcome sentence for the paid receipt. */
+  outcome_line?: string | null;
 }
 
 export interface CashierMessage { to: string; subject: string; html: string; text: string }
@@ -119,7 +121,7 @@ const COPY: Record<CashierEmailKind, { subject: (t: string) => string; heading: 
   paid: {
     subject: (t) => `Payment received — ${t}`,
     heading: "Payment received",
-    body: (o) => `Received ${formatIdr(o.total)}${o.paid_at ? ` on ${fullDateTime(o.paid_at)}` : ""}. This email is your receipt.`,
+    body: (o) => `Received ${formatIdr(o.total)}${o.paid_at ? ` on ${fullDateTime(o.paid_at)}` : ""}. ${o.outcome_line?.trim() || "This email is your receipt."}`,
     cta: "View order",
   },
   "paid-alert": {
@@ -219,11 +221,15 @@ export async function enqueueCashierEmail(db: any, input: {
   payUrl: string;
   /** Extra dedupe discriminator (e.g. proof claimed_at, token rotation). */
   dedupeSuffix?: string;
+  /** Seller outcome line, loaded into the paid receipt body. */
+  outcomeLine?: string;
 }): Promise<boolean> {
   const recipient = (input.recipient ?? "").trim();
   if (!recipient || !recipient.includes("@")) return false;
   await ensureCashierEmailTable(db);
-  const rendered = renderCashierEmail(input.kind, input.order, { payUrl: input.payUrl });
+  const rendered = renderCashierEmail(input.kind,
+    input.outcomeLine ? { ...input.order, outcome_line: input.outcomeLine } : input.order,
+    { payUrl: input.payUrl });
   const now = new Date().toISOString();
   const dedupe = `${input.kind}:${input.order.id}:${recipient.toLowerCase()}`
     + (input.dedupeSuffix ? `:${input.dedupeSuffix}` : "");
@@ -371,6 +377,8 @@ export interface CashierOutboxStatus {
   /** Pending >48 jam: payment tetap relevan, ini daftar persis yang
    *  akan terkirim drain berikutnya (gerbang §8). */
   relevantOld: { id: string; kind: string; email: string; created_at: string }[];
+  /** Sent in the last 7 days per kind — where the credit goes. */
+  sentLast7Days: { kind: string; n: number }[];
 }
 
 /** Status outbox payment untuk permukaan owner di Manage. */
@@ -400,7 +408,14 @@ export async function cashierOutboxStatus(db: any): Promise<CashierOutboxStatus>
       WHERE status = 'pending' AND created_at <= ?
       ORDER BY created_at ASC LIMIT 50`,
   ).bind(new Date(Date.now() - 48 * 3600 * 1000).toISOString()).all();
+  const sent7 = await db.prepare(
+    `SELECT kind, COUNT(*) AS n FROM payment_email_outbox
+      WHERE status = 'sent' AND sent_at IS NOT NULL AND sent_at >= ?
+      GROUP BY kind ORDER BY n DESC, kind ASC`,
+  ).bind(new Date(Date.now() - 7 * 86400000).toISOString()).all()
+    .catch(() => ({ results: [] as any[] }));
   return {
+    sentLast7Days: (sent7.results ?? []).map((r: any) => ({ kind: r.kind, n: Number(r.n) })),
     counts, oldestPendingAt,
     oldestPendingAgeHours: oldestPendingAt
       ? Math.round((Date.now() - new Date(oldestPendingAt).getTime()) / 360000) / 10 : null,

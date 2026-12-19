@@ -45,6 +45,16 @@ export function prefsAllow(prefs: NotificationPrefs, category: EmailCategory, tr
   return prefs.email_all && prefs[category as keyof NotificationPrefs] === true;
 }
 
+/** Queue priority (notification contract 1): transactional first,
+ *  admin alerts, social, broadcast last — a broadcast can never
+ *  block a ban/plan/moderation email behind it. FIFO inside a tier. */
+export function emailPriority(category: EmailCategory, kind: string): number {
+  if (category === "transactional") return 0;
+  if (category === "admin_alerts") return 1;
+  if (kind === "announcement" || kind === "category_post") return 3;
+  return 2;
+}
+
 /** Retry backoff minutes by attempt count (unit-tested). */
 export function backoffMinutes(attempts: number): number {
   return Math.min(60, 5 * 2 ** Math.max(0, attempts - 1));
@@ -274,6 +284,7 @@ export async function enqueueEmails(opts: {
   try {
     const origin = await resolveOrigin(opts.origin);
     const db = await getDb();
+    await ensureCommunityOutboxColumns(db);
     let queued = 0;
     for (const r of opts.recipients) {
       if (!r.email || !r.email.includes("@")) continue;
@@ -287,11 +298,12 @@ export async function enqueueEmails(opts: {
       const res = await db.prepare(
         `INSERT OR IGNORE INTO community_email_outbox
            (id, community_id, user_id, email, kind, category, subject, html, text,
-            status, attempts, dedupe_key, scheduled_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)`,
+            status, attempts, dedupe_key, scheduled_at, created_at, priority)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?)`,
       ).bind(crypto.randomUUID(), COMMUNITY_ID, r.user_id, r.email, opts.kind, opts.category,
         rendered.subject, rendered.html, rendered.text,
-        `${opts.dedupePrefix}:${r.user_id}`, nowIso(), nowIso()).run() as { meta?: { changes?: number } };
+        `${opts.dedupePrefix}:${r.user_id}`, nowIso(), nowIso(),
+        emailPriority(opts.category, opts.kind)).run() as { meta?: { changes?: number } };
       if (res.meta?.changes) { queued += res.meta.changes; continue; }
       // Dedupe tidak mengunci selamanya (kontrak §3.6): pemicu yang
       // sama sesudah baris parkir failed/stale menghidupkan baris itu
@@ -300,9 +312,10 @@ export async function enqueueEmails(opts: {
       const revived = await db.prepare(
         `UPDATE community_email_outbox
             SET status = 'pending', attempts = 0, scheduled_at = ?, claimed_at = NULL,
-                last_error = NULL, email = ?, subject = ?, html = ?, text = ?
+                last_error = NULL, email = ?, subject = ?, html = ?, text = ?, priority = ?
           WHERE community_id = ? AND dedupe_key = ? AND status IN ('failed', 'stale')`,
       ).bind(nowIso(), r.email, rendered.subject, rendered.html, rendered.text,
+        emailPriority(opts.category, opts.kind),
         COMMUNITY_ID, `${opts.dedupePrefix}:${r.user_id}`).run() as { meta?: { changes?: number } };
       queued += revived.meta?.changes ?? 0;
     }
@@ -391,24 +404,6 @@ async function gatedMembers(excludeUserId: string | undefined, gateTier?: string
   ]);
   return (rows.results ?? []).filter((r) => r.user_id !== excludeUserId
     && emailGateAllows(gateTier, gateLevel, r.tier, levelForPoints(r.points_total ?? 0, levelConfig)));
-}
-
-export async function notifyPlanActive(opts: { userId: string; email: string; tierLabel: string; orderId?: string; origin?: string; scheduled?: boolean }) {
-  if (!opts.email) return 0;
-  return enqueueEmails({
-    kind: "plan_active", category: "transactional", transactional: true,
-    recipients: [{ user_id: opts.userId, email: opts.email }],
-    content: opts.scheduled
-      ? { subject: `Your ${opts.tierLabel} plan is scheduled`,
-          heading: `${opts.tierLabel} is scheduled`,
-          body: "Payment confirmed. Your current plan continues until it ends, then this plan starts automatically — no paid time is lost.",
-          ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH }
-      : { subject: `Your ${opts.tierLabel} plan is active`,
-          heading: `${opts.tierLabel} is active`,
-          body: "Payment confirmed. Your plan is active now — everything included in it is unlocked.",
-      ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH },
-    origin: opts.origin, dedupePrefix: `plan-active:${opts.orderId ?? `${opts.userId}:${opts.tierLabel}`}`,
-  });
 }
 
 export async function notifyModerationDecision(opts: { userId: string; email: string; decision: string; origin?: string; eventKey?: string }) {
@@ -565,22 +560,17 @@ export async function staffRecipients(excludeUserId?: string): Promise<Recipient
   return staffMembers(excludeUserId);
 }
 
-/** Stage 3 (LT-11): toggle admin_payments hidup — proof masuk
- *  mengabari owner+staff yang bisa mark-paid, digerbang pref itu. */
-export async function notifyAdminPaymentProof(opts: {
-  orderId: string; totalIdr: number; buyerName?: string; eventKey: string; origin?: string;
-}) {
-  return enqueueEmails({
-    kind: "payment_proof", category: "admin_alerts", adminType: "payments",
-    recipients: await staffMembers(),
-    content: {
-      subject: `[${COMMUNITY_NAME}] Payment proof submitted`,
-      heading: "Payment proof submitted",
-      body: `${opts.buyerName || "A member"} submitted transfer proof for Rp${opts.totalIdr.toLocaleString("id-ID")} (order ${opts.orderId}). Open Manage Payment to view the proof and mark paid or reject.`,
-      ctaLabel: "Open Manage Payment", ctaPath: `${COMMUNITY_PATH}/manage#payment`,
-    },
-    origin: opts.origin, dedupePrefix: `payment-proof:${opts.orderId}:${opts.eventKey}`,
-  });
+/** Declarative recipient list for payment's money alerts: staff who
+ *  opted in via admin_payments (and the admin/master switches).
+ *  Community answers WHO; payment sends — no money email from here. */
+export async function paymentAlertRecipients(): Promise<Recipient[]> {
+  const staff = await staffMembers();
+  const out: Recipient[] = [];
+  for (const r of staff) {
+    const prefs = await getPrefs(r.user_id);
+    if (prefs.email_all && prefs.admin_alerts && prefs.admin_payments) out.push(r);
+  }
+  return out;
 }
 
 export async function notifyReport(opts: {
@@ -613,6 +603,18 @@ export async function ensureCommunityOutboxColumns(db: any): Promise<void> {
   const names = new Set((cols.results ?? []).map((c: any) => String(c.name)));
   if (names.size && !names.has("message_id"))
     await db.prepare("ALTER TABLE community_email_outbox ADD COLUMN message_id TEXT").run();
+  if (names.size && !names.has("priority")) {
+    await db.prepare("ALTER TABLE community_email_outbox ADD COLUMN priority INTEGER").run();
+    // Backfill pending rows from category/kind (same rule as enqueue).
+    await db.prepare(
+      `UPDATE community_email_outbox SET priority = CASE
+         WHEN category = 'transactional' THEN 0
+         WHEN category = 'admin_alerts' THEN 1
+         WHEN kind IN ('announcement', 'category_post') THEN 3
+         ELSE 2 END
+       WHERE status = 'pending' AND priority IS NULL`,
+    ).run();
+  }
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS community_email_drain_log (
        id TEXT PRIMARY KEY, started_at TEXT NOT NULL, finished_at TEXT NOT NULL,
@@ -690,7 +692,7 @@ export async function drainOutbox(
   const rows = await db.prepare(
     `SELECT id, email, subject, html, text, attempts, kind FROM community_email_outbox
      WHERE community_id = ? AND status = 'pending' AND scheduled_at <= ?
-     ORDER BY created_at ASC LIMIT ?`,
+     ORDER BY COALESCE(priority, 2) ASC, created_at ASC LIMIT ?`,
   ).bind(COMMUNITY_ID, startedAt.toISOString(),
     Math.min(DRAIN_BATCH, Math.max(1, limit)))
     .all();
@@ -781,6 +783,8 @@ export interface OutboxStatus {
   /** Baris pending >48 jam yang MASIH relevan (transaksional) dan
    *  akan terkirim drain berikutnya — daftar persis sebelum drain. */
   relevantOld: { id: string; kind: string; email: string; created_at: string }[];
+  /** Sent in the last 7 days per kind — where the credit goes. */
+  sentLast7Days: { kind: string; n: number }[];
 }
 
 /** Status outbox community untuk permukaan owner di Manage. */
@@ -813,7 +817,15 @@ export async function communityOutboxStatus(dbArg?: any): Promise<OutboxStatus> 
         AND created_at <= ? ORDER BY created_at ASC LIMIT 50`,
   ).bind(COMMUNITY_ID, new Date(Date.now() - STALE_AFTER_MS).toISOString())
     .all();
+  const sent7 = await db.prepare(
+    `SELECT kind, COUNT(*) AS n FROM community_email_outbox
+      WHERE community_id = ? AND status = 'sent'
+        AND sent_at IS NOT NULL AND sent_at >= ?
+      GROUP BY kind ORDER BY n DESC, kind ASC`,
+  ).bind(COMMUNITY_ID, new Date(Date.now() - 7 * 86400000).toISOString()).all()
+    .catch(() => ({ results: [] as any[] }));
   return {
+    sentLast7Days: (sent7.results ?? []).map((r: any) => ({ kind: r.kind, n: Number(r.n) })),
     counts, oldestPendingAt,
     oldestPendingAgeHours: oldestPendingAt
       ? Math.round((Date.now() - new Date(oldestPendingAt).getTime()) / 360000) / 10 : null,

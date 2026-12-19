@@ -828,8 +828,11 @@ describe("Stage 3 kabari owner (LT-11)", () => {
     expect(up.status).toBe(200);
     expect(proofCalls.length).toBe(1);
     let emails: any[] = await listOrderCashierEmails(created.orderId);
-    // Seller handler owns human alert: no double proof-alert email.
-    expect(emails.map((e) => e.kind)).not.toContain("proof-alert");
+    // One door: proof-alert email is payment's, sent even though the
+    // seller handler ran (handler = bell only). Exactly one.
+    expect(emails.filter((e) => e.kind === "proof-alert")).toHaveLength(1);
+    expect(emails.find((e) => e.kind === "proof-alert")?.recipient)
+      .toBe("owner@stage3.example");
     await adminMarkPaid(created.orderId, "owner");
     emails = await listOrderCashierEmails(created.orderId);
     const paidAlert = emails.find((e) => e.kind === "paid-alert");

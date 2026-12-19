@@ -11,8 +11,10 @@ describe("manual loop + notifications", () => {
     expect(up).not.toContain("community/private/proof/");
     expect(up).toContain("Payment proof is uploaded on the payment page.");
   });
-  test("member plan email + quest/moderation/category mail", () => {
-    expect(src("plugins/community/src/payment-adapter.ts")).toContain("notifyPlanActive");
+  test("member plan bell + outcome line; quest/moderation/category mail", () => {
+    expect(src("plugins/community/src/payment-adapter.ts")).not.toContain("notifyPlanActive");
+    expect(src("plugins/community/src/payment-adapter.ts")).toContain("outcomeLine");
+    expect(src("plugins/community/src/payment-adapter.ts")).toContain("plan is active");
     expect(src("plugins/community/src/gamification.ts")).toContain("notifyQuestDecision");
     expect(src("plugins/community/src/feed.ts")).toContain("notifyModerationDecision");
     expect(src("plugins/community/src/feed.ts")).toContain("notifyCategorySubscribers");

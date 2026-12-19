@@ -34,10 +34,11 @@ describe("money loop stage 2", () => {
     const e = src("plugins/community/src/email.ts");
     expect(e).not.toContain("notifyProofRejected");
     expect(e).not.toContain("notifyRefund");
-    // Stage 3 deviasi: admin_payments alert community hidup (LT-11).
     expect(e).not.toContain("sweepOrderAlerts");
     expect(e).not.toContain("payment_orders");
-    expect(e).toContain("notifyPlanActive"); // product email stays
+    // One door: no money email from community at all.
+    expect(e).not.toContain("notifyPlanActive");
+    expect(e).not.toContain("notifyAdminPaymentProof");
     const a = src("plugins/community/src/payment-adapter.ts");
     expect(a).toContain("rejectCommunityProof");
     expect(a).toContain("payPath(order.orderId)");
@@ -48,8 +49,10 @@ describe("money loop stage 2", () => {
     expect(a).toContain("refundGrant(grant.userId"); // replay: later purchase + earlier time untouched
     expect(src("plugins/payment/src/PaymentDesk.tsx")).toContain("Refund + revoke");
   });
-  test("plan-active email per activation (order-keyed dedupe)", () => {
-    expect(src("plugins/community/src/email.ts")).toContain("plan-active:${opts.orderId");
-    expect(src("plugins/community/src/payment-adapter.ts")).toContain("orderId: order.orderId");
+  test("plan bell per activation (order-keyed dedupe) + outcome line to receipt", () => {
+    expect(src("plugins/community/src/payment-adapter.ts"))
+      .toContain("plan-active:${order.orderId}");
+    expect(src("plugins/community/src/payment-adapter.ts")).toContain("outcomeLine");
+    expect(src("plugins/payment/src/email.ts")).toContain("outcome_line");
   });
 });

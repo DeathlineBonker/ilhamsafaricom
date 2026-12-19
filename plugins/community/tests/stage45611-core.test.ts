@@ -123,7 +123,10 @@ describe("stage 5 notification/email", () => {
     const adapter = src("plugins/community/src/payment-adapter.ts");
     expect(adapter).toContain("result.action === \"downgrade-scheduled\"");
     expect(adapter).toContain("if (!result.duplicate && result.action !== \"noop\")");
-    expect(email).toContain("plan is scheduled");
+    // Outcome line rumahnya adapter (data deklaratif ke receipt
+    // payment), bukan email community — satu pintu per ranah.
+    expect(adapter).toContain("plan is scheduled");
+    expect(email).not.toContain("plan is scheduled");
   });
 });
 

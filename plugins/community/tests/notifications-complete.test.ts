@@ -13,7 +13,14 @@ describe("notifications complete", () => {
     expect(src("plugins/community/src/members.ts")).toContain("member_banned");
     expect(src("plugins/community/src/admin-team.ts")).toContain("moderator_assigned");
     expect(src("plugins/community/src/payment-adapter.ts")).not.toContain("order_created"); // cashier email = payment
-    expect(src("plugins/community/src/payment-adapter.ts")).toContain("notifyPlanActive");
+    // One door per domain: community sends no money email; seller
+    // returns an outcome line, payment owns proof-alert + receipt.
+    expect(src("plugins/community/src/payment-adapter.ts")).not.toContain("notifyPlanActive");
+    expect(src("plugins/community/src/payment-adapter.ts")).not.toContain("notifyAdminPaymentProof");
+    expect(src("plugins/community/src/payment-adapter.ts")).toContain("outcomeLine");
+    expect(src("plugins/community/src/payment-adapter.ts")).toContain("paymentAlertRecipients");
+    expect(src("plugins/payment/src/orders.ts")).toContain('"proof-alert"');
+    expect(src("plugins/community/src/email.ts")).not.toContain("notifyAdminPaymentProof");
     expect(src("plugins/community/src/feed.ts")).toContain("queue_pending");
     expect(src("plugins/community/src/gamification.ts")).toContain("notifyLevelUp");
     expect(src("plugins/community/src/email.ts")).toContain("moderatorRecipients");

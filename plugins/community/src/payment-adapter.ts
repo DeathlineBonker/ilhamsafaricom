@@ -381,10 +381,10 @@ export function parseCommunityOrderGrant(order: ConfirmedOrder): CommunityGrant 
  *  plan is still the one it was quoted against; if the plan changed
  *  meanwhile (another purchase/admin action), the transition is
  *  recomputed from the live plan instead of clobbering it.
- *  sourceRef=order id makes retries idempotent. The plan-active
- *  email + in-app notice are PRODUCT notifications (community's);
- *  the cashier receipt is payment's. */
-export async function fulfillCommunityOrder(order: ConfirmedOrder, actor = "payment"): Promise<void> {
+ *  sourceRef=order id makes retries idempotent. Community keeps
+ *  only the bell and returns ONE outcome line; payment loads it
+ *  into its receipt — community sends no money email. */
+export async function fulfillCommunityOrder(order: ConfirmedOrder, actor = "payment"): Promise<{ outcomeLine?: string }> {
   const grant = parseCommunityOrderGrant(order);
   const current = await memberEntitlement(grant.userId);
   const quotedStillCurrent = grant.snapshot !== null
@@ -407,18 +407,12 @@ export async function fulfillCommunityOrder(order: ConfirmedOrder, actor = "paym
   });
   // Honest promise: a scheduled downgrade is not "active now", a
   // duplicate retry / noop grants nothing new — say exactly that.
+  let outcomeLine: string | undefined;
   if (!result.duplicate && result.action !== "noop") {
-    const { notifyPlanActive } = await import("./email");
-    let email = (order.buyer.email ?? "").trim();
-    if (!email) {
-      const { getDb } = await import("./store");
-      const m = await (await getDb())
-        .prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?")
-        .bind(grant.userId, COMMUNITY_ID).first<{ email: string }>().catch(() => null);
-      email = (m?.email ?? "").trim();
-    }
     const scheduled = result.action === "downgrade-scheduled";
-    if (email) await notifyPlanActive({ userId: grant.userId, email, tierLabel: TIER_LABELS[grant.slot], orderId: order.orderId, scheduled }).catch(() => 0);
+    outcomeLine = scheduled
+      ? `Your ${TIER_LABELS[grant.slot]} plan is scheduled — your current plan continues until it ends, then this plan starts automatically.`
+      : `Your ${TIER_LABELS[grant.slot]} plan is active now.`;
     const { notify } = await import("./notifications");
     await notify(grant.userId, "system", "plan",
       scheduled ? `Your ${TIER_LABELS[grant.slot]} plan is scheduled` : `Your ${TIER_LABELS[grant.slot]} plan is active`,
@@ -427,6 +421,7 @@ export async function fulfillCommunityOrder(order: ConfirmedOrder, actor = "paym
   // Simple referral: first paid order pays the sharer (best-effort,
   // never fails fulfillment; claim is atomic + retry-safe).
   await import("./referral").then((m) => m.rewardReferral(grant.userId, grant.slot, order.orderId)).catch(() => false);
+  return { outcomeLine };
 }
 
 /** Refund: remove only what this order granted. The grant ledger is
@@ -465,9 +460,10 @@ export async function rejectCommunityProof(order: ConfirmedOrder): Promise<void>
  * community plugin activation (plugin.ts createPlugin). No route,
  * page or isolate registers handlers anywhere else.
  */
+/** Bell only: the proof-alert email is payment's door, always. */
 export async function proofSubmittedCommunity(order: ConfirmedOrder): Promise<void> {
   const eventKey = order.proof?.submittedAt ?? "";
-  const { staffRecipients, notifyAdminPaymentProof } = await import("./email");
+  const { staffRecipients } = await import("./email");
   const recipients = await staffRecipients();
   const { notify } = await import("./notifications");
   for (const r of recipients)
@@ -475,10 +471,6 @@ export async function proofSubmittedCommunity(order: ConfirmedOrder): Promise<vo
       `Payment proof submitted — Rp${order.total.toLocaleString("id-ID")} waiting in Manage Payment`,
       `${COMMUNITY_PATH}/manage#payment`,
       { dedupeKey: `proof-submitted:${order.orderId}:${eventKey}` });
-  await notifyAdminPaymentProof({
-    orderId: order.orderId, totalIdr: order.total,
-    buyerName: order.buyerName || order.buyerEmail, eventKey,
-  });
 }
 
 export function registerCommunityPaymentHandler(): void {
@@ -489,8 +481,8 @@ export function registerCommunityPaymentHandler(): void {
     onProofRejected: rejectCommunityProof,
     onProofSubmitted: proofSubmittedCommunity,
     resolveAlertEmails: async () => {
-      const { staffRecipients } = await import("./email");
-      return (await staffRecipients()).map((r) => r.email);
+      const { paymentAlertRecipients } = await import("./email");
+      return (await paymentAlertRecipients()).map((r) => r.email);
     },
     resolveAlertPath: () => `${COMMUNITY_PATH}/manage#payment`,
   });

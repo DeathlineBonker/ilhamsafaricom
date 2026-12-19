@@ -133,4 +133,19 @@ describe("slice B drainCashierEmails", () => {
     expect(status.held).toHaveLength(1);
     expect(status.lastDrain?.failed).toBe(1);
   });
+  test("receipt membawa baris hasil seller; sentLast7Days per kind", async () => {
+    const { raw, db, all } = d1Shim();
+    await enqueueCashierEmail(db, { kind: "paid", order,
+      recipient: "buyer@example.com", payUrl: "https://x/pay/ord-1",
+      outcomeLine: "Your VIP plan is active now." });
+    expect(all()[0].text).toContain("Your VIP plan is active now.");
+    expect(all()[0].html).toContain("Your VIP plan is active now.");
+    await drainCashierEmails(db, async () => ({ messageId: "m" }));
+    let status = await cashierOutboxStatus(db);
+    expect(status.sentLast7Days).toEqual([{ kind: "paid", n: 1 }]);
+    const old = new Date(Date.now() - 8 * 86400000).toISOString();
+    raw.prepare("UPDATE payment_email_outbox SET sent_at = ?").run(old);
+    status = await cashierOutboxStatus(db);
+    expect(status.sentLast7Days).toEqual([]);
+  });
 });
