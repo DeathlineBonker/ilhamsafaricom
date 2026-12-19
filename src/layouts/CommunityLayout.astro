@@ -198,6 +198,12 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
             {isMember && <a href={`${base}/leaderboard`}>Your level & points</a>}
             {showUpgrade && <a href={`${base}/plans`}>Upgrade plan</a>}
             {canManage && <a href={`${base}/manage`} data-astro-reload>Manage community{(pending.moderation + pending.quests) > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation + pending.quests} waiting for the team`}>{pending.moderation + pending.quests}</span>}</a>}
+            <div class="cm__theme-row" role="group" aria-label="Theme">
+              <span>Theme</span>
+              <button type="button" data-theme-mode="light" aria-pressed="false">Light</button>
+              <button type="button" data-theme-mode="dark" aria-pressed="false">Dark</button>
+              <button type="button" data-theme-mode="system" aria-pressed="false">System</button>
+            </div>
             <a href="/" data-astro-reload>Back to ilhamsafari.com</a>
             <form id="cm-signout" data-member-session={Astro.locals.viewer?.member ? "1" : "0"}><button type="submit">Sign out</button><p class="cm__signout-note" role="alert" hidden></p></form>
           </div>
@@ -364,8 +370,18 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   const loadedFragmentScripts = new Set<string>();
   const pendingFragmentScripts = new Map<string, Promise<boolean>>();
   const postCache = new Map<string, { at: number; promise: Promise<string>; html?: string }>();
+  // Fragment HTML is viewer-specific (Edit/Pin/Report menu): the
+  // cache key carries the viewer id, and an account change under
+  // ClientRouter clears every entry instead of replaying the
+  // previous account's menu for up to the TTL.
+  let postCacheViewer = "";
+  const postCacheKey = (slug: string, extra = "") =>
+    `${postCacheViewer}\0${slug}${extra}`;
   let shellBound = false;
   onPageLoad(() => {
+  const viewerNow = document.querySelector<HTMLElement>(".cm[data-editor-account]")
+    ?.dataset.editorAccount ?? "anon";
+  if (viewerNow !== postCacheViewer) { postCacheViewer = viewerNow; postCache.clear(); }
   const once = !shellBound;
   shellBound = true;
   // LT-17: tab pending feedback + second-click block + idle tab
@@ -845,7 +861,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     // C8: ?comment=<id> deep links (and ?comments=<n> page size) ride
     // into the fragment; the cache key includes them so a plain open
     // never replays a highlighted fragment or vice versa.
-    const key = slug + extra;
+    const key = postCacheKey(slug, extra);
     const hit = postCache.get(key);
     if (hit && Date.now() - hit.at < POST_CACHE_TTL) return hit.promise;
     const entry: { at: number; promise: Promise<string>; html?: string } = {
@@ -867,7 +883,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     return entry.promise;
   };
   const warmPostHtml = (slug: string, extra = "") => {
-    const hit = postCache.get(slug + extra);
+    const hit = postCache.get(postCacheKey(slug, extra));
     return hit && hit.html && Date.now() - hit.at < POST_CACHE_TTL ? hit.html : null;
   };
   const postSkeleton = () => {
@@ -1027,7 +1043,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     const slug = (e as CustomEvent<{ slug?: string }>).detail?.slug
       ?? location.pathname.split("/").filter(Boolean).pop() ?? "";
     for (const key of [...postCache.keys()])
-      if (key === slug || key.startsWith(`${slug}&`)) postCache.delete(key);
+      if (key.endsWith(`\0${slug}`) || key.includes(`\0${slug}&`)) postCache.delete(key);
   });
   postModal?.querySelector("[data-post-close]")?.addEventListener("click", closePost);
   if (once) addEventListener("popstate", () => {
@@ -1117,6 +1133,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__signout-note{margin:4px 10px;font-size:13px;color:var(--color-danger)} .cm__me-menu a,.cm__me-menu button{display:flex;align-items:center;min-height:40px;padding:0 10px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-size:14px;font-weight:550;text-align:left;text-decoration:none;cursor:pointer;width:100%;box-sizing:border-box}
   .cm__me-menu a:hover,.cm__me-menu button:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
   .cm__me-menu[hidden],.cm__bell-pop[hidden]{display:none}
+  .cm__theme-row{display:flex;align-items:center;gap:4px;padding:4px 10px;font-size:14px;font-weight:550}
+  .cm__theme-row span{margin-right:auto;color:var(--color-muted)}
+  .cm__me-menu .cm__theme-row button{width:auto;min-height:36px;padding:0 9px;font-size:13px}
+  .cm__me-menu .cm__theme-row button[aria-pressed="true"]{background:var(--color-toggle);color:var(--color-on-toggle)}
   .cm__stats-line{display:flex;gap:7px;align-items:baseline;margin:14px 0 0;font-size:13.5px;opacity:.85}
   .cm__stats-line strong{font-size:15px}
   

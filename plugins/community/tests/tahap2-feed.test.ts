@@ -16,7 +16,9 @@ describe("tahap2 feed composer modal 1:1 Skool", () => {
     // and its hint live in the editor, not in the placeholder text.
     const placeholder = feed.match(/data-placeholder="([^"]+)"/)?.[1] ?? "";
     expect(placeholder.length).toBeGreaterThan(0);
-    expect(feed).toContain("composer-attach");
+    // No duplicate footer Attach/Video buttons either: "/" inside
+    // the editor is the one insert door (hint asserted below).
+    expect(/composer-(attach|video|file)/.test(feed)).toBe(false);
     expect(src("plugins/community/src/wysiwyg.ts")).toContain("/ media");
     expect(feed).toContain("Select a category");
     expect(feed).not.toContain("Audience");

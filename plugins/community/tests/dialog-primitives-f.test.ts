@@ -99,6 +99,27 @@ describe("dialog.ts one wiring", () => {
     expect(body.style.overflow).toBe("");
   });
 
+  test("picker cancel/change guard swallows first leaked Escape/click only", () => {
+    const dlg = new FakeDialog() as any;
+    openDialog(dlg, { returnFocus: false });
+    const input = new FakeEl() as any;
+    input.type = "file";
+    dlg.dispatch("cancel", { target: input }); // picker cancel bubbles
+    expect(dlg.open).toBe(true);
+    escape(); // leaked first Escape: consumed, dialog stays
+    expect(dlg.open).toBe(true);
+    escape(); // second Escape is the user's: closes
+    expect(dlg.open).toBe(false);
+
+    const dlg2 = new FakeDialog() as any;
+    openDialog(dlg2, { returnFocus: false });
+    dlg2.dispatch("change", { target: input });
+    dlg2.dispatch("click", { target: dlg2 }); // leaked backdrop click
+    expect(dlg2.open).toBe(true);
+    dlg2.dispatch("click", { target: dlg2 });
+    expect(dlg2.open).toBe(false);
+  });
+
   test("onRequestClose veto keeps dialog open until owner closes", () => {
     const dlg = new FakeDialog() as any;
     const reasons: string[] = [];
@@ -253,13 +274,12 @@ describe("O2 attach synchronous + theme one owner + edit escape", () => {
     expect(tSlice.indexOf("[data-comment-file]")).toBeGreaterThanOrEqual(0);
     expect(thread).not.toContain('(await ensureEditor(form))?.command("media")');
 
+    // Composer: Attach/Video footer door deleted, "/" is the one
+    // insert door. Cancel colour wins specificity in both themes
+    // (muted token, not on-brand text on no background).
     const feed = readSrc("../../../src/pages/community/[slug]/index.astro");
-    const fStart = feed.indexOf('"composer-attach")?.addEventListener("click"');
-    const fSlice = feed.slice(fStart, feed.indexOf('"composer-file")?.addEventListener("change"', fStart));
-    expect(fStart).toBeGreaterThanOrEqual(0);
-    expect(fSlice.indexOf("await")).toBe(-1);
-    expect(fSlice.indexOf('.command("media")')).toBeGreaterThanOrEqual(0);
-    expect(feed).not.toContain('(await ensureEditor())?.command("media")');
+    expect(/composer-(attach|video|file)/.test(feed)).toBe(false);
+    expect(/\.composer__row \.composer__cancel\{[^}]*color:var\(--color-muted\)/.test(feed)).toBe(true);
   });
 
   test("theme survives a ClientRouter swap; toggle uses the same owner", () => {
@@ -277,6 +297,13 @@ describe("O2 attach synchronous + theme one owner + edit escape", () => {
     const toggle = new FakeEl() as any;
     toggle.attrs = {} as Record<string, string>;
     toggle.setAttribute = (k: string, v: string) => { toggle.attrs[k] = v; };
+    const modeBtns = ["light", "dark", "system"].map((mode) => {
+      const b = new FakeEl() as any;
+      b.attrs = { "data-theme-mode": mode } as Record<string, string>;
+      b.getAttribute = (k: string) => b.attrs[k] ?? null;
+      b.setAttribute = (k: string, v: string) => { b.attrs[k] = v; };
+      return b;
+    });
     let cookie = "theme=dark";
     const fakeDoc: any = {
       get cookie() { return cookie; },
@@ -288,7 +315,9 @@ describe("O2 attach synchronous + theme one owner + edit escape", () => {
           contains: (c: string) => classes.has(c),
         },
       },
-      querySelectorAll: (sel: string) => (sel === ".theme-toggle" ? [toggle] : []),
+      querySelectorAll: (sel: string) =>
+        sel === ".theme-toggle" ? [toggle]
+        : sel === "[data-theme-mode]" ? modeBtns : [],
       addEventListener: (type: string, fn: Handler) =>
         listeners.set(type, [...(listeners.get(type) ?? []), fn]),
     };
@@ -302,7 +331,8 @@ describe("O2 attach synchronous + theme one owner + edit escape", () => {
     classes.delete("dark"); // ClientRouter swaps <html>, class lost
     fire("astro:after-swap");
     expect(classes.has("dark")).toBe(true); // restored from cookie
-    fire("click", { target: { closest: () => toggle } });
+    fire("click", { target: { closest: (sel: string) =>
+      sel === ".theme-toggle" ? toggle : null } });
     expect(classes.has("light")).toBe(true);
     expect(classes.has("dark")).toBe(false);
     expect(cookie).toBe("theme=light");
@@ -310,6 +340,15 @@ describe("O2 attach synchronous + theme one owner + edit escape", () => {
     classes.delete("light");
     fire("astro:page-load");
     expect(classes.has("light")).toBe(true);
+    // Account-menu System: same owner deletes the cookie, no
+    // third stored value; pressed state follows the mode.
+    fire("click", { target: { closest: (sel: string) =>
+      sel === "[data-theme-mode]" ? modeBtns[2] : null } });
+    expect(cookie).toBe("theme=");
+    expect(classes.has("light")).toBe(false);
+    expect(classes.has("dark")).toBe(false);
+    expect(modeBtns[2].attrs["aria-pressed"]).toBe("true");
+    expect(modeBtns[0].attrs["aria-pressed"]).toBe("false");
   });
 
   test("Escape cancels the edit layer only; dialog + scroll stay", () => {
@@ -332,5 +371,27 @@ describe("O2 attach synchronous + theme one owner + edit escape", () => {
     escape(); // second press: the dialog itself
     expect(dlg.open).toBe(false);
     unregister();
+  });
+
+  test("comment edit registers Escape; fragment cache key carries viewer", () => {
+    const thread = readSrc("../../../src/components/community/CommentThread.astro");
+    const editStart = thread.indexOf('action === "edit"');
+    const editSlice = thread.slice(editStart, thread.indexOf('action === "delete"', editStart));
+    expect(editSlice.includes("pushEscape")).toBe(true);
+    expect(editSlice.includes("editEscape?.()")).toBe(true); // released on restore
+
+    const layout = readSrc("../../../src/layouts/CommunityLayout.astro");
+    // Key = viewer + slug + extra; account change clears the cache.
+    expect(/postCacheKey = \(slug: string, extra = ""\) =>\s*`\$\{postCacheViewer\}/.test(layout)).toBe(true);
+    expect(layout.includes("postCache.clear()")).toBe(true);
+    expect(layout.includes('data-theme-mode="system"')).toBe(true);
+  });
+
+  test("upload preview is a decoration; bubble hides on media selection", () => {
+    const wys = readSrc("../src/wysiwyg.ts");
+    expect(wys.includes("Decoration.widget")).toBe(true);
+    expect(wys.includes("URL.revokeObjectURL")).toBe(true);
+    expect(/mediaSelected/.test(wys)).toBe(true);
+    expect(wys.includes("showTopLayer(bubble)")).toBe(true);
   });
 });

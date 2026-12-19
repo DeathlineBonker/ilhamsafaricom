@@ -37,7 +37,8 @@ import Highlight from "@tiptap/extension-highlight";
 import CharacterCount from "@tiptap/extension-character-count";
 import { BubbleMenu } from "@tiptap/extension-bubble-menu";
 import { Suggestion, type SuggestionProps } from "@tiptap/suggestion";
-import { PluginKey, type EditorState } from "@tiptap/pm/state";
+import { Plugin, PluginKey, type EditorState } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import {
   autoUpdate, computePosition, flip, offset, shift, size,
   type VirtualElement,
@@ -482,7 +483,7 @@ function injectStyles() {
 .wys__bubble button.is-active{background:color-mix(in srgb,currentColor 14%,transparent);font-weight:750}
 .wys__sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .wys__box mark{background:color-mix(in srgb,#f5c542 45%,transparent);color:inherit;border-radius:3px;padding:0 2px}
-.wys__box img[data-uploading]{opacity:.55}
+.wys__box img[data-uploading]{opacity:.55}.wys__upload-preview{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.wys__upload-preview img{max-width:100%;border-radius:10px}.wys__bubble[popover]{margin:0;inset:auto}
 .wys__box .media{margin:8px 0}.wys__box .media__img{margin:0}.wys__box .media__video{width:100%;border-radius:10px;background:#000}.wys__box .media__audio{width:100%}.wys__box .media--embed{position:relative;border-radius:10px;overflow:hidden;background:#000;aspect-ratio:16/9}.wys__box .media--embed.media--vertical{aspect-ratio:9/16;max-width:320px}.wys__box .media__facade{display:block;height:100%}.wys__box .media__facade img{width:100%;height:100%;object-fit:cover;margin:0;border-radius:0}.wys__box .media__play{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:40px;text-shadow:0 2px 14px rgba(0,0,0,.65)}.wys__box .media__file{display:inline-flex;gap:8px;padding:10px 14px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:10px;text-decoration:none}
 .wys__box [data-wys-media].ProseMirror-selectednode{outline:2px solid color-mix(in srgb,currentColor 55%,transparent);outline-offset:2px}
 [data-surface="comment"] .wys__box{padding-right:52px}
@@ -900,11 +901,64 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
           ...(m.duration ? { duration: m.duration } : {}) } };
   const uploadKinds: UploadKind[] = richProfile
     ? ["image", "video", "audio", "file"] : ["image", "audio", "file"];
+  // Optimistic upload preview: a decoration widget, never a doc
+  // node — object-URLs cannot enter portable text or a draft.
+  // Replaced by the final node on success, removed on failure
+  // (status + Retry below), URLs revoked either way.
+  const uploadPreviewKey = new PluginKey("wysUploadPreview");
+  const uploadPreview = Extension.create({
+    name: "uploadPreview",
+    addProseMirrorPlugins() {
+      return [new Plugin({
+        key: uploadPreviewKey,
+        state: {
+          init: () => ({ set: DecorationSet.empty, id: 0, urls: [] as string[] }),
+          apply: (tr, prev) => {
+            const meta = tr.getMeta(uploadPreviewKey) as
+              | { add?: { id: number; pos: number; el: HTMLElement; urls: string[] }; remove?: number }
+              | undefined;
+            if (meta?.add) return {
+              id: meta.add.id, urls: meta.add.urls,
+              set: DecorationSet.create(tr.doc, [
+                Decoration.widget(meta.add.pos, meta.add.el, { side: -1 }),
+              ]),
+            };
+            if (meta?.remove !== undefined && meta.remove === prev.id)
+              return { set: DecorationSet.empty, id: 0, urls: [] as string[] };
+            return { ...prev, set: prev.set.map(tr.mapping, tr.doc) };
+          },
+        },
+        props: {
+          decorations: (state) => uploadPreviewKey.getState(state)?.set,
+        },
+      })];
+    },
+  });
+  let uploadSeq = 0;
   const uploadAndInsert = async (files: File[], pos?: number) => {
     if (!files.length) return;
     for (const f of files) {
       const problem = validateUploadFile(f, { isStaff: richProfile, kinds: uploadKinds });
       if (problem) { showStatus(problem); return; }
+    }
+    const previewId = ++uploadSeq;
+    const previewUrls = files
+      .filter((f) => f.type.startsWith("image/"))
+      .map((f) => URL.createObjectURL(f));
+    if (previewUrls.length) {
+      const el = document.createElement("div");
+      el.className = "wys__upload-preview";
+      el.setAttribute("aria-hidden", "true");
+      for (const url of previewUrls) {
+        const img = document.createElement("img");
+        img.src = url; img.alt = "";
+        img.setAttribute("data-uploading", "");
+        el.appendChild(img);
+      }
+      const at = pos ?? editor.state.selection.from;
+      editor.view.dispatch(editor.state.tr.setMeta(uploadPreviewKey, {
+        add: { id: previewId, pos: at, el, urls: previewUrls },
+      }));
     }
     showStatus(files.length > 1 ? `Uploading ${files.length} files…` : "Uploading…");
     const results = await uploadImages(files, {
@@ -919,8 +973,15 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
       if (r.media) nodes.push(uploadedNode(r.media));
       else { failed.push(r.file); firstError ||= r.error ?? "Upload failed."; }
     }
+    // Preview position mapped through any typing during upload.
+    const previewPos = uploadPreviewKey.getState(editor.state)
+      ?.set.find()[0]?.from;
+    editor.view.dispatch(editor.state.tr.setMeta(uploadPreviewKey,
+      { remove: previewId }));
+    previewUrls.forEach((u) => URL.revokeObjectURL(u));
     if (nodes.length) {
-      if (pos !== undefined) editor.chain().insertContentAt(pos, nodes).run();
+      const at = previewPos ?? pos;
+      if (at !== undefined) editor.chain().insertContentAt(at, nodes).run();
       else editor.chain().focus().insertContent(nodes).run();
     }
     if (failed.length) showStatus(firstError, () => void uploadAndInsert(failed, pos));
@@ -1340,6 +1401,18 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
   const linkBtn = bubbleBtn("Link", "Add or edit link", () => openLinkPanel());
   const unlinkBtn = bubbleBtn("Unlink", "Remove link", () =>
     editor.chain().focus().extendMarkRange("link").unsetLink().run());
+  // Bubble rides the same top layer as panels/menus: a fixed
+  // element inside the modal dialog used dialog-relative
+  // coordinates and overlapped media/alt-panel. BubbleMenu owns
+  // visibility; each show re-raises the popover above the dialog.
+  const bubbleObserver = new MutationObserver(() => {
+    if (bubble.style.visibility === "visible" && !panelOpen()) {
+      hideTopLayer(bubble);
+      if (!showTopLayer(bubble) && bubble.parentElement !== container)
+        container.appendChild(bubble);
+    }
+  });
+  bubbleObserver.observe(bubble, { attributes: true, attributeFilter: ["style"] });
   const refreshBubble = () => {
     boldBtn.classList.toggle("is-active", editor.isActive("bold"));
     italicBtn.classList.toggle("is-active", editor.isActive("italic"));
@@ -1382,15 +1455,20 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
       CharacterCount.configure(profile.name === "lesson"
         ? { limit: profile.maxChars } : {}),
       ...(opts.extensions ?? []),
+      uploadPreview,
       BubbleMenu.configure({
         element: bubble,
         appendTo: container,
         updateDelay: 0,
         resizeDelay: 0,
-        shouldShow: ({ editor: ed, from, to }) =>
-          ed.isEditable && ed.isFocused && !menuOpen && !panelOpen() &&
-          !ed.isActive("codeBlock") &&
-          (from !== to || ed.isActive("link")),
+        shouldShow: ({ editor: ed, from, to }) => {
+          const node = (ed.state.selection as { node?: { type: { name: string } } }).node;
+          const mediaSelected = !!node
+            && ["image", "media", "youtube"].includes(node.type.name);
+          return ed.isEditable && ed.isFocused && !menuOpen && !panelOpen() &&
+            !ed.isActive("codeBlock") && !mediaSelected &&
+            (from !== to || ed.isActive("link"));
+        },
         options: { strategy: "fixed", placement: "top", offset: 8, flip: true, shift: true },
       }),
       suggestions,
@@ -1577,6 +1655,10 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
     insertFiles: (files) => { if (files.length) void uploadAndInsert(files); },
     editor,
     destroy: () => {
+      bubbleObserver.disconnect();
+      hideTopLayer(bubble);
+      uploadPreviewKey.getState(editor.state)?.urls
+        .forEach((u: string) => URL.revokeObjectURL(u));
       closePanel(false);
       editor.destroy();
       delete (root as unknown as { _wys?: Wysiwyg })._wys;

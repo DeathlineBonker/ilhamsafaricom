@@ -40,6 +40,8 @@ export interface OpenDialogOptions {
 interface DialogState {
   popEscape: () => void;
   onClick: (e: MouseEvent) => void;
+  onPickerDone: (e: Event) => void;
+  pickerGuardUntil: number;
   onCancel: (e: Event) => void;
   onCloseEvent: () => void;
   returnFocus: HTMLElement | null;
@@ -68,6 +70,8 @@ function cleanup(dlg: HTMLDialogElement): void {
   states.delete(dlg);
   state.popEscape();
   dlg.removeEventListener("click", state.onClick);
+  dlg.removeEventListener("change", state.onPickerDone);
+  dlg.removeEventListener("cancel", state.onPickerDone);
   dlg.removeEventListener("cancel", state.onCancel);
   dlg.removeEventListener("close", state.onCloseEvent);
   if (state.locked) unlockScroll();
@@ -88,19 +92,43 @@ export function openDialog(dlg: HTMLDialogElement, opts: OpenDialogOptions = {})
     if (opts.onRequestClose?.(reason) === false) return;
     closeDialog(dlg);
   };
+  // Picker guard (one owner, every dialog): a native file picker
+  // consumes its own Escape/click for a real user, but a leaked
+  // first Escape/backdrop click right after cancel/change must
+  // not close the dialog underneath. Short window, consumed once.
+  const pickerGuardActive = () => {
+    if (Date.now() > state.pickerGuardUntil) return false;
+    state.pickerGuardUntil = 0;
+    return true;
+  };
   const state: DialogState = {
+    pickerGuardUntil: 0,
+    onPickerDone: (e) => {
+      const t = e.target as HTMLInputElement | null;
+      if (t && t !== (dlg as unknown as HTMLInputElement) && t.type === "file")
+        state.pickerGuardUntil = Date.now() + 350;
+    },
     // Registered before showModal so a layer opened above this
     // dialog later (menu, confirm) sits above it on the stack.
     popEscape: pushEscape(() => {
       if (!dlg.open) return false;
+      if (pickerGuardActive()) return;
       requestClose("escape");
     }),
     onClick: (e) => {
-      if (opts.backdropClose !== false && e.target === dlg) requestClose("backdrop");
+      if (opts.backdropClose !== false && e.target === dlg) {
+        if (pickerGuardActive()) return;
+        requestClose("backdrop");
+      }
     },
     // Native Escape also fires cancel; the stack handler above
     // claims the keydown first, so this is the fallback path.
-    onCancel: (e) => { e.preventDefault(); requestClose("cancel"); },
+    onCancel: (e) => {
+      if (e.target !== dlg) return; // file-picker cancel, not dialog
+      e.preventDefault();
+      if (pickerGuardActive()) return;
+      requestClose("cancel");
+    },
     // Close paths that bypass closeDialog (form method="dialog",
     // a surface calling dlg.close()) still release lock/focus.
     onCloseEvent: () => cleanup(dlg),
@@ -110,6 +138,8 @@ export function openDialog(dlg: HTMLDialogElement, opts: OpenDialogOptions = {})
   };
   states.set(dlg, state);
   dlg.addEventListener("click", state.onClick);
+  dlg.addEventListener("change", state.onPickerDone);
+  dlg.addEventListener("cancel", state.onPickerDone);
   dlg.addEventListener("cancel", state.onCancel);
   dlg.addEventListener("close", state.onCloseEvent);
   if (state.locked) lockScroll();
