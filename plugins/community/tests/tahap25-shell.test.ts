@@ -11,6 +11,7 @@ const shellApi = readFileSync("src/pages/api/community/shell.ts", "utf8");
 const notifications = readFileSync("plugins/community/src/notifications.ts", "utf8");
 const planApi = readFileSync("src/pages/api/community/plan.ts", "utf8");
 const notifPage = readFileSync("src/pages/community/[slug]/notifications.astro", "utf8");
+const notifList = readFileSync("src/components/community/NotificationList.astro", "utf8");
 const feedApi = readFileSync("src/pages/api/community/feed.ts", "utf8");
 const unsubscribe = readFileSync("src/pages/community/[slug]/unsubscribe.astro", "utf8");
 
@@ -35,11 +36,14 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
   });
 
   test("MR-08 bell is a dropdown with mark-all-read + see-all page", () => {
+    // One inbox component: bell renders NotificationList compact,
+    // which owns the mark-all + see-all chrome for both surfaces.
     expect(layout).toContain('class="cm__bell-wrap"');
-    expect(layout).toContain("Mark all read");
     expect(layout).toContain("mark-notifications-read");
-    expect(layout).toContain("See all notifications");
+    expect(notifList).toContain("Mark all read");
+    expect(notifList).toContain("See all notifications");
     expect(layout).not.toContain('<a class="cm__bell"');
+    expect(layout).not.toContain("cm__bell-item"); // text-only renderer dead
   });
 
   test("MR-06/MR-07 settings+invite one modal, three sections", () => {
@@ -77,7 +81,7 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
     expect(layout).not.toContain(".cm__bell{width:44px");
     expect(layout).not.toContain(".cm__head-right{gap:4px}");
     expect(layout).not.toContain(".cm__head-right{gap:2px}");
-    expect(layout).toContain('class="cm__bell-skeleton"');
+    expect(notifList).toContain('class="nlist__skeleton"');
     expect(layout).not.toContain('<li class="cm__bell-empty">Loading…</li>');
     expect(layout).toContain('retry.textContent = "Retry"');
     expect(layout).not.toContain("bellLoaded");
@@ -135,20 +139,23 @@ describe("one prefs surface (Settings) + bell mark-one", () => {
       expect(layout, k).not.toContain(k);
   });
 
-  test("shell settings: referral + own prefs only; bell rows carry id + actor_count", () => {
+  test("shell settings: referral + own prefs only; bell rows carry the shared row fields", () => {
     expect(shellApi).toMatch(/getPrefs\(user\.id\)/);
     expect(shellApi).toMatch(/return json\(\{ referral, prefs \}\)/);
-    expect(shellApi).toContain("id: n.id");
-    expect(shellApi).toContain("actor_count: n.actor_count");
+    // Bell rows must carry everything the shared NotificationList
+    // row renders: identity, kind icon, actor photo, time.
+    for (const field of ["id", "kind", "actor_name", "actor_avatar_url", "actor_count", "created_at"]) {
+      expect(shellApi).toContain(`${field}: n.${field}`);
+    }
   });
 
-  test("bell item click marks one read and decrements the badge", () => {
-    expect(layout).toContain("li.dataset.id = n.id");
-    expect(layout).toContain("n.actor_count > 1");
-    expect(layout).toContain('action: "mark-notification-read", id: n.id');
+  test("bell row click marks the row read and decrements the badge", () => {
+    // Rows come from the shared view-model (fold/others behaviour
+    // is unit-tested in notification-row.test.ts); the shell only
+    // wires mark-one (every folded id) + mark-all.
+    expect(layout).toContain("buildNotificationGroups(items)");
+    expect(layout).toContain('action: "mark-notification-read", id');
     expect(layout).toContain("keepalive: true");
-    expect(layout).toContain("const left = exact - 1;");
-    // mark-all stays
     expect(layout).toContain("mark-notifications-read");
   });
 
@@ -156,8 +163,8 @@ describe("one prefs surface (Settings) + bell mark-one", () => {
     expect(notifPage).not.toContain("data-pref");
     expect(notifPage).not.toContain("getPrefs");
     expect(notifPage).not.toContain("Email preferences");
-    expect(notifPage).toContain("data-id={n.id}");
-    expect(notifPage).toContain('action: "mark-notification-read", id: item.dataset.id');
+    expect(notifPage).not.toContain("nt__item"); // card list dead, component owns rows
+    expect(notifPage).toContain('action: "mark-notification-read", id');
     expect(notifPage).toContain("mark-notifications-read"); // mark-all kept
     expect(notifPage).not.toContain("data-cat");
     expect(notifPage).not.toContain("New posts by category");

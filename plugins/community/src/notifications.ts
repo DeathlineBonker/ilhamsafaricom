@@ -136,14 +136,15 @@ export interface NotificationRow {
 
 export const NOTIFICATIONS_PER_PAGE = 30;
 type Db = Awaited<ReturnType<typeof getDb>>;
-async function notificationRows(db: Db, userId: string, limit: number, offset: number) {
+async function notificationRows(db: Db, userId: string, limit: number, offset: number, unreadOnly = false) {
   const rows = await db.prepare(
     `SELECT n.id, n.kind, n.text, n.href, n.read_at, n.created_at, n.actor_count,
             COALESCE(p.display_name, '') AS actor_name,
             COALESCE(p.avatar_url, '') AS actor_avatar_url
      FROM community_notifications n
      LEFT JOIN community_profiles p ON p.user_id = n.actor_id
-     WHERE n.community_id = ? AND n.user_id = ? ORDER BY n.created_at DESC, n.id DESC LIMIT ? OFFSET ?`,
+     WHERE n.community_id = ? AND n.user_id = ?${unreadOnly ? " AND n.read_at IS NULL" : ""}
+     ORDER BY n.created_at DESC, n.id DESC LIMIT ? OFFSET ?`,
   ).bind(COMMUNITY_ID, userId, limit, offset).all<NotificationRow>();
   return rows.results ?? [];
 }
@@ -152,15 +153,20 @@ export async function bellNotifications(userId: string, limit = 12): Promise<Not
   const db = await getDb();
   return notificationRows(db, userId, Math.min(12, Math.max(1, limit)), 0);
 }
-export async function listNotifications(userId: string, page = 1): Promise<{ items: NotificationRow[]; total: number; page: number; pages: number }> {
+export async function listNotifications(
+  userId: string, page = 1, opts: { unreadOnly?: boolean } = {},
+): Promise<{ items: NotificationRow[]; total: number; page: number; pages: number }> {
   const db = await getDb();
+  // Unread filter is server-side: total/pages follow the filter,
+  // never the whole inbox, so the pager cannot lie.
   const totalRow = await db.prepare(
-    "SELECT COUNT(*) AS n FROM community_notifications WHERE community_id = ? AND user_id = ?",
+    `SELECT COUNT(*) AS n FROM community_notifications
+      WHERE community_id = ? AND user_id = ?${opts.unreadOnly ? " AND read_at IS NULL" : ""}`,
   ).bind(COMMUNITY_ID, userId).first<{ n: number }>();
   const total = totalRow?.n ?? 0;
   const pages = Math.max(1, Math.ceil(total / NOTIFICATIONS_PER_PAGE));
   const p = Math.min(Math.max(1, page), pages);
-  const items = await notificationRows(db, userId, NOTIFICATIONS_PER_PAGE, (p - 1) * NOTIFICATIONS_PER_PAGE);
+  const items = await notificationRows(db, userId, NOTIFICATIONS_PER_PAGE, (p - 1) * NOTIFICATIONS_PER_PAGE, !!opts.unreadOnly);
   return { items, total, page: p, pages };
 }
 
