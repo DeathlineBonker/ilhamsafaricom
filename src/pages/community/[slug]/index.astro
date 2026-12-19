@@ -21,6 +21,7 @@ import { feedJsonLd } from "../../../../plugins/community/src/seo";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { sharedCached } from "../../../../plugins/community/src/shared-cache";
 import { mentionNamesRecord } from "../../../../plugins/community/src/member-mentions";
+import { uploadAccept } from "../../../../plugins/community/src/media/registry";
 
 // Cutover: Better Auth viewer is signed in on the feed too; personId
 // keys membership/composer/rail, effectiveRole is the staff truth.
@@ -246,6 +247,8 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
                 <input type="checkbox" name="email_members" /> Email members
               </label>
             )}
+            <input type="file" hidden multiple id="composer-file"
+              accept={uploadAccept(["image", "audio", "file"])} aria-hidden="true" tabindex="-1" />
             <button type="button" id="composer-attach" class="composer__image" aria-label="Attach image, audio or PDF" data-tooltip="Attach image, audio or PDF">📎 Attach</button>
             <button type="button" id="composer-video" class="composer__image" aria-label="Embed video">▶ Video</button>
             <span class="composer__actions">
@@ -522,7 +525,23 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
     clearComposer();
   };
   document.getElementById("composer-cancel")?.addEventListener("click", collapseComposer);
-  document.getElementById("composer-attach")?.addEventListener("click", async () => { (await ensureEditor())?.command("media"); });
+  // O2: attach opens the picker synchronously inside the click —
+  // awaiting the editor chunk first let user activation expire and
+  // the browser refused the picker. The editor initializes when the
+  // composer opens (openBtn above), so the ready path is normal;
+  // a click during that load uses the markup picker (ready before
+  // the click) and hands files to insertFiles — one upload path.
+  document.getElementById("composer-attach")?.addEventListener("click", () => {
+    if (editor) { editor.command("media"); return; }
+    document.getElementById("composer-file")?.click();
+    void ensureEditor();
+  });
+  document.getElementById("composer-file")?.addEventListener("change", (e) => {
+    const input = e.target as HTMLInputElement;
+    const files = [...(input.files ?? [])];
+    input.value = "";
+    if (files.length) void ensureEditor().then((ed) => ed?.insertFiles(files));
+  });
   document.getElementById("composer-video")?.addEventListener("click", async () => { (await ensureEditor())?.command("video"); });
   let sending = false;
   form?.addEventListener("submit", async (e) => {

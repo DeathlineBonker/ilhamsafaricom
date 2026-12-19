@@ -131,31 +131,31 @@ const callbackURL = `${COMMUNITY_PATH}/sign-in`;
      whole card must sit inside 100dvh on phone and desktop — no scroll
      to reach Google / email actions. Compact by default; roomier only
      when the viewport is tall enough to afford it. */
-  .auth__back{max-width:1240px;margin:0 auto;padding:max(8px,env(safe-area-inset-top,0px)) 20px 0;font-size:13.5px;font-weight:600}
+  .auth__back{max-width:1240px;margin:0 auto;padding:max(8px,env(safe-area-inset-top,0px)) 20px 0;font-size:13.5px;font-weight:600;color:var(--color-text)}
   .auth__back :global(.back-btn){width:44px;height:44px;min-width:44px;min-height:44px}
-  .auth{display:grid;place-items:center;padding:12px 20px 20px;box-sizing:border-box}
-  .auth__card{width:100%;max-width:min(400px,calc(100vw - 24px));box-sizing:border-box;border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:16px;overflow:hidden}
+  .auth{display:grid;place-items:center;padding:12px 20px 20px;box-sizing:border-box;color:var(--color-text)}
+  .auth__card{width:100%;max-width:min(400px,calc(100vw - 24px));box-sizing:border-box;border:1px solid var(--color-border);border-radius:16px;overflow:hidden;background:var(--color-surface);color:var(--color-text)}
   .auth__cover{width:100%;height:96px;object-fit:cover;display:block}
   .auth__body{display:flex;flex-direction:column;gap:10px;padding:20px 24px}
   .auth__brand{margin:0;font-size:11.5px;font-weight:650;letter-spacing:.09em;text-transform:uppercase;opacity:.55}
   .auth__heading{margin:-4px 0 0;font-size:26px;font-weight:650;letter-spacing:-.02em;overflow-wrap:anywhere}
   .auth__notice{margin:0;font-size:14.5px;line-height:1.55;overflow-wrap:anywhere}
-  .auth__google{display:flex;width:100%;font:inherit;background:transparent;cursor:pointer;align-items:center;justify-content:center;gap:10px;min-height:46px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:10px;font-size:15px;font-weight:550;color:inherit;text-decoration:none}
-  .auth__google:hover{background:color-mix(in srgb,currentColor 5%,transparent)}
-  .auth__divider{display:flex;align-items:center;gap:12px;opacity:.5;font-size:11.5px;text-transform:uppercase;letter-spacing:.08em}
+  .auth__google{display:flex;width:100%;font:inherit;background:var(--color-bg);cursor:pointer;align-items:center;justify-content:center;gap:10px;min-height:46px;border:1px solid var(--color-border-strong);border-radius:10px;font-size:15px;font-weight:550;color:var(--color-text);text-decoration:none}
+  .auth__google:hover{background:var(--color-sunken)}
+  .auth__divider{display:flex;align-items:center;gap:12px;color:var(--color-muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.08em}
   .auth__divider::before,.auth__divider::after{content:"";flex:1;height:1px;background:currentColor;opacity:.25}
   .auth__email{display:flex;flex-direction:column;gap:7px}
   .auth__label{font-size:13px;font-weight:600}
-  .auth__email input{height:44px;padding:0 14px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:10px;background:transparent;color:inherit;font:inherit}
-  .auth__email button{min-height:44px;border:0;border-radius:10px;background:var(--color-highlight);color:#1c1a18;font:inherit;font-weight:650;cursor:pointer}
+  .auth__email input{height:44px;padding:0 14px;border:1px solid var(--color-border-strong);border-radius:10px;background:var(--color-bg);color:var(--color-text);font:inherit}
+  .auth__email button{min-height:44px;border:0;border-radius:10px;background:var(--color-highlight);color:var(--color-on-highlight);font:inherit;font-weight:650;cursor:pointer}
   .auth__email button:disabled{opacity:.6}
   .auth__status{margin:0;font-size:13.5px}
   .auth__status:empty{display:none}
-  .auth__legal{margin:0;font-size:12px;opacity:.65;text-align:center}
+  .auth__legal{margin:0;font-size:12px;color:var(--color-text-secondary);text-align:center}
   .auth__legal a{color:inherit;position:relative}
   .auth__legal a::after{content:"";position:absolute;inset:-14px -4px}
-  .auth__sub{margin:0;font-size:14px;line-height:1.55;opacity:.75}
-  .auth__passkey{margin:0;font-size:12.5px;line-height:1.5;opacity:.65}
+  .auth__sub{margin:0;font-size:14px;line-height:1.55;color:var(--color-text-secondary)}
+  .auth__passkey{margin:0;font-size:12.5px;line-height:1.5;color:var(--color-text-secondary)}
   @media(max-width:640px){
     .auth{padding:8px 12px 16px}
     .auth__cover{height:72px}

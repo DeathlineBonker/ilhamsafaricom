@@ -174,15 +174,53 @@ const wordmarkLength = [...siteTitle].length;
 		<Font cssVariable="--font-body" preload />
 		<Font cssVariable="--font-display" preload={[{ style: "normal" }]} />
 		<script is:inline>
-			// Apply an explicit theme choice immediately to prevent flash.
-			// With no cookie, color-scheme: light dark follows the OS.
+			// O2: ONE theme owner. This inline script is the only code
+			// that reads/writes the theme cookie or the html class:
+			// apply() runs before paint (no flash), again on
+			// astro:after-swap + astro:page-load (ClientRouter swaps
+			// <html> and drops the class — the old second owner in a
+			// body script never re-ran, so the theme reverted to the
+			// OS after navigation), and the toggle button reaches the
+			// same apply() through one delegated click listener, so
+			// swapped-in toggles work with no re-wiring. No cookie =
+			// color-scheme: light dark follows the OS.
 			(function () {
-				var c = document.cookie;
-				var i = c.indexOf("theme=");
-				var theme = i >= 0 ? c.slice(i + 6).split(";")[0] : null;
-				if (theme === "dark" || theme === "light") {
-					document.documentElement.classList.add(theme);
+				if (window.__sdqTheme) { window.__sdqTheme.apply(); return; }
+				function readTheme() {
+					var m = document.cookie.match(/(?:^|;\s*)theme=(dark|light)(?:;|$)/);
+					return m ? m[1] : null;
 				}
+				function effectiveDark() {
+					var root = document.documentElement;
+					if (root.classList.contains("dark")) return true;
+					if (root.classList.contains("light")) return false;
+					return window.matchMedia("(prefers-color-scheme: dark)").matches;
+				}
+				function apply(next) {
+					if (next === "dark" || next === "light") {
+						var secure = location.protocol === "https:" ? "; Secure" : "";
+						document.cookie =
+							"theme=" + next + "; path=/; max-age=31536000; SameSite=Lax" + secure;
+					}
+					var theme = readTheme();
+					var root = document.documentElement;
+					root.classList.remove("light", "dark");
+					if (theme) root.classList.add(theme);
+					var dark = effectiveDark();
+					document.querySelectorAll(".theme-toggle").forEach(function (b) {
+						b.setAttribute("aria-label",
+							dark ? "Switch to light mode" : "Switch to dark mode");
+					});
+				}
+				window.__sdqTheme = { apply: apply };
+				document.addEventListener("DOMContentLoaded", function () { apply(); });
+				document.addEventListener("astro:after-swap", function () { apply(); });
+				document.addEventListener("astro:page-load", function () { apply(); });
+				document.addEventListener("click", function (e) {
+					if (e.target.closest && e.target.closest(".theme-toggle"))
+						apply(effectiveDark() ? "light" : "dark");
+				});
+				apply();
 			})();
 		</script>
 	</head>
@@ -401,31 +439,6 @@ const wordmarkLength = [...siteTitle].length;
 		)}
 
 		<EmDashBodyEnd page={pageCtx} />
-
-		<script>
-			// Theme toggle: one button, light <-> dark (system until first tap)
-			const THEME_REGEX = /theme=([^;]+)/;
-			const root = document.documentElement;
-			const toggles = document.querySelectorAll<HTMLButtonElement>(".theme-toggle");
-			function effectiveDark() {
-				if (root.classList.contains("dark")) return true;
-				if (root.classList.contains("light")) return false;
-				return window.matchMedia("(prefers-color-scheme: dark)").matches;
-			}
-			function syncToggle() {
-				const dark = effectiveDark();
-				toggles.forEach((b) => b.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode"));
-			}
-			toggles.forEach((b) => b.addEventListener("click", () => {
-				const next = effectiveDark() ? "light" : "dark";
-				const secure = location.protocol === "https:" ? "; Secure" : "";
-				document.cookie = `theme=${next}; path=/; max-age=31536000; SameSite=Lax${secure}`;
-				root.classList.remove("light", "dark");
-				root.classList.add(next);
-				syncToggle();
-			}));
-			syncToggle();
-		</script>
 
 		<script>
 			import { pushEscape } from "../../plugins/community/src/escape-stack";

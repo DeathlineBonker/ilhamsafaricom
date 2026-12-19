@@ -73,6 +73,11 @@ import { COMMUNITY_PATH } from "./constants";
 
 export interface Wysiwyg {
   command(id: SlashCommandId): void;
+  /** Upload + insert files picked outside the editor. Attach buttons
+   *  open their picker synchronously in the click (user activation
+   *  intact, O2) and hand the chosen files here once the editor is
+   *  ready — the upload path stays the one uploadAndInsert below. */
+  insertFiles(files: File[]): void;
   /** The TipTap instance, for skins that render their own toolbar
    *  (LessonEditor). Content/draft/upload stay core-owned. */
   editor: Editor;
@@ -448,7 +453,7 @@ function injectStyles() {
 .wys__bar button{min-width:44px;min-height:44px;border:0;border-radius:10px;background:none;color:inherit;font:inherit;font-size:18px;cursor:pointer;opacity:.65;display:grid;place-items:center}
 .wys__bar button:hover,.wys__bar button:focus-visible{opacity:1;background:color-mix(in srgb,currentColor 8%,transparent)}
 .wys__hint{font-size:12.5px;opacity:.55;margin:0;flex:1;min-width:0}
-.wys__menu{position:fixed;z-index:80;width:min(320px,calc(100vw - 16px));max-height:min(340px,60dvh);overflow-y:auto;overscroll-behavior:contain;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:14px;background:var(--color-bg,#fbf9f5);color:var(--color-text,inherit);box-shadow:0 16px 40px rgba(20,18,16,.22);padding:6px;box-sizing:border-box}
+.wys__menu{position:fixed;margin:0;inset:auto;z-index:80;width:min(320px,calc(100vw - 16px));max-height:min(340px,60dvh);overflow-y:auto;overscroll-behavior:contain;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:14px;background:var(--color-bg,#fbf9f5);color:var(--color-text,inherit);box-shadow:0 16px 40px rgba(20,18,16,.22);padding:6px;box-sizing:border-box}
 .wys__group{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.5;padding:8px 10px 4px}
 .wys__opt{display:flex;gap:10px;align-items:center;width:100%;text-align:left;padding:8px 10px;min-height:44px;border:0;border-radius:9px;background:none;color:inherit;font:inherit;cursor:pointer;box-sizing:border-box}
 .wys__opt.is-active{background:color-mix(in srgb,currentColor 9%,transparent)}
@@ -458,7 +463,7 @@ function injectStyles() {
 .wys__opt b{display:block;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wys__opt small{display:block;opacity:.6;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wys__empty{padding:12px 10px;font-size:13.5px;opacity:.65}
-.wys__panel{position:fixed;z-index:90;width:min(360px,calc(100vw - 16px));border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:14px;background:var(--color-bg,#fbf9f5);color:var(--color-text,inherit);box-shadow:0 16px 40px rgba(20,18,16,.22);padding:14px;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain}
+.wys__panel{position:fixed;margin:0;inset:auto;z-index:90;width:min(360px,calc(100vw - 16px));border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:14px;background:var(--color-bg,#fbf9f5);color:var(--color-text,inherit);box-shadow:0 16px 40px rgba(20,18,16,.22);padding:14px;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain}
 .wys__panel h3{margin:0 0 10px;font-size:14.5px}
 .wys__panel form{display:flex;flex-direction:column;gap:8px}
 .wys__panel input{width:100%;box-sizing:border-box;padding:11px 12px;min-height:44px;border-radius:9px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);background:transparent;color:inherit;font:inherit;font-size:16px}
@@ -695,6 +700,25 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
       return root.getBoundingClientRect();
     }
   };
+  // O2: editor panel + slash/mention listbox ride the same top
+  // layer as overlay.ts menus (popover="manual": we own dismiss +
+  // Escape order) with Floating UI position — a fixed element
+  // inside the modal dialog clipped to the dialog box and used
+  // dialog-relative coordinates. No Popover API: same element,
+  // same position math, appended to the dialog container instead.
+  type PopoverEl = HTMLElement & {
+    showPopover?: () => void; hidePopover?: () => void;
+  };
+  const showTopLayer = (el: HTMLElement): boolean => {
+    const pop = el as PopoverEl;
+    if (typeof pop.showPopover !== "function") return false;
+    el.setAttribute("popover", "manual");
+    try { pop.showPopover(); return true; }
+    catch { el.removeAttribute("popover"); return false; }
+  };
+  const hideTopLayer = (el: HTMLElement) => {
+    try { (el as PopoverEl).hidePopover?.(); } catch { /* already hidden */ }
+  };
   const closePanel = (restoreFocus = true, saved?: { from: number; to: number }) => {
     if (!panelCleanup) return;
     const cleanup = panelCleanup;
@@ -727,7 +751,10 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
     heading.textContent = spec.title;
     panel.appendChild(heading);
     spec.build(panel, (restore = true) => closePanel(restore, saved));
-    container.appendChild(panel);
+    // Top layer first (body host, viewport coordinates); the dialog
+    // container is only the no-Popover fallback host.
+    document.body.appendChild(panel);
+    if (!showTopLayer(panel)) container.appendChild(panel);
     const anchorRect = spec.anchor ?? selectionRect;
     const virtual: VirtualElement = {
       getBoundingClientRect: anchorRect,
@@ -772,6 +799,7 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
     panelCleanup = () => {
       stopAuto();
       document.removeEventListener("mousedown", onOutside, true);
+      hideTopLayer(panel);
       panel.remove();
     };
     const firstField = panel.querySelector("input");
@@ -1144,6 +1172,7 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
         el.setAttribute("aria-label", opts.label);
         paint(props.loading);
         unmount = props.mount(el);
+        showTopLayer(el);
         menuOpen++;
       },
       onUpdate: (props: SuggestionProps<T, T>) => {
@@ -1168,6 +1197,7 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
         return false;
       },
       onExit: () => {
+        if (el) hideTopLayer(el);
         unmount?.();
         unmount = null;
         el = null;
@@ -1544,8 +1574,10 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
   };
   const api: Wysiwyg = {
     command: (id) => runCommand(id),
+    insertFiles: (files) => { if (files.length) void uploadAndInsert(files); },
     editor,
     destroy: () => {
+      closePanel(false);
       editor.destroy();
       delete (root as unknown as { _wys?: Wysiwyg })._wys;
     },
