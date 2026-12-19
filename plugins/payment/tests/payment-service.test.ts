@@ -842,3 +842,58 @@ describe("Stage 3 kabari owner (LT-11)", () => {
     configurePaymentCore({ db, media, alertEmails: ["ops@example.com"] });
   });
 });
+
+describe("alert buyer exclusion + order email final total", () => {
+  test("unselected: no order email; select method: one email, final total", async () => {
+    configurePaymentCore({ db, media, origin: "https://shop.example", alertEmails: ["ops@example.com"] });
+    const created: any = await createOrder({
+      seller: "ticket-shop",
+      product: { ref: "event-2", title: "Workshop 2", amount: 149000 },
+      buyer: { email: "late@example.com", name: "Late" },
+      dedupeKey: "late@example.com:event-2",
+    } as any);
+    expect(created.order.method).toBe("unselected");
+    let emails: any[] = await listOrderCashierEmails(created.orderId);
+    expect(emails.filter((e) => e.kind === "order-created")).toHaveLength(0);
+    const sel = await handlePaymentRequest(new Request("https://shop.example/api/payment", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "select-method", order_id: created.orderId,
+        guest_token: created.guestToken, method: "bank-transfer" }),
+    }));
+    expect(sel.status).toBe(200);
+    const row = await getOrder(created.orderId);
+    expect(row!.total).toBeGreaterThan(149000);
+    emails = await listOrderCashierEmails(created.orderId);
+    const createdMails = emails.filter((e) => e.kind === "order-created");
+    expect(createdMails).toHaveLength(1);
+    expect(createdMails[0].text).toContain(formatIdr(row!.total));
+    expect(createdMails[0].text).not.toContain("Rp149.000.");
+  });
+  test("buyer who is staff gets no alert for own order; other staff does", async () => {
+    registerSeller("staff-buyer-shop", {
+      onPaid: async () => {},
+      resolveAlertEmails: async () => ["staffbuyer@example.com", "otherstaff@example.com"],
+    });
+    configurePaymentCore({ db, media, origin: "https://shop.example", alertEmails: [] });
+    const created: any = await createOrder({
+      seller: "staff-buyer-shop",
+      product: { ref: "p9", title: "StaffBuy", amount: 50000 },
+      buyer: { email: "staffbuyer@example.com", name: "Staff Buyer" },
+      dedupeKey: "staffbuyer-1", preselectMethod: "manual-bank",
+    } as any);
+    const up = await handlePaymentRequest(new Request("https://shop.example/api/payment", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "upload-proof", order_id: created.orderId,
+        guest_token: created.guestToken,
+        proof_base64: Buffer.from(PNG).toString("base64"), content_type: "image/png" }),
+    }));
+    expect(up.status).toBe(200);
+    await adminMarkPaid(created.orderId, "owner");
+    const emails: any[] = await listOrderCashierEmails(created.orderId);
+    for (const kind of ["proof-alert", "paid-alert"]) {
+      const alerts = emails.filter((e) => e.kind === kind);
+      expect(alerts.map((e) => e.recipient)).toEqual(["otherstaff@example.com"]);
+    }
+    configurePaymentCore({ db, media, alertEmails: ["ops@example.com"] });
+  });
+});

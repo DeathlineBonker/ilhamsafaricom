@@ -505,16 +505,17 @@ async function cashierPayUrl(order: Order, guestToken?: string): Promise<string>
   const path = payPath(order.id) + (guestToken ? `?t=${encodeURIComponent(guestToken)}` : "");
   return origin ? `${origin.replace(/\/$/, "")}${path}` : path;
 }
-async function alertRecipients(seller = ""): Promise<string[]> {
+async function alertRecipients(seller = "", excludeEmail = ""): Promise<string[]> {
   const raw = coreDeps.alertEmails
     ?? (await paymentSettings().catch(() => null))?.alertEmails ?? "";
   const list = Array.isArray(raw) ? raw : String(raw).split(",");
-  const configured = [...new Set(list.map((e) => e.trim().toLowerCase()).filter((e) => e.includes("@")))];
+  const buyer = excludeEmail.trim().toLowerCase();
+  const configured = [...new Set(list.map((e) => e.trim().toLowerCase()).filter((e) => e.includes("@") && e !== buyer))];
   if (configured.length) return configured;
   // Stage 3 fallback (LT-11): empty setting must never mean silence —
   // ask the seller who can mark paid (owner/staff).
   const fallback = seller ? await resolveSellerAlertEmails(seller) : [];
-  return [...new Set(fallback.map((e) => e.trim().toLowerCase()).filter((e) => e.includes("@")))];
+  return [...new Set(fallback.map((e) => e.trim().toLowerCase()).filter((e) => e.includes("@") && e !== buyer))];
 }
 async function enqueueCashier(
   db: any, kind: CashierEmailKind, order: Order,
@@ -530,7 +531,7 @@ async function enqueueCashier(
         if (!origin) origin = (await paymentSettings().catch(() => null))?.siteOrigin ?? "";
         payUrl = origin ? `${origin.replace(/\/$/, "")}${deskPath}` : deskPath;
       }
-      for (const recipient of await alertRecipients(order.source_plugin))
+      for (const recipient of await alertRecipients(order.source_plugin, order.email ?? ""))
         await enqueueCashierEmail(db, { kind, order, recipient, payUrl, dedupeSuffix: opts.dedupeSuffix });
     } else if (order.email) {
       await enqueueCashierEmail(db, {
@@ -671,7 +672,7 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
       // Plain token cannot be recovered from its hash: rotate so the
       // caller/buyer always get a working pay link, and re-email it.
       reused.guest_token = await issueGuestToken(db, reused);
-      await enqueueCashier(db, "order-created", reused, {
+      if (reused.method !== "unselected") await enqueueCashier(db, "order-created", reused, {
         guestToken: reused.guest_token,
         dedupeSuffix: (await hashGuestToken(reused.guest_token)).slice(0, 12),
       });
@@ -739,7 +740,7 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
     await logPaymentAudit(db, order, buyer.userId ?? "guest", "order.created",
       `${snapshot.sourcePlugin}:${snapshot.productRef}`);
     order.guest_token = await issueGuestToken(db, order);
-    await enqueueCashier(db, "order-created", order, { guestToken: order.guest_token });
+    if (method !== "unselected") await enqueueCashier(db, "order-created", order, { guestToken: order.guest_token });
     return order;
   }
   throw new Error("Could not allocate a unique payment amount. Try again shortly.");
@@ -821,7 +822,13 @@ export async function selectOrderMethod(
       "order.method-selected", `${method} provider ${order.provider} -> ${provider}`);
   }
   void origin; void buyerName; // hosted redirect params: dormant in GW0
-  return { order: (await getOrder(id))!, redirect: null };
+  const finalOrder = (await getOrder(id))!;
+  // Order email only once the total is final: an unselected order
+  // has code 0, so emailing at creation quoted the wrong total.
+  // Dedupe (kind:order:recipient) makes re-selection a no-op.
+  if (order.method === "unselected")
+    await enqueueCashier(db, "order-created", finalOrder, { guestToken: auth.guestToken ?? undefined });
+  return { order: finalOrder, redirect: null };
 }
 
 export async function getOrder(id: string): Promise<Order | null> {

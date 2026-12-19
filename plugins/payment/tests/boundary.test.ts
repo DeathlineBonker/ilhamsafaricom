@@ -295,4 +295,13 @@ describe("rebuild copy/layout guard (LT-09, contract §2.2/§3)", () => {
     expect(created.text).toContain("Pay before");
     expect(created.text).toContain("https://x.test/pay/o1?t=tok");
   });
+
+  test("order email only at final total; alert never to buyer", () => {
+    const orders = src("plugins/payment/src/orders.ts");
+    expect(orders).toContain('if (method !== "unselected") await enqueueCashier(db, "order-created"');
+    expect(orders).toContain('if (reused.method !== "unselected")');
+    expect(orders).toContain('if (order.method === "unselected")');
+    expect(orders).toContain("alertRecipients(order.source_plugin, order.email");
+    expect(orders).toContain("e !== buyer");
+  });
 });
