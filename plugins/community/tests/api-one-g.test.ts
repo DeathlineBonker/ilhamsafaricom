@@ -118,6 +118,7 @@ describe("inventory: fetch/CSRF/locals.user only in declared owners", () => {
       "plugins/community/src/tab-nav.ts": 1, // LT-17 tab HTML warm/loader
       "src/components/community/CommentThread.astro": 1, // comment partial
       "plugins/email-inbox/src/admin.tsx": 1, // EmDash admin host door, outside G §4
+      "src/worker.ts": 1, // www->apex 301 handler declaration, not a raw fetch call
     };
     const offenders: string[] = [];
     for (const f of files) {

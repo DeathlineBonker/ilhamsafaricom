@@ -5,9 +5,11 @@ import { readFileSync } from "node:fs";
 /**
  * Environment parity guard (docs/environment-manifest.md): staging and
  * production are the same system. The only allowed differences are the
- * manifest §4 list — worker name, custom domain, BETTER_AUTH_URL
- * hostname, resource names/IDs, secret values, production
- * workers_dev:false. This test reads wrangler.jsonc + both workflows
+ * manifest §4 list — worker name, custom domain (production also
+ * declares the www alias route, 301 to apex in src/worker.ts),
+ * BETTER_AUTH_URL hostname, resource names/IDs, secret values,
+ * production workers_dev:false. This test reads wrangler.jsonc +
+ * both workflows
  * and goes red on any other difference, on a missing required secret
  * in a workflow, or on a workflow that skips empty secrets silently.
  */
@@ -45,10 +47,13 @@ const REQUIRED_SECRETS = [
 function normalize(env: any): any {
 	const clone = JSON.parse(JSON.stringify(env));
 	delete clone.name;
-	clone.routes = (clone.routes ?? []).map((r: any) => ({
-		...r,
-		pattern: "<hostname>",
-	}));
+	// Routes: the canonical hostname is a declared difference. The
+	// production www alias is also declared (manifest §4) — drop it
+	// here only after the route-shape test below has pinned it, so it
+	// can neither appear nor vanish silently.
+	clone.routes = (clone.routes ?? [])
+		.filter((r: any) => !r.pattern.startsWith("www."))
+		.map((r: any) => ({ ...r, pattern: "<hostname>" }));
 	if (clone.vars?.BETTER_AUTH_URL) clone.vars.BETTER_AUTH_URL = "<url>";
 	for (const db of clone.d1_databases ?? []) {
 		db.database_name = "<db>";
@@ -72,6 +77,15 @@ describe("environment parity (manifest)", () => {
 			expect(route).toBeTruthy();
 			expect(env.vars.BETTER_AUTH_URL).toBe(`https://${route.pattern}`);
 		}
+	});
+
+	test("route shape: production apex + www alias, staging one route", () => {
+		const prod = production.routes.map((r: any) => r.pattern);
+		expect(prod).toEqual(["ilhamsafari.com", "www.ilhamsafari.com"]);
+		// Apex first: it is the canonical hostname (BETTER_AUTH_URL).
+		expect(production.vars.BETTER_AUTH_URL).toBe(`https://${prod[0]}`);
+		expect(staging.routes).toHaveLength(1);
+		expect(staging.routes[0].pattern.startsWith("www.")).toBe(false);
 	});
 
 	test("env blocks identical outside manifest-allowed differences", () => {
