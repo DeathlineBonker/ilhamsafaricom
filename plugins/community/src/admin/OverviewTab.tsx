@@ -8,7 +8,7 @@ import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import { postPath } from "../constants";
 import { renderBodyHtml, renderExcerptHtml } from "../portable";
 import type { AdminLogEntry, OverviewStats } from "../rules";
-import { Badge, EditorWindow, EmptyState, Row, SectionHeader, tierVariant, useConfirm, Skeleton } from "./ui";
+import { Badge, Disclosure, Row, SectionHeader, SidePanel, tierVariant, useConfirm, Skeleton } from "./ui";
 
 interface QueueItem {
   kind: "post" | "comment";
@@ -253,10 +253,9 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
     <>
       {confirmDialog}
       {error && <p className="cm-error">{error}</p>}
-      {!moderatorOnly && <EmailHealthPanel notify={notify} />}
       <div className="cm-card">
         <SectionHeader title={<>Moderation queue{queue ? <span className="cm-muted"> ({queue.total})</span> : ""}</>} />
-        {queue && queue.total === 0 && <EmptyState>Nothing waiting.</EmptyState>}
+        {queue && queue.total === 0 && <p className="cm-empty cm-empty--compact">Nothing waiting.</p>}
         {queue && queue.items.length > 0 && (
           <>
             <div className="cm-bulkbar">
@@ -305,14 +304,10 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
                   meta={<>
                     {item.author_name || "Member"} · {dateTime(item.created_at)}
                     {item.kind === "comment" && <> on “{item.post_title}”</>}
-                    {item.excerpt && item.excerpt !== item.title && <> — <span className="rich-body" dangerouslySetInnerHTML={{ __html: renderExcerptHtml(item.excerpt, item.excerpt_pt, 240, { mentionNames: item.mention_names }) }} /></>}
-                    {item.reports.length > 0 && <> · Reports: {item.reports.map((r) => `${r.reason} (${r.reporter_name || "member"})`).join(", ")}</>}
-                    {item.author_history && <> · History: {item.author_history.posts_published} posts, {item.author_history.comments_published} comments, {item.author_history.posts_hidden + item.author_history.comments_hidden} hidden, {item.author_history.reports_received} reports, {item.author_history.warnings} warnings{item.author_history.trusted ? ", trusted" : `, ${item.author_history.approved_count}/3 approvals`}</>}
-                    {" · "}
-                    <a href={postPath(item.post_id)} target="_blank" rel="noreferrer"
-                      onClick={(e) => e.stopPropagation()}>View post ↗</a>
                   </>}
                   actions={<>
+                    <button type="button" className="cm-ghost" disabled={busy}
+                      onClick={(e) => { e.stopPropagation(); setFocusIdx(idx); setReviewing(item); }}>Review</button>
                     <button type="button" className="cm-ghost" disabled={busy}
                       onClick={(e) => { e.stopPropagation(); void moderate("approve", item.kind, item.id); }}>{item.status === "published" ? "Keep" : "Approve"}</button>
                     {item.report_count > 0 && item.status === "published" && (
@@ -359,8 +354,8 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
         <p className="cm-muted" style={{ marginTop: 14 }}>
           Visibility: <strong>{stats.visibility === "private" ? "Private" : "Public"}</strong>
           {" — "}{stats.visibility === "private"
-            ? "only active members can see inside; search engines are blocked."
-            : "anyone can read the feed and About; both are indexable."}{" "}
+            ? "only active members can see inside."
+            : "anyone can read the feed and About."}{" "}
           <button type="button" className="cm-ghost" onClick={() => onNavigate?.("settings")}>Settings</button>
         </p>
       </div>}
@@ -368,7 +363,10 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
       {(queue?.signals?.length ?? 0) > 0 && (
         <div className="cm-card">
           <SectionHeader title={<>Identity review<span className="cm-muted"> ({queue!.signals!.length})</span></>} />
-          <p className="cm-muted">Ban-evasion signals (hashed email/IP match, join velocity). These members are not banned — their posts/comments hold until you dismiss. Ban from Members if the evidence convinces you.</p>
+          <p className="cm-muted">Ban-evasion signals — these members are not banned, but their content holds until you dismiss.</p>
+          <Disclosure title="How it works">
+            <p className="cm-muted">Signals come from hashed email/IP matches and join velocity. Ban from Members if the evidence convinces you.</p>
+          </Disclosure>
           {queue!.signals!.map((sig) => (
             <Row key={sig.id}
               title={sig.author_name || "Member"}
@@ -394,7 +392,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
 
       <div className="cm-card">
         <SectionHeader title={<>Hidden content{hidden ? <span className="cm-muted"> ({hidden.total})</span> : ""}</>} />
-        {hidden && hidden.total === 0 && <EmptyState>Nothing hidden.</EmptyState>}
+        {hidden && hidden.total === 0 && <p className="cm-empty cm-empty--compact">Nothing hidden.</p>}
         {(hiddenShowAll ? hidden?.items : hidden?.items.slice(0, 5))?.map((item) => (
           <Row key={`${item.kind}:${item.id}`} title={item.title || "(untitled)"}
             badges={<><Badge variant="muted">{item.kind}</Badge>
@@ -423,7 +421,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
       </div>
 
       {reviewing && (
-        <EditorWindow
+        <SidePanel
           title={reviewing.kind === "post" ? "Review post" : "Review comment"}
           onClose={() => setReviewing(null)}
           footer={<>
@@ -472,12 +470,12 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
               View post in community ↗
             </a>
           </p>
-        </EditorWindow>
+        </SidePanel>
       )}
 
       {stats && <div className="cm-card">
         <SectionHeader title="Recent members" />
-        {stats.recent_members.length === 0 && <EmptyState>No members yet.</EmptyState>}
+        {stats.recent_members.length === 0 && <p className="cm-empty cm-empty--compact">No members yet.</p>}
         {stats.recent_members.map((m) => (
           <Row
             key={m.user_id}
@@ -490,9 +488,12 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
       </div>}
 
       {!moderatorOnly && (
+        <Disclosure title="System" hint="Email health, reviews, storage, admin actions">
+          <EmailHealthPanel notify={notify} />
+      {!moderatorOnly && (
         <div className="cm-card">
           <SectionHeader title={<>Member reviews{reviews.length > 0 && <span className="cm-muted"> ({reviews.length})</span>}</>} />
-          {reviews.length === 0 && <EmptyState>No reviews yet.</EmptyState>}
+          {reviews.length === 0 && <p className="cm-empty cm-empty--compact">No reviews yet.</p>}
           {reviews.map((r) => (
             <Row key={r.id}
               title={<>{"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)} {r.author_name || "Member"}</>}
@@ -548,7 +549,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
               <option value="moderator.">Moderator assignments</option>
             </select>
           </div>
-          {log && log.entries.length === 0 && <EmptyState>No admin actions recorded.</EmptyState>}
+          {log && log.entries.length === 0 && <p className="cm-empty cm-empty--compact">No admin actions recorded.</p>}
           {log?.entries.map((entry, i) => (
             <Row
               key={i}
@@ -566,6 +567,8 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
             </p>
           )}
         </div>
+      )}
+        </Disclosure>
       )}
     </>
   );

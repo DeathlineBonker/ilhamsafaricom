@@ -220,3 +220,12 @@ describe("Manage lega: sidebar stays, width has one owner", () => {
     expect(overview).toContain("loadHidden(hidden.page + 1)");
   });
 });
+
+describe("manage focused responsive", () => {
+  test("side panel + sticky save + disclosure targets", () => {
+    expect(styles).toContain(".cm-sticky-save");
+    expect(styles).toContain(".cm-disclosure-head");
+    expect(styles).toContain("prefers-reduced-motion");
+    expect(styles).toContain("--cm-anim:200ms");
+  });
+});

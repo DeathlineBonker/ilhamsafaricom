@@ -217,3 +217,15 @@ describe("slice 2 responsive ownership", () => {
     expect(styles).toContain("@media(max-width:1024px){\n.cm-root .cm-table-wrap:has(.cm-members-table)");
   });
 });
+
+describe("side panel geometry (Manage focused)", () => {
+  test("desktop right panel in dialog CSS, reduced motion, one owner", () => {
+    const dlg = readFileSync(new URL("../src/dialog.ts", import.meta.url), "utf8");
+    expect(dlg).toContain("dialog.cm-window.cm-side-panel");
+    expect(dlg).toContain("width:min(560px,100dvw)");
+    expect(dlg).toContain("prefers-reduced-motion");
+    const ui = readFileSync(new URL("../src/admin/ui.tsx", import.meta.url), "utf8");
+    expect(ui).toContain("cm-window cm-work cm-side-panel");
+    expect(ui).not.toContain("showModal");
+  });
+});

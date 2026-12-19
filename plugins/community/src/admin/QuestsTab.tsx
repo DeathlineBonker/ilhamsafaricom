@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { call } from "./api";
 import { WysiwygField } from "./WysiwygField";
-import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
+import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, SidePanel, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 import { TIER_LABELS, tierSlotForGate, type QuestRow, type SubmissionRow } from "../rules";
 import { renderBodyHtml } from "../portable";
 
@@ -29,6 +29,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
   const [queue, setQueue] = useState<SubmissionRow[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [reviewingId, setReviewingId] = useState("");
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -104,6 +105,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
       notify(decision === "approved"
         ? `Approved — +${sub.quest_points} points to ${sub.display_name || "member"}`
         : "Sent back for more work");
+      setReviewingId("");
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Review failed");
@@ -139,26 +141,53 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
       <SectionHeader title={`Review queue (${queue.length})`} />
       {queue.length === 0 && <EmptyState>Nothing waiting for review.</EmptyState>}
       {queue.map((sub) => (
-        <div key={sub.id} className="cm-review">
-          <p className="cm-review-head">
-            <strong>{sub.display_name || "Member"}</strong> · {sub.quest_title} · +{sub.quest_points} pts
-          </p>
-          {sub.body && <div className="cm-review-body rich-body" dangerouslySetInnerHTML={{ __html: renderBodyHtml(sub.body, sub.body_pt, { mentionNames: (sub as { mention_names?: Record<string, string | null> }).mention_names }) }} />}
-          {sub.link_url && (
-            <p><a href={sub.link_url} target="_blank" rel="noreferrer">{sub.link_url} ↗</a></p>
-          )}
-          <div className="cm-field-row">
-            <input placeholder="Note to member (optional)" maxLength={500}
-              value={notes[sub.id] ?? ""}
-              onChange={(e) => setNotes((n) => ({ ...n, [sub.id]: e.target.value }))} />
-            <button type="button" disabled={busy} onClick={() => void review(sub, "approved")}>
-              Approve +{sub.quest_points}
+        <Row key={sub.id} onClick={() => setReviewingId(sub.id)}
+          title={sub.quest_title}
+          badges={<>
+            <Badge variant="gold">Waiting review</Badge>
+            <Badge>+{sub.quest_points} pts</Badge>
+          </>}
+          meta={sub.display_name || "Member"}
+          actions={
+            <button type="button" className="cm-ghost"
+              onClick={(e) => { e.stopPropagation(); setReviewingId(sub.id); }}>
+              Review
             </button>
-            <button type="button" className="cm-ghost" disabled={busy}
-              onClick={() => void review(sub, "rejected")}>Send back</button>
-          </div>
-        </div>
+          } />
       ))}
+
+      {(() => {
+        const sub = queue.find((q) => q.id === reviewingId);
+        if (!sub) return null;
+        return (
+          <SidePanel key={sub.id} title={sub.quest_title}
+            onClose={() => setReviewingId("")}
+            footer={<>
+              <button type="button" className="cm-ghost" disabled={busy}
+                onClick={() => void review(sub, "rejected")}>Send back</button>
+              <button type="button" disabled={busy} onClick={() => void review(sub, "approved")}>
+                Approve +{sub.quest_points}
+              </button>
+            </>}>
+            <p>
+              <strong>{sub.display_name || "Member"}</strong>{" "}
+              <Badge>+{sub.quest_points} pts</Badge>
+            </p>
+            {sub.body && <div className="cm-review-body rich-body" dangerouslySetInnerHTML={{ __html: renderBodyHtml(sub.body, sub.body_pt, { mentionNames: (sub as { mention_names?: Record<string, string | null> }).mention_names }) }} />}
+            {sub.link_url && (
+              <p><a href={sub.link_url} target="_blank" rel="noreferrer">{sub.link_url} ↗</a></p>
+            )}
+            {!sub.body && !sub.link_url && <EmptyState>No submission content.</EmptyState>}
+            <div className="cm-field">
+              <label>Note to member (optional)</label>
+              <input placeholder="Note to member (optional)" maxLength={500}
+                value={notes[sub.id] ?? ""}
+                onChange={(e) => setNotes((n) => ({ ...n, [sub.id]: e.target.value }))} />
+            </div>
+            {error && <p className="cm-error">{error}</p>}
+          </SidePanel>
+        );
+      })()}
 
       {draft && (
         <EditorWindow title={draft.id ? draft.title || "Edit quest" : "New quest"}

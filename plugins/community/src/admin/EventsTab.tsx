@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { call } from "./api";
 import { WysiwygField } from "./WysiwygField";
 import { MediaPicker } from "./MediaPicker";
-import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
+import { Badge, Disclosure, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
 import { TIER_LABELS, tierSlotForGate, type EventRow } from "../rules";
 
 const TIMEZONES = ["Asia/Jakarta", "Asia/Makassar", "Asia/Kuala_Lumpur", "Asia/Makassar", "Asia/Jayapura", "UTC", "Asia/Tokyo", "Europe/London", "America/New_York", "America/Los_Angeles"];
@@ -199,46 +199,55 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
               <input type="datetime-local" value={draft.ends}
                 onChange={(e) => edit({ ends: e.target.value })} />
             </div>
-            <div className="cm-field">
-              <label>Timezone</label>
-              <select value={draft.timezone} onChange={(e) => edit({ timezone: e.target.value })}>
-                {TIMEZONES.map((tz) => <option key={tz} value={tz}>{tz}</option>)}
-              </select>
-            </div>
-            <div className="cm-field">
-              <label>Audience</label>
-              <select value={draft.gate_tier} disabled={!isOwner} title={!isOwner ? "Access gates are owner-only" : undefined}
-                onChange={(e) => edit({ gate_tier: e.target.value })}>
-                <option value="free">Free (visitor)</option>
-                <option value="member">Members (Standard+)</option>
-                <option value="premium">Premium</option>
-                <option value="vip">VIP</option>
-              </select>
-            </div>
-            <div className="cm-field">
-              <label>Minimum level</label>
-              <select value={draft.gate_level} disabled={!isOwner} title={!isOwner ? "Access gates are owner-only" : undefined}
-                onChange={(e) => edit({ gate_level: Number(e.target.value) })}>
-                {Array.from({ length: 10 }, (_, i) => (
-                  <option key={i} value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>
-                ))}
-              </select>
-            </div>
-            <div className="cm-field">
-              <label>Participant quota (0 = unlimited)</label>
-              <input type="number" min={0} max={100000} step={1} inputMode="numeric" value={draft.capacity}
-                onChange={(e) => edit({ capacity: Math.max(0, Math.min(100000, Math.floor(Number(e.target.value) || 0))) })}
-                placeholder="0 = unlimited seats" />
-            </div>
-            <div className="cm-field">
-              <label>Location</label>
-              <input value={draft.location} maxLength={300}
-                onChange={(e) => edit({ location: e.target.value })} placeholder="Online / place" />
-            </div>
-            <div className="cm-field">
-              <label>Join link</label>
-              <input value={draft.join_url} maxLength={500} inputMode="url"
-                onChange={(e) => edit({ join_url: e.target.value })} placeholder="https://…" />
+            <div className="cm-field cm-field--wide">
+              <Disclosure key={draft.id ?? "new"} title="More options"
+                defaultOpen={draft.timezone !== "Asia/Makassar" || draft.gate_tier !== "member"
+                  || draft.gate_level > 0 || draft.capacity > 0
+                  || !!draft.location.trim() || !!draft.join_url.trim()}>
+                <div className="cm-form-grid">
+                  <div className="cm-field">
+                    <label>Timezone</label>
+                    <select value={draft.timezone} onChange={(e) => edit({ timezone: e.target.value })}>
+                      {TIMEZONES.map((tz) => <option key={tz} value={tz}>{tz}</option>)}
+                    </select>
+                  </div>
+                  <div className="cm-field">
+                    <label>Audience</label>
+                    <select value={draft.gate_tier} disabled={!isOwner} title={!isOwner ? "Access gates are owner-only" : undefined}
+                      onChange={(e) => edit({ gate_tier: e.target.value })}>
+                      <option value="free">Free (visitor)</option>
+                      <option value="member">Members (Standard+)</option>
+                      <option value="premium">Premium</option>
+                      <option value="vip">VIP</option>
+                    </select>
+                  </div>
+                  <div className="cm-field">
+                    <label>Minimum level</label>
+                    <select value={draft.gate_level} disabled={!isOwner} title={!isOwner ? "Access gates are owner-only" : undefined}
+                      onChange={(e) => edit({ gate_level: Number(e.target.value) })}>
+                      {Array.from({ length: 10 }, (_, i) => (
+                        <option key={i} value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="cm-field">
+                    <label>Participant quota (0 = unlimited)</label>
+                    <input type="number" min={0} max={100000} step={1} inputMode="numeric" value={draft.capacity}
+                      onChange={(e) => edit({ capacity: Math.max(0, Math.min(100000, Math.floor(Number(e.target.value) || 0))) })}
+                      placeholder="0 = unlimited seats" />
+                  </div>
+                  <div className="cm-field">
+                    <label>Location</label>
+                    <input value={draft.location} maxLength={300}
+                      onChange={(e) => edit({ location: e.target.value })} placeholder="Online / place" />
+                  </div>
+                  <div className="cm-field">
+                    <label>Join link</label>
+                    <input value={draft.join_url} maxLength={500} inputMode="url"
+                      onChange={(e) => edit({ join_url: e.target.value })} placeholder="https://…" />
+                  </div>
+                </div>
+              </Disclosure>
             </div>
             <div className="cm-field cm-field--wide">
               <MediaPicker label="Cover image" value={draft.cover_url}

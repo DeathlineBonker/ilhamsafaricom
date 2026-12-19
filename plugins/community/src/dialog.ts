@@ -181,4 +181,28 @@ dialog.cm-report{height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);ov
 .cm-confirm__ok{order:1}
 .cm-confirm__alt{order:2}
 .cm-confirm__cancel{order:3}
+}
+/* Manage focused: SidePanel desktop geometry — right-hand panel,
+   full height, list stays visible behind the scrim. At/below 1024
+   the cm-work rules above own it (fullscreen sheet), so this block
+   is desktop-only and never fights them. Entrance keyframes live
+   in admin/styles (cm-window-in / cm-side-panel-in on --cm-anim);
+   here is the exit + backdrop fade: transition with allow-discrete
+   keeps the dialog rendered while it fades/slides out, for as long
+   as the owner keeps it mounted (wiring unchanged). */
+@media(min-width:1025px){
+.cm-root dialog.cm-window.cm-side-panel{left:auto;right:0;top:0;bottom:auto;translate:none;margin:0;width:min(560px,100dvw);max-width:100dvw;height:var(--vvh,100dvh);min-height:0;max-height:var(--vvh,100dvh);border-radius:14px 0 0 14px}
+}
+.cm-root dialog.cm-window{transition:opacity var(--cm-anim,200ms ease-out),transform var(--cm-anim,200ms ease-out),display var(--cm-anim,200ms ease-out) allow-discrete,overlay var(--cm-anim,200ms ease-out) allow-discrete}
+.cm-root dialog.cm-window:not([open]){opacity:0;transform:translateY(8px)}
+@media(min-width:1025px){
+.cm-root dialog.cm-window.cm-side-panel:not([open]){transform:translateX(32px)}
+}
+.cm-root dialog.cm-window::backdrop{transition:opacity var(--cm-anim,200ms ease-out),display var(--cm-anim,200ms ease-out) allow-discrete,overlay var(--cm-anim,200ms ease-out) allow-discrete}
+.cm-root dialog.cm-window:not([open])::backdrop{opacity:0}
+@starting-style{
+.cm-root dialog.cm-window[open]::backdrop{opacity:0}
+}
+@media (prefers-reduced-motion:reduce){
+.cm-root dialog.cm-window,.cm-root dialog.cm-window::backdrop{transition:none}
 }`;

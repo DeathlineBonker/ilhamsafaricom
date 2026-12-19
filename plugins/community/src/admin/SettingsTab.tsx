@@ -6,7 +6,7 @@ import { MediaPicker } from "./MediaPicker";
 import { WysiwygField } from "./WysiwygField";
 import { POSTING_GATES, parseLevelConfig, validateLevelConfig, type Category, type CommunitySummary, type LevelConfig, type PostingGate } from "../rules";
 import { dryRunPreview, parseDomainList } from "../automod";
-import { Badge, EmptyState, Row, SectionHeader, useConfirm } from "./ui";
+import { Badge, Disclosure, EmptyState, Row, SectionHeader, StickySaveBar, WindowTabs, useConfirm } from "./ui";
 
 export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   notify: (msg: string) => void;
@@ -41,7 +41,6 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [gateBusy, setGateBusy] = useState("");
   // Stage 8 slice 2: owner level names/thresholds, explicit save.
   const [levels, setLevels] = useState<LevelConfig>(() => parseLevelConfig(null));
-  const [levelsBusy, setLevelsBusy] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [newCategory, setNewCategory] = useState("");
   const [busy, setBusy] = useState(false);
@@ -50,18 +49,38 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [catSearch, setCatSearch] = useState("");
   const [renaming, setRenaming] = useState("");
   const [admins, setAdmins] = useState<{user_id:string;email:string;display_name:string;is_admin?:number;is_owner?:number}[]>([]);
-  // Transfer candidates from the server's LIVE is_admin field
-  // (Kontrak D); no mirror decides this list.
+  // Transfer candidates: community admins by membership role
+  // (server's LIVE is_admin field); no mirror decides this list.
   useEffect(()=>{ void call<any>("members",{action:"list",page_size:100}).then(r=>setAdmins((r.members??[]).filter((m:any)=>m.is_admin===1))).catch(()=>{}); },[]);
   const [renameLabel, setRenameLabel] = useState("");
   const [dialog, ask] = useConfirm();
-  const dirty = !!summary && (
-    name !== summary.community.name || description !== summary.community.description || descriptionPt !== (summary.community.description_pt ?? "") ||
-    visibility !== summary.community.visibility || coverUrl !== summary.community.cover_url ||
-    joinMode !== summary.community.join_mode || quotas.standard !== (summary.community.quota_standard ?? 0) || quotas.premium !== (summary.community.quota_premium ?? 0) || quotas.vip !== (summary.community.quota_vip ?? 0) || referralEnabled !== (summary.community.referral_enabled !== 0) || referralDays !== (summary.community.referral_reward_days ?? 30) || watchedWords !== (summary.community.watched_words ?? "") || automodEnabled !== (summary.community.automod_enabled !== 0) || blockedDomains !== (summary.community.automod_blocked_domains ?? "") || holdShorteners !== (summary.community.automod_hold_shorteners !== 0) || mentionLimit !== (summary.community.automod_mention_limit ?? 5) || broadcastHours !== (summary.community.broadcast_min_interval_hours ?? 72) ||
-    postingGate !== (summary.community.posting_gate ?? "first-post") || raidMode !== (summary.community.raid_mode === 1) ||
-    JSON.stringify(levels) !== JSON.stringify(parseLevelConfig(summary.community.level_config))
-  );
+  // One group at a time; switching never drops unsaved edits (state
+  // lives here, the sticky save bar stays visible across subtabs).
+  const [subtab, setSubtab] = useState("general");
+  // Changed-field count vs the saved snapshot, for the sticky save bar.
+  const changes = !summary ? 0 : [
+    name !== summary.community.name,
+    description !== summary.community.description || descriptionPt !== (summary.community.description_pt ?? ""),
+    visibility !== summary.community.visibility,
+    coverUrl !== summary.community.cover_url,
+    joinMode !== summary.community.join_mode,
+    quotas.standard !== (summary.community.quota_standard ?? 0),
+    quotas.premium !== (summary.community.quota_premium ?? 0),
+    quotas.vip !== (summary.community.quota_vip ?? 0),
+    referralEnabled !== (summary.community.referral_enabled !== 0),
+    referralDays !== (summary.community.referral_reward_days ?? 30),
+    watchedWords !== (summary.community.watched_words ?? ""),
+    automodEnabled !== (summary.community.automod_enabled !== 0),
+    blockedDomains !== (summary.community.automod_blocked_domains ?? ""),
+    holdShorteners !== (summary.community.automod_hold_shorteners !== 0),
+    mentionLimit !== (summary.community.automod_mention_limit ?? 5),
+    broadcastHours !== (summary.community.broadcast_min_interval_hours ?? 72),
+    postingGate !== (summary.community.posting_gate ?? "first-post"),
+    raidMode !== (summary.community.raid_mode === 1),
+    ...(() => { const saved = parseLevelConfig(summary.community.level_config);
+      return levels.titles.map((t, i) => t !== saved.titles[i] || levels.thresholds[i] !== saved.thresholds[i]); })(),
+  ].filter(Boolean).length;
+  const dirty = changes > 0;
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
@@ -125,28 +144,9 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const levelsCheck = validateLevelConfig(levels);
   const levelsDirty = !!summary
     && JSON.stringify(levels) !== JSON.stringify(parseLevelConfig(summary.community.level_config));
-  const saveLevels = async () => {
-    if (!summary || levelsBusy) return;
-    if (!levelsCheck.ok) { setError(levelsCheck.error); return; }
-    setLevelsBusy(true);
-    setError("");
-    try {
-      // Saved name/description ride along so unsaved edits above are
-      // never silently persisted by this save (same rule as level gates).
-      const data = await call<CommunitySummary>("update", {
-        name: summary.community.name, description: summary.community.description,
-        description_pt: summary.community.description_pt ?? "",
-        level_config: levelsCheck.config,
-      });
-      setSummary((cur) => cur ? { ...cur, community: data.community } : cur);
-      setLevels(parseLevelConfig(data.community.level_config));
-      notify("Levels saved — names and thresholds apply everywhere now.");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not save levels.");
-    } finally { setLevelsBusy(false); }
-  };
-
+  // The ONE save for every subtab (levels included when changed).
   const save = async () => {
+    if (levelsDirty && !levelsCheck.ok) { setError(levelsCheck.error); setSubtab("levels"); return; }
     if (summary && visibility === "private" && summary.community.visibility !== "private") {
       if (!(await ask({ title: "Make the community private?", body: `Visitors will no longer read the feed; only the ${summary.member_count} members see inside. Search engines will drop the pages.`, confirmLabel: "Make private", danger: true }))) return;
     }
@@ -160,13 +160,15 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         name, description, description_pt: descriptionPt, visibility, cover_url: coverUrl,
         join_mode: joinMode, quota_standard: quotas.standard, quota_premium: quotas.premium, quota_vip: quotas.vip, referral_enabled: referralEnabled, referral_reward_days: referralDays, watched_words: watchedWords, automod_enabled: automodEnabled, automod_blocked_domains: blockedDomains, automod_hold_shorteners: holdShorteners, automod_mention_limit: mentionLimit, broadcast_min_interval_hours: broadcastHours,
         posting_gate: postingGate, raid_mode: raidMode,
+        ...(levelsDirty && levelsCheck.ok ? { level_config: levelsCheck.config } : {}),
       });
       setSummary(data as never);
+      setLevels(parseLevelConfig(data.community.level_config));
       if ((data as { pending_confirmation?: unknown }).pending_confirmation) {
         setVisibility(summary?.community.visibility ?? visibility);
         setJoinMode(summary?.community.join_mode ?? joinMode);
         notify("Confirmation email sent — visibility/joining change applies only after you confirm from your inbox.");
-      } else notify("Settings saved.");
+      } else notify(levelsDirty ? "Settings saved — levels apply everywhere now." : "Settings saved.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save.");
     } finally {
@@ -174,15 +176,34 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     }
   };
 
+  const discard = () => {
+    if (!summary) return;
+    const c = summary.community;
+    setName(c.name); setDescription(c.description); setDescriptionPt(c.description_pt ?? "");
+    setVisibility(c.visibility); setCoverUrl(c.cover_url); setJoinMode(c.join_mode);
+    setQuotas({ standard: c.quota_standard ?? 0, premium: c.quota_premium ?? 0, vip: c.quota_vip ?? 0 });
+    setReferralEnabled(c.referral_enabled !== 0); setReferralDays(c.referral_reward_days ?? 30);
+    setWatchedWords(c.watched_words ?? ""); setAutomodEnabled(c.automod_enabled !== 0);
+    setBlockedDomains(c.automod_blocked_domains ?? ""); setHoldShorteners(c.automod_hold_shorteners !== 0);
+    setMentionLimit(c.automod_mention_limit ?? 5); setBroadcastHours(c.broadcast_min_interval_hours ?? 72);
+    setPostingGate(c.posting_gate ?? "first-post"); setRaidMode(c.raid_mode === 1);
+    setLevels(parseLevelConfig(c.level_config));
+    setError("");
+  };
+
   return (
     <>
       {dialog}
+      <WindowTabs className="cm-settings-subtabs"
+        tabs={[["general", "General"], ["moderation", "Moderation"], ["levels", "Levels"], ["categories", "Categories"]]}
+        active={subtab} onChange={setSubtab} />
+      {error && <p className="cm-error">{error}</p>}
+      {subtab === "general" && (<>
       <div className="cm-card">
         <SectionHeader title={<>Community settings{dirty && <> <Badge variant="gold">Unsaved</Badge></>}</>} />
         {summary && (
           <p className="cm-muted">/community/{summary.community.slug} · slug locked at setup · {summary.member_count} members</p>
         )}
-        {error && <p className="cm-error">{error}</p>}
         <label htmlFor="cm-name">Community name</label>
         <input id="cm-name" disabled={!isOwner} value={name} maxLength={80}
           onChange={(e) => setName(e.target.value)} />
@@ -211,31 +232,25 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
           </div>
         </div>
         {!isOwner
-          ? <p className="cm-muted">Business settings (name, description, cover, visibility, joining, gates, quota, referral, broadcast) are owner-only. Staff can change operational settings: raid mode, watched words, and AutoMod.</p>
+          ? <p className="cm-muted">Business settings are owner-only; staff can change raid mode, watched words, and AutoMod.</p>
           : <p className="cm-muted">Changing visibility or joining sends a confirmation email; it applies only after you confirm.</p>}
-        <div className="cm-actions">
-          <button type="button" disabled={busy || !summary} onClick={() => void save()}>
-            {busy ? "Saving…" : "Save settings"}
-          </button>
-        </div>
       </div>
 
       <div className="cm-card">
-        <SectionHeader title="Watched words & broadcast" />
+        <SectionHeader title="Broadcast email" />
         <div className="cm-form-grid">
           <div className="cm-field"><label>Broadcast email interval</label>
             <select value={broadcastHours} disabled={!isOwner} onChange={(e)=>setBroadcastHours(Number(e.target.value))}>
               <option value={24}>At most daily</option><option value={72}>At most every 3 days</option><option value={168}>At most weekly</option></select></div>
         </div>
-        <label>Watched words (one per line or comma — held for review)</label>
-        <textarea value={watchedWords} maxLength={2000} rows={3} placeholder="judi online, pinjol ilegal"
-          onChange={(e)=>setWatchedWords(e.target.value)} />
-        <div className="cm-actions"><button type="button" disabled={busy||!summary} onClick={()=>void save()}>Save controls</button></div>
       </div>
 
       <div className="cm-card">
         <SectionHeader title="Daily post quota" />
-        <p className="cm-muted">Owner only. Max new posts per member per day (Asia/Makassar), per plan. 0 = unlimited. Staff are exempt; comments are not counted. Premium and VIP held content is also reviewed first in the moderation queue.</p>
+        <p className="cm-muted">Max new posts per member per day, per plan — 0 = unlimited.</p>
+        <Disclosure title="How it works">
+          <p className="cm-muted">Owner only. Counted per Asia/Makassar day; staff are exempt and comments are not counted. Premium and VIP held content is also reviewed first in the moderation queue.</p>
+        </Disclosure>
         <div className="cm-form-grid">
           {([["standard", "Standard posts / day"], ["premium", "Premium posts / day"], ["vip", "VIP posts / day"]] as const).map(([key, label]) => (
             <div className="cm-field" key={key}><label>{label} (0 = unlimited)</label>
@@ -245,12 +260,14 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
           ))}
         </div>
         {!isOwner && <p className="cm-muted">Only the community owner can change the daily post quota.</p>}
-        <div className="cm-actions"><button type="button" disabled={busy||!summary} onClick={()=>void save()}>Save quota</button></div>
       </div>
 
       <div className="cm-card">
         <SectionHeader title="Referral reward" />
-        <p className="cm-muted">Owner only. Members share their invite link; when a new member who joined through it first pays for Premium or VIP, the member who shared gets this many days of the same plan, added to their expiry. No payout. One person counts once; self-referral never counts.</p>
+        <p className="cm-muted">When a referred member first pays, the referrer gets free days of the same plan.</p>
+        <Disclosure title="How it works">
+          <p className="cm-muted">Owner only. Members share their invite link; when a new member who joined through it first pays for Premium or VIP, the member who shared gets this many days of the same plan, added to their expiry. No payout. One person counts once; self-referral never counts.</p>
+        </Disclosure>
         <label style={{display:"flex",gap:10,alignItems:"center",padding:"8px 0",cursor:"pointer"}}>
           <input type="checkbox" checked={referralEnabled} disabled={!isOwner} onChange={(e)=>setReferralEnabled(e.target.checked)} />
           <span><strong>Referral rewards on</strong></span>
@@ -260,12 +277,36 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
             disabled={!isOwner||!referralEnabled}
             onChange={(e)=>setReferralDays(Math.max(1,Math.min(365,Math.floor(Number(e.target.value)||30))))} /></div>
         {!isOwner && <p className="cm-muted">Only the community owner can change referral rewards.</p>}
-        <div className="cm-actions"><button type="button" disabled={busy||!summary} onClick={()=>void save()}>Save referral</button></div>
+      </div>
+      {isOwner && (
+      <div className="cm-card">
+        <SectionHeader title="Ownership" />
+        <p className="cm-muted">You are the community owner. Transfer ownership to a community admin; you stay an admin afterwards.</p>
+        {admins.filter(a=>!a.is_owner).map(a=>(
+          <p key={a.user_id}>{a.display_name || a.email} ({a.email})
+            <button type="button" className="cm-danger" onClick={async()=>{
+              if(!(await ask({title:"Transfer ownership?",body:`${a.email} becomes owner. This cannot be undone by you.`,confirmLabel:"Transfer ownership",danger:true})))return;
+              try{ await call("members",{action:"transfer-owner",user_id:a.user_id}); notify("Ownership transferred."); }
+              catch(e){ setError(e instanceof Error?e.message:"Transfer failed."); }
+            }}>Make owner</button></p>
+        ))}
+        {admins.filter(a=>!a.is_owner).length===0 && <p className="cm-muted">No community admin to transfer to yet — raise a member to admin in Members first.</p>}
+      </div>)}
+      </>)}
+      {subtab === "moderation" && (<>
+      <div className="cm-card">
+        <SectionHeader title="Watched words" />
+        <label>Watched words (one per line or comma — held for review)</label>
+        <textarea value={watchedWords} maxLength={2000} rows={3} placeholder="judi online, pinjol ilegal"
+          onChange={(e)=>setWatchedWords(e.target.value)} />
       </div>
 
       <div className="cm-card">
         <SectionHeader title="AutoMod" />
-        <p className="cm-muted">Holds suspicious posts/comments for review — never deletes or bans. Blocked domains hold even trusted members; shorteners, mention floods, and duplicates (same text within 24h) spare trusted members. Staff always publish.</p>
+        <p className="cm-muted">Holds suspicious posts/comments for review — never deletes or bans.</p>
+        <Disclosure title="How it works">
+          <p className="cm-muted">Blocked domains hold even trusted members; shorteners, mention floods, and duplicates (same text within 24h) spare trusted members. Staff always publish.</p>
+        </Disclosure>
         <label style={{display:"flex",gap:10,alignItems:"center",padding:"8px 0",cursor:"pointer"}}>
           <input type="checkbox" checked={automodEnabled} onChange={(e)=>setAutomodEnabled(e.target.checked)} />
           <span><strong>AutoMod on</strong></span>
@@ -284,7 +325,8 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
               <option value={0}>Off</option><option value={3}>3</option><option value={5}>5</option>
               <option value={10}>10</option><option value={20}>20</option></select></div>
         </div>
-        <label>Dry-run preview — test a sample against the settings above (unsaved included, nothing is posted)</label>
+        <Disclosure title="Dry-run preview" hint="Test a sample against the settings above (unsaved included) — nothing is posted">
+        <label>Sample post or comment</label>
         <textarea value={dryRunText} maxLength={2000} rows={3}
           placeholder="Paste a sample post, e.g. check bit.ly/xyz @a @b @c @d @e @f"
           onChange={(e)=>setDryRunText(e.target.value)} />
@@ -305,12 +347,15 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
             </p>
           );
         })()}
-        <div className="cm-actions"><button type="button" disabled={busy||!summary} onClick={()=>void save()}>Save AutoMod</button></div>
+        </Disclosure>
       </div>
 
       <div className="cm-card">
         <SectionHeader title="Who can post" />
-        <p className="cm-muted">New members can always comment to help others first. Trusted members (3 approved items, or trusted by you) and staff always publish immediately. Until trusted or Level 2, members are sandboxed: max 1 link and 2 @mentions per item, excess waits for review.</p>
+        <p className="cm-muted">Trusted members and staff always publish immediately.</p>
+        <Disclosure title="How it works">
+          <p className="cm-muted">New members can always comment to help others first. Trusted means 3 approved items, or trusted by you. Until trusted or Level 2, members are sandboxed: max 1 link and 2 @mentions per item, excess waits for review.</p>
+        </Disclosure>
         {POSTING_GATES.map((g) => (
           <label key={g.key} style={{ display: "flex", gap: 10, justifyContent: "flex-start", alignItems: "flex-start", padding: "10px 0", cursor: "pointer" }}>
             <input type="radio" name="posting-gate" checked={postingGate === g.key}
@@ -321,18 +366,21 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         ))}
         <label style={{ display: "flex", gap: 10, justifyContent: "flex-start", alignItems: "flex-start", padding: "10px 0", cursor: "pointer" }}>
           <input type="checkbox" checked={raidMode} onChange={(e) => setRaidMode(e.target.checked)} style={{ marginTop: 3 }} />
-          <span><strong>Raid mode</strong><br /><span className="cm-muted">Emergency brake: hold every non-staff post/comment (links included) for approval, and pause new joins — unless Turnstile keys are configured (TURNSTILE_SITE_KEY + TURNSTILE_SECRET_KEY), in which case new joins pass one verification instead. Turn off when the raid passes.</span></span>
+          <span><strong>Raid mode</strong><br /><span className="cm-muted">Emergency brake: hold every non-staff post/comment for approval, and pause new joins.</span></span>
         </label>
-        <div className="cm-actions">
-          <button type="button" disabled={busy || !summary} onClick={() => void save()}>
-            {busy ? "Saving…" : "Save posting rules"}
-          </button>
-        </div>
+        <Disclosure title="How it works">
+          <p className="cm-muted">Raid mode holds links too. If Turnstile keys are configured (TURNSTILE_SITE_KEY + TURNSTILE_SECRET_KEY), new joins pass one verification instead of pausing. Turn it off when the raid passes.</p>
+        </Disclosure>
       </div>
+      </>)}
+      {subtab === "levels" && (<>
 
       <div className="cm-card">
         <SectionHeader title="Level gates" />
-        <p className="cm-muted">Minimum member level (XP). Off = every member. Staff always bypass. Owner-only (gate decision). Each tap saves immediately.</p>
+        <p className="cm-muted">Minimum member level (XP) per surface — each tap saves immediately.</p>
+        <Disclosure title="How it works">
+          <p className="cm-muted">Off = every member. Staff always bypass. Owner-only (gate decision).</p>
+        </Disclosure>
         {([
           ["comment", "Who can comment"],
           ["leaderboard", "Who can see leaderboards"],
@@ -354,7 +402,10 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
 
       <div className="cm-card">
         <SectionHeader title={<>Levels{levelsDirty && <> <Badge variant="gold">Unsaved</Badge></>}</>} />
-        <p className="cm-muted">Name and points needed for each level. Level 1 always starts at 0. Thresholds must rise level by level. Saving applies everywhere at once — leaderboard, gates, profiles — and members re-level immediately, with no notification spam. Owner-only.</p>
+        <p className="cm-muted">Name and points needed for each level; saving applies everywhere at once.</p>
+        <Disclosure title="How it works">
+          <p className="cm-muted">Level 1 always starts at 0 and thresholds must rise level by level. Saving applies to leaderboard, gates, and profiles, and members re-level immediately, with no notification spam. Owner-only.</p>
+        </Disclosure>
         {levels.titles.map((title, i) => (
           <div className="cm-form-grid" key={i}>
             <div className="cm-field"><label>Level {i + 1} name</label>
@@ -370,13 +421,9 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         ))}
         {!levelsCheck.ok && <p className="cm-error">{levelsCheck.error}</p>}
         {!isOwner && <p className="cm-muted">Only the community owner can change level names and thresholds.</p>}
-        <div className="cm-actions">
-          <button type="button" disabled={!isOwner || levelsBusy || !summary || !levelsCheck.ok}
-            onClick={() => void saveLevels()}>
-            {levelsBusy ? "Saving…" : "Save levels"}
-          </button>
-        </div>
       </div>
+      </>)}
+      {subtab === "categories" && (<>
 
       <div className="cm-card">
         <SectionHeader title={<>Feed categories<span className="cm-muted"> ({categories.length})</span></>} />
@@ -458,20 +505,11 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
             );
           })}
       </div>
-      {isOwner && (
-      <div className="cm-card">
-        <SectionHeader title="Ownership" />
-        <p className="cm-muted">You are the community owner. Transfer only to an EmDash Admin (role 50); you stay an admin afterwards.</p>
-        {admins.filter(a=>!a.is_owner).map(a=>(
-          <p key={a.user_id}>{a.display_name || a.email} ({a.email})
-            <button type="button" className="cm-danger" onClick={async()=>{
-              if(!(await ask({title:"Transfer ownership?",body:`${a.email} becomes owner. This cannot be undone by you.`,confirmLabel:"Transfer ownership",danger:true})))return;
-              try{ await call("members",{action:"transfer-owner",user_id:a.user_id}); notify("Ownership transferred."); }
-              catch(e){ setError(e instanceof Error?e.message:"Transfer failed."); }
-            }}>Make owner</button></p>
-        ))}
-        {admins.filter(a=>!a.is_owner).length===0 && <p className="cm-muted">No other EmDash Admin to transfer to.</p>}
-      </div>)}
+      </>)}
+      {dirty && (
+        <StickySaveBar changes={changes} saving={busy}
+          onSave={() => void save()} onDiscard={discard} />
+      )}
     </>
   );
 }

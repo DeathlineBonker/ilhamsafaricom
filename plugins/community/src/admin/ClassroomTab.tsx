@@ -179,6 +179,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const [moduleTitle, setModuleTitle] = useState("");
   const [collapsedModules, setCollapsedModules] = useState<Set<string>>(new Set());
   const [openGateLesson, setOpenGateLesson] = useState("");
+  const [openGateCourse, setOpenGateCourse] = useState(false);
   const [openGateModule, setOpenGateModule] = useState("");
   const [quickLesson, setQuickLesson] = useState<Record<string, string>>({});
   const [arrange, setArrange] = useState(false);
@@ -195,6 +196,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const [busy, setBusy] = useState("");
   const [dialog, ask] = useConfirm();
   const [selected, lessonSel = ""] = selection.split("/");
+  useEffect(() => { setOpenGateCourse(false); }, [selected]);
   const [courseView, setCourseView] = useState<"lessons" | "settings">("lessons");
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
@@ -710,9 +712,20 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
 
   const lessonsScreen = selectedCourse && (
     <div>
-      <GateControl target="course" id={selectedCourse.id} own={selectedCourse}
-        chain={[selectedCourse]} sourceNames={["course"]}
-        busy={!!busy || !isOwner} onSave={saveGate} />
+      <p>
+        <Badge variant={tierVariant(effectiveGateWithSource([selectedCourse]).tier)}>
+          {gateLabel(effectiveGateWithSource([selectedCourse]))}
+        </Badge>{" "}
+        <button type="button" className="cm-ghost" aria-expanded={openGateCourse}
+          onClick={() => setOpenGateCourse((v) => !v)}>
+          {openGateCourse ? "Hide access" : "Change access"}
+        </button>
+      </p>
+      {openGateCourse && (
+        <GateControl target="course" id={selectedCourse.id} own={selectedCourse}
+          chain={[selectedCourse]} sourceNames={["course"]}
+          busy={!!busy || !isOwner} onSave={saveGate} />
+      )}
       <div className="cm-list-tools" style={{ marginTop: 0 }}>
         <input value={moduleTitle} placeholder="New module title" aria-label="New module title"
           onChange={(e) => setModuleTitle(e.target.value)}
@@ -899,10 +912,10 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
 
   const windowFooter = editingLesson ? (
     <>
-      <span className="cm-foot-note">{!lessonTitle.trim() ? "" : lessonDirty ? "Autosaving…" : "Saved automatically"}</span>
-      <button type="button" disabled={!lessonTitle.trim() || !!busy} onClick={() => void saveLesson()}>
-        Done
-      </button>
+      <span className="cm-foot-note">Changes save automatically</span>
+      <Badge variant={!lessonTitle.trim() ? "muted" : lessonDirty ? "gold" : "sage"}>
+        {!lessonTitle.trim() ? "Add a title" : lessonDirty ? "Autosaving…" : "Saved"}
+      </Badge>
     </>
   ) : form ? (
     <>
