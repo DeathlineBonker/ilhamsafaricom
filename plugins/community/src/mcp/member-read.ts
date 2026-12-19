@@ -68,7 +68,6 @@ export const memberReadHandlers = {
       memberLevel(c.userId),
       getPrefs(c.userId),
     ]);
-    const { admin_alerts: _a, admin_reports: _r, admin_queue: _q, admin_payments: _p, admin_quests: _qu, admin_system: _s, ...memberPrefs } = prefs;
     return {
       ok: true,
       user_id: c.userId,
@@ -83,7 +82,7 @@ export const memberReadHandlers = {
       points: level.points,
       level: level.level,
       level_title: level.title,
-      email_preferences: c.staff ? prefs : memberPrefs,
+      email_preferences: prefs,
     };
   },
 
@@ -416,10 +415,8 @@ export const memberReadHandlers = {
 
   async get_email_preferences(c: Caller) {
     assertActiveMemberCaller(c);
-    const prefs = await getPrefs(c.userId);
-    if (c.staff) return { ok: true, preferences: prefs };
-    const { admin_alerts: _a, admin_reports: _r, admin_queue: _q, admin_payments: _p, admin_quests: _qu, admin_system: _s, ...memberPrefs } = prefs;
-    return { ok: true, preferences: memberPrefs };
+    // Two toggles for everyone; no staff-only keys exist anymore.
+    return { ok: true, preferences: await getPrefs(c.userId) };
   },
 
   async get_share_link(c: Caller, input: any, ctx: any) {

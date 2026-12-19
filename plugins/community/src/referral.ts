@@ -11,6 +11,7 @@ import { membershipRoleNumber } from "./identity";
 import { TIER_LABELS, tierRank, type TierSlot } from "./rules";
 import { getDb } from "./store";
 import { normalizeRefCode, REFERRAL_COOKIE_NAME } from "./intent";
+import { emailForUser, notifyEvent } from "./email";
 
 export const REFERRAL_COOKIE = REFERRAL_COOKIE_NAME;
 export const normalizeReferralCode = normalizeRefCode;
@@ -99,10 +100,13 @@ export async function recordReferral(codeRaw: string, referredId: string): Promi
   ).bind(crypto.randomUUID(), COMMUNITY_ID, referrer.user_id, referredId,
     new Date().toISOString()).run().catch(() => null) as { meta?: { changes?: number } } | null;
   if (!inserted?.meta?.changes) return false; // one count per person, ever
-  const { notify } = await import("./notifications");
-  await notify(referrer.user_id, "system", "plan",
-    `A friend joined through your link — you get ${s.days} days when they first pay for Premium or VIP`,
-    `${COMMUNITY_PATH}/profile`, { dedupeKey: `referral-joined:${referredId}` }).catch(() => {});
+  await notifyEvent({
+    kind: "plan", actorId: "system",
+    recipients: [{ user_id: referrer.user_id, email: "" }],
+    text: `A friend joined through your link — you get ${s.days} days when they first pay for Premium or VIP`,
+    href: `${COMMUNITY_PATH}/profile`,
+    dedupeKey: `referral-joined:${referredId}`,
+  }).catch(() => {});
   return true;
 }
 
@@ -166,15 +170,19 @@ export async function rewardReferral(buyerId: string, purchased: TierSlot, order
     const tier = referralRewardTier(current.tier, purchased);
     await grantEntitlement(row.referrer_id, tier, s.days, "system", "referral",
       { sourceRef: row.id, reason: `referral reward for order ${orderId}` });
-    const { notify } = await import("./notifications");
-    await notify(row.referrer_id, "system", "plan",
-      `Referral reward: ${s.days} days of ${TIER_LABELS[tier]} added — a friend you invited just paid`,
-      `${COMMUNITY_PATH}/plans`, { dedupeKey: `referral-reward:${row.id}` }).catch(() => {});
-    void import("./email").then((m) => m.notifyMemberMandatory({ userId: row.referrer_id,
-      kind: "referral_reward", subject: `You earned ${s.days} days of ${TIER_LABELS[tier]}`,
-      body: `A friend who joined through your link just paid for ${TIER_LABELS[purchased]}. ${s.days} days of ${TIER_LABELS[tier]} were added to your plan. Thank you for growing the community.`,
-      ctaLabel: "See your plan", ctaPath: `${COMMUNITY_PATH}/plans`,
-      dedupeKey: `referral-reward:${row.id}` })).catch(() => {});
+    await notifyEvent({
+      kind: "plan", actorId: "system",
+      recipients: [{ user_id: row.referrer_id, email: await emailForUser(row.referrer_id).catch(() => "") }],
+      text: `Referral reward: ${s.days} days of ${TIER_LABELS[tier]} added — a friend you invited just paid`,
+      href: `${COMMUNITY_PATH}/plans`,
+      email: {
+        subject: `You earned ${s.days} days of ${TIER_LABELS[tier]}`,
+        body: `A friend who joined through your link just paid for ${TIER_LABELS[purchased]}. ${s.days} days of ${TIER_LABELS[tier]} were added to your plan. Thank you for growing the community.`,
+        ctaLabel: "See your plan", ctaPath: `${COMMUNITY_PATH}/plans`,
+      },
+      emailKind: "referral_reward",
+      dedupeKey: `referral-reward:${row.id}`,
+    }).catch(() => {});
     return true;
   } catch {
     await db.prepare(

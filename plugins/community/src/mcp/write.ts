@@ -184,20 +184,16 @@ export const memberWriteHandlers = {
 
   async update_email_preferences(c: Caller, input: any, ctx: any) {
     await memberGate(c, ctx);
-    const { reason: _reason, ...patch } = input;
-    // Admin alert keys are staff-only, mirroring get_email_preferences:
-    // a member can never flip admin alert routing through MCP.
-    if (!c.staff) {
-      for (const key of Object.keys(patch))
-        if (key.startsWith("admin_")) delete patch[key];
-    }
+    // Two toggles only, built explicitly: no legacy/admin key can
+    // reach updatePrefs, and mandatory email has no off switch.
+    const patch: { daily_summary?: boolean; announcements?: boolean } = {};
+    if (typeof input.daily_summary === "boolean")
+      patch.daily_summary = input.daily_summary;
+    if (typeof input.announcements === "boolean")
+      patch.announcements = input.announcements;
     const preferences = await updatePrefs(c.userId, patch);
     await auditMcp(c, "update_email_preferences", `member:${c.userId}`, reasonOf(input));
-    if (c.staff) return { ok: true, preferences };
-    const { admin_alerts: _a, admin_reports: _r, admin_queue: _q,
-      admin_payments: _p, admin_quests: _qu, admin_system: _s,
-      ...memberPrefs } = preferences;
-    return { ok: true, preferences: memberPrefs };
+    return { ok: true, preferences };
   },
 };
 
@@ -301,7 +297,7 @@ export const staffWriteHandlers = {
       { id: c.userId, role: c.role },
       { title: input.title, body: input.body ?? "", body_pt: input.body_pt,
         category_slug: "announcements", image_url: input.image_url ?? "" },
-      { suppressCategoryEmail: true },
+      { suppressEmail: true },
     );
     await auditMcp(c, "create_announcement_draft", `post:${out.id}`, reasonOf(input));
     return { ok: true, ...out, category_slug: "announcements", emailed: false };

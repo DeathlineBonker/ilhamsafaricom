@@ -135,7 +135,7 @@ describe("v42 identity migration (contract §4)", () => {
   test("prove-before-drop order, no silent catch, role thresholds via constants", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync(new URL("../src/schema.ts", import.meta.url), "utf8");
-    expect(SCHEMA_VERSION).toBe(43);
+    expect(SCHEMA_VERSION).toBe(44);
     const v42Start = src.indexOf("// v42 (identity cleanup");
     const v42 = src.slice(v42Start, src.indexOf("})().catch", v42Start));
     // No silent failure in the migration block: a failed copy,

@@ -8,7 +8,7 @@ import { can, canRoleNumber, capabilityActorFromLegacy, isOwnerPerson } from "./
 import { membershipRoleNumber, membershipStaffPersonIds } from "./identity";
 import { currentOwnerId, getDb, logAdmin } from "./store";
 import { levelConfigJson } from "./rules";
-import { notify } from "./notifications";
+import { emailForUser, notifyEvent } from "./email";
 
 export interface ActorContext {
   userId: string;
@@ -256,10 +256,20 @@ export async function setModerator(
   }
   await logAdmin(actor.userId, assign ? "moderator.assign" : "moderator.remove",
     userId, categoryId ? `category:${categoryId}` : "global", reason);
-  void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: assign ? "moderator_assigned" : "moderator_removed",
-    subject: assign ? "You are now a moderator" : "Moderator role removed",
-    body: assign ? `You were assigned as moderator${categoryId ? " for one category" : " (global)"}. Open Manage to review the queue.`
-      : "Your moderator assignment was removed." })).catch(() => {});
+  const subject = assign ? "You are now a moderator" : "Moderator role removed";
+  await notifyEvent({
+    kind: "moderation", actorId: actor.userId === userId ? "system" : actor.userId,
+    recipients: [{ user_id: userId, email: await emailForUser(userId).catch(() => "") }],
+    text: subject, href: COMMUNITY_PATH,
+    email: {
+      subject,
+      body: assign
+        ? `You were assigned as moderator${categoryId ? " for one category" : " (global)"}. Open Manage to review the queue.`
+        : "Your moderator assignment was removed.",
+    },
+    emailKind: assign ? "moderator_assigned" : "moderator_removed",
+    dedupeKey: `moderator:${assign ? "assigned" : "removed"}:${userId}:${categoryId || "global"}:${new Date().toISOString().slice(0, 10)}`,
+  }).catch(() => {});
   return listModerators();
 }
 
@@ -328,11 +338,18 @@ export async function issueSanction(
   await logAdmin(actor.userId, `member.${kind}`, userId,
     durationHours ? `${durationHours}h` : "record", reason.trim());
   const label = kind === "warn" ? "You received a warning" : kind === "mute" ? "You are muted" : "You are on a timeout";
-  void import("./email").then((m) => m.notifyMemberMandatory({ userId, kind: `sanction_${kind}`,
-    subject: label, body: `${label}. Reason: ${reason.trim()}${expires ? ` Until ${expires.slice(0, 10)}.` : ""}` })).catch(() => {});
-  await notify(userId, actor.userId, "moderation",
-    `${label}: ${reason.trim()}${expires ? ` (until ${expires.slice(0, 10)})` : ""}`,
-    COMMUNITY_PATH).catch(() => {});
+  await notifyEvent({
+    kind: "moderation", actorId: actor.userId,
+    recipients: [{ user_id: userId, email: await emailForUser(userId).catch(() => "") }],
+    text: `${label}: ${reason.trim()}${expires ? ` (until ${expires.slice(0, 10)})` : ""}`,
+    href: COMMUNITY_PATH,
+    email: {
+      subject: label,
+      body: `${label}. Reason: ${reason.trim()}${expires ? ` Until ${expires.slice(0, 10)}.` : ""}`,
+    },
+    emailKind: `sanction_${kind}`,
+    dedupeKey: `sanction:${id}`,
+  }).catch(() => {});
   return { id, kind, expires_at: expires };
 }
 
@@ -351,7 +368,16 @@ export async function revokeSanction(actor: ActorContext, sanctionId: string, re
     "UPDATE community_member_sanctions SET revoked_at = ?, revoked_by = ? WHERE id = ?",
   ).bind(new Date().toISOString(), actor.userId, sanctionId).run();
   await logAdmin(actor.userId, `member.${row.kind}-lifted`, row.user_id, sanctionId, reason);
-  void import("./email").then((m) => m.notifyMemberMandatory({ userId: row.user_id, kind: "sanction_lifted",
-    subject: "Sanction lifted", body: `Your ${row.kind} was lifted. You can participate normally again.` })).catch(() => {});
+  await notifyEvent({
+    kind: "moderation", actorId: actor.userId === row.user_id ? "system" : actor.userId,
+    recipients: [{ user_id: row.user_id, email: await emailForUser(row.user_id).catch(() => "") }],
+    text: "Sanction lifted", href: COMMUNITY_PATH,
+    email: {
+      subject: "Sanction lifted",
+      body: `Your ${row.kind} was lifted. You can participate normally again.`,
+    },
+    emailKind: "sanction_lifted",
+    dedupeKey: `sanction-lifted:${sanctionId}`,
+  }).catch(() => {});
   return { ok: true };
 }

@@ -38,7 +38,9 @@ import { assertNotSanctioned, canModerateCategory, isStaffActor, type ActorConte
 import { effectiveTierSql, ownerUserIdSql } from "./schema";
 import { anyQuotaSet, makassarDayBounds, priorityRankSql, quotaForTier } from "./tier-experience";
 import { onLikeToggled } from "./gamification";
-import { notify } from "./notifications";
+import {
+  broadcastAnnouncement, claimBroadcast, emailForUser, enqueueBroadcast, notifyEvent,
+} from "./email";
 import {
   collectMemberMentions, mentionNamesRecord, notifyMentions, resolveMemberMentions,
 } from "./member-mentions";
@@ -52,17 +54,13 @@ const uid = () => crypto.randomUUID();
  *  same effects are awaited exactly as before. */
 export interface MutationOpts {
   defer?: DeferFn;
-  /** MCP announcement draft: publish the post but send no email at
-   *  all (no broadcast, no category-subscriber mail). Broadcasting is
-   *  a separate owner-confirmed action. */
-  suppressCategoryEmail?: boolean;
+  /** MCP announcement draft: publish the post but send no broadcast
+   *  email. Broadcasting is a separate owner-confirmed action.
+   *  (Category-subscriber mail was deleted in Batch 2.) */
+  suppressEmail?: boolean;
 }
 async function sideEffect(opts: MutationOpts | undefined, p: Promise<unknown>): Promise<void> {
   if (opts?.defer) opts.defer(p); else await p;
-}
-function fireSide(opts: MutationOpts | undefined, p: Promise<unknown>): void {
-  if (opts?.defer) opts.defer(p);
-  else void Promise.resolve(p).catch(() => {});
 }
 
 export async function listCategories(): Promise<Category[]> {
@@ -669,11 +667,12 @@ export function commentRecipientBells(input: {
   return out;
 }
 
-/** Bell + pref-gated email to a comment's recipients. Runs when the
- *  comment becomes visible: at create when published immediately, or
- *  at moderation approve/trust when it was held pending (Stage 7 —
- *  pending comments used to notify nobody on approval). Bell and
- *  email dedupe keys make a replay a no-op. */
+/** Bell + summary-lane email to a comment's recipients through the
+ *  one notifyEvent door. Runs when the comment becomes visible: at
+ *  create when published immediately, or at moderation approve/trust
+ *  when it was held pending (Stage 7 — pending comments used to
+ *  notify nobody on approval). Bells aggregate per post (groupKey);
+ *  the email dedupe key makes a replay a no-op. */
 async function notifyCommentRecipients(opts: {
   commentId: string; authorId: string; postId: string; postSlug?: string | null;
   postAuthorId: string; parentAuthorId?: string | null; hasParent?: boolean;
@@ -681,38 +680,23 @@ async function notifyCommentRecipients(opts: {
 }): Promise<void> {
   const href = `${COMMUNITY_PATH}/feed/${opts.postSlug ?? opts.postId}?comment=${opts.commentId}`;
   const bells = commentRecipientBells(opts);
-  if (bells.length)
-    await sideEffect(opts, (async () => {
-      for (const b of bells)
-        await notify(b.userId, opts.authorId, "comment", b.text, href,
-          { dedupeKey: `comment-recipient:${opts.commentId}` });
-    })());
-  if (opts.postAuthorId && opts.postAuthorId !== opts.authorId)
-    fireSide(opts, import("./email").then(async (m) => {
-      const email = await m.emailForUser(opts.postAuthorId);
-      if (email)
-        await m.enqueueEmails({ kind: "comment", category: "comments",
-          recipients: [{ user_id: opts.postAuthorId, email }],
-          content: { subject: "New comment on your post", heading: "New comment",
-            body: "Someone commented on your post.", ctaLabel: "Read it",
-            ctaPath: `${COMMUNITY_PATH}/feed/${opts.postId}` },
-          dedupePrefix: `comment:${opts.commentId}` });
-    }));
-}
-
-/** Pref-gated new-post email to category subscribers, when the post
- *  becomes visible (create-published or approve/trust of a pending
- *  post). Dedupe prefix in notifyCategorySubscribers is per post. */
-function notifyPostCategoryRecipients(opts: {
-  postId: string; slug: string; title: string; categorySlug?: string | null;
-  authorId: string; gateTier?: string | null; gateLevel?: number;
-  origin?: string; defer?: DeferFn;
-}): void {
-  if (!opts.categorySlug) return;
-  fireSide(opts, import("./email").then((m) => m.notifyCategorySubscribers({
-    postId: opts.postId, slug: opts.slug, title: opts.title,
-    categorySlug: opts.categorySlug as string, authorId: opts.authorId,
-    gateTier: opts.gateTier, gateLevel: opts.gateLevel, origin: opts.origin })));
+  if (!bells.length) return;
+  await sideEffect(opts, (async () => {
+    for (const b of bells)
+      await notifyEvent({
+        kind: "comment", actorId: opts.authorId,
+        recipients: [{ user_id: b.userId, email: await emailForUser(b.userId).catch(() => "") }],
+        text: b.text, href,
+        email: b.userId === opts.postAuthorId
+          ? { subject: "New comment on your post", body: "Someone commented on your post.",
+              ctaLabel: "Read it", ctaPath: `${COMMUNITY_PATH}/feed/${opts.postId}` }
+          : { subject: "New reply to your comment", body: "Someone replied to your comment.",
+              ctaLabel: "Read it", ctaPath: href },
+        emailKind: "comment",
+        dedupeKey: `comment-recipient:${opts.commentId}:${b.userId}`,
+        groupKey: `comment:${opts.postId}`,
+      });
+  })());
 }
 
 /** Stage 4 daily post quota (owner-set per tier, 0 = unlimited).
@@ -832,8 +816,7 @@ export async function createPost(
   // known on the no-defer path — deferred returns broadcast_queued.
   let broadcast: number | undefined;
   let broadcastQueued: boolean | undefined;
-  if (input.email_members && canRoleNumber(author.role, "broadcast") && status === "published") {
-    const email = await import("./email");
+  if (input.email_members && !opts.suppressEmail && canRoleNumber(author.role, "broadcast") && status === "published") {
     const bOpts = {
       postId: id, slug, title: input.title, body: input.body, bodyPt: rich.body_pt,
       authorId: author.id, origin: input.origin,
@@ -841,19 +824,15 @@ export async function createPost(
       gateLevel: categoryGateLevel,
     };
     if (opts.defer) {
-      if (await email.claimBroadcast()) {
-        opts.defer(email.enqueueBroadcast(bOpts));
+      if (await claimBroadcast()) {
+        opts.defer(enqueueBroadcast(bOpts));
         broadcastQueued = true;
       } else broadcast = -1;
     } else {
-      broadcast = await email.broadcastAnnouncement(bOpts);
+      broadcast = await broadcastAnnouncement(bOpts);
     }
   }
-  if (status === "published" && !input.email_members && !opts.suppressCategoryEmail)
-    notifyPostCategoryRecipients({ postId: id, slug, title: input.title,
-      categorySlug: input.category_slug, authorId: author.id,
-      gateTier: categoryGateTier, gateLevel: categoryGateLevel,
-      origin: input.origin, defer: opts.defer });
+  // A normal post notifies via mentions + the daily summary.
   if (status === "published" && rich.memberIds.length) {
     await sideEffect(opts, (async () => {
       const recipients = await mentionRecipients(rich.memberIds, {
@@ -863,10 +842,19 @@ export async function createPost(
     })());
   }
   if (status === "pending")
-    fireSide(opts, import("./email").then((m) => m.notifyAdminAlert({ type: "queue", kind: "queue_pending",
-      subject: "Post waiting for approval", categoryId, excludeUserId: author.id,
-      body: `A post is waiting in the moderation queue (${verdict.hold_reason || "approval required"}).`,
-      dedupeKey: `queue-post:${id}` })));
+    await sideEffect(opts, notifyEvent({
+      kind: "team", actorId: author.id, audience: "moderators",
+      categoryId, excludeUserId: author.id,
+      text: "Post waiting for approval",
+      href: `${COMMUNITY_PATH}/manage#overview`,
+      email: {
+        subject: "Post waiting for approval",
+        body: `A post is waiting in the moderation queue (${verdict.hold_reason || "approval required"}).`,
+        ctaLabel: "Open Manage", ctaPath: `${COMMUNITY_PATH}/manage#overview`,
+      },
+      emailKind: "queue_pending",
+      dedupeKey: `queue-post:${id}`,
+    }).catch(() => {}));
   return { id, slug, status, broadcast, broadcast_queued: broadcastQueued,
     body: rich.body, body_pt: rich.body_pt, mention_names: rich.mentionNames };
 }
@@ -990,11 +978,19 @@ export async function createComment(
     })());
   }
   if (status === "pending")
-    fireSide(opts, import("./email").then((m) => m.notifyAdminAlert({ type: "queue", kind: "queue_pending",
-      subject: "Comment waiting for approval", categoryId: postCat?.category_id ?? null,
-      excludeUserId: author.id,
-      body: `A comment is waiting in the moderation queue (${verdict.hold_reason || "approval required"}).`,
-      dedupeKey: `queue-comment:${id}` })));
+    await sideEffect(opts, notifyEvent({
+      kind: "team", actorId: author.id, audience: "moderators",
+      categoryId: postCat?.category_id ?? null, excludeUserId: author.id,
+      text: "Comment waiting for approval",
+      href: `${COMMUNITY_PATH}/manage#overview`,
+      email: {
+        subject: "Comment waiting for approval",
+        body: `A comment is waiting in the moderation queue (${verdict.hold_reason || "approval required"}).`,
+        ctaLabel: "Open Manage", ctaPath: `${COMMUNITY_PATH}/manage#overview`,
+      },
+      emailKind: "queue_pending",
+      dedupeKey: `queue-comment:${id}`,
+    }).catch(() => {}));
   return { id, status, body: rich.body, body_pt: rich.body_pt,
     parent_id: parentId, reply_to_id: input.reply_to_id ?? null,
     mention_names: rich.mentionNames };
@@ -1081,11 +1077,18 @@ export async function toggleLike(
     onLikeToggled(userId, targetType, targetId, !existing),
   ]);
   if (!existing && target) {
-    await sideEffect(opts, notify(target.x, userId, "like",
-      targetType === "post" ? "liked your post" : "liked your comment",
-      // C8 deep link: a liked comment opens its post at the comment.
-      targetType === "post" ? `${COMMUNITY_PATH}/feed/${targetId}`
-        : `${COMMUNITY_PATH}/feed/${target.post_id}?comment=${targetId}`));
+    // Bell only (summary reads the bell), aggregated per target:
+    // 100 likes = 1 row. C8 deep link: a liked comment opens its
+    // post at the comment.
+    await sideEffect(opts, notifyEvent({
+      kind: "like", actorId: userId,
+      recipients: [{ user_id: target.x, email: "" }],
+      text: targetType === "post" ? "liked your post" : "liked your comment",
+      href: targetType === "post" ? `${COMMUNITY_PATH}/feed/${targetId}`
+        : `${COMMUNITY_PATH}/feed/${target.post_id}?comment=${targetId}`,
+      dedupeKey: `like:${targetType}:${targetId}:${userId}`,
+      groupKey: `like:${targetId}`,
+    }).catch(() => {}));
   }
   return { liked: !existing, like_count: count?.n ?? 0 };
 }
@@ -1358,7 +1361,12 @@ async function resolveReports(
   const reporterIds = [...new Set(open.map((r) => r.reporter_id))];
   await sideEffect(opts, (async () => {
     for (const reporterId of reporterIds)
-      await notify(reporterId, actor, "moderation", text, href);
+      await notifyEvent({
+        kind: "moderation", actorId: actor,
+        recipients: [{ user_id: reporterId, email: "" }],
+        text, href,
+        dedupeKey: `report-resolved:${targetType}:${targetId}:${resolution}:${reporterId}`,
+      }).catch(() => {});
   })());
 }
 
@@ -1406,13 +1414,7 @@ export async function moderate(
         kind: "post", href: `${COMMUNITY_PATH}/feed/${held.slug ?? held.id}`,
         contentKey: `post:${held.id}`, defer: opts.defer, postId: held.id,
         gate: postGate(held) });
-      // Stage 7: pending post approved via trust — category
-      // subscribers get the same pref-gated email as a fresh post.
-      const gate = postGate(held);
-      notifyPostCategoryRecipients({ postId: held.id, slug: held.slug ?? held.id,
-        title: held.title ?? "", categorySlug: held.category_slug,
-        authorId: targetId, gateTier: gate.tier, gateLevel: gate.level,
-        defer: opts.defer });
+      // Category-subscriber mail deleted in Batch 2 — nothing here.
     }
     for (const held of heldComments) {
       await notifyStoredMentions({ actorId: targetId, body_pt: held.body_pt,
@@ -1433,15 +1435,15 @@ export async function moderate(
     if (heldCount) {
       const firstHeldId = heldPosts[0]?.id ?? heldComments[0]?.id;
       const text = `You are now a trusted member — your queued ${heldCount === 1 ? "item was" : `${heldCount} items were`} approved and ${heldCount === 1 ? "is" : "are"} now visible.`;
-      await sideEffect(opts, notify(targetId, actor, "moderation", text,
-        `${COMMUNITY_PATH}/feed`, { dedupeKey: `trust-approve:${firstHeldId}:${heldCount}` }));
-      fireSide(opts, (async () => {
-        const { notifyModerationDecision } = await import("./email");
-        const m = await db.prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?")
-          .bind(targetId, COMMUNITY_ID).first<{ email: string }>().catch(() => null);
-        if (m?.email) await notifyModerationDecision({ userId: targetId, email: m.email,
-          decision: text, eventKey: `trust-approve:${firstHeldId}:${heldCount}` });
-      })());
+      await sideEffect(opts, (async () => notifyEvent({
+        kind: "moderation", actorId: actor,
+        recipients: [{ user_id: targetId, email: await emailForUser(targetId).catch(() => "") }],
+        text, href: `${COMMUNITY_PATH}/feed`,
+        email: { subject: "Moderation update", body: text,
+          ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH },
+        emailKind: "moderation_decision",
+        dedupeKey: `trust-approve:${firstHeldId}:${heldCount}`,
+      }))().catch(() => {}));
     }
     await logAdmin(actor, "moderation.trust", targetId, "", opts.reason ?? "");
   } else if (targetType === "post" || targetType === "comment") {
@@ -1479,8 +1481,12 @@ export async function moderate(
       await db.prepare(`UPDATE ${table} SET status = 'published', hold_reason = '', deleted_at = NULL${extra} WHERE id = ? AND status = 'hidden'`).bind(...binds).run();
       await resolveReports(actor, targetType, targetId, "dismissed", href, opts);
       if (row) {
-        await sideEffect(opts, notify(row.author_id, actor, "moderation",
-          `Your ${targetType} was restored and is visible again.`, href));
+        await sideEffect(opts, notifyEvent({
+          kind: "moderation", actorId: actor,
+          recipients: [{ user_id: row.author_id, email: "" }],
+          text: `Your ${targetType} was restored and is visible again.`, href,
+          dedupeKey: `moderation-restore:${targetType}:${targetId}:${new Date().toISOString().slice(0, 10)}`,
+        }).catch(() => {}));
         await notifyStoredMentions({ actorId: row.author_id, body_pt: row.body_pt ?? null,
           kind: targetType, href, contentKey: `${targetType}:${targetId}`,
           gate: postGate(row), postId: row.post_id, defer: opts.defer,
@@ -1508,15 +1514,19 @@ export async function moderate(
           await db.prepare(
             "UPDATE community_memberships SET approved_count = ?, trusted = ? WHERE community_id = ? AND user_id = ?",
           ).bind(next.count, next.trusted ? 1 : 0, COMMUNITY_ID, row.author_id).run();
-          if (next.trusted) await sideEffect(opts, notify(row.author_id, actor, "moderation",
-            "You are now a trusted member — your posts publish immediately.", href));
+          if (next.trusted) await sideEffect(opts, notifyEvent({
+            kind: "moderation", actorId: actor,
+            recipients: [{ user_id: row.author_id, email: "" }],
+            text: "You are now a trusted member — your posts publish immediately.", href,
+            dedupeKey: `trusted:${row.author_id}`,
+          }).catch(() => {}));
         }
       }
       // Held content approved: mentions notify now, not while pending.
       // Stage 7: the content's recipients too — a pending comment's
-      // post/parent authors (bell + pref email) and a pending post's
-      // category subscribers (pref email) were skipped at create and
-      // used to hear nothing on approval. Author bell/email below.
+      // post/parent authors (bell + summary email) were skipped at
+      // create and used to hear nothing on approval. Author below.
+      // (Category-subscriber mail deleted in Batch 2.)
       if (action === "approve" && row && row.status === "pending") {
         await notifyStoredMentions({ actorId: row.author_id, body_pt: row.body_pt ?? null,
           kind: targetType, href, contentKey: `${targetType}:${targetId}`,
@@ -1527,26 +1537,20 @@ export async function moderate(
             postId: row.post_id, postSlug: row.slug,
             postAuthorId: row.post_author_id, parentAuthorId: row.parent_author_id,
             hasParent: !!row.parent_id, defer: opts.defer });
-        if (targetType === "post") {
-          const gate = postGate(row);
-          notifyPostCategoryRecipients({ postId: targetId, slug: row.slug ?? targetId,
-            title: row.title ?? "", categorySlug: row.category_slug,
-            authorId: row.author_id, gateTier: gate.tier, gateLevel: gate.level,
-            defer: opts.defer });
-        }
       }
       if (row && row.status !== status) {
         const text = action === "approve"
           ? `Your ${targetType} was approved and is now visible.`
           : `Your ${targetType} was hidden by a moderator.`;
-        await sideEffect(opts, notify(row.author_id, actor, "moderation", text, href));
-        fireSide(opts, (async () => {
-          const { notifyModerationDecision } = await import("./email");
-          const m = await db.prepare("SELECT email FROM community_memberships WHERE user_id=? AND community_id=?")
-            .bind(row.author_id, COMMUNITY_ID).first<{ email: string }>().catch(() => null);
-          if (m?.email) await notifyModerationDecision({ userId: row.author_id, email: m.email, decision: text,
-            eventKey: `${targetType}:${targetId}:${action}` });
-        })());
+        await sideEffect(opts, (async () => notifyEvent({
+          kind: "moderation", actorId: actor,
+          recipients: [{ user_id: row.author_id, email: await emailForUser(row.author_id).catch(() => "") }],
+          text, href,
+          email: { subject: "Moderation update", body: text,
+            ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH },
+          emailKind: "moderation_decision",
+          dedupeKey: `moderation:${targetType}:${targetId}:${action}`,
+        }))().catch(() => {}));
       }
     } else if (targetType === "post" && (action === "pin" || action === "unpin")) {
       await db.prepare("UPDATE community_posts SET pinned = ?, updated_at = ? WHERE id = ?")

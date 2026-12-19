@@ -21,8 +21,9 @@ import {
   requireExplicitDuration, scheduledPaidPlan, tierRank,
   type OfferRow, type PlanTransition, type ResolvedPlan, type TierSlot,
 } from "./rules";
-import { assertActiveMember, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile } from "./store";
-import { grantEntitlement, listOffers, listTiers, memberEntitlement } from "./tiers";
+import { assertActiveMember, claimOwnerIfUnset, currentOwnerId, joinCommunity, membershipGate, syncMemberProfile } from "./store";
+import { grantEntitlement, listOffers, listTiers, memberEntitlement, refundGrant } from "./tiers";
+import { notifyEvent, paymentAlertRecipients } from "./email";
 import {
   payPath, registerSeller,
   type ConfirmedOrder, type PaymentMethodInput,
@@ -413,10 +414,15 @@ export async function fulfillCommunityOrder(order: ConfirmedOrder, actor = "paym
     outcomeLine = scheduled
       ? `Your ${TIER_LABELS[grant.slot]} plan is scheduled — your current plan continues until it ends, then this plan starts automatically.`
       : `Your ${TIER_LABELS[grant.slot]} plan is active now.`;
-    const { notify } = await import("./notifications");
-    await notify(grant.userId, "system", "plan",
-      scheduled ? `Your ${TIER_LABELS[grant.slot]} plan is scheduled` : `Your ${TIER_LABELS[grant.slot]} plan is active`,
-      `${COMMUNITY_PATH}/plans`, { dedupeKey: `plan-active:${order.orderId}` });
+    await notifyEvent({
+      kind: "plan", actorId: "system",
+      recipients: [{ user_id: grant.userId, email: "" }],
+      text: scheduled
+        ? `Your ${TIER_LABELS[grant.slot]} plan is scheduled`
+        : `Your ${TIER_LABELS[grant.slot]} plan is active`,
+      href: `${COMMUNITY_PATH}/plans`,
+      dedupeKey: `plan-active:${order.orderId}`,
+    });
   }
   // Simple referral: first paid order pays the sharer (best-effort,
   // never fails fulfillment; claim is atomic + retry-safe).
@@ -433,14 +439,16 @@ export async function fulfillCommunityOrder(order: ConfirmedOrder, actor = "paym
  *  replaying an already-revoked grant changes nothing. */
 export async function refundCommunityOrder(order: ConfirmedOrder, actor = "payment"): Promise<void> {
   const grant = parseCommunityOrderGrant(order);
-  const { refundGrant } = await import("./tiers");
   const plan = await refundGrant(grant.userId, "payment", order.orderId, actor);
   const kept = plan.tier !== "standard"
     ? ` Your ${TIER_LABELS[plan.tier]} plan${plan.expires_at ? ` continues until ${plan.expires_at.slice(0, 10)}` : " continues"}.`
     : " Your plan is now Standard.";
-  const { notify } = await import("./notifications");
-  await notify(grant.userId, "system", "plan", `Your order was refunded.${kept}`, `${COMMUNITY_PATH}/plans`,
-    { dedupeKey: `refund:${order.orderId}` });
+  await notifyEvent({
+    kind: "plan", actorId: "system",
+    recipients: [{ user_id: grant.userId, email: "" }],
+    text: `Your order was refunded.${kept}`, href: `${COMMUNITY_PATH}/plans`,
+    dedupeKey: `refund:${order.orderId}`,
+  });
   await import("./referral").then((m) => m.revokeReferralForOrder(order.orderId)).catch(() => {});
 }
 
@@ -450,9 +458,13 @@ export async function refundCommunityOrder(order: ConfirmedOrder, actor = "payme
 export async function rejectCommunityProof(order: ConfirmedOrder): Promise<void> {
   const grant = parseCommunityOrderGrant(order);
   const eventKey = order.proof?.submittedAt ?? "";
-  const { notify } = await import("./notifications");
-  await notify(grant.userId, "system", "plan", "Transfer proof not accepted — upload a clearer proof", payPath(order.orderId),
-    { dedupeKey: `proof-rejected:${order.orderId}:${eventKey}` });
+  await notifyEvent({
+    kind: "plan", actorId: "system",
+    recipients: [{ user_id: grant.userId, email: "" }],
+    text: "Transfer proof not accepted — upload a clearer proof",
+    href: payPath(order.orderId),
+    dedupeKey: `proof-rejected:${order.orderId}:${eventKey}`,
+  });
 }
 
 /**
@@ -460,30 +472,27 @@ export async function rejectCommunityProof(order: ConfirmedOrder): Promise<void>
  * community plugin activation (plugin.ts createPlugin). No route,
  * page or isolate registers handlers anywhere else.
  */
-/** Bell only: the proof-alert email is payment's door, always. */
+/** Team bell only (summary lane reads the bell): the proof-alert
+ *  email is payment's door, always — email stays undefined here. */
 export async function proofSubmittedCommunity(order: ConfirmedOrder): Promise<void> {
   const eventKey = order.proof?.submittedAt ?? "";
-  const { staffRecipients } = await import("./email");
-  const recipients = await staffRecipients();
-  const { notify } = await import("./notifications");
-  for (const r of recipients)
-    await notify(r.user_id, "system", "plan",
-      `Payment proof submitted — Rp${order.total.toLocaleString("id-ID")} waiting in Manage Payment`,
-      `${COMMUNITY_PATH}/manage#payment`,
-      { dedupeKey: `proof-submitted:${order.orderId}:${eventKey}` });
+  await notifyEvent({
+    kind: "team", actorId: "system", audience: "team",
+    text: `Payment proof submitted — Rp${order.total.toLocaleString("id-ID")} waiting in Manage Payment`,
+    href: `${COMMUNITY_PATH}/manage#payment`,
+    dedupeKey: `proof-submitted:${order.orderId}:${eventKey}`,
+  });
 }
 
 export function registerCommunityPaymentHandler(): void {
   registerSeller(COMMUNITY_SOURCE_PLUGIN, {
-    resolveOwnerId: async () => (await import("./store")).currentOwnerId(),
+    resolveOwnerId: async () => currentOwnerId(),
     onPaid: fulfillCommunityOrder,
     onRefund: refundCommunityOrder,
     onProofRejected: rejectCommunityProof,
     onProofSubmitted: proofSubmittedCommunity,
-    resolveAlertEmails: async () => {
-      const { paymentAlertRecipients } = await import("./email");
-      return (await paymentAlertRecipients()).map((r) => r.email);
-    },
+    resolveAlertEmails: async () =>
+      (await paymentAlertRecipients()).map((r) => r.email),
     resolveAlertPath: () => `${COMMUNITY_PATH}/manage#payment`,
   });
 }

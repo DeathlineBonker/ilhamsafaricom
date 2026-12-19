@@ -122,7 +122,7 @@ const DESCRIPTIONS: Record<MemberReadTool, string> = {
   list_notifications:
     "List the signed-in user's in-app notifications, 30 per page, newest first, with unread_count.",
   get_email_preferences:
-    "Read the signed-in user's email notification preferences. The admin_alerts key is shown to staff only.",
+    "Read the signed-in user's email notification preferences: two toggles only, daily_summary and announcements. Mandatory email (payments, security, ban, plan expiry) always sends and cannot be turned off.",
   get_share_link:
     "Get a share URL and title for a post, course, or the community itself. Read-only; nothing is recorded.",
 };
@@ -225,25 +225,13 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     reason,
   }).strict(),
   update_email_preferences: z.object({
+    // Two toggles only; strict() rejects every legacy/admin key,
+    // so mandatory email can never be turned off through MCP.
+    daily_summary: prefBool,
     announcements: prefBool,
-    quests: prefBool,
-    events: prefBool,
-    comments: prefBool,
-    level_up: prefBool,
-    welcome: prefBool,
-    email_all: prefBool,
-    category_subs: z.array(
-      z.string().trim().regex(/^[a-z0-9-]{1,64}$/)).max(50).optional(),
-    // Staff only; silently dropped for members in the handler.
-    admin_alerts: prefBool,
-    admin_reports: prefBool,
-    admin_queue: prefBool,
-    admin_payments: prefBool,
-    admin_quests: prefBool,
-    admin_system: prefBool,
     reason,
   }).strict().refine(
-    (v) => Object.keys(v).some((k) => k !== "reason"),
+    (v) => v.daily_summary !== undefined || v.announcements !== undefined,
     "at least one preference is required"),
   // Stage 2: staff writes.
   moderate: z.object({
@@ -496,7 +484,7 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   mark_lesson_done:
     "Mark a lesson done (default) or not done (done=false) for the signed-in member. Idempotent; gate enforced when marking done. Returns course progress.",
   update_email_preferences:
-    "Update the signed-in member's own email preferences (announcements, quests, events, comments, level_up, welcome, email_all master switch, category_subs). Admin alert keys apply to staff only.",
+    "Update the signed-in member's own email preferences: daily_summary (one 07:00 email with unread notifications) and/or announcements. Mandatory email (payments, security, ban, plan expiry) always sends and cannot be turned off.",
   moderate:
     "Moderation: approve, hide, dismiss reports on, or restore a post/comment, or trust a member (target_type member, approves their queued content). Staff/owner act globally; assigned moderators only inside their category (global moderators everywhere). Same category scope and audit as Manage.",
   pin_post:

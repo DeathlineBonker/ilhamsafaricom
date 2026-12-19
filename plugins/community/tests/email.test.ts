@@ -14,8 +14,8 @@ describe("prefsAllow", () => {
     expect(prefsAllow(prefs, "announcements")).toBe(false);
     expect(prefsAllow(prefs, "quests")).toBe(true);
   });
-  test("master switch blocks all non-transactional", () => {
-    const prefs = { ...DEFAULT_PREFS, email_all: false };
+  test("daily summary off blocks non-transactional, mandatory passes", () => {
+    const prefs = { ...DEFAULT_PREFS, daily_summary: false };
     expect(prefsAllow(prefs, "welcome")).toBe(false);
     expect(prefsAllow(prefs, "welcome", true)).toBe(true);
   });
@@ -283,7 +283,7 @@ describe("Batch 1: satu mesin bersama", () => {
       expect(src).not.toContain("ensureCommunityOutboxColumns");
     }
     const schema = readFileSync(new URL("../src/schema.ts", import.meta.url), "utf8");
-    expect(schema).toContain("SCHEMA_VERSION = 43");
+    expect(schema).toContain("SCHEMA_VERSION = 44");
     expect(schema).toContain("community_email_drain_log");
   });
 });

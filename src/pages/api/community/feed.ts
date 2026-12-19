@@ -24,15 +24,16 @@ import {
   editPostSchema,
   toggleLikeSchema,
 } from "../../../../plugins/community/src/rules";
-import { claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, leaveCommunity, makeDefer } from "../../../../plugins/community/src/store";
+import { assertActiveMember, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, leaveCommunity, makeDefer } from "../../../../plugins/community/src/store";
 import { logAdmin } from "../../../../plugins/community/src/members";
 import { toggleProgress } from "../../../../plugins/community/src/classroom";
 import { setRsvp } from "../../../../plugins/community/src/events";
 import { reviewSubmission, submitQuest, withdrawQuest } from "../../../../plugins/community/src/gamification";
 import { submitReview } from "../../../../plugins/community/src/reviews";
-import { markAllRead, reportContent } from "../../../../plugins/community/src/notifications";
+import { markAllRead, markOneRead } from "../../../../plugins/community/src/notifications";
+import { reportContent } from "../../../../plugins/community/src/reports";
 import { searchMembers } from "../../../../plugins/community/src/member-mentions";
-import { getPrefs, updatePrefs } from "../../../../plugins/community/src/email";
+import { updatePrefs } from "../../../../plugins/community/src/email";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { actorContext, assertNotSanctioned, isModeratorActor } from "../../../../plugins/community/src/admin-team";
 import { apiFail, apiResult, csrfGuard } from "../../../lib/api";
@@ -106,7 +107,13 @@ export const POST: APIRoute = async ({ locals, request }) => {
       "create-post", "create-comment", "toggle-like", "edit-post",
       "edit-comment", "report-content", "member-search",
     ].includes(body.action);
-    if (body.action !== "moderate" && !assertCovered) {
+    // Prefs / mark-read never auto-join: an existing active
+    // membership is required, checked without creating a row.
+    const noAutoJoin = ["update-email-prefs", "mark-notifications-read",
+      "mark-notification-read"].includes(body.action);
+    if (noAutoJoin) {
+      await assertActiveMember({ id: user.id, role: user.role });
+    } else if (body.action !== "moderate" && !assertCovered) {
       const gate = await membershipGate(COMMUNITY_ID, user.id);
       await Promise.all([syncMemberProfile(COMMUNITY_ID, user, gate), claimOwnerIfUnset(COMMUNITY_ID, user, gate)]);
       const postStatus = await joinCommunity(COMMUNITY_ID, user, {}, gate);
@@ -135,17 +142,15 @@ export const POST: APIRoute = async ({ locals, request }) => {
         { ...createPostSchema.parse(body), origin: new URL(request.url).origin },
         { defer }));
     }
-    if (body.action === "get-email-prefs") {
-      return json({ prefs: await getPrefs(user.id) });
-    }
     if (body.action === "update-email-prefs") {
+      // Two toggles only. Every other key (legacy categories,
+      // admin routing, mandatory mail) is ignored here and in
+      // updatePrefs: mandatory email cannot be turned off.
       const b = body as Record<string, unknown>;
-      const patch: Record<string, boolean> = {};
-      for (const k of ["announcements", "quests", "events", "comments", "level_up", "admin_alerts", "admin_reports", "admin_queue", "admin_payments", "admin_quests", "admin_system", "welcome", "email_all"])
+      const patch: { daily_summary?: boolean; announcements?: boolean } = {};
+      for (const k of ["daily_summary", "announcements"] as const)
         if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
-      const patch2: any = { ...patch };
-      if (Array.isArray(b.category_subs)) patch2.category_subs = b.category_subs;
-      return json({ prefs: await updatePrefs(user.id, patch2) });
+      return json({ prefs: await updatePrefs(user.id, patch) });
     }
     if (body.action === "edit-post") {
       const out = await editPost(user.id, editPostSchema.parse(body), user.role ?? 10, { defer });
@@ -246,6 +251,12 @@ export const POST: APIRoute = async ({ locals, request }) => {
       if ((b.target_type !== "post" && b.target_type !== "comment") || !b.target_id)
         return fail("Missing report target", 400);
       return json(await reportContent(author, b.target_type, b.target_id, String(b.reason ?? ""), { defer }));
+    }
+    if (body.action === "mark-notification-read") {
+      const id = (body as { id?: unknown }).id;
+      if (typeof id !== "string" || !id) return fail("Missing notification id", 400);
+      const out = await markOneRead(user.id, id);
+      return json(out && typeof out === "object" ? out : { ok: true });
     }
     if (body.action === "mark-notifications-read") {
       return json(await markAllRead(user.id));

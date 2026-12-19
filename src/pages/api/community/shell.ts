@@ -5,7 +5,6 @@ import type { APIRoute } from "astro";
 import { viewerUser } from "../../../lib/identity";
 import { bellNotifications } from "../../../../plugins/community/src/notifications";
 import { referralStats } from "../../../../plugins/community/src/referral";
-import { getPrefs } from "../../../../plugins/community/src/email";
 import { apiFail, apiOk } from "../../../lib/api";
 
 export const prerender = false;
@@ -25,15 +24,15 @@ export const GET: APIRoute = async ({ locals, url }) => {
     try {
       const items = await bellNotifications(user.id, 12);
       return json({ items: items.map((n) => ({
-        href: n.href, actor_name: n.actor_name, text: n.text, read_at: n.read_at })) });
+        id: n.id, href: n.href, actor_name: n.actor_name,
+        actor_count: n.actor_count, text: n.text, read_at: n.read_at })) });
     } catch { return fail("Could not load notifications. Try again.", 500); }
   }
   if (part === "settings") {
-    const [referral, prefs] = await Promise.all([
-      referralStats(user.id).catch(() => null),
-      getPrefs(user.id).catch(() => null),
-    ]);
-    return json({ referral, prefs });
+    // Referral only: email prefs live on the one notifications
+    // surface, never in the shell (no prefs leak to any login).
+    const referral = await referralStats(user.id).catch(() => null);
+    return json({ referral });
   }
   return fail("Unknown part", 400);
 };
