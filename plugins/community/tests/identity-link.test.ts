@@ -814,3 +814,98 @@ describe("session mismatch (Tahap 2: member door wins)", () => {
     expect(viewer?.effectiveRole).toBe(10);
   });
 });
+
+describe("ceremony production shape: stale link email + owner third person", () => {
+  test("one stale email_at_link does not veto same-email both sessions; merge to owner", async () => {
+    const { raw, db, member, emdashUser, setOwner } = await freshDb();
+    // Production shape: the EmDash door account was linked when its
+    // recorded email was another address (data repair / email
+    // change); both LIVE sessions now carry the owner email and the
+    // BA link matches it. email_at_link is history, not authority.
+    emdashUser("emdash-owner", "owner@example.com", 50);
+    member("emdash-owner", "owner@example.com", 50);
+    setOwner("emdash-owner");
+    await provisionExistingEmDashLinks(db);
+    raw.query(`UPDATE community_identity_links
+      SET email_at_link = 'old-address@example.com'
+      WHERE provider = 'emdash' AND provider_user_id = 'emdash-owner'`).run();
+    const ba = await ensureBetterAuthPerson(
+      { id: "ba-owner", email: "owner@example.com", emailVerified: true }, db);
+    member(ba.personId, "", 10);
+    const linked = await linkBothSessions({
+      emdashUser: { id: "emdash-owner", email: "owner@example.com", role: 50 },
+      baUser: { id: "ba-owner", email: "owner@example.com" },
+    }, db);
+    expect(linked.personId).toBe("emdash-owner");
+    const viewer = await resolvePerson({ baUser: { id: "ba-owner" } }, db);
+    expect(viewer?.staff).toEqual({ emdashUserId: "emdash-owner", role: 50 });
+    // Stale history is refreshed to the proven live email.
+    expect((await findIdentityLink("emdash", "emdash-owner", db))?.email_at_link)
+      .toBe("owner@example.com");
+  });
+
+  test("owner is a third person: both door persons fold into owner, placeholder link yields", async () => {
+    const { raw, db, member, emdashUser, setOwner } = await freshDb();
+    // Owner membership/person exists apart from both door accounts
+    // (bootstrap placeholder emdash link provider = person id),
+    // EmDash staff account and BA member are separate persons,
+    // all three carry the same email.
+    member("person-owner", "owner@example.com", 50);
+    setOwner("person-owner");
+    emdashUser("emdash-owner", "owner@example.com", 50);
+    await provisionExistingEmDashLinks(db);
+    const ba = await ensureBetterAuthPerson(
+      { id: "ba-owner", email: "owner@example.com", emailVerified: true }, db);
+    member(ba.personId, "", 10);
+    const linked = await linkBothSessions({
+      emdashUser: { id: "emdash-owner", email: "owner@example.com", role: 50 },
+      baUser: { id: "ba-owner", email: "owner@example.com" },
+    }, db);
+    expect(linked.personId).toBe("person-owner");
+    expect(await personIdForEmDash("emdash-owner", db)).toBe("person-owner");
+    expect(await personIdForBetterAuth("ba-owner", db)).toBe("person-owner");
+    // Placeholder self-link is gone; exactly the two real doors remain.
+    const links = raw.query(`SELECT provider, provider_user_id
+      FROM community_identity_links WHERE person_id = 'person-owner'
+      ORDER BY provider`).all() as any[];
+    expect(links).toEqual([
+      { provider: "better-auth", provider_user_id: "ba-owner" },
+      { provider: "emdash", provider_user_id: "emdash-owner" },
+    ]);
+    const alive = raw.query(`SELECT user_id, email FROM community_memberships
+      WHERE status = 'active'`).all() as any[];
+    expect(alive).toEqual([{ user_id: "person-owner", email: "owner@example.com" }]);
+    const viewer = await resolvePerson({ baUser: { id: "ba-owner" } }, db);
+    expect(viewer?.personId).toBe("person-owner");
+    expect(viewer?.staff).toEqual({ emdashUserId: "emdash-owner", role: 50 });
+    // Idempotent rerun.
+    expect((await linkBothSessions({
+      emdashUser: { id: "emdash-owner", email: "owner@example.com", role: 50 },
+      baUser: { id: "ba-owner", email: "owner@example.com" },
+    }, db)).personId).toBe("person-owner");
+  });
+
+  test("real second account on a door still refuses (no silent takeover)", async () => {
+    const { raw, db, member, emdashUser, setOwner } = await freshDb();
+    member("person-owner", "owner@example.com", 50);
+    setOwner("person-owner");
+    emdashUser("emdash-owner", "owner@example.com", 50);
+    await provisionExistingEmDashLinks(db);
+    // Owner person already ceremony-linked to a DIFFERENT real
+    // EmDash account; a new EmDash session must not displace it.
+    raw.query(`DELETE FROM community_identity_links
+      WHERE person_id = 'person-owner' AND provider = 'emdash'`).run();
+    raw.query(`INSERT INTO community_identity_links
+      (person_id, provider, provider_user_id, email_at_link, link_method, created_at)
+      VALUES ('person-owner', 'emdash', 'emdash-other', 'owner@example.com',
+              'both-sessions', ?)`).run(now());
+    const ba = await ensureBetterAuthPerson(
+      { id: "ba-owner", email: "owner@example.com", emailVerified: true }, db);
+    member(ba.personId, "", 10);
+    await expect(linkBothSessions({
+      emdashUser: { id: "emdash-owner", email: "owner@example.com", role: 50 },
+      baUser: { id: "ba-owner", email: "owner@example.com" },
+    }, db)).rejects.toMatchObject({ code: "IDENTITY_PERSON_CONFLICT" });
+    expect(await personIdForEmDash("emdash-other", db)).toBe("person-owner");
+  });
+});

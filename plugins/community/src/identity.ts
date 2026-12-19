@@ -598,105 +598,148 @@ export async function linkBothSessions(
       "IDENTITY_EMAIL_MISMATCH",
       "Both sessions must use the same email to link team access.",
     );
+  const email = emdashEmail;
   const [emdashLink, baLink] = await Promise.all([
     findIdentityLink("emdash", input.emdashUser.id, database),
     findIdentityLink("better-auth", input.baUser.id, database),
   ]);
+  const conflict = () => new IdentityLinkError(
+    "IDENTITY_PERSON_CONFLICT",
+    "These accounts belong to different people. Ask the owner to merge them.",
+  );
+  // A bootstrap placeholder link (provisioning guessed
+  // person_id = door id, method 'created') is not a real second
+  // account: when the live door id differs, the guess yields.
+  // A ceremony/owner-approved link to a different door id is real
+  // and still refuses — no silent takeover.
+  const isPlaceholder = (l: IdentityLink) =>
+    l.link_method === "created" && l.provider_user_id === l.person_id;
+  const doors = [
+    { provider: "emdash" as const, providerUserId: input.emdashUser.id },
+    { provider: "better-auth" as const, providerUserId: input.baUser.id },
+  ];
+  // Preflight every person that would fold into the survivor:
+  // more than one REAL account on a door (placeholders excluded,
+  // the live door ids allowed) refuses before any write.
+  const preflight = async (survivor: string, persons: string[]) => {
+    const byProvider = new Map<string, Set<string>>();
+    for (const person of new Set([survivor, ...persons]))
+      for (const l of await linksForPerson(person, database)) {
+        if (isPlaceholder(l)) continue;
+        const set = byProvider.get(l.provider) ?? new Set<string>();
+        set.add(l.provider_user_id);
+        byProvider.set(l.provider, set);
+      }
+    for (const door of doors) {
+      const set = byProvider.get(door.provider);
+      if (set && [...set].some((id) => id !== door.providerUserId))
+        throw conflict();
+    }
+  };
+  const prunePlaceholders = async (survivor: string, persons: string[]) => {
+    for (const person of new Set([survivor, ...persons]))
+      for (const l of await linksForPerson(person, database))
+        if (isPlaceholder(l)
+            && !doors.some((d) => d.provider === l.provider
+              && d.providerUserId === l.provider_user_id))
+          await database.prepare(
+            `DELETE FROM community_identity_links
+              WHERE provider = ? AND provider_user_id = ?`,
+          ).bind(l.provider, l.provider_user_id).run();
+  };
+  // Both live door links end on the survivor, refreshed to the
+  // proven live email (email_at_link is history, never authority:
+  // a stale recorded address must not veto both sessions).
+  const ensureDoorLinks = async (survivor: string) => {
+    for (const door of doors) {
+      const existing = await findIdentityLink(
+        door.provider, door.providerUserId, database);
+      if (!existing) {
+        if (!(await insertLink({
+          personId: survivor, provider: door.provider,
+          providerUserId: door.providerUserId, email,
+          method: "both-sessions",
+        }, database))) throw conflict();
+      } else {
+        await database.prepare(
+          `UPDATE community_identity_links
+              SET person_id = ?, email_at_link = ?,
+                  link_method = 'both-sessions'
+            WHERE provider = ? AND provider_user_id = ?`,
+        ).bind(survivor, email, door.provider, door.providerUserId).run();
+      }
+    }
+  };
+  const foldInto = async (survivor: string, persons: string[]) => {
+    const sources = [...new Set(persons)].filter((x) => x && x !== survivor);
+    await preflight(survivor, sources);
+    await prunePlaceholders(survivor, sources);
+    for (const from of sources)
+      if (!(await mergePersons({
+        fromPersonId: from, toPersonId: survivor,
+        method: "both-sessions", actorPersonId: survivor,
+      }, database))) throw conflict();
+    await ensureDoorLinks(survivor);
+    if (sources.length)
+      await auditAuthEvent({
+        event: "identity.linked", personId: survivor,
+        actorPersonId: survivor, detail: "both-sessions:merged-persons",
+      }, database);
+    return { personId: survivor };
+  };
+
+  // Owner canonical survivor: the explicit owner person always
+  // survives when this ceremony is the owner's — a door id or a
+  // link already points at the owner, OR the owner membership
+  // carries the ceremony email (owner person apart from both
+  // door accounts, production 18 Dec). owner_user_id must never
+  // point at an orphan while the doors merge elsewhere.
+  const ownerId = await currentOwnerId(database);
+  const ownerMembership = ownerId
+    ? await membershipOf(ownerId, database) : null;
+  const ownerIsCeremony = !!ownerId && (
+    input.emdashUser.id === ownerId || input.baUser.id === ownerId
+    || emdashLink?.person_id === ownerId || baLink?.person_id === ownerId
+    || normalizeEmail(ownerMembership?.email as string) === email);
+  if (ownerIsCeremony)
+    return foldInto(ownerId!, [
+      emdashLink?.person_id, baLink?.person_id,
+    ].filter((x): x is string => !!x));
+
   if (emdashLink && baLink && emdashLink.person_id !== baLink.person_id) {
     // Stage 2 §3.2: one human, two people, BOTH with memberships
-    // (owner EmDash person + Better Auth Standard person; hello@
-    // likewise). Possession of both sessions with the same email
-    // is the proof — never email alone — and each existing link
-    // must belong to that same email (an empty email_at_link is
-    // an owner-provisioned link; a DIFFERENT recorded email means
-    // these links are not this ceremony's accounts: refuse).
+    // (staff EmDash person + Better Auth Standard person).
+    // Possession of both sessions with the same live email is the
+    // proof — never email alone. One stale email_at_link (email
+    // changed / data repaired since linking) does not veto when
+    // the other link matches the live email; NEITHER matching
+    // means these links are not this ceremony's accounts: refuse.
     const linkEmailOk = (l: IdentityLink) =>
       !normalizeEmail(l.email_at_link)
-      || normalizeEmail(l.email_at_link) === emdashEmail;
-    if (!linkEmailOk(emdashLink) || !linkEmailOk(baLink))
-      throw new IdentityLinkError(
-        "IDENTITY_PERSON_CONFLICT",
-        "These accounts belong to different people. Ask the owner to merge them.",
-      );
-    // Deterministic survivor: the explicit owner person always
-    // survives (owner_user_id must never point at an orphan);
-    // otherwise the EmDash-door person when it owns a membership
-    // (team identity is canonical), else the Better Auth member
-    // person (BA-first staff, provisioned EmDash person empty).
-    const ownerId = await currentOwnerId(database);
+      || normalizeEmail(l.email_at_link) === email;
+    if (!linkEmailOk(emdashLink) && !linkEmailOk(baLink))
+      throw conflict();
+    // Deterministic survivor: the EmDash-door person when it owns
+    // a membership (team identity is canonical), else the Better
+    // Auth member person (BA-first staff, EmDash person empty).
     const emdashPerson = emdashLink.person_id;
     const baPerson = baLink.person_id;
-    const survivor = ownerId === emdashPerson || ownerId === baPerson
-      ? ownerId
-      : (await membershipOf(emdashPerson, database)) ? emdashPerson : baPerson;
-    const folded = await mergePersons({
-      fromPersonId: survivor === emdashPerson ? baPerson : emdashPerson,
-      toPersonId: survivor, method: "both-sessions",
-      actorPersonId: survivor,
-    }, database);
-    if (!folded)
-      throw new IdentityLinkError(
-        "IDENTITY_PERSON_CONFLICT",
-        "These accounts belong to different people. Ask the owner to merge them.",
-      );
-    await auditAuthEvent({
-      event: "identity.linked", personId: survivor, actorPersonId: survivor,
-      detail: "both-sessions:merged-persons",
-    }, database);
-    return { personId: survivor };
-  }
-  // Owner canonical repair: when the EmDash door IS the explicit
-  // owner (owner_user_id = EmDash id, legacy membership row), the
-  // survivor must be that owner person — attaching the EmDash link
-  // to the Better Auth person orphaned owner_user_id and the
-  // member session read Admin, not Owner (live Stage 8). Merge
-  // whichever person exists into the owner person; idempotent so
-  // re-running the ceremony repairs already-linked accounts.
-  const ownerId = await currentOwnerId(database);
-  if (ownerId && (input.emdashUser.id === ownerId
-      || emdashLink?.person_id === ownerId
-      || baLink?.person_id === ownerId)) {
-    const other = [emdashLink?.person_id, baLink?.person_id]
-      .find((x) => x && x !== ownerId);
-    if (other) await mergePersons({
-      fromPersonId: other, toPersonId: ownerId,
-      method: "both-sessions", actorPersonId: ownerId,
-    }, database);
-    for (const w of [
-      { personId: ownerId, provider: "emdash" as const, providerUserId: input.emdashUser.id, email: emdashEmail, method: "both-sessions" as const },
-      { personId: ownerId, provider: "better-auth" as const, providerUserId: input.baUser.id, email: baEmail, method: "both-sessions" as const },
-    ]) {
-      const existing = await findIdentityLink(w.provider, w.providerUserId, database);
-      if (!existing) await insertLink(w, database);
-      else if (existing.person_id !== ownerId)
-        await database.prepare(
-          "UPDATE community_identity_links SET person_id = ?, link_method = 'both-sessions' WHERE provider = ? AND provider_user_id = ?",
-        ).bind(ownerId, w.provider, w.providerUserId).run();
-    }
-    return { personId: ownerId };
+    const survivor = (await membershipOf(emdashPerson, database))
+      ? emdashPerson : baPerson;
+    return foldInto(survivor, [emdashPerson, baPerson]);
   }
   const personId = emdashLink?.person_id ?? baLink?.person_id
     ?? input.emdashUser.id;
-  const writes: Array<Parameters<typeof insertLink>[0]> = [];
-  if (!emdashLink) writes.push({
-    personId, provider: "emdash", providerUserId: input.emdashUser.id,
-    email: emdashEmail, method: "both-sessions",
-  });
-  if (!baLink) writes.push({
-    personId, provider: "better-auth", providerUserId: input.baUser.id,
-    email: baEmail, method: "both-sessions",
-  });
-  for (const write of writes) {
-    if (!(await insertLink(write, database)))
-      throw new IdentityLinkError(
-        "IDENTITY_LINK_CONFLICT",
-        "These accounts could not be linked. Ask the owner to merge them.",
-      );
-  }
-  if (writes.length)
+  await preflight(personId, []);
+  await prunePlaceholders(personId, []);
+  const hadBoth = !!emdashLink && !!baLink;
+  await ensureDoorLinks(personId);
+  if (!hadBoth)
     await auditAuthEvent({
       event: "identity.linked", personId, actorPersonId: personId,
-      detail: `both-sessions:${writes.map((w) => w.provider).join(",")}`,
+      detail: `both-sessions:${doors
+        .filter((d) => d.provider === "emdash" ? !emdashLink : !baLink)
+        .map((d) => d.provider).join(",")}`,
     }, database);
   return { personId };
 }
