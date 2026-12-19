@@ -27,11 +27,11 @@ describe("Stage 7 LT-07 signed-out rail label", () => {
   test("anon rail CTA is plain Sign in; price/JOIN only signed-in", () => {
     expect(layout).toContain('!shellUser ? "Sign in"');
     expect(layout).not.toContain("Sign in · ${joinPrice}");
-    expect(layout).toContain("JOIN GROUP · ${joinPrice}");
+    expect(layout).toContain("Join · ${joinPrice}");
     // Mobile join bar: price text only for a signed-in non-member.
     expect(layout).toContain("{shellUser && joinPrice &&");
     expect(layout).toContain(
-      'hasLeft ? "REJOIN GROUP" : shellUser ? "JOIN GROUP" : "Sign in"',
+      'hasLeft ? "Rejoin" : shellUser ? "Join" : "Sign in"',
     );
   });
 });

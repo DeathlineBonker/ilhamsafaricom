@@ -36,7 +36,7 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
 
   test("MR-08 bell is a dropdown with mark-all-read + see-all page", () => {
     expect(layout).toContain('class="cm__bell-wrap"');
-    expect(layout).toContain("Mark all as read");
+    expect(layout).toContain("Mark all read");
     expect(layout).toContain("mark-notifications-read");
     expect(layout).toContain("See all notifications");
     expect(layout).not.toContain('<a class="cm__bell"');
@@ -151,8 +151,8 @@ describe("batch2 one prefs surface + bell mark-one", () => {
     expect(notifPage).toContain("Daily summary");
     expect(notifPage).toContain("Announcements");
     expect(notifPage).toContain("Always on");
-    expect(notifPage).toContain("cannot be turned off");
-    expect(notifPage).toContain("Team note:");
+    expect(notifPage).toContain("Always on: payments, security, invites, bans, plan changes.");
+    expect(notifPage).toContain("bell + daily summary");
     expect(notifPage).toContain("data-id={n.id}");
     expect(notifPage).toContain('action: "mark-notification-read", id: item.dataset.id');
     expect(notifPage).toContain("mark-notifications-read"); // mark-all kept
@@ -183,7 +183,7 @@ describe("batch2 one prefs surface + bell mark-one", () => {
     // legacy social scopes read as the daily summary they now map to
     for (const legacy of ["quests", "events", "comments", "level_up"])
       expect(unsubscribe, legacy).toContain(`${legacy}: "daily summary email"`);
-    expect(unsubscribe).toContain("cannot be turned off");
+    expect(unsubscribe).toContain("Mandatory email still sends.");
     expect(unsubscribe).not.toContain("category_subs");
   });
 });

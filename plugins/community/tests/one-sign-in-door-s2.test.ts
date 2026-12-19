@@ -60,13 +60,13 @@ describe("S2 one sign-in door sweep", () => {
     // (no JOIN GROUP, no price suffix), REJOIN kept.
     expect(layout).toContain('!shellUser ? "Sign in"');
     expect(layout).not.toContain("Sign in · ${joinPrice}");
-    expect(layout).toContain('hasLeft ? "REJOIN GROUP" : shellUser ? "JOIN GROUP" : "Sign in"');
+    expect(layout).toContain('hasLeft ? "Rejoin" : shellUser ? "Join" : "Sign in"');
     // About anon label (absence form, guard I): anon must never be
     // offered JOIN GROUP (LT-05 regression), in either ternary shape.
     const about = src("src/pages/community/[slug]/about.astro");
-    expect(about).not.toContain('!user ? "JOIN GROUP"');
+    expect(about).not.toContain('!user ? "Join"');
     expect(about).not.toContain(
-      'memberStatus === "left" ? "REJOIN GROUP" : "JOIN GROUP"',
+      'memberStatus === "left" ? "Rejoin" : "Join"',
     );
     // Referral links stay /join (invite link, not an auth door).
     expect(layout).toContain("/join?ref=");

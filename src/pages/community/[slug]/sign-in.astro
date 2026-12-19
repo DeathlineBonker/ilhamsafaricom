@@ -99,14 +99,14 @@ if (intent.invite) {
   const rl = await checkRateLimits(env, "join", { ip: clientIp(Astro.request) });
   if (!rl.success) return tooManyRequests(rl.retryAfter);
   if (!(await peekInviteCode(intent.invite).catch(() => false))) {
-    notice = "This invite link is not valid anymore — it may have expired or already been used. If you already have an account, you can still sign in.";
+    notice = "This invite link no longer works. You can still sign in.";
   }
 }
 if (!notice && intent.join && community.join_mode === "invite" && !intent.invite) {
-  notice = "This community is invite only. If you have an invite link, open it to join. Existing members can sign in as usual.";
+  notice = "Invite only — open your invite link to join. Members can sign in.";
 }
 if (!notice && intent.join && community.raid_mode === 1) {
-  notice = "New joins are temporarily paused while we handle a wave of spam. Existing members can sign in as usual — please try again soon.";
+  notice = "Joins are paused briefly. Members can sign in as usual.";
 }
 if (notice) {
   // The dead-end part of the intent (join wish / bogus invite) must

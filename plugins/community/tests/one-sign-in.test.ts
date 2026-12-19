@@ -150,7 +150,7 @@ describe("sign-in door + join shim", () => {
   test("join signed-in: auto-processes, form only left/raid, banned none", () => {
     expect(join).toContain("const autoProcess");
     expect(join).toContain('preStatus !== "left"');
-    expect(join).toContain("REJOIN GROUP");
+    expect(join).toContain('hasLeft ? "Rejoin" : "Join"');
     expect(join).toContain("Membership suspended");
     expect(signIn).toContain("joinCommunity(community.id, signedInUser");
     // existing-member branch redeems before redirecting away

@@ -116,7 +116,7 @@ describe("P1-7/10/14 flow wiring", () => {
   });
   test("left member gets Rejoin, banned gets suspended note", () => {
     const layout = src("src/layouts/CommunityLayout.astro");
-    expect(layout).toContain("REJOIN GROUP");
+    expect(layout).toContain(">Rejoin</a>");
     expect(layout).toContain("Your membership is suspended");
   });
   test("AuthCard offers email magic link + legal line, no paragraph", () => {

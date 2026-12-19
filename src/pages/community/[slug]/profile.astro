@@ -50,19 +50,19 @@ const joinedLabel = viewer?.joined_at
     </dl>
     {referral?.enabled && referralLink && (
       <section class="referral" aria-label="Invite friends">
-        <h2>Invite friends, earn access</h2>
-        <p>Share your link. When a friend joins and first pays for Premium or VIP, you get <strong>{referral.rewardDays} days</strong> of the same plan, added to your expiry.</p>
+        <h2>Invite friends</h2>
+        <p>Friend pays Premium/VIP first time → you get <strong>{referral.rewardDays} days</strong> of the same plan.</p>
         <div class="referral__row">
           <input id="referral-link" readonly value={referralLink} aria-label="Your invite link" />
           <button type="button" id="referral-copy">Copy</button>
         </div>
-        <p class="referral__stats">{referral.joined} joined through your link · {referral.paying} paying · {referral.daysEarned} reward days earned</p>
+        <p class="referral__stats">{referral.joined} joined · {referral.paying} paying · {referral.daysEarned} days earned</p>
       </section>
     )}
     {isActiveMember && (
       <section class="mcp-tokens" aria-label="AI access (MCP)">
         <h2>AI access (MCP)</h2>
-        <p>Connect your AI assistant to this community. It acts as you, inside your role — nothing more. Create a token, then point your MCP client at <code id="mcp-endpoint">/api/community/mcp</code> with header <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+        <p>Connect your AI assistant. It acts as you — nothing more. Endpoint: <code id="mcp-endpoint">/api/community/mcp</code> · Header: <code>Authorization: Bearer &lt;token&gt;</code></p>
         <div class="mcp-tokens__row">
           <input id="mcp-label" maxlength="80" placeholder="Label, e.g. Claude" aria-label="Token label" />
           <select id="mcp-scope" aria-label="Token scope">
@@ -83,11 +83,9 @@ const joinedLabel = viewer?.joined_at
       </section>
     )}
     <nav class="profile-card__links" aria-label="Profile">
-      <a href={`${COMMUNITY_PATH}/notifications`}>Notifications</a>
       {tier === "premium"
         ? <a href={checkoutPath("vip")} data-astro-reload>Upgrade to VIP</a>
         : <a href={`${COMMUNITY_PATH}/plans`}>{tier === "vip" ? "Your plan" : "Upgrade plan"}</a>}
-      <a href={`${COMMUNITY_PATH}/leaderboard`}>Leaderboards</a>
     </nav>
   </section>
 </CommunityLayout>

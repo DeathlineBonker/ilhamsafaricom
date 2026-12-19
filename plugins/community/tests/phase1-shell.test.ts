@@ -25,7 +25,7 @@ describe("phase1 shell 1:1 Skool frame", () => {
     expect(layout).toContain("Admins</a>");
     expect(layout).not.toContain("Courses</a>");
     expect(layout).not.toContain("Online</a>");
-    expect(layout).toContain("JOIN GROUP · ${joinPrice}");
+    expect(layout).toContain("Join · ${joinPrice}");
     expect(layout).toContain("INVITE MEMBERS");
     expect(layout).toContain("upgradeLabel");
   });
