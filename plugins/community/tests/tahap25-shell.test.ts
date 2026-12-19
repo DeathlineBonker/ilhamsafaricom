@@ -112,25 +112,32 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
   });
 });
 
-describe("batch2 one prefs surface + bell mark-one", () => {
+describe("one prefs surface (Settings) + bell mark-one", () => {
   const ADMIN_PREFS = ["admin_alerts", "admin_reports", "admin_queue",
     "admin_payments", "admin_quests", "admin_system"];
 
-  test("settings Notifications panel is a link, no prefs checkboxes/handler", () => {
-    expect(layout).toContain('data-settings-panel="notifications"');
-    expect(layout).toContain("Notification settings</a>");
-    expect(layout).toContain("href={`${base}/notifications`}");
-    expect(layout).not.toContain("data-cm-pref");
-    expect(layout).not.toContain("cm__pref");
-    expect(layout).not.toContain("update-email-prefs");
+  test("settings Notifications panel: two toggles, save door, no link", () => {
+    // Behaviour contract, not wording: exactly the two optional
+    // keys live in the panel, saved through update-email-prefs.
+    const keys = [...layout.matchAll(/data-cm-pref="([a-z_]+)"/g)].map((m) => m[1]);
+    expect(keys).toEqual(["daily_summary", "announcements"]);
+    expect(layout.match(/update-email-prefs/g)).toHaveLength(1);
+    expect(layout).not.toContain("Notification settings</a>");
+    // Toggles start disabled until lazy values arrive; failure
+    // shows retry instead of guessing a default.
+    expect(layout.match(/data-cm-pref="[a-z_]+" disabled/g)).toHaveLength(2);
+    expect(layout).toMatch(/data-pref-retry/);
+    // Always-on line stays exact: it is the member-facing promise
+    // that payment/security email cannot be turned off.
+    expect(layout).toContain("Always on: payments, security, invites, bans, plan changes.");
+    expect(layout).toMatch(/bell \+ daily summary/);
     for (const k of [...ADMIN_PREFS, "category_subs", "email_all"])
       expect(layout, k).not.toContain(k);
   });
 
-  test("shell settings is referral only; bell rows carry id + actor_count", () => {
-    expect(shellApi).toContain("return json({ referral });");
-    expect(shellApi).not.toContain("getPrefs");
-    expect(shellApi).not.toContain(", prefs");
+  test("shell settings: referral + own prefs only; bell rows carry id + actor_count", () => {
+    expect(shellApi).toMatch(/getPrefs\(user\.id\)/);
+    expect(shellApi).toMatch(/return json\(\{ referral, prefs \}\)/);
     expect(shellApi).toContain("id: n.id");
     expect(shellApi).toContain("actor_count: n.actor_count");
   });
@@ -145,14 +152,10 @@ describe("batch2 one prefs surface + bell mark-one", () => {
     expect(layout).toContain("mark-notifications-read");
   });
 
-  test("notifications page: two toggles, locked mandatory, team note", () => {
-    expect(notifPage).toContain('data-pref="daily_summary"');
-    expect(notifPage).toContain('data-pref="announcements"');
-    expect(notifPage).toContain("Daily summary");
-    expect(notifPage).toContain("Announcements");
-    expect(notifPage).toContain("Always on");
-    expect(notifPage).toContain("Always on: payments, security, invites, bans, plan changes.");
-    expect(notifPage).toContain("bell + daily summary");
+  test("notifications page: list only, prefs moved to Settings", () => {
+    expect(notifPage).not.toContain("data-pref");
+    expect(notifPage).not.toContain("getPrefs");
+    expect(notifPage).not.toContain("Email preferences");
     expect(notifPage).toContain("data-id={n.id}");
     expect(notifPage).toContain('action: "mark-notification-read", id: item.dataset.id');
     expect(notifPage).toContain("mark-notifications-read"); // mark-all kept
