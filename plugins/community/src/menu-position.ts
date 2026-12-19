@@ -21,7 +21,18 @@ export interface MenuBox {
   top: number;
 }
 
-/** Pure clamp: preferred position -> position fully inside viewport. */
+export interface MenuBounds {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/** Pure clamp: preferred position -> position fully inside the
+ *  viewport, and inside `bounds` (the trigger's open dialog) when
+ *  given — a dialog clips at its own edge (overflow: hidden), so
+ *  viewport-only clamping let the post menu's labels run past the
+ *  dialog's right edge and get cut. */
 export function clampMenuPosition(
   trigger: { left: number; right: number; top: number; bottom: number },
   menu: { width: number; height: number },
@@ -29,44 +40,72 @@ export function clampMenuPosition(
   align: "start" | "end",
   gap = 6,
   margin = 12,
+  bounds?: MenuBounds | null,
 ): MenuBox {
+  const minLeft = Math.max(margin, bounds ? bounds.left + margin : margin);
+  const limitRight = Math.min(viewport.width, bounds?.right ?? viewport.width);
   const preferredLeft = align === "end" ? trigger.right - menu.width : trigger.left;
-  const maxLeft = Math.max(margin, viewport.width - menu.width - margin);
-  const left = Math.min(Math.max(preferredLeft, margin), maxLeft);
+  const maxLeft = Math.max(minLeft, limitRight - menu.width - margin);
+  const left = Math.min(Math.max(preferredLeft, minLeft), maxLeft);
 
+  const minTop = Math.max(margin, bounds ? bounds.top + margin : margin);
+  const limitBottom = Math.min(viewport.height, bounds?.bottom ?? viewport.height);
   const belowTop = trigger.bottom + gap;
-  const fitsBelow = belowTop + menu.height <= viewport.height - margin;
+  const fitsBelow = belowTop + menu.height <= limitBottom - margin;
   const aboveTop = trigger.top - gap - menu.height;
-  const top = fitsBelow || aboveTop < margin
-    ? Math.min(belowTop, Math.max(margin, viewport.height - menu.height - margin))
+  const top = fitsBelow || aboveTop < minTop
+    ? Math.min(belowTop, Math.max(minTop, limitBottom - menu.height - margin))
     : aboveTop;
   return { left, top };
 }
 
 /**
  * Place an already-visible menu under its trigger, clamped to the
- * viewport. The menu must be unhidden before calling so it can be
- * measured. Returns nothing; clear with clearMenuPosition on close.
+ * viewport and to the trigger's open dialog when there is one.
+ * The menu must be unhidden before calling so it can be measured.
+ * Returns nothing; clear with clearMenuPosition on close.
+ *
+ * Measured again one frame after opening: inside a dialog the
+ * first measure can catch the popover before CSS fragment/fonts
+ * settle, narrower than its final width, and the end-aligned
+ * right edge then drifts past the dialog edge as it grows. If
+ * the settled size differs, re-place with the real size.
  */
 export function placeMenu(trigger: HTMLElement, menu: HTMLElement, align: "start" | "end"): void {
-  const t = trigger.getBoundingClientRect();
-  // Measure at natural size first: fixed with no offsets would shrink
-  // to fit remaining space, so pin width before reading height.
-  menu.style.position = "fixed";
-  menu.style.right = "auto";
-  menu.style.bottom = "auto";
-  menu.style.left = "0px";
-  menu.style.top = "0px";
-  const width = menu.offsetWidth;
-  const height = menu.offsetHeight;
-  const { left, top } = clampMenuPosition(
-    t,
-    { width, height },
-    { width: window.innerWidth, height: window.innerHeight },
-    align,
-  );
-  menu.style.left = `${left}px`;
-  menu.style.top = `${top}px`;
+  const apply = (): { width: number; height: number } => {
+    const t = trigger.getBoundingClientRect();
+    const dialog = trigger.closest("dialog[open]");
+    const bounds = dialog ? dialog.getBoundingClientRect() : null;
+    // Measure at natural size first: fixed with no offsets would shrink
+    // to fit remaining space, so pin width before reading height.
+    menu.style.position = "fixed";
+    menu.style.right = "auto";
+    menu.style.bottom = "auto";
+    menu.style.left = "0px";
+    menu.style.top = "0px";
+    const width = menu.offsetWidth;
+    const height = menu.offsetHeight;
+    const { left, top } = clampMenuPosition(
+      t,
+      { width, height },
+      { width: window.innerWidth, height: window.innerHeight },
+      align,
+      6,
+      12,
+      bounds,
+    );
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+    return { width, height };
+  };
+  const first = apply();
+  requestAnimationFrame(() => {
+    // Closed (or fragment-swapped away) in the meantime: leave it.
+    if (!menu.isConnected || menu.style.position !== "fixed") return;
+    if (menu.offsetWidth === first.width && menu.offsetHeight === first.height) return;
+    if (menu.offsetWidth === 0 || menu.offsetHeight === 0) return;
+    apply();
+  });
 }
 
 export function clearMenuPosition(menu: HTMLElement): void {
