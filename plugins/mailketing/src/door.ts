@@ -21,8 +21,13 @@ export interface SiteEmailMessage {
   subject: string;
   text: string;
   html?: string;
-  replyTo?: string;
 }
+
+/** Consume-once provider messageId seam for pipeline senders,
+ *  re-exported through this declared runtime-safe door. Callers
+ *  must not import ./index (build-time descriptor; importing it at
+ *  runtime 404s every route, PR #246) or ./mailer directly. */
+export { takeLastDeliveryMessageId };
 
 export interface SiteEmailResult {
   /** "pipeline" = EmDash email:deliver hook; "direct" = declared

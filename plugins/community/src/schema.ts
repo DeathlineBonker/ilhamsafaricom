@@ -292,7 +292,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 42;
+export const SCHEMA_VERSION = 43;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -602,7 +602,12 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
          subject TEXT NOT NULL, html TEXT NOT NULL, text TEXT NOT NULL,
          status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
          dedupe_key TEXT NOT NULL UNIQUE, scheduled_at TEXT NOT NULL,
+         claimed_at TEXT, message_id TEXT, priority INTEGER,
          sent_at TEXT, last_error TEXT, created_at TEXT NOT NULL)`,
+      `CREATE TABLE IF NOT EXISTS community_email_drain_log (
+         id TEXT PRIMARY KEY, started_at TEXT NOT NULL, finished_at TEXT NOT NULL,
+         sent INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
+         retried INTEGER NOT NULL DEFAULT 0, stale INTEGER NOT NULL DEFAULT 0)`,
       `CREATE TABLE IF NOT EXISTS community_notification_prefs (
          community_id TEXT NOT NULL, user_id TEXT NOT NULL,
          announcements INTEGER NOT NULL DEFAULT 1, quests INTEGER NOT NULL DEFAULT 1,
@@ -612,7 +617,7 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
          PRIMARY KEY (community_id, user_id))`,
     ]) await db.prepare(statement).run();
     for (const statement of [
-      "CREATE INDEX IF NOT EXISTS idx_community_email_outbox_drain ON community_email_outbox (community_id, status, scheduled_at)",
+      "CREATE INDEX IF NOT EXISTS idx_community_email_outbox_drain ON community_email_outbox (community_id, status, priority, scheduled_at, created_at)",
       "CREATE INDEX IF NOT EXISTS idx_community_prefs_token ON community_notification_prefs (unsubscribe_token_hash)",
     ]) await db.prepare(statement).run();
     await addColumn("community", "broadcast_min_interval_hours", "broadcast_min_interval_hours INTEGER NOT NULL DEFAULT 72");
@@ -1576,6 +1581,34 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     if (hasLinks) {
       await db.prepare("DROP TABLE IF EXISTS community_identity_links").run();
     }
+    // v43 (Batch 1 kontrak notifikasi/email): the outbox columns
+    // and drain-log table that used to be created at runtime by
+    // ensureCommunityOutboxColumns (deleted) are schema-owned now.
+    // Additive + guarded: existing DBs gain message_id/priority
+    // (pending rows backfilled by the enqueue priority rule), the
+    // drain-log table, and a drain index matching the engine query
+    // order (scope, status, priority, scheduled, FIFO). Live outbox
+    // rows are untouched and keep draining with the shared engine.
+    await addColumn("community_email_outbox", "message_id", "message_id TEXT");
+    await addColumn("community_email_outbox", "priority", "priority INTEGER");
+    await db.prepare(
+      `UPDATE community_email_outbox SET priority = CASE
+         WHEN category = 'transactional' THEN 0
+         WHEN category = 'admin_alerts' THEN 1
+         WHEN kind IN ('announcement', 'category_post') THEN 3
+         ELSE 2 END
+       WHERE status = 'pending' AND priority IS NULL`,
+    ).run();
+    await db.prepare(
+      `CREATE TABLE IF NOT EXISTS community_email_drain_log (
+         id TEXT PRIMARY KEY, started_at TEXT NOT NULL, finished_at TEXT NOT NULL,
+         sent INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
+         retried INTEGER NOT NULL DEFAULT 0, stale INTEGER NOT NULL DEFAULT 0)`,
+    ).run();
+    await db.prepare("DROP INDEX IF EXISTS idx_community_email_outbox_drain").run();
+    await db.prepare(
+      "CREATE INDEX IF NOT EXISTS idx_community_email_outbox_drain ON community_email_outbox (community_id, status, priority, scheduled_at, created_at)",
+    ).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

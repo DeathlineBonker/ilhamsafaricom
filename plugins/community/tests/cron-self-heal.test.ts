@@ -78,10 +78,11 @@ describe("cron wiring guard", () => {
     for (const rel of ["plugins/community/src/plugin.ts", "plugins/payment/src/plugin.ts"]) {
       const src = read(rel);
       expect(src).not.toContain("ctx.cron?.schedule");
-      expect(src).toContain("CRON REGISTRATION FAILED");
+      expect(src).toContain("createCronSelfHeal");
     }
     expect(read("plugins/community/src/plugin.ts")).toContain("void ensureCommunityCronRegistered()");
     expect(read("plugins/payment/src/plugin.ts")).toContain("void ensurePaymentCronRegistered()");
+    expect(read("src/lib/email-outbox.ts")).toContain("CRON REGISTRATION FAILED");
   });
 
   it("community non-email sweeps are not gated on ctx.email", () => {

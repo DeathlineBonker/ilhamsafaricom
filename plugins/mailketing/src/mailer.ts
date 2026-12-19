@@ -11,10 +11,11 @@ export interface MailketingMessage {
   fromName?: string;
   subject: string;
   html?: string;
+  // Plain-text fallback. The Mailketing payload has ONE content
+  // field: html wins when present, text is sent only for text-only
+  // mail (magic link, contact). No replyTo: the API has no such
+  // field, so the type does not pretend otherwise.
   text?: string;
-  // Accepted so pipeline messages pass through unchanged; the Mailketing
-  // API has no reply-to field, so it cannot be forwarded.
-  replyTo?: string;
 }
 
 export type FetchFunction = (url: string | URL | Request, init?: RequestInit) => Promise<Response>;
@@ -99,6 +100,7 @@ export async function sendViaMailketing(
   }
 
   const fromName = message.fromName?.trim() || options.defaultFromName?.trim() || fromEmail;
+  // One content field in the payload: html when present, else text.
   const content = message.html || message.text || "";
   const fetcher: FetchFunction = options.fetchFn ?? fetch;
 

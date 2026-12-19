@@ -107,9 +107,10 @@ describe("stage 5 notification/email", () => {
     expect(src("plugins/community/src/schema.ts")).toContain('"unsubscribe_token", "unsubscribe_token TEXT"');
   });
   test("outbox stuck sending is reclaimed with a claim stamp", () => {
-    expect(email).toContain("OUTBOX_RECLAIM_MINUTES");
-    expect(email).toContain("status = 'sending', claimed_at = ?");
-    expect(email).toContain("COALESCE(claimed_at, scheduled_at) <= ?");
+    const engine = src("src/lib/email-outbox.ts");
+    expect(engine).toContain("OUTBOX_RECLAIM_MINUTES");
+    expect(engine).toContain("status = 'sending', claimed_at = ?");
+    expect(engine).toContain("COALESCE(claimed_at, scheduled_at) <= ?");
   });
   test("no Date.now dedupe keys; event identity instead", () => {
     expect(email).not.toMatch(/dedupePrefix:.*Date\.now/);

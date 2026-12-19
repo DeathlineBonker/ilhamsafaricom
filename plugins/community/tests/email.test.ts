@@ -60,6 +60,7 @@ import { Database } from "bun:sqlite";
 import {
   classifyEmailError, communityOutboxStatus, drainOutbox, emailPriority,
   extractMessageId, requeueCommunityOutbox, DRAIN_BATCH,
+  DRAIN_BUDGET_MS, SEND_TIMEOUT_MS,
 } from "../src/email";
 import { readFileSync } from "node:fs";
 import { COMMUNITY_ID } from "../src/constants";
@@ -72,7 +73,12 @@ function outboxDb() {
     subject TEXT NOT NULL, html TEXT NOT NULL, text TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
     dedupe_key TEXT NOT NULL UNIQUE, scheduled_at TEXT NOT NULL,
-    sent_at TEXT, last_error TEXT, created_at TEXT NOT NULL, claimed_at TEXT)`);
+    claimed_at TEXT, message_id TEXT, priority INTEGER,
+    sent_at TEXT, last_error TEXT, created_at TEXT NOT NULL)`);
+  raw.exec(`CREATE TABLE community_email_drain_log (
+    id TEXT PRIMARY KEY, started_at TEXT NOT NULL, finished_at TEXT NOT NULL,
+    sent INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
+    retried INTEGER NOT NULL DEFAULT 0, stale INTEGER NOT NULL DEFAULT 0)`);
   const norm = (v: unknown) => (v === undefined ? null : v);
   const db = {
     prepare(sql: string) {
@@ -95,16 +101,16 @@ function outboxDb() {
       id, community_id: COMMUNITY_ID, user_id: "u1", email: "a@example.com",
       kind: "welcome", category: "welcome", subject: "Hi", html: "<p>hi</p>",
       text: "hi", status: "pending", attempts: 0, dedupe_key: `k:${id}`,
-      scheduled_at: now, created_at: now, claimed_at: null, ...over,
+      scheduled_at: now, created_at: now, claimed_at: null, priority: null, ...over,
     };
     raw.prepare(`INSERT INTO community_email_outbox
       (id, community_id, user_id, email, kind, category, subject, html, text,
-       status, attempts, dedupe_key, scheduled_at, created_at, claimed_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+       status, attempts, dedupe_key, scheduled_at, created_at, claimed_at, priority)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(row.id, row.community_id, row.user_id, row.email, row.kind,
         row.category, row.subject, row.html, row.text, row.status,
         row.attempts, row.dedupe_key, row.scheduled_at, row.created_at,
-        row.claimed_at);
+        row.claimed_at, row.priority);
   };
   const get = (id: string) =>
     raw.prepare("SELECT * FROM community_email_outbox WHERE id = ?").get(id) as any;
@@ -125,8 +131,14 @@ describe("slice B classify/extract", () => {
     expect(extractMessageId(undefined)).toBeNull();
     expect(extractMessageId({ success: true })).toBeNull();
   });
-  test("batch kecil di bawah hook", () => {
-    expect(DRAIN_BATCH).toBeLessThanOrEqual(5);
+  test("kapasitas drain: >=30/menit total, timeout di atas mailer, muat cron", () => {
+    // Dua outbox x batch ini per menit cron (lantai kontrak 30).
+    expect(DRAIN_BATCH * 2).toBeGreaterThanOrEqual(30);
+    // Di atas abort fetch mailer 10s: kiriman lambat yang berhasil
+    // tercatat, bukan di-retry jadi duplikat.
+    expect(SEND_TIMEOUT_MS).toBeGreaterThan(10_000);
+    // Start terakhir + satu kiriman terburuk muat di hook cron 50s.
+    expect(DRAIN_BUDGET_MS + SEND_TIMEOUT_MS).toBeLessThanOrEqual(50_000);
   });
 });
 
@@ -208,12 +220,12 @@ describe("notification contract 1: priority + measure + one door", () => {
     expect(emailPriority("announcements", "announcement")).toBe(3);
     expect(emailPriority("announcements", "category_post")).toBe(3);
   });
-  test("transactional menyalip broadcast yang lebih tua; backfill prioritas", async () => {
+  test("transactional menyalip broadcast yang lebih tua", async () => {
     const { db, insert, get } = outboxDb();
     const older = new Date(Date.now() - 3600_000).toISOString();
-    insert("bcast", { kind: "announcement", category: "announcements",
+    insert("bcast", { kind: "announcement", category: "announcements", priority: 3,
       email: "b@example.com", created_at: older, scheduled_at: older });
-    insert("ban", { kind: "member_banned", category: "transactional",
+    insert("ban", { kind: "member_banned", category: "transactional", priority: 0,
       email: "t@example.com" });
     const order: string[] = [];
     const out = await drainOutbox(async (m) => { order.push(m.to); return { messageId: "m" }; },
@@ -240,6 +252,39 @@ describe("notification contract 1: priority + measure + one door", () => {
     expect(e).not.toContain("notifyPlanActive");
     expect(e).not.toContain("notifyAdminPaymentProof");
     expect(e).toContain("paymentAlertRecipients");
+  });
+});
+
+describe("Batch 1: satu mesin bersama", () => {
+  test("requeue stale memperbarui created_at lalu drain terkirim (loop mati)", async () => {
+    const { db, insert, get } = outboxDb();
+    const old = new Date(Date.now() - 72 * 3600 * 1000).toISOString();
+    insert("stale1", { status: "stale", created_at: old, scheduled_at: old });
+    expect(await requeueCommunityOutbox({ db, id: "stale1" })).toBe(1);
+    expect(get("stale1").created_at > old).toBe(true);
+    const out = await drainOutbox(async () => ({ messageId: "m" }), 5, { db });
+    expect(out.stale).toBe(0);
+    expect(out.sent).toBe(1);
+    expect(get("stale1").status).toBe("sent");
+  });
+  test("satu drain mengirim batch penuh 20", async () => {
+    const { db, insert } = outboxDb();
+    for (let i = 0; i < 25; i++)
+      insert(`r${i}`, { email: `u${i}@example.com`, priority: 2 });
+    const out = await drainOutbox(async () => ({ messageId: "m" }), undefined, { db });
+    expect(out.sent).toBe(20);
+  });
+  test("tidak ada mesin kedua: drain SQL hanya di engine bersama", () => {
+    for (const rel of ["../src/email.ts", "../../payment/src/email.ts"]) {
+      const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+      expect(src).toContain("src/lib/email-outbox");
+      expect(src).not.toContain("status = 'sending'");
+      expect(src).not.toContain("COALESCE(claimed_at");
+      expect(src).not.toContain("ensureCommunityOutboxColumns");
+    }
+    const schema = readFileSync(new URL("../src/schema.ts", import.meta.url), "utf8");
+    expect(schema).toContain("SCHEMA_VERSION = 43");
+    expect(schema).toContain("community_email_drain_log");
   });
 });
 
