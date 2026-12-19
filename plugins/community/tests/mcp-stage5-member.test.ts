@@ -1,12 +1,14 @@
-// Stage 5 MCP member behavior: Better-Auth-only members connect
-// through the community-token door (/api/community/mcp) in the
-// member role; moderators/owner act per capability; outside the
-// role is rejected. The EmDash host door floor is content:read
-// because its numeric-role gate cannot express moderator/owner
-// identity (and cannot authenticate BA-only members at all).
-// Fixture: real SQLite as D1, same shim as identity-link.test.ts.
+// Stage 5 MCP member behavior: members connect through the
+// personal-token door (/api/community/mcp) only — there is no
+// EmDash MCP host registration. Role comes from the membership
+// row (member|staff|editor|admin; owner = owner_user_id);
+// moderators/owner act per capability; outside the role is
+// rejected, never queued.
+// Fixture: real SQLite as D1; membership + personal token only,
+// no identity-link rows.
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 // @ts-ignore - bun:sqlite is supplied by Bun.
 import { Database } from "bun:sqlite";
 import {
@@ -17,10 +19,8 @@ import {
   resolveTokenCaller, revokeMcpToken,
 } from "../src/mcp/access-token";
 import { handleCommunityMcpRequest } from "../src/mcp/endpoint";
-import {
-  callerCan, isOwnerCaller, resolveCallerIdentity,
-} from "../src/mcp/guard";
-import { communityTools, writePermissions } from "../src/mcp/tools";
+import { callerCan, isOwnerCaller } from "../src/mcp/guard";
+import { communityTools } from "../src/mcp/tools";
 
 function d1(db: any): D1DatabaseLike {
   return {
@@ -51,24 +51,15 @@ async function freshDb() {
   const db = d1(raw);
   __resetSchemaReadyForTests();
   await ensureSchema(db);
-  raw.query(`CREATE TABLE users (
-    id TEXT PRIMARY KEY, email TEXT, name TEXT,
-    role INTEGER NOT NULL DEFAULT 10, disabled INTEGER)`).run();
   const now = new Date().toISOString();
-  const member = (personId: string, status = "active") =>
+  // Membership is the whole fixture identity: role stamped on the
+  // row, ba_user_id naming the Better Auth account that owns it.
+  const member = (personId: string, status = "active", role = "member") =>
     raw.query(`INSERT INTO community_memberships
-      (id, community_id, user_id, email, status, joined_at)
-      VALUES (?, 'sdq', ?, ?, ?, ?)`)
-      .run(`sdq:${personId}`, personId, `${personId}@example.com`, status, now);
-  const link = (personId: string, provider: string, providerId: string,
-    method = "created") =>
-    raw.query(`INSERT INTO community_identity_links
-      (person_id, provider, provider_user_id, email_at_link, link_method, created_at)
-      VALUES (?, ?, ?, '', ?, ?)`)
-      .run(personId, provider, providerId, method, now);
-  const emdashUser = (id: string, role: number, disabled: number | null = null) =>
-    raw.query("INSERT INTO users (id, email, name, role, disabled) VALUES (?, ?, ?, ?, ?)")
-      .run(id, `${id}@example.com`, id, role, disabled);
+      (id, community_id, user_id, email, status, joined_at, role, ba_user_id)
+      VALUES (?, 'sdq', ?, ?, ?, ?, ?, ?)`)
+      .run(`sdq:${personId}`, personId, `${personId}@example.com`,
+        status, now, role, `ba:${personId}`);
   const setOwner = (personId: string) =>
     raw.query("UPDATE community SET owner_user_id = ? WHERE id = 'sdq'")
       .run(personId);
@@ -80,7 +71,7 @@ async function freshDb() {
     owner_user_id: null as string | null,
   } as any;
   const deps = { community, gateContextFn: gateStub };
-  return { raw, db, member, link, emdashUser, setOwner, community, deps };
+  return { raw, db, member, setOwner, community, deps };
 }
 
 const rpc = (token: string, body: unknown, headers: Record<string, string> = {}) =>
@@ -93,44 +84,45 @@ const rpc = (token: string, body: unknown, headers: Record<string, string> = {})
     body: JSON.stringify(body),
   });
 
-describe("stage5 host door floor", () => {
-  test("every write tool route is content:read; handler capability decides", () => {
-    for (const [tool, permission] of Object.entries(writePermissions))
-      expect(permission, tool).toBe("content:read");
+describe("stage5 personal-token registry", () => {
+  test("one registry, readOnly flags; no EmDash host registration", () => {
     const tools = communityTools();
     expect(tools).toHaveLength(54); // 22 member read + 32 write
     const readOnly = tools.filter((t) => t.readOnly).map((t) => t.name);
+    expect(readOnly).toHaveLength(24); // + 2 classroom admin reads
     expect(readOnly).toContain("get_my_profile");
     expect(readOnly).toContain("list_courses_admin");
     expect(readOnly).not.toContain("create_post");
     expect(readOnly).not.toContain("moderate");
     expect(readOnly).not.toContain("confirm_sensitive_action");
+    const plugin = readFileSync(
+      "plugins/community/src/plugin.ts", "utf8");
+    for (const hostFn of ["writeRoutes", "memberReadTools",
+      "writeTools", "memberReadRoutes", "writePermissions"])
+      expect(plugin, hostFn).not.toContain(hostFn);
   });
 
-  test("host caller: owner person carries admin role + moderator categories load", async () => {
-    const { db, member, link, setOwner, community, raw } = await freshDb();
+  test("token caller: owner carries admin role + moderator categories load", async () => {
+    const { db, member, setOwner, community, deps, raw } = await freshDb();
     member("person-owner"); member("person-mod");
-    link("person-owner", "emdash", "emdash-owner");
-    link("person-mod", "emdash", "emdash-mod");
     setOwner("person-owner"); community.owner_user_id = "person-owner";
     raw.query(`INSERT INTO community_moderators
       (community_id, user_id, category_id, assigned_by, created_at)
       VALUES ('sdq', 'person-mod', 'cat-1', 'person-owner', ?)`)
       .run(new Date().toISOString());
-    // Owner whose EmDash role is only Subscriber: capability owner,
-    // numeric role lifted so domain checks do not host-block them.
-    const owner = await resolveCallerIdentity({
-      emdashUserId: "emdash-owner", role: 10, community, db,
-      gateContextFn: gateStub,
-    });
+    // Owner membership role is plain 'member': owner identity lifts
+    // the numeric role so domain checks do not block them.
+    const ownerToken = await createMcpToken(
+      "person-owner", { scope: "write" }, db);
+    const owner = (await authenticateMcpToken(ownerToken.token, db, deps)).caller;
     expect(owner.role).toBe(50);
     expect(owner.staff).toBe(true);
+    expect(owner.door).toBe("community-token");
     expect(callerCan(owner, "business.decide")).toBe(true);
     expect(callerCan(owner, "classroom.manage")).toBe(true);
-    const mod = await resolveCallerIdentity({
-      emdashUserId: "emdash-mod", role: 10, community, db,
-      gateContextFn: gateStub,
-    });
+    const modToken = await createMcpToken(
+      "person-mod", { scope: "write" }, db);
+    const mod = (await authenticateMcpToken(modToken.token, db, deps)).caller;
     expect(mod.role).toBe(10);
     expect(mod.moderatorCategories).toEqual(["cat-1"]);
     expect(callerCan(mod, "moderation.queue")).toBe(true);
@@ -141,10 +133,9 @@ describe("stage5 host door floor", () => {
 });
 
 describe("stage5 community-token door caller", () => {
-  test("BA-only member: member role, no staff, active", async () => {
-    const { db, member, link, deps } = await freshDb();
+  test("plain member: member role, no staff, active", async () => {
+    const { db, member, deps } = await freshDb();
     member("person-ba");
-    link("person-ba", "better-auth", "ba-1");
     const caller = await resolveTokenCaller("person-ba", db, deps);
     expect(caller).toMatchObject({
       personId: "person-ba", role: 10, staff: false,
@@ -157,10 +148,9 @@ describe("stage5 community-token door caller", () => {
     expect(callerCan(caller, "business.decide")).toBe(false);
   });
 
-  test("BA-only moderator: category authority, never broadcast/staff", async () => {
-    const { db, member, link, deps, raw } = await freshDb();
+  test("moderator: category authority, never broadcast/staff", async () => {
+    const { db, member, deps, raw } = await freshDb();
     member("person-mod");
-    link("person-mod", "better-auth", "ba-mod");
     raw.query(`INSERT INTO community_moderators
       (community_id, user_id, category_id, assigned_by, created_at)
       VALUES ('sdq', 'person-mod', '', 'owner', ?)`)
@@ -175,10 +165,9 @@ describe("stage5 community-token door caller", () => {
     expect(callerCan(caller, "classroom.manage")).toBe(false);
   });
 
-  test("owner person (BA door, no EmDash user): full owner capability", async () => {
-    const { db, member, link, setOwner, community, deps } = await freshDb();
+  test("owner person (membership + token): full owner capability", async () => {
+    const { db, member, setOwner, community, deps } = await freshDb();
     member("person-owner");
-    link("person-owner", "better-auth", "ba-owner");
     setOwner("person-owner"); community.owner_user_id = "person-owner";
     const caller = await resolveTokenCaller("person-owner", db, deps);
     expect(caller.role).toBe(50);
@@ -189,31 +178,42 @@ describe("stage5 community-token door caller", () => {
     expect(await isOwnerCaller(caller, db)).toBe(true);
   });
 
-  test("staff rights only via trusted link + live role; email/provisioning never lifts", async () => {
-    const { db, member, link, emdashUser, deps } = await freshDb();
-    emdashUser("emdash-editor", 40);
-    // Untrusted: provisioned EmDash link only -> plain member.
-    member("person-untrusted");
-    link("person-untrusted", "better-auth", "ba-u");
-    link("person-untrusted", "emdash", "emdash-editor", "created");
-    const untrusted = await resolveTokenCaller("person-untrusted", db, deps);
-    expect(untrusted.role).toBe(10);
-    expect(untrusted.staff).toBe(false);
-    expect(callerCan(untrusted, "classroom.manage")).toBe(false);
-    // Trusted ceremony link -> live Editor role, classroom yes,
-    // business decisions still owner-only.
-    member("person-editor");
-    link("person-editor", "better-auth", "ba-e", "both-sessions");
-    // one emdash id per person: give the editor their own EmDash row
-    emdashUser("emdash-editor-2", 40);
-    link("person-editor", "emdash", "emdash-editor-2", "both-sessions");
-    const editor = await resolveTokenCaller("person-editor", db, deps);
+  test("staff rights only from membership role; plain member never lifts", async () => {
+    const { db, member, deps } = await freshDb();
+    // Plain membership: no staff rights, whatever the email/name.
+    member("person-plain");
+    const plain = await resolveTokenCaller("person-plain", db, deps);
+    expect(plain.role).toBe(10);
+    expect(plain.staff).toBe(false);
+    expect(callerCan(plain, "classroom.manage")).toBe(false);
+    expect(callerCan(plain, "broadcast")).toBe(false);
+    // Staff stamped on the membership: staff gate, no classroom.
+    member("person-staff", "active", "staff");
+    const staff = await resolveTokenCaller("person-staff", db, deps);
+    expect(staff.role).toBe(20);
+    expect(staff.staff).toBe(true);
+    expect(callerCan(staff, "broadcast")).toBe(true);
+    expect(callerCan(staff, "classroom.manage")).toBe(false);
+    expect(callerCan(staff, "business.decide")).toBe(false);
+    // Editor stamped on the membership: classroom yes, business
+    // decisions still owner-only.
+    member("person-editor", "active", "editor");
+    const editorToken = await createMcpToken(
+      "person-editor", { scope: "write" }, db);
+    const editor = (await authenticateMcpToken(editorToken.token, db, deps)).caller;
     expect(editor.role).toBe(40);
     expect(editor.staff).toBe(true);
     expect(callerCan(editor, "classroom.manage")).toBe(true);
     expect(callerCan(editor, "broadcast")).toBe(true);
     expect(callerCan(editor, "business.decide")).toBe(false);
     expect(callerCan(editor, "gate.free")).toBe(false);
+    // Admin stamped on the membership is still not the owner.
+    member("person-admin", "active", "admin");
+    const admin = await resolveTokenCaller("person-admin", db, deps);
+    expect(admin.role).toBe(50);
+    expect(admin.staff).toBe(true);
+    expect(callerCan(admin, "business.decide")).toBe(false);
+    expect(await isOwnerCaller(admin, db)).toBe(false);
   });
 });
 
@@ -252,9 +252,9 @@ describe("stage5 token lifecycle + endpoint protocol", () => {
   });
 
   test("endpoint: initialize/list/ping, read token cannot write, member outside role rejected, moderator passes moderate gate", async () => {
-    const { db, member, link, deps, raw } = await freshDb();
-    member("person-ba"); link("person-ba", "better-auth", "ba-1");
-    member("person-mod"); link("person-mod", "better-auth", "ba-mod");
+    const { db, member, deps, raw } = await freshDb();
+    member("person-ba");
+    member("person-mod");
     raw.query(`INSERT INTO community_moderators
       (community_id, user_id, category_id, assigned_by, created_at)
       VALUES ('sdq', 'person-mod', 'cat-1', 'owner', ?)`)

@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { can, canRoleNumber } from "../src/capability";
 import { CONFIRM_TTL_MS } from "../src/mcp/guard";
-import { writePermissions, writeTools } from "../src/mcp/tools";
+import { communityTools } from "../src/mcp/tools";
 import {
   MANAGE_ROUTES, handleManageRoute,
 } from "../src/manage-routes";
@@ -42,12 +42,12 @@ describe("mcp role: capability table is the permission", () => {
 
   test("approval system is gone: file, polling tools, Manage route", async () => {
     expect(existsSync("plugins/community/src/mcp/approval.ts")).toBe(false);
-    const tools = writeTools() as Record<string, any>;
-    expect(tools.list_approval_requests).toBeUndefined();
-    expect(tools.get_approval_request).toBeUndefined();
-    for (const name of Object.keys(tools))
+    const names = communityTools().map((t) => t.name);
+    expect(names).not.toContain("list_approval_requests");
+    expect(names).not.toContain("get_approval_request");
+    for (const name of names)
       expect(name).not.toMatch(/approve|reject|approval/);
-    expect(MANAGE_ROUTES).toHaveLength(15);
+    expect(MANAGE_ROUTES).toHaveLength(14);
     expect(MANAGE_ROUTES).not.toContain("approvals" as never);
     await expect(handleManageRoute("approvals", { action: "list" },
       { id: "owner1", role: 50 })).rejects.toMatchObject({ status: 404 });
@@ -76,11 +76,16 @@ describe("mcp role: capability table is the permission", () => {
     expect(s).toContain("executed: true, result");
     expect(s).toContain("Nothing is queued for approval.");
     expect(s.match(/assertOwnerCaller\(c\)/g)).toHaveLength(1);
-    expect(writePermissions.preview_sensitive_action).toBe("content:read");
-    // Stage 5: host floor is Subscriber for both; the handler
-    // capability (per-action row / owner person) decides, so a
-    // moderator and a low-role owner are no longer host-blocked.
-    expect(writePermissions.confirm_sensitive_action).toBe("content:read");
+    // Personal-token door only: no host permission floor exists;
+    // the handler capability (per-action row / owner person)
+    // decides, and a read-scoped token never reaches these tools.
+    const byName = new Map(communityTools().map((t) => [t.name, t]));
+    expect(byName.get("preview_sensitive_action")?.readOnly).toBe(false);
+    expect(byName.get("confirm_sensitive_action")?.readOnly).toBe(false);
+    const plugin = src("plugins/community/src/plugin.ts");
+    for (const hostFn of ["writeRoutes", "memberReadTools",
+      "writeTools", "memberReadRoutes", "writePermissions"])
+      expect(plugin, hostFn).not.toContain(hostFn);
   });
 
   test("confirm-token: destructive-owner only, single-use, 10 minutes", () => {
@@ -103,18 +108,24 @@ describe("mcp role: capability table is the permission", () => {
     expect(guard()).toContain("used_at IS NULL AND expires_at > ?");
   });
 
-  test("audit via=mcp + rate limit stay; read-only host gap stated", () => {
+  test("audit via=mcp + rate limit stay; token caller, no host identity", () => {
     const w = write();
     expect(w).toContain('detail = "via=mcp"');
     expect(w).toContain("await rateGate(c)");
     expect(sensitive()).toContain("await rateGate(c)");
     expect(sensitive()).toContain('auditMcp(c, "confirm_sensitive_action"');
     const g = guard();
-    // Host read-only scope not enforced: stated, compensated by the
-    // connected person's role, never an owner default.
-    expect(g).toContain("host read-only scope is NOT");
-    expect(g).toContain("never an owner default");
-    expect(g).toContain("const user = ctx?.user");
+    // Identity comes only from the personal token: no EmDash host
+    // caller resolution, no emdashUserId on Caller, and never an
+    // owner default. Role is the membership role of the token's
+    // person (access-token.ts resolveTokenCaller).
+    expect(g).not.toContain("emdashUserId");
+    expect(g).not.toContain("resolveCallerIdentity");
+    expect(g).not.toContain("const user = ctx?.user");
     expect(g).not.toContain("role: 50");
+    const access = src("plugins/community/src/mcp/access-token.ts");
+    expect(access).toContain("export async function resolveTokenCaller");
+    expect(access).toContain('door: "community-token"');
+    expect(access).toContain("membershipRoleNumber");
   });
 });

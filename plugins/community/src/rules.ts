@@ -116,10 +116,12 @@ export interface MemberRow {
   tier_expires_at?: string | null;
   pending_tier?: string | null;
   pending_starts_at?: string | null;
-  /** Live EmDash role for the Admin label; never authority here. */
+  /** Membership role number for the Admin label. */
   live_role?: number;
+  /** Membership role: member|staff|editor|admin. */
+  role?: string;
   is_owner?: number;
-  /** Live admin (EmDash role 50+) or owner, computed server-side. */
+  /** Membership admin or owner, computed server-side. */
   is_admin?: number;
   trusted: number;
 }

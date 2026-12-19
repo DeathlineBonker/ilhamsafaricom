@@ -119,7 +119,7 @@ describe("Kontrak E email audience = gate owner (active members)", () => {
 });
 
 const caller = (door: Door, overrides = new Set<string>()): Caller => ({
-  userId: door.userId ?? "u", personId: door.userId ?? "u", emdashUserId: door.userId ?? "u",
+  userId: door.userId ?? "u", personId: door.userId ?? "u",
   role: door.actor.staff ? 50 : 10, staff: !!door.actor.staff,
   community: { id: "sdq", slug: "sdq", name: "", description: "", visibility: "public",
     cover_url: "", join_mode: "open", moderation_default: "first_time",

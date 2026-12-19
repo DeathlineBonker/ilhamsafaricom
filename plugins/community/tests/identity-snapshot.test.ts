@@ -1,12 +1,12 @@
-// Stage 2 identity snapshot guards: behavior first (one formula,
-// placeholder writes nothing), then the source allowlist that keeps
-// community surfaces off locals.user.
+// Identity snapshot guards (cleanup 2026-12-19): behavior first
+// (one formula, membership role mapping, no placeholder person —
+// the Better Auth id IS the person id for a new member), then the
+// source allowlist that keeps community surfaces off locals.user.
 // @ts-ignore bun:test types are not installed in this repo
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { isActiveMember, isPlaceholderPersonId } from "../src/identity";
-import { assertActiveMember, joinCommunity } from "../src/store";
+import { ROLE_NUMBER, isActiveMember, membershipRoleOf } from "../src/identity";
 import { memberSnapshot } from "../../../src/lib/identity";
 
 const root = new URL("../../../", import.meta.url).pathname;
@@ -21,30 +21,25 @@ function walk(dir: string): string[] {
 describe("one member-status formula, six states agree", () => {
   test("active / staff / non-member / left / banned / anon", () => {
     expect(isActiveMember("active", 10)).toBe(true); // BA-only member
-    expect(isActiveMember(null, 40)).toBe(true); // staff-linked
+    expect(isActiveMember(null, 40)).toBe(true); // membership editor role
     expect(isActiveMember(null, 10)).toBe(false); // non-member
     expect(isActiveMember("left", 10)).toBe(false);
     expect(isActiveMember("banned", 10)).toBe(false);
     expect(isActiveMember(null, 0)).toBe(false); // anon
-    expect(isActiveMember(null, null)).toBe(false); // staff-unlinked member door
+    expect(isActiveMember(null, null)).toBe(false); // no membership role
   });
 });
 
-describe("placeholder person writes nothing", () => {
-  test("id recognition", () => {
-    expect(isPlaceholderPersonId("better-auth:abc")).toBe(true);
-    expect(isPlaceholderPersonId("01M9H7N03HMFZABZDZQGC1PE1V")).toBe(false);
-    expect(isPlaceholderPersonId(null)).toBe(false);
-  });
-  test("assertActiveMember refuses before any DB write", async () => {
-    await expect(
-      assertActiveMember({ id: "better-auth:abc", role: 10 }),
-    ).rejects.toThrow(/still being set up/);
-  });
-  test("joinCommunity never creates a placeholder membership", async () => {
-    expect(
-      await joinCommunity("sdq", { id: "better-auth:abc", role: 10 } as never),
-    ).toBeNull();
+describe("membership role is the community role", () => {
+  test("role names map to role numbers; junk falls back to member", () => {
+    expect(ROLE_NUMBER).toEqual({ member: 10, staff: 20, editor: 40, admin: 50 });
+    expect(membershipRoleOf("admin")).toBe("admin");
+    expect(membershipRoleOf("editor")).toBe("editor");
+    expect(membershipRoleOf("staff")).toBe("staff");
+    expect(membershipRoleOf("member")).toBe("member");
+    expect(membershipRoleOf("owner")).toBe("member"); // owner is owner_user_id, not a role
+    expect(membershipRoleOf(null)).toBe("member");
+    expect(membershipRoleOf(50)).toBe("member");
   });
 });
 

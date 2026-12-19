@@ -2,7 +2,6 @@ import { definePlugin } from "emdash";
 import { takeLastDeliveryMessageId } from "../../mailketing/src/mailer";
 import { ADMIN_PAGES, PLUGIN_ID, PLUGIN_VERSION } from "./constants";
 import { MANAGE_ROUTE_REGISTRY, type ManageRouteDef } from "./manage-routes";
-import { memberReadRoutes, memberReadTools, writeRoutes, writeTools } from "./mcp/tools";
 import { registerCommunityPaymentHandler } from "./payment-adapter";
 
 export const COMMUNITY_CRON_NAME = "email-outbox-drain";
@@ -85,10 +84,9 @@ const pipelineTransport = (ctx: any) => async (msg: { to: string; subject: strin
   return { messageId: takeLastDeliveryMessageId(msg.to, msg.subject) };
 };
 
-/** Manage has ONE door: the site route /api/community/manage/<route>
- *  (member-door identity + trusted link). The EmDash plugin host
- *  registers no Manage routes: an EmDash session alone must not
- *  grant Manage rights (contract codebase-valid-copyable Tahap 2). */
+/** Manage has ONE door: the site route, Better Auth viewer +
+ *  membership role. The EmDash plugin host registers no Manage
+ *  routes and no community MCP tools. */
 
 const sweepLoud = async (name: string, run: () => Promise<unknown>) => {
   try {
@@ -161,15 +159,6 @@ export function createPlugin() {
         },
       },
     },
-    routes: {
-      // MCP tools: member read (Contract 1) + Stages 1-3 writes
-      // (member/staff/owner-sensitive). One thin private route per
-      // tool under mcp/<tool>; see src/mcp/tools.ts. Adding tools
-      // requires fresh admin consent + enable in EmDash.
-      ...memberReadRoutes(),
-      ...writeRoutes(),
-    },
-    mcp: { tools: { ...memberReadTools(), ...writeTools() } },
   } as never);
 }
 export default createPlugin;

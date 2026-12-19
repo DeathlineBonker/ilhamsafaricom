@@ -333,7 +333,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   import { showToast } from "../../plugins/community/src/toast";
   import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
   import { clearIntentCookiesClient } from "../../plugins/community/src/intent";
-  import { api, memberJson, signOutBothDoors } from "../../plugins/community/src/member-api";
+  import { api, memberJson, signOutMemberDoor } from "../../plugins/community/src/member-api";
   import { placeMenu, clearMenuPosition, wireMenuLayer } from "../../plugins/community/src/menu-position";
   import { onPageLoad } from "../../plugins/community/src/page-init";
   import { installTabNav } from "../../plugins/community/src/tab-nav";
@@ -397,7 +397,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     try {
       // One sign-out implementation (Kontrak G): both doors, honest
       // failure — stay on the page and say so; retry is safe.
-      await signOutBothDoors({ memberSession: form.dataset.memberSession === "1" });
+      await signOutMemberDoor({ memberSession: form.dataset.memberSession === "1" });
       clearIntentCookiesClient();
       location.href = "/";
     } catch {

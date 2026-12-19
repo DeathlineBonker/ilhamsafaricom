@@ -130,3 +130,38 @@ describe("explicit owner (v14)", () => {
     expect(src).toContain("WHERE owner_user_id IS NULL");
   });
 });
+
+describe("v42 identity migration (contract §4)", () => {
+  test("prove-before-drop order, no silent catch, role thresholds via constants", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../src/schema.ts", import.meta.url), "utf8");
+    expect(SCHEMA_VERSION).toBe(42);
+    const v42Start = src.indexOf("// v42 (identity cleanup");
+    const v42 = src.slice(v42Start, src.indexOf("})().catch", v42Start));
+    // No silent failure in the migration block: a failed copy,
+    // index, or verification must throw with the bridge intact.
+    expect(v42).not.toContain(".catch");
+    // Binding order: inventory/audit, copy, verify, index, drop,
+    // stamp last.
+    const at = (needle: string) => {
+      const i = v42.indexOf(needle);
+      expect(i, needle).toBeGreaterThanOrEqual(0);
+      return i;
+    };
+    expect(at("v42-role-not-copied")).toBeLessThan(at("UPDATE community_memberships SET ba_user_id"));
+    expect(at("ba_user_id conflicts=")).toBeLessThan(at("idx_community_memberships_ba_user"));
+    expect(at("idx_community_memberships_ba_user")).toBeLessThan(
+      at("DROP TABLE IF EXISTS community_identity_links"));
+    expect(at("DROP TABLE IF EXISTS community_identity_links")).toBeLessThan(
+      at("INSERT INTO community_schema_meta"));
+    // Partial unique index on ba_user_id; v41 email index stays.
+    expect(v42).toContain("WHERE ba_user_id IS NOT NULL");
+    expect(src).toContain("idx_community_memberships_one_active_email");
+    // Role thresholds come from constants, never raw literals
+    // (capability-guard).
+    expect(v42).toContain('adminRoleSql("u.role")');
+    expect(v42).toContain('staffRoleSql("u.role")');
+    expect(v42).toContain("u.role >= ${EDITOR_ROLE}");
+    expect(src).not.toMatch(/u\.role >= (?:50|40|20)\b/);
+  });
+});

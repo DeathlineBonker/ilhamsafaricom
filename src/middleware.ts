@@ -174,14 +174,10 @@ export const onRequest = defineMiddleware(async (context, next) => {
     context.cookies.get(REFERRAL_COOKIE_NAME)?.value);
   if (referralCode)
     (context.locals as { referralCode?: string }).referralCode = referralCode;
-  // B2 parallel identity (contract §3): fill locals.viewer beside the
-  // legacy locals.user; no page depends on it yet and behavior is
-  // unchanged. Only when a session could exist (EmDash user or a
-  // Better Auth cookie) and never on the auth doors themselves.
-  // resolveViewer skips the Better Auth lookup while
-  // MEMBER_AUTH_ENABLED is off and fails open to the legacy identity.
+  // Community viewer: Better Auth session only. EmDash session
+  // alone never fills it.
   if (
-    (user || context.request.headers.get("cookie")?.includes("better-auth."))
+    context.request.headers.get("cookie")?.includes("better-auth.")
     && !pathname.startsWith("/api/auth/")
   ) {
     try {
@@ -189,7 +185,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
         context.request, context.locals as unknown as Record<string, unknown>);
       if (viewer)
         (context.locals as { viewer?: unknown }).viewer = viewer;
-    } catch { /* fail open: legacy locals.user path untouched */ }
+    } catch { /* anon community */ }
   }
   // Member sign-out clears every intent cookie server-side (they are
   // httpOnly, so client JS cannot): the next person on a shared

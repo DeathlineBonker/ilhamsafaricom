@@ -28,15 +28,3 @@ SELECT 'emdash:seed_complete', 'true'
 -- Community email origin follows the deployment hostname.
 UPDATE community SET site_origin = '__SITE_ORIGIN__'
  WHERE id = 'sdq' AND site_origin <> '__SITE_ORIGIN__';
-
--- EmDash identity links for existing memberships + staff (method
--- 'created' only). Better Auth links are NEVER created here: they
--- are proof of the both-sessions ceremony in Manage.
-INSERT OR IGNORE INTO community_identity_links
-  (person_id, provider, provider_user_id, email_at_link, link_method, created_at)
-SELECT user_id, 'emdash', user_id, lower(email), 'created', datetime('now')
-  FROM community_memberships WHERE community_id = 'sdq';
-INSERT OR IGNORE INTO community_identity_links
-  (person_id, provider, provider_user_id, email_at_link, link_method, created_at)
-SELECT id, 'emdash', id, lower(email), 'created', datetime('now')
-  FROM users WHERE role >= 20 AND COALESCE(disabled, 0) = 0;

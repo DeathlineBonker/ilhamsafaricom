@@ -6,7 +6,7 @@ import { effectiveTierExpirySql, effectiveTierSql, ownerUserIdSql } from "./sche
 import { requireExplicitDuration, type MemberDetail, type MemberListResult, type MemberRow, type TierSlot } from "./rules";
 import { grantEntitlement, revokeTier } from "./tiers";
 import { activeSanctions, assertMemberActionAllowed, banLimitDays, isModeratorActor, isStaffActor, protectedMemberIds, type ActorContext } from "./admin-team";
-import { liveStaffRoles, revokeBetterAuthSessionsForPerson, revokeBetterAuthSessionsForPersons } from "./identity";
+import { membershipRoleOf, membershipStaffRoles, revokeBetterAuthSessionsForPerson, revokeBetterAuthSessionsForPersons } from "./identity";
 import { canRoleNumber } from "./capability";
 
 // Re-exported for existing importers; implementation lives in store.ts
@@ -58,13 +58,13 @@ const SELECT = `SELECT m.user_id, m.email, COALESCE(p.display_name, '') AS displ
   COALESCE(p.avatar_url, '') AS avatar_url,
   m.status, m.joined_at, ${effectiveTierSql("m.community_id", "m.user_id")} AS tier,
   ${effectiveTierExpirySql("m.community_id", "m.user_id")} AS tier_expires_at,
-  m.pending_tier, m.pending_starts_at, (m.user_id = ${ownerUserIdSql("m.community_id")}) AS is_owner, m.trusted
+  m.pending_tier, m.pending_starts_at, m.role, (m.user_id = ${ownerUserIdSql("m.community_id")}) AS is_owner, m.trusted
   FROM community_memberships m
   LEFT JOIN community_profiles p ON p.user_id = m.user_id`;
 
-/** Label + is_admin from the LIVE EmDash role (Kontrak D). */
+/** Label + is_admin from the membership role. */
 async function annotateLiveRoles(db: Awaited<ReturnType<typeof getDb>>, rows: MemberRow[]) {
-  const roles = await liveStaffRoles(db).catch(() => new Map<string, number>());
+  const roles = await membershipStaffRoles(db).catch(() => new Map<string, number>());
   for (const m of rows) {
     m.live_role = roles.get(m.user_id) ?? 0;
     m.is_admin = m.is_owner || canRoleNumber(m.live_role, "member.exportPii") ? 1 : 0;
@@ -240,6 +240,27 @@ export function memberStatusEmail(
 //   cannot rejoin (join door refuses a banned email, Stage 9 slice 1) until unbanned.
 // - removed: membership + overrides deleted; the person may join again later
 //   as a fresh Standard member. Posts/comments/progress history are kept.
+/** Owner sets a member's community role (Skool: admin is a role
+ *  inside the group, granted by the owner). Owner row itself is
+ *  never demoted here; transfer-owner moves ownership. */
+export async function setMemberRole(
+  actor: string, userId: string, role: string, reason = "",
+): Promise<MemberDetail | null> {
+  const next = membershipRoleOf(role);
+  if (role !== next) throw new Error("Unknown role.");
+  const db = await getDb();
+  const ownerId = await currentOwnerId(db);
+  if (ownerId === userId)
+    throw new Error("The owner role cannot be changed here; transfer ownership instead.");
+  const res = await db.prepare(
+    `UPDATE community_memberships SET role = ?
+      WHERE community_id = ? AND user_id = ? AND status = 'active'`,
+  ).bind(next, COMMUNITY_ID, userId).run() as { meta?: { changes?: number } };
+  if (!res.meta?.changes) throw new Error("Active member not found.");
+  await logAdmin(actor, "member.role", userId, reason || next).catch(() => {});
+  return memberDetail(userId);
+}
+
 export async function setStatus(actor: string, userId: string, status: string, opts: { hideContent?: boolean; purgeContent?: boolean; reason?: string; banDays?: number | null; actorContext?: ActorContext } = {}): Promise<MemberDetail | null> {
   const db = await getDb();
   const targetEmail = (await db.prepare("SELECT email FROM community_memberships WHERE community_id = ? AND user_id = ?")

@@ -467,6 +467,24 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
               {" · "}{detail.post_count} posts · {detail.comment_count} comments · {detail.lessons_done} lessons done
             </p>
 
+            <h4>Team role</h4>
+            <div className="cm-actions">
+              <select value={detail.is_owner ? "owner" : (detail.role ?? "member")}
+                disabled={!!busy || !isOwner || !!detail.is_owner}
+                title={!isOwner ? "Team roles are owner-only" : undefined}
+                aria-label="Team role"
+                onChange={(e) => void act(
+                  { action: "set-role", user_id: detail.user_id, role: e.target.value, reason: reason || undefined },
+                  "Team role updated.",
+                ).then(() => call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }).then(setDetail))}>
+                {detail.is_owner && <option value="owner">Owner</option>}
+                <option value="member">Member</option>
+                <option value="staff">Staff</option>
+                <option value="editor">Editor (classroom)</option>
+                <option value="admin">Admin</option>
+              </select>
+            </div>
+
             <h4>Tier &amp; trust</h4>
             <div className="cm-actions">
               <select value={detail.tier} disabled={!!busy || !isOwner} title={!isOwner ? "Tier changes are owner-only" : undefined} aria-label="Member tier"

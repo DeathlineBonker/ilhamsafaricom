@@ -1,14 +1,4 @@
-// Manage site door (Better Auth B2): POST /api/community/manage/<route>
-// for all 15 registry routes, so BA-only staff / assigned moderators
-// (no EmDash session) can use Manage. The EmDash plugin door
-// (the EmDash plugin host registers no Manage routes; identity
-// + payment-desk are website-only (reasons in the registry).
-// Registry + dispatch + authorization: plugins/community/src/manage-routes.ts.
-//
-// Identity: locals.viewer (member-auth resolver: personId +
-// effectiveRole) wins; legacy locals.user (EmDash session) is the
-// fallback until the viewer resolver fills every request. Anon 401;
-// per-route staff/moderator/owner gates are enforced in dispatch.
+// Manage site door: Better Auth viewer only, role from membership.
 import type { APIRoute } from "astro";
 import {
   handleManageRoute,
@@ -17,7 +7,7 @@ import {
   type ManageActorUser,
   type ManageEmailMessage,
 } from "../../../../../plugins/community/src/manage-routes";
-import { resolveSessionIdentities, viewerUser } from "../../../../lib/identity";
+import { viewerUser } from "../../../../lib/identity";
 import { apiFail, apiOk, csrfGuard } from "../../../../lib/api";
 import { registerDummyShopSeller } from "../../../../lib/dummy-shop-seller";
 
@@ -78,13 +68,6 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
       sendEmail: (msg) => sendEmailViaMailketing(locals, msg),
       cronStatus,
       url: (path) => new URL(path, request.url).href,
-      // Identity link ceremony (Tahap 3 §3.2): raw door sessions,
-      // resolved server-side only when the identity route asks.
-      resolveIdentitySessions: async () => {
-        const sessions = await resolveSessionIdentities(
-          request, locals as unknown as Record<string, unknown>);
-        return { emdashUser: sessions.emdashUser, baUser: sessions.baUser };
-      },
     });
     return apiOk(data, 200, HEADERS);
   } catch (e) {

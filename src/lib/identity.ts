@@ -1,34 +1,9 @@
-// Site identity door (Better Auth contract §3; Tahap 3 §3.1):
-// re-exports the plugin identity link/resolver (one owner,
-// plugins/community/src/identity.ts) and adds resolveViewer, which
-// reads whichever sessions the request carries — Better Auth member
-// session (only when MEMBER_AUTH_ENABLED) and/or the EmDash staff
-// session in locals.user — and returns the one viewer object.
-//
-// Tahap 3 closes the dead end where ensureBetterAuthPerson had no
-// production caller: with the flag on and a Better Auth session,
-// resolveViewer ensures the person (verified-email link to an
-// existing member, else a fresh person; membership itself is
-// auto-created at sign-in/surface arrival for a public, open
-// community — no JOIN GROUP confirm) BEFORE resolvePerson, so a
-// member-door sign-in never resolves to the namespaced
-// `better-auth:<id>` placeholder. This is the one provisioning
-// caller; no page/route provisions on its own (guard test).
-//
-// Provisioning runs whenever a member session exists, even beside
-// an EmDash session: the community identity is the member door's
-// person, and the both-sessions ceremony in Manage joins staff
-// rights to that person through the trusted identity link.
-//
-// While the flag is off the Better Auth lookup is skipped entirely
-// and the viewer is the legacy EmDash identity (person_id = EmDash
-// id) — zero cost, zero behavior change. Resolution fails OPEN to
-// that legacy path: a Better Auth or link-table failure must never
-// break the existing signed-in experience.
+// Site identity door: community = Better Auth only (Henry,
+// 2026-12-19). An EmDash CMS session alone is NOT a community
+// sign-in and never becomes one. Role comes from the membership.
 export * from "../../plugins/community/src/identity";
 import {
-	ensureBetterAuthPerson,
-	resolvePerson,
+	resolveBetterAuthPerson,
 	type BetterAuthIdentity,
 	type EmDashIdentity,
 	type ResolvedPerson,
@@ -39,107 +14,35 @@ import {
 	resolveMemberAuthEnv,
 	waitUntilFromLocals,
 } from "./member-auth";
-import { canRoleNumber } from "../../plugins/community/src/capability";
 
 interface ViewerLocals {
 	user?: EmDashIdentity | null;
 	[key: string]: unknown;
 }
 
-export interface SessionIdentities {
-	/** MEMBER_AUTH_ENABLED === "1" on this request's env. */
-	flagOn: boolean;
-	emdashUser: EmDashIdentity | null;
-	baUser: BetterAuthIdentity | null;
-}
-
-/** Read both door sessions for this request. The Better Auth lookup
- *  runs only while the flag is on; any failure reads as "no member
- *  session" so the legacy EmDash path is untouched. Shared by
- *  resolveViewer and the Manage identity route (link ceremony needs
- *  the raw door identities, never client-supplied ids). */
-export async function resolveSessionIdentities(
-	request: Request,
-	locals: ViewerLocals | null | undefined,
-): Promise<SessionIdentities> {
-	const emdashUser = locals?.user?.id ? locals.user : null;
-	let baUser: BetterAuthIdentity | null = null;
-	let flagOn = false;
-	try {
-		const env = await resolveMemberAuthEnv();
-		flagOn = memberAuthEnabled(env);
-		if (flagOn) {
-			const auth = createMemberAuth(env!, {
-				waitUntil: waitUntilFromLocals(locals),
-			});
-			const session = await auth.api?.getSession?.({
-				headers: request.headers,
-			});
-			if (session?.user?.id) baUser = session.user as BetterAuthIdentity;
-		}
-	} catch {
-		baUser = null; // fail open to the legacy EmDash session
-	}
-	return { flagOn, emdashUser, baUser };
-}
-
-/** Legacy viewer straight from the EmDash session: person_id = EmDash
- *  id, exactly the pre-B2 identity. */
-function legacyViewer(user: EmDashIdentity): ResolvedPerson {
-	const role = Number(user.role ?? 0) || 0;
-	return {
-		personId: user.id,
-		email: user.email ?? "",
-		name: user.name ?? "",
-		avatarUrl: null,
-		member: null,
-		staff: canRoleNumber(role, "gate.view") && !user.disabled
-			? { emdashUserId: user.id, role }
-			: null,
-		effectiveRole: role,
-	};
-}
-
 export async function resolveViewer(
 	request: Request,
 	locals: ViewerLocals | null | undefined,
 ): Promise<ResolvedPerson | null> {
-	const { flagOn, emdashUser, baUser } =
-		await resolveSessionIdentities(request, locals);
-	if (!flagOn) return emdashUser ? legacyViewer(emdashUser) : null;
-	// Community recognizes ONLY the Better Auth member session
-	// (Tahap 2): an EmDash admin session alone is not a community
-	// sign-in, and a different EmDash account beside a member
-	// session never becomes the community identity.
-	if (!baUser) return null;
-	let knownPersonId: string | null = null;
-	if (baUser) {
-		// Tahap 3 §3.1: the one provisioning caller. Already-linked
-		// users cost one link lookup inside ensure; no write happens
-		// in steady state. A provisioning failure must not break
-		// sign-in: resolvePerson still answers (placeholder person,
-		// no membership) and the next request retries the ensure.
-		try {
-			knownPersonId = (await ensureBetterAuthPerson(baUser)).personId;
-		} catch {
-			/* fail open to resolvePerson below */
-		}
-	}
 	try {
-		return await resolvePerson({ baUser, knownPersonId });
+		const env = await resolveMemberAuthEnv();
+		if (!memberAuthEnabled(env)) return null;
+		const auth = createMemberAuth(env!, {
+			waitUntil: waitUntilFromLocals(locals),
+		});
+		const session = await auth.api?.getSession?.({
+			headers: request.headers,
+		});
+		const baUser = session?.user?.id
+			? (session.user as BetterAuthIdentity) : null;
+		if (!baUser) return null;
+		return await resolveBetterAuthPerson(baUser);
 	} catch {
 		return null;
 	}
 }
 
-/** 5a: the ONE community-surface user shape. Every community page,
- * layout and community API route derives its `user` here — never
- * `locals.user` alone (that renders a Better Auth member-door
- * sign-in as a visitor) and never a hand-rolled synthetic object
- * per page (that drifts). The resolved viewer wins: personId is
- * the canonical community identity and effectiveRole already
- * carries staff rights through the identity link. The EmDash
- * session is only the fallback while no viewer resolved. */
+/** The ONE community-surface user shape. */
 export interface ViewerUser {
 	id: string;
 	email: string;
@@ -152,27 +55,18 @@ export function viewerUser(
 	locals: { user?: EmDashIdentity | null; viewer?: ResolvedPerson | null } | null | undefined,
 ): ViewerUser | null {
 	const viewer = locals?.viewer;
-	if (viewer?.personId) {
-		return {
-			id: viewer.personId,
-			email: viewer.email ?? "",
-			name: viewer.name ?? "",
-			role: viewer.effectiveRole ?? 0,
-			avatarUrl: viewer.avatarUrl ?? null,
-		};
-	}
-	// No EmDash fallback: without a resolved member viewer there is
-	// no community user (Tahap 2). The flag-off legacy path resolves
-	// a viewer from the EmDash session in resolveViewer itself.
-	return null;
+	if (!viewer?.personId) return null;
+	return {
+		id: viewer.personId,
+		email: viewer.email ?? "",
+		name: viewer.name ?? "",
+		role: viewer.effectiveRole ?? 0,
+		avatarUrl: viewer.avatarUrl ?? null,
+	};
 }
 
-/** Stage 2: the ONE membership snapshot every community surface
- *  consumes. Composes the store doors (gate -> sync/claim -> join)
- *  exactly once here; pages/layout/API never re-derive status or
- *  re-run the sequence. A placeholder person (provisioning failed
- *  this request) reads as signed-in non-member and writes nothing;
- *  the next request retries provisioning. */
+/** The ONE membership snapshot every community surface consumes.
+ *  Composes the store doors (gate -> sync/claim -> join) once. */
 export interface MemberSnapshot {
 	user: ViewerUser | null;
 	status: string | null;
@@ -202,13 +96,11 @@ async function loadMemberSnapshot(
 	opts: { readOnly?: boolean } = {},
 ): Promise<MemberSnapshot> {
 	const user = viewerUser(locals);
-	const { isActiveMember, isPlaceholderPersonId } =
+	const { isActiveMember } =
 		await import("../../plugins/community/src/identity");
 	if (!user)
 		return { user: null, status: null, isActiveMember: false, isOwner: false, provisioned: true };
-	const provisioned = !isPlaceholderPersonId(user.id);
-	if (!provisioned)
-		return { user, status: null, isActiveMember: false, isOwner: false, provisioned };
+	const provisioned = true;
 	const store = await import("../../plugins/community/src/store");
 	const gate = await store.membershipGate(community.id, user.id);
 	let status: string | null;
@@ -253,7 +145,7 @@ export async function viewerBundleFor(
 	locals: { user?: EmDashIdentity | null; viewer?: ResolvedPerson | null } | null | undefined,
 ) {
 	const user = viewerUser(locals);
-	if (!user || user.id.startsWith("better-auth:")) return null;
+	if (!user) return null;
 	const { requestMemo } = await import(
 		"../../plugins/community/src/shared-cache");
 	return requestMemo(locals as object | null, `bundle:${user.id}`, async () => {

@@ -1,6 +1,9 @@
 // Slice 1 schema: the community parent plus its first two children.
 // Later slices add their own tables; nothing is created before it is needed.
-import { COMMUNITY_DESCRIPTION, COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_SLUG, adminRoleSql } from "./constants";
+import {
+  COMMUNITY_DESCRIPTION, COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_SLUG,
+  EDITOR_ROLE, adminRoleSql, staffRoleSql,
+} from "./constants";
 import { migrateStackedGrants, type EntitlementGrant, type OfferRow } from "./rules";
 import {
   downgradePortableToProfile, legacyTextToPortable, tiptapJsonToPortable,
@@ -289,7 +292,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 41;
+export const SCHEMA_VERSION = 42;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1244,28 +1247,13 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       "CREATE INDEX IF NOT EXISTS idx_community_admin_log_created ON community_admin_log (created_at)",
       "CREATE INDEX IF NOT EXISTS idx_community_identity_created ON community_identity_signals (created_at)",
     ]) await db.prepare(statement).run();
-    // v37 (Better Auth B2, contract §4): identity links map each auth
-    // door's user id (Better Auth member / EmDash staff) to the one
-    // canonical person_id the community domain already keys on.
-    // Existing members keep person_id = their EmDash user id, so no
-    // domain row moves. One link per (provider, provider_user_id) and
-    // one provider id per person per provider: a second account on the
-    // same door can never silently attach to the same person.
-    // community_auth_audit is the auth audit log starting at B2
-    // (link/provision/refusal events; actor = who caused it, person =
-    // whose identity it touched). Additive + idempotent like v35/v36.
+    // v37 (Better Auth B2): community_auth_audit is the auth audit
+    // log (actor = who caused it, person = whose identity it
+    // touched). The old identity-link bridge table is NOT created
+    // here anymore: databases that already have it keep it only
+    // until v42 copies from it and drops it; a fresh database never
+    // grows the bridge. Additive + idempotent like v35/v36.
     for (const statement of [
-      `CREATE TABLE IF NOT EXISTS community_identity_links (
-         person_id TEXT NOT NULL,
-         provider TEXT NOT NULL,
-         provider_user_id TEXT NOT NULL,
-         email_at_link TEXT NOT NULL DEFAULT '',
-         link_method TEXT NOT NULL,
-         created_at TEXT NOT NULL,
-         PRIMARY KEY (provider, provider_user_id),
-         UNIQUE (provider, person_id)
-       )`,
-      "CREATE INDEX IF NOT EXISTS idx_identity_links_person ON community_identity_links (person_id)",
       `CREATE TABLE IF NOT EXISTS community_auth_audit (
          id TEXT PRIMARY KEY,
          person_id TEXT,
@@ -1296,24 +1284,12 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // titles/thresholds as JSON text on the community row. Additive;
     // empty = code defaults, so existing rows keep current behaviour.
     await addColumn("community", "level_config", "level_config TEXT NOT NULL DEFAULT ''");
-    // v40: one human, one membership, one highest role. Duplicate
-    // active rows for one email (owner EmDash person + Better Auth
-    // person pre-merge) made the owner read Admin. Survivor: the
+    // v40: one human, one active membership. Duplicate active rows
+    // for one email made the owner read Admin. Survivor: the
     // explicit owner row, else earliest joined. Losers become
-    // 'merged' (not deleted), identity links follow survivor,
-    // then a partial unique index guards recurrence.
-    await db.prepare(`
-      UPDATE community_identity_links SET person_id = (
-        SELECT m.user_id FROM community_memberships m
-        JOIN community c ON c.id = m.community_id
-        WHERE lower(m.email) = lower(community_identity_links.email_at_link)
-          AND m.status = 'active'
-        ORDER BY (m.user_id = c.owner_user_id) DESC, m.joined_at ASC LIMIT 1)
-      WHERE email_at_link <> '' AND EXISTS (
-        SELECT 1 FROM community_memberships d
-        WHERE lower(d.email) = lower(community_identity_links.email_at_link)
-          AND d.status = 'active' GROUP BY lower(d.email) HAVING COUNT(*) > 1)
-    `).run().catch(() => {});
+    // 'merged' (not deleted); v41's partial unique index then
+    // guards recurrence. Runs before v42 so the identity copy
+    // below stamps exactly one active row per email.
     await db.prepare(`
       UPDATE community_memberships SET status = 'merged'
       WHERE status = 'active' AND email <> '' AND user_id NOT IN (
@@ -1329,10 +1305,10 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // index makes a second ACTIVE membership for one email
     // impossible at the database, not just unlikely in app code.
     // Partial on purpose: left/banned/merged/pending history and
-    // rejoin stay legal, and email '' rows (the pre-ceremony
-    // shadow membership joinCommunity creates when the real email
-    // already owns an active row — member biasa, no team rights,
-    // ceremony still the only way up) never collide. lower(email)
+    // rejoin stay legal, and email '' shadow rows (created when
+    // the real email already owns an active row; the shadow is
+    // merged into that row on verified-email claim) never
+    // collide. lower(email)
     // so case variants are one email. NO .catch here: if a
     // duplicate somehow survives dedupe, index creation fails
     // LOUD and schema_version never stamps — a silent skip would
@@ -1351,6 +1327,255 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
          ON community_memberships (community_id, lower(email))
          WHERE status = 'active' AND email <> ''`,
     ).run();
+    // v42 (identity cleanup, Henry 2026-12-19, contract §4): two
+    // doors fully separate. Community role lives on the membership;
+    // the Better Auth account id stamps the membership it owns.
+    // One-time copy from the old bridge, then the bridge table
+    // dies. Order is binding and prove-before-drop: columns,
+    // inventory (orphans, dangerous combos, owner), copy,
+    // verification counts, unique index, drop, stamp LAST. No
+    // silent catch anywhere in steps 2-5: any SQL failure or
+    // nonzero verification count throws, schema_version does not
+    // stamp, the bridge table survives for diagnosis, and the
+    // next request retries from the same state (every write below
+    // is idempotent: guarded columns, orphan insert only when no
+    // membership exists, deterministic audit id, stamp-only-when-
+    // null, raise-only role copy, IF NOT EXISTS index).
+    // 1. Columns.
+    await addColumn("community_memberships", "role", "role TEXT NOT NULL DEFAULT 'member'");
+    await addColumn("community_memberships", "ba_user_id", "ba_user_id TEXT");
+    const countRows = async (sql: string, ...binds: unknown[]): Promise<number> =>
+      Number((await db.prepare(sql).bind(...binds).first<{ n: number }>())?.n ?? 0);
+    // 2c/4. A named owner without an active membership stops the
+    // migration before any drop (the anonymous-production-owner
+    // shape). Owner NULL is the fresh-copy bootstrap state: the
+    // first member to sign in claims it, so it passes.
+    const assertOwnerHasActiveMembership = async (): Promise<void> => {
+      const ownerRow = await db.prepare(
+        "SELECT owner_user_id FROM community WHERE id = ?",
+      ).bind(COMMUNITY_ID).first<{ owner_user_id: string | null }>();
+      const ownerId = ownerRow?.owner_user_id;
+      if (!ownerId) return;
+      const active = await countRows(
+        `SELECT COUNT(*) AS n FROM community_memberships
+          WHERE community_id = ? AND user_id = ? AND status = 'active'`,
+        COMMUNITY_ID, ownerId,
+      );
+      if (active === 0) {
+        throw new Error(
+          `v42 identity migration stopped before drop: owner ${ownerId} `
+          + "has no active membership; bridge table kept, schema_version not stamped",
+        );
+      }
+    };
+    const hasLinks = await db.prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='community_identity_links'",
+    ).first<{ name: string }>();
+    if (hasLinks) {
+      // 2. Inventory BEFORE copying. Read the bridge as it is;
+      // nothing is assumed. The dangerous-combo verdict is taken
+      // against the memberships that exist NOW, before orphan
+      // creation below could launder a mismatch by minting a
+      // membership carrying the Better Auth email.
+      type BaLink = {
+        person_id: string; provider_user_id: string;
+        email_at_link: string | null; created_at: string | null;
+      };
+      const baLinks = ((await db.prepare(
+        `SELECT person_id, provider_user_id, email_at_link, created_at
+           FROM community_identity_links WHERE provider = 'better-auth'`,
+      ).all<BaLink>()).results ?? [])
+        .filter((l) => typeof l?.person_id === "string" && typeof l?.provider_user_id === "string");
+      type StaffLink = {
+        person_id: string; emdash_role: number; emdash_email: string | null;
+      };
+      // Live EmDash staff only. If the bridge exists but the
+      // EmDash users table does not, this throws loud and the
+      // migration stops with the bridge intact: staff rights are
+      // never guessed from a missing source.
+      const staffLinks = ((await db.prepare(
+        `SELECT l.person_id AS person_id, u.role AS emdash_role, u.email AS emdash_email
+           FROM community_identity_links l
+           JOIN users u ON u.id = l.provider_user_id
+          WHERE l.provider = 'emdash' AND ${staffRoleSql("u.role")}
+            AND COALESCE(u.disabled, 0) = 0`,
+      ).all<StaffLink>()).results ?? [])
+        .filter((l) => typeof l?.person_id === "string");
+      type LinkedMembership = { user_id: string; email: string };
+      const linkedMemberships = ((await db.prepare(
+        `SELECT m.user_id AS user_id, m.email AS email
+           FROM community_memberships m
+          WHERE m.community_id = ?
+            AND m.user_id IN (SELECT person_id FROM community_identity_links)`,
+      ).bind(COMMUNITY_ID).all<LinkedMembership>()).results ?? [])
+        .filter((m) => typeof m?.user_id === "string");
+      const membershipEmail = new Map(
+        linkedMemberships.map((m) => [m.user_id, (m.email ?? "").trim().toLowerCase()]),
+      );
+      const norm = (v: string | null | undefined): string => (v ?? "").trim().toLowerCase();
+      // 2b. Dangerous combo: EmDash staff link AND a Better Auth
+      // link whose email matches NEITHER the membership email NOR
+      // the EmDash user email (an empty link email matches
+      // nothing). That person is not silently raised: role copy
+      // below skips anyone recorded here, the audit row names the
+      // person, and the owner raises them manually in Manage if
+      // it really is them. The deterministic audit id makes a
+      // retry record it once, and the record itself is the
+      // exclusion, so a retry after a later failure still does
+      // not copy the role.
+      const dangerous = new Map<string, { detail: string }>();
+      for (const staff of staffLinks) {
+        for (const ba of baLinks.filter((l) => l.person_id === staff.person_id)) {
+          const baEmail = norm(ba.email_at_link);
+          const memberEmail = membershipEmail.get(staff.person_id) ?? "";
+          const emdashEmail = norm(staff.emdash_email);
+          if (baEmail !== "" && (baEmail === memberEmail || baEmail === emdashEmail)) continue;
+          dangerous.set(staff.person_id, {
+            detail: `emdash_role=${staff.emdash_role} ba_email=${baEmail || "(empty)"} `
+              + `membership_email=${memberEmail || "(none)"} emdash_email=${emdashEmail || "(none)"}`,
+          });
+        }
+      }
+      // 2a. Orphans: a Better Auth link whose person has no
+      // membership gets one, like auto-join. Real email unless
+      // another active row already owns it (v41 index), in which
+      // case an email '' shadow that verified-email claim merges
+      // into the real row on first sign-in.
+      for (const ba of baLinks) {
+        if (membershipEmail.has(ba.person_id)) continue;
+        const email = norm(ba.email_at_link);
+        const emailTaken = email !== "" && await countRows(
+          `SELECT COUNT(*) AS n FROM community_memberships
+            WHERE community_id = ? AND status = 'active' AND lower(email) = ?`,
+          COMMUNITY_ID, email,
+        ) > 0;
+        await db.prepare(
+          `INSERT INTO community_memberships
+             (id, community_id, user_id, email, status, joined_at)
+           VALUES (?, ?, ?, ?, 'active', ?)`,
+        ).bind(
+          `${COMMUNITY_ID}:${ba.person_id}`, COMMUNITY_ID, ba.person_id,
+          emailTaken ? "" : email,
+          typeof ba.created_at === "string" && ba.created_at !== ""
+            ? ba.created_at : new Date().toISOString(),
+        ).run();
+        membershipEmail.set(ba.person_id, emailTaken ? "" : email);
+      }
+      const orphansLeft = await countRows(
+        `SELECT COUNT(*) AS n FROM community_identity_links l
+          WHERE l.provider = 'better-auth' AND NOT EXISTS (
+            SELECT 1 FROM community_memberships m
+             WHERE m.community_id = ? AND m.user_id = l.person_id)`,
+        COMMUNITY_ID,
+      );
+      if (orphansLeft !== 0) {
+        throw new Error(
+          `v42 identity migration stopped before drop: ${orphansLeft} `
+          + "better-auth link(s) still have no membership; bridge table kept, "
+          + "schema_version not stamped",
+        );
+      }
+      for (const [personId, { detail }] of dangerous) {
+        await db.prepare(
+          `INSERT OR IGNORE INTO community_auth_audit
+             (id, person_id, actor_person_id, event, detail, created_at)
+           VALUES (?, ?, NULL, 'v42-role-not-copied', ?, ?)`,
+        ).bind(
+          `v42-role-not-copied:${personId}`, personId,
+          detail.slice(0, 500), new Date().toISOString(),
+        ).run();
+      }
+      // 2c. Owner check before copying anything.
+      await assertOwnerHasActiveMembership();
+      // 3. Copy. ba_user_id stamps the membership the link names
+      // (never overwrites an existing stamp; a conflicting stamp
+      // surfaces as an unrepresented link in step 4). Role copies
+      // from the live EmDash role via the EmDash link, raise-only,
+      // skipping the dangerous combos recorded above. Rows still
+      // unstamped claim on first Better Auth sign-in by verified
+      // email (identity.ts).
+      await db.prepare(
+        `UPDATE community_memberships SET ba_user_id = (
+           SELECT l.provider_user_id FROM community_identity_links l
+            WHERE l.provider = 'better-auth'
+              AND l.person_id = community_memberships.user_id LIMIT 1)
+          WHERE community_id = ? AND ba_user_id IS NULL AND EXISTS (
+            SELECT 1 FROM community_identity_links l
+             WHERE l.provider = 'better-auth'
+               AND l.person_id = community_memberships.user_id)`,
+      ).bind(COMMUNITY_ID).run();
+      await db.prepare(
+        `UPDATE community_memberships SET role = CASE
+           WHEN role IN ('member', 'staff', 'editor') AND EXISTS (
+             SELECT 1 FROM community_identity_links l
+             JOIN users u ON u.id = l.provider_user_id
+              WHERE l.provider = 'emdash'
+                AND l.person_id = community_memberships.user_id
+                AND ${adminRoleSql("u.role")} AND COALESCE(u.disabled, 0) = 0)
+             THEN 'admin'
+           WHEN role IN ('member', 'staff') AND EXISTS (
+             SELECT 1 FROM community_identity_links l
+             JOIN users u ON u.id = l.provider_user_id
+              WHERE l.provider = 'emdash'
+                AND l.person_id = community_memberships.user_id
+                AND u.role >= ${EDITOR_ROLE} AND COALESCE(u.disabled, 0) = 0)
+             THEN 'editor'
+           WHEN role = 'member' AND EXISTS (
+             SELECT 1 FROM community_identity_links l
+             JOIN users u ON u.id = l.provider_user_id
+              WHERE l.provider = 'emdash'
+                AND l.person_id = community_memberships.user_id
+                AND ${staffRoleSql("u.role")} AND COALESCE(u.disabled, 0) = 0)
+             THEN 'staff'
+           ELSE role END
+          WHERE community_id = ? AND role IN ('member', 'staff', 'editor')
+            AND NOT EXISTS (
+              SELECT 1 FROM community_auth_audit a
+               WHERE a.event = 'v42-role-not-copied'
+                 AND a.person_id = community_memberships.user_id)`,
+      ).bind(COMMUNITY_ID).run();
+    }
+    // 4. Verification counts after the copy, before the drop.
+    // All must be zero; the owner check repeats here so the
+    // no-bridge paths (fresh copy, legacy jump) are held to it
+    // too. A nonzero count stops with the bridge still present.
+    const baConflicts = await countRows(
+      `SELECT COUNT(*) AS n FROM (
+         SELECT ba_user_id FROM community_memberships
+          WHERE community_id = ? AND status = 'active' AND ba_user_id IS NOT NULL
+          GROUP BY ba_user_id HAVING COUNT(*) > 1)`,
+      COMMUNITY_ID,
+    );
+    const unrepresented = hasLinks ? await countRows(
+      `SELECT COUNT(*) AS n FROM community_identity_links l
+        WHERE l.provider = 'better-auth' AND NOT EXISTS (
+          SELECT 1 FROM community_memberships m
+           WHERE m.community_id = ? AND m.ba_user_id = l.provider_user_id)`,
+      COMMUNITY_ID,
+    ) : 0;
+    if (baConflicts !== 0 || unrepresented !== 0) {
+      throw new Error(
+        "v42 identity migration stopped before drop: "
+        + `ba_user_id conflicts=${baConflicts} `
+        + `unrepresented better-auth links=${unrepresented}; `
+        + "bridge table kept, schema_version not stamped",
+      );
+    }
+    await assertOwnerHasActiveMembership();
+    // 5. Unique partial index BEFORE the drop, so an index
+    // failure (e.g. one ba_user_id stamped on an active row and a
+    // merged history row, which step 4 does not count) still
+    // leaves the source table for diagnosis. The v41
+    // one-active-email index stays alive beside it.
+    await db.prepare(
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_community_memberships_ba_user
+         ON community_memberships (community_id, ba_user_id)
+         WHERE ba_user_id IS NOT NULL`,
+    ).run();
+    // 6. Drop the bridge, stamp last and only now.
+    if (hasLinks) {
+      await db.prepare("DROP TABLE IF EXISTS community_identity_links").run();
+    }
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

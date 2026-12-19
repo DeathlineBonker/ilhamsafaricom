@@ -4,7 +4,7 @@
 import { apiFetch, apiJson, type ApiInit, type ApiResult } from "../../../src/lib/api";
 
 export {
-  CSRF_HEADER, apiFetch, apiJson, envelopeMessage, readEnvelope, signOutBothDoors,
+  CSRF_HEADER, apiFetch, apiJson, envelopeMessage, readEnvelope, signOutMemberDoor,
   type ApiEnvelope, type ApiResult,
 } from "../../../src/lib/api";
 

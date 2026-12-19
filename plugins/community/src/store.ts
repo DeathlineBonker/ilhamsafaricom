@@ -132,11 +132,6 @@ export async function banRecord(userId: string): Promise<{ kind: string } | null
 }
 
 export async function assertActiveMember(user: { id: string; role?: number }): Promise<void> {
-  // Stage 2: a placeholder person (provisioning not landed) writes
-  // nothing; the next request retries provisioning (readable page,
-  // write refused with a retry message — Henry §10a).
-  if (user.id.startsWith("better-auth:"))
-    throw new Error("Your account is still being set up. Try again in a moment.");
   // A ban/removal tombstone blocks writes even for staff roles: role
   // bypass must never resurrect a banned staff account (Contract 1).
   const [status, ban] = await Promise.all([
@@ -241,7 +236,6 @@ export async function syncMemberProfile(
   user: MemberIdentity,
   gate?: MembershipGateResult,
 ): Promise<void> {
-  if (user.id.startsWith("better-auth:")) return; // placeholder: no profile write
   const g = gate ?? (await membershipGate(communityId, user.id));
   const row = g.snapshot;
   if (!row || g.blocked || !row.status) return;
@@ -264,10 +258,9 @@ function profileUpsert(
   ).bind(user.id, user.name ?? "", avatarUrl, now);
 }
 
-/** Claim explicit ownership if unset (fresh DB): first active admin
- *  member to arrive becomes owner; atomic, never overwrites. Only
- *  the fresh-install path — an unset owner with an existing active
- *  admin membership, or the admin joinCommunity just created. */
+/** Claim ownership if unset (fresh copy): first active member to
+ *  arrive becomes owner; atomic, never overwrites. Afterwards
+ *  owner moves only by transfer in Manage. */
 export async function claimOwnerIfUnset(
   communityId: string,
   user: MemberIdentity,
@@ -275,8 +268,7 @@ export async function claimOwnerIfUnset(
 ): Promise<void> {
   const g = gate ?? (await membershipGate(communityId, user.id));
   const row = g.snapshot;
-  if (!row || g.blocked || row.status !== "active"
-    || !canRoleNumber(user.role, "member.exportPii") || row.owner_user_id) return;
+  if (!row || g.blocked || row.status !== "active" || row.owner_user_id) return;
   const db = await getDb();
   await db.prepare(
     "UPDATE community SET owner_user_id = ? WHERE id = ? AND owner_user_id IS NULL",
@@ -332,8 +324,6 @@ export async function joinCommunity(
   gate?: MembershipGateResult,
   dbOverride?: D1DatabaseLike,
 ): Promise<string | null> {
-  // Stage 2: placeholder ids never become a real membership.
-  if (user.id.startsWith("better-auth:")) return null;
   const g = gate ?? (await membershipGate(communityId, user.id, opts));
   const row = g.snapshot;
   if (!row) return null;
@@ -356,26 +346,17 @@ export async function joinCommunity(
   const flagged = await db.prepare(
     "SELECT id FROM community_review_signals WHERE community_id = ? AND user_id = ? AND status = 'open' LIMIT 1",
   ).bind(communityId, user.id).first<{ id: string }>().catch(() => null);
-  // Stage 9 slice 1, sadar-bentrok (the old INSERT OR IGNORE died
-  // here): the v41 index allows ONE active row per email, so a
-  // second person arriving with an email that already owns an
-  // active row — the pre-ceremony staff/owner shape — enters as
-  // an ordinary Standard member on a shadow row with email ''
-  // (Henry §6.4 rekomendasi: perilaku hari ini, tanpa hak tim;
-  // email alone still never lifts staff/owner, the ceremony is
-  // the only way up and merge fills the real email back). A
-  // BANNED row with this email refuses outright: a second door
-  // is never a ban escape. Plain INSERT, never OR IGNORE: a
-  // rejected insert must surface, not return "active" for a row
-  // that was never created.
+  // One active row per email (v41 index): a second account with
+  // an email another active row owns enters as plain member on a
+  // shadow row (email ''); a banned row refuses outright.
   const email = (user.email ?? "").trim();
   const clash = await emailMembershipClash(db, communityId, user.id, email);
   if (clash === "banned") return "banned";
   let membershipEmail = clash === "active" ? "" : email;
   const insertMembership = (rowEmail: string) => db.prepare(
-    `INSERT INTO community_memberships (id, community_id, user_id, email, status, joined_at, evasion_review)
-     VALUES (?, ?, ?, ?, 'active', ?, ?)`,
-  ).bind(`${communityId}:${user.id}`, communityId, user.id, rowEmail, now, flagged ? 1 : 0).run();
+    `INSERT INTO community_memberships (id, community_id, user_id, email, status, joined_at, evasion_review, ba_user_id)
+     VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
+  ).bind(`${communityId}:${user.id}`, communityId, user.id, rowEmail, now, flagged ? 1 : 0, user.id).run();
   try {
     await insertMembership(membershipEmail);
   } catch (error) {
@@ -556,8 +537,8 @@ export async function railData(knownMemberCount?: number) {
   const db = await getDb();
   // Kontrak D: admins count by LIVE role (+ explicit owner).
   // Dynamic import: identity imports store.
-  const { liveStaffPersonIds } = await import("./identity");
-  const adminIds = new Set(await liveStaffPersonIds(db).catch(() => [] as string[]));
+  const { membershipStaffPersonIds } = await import("./identity");
+  const adminIds = new Set(await membershipStaffPersonIds(db).catch(() => [] as string[]));
   const ownerId = await currentOwnerId(db).catch(() => null);
   if (ownerId) adminIds.add(ownerId);
   const adminList = [...adminIds];
@@ -715,8 +696,8 @@ export async function transferOwnership(
     return { ok: false, error: "New owner must be an active member" };
   // Live admin check (Kontrak D).
   // Dynamic import: identity imports store (cycle).
-  const { liveEmDashRoleForPerson } = await import("./identity");
-  if (!canRoleNumber(await liveEmDashRoleForPerson(newOwnerId, db), "member.exportPii"))
+  const { membershipRoleNumber } = await import("./identity");
+  if (!canRoleNumber(await membershipRoleNumber(newOwnerId, db), "member.exportPii"))
     return { ok: false, error: "New owner must be an EmDash Admin (role 50)" };
   // Guard on the owner we checked, so a concurrent transfer cannot be
   // silently overwritten by a stale actor.

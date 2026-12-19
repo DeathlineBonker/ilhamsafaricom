@@ -1,11 +1,12 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import {
   assertActiveMemberCaller, assertCanReadInside, assertCanReadPublic,
   errorResult, filterEvent, publicLesson, publicMember, publicPost,
   type Caller,
 } from "../src/mcp/guard";
-import { memberReadRoutes, memberReadSchemas, memberReadTools } from "../src/mcp/tools";
+import { communityTools, memberReadSchemas } from "../src/mcp/tools";
 import { memberReadHandlers } from "../src/mcp/member-read";
 
 const community = (visibility = "public", join_mode = "open") => ({
@@ -15,7 +16,7 @@ const community = (visibility = "public", join_mode = "open") => ({
 });
 
 const caller = (over: Partial<Caller> = {}): Caller => ({
-  userId: "u1", personId: "u1", emdashUserId: "u1",
+  userId: "u1", personId: "u1", door: "community-token",
   role: 10,
   staff: false,
   community: community(),
@@ -46,25 +47,36 @@ const event = {
 
 describe("mcp member read declarations", () => {
   test("exactly the 22 Contract 1 read tools, all non-destructive", () => {
-    const tools = memberReadTools() as Record<string, any>;
-    expect(Object.keys(tools)).toHaveLength(22);
+    const tools = communityTools().filter(
+      (t) => t.name in memberReadHandlers);
+    expect(tools).toHaveLength(22);
     expect(Object.keys(memberReadHandlers)).toHaveLength(22);
-    for (const [name, tool] of Object.entries(tools)) {
-      expect(tool.route).toBe(`mcp/${name}`);
+    for (const tool of tools) {
+      expect(tool.readOnly).toBe(true);
       expect(tool.destructive).toBe(false);
       expect(tool.description.length).toBeGreaterThan(20);
-      expect(tool.input).toBe(memberReadSchemas[name as keyof typeof memberReadSchemas]);
+      expect(tool.input).toBe(
+        memberReadSchemas[tool.name as keyof typeof memberReadSchemas]);
     }
   });
 
-  test("every tool route is private with explicit content:read permission", () => {
-    const routes = memberReadRoutes() as Record<string, any>;
-    expect(Object.keys(routes)).toHaveLength(22);
-    for (const route of Object.values(routes)) {
-      expect(route.permission).toBe("content:read");
-      expect(route.public).toBeUndefined();
-      expect(route.request).toEqual({ body: "json" });
-    }
+  test("personal-token door only: no EmDash MCP host registration", () => {
+    // Community MCP is personal-token only; the EmDash plugin host
+    // must not register community tools or routes again.
+    const plugin = readFileSync(
+      "plugins/community/src/plugin.ts", "utf8");
+    for (const hostFn of ["memberReadTools", "memberReadRoutes",
+      "writeTools", "writeRoutes", "writePermissions"])
+      expect(plugin, hostFn).not.toContain(hostFn);
+    const toolsSrc = readFileSync(
+      "plugins/community/src/mcp/tools.ts", "utf8");
+    for (const hostFn of ["export function memberReadTools",
+      "export function memberReadRoutes", "export function writeTools",
+      "export function writeRoutes", "export const writePermissions"])
+      expect(toolsSrc, hostFn).not.toContain(hostFn);
+    // 22 member reads + 2 classroom-manager admin reads are the
+    // read-scoped token's whole list.
+    expect(communityTools().filter((t) => t.readOnly)).toHaveLength(24);
   });
 
   test("input schemas reject unknown keys and bad pagination", () => {
