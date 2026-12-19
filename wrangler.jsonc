@@ -133,10 +133,15 @@
 		},
 		"production": {
 			"name": "ilhamsafaricom-production",
-			"routes": [{ "pattern": "ilhamsafari.com", "custom_domain": true }],
-			// One canonical hostname (ilhamsafari.com). www 301s to apex at the
-			// zone Redirect Rule; workers.dev stays off so the host-only
-			// session cookie can never be minted on a second hostname.
+			// One canonical hostname (ilhamsafari.com, first route). www is a
+			// second declared custom domain only so the Worker can 301 it to
+			// apex (src/worker.ts) — no manual zone rule. workers.dev stays
+			// off so the host-only session cookie can never be minted on a
+			// second hostname.
+			"routes": [
+				{ "pattern": "ilhamsafari.com", "custom_domain": true },
+				{ "pattern": "www.ilhamsafari.com", "custom_domain": true },
+			],
 			"workers_dev": false,
 			// env blocks do not inherit durable_objects/exports/triggers
 			// (same Stage 0 lesson as staging): without these the

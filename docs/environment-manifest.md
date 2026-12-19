@@ -65,7 +65,10 @@ the workflow to the target D1 before deploy.
 ## 4. Allowed staging ↔ production differences (complete list)
 
 - Worker name (`ilhamsafaricom-staging` / `ilhamsafaricom-production`)
-- Custom domain route (`dev.ilhamsafari.com` / `ilhamsafari.com`)
+- Custom domain route (`dev.ilhamsafari.com` / `ilhamsafari.com`);
+  production additionally declares the `www.ilhamsafari.com` alias
+  route, which exists only so the Worker 301-redirects it to the
+  apex (`src/worker.ts`). Staging has no www alias.
 - `BETTER_AUTH_URL` hostname (follows the route, §1)
 - Resource names/IDs: D1 database, R2 bucket, KV namespace IDs
 - Secret **values** (names identical, §2)
@@ -76,8 +79,10 @@ the workflow to the target D1 before deploy.
 Per environment, once, when copying the system:
 
 1. **Cloudflare zone + DNS**: the custom domain's zone exists in the
-   account; `www` 301-redirects to apex (zone Redirect Rule,
-   production). The route itself is declarative in `wrangler.jsonc`.
+   account. Everything else is declarative in `wrangler.jsonc`:
+   the apex route, the production `www` alias route (the deploy
+   registers its DNS record + certificate), and the www -> apex 301
+   in `src/worker.ts`. No manual DNS record or Redirect Rule.
 2. **Google OAuth client** (one per environment): authorized redirect
    URIs exactly
    - `<BETTER_AUTH_URL>/_emdash/api/auth/oauth/google/callback`
