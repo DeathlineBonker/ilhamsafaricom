@@ -518,7 +518,7 @@ async function alertRecipients(seller = ""): Promise<string[]> {
 }
 async function enqueueCashier(
   db: any, kind: CashierEmailKind, order: Order,
-  opts: { guestToken?: string; dedupeSuffix?: string; toAlerts?: boolean } = {},
+  opts: { guestToken?: string; dedupeSuffix?: string; toAlerts?: boolean; outcomeLine?: string } = {},
 ): Promise<void> {
   try {
     let payUrl = await cashierPayUrl(order, opts.guestToken);
@@ -535,6 +535,7 @@ async function enqueueCashier(
     } else if (order.email) {
       await enqueueCashierEmail(db, {
         kind, order, recipient: order.email, payUrl, dedupeSuffix: opts.dedupeSuffix,
+        outcomeLine: opts.outcomeLine,
       });
     }
   } catch { /* email must never block a money transition */ }
@@ -883,7 +884,7 @@ export async function listSellerOrderRows(
  *  attempt with backoff and alerts when parked. Returns outcome. */
 async function runFulfillment(
   db: any, order: Order, actor: string,
-): Promise<"done" | "failed" | "skipped"> {
+): Promise<{ outcome: "done" | "failed" | "skipped"; outcomeLine?: string }> {
   const now = new Date();
   const stale = new Date(now.getTime() - FULFILLMENT_CLAIM_STALE_MINUTES * 60_000).toISOString();
   const claim = await db.prepare(
@@ -892,7 +893,7 @@ async function runFulfillment(
         AND fulfillment_status IN ('pending', 'failed')
         AND (fulfillment_claimed_at IS NULL OR fulfillment_claimed_at < ?)`,
   ).bind(now.toISOString(), order.id, stale).run();
-  if ((claim.meta?.changes ?? 0) === 0) return "skipped";
+  if ((claim.meta?.changes ?? 0) === 0) return { outcome: "skipped" };
   const fresh = rowToOrder(await db.prepare(
     "SELECT * FROM payment_orders WHERE id = ?").bind(order.id).first()) ?? order;
   const result = await dispatchConfirmation(confirmedOrderFromRow(fresh), actor);
@@ -902,7 +903,7 @@ async function runFulfillment(
          fulfillment_claimed_at = NULL, fulfillment_next_at = NULL WHERE id = ?`,
     ).bind(order.id).run();
     await logPaymentAudit(db, fresh, actor, "order.fulfilled");
-    return "done";
+    return { outcome: "done", outcomeLine: result.outcomeLine };
   }
   const attempts = (fresh.fulfillment_attempts ?? 0) + 1;
   const parked = attempts >= FULFILLMENT_MAX_ATTEMPTS;
@@ -920,7 +921,7 @@ async function runFulfillment(
     await enqueueCashier(db, "fulfillment-failed", fresh, { toAlerts: true });
     await Promise.resolve(coreDeps.onFulfillmentAlert?.(fresh, result.error)).catch(() => {});
   }
-  return "failed";
+  return { outcome: "failed" };
 }
 
 /** Cron fulfillment queue: paid orders whose fulfillment is pending
@@ -946,7 +947,7 @@ export async function retryFulfillmentQueue(
       continue;
     }
     checked++;
-    const outcome = await runFulfillment(db, order, opts.actor ?? "fulfillment-cron");
+    const { outcome } = await runFulfillment(db, order, opts.actor ?? "fulfillment-cron");
     if (outcome === "done") done++;
     else if (outcome === "failed") failed++;
   }
@@ -993,9 +994,12 @@ async function markPaid(db: any, order: Order, mutationId: string | null, actor:
   const paidOrder = { ...fresh, status: "paid" as OrderStatus, paid_at: paidAt };
   await logPaymentAudit(db, paidOrder, actor, "order.paid",
     mutationId ? `mutation ${mutationId}` : "no mutation (admin/provider)");
-  await enqueueCashier(db, "paid", paidOrder);
+  // Fulfillment first so the receipt can carry the seller outcome
+  // line; receipt still sends in this same request when fulfillment
+  // fails or is skipped — money is acknowledged either way.
+  const { outcomeLine } = await runFulfillment(db, paidOrder, actor);
+  await enqueueCashier(db, "paid", paidOrder, { outcomeLine });
   await enqueueCashier(db, "paid-alert", paidOrder, { toAlerts: true });
-  await runFulfillment(db, paidOrder, actor);
   return true;
 }
 
@@ -1027,13 +1031,10 @@ export async function submitPaymentProof(
   await logPaymentAudit(db, order, userId ?? "guest", "order.proof-submitted");
   const fresh = rowToOrder(await db.prepare("SELECT * FROM payment_orders WHERE id = ?").bind(id).first());
   await enqueueCashier(db, "proof-received", fresh, { dedupeSuffix: claimedAt });
-  // Stage 3: seller bell/inbox event owns the human alert when the
-  // seller declares one (community: bell + admin_payments email) —
-  // payment proof-alert email then stays off, never double. Sellers
-  // without the handler keep the cashier alert email + fallback.
-  let sellerAlerted = false;
+  // One door per domain: the proof-alert EMAIL is payment's and is
+  // always sent by payment; the seller handler only builds its bell.
   try {
-    sellerAlerted = await dispatchProofSubmitted(confirmedOrderFromRow(fresh), userId ?? "guest");
+    await dispatchProofSubmitted(confirmedOrderFromRow(fresh), userId ?? "guest");
   } catch (e) {
     console.error(JSON.stringify({ event: "proof_submitted_handler_failed",
       order_id: id, seller: fresh.source_plugin,
@@ -1041,8 +1042,7 @@ export async function submitPaymentProof(
     await logPaymentAudit(db, fresh, "system", "order.proof-alert-failed",
       e instanceof Error ? e.message.slice(0, 200) : "handler failed").catch(() => {});
   }
-  if (!sellerAlerted)
-    await enqueueCashier(db, "proof-alert", fresh, { toAlerts: true, dedupeSuffix: claimedAt });
+  await enqueueCashier(db, "proof-alert", fresh, { toAlerts: true, dedupeSuffix: claimedAt });
   return fresh;
 }
 

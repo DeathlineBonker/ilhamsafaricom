@@ -58,9 +58,10 @@ describe("renderEmail", () => {
 // @ts-ignore bun:sqlite is supplied by Bun.
 import { Database } from "bun:sqlite";
 import {
-  classifyEmailError, communityOutboxStatus, drainOutbox,
+  classifyEmailError, communityOutboxStatus, drainOutbox, emailPriority,
   extractMessageId, requeueCommunityOutbox, DRAIN_BATCH,
 } from "../src/email";
+import { readFileSync } from "node:fs";
 import { COMMUNITY_ID } from "../src/constants";
 
 function outboxDb() {
@@ -196,6 +197,49 @@ describe("slice B drainOutbox", () => {
     expect(get("f1").attempts).toBe(0);
     expect(await requeueCommunityOutbox({ db })).toBe(1);
     expect(get("s1").status).toBe("pending");
+  });
+});
+
+describe("notification contract 1: priority + measure + one door", () => {
+  test("priority tiers: transactional > admin > social > broadcast", () => {
+    expect(emailPriority("transactional", "member_banned")).toBe(0);
+    expect(emailPriority("admin_alerts", "queue_pending")).toBe(1);
+    expect(emailPriority("comments", "comment")).toBe(2);
+    expect(emailPriority("announcements", "announcement")).toBe(3);
+    expect(emailPriority("announcements", "category_post")).toBe(3);
+  });
+  test("transactional menyalip broadcast yang lebih tua; backfill prioritas", async () => {
+    const { db, insert, get } = outboxDb();
+    const older = new Date(Date.now() - 3600_000).toISOString();
+    insert("bcast", { kind: "announcement", category: "announcements",
+      email: "b@example.com", created_at: older, scheduled_at: older });
+    insert("ban", { kind: "member_banned", category: "transactional",
+      email: "t@example.com" });
+    const order: string[] = [];
+    const out = await drainOutbox(async (m) => { order.push(m.to); return { messageId: "m" }; },
+      1, { db });
+    expect(out.sent).toBe(1);
+    expect(order).toEqual(["t@example.com"]);
+    expect(get("ban").priority).toBe(0);
+    expect(get("bcast").priority).toBe(3);
+  });
+  test("sentLast7Days per kind; yang lebih tua dari 7 hari tidak dihitung", async () => {
+    const { raw, db, insert } = outboxDb();
+    insert("s1", { status: "sent", kind: "comment", category: "comments" });
+    insert("s2", { status: "sent", kind: "comment", category: "comments", email: "b@example.com" });
+    insert("s3", { status: "sent", kind: "announcement", category: "announcements", email: "c@example.com" });
+    const now = new Date().toISOString();
+    const old = new Date(Date.now() - 8 * 86400000).toISOString();
+    raw.prepare("UPDATE community_email_outbox SET sent_at = ? WHERE id IN ('s1','s2')").run(now);
+    raw.prepare("UPDATE community_email_outbox SET sent_at = ? WHERE id = 's3'").run(old);
+    const status = await communityOutboxStatus(db);
+    expect(status.sentLast7Days).toEqual([{ kind: "comment", n: 2 }]);
+  });
+  test("community tidak mengirim email uang lagi", () => {
+    const e = readFileSync(new URL("../src/email.ts", import.meta.url), "utf8");
+    expect(e).not.toContain("notifyPlanActive");
+    expect(e).not.toContain("notifyAdminPaymentProof");
+    expect(e).toContain("paymentAlertRecipients");
   });
 });
 

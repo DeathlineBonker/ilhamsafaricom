@@ -57,6 +57,7 @@ interface OutboxStatusView {
   lastDrain: { started_at: string; sent: number; failed: number; retried: number; stale: number } | null;
   held: { id: string; kind: string; email: string; status: string; attempts: number; created_at: string; last_error: string | null }[];
   relevantOld: { id: string; kind: string; email: string; created_at: string }[];
+  sentLast7Days?: { kind: string; n: number }[];
 }
 interface EmailStatusView {
   community: OutboxStatusView;
@@ -96,6 +97,12 @@ function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
           ? ` · last drain ${dateTime(s.lastDrain.started_at)} (sent ${s.lastDrain.sent}, failed ${s.lastDrain.failed}, retried ${s.lastDrain.retried}, stale ${s.lastDrain.stale})`
           : " · no drain recorded yet"}
       </p>
+      {(s?.sentLast7Days?.length ?? 0) > 0 && (
+        <p className="cm-muted">
+          Last 7 days sent ({s!.sentLast7Days!.reduce((a, r) => a + r.n, 0)}):{" "}
+          {s!.sentLast7Days!.map((r) => `${r.kind} ${r.n}`).join(" · ")}
+        </p>
+      )}
       {(s?.relevantOld.length ?? 0) > 0 && (
         <p className="cm-muted">
           Still relevant, will send on next drain:{" "}
