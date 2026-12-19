@@ -1,6 +1,7 @@
 import cloudflare from "@astrojs/cloudflare";
 import { cacheCloudflare } from "@astrojs/cloudflare/cache";
 import react from "@astrojs/react";
+import tailwindcss from "@tailwindcss/vite";
 import { d1, r2 } from "@emdash-cms/cloudflare";
 import icon from "astro-iconset";
 import { defineConfig, fontProviders } from "astro/config";
@@ -107,6 +108,9 @@ export default defineConfig({
 		responsiveStyles: true,
 	},
 	vite: {
+		// Tailwind v4, Manage only: manage.css imports theme+utilities
+		// without preflight and is loaded only by the Manage page.
+		plugins: [tailwindcss()],
 		css: {
 			// Keep light-dark() native so the footer theme switcher works in
 			// production. For older browsers, Lightning CSS otherwise rewrites

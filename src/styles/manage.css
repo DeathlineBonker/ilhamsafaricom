@@ -1,0 +1,82 @@
+/*
+ * manage.css — Tailwind v4 for Manage only (contract Manage design
+ * system publik, pilot Payment). Loaded only by the Manage page.
+ * No global preflight: theme + utilities only, so member surfaces
+ * are never reset. Colors stay owned by tokens.css/theme.css;
+ * shadcn variables below are aliases, not a second palette.
+ */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@source "../components/ui";
+@source "../../plugins/payment/src/PaymentDesk.tsx";
+
+@theme inline {
+  --color-background: var(--color-bg);
+  --color-foreground: var(--color-text);
+  --color-card: var(--color-surface);
+  --color-card-foreground: var(--color-text);
+  --color-popover: var(--color-surface);
+  --color-popover-foreground: var(--color-text);
+  --color-primary: var(--color-brand);
+  --color-primary-foreground: var(--color-on-brand);
+  --color-secondary: var(--color-sunken);
+  --color-secondary-foreground: var(--color-text);
+  --color-muted: var(--color-sunken);
+  --color-muted-foreground: var(--color-muted);
+  --color-accent: var(--color-sunken);
+  --color-accent-foreground: var(--color-text);
+  --color-destructive: var(--color-danger-solid);
+  --color-destructive-foreground: var(--color-on-danger);
+  --color-border: var(--color-border);
+  --color-input: var(--color-border-strong);
+  --color-ring: var(--color-brand);
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+  --font-sans: var(--font-body);
+}
+
+/*
+ * Scoped base (the part of preflight Manage components need),
+ * confined to .manage-root. Radix portals render at <body>, so
+ * portal content components carry .manage-root themselves.
+ */
+@layer base {
+.manage-root,
+.manage-root *,
+.manage-root ::before,
+.manage-root ::after {
+  box-sizing: border-box;
+  border: 0 solid var(--color-border);
+}
+.manage-root {
+  font-family: var(--font-body);
+  color: var(--color-text);
+}
+.manage-root button,
+.manage-root input,
+.manage-root select,
+.manage-root textarea {
+  font: inherit;
+  color: inherit;
+}
+.manage-root button {
+  background: transparent;
+  cursor: pointer;
+}
+.manage-root button:disabled {
+  cursor: not-allowed;
+}
+.manage-root h3,
+.manage-root p,
+.manage-root ul {
+  margin: 0;
+}
+.manage-root ul {
+  padding: 0;
+  list-style: none;
+}
+}
