@@ -106,26 +106,27 @@ const date = displayDate(post.created_at);
   )}
   <div class="post-actions">
   {user ? (
-    <button id="like" data-post={post.id} type="button" style="min-width:44px;min-height:44px;justify-content:center" class:list={[{ "is-liked": post.liked_by_me === 1 }]} aria-pressed={post.liked_by_me === 1 ? "true" : "false"} aria-label={`${post.liked_by_me === 1 ? "Unlike" : "Like"} post, ${post.like_count} likes`}><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
+    <button id="like" data-post={post.id} type="button" style="min-width:44px;min-height:44px;justify-content:center" class:list={[{ "is-liked": post.liked_by_me === 1 }]} aria-pressed={post.liked_by_me === 1 ? "true" : "false"} data-tooltip={post.liked_by_me === 1 ? "Unlike" : "Like"} aria-label={`${post.liked_by_me === 1 ? "Unlike" : "Like"} post, ${post.like_count} likes`}><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
   ) : (<>
-    <button id="like" data-post={post.id} type="button" style="min-width:44px;min-height:44px;justify-content:center" aria-label="Like post — sign in first"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
+    <button id="like" data-post={post.id} type="button" style="min-width:44px;min-height:44px;justify-content:center" data-tooltip="Like" aria-label="Like post — sign in first"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg> <span>{post.like_count}</span></button>
     {!postLocked && <span class="meta">· <a href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`} data-astro-reload>Sign in to join the discussion</a></span>}
   </>)}
-  {user && (user.id !== post.author_id || staff) ? (
-  <details class="post-menu"><summary aria-label="Post actions">⋯</summary><div class="post-menu__pop">
-  {user?.id !== post.author_id && (
-    <button id="report-post" data-post={post.id} type="button">Report</button>
+  {user ? (
+  <details class="post-menu"><summary aria-label="Post actions" data-tooltip="Post actions">⋯</summary><div class="post-menu__pop" role="menu">
+  {user.id === post.author_id && (
+    <button id="edit-post-btn" type="button" role="menuitem">Edit post</button>
   )}
-  {user && staff && (
-    <button id="pin-post" data-post={post.id} data-pinned={post.pinned === 1 ? "1" : "0"} type="button">
+  {staff && (
+    <button id="pin-post" data-post={post.id} data-pinned={post.pinned === 1 ? "1" : "0"} type="button" role="menuitem">
       {post.pinned === 1 ? "Unpin post" : "Pin post"}
     </button>
   )}
-  {user && user.id === post.author_id && (
-    <button id="edit-post-btn" type="button">Edit post</button>
+  <button type="button" role="menuitem" data-copy-post-link={`${origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`}>Copy link</button>
+  {user.id !== post.author_id && (
+    <button id="report-post" data-post={post.id} type="button" role="menuitem">Report</button>
   )}
-  {user && (user.id === post.author_id || staff) && (
-    <button id="delete-post" data-post={post.id} type="button">Delete post</button>
+  {(user.id === post.author_id || staff) && (
+    <button id="delete-post" data-post={post.id} type="button" role="menuitem">Delete post</button>
   )}
   </div></details>) : null}
   </div>
@@ -156,7 +157,7 @@ const date = displayDate(post.created_at);
       const summary = menu.querySelector("summary") as HTMLElement | null;
       if (!pop || !summary) return;
       if (menu.open) {
-        placeMenu(summary, pop, "start");
+        placeMenu(summary, pop, "end");
         // One menu wiring: outside click / Escape (menu first, the
         // post modal only on the next press) / scroll-resize.
         unwireMenu?.();
@@ -182,6 +183,7 @@ const date = displayDate(post.created_at);
         return;
       }
       if (target.closest("#edit-post-btn")) {
+        target.closest<HTMLDetailsElement>(".post-menu")?.removeAttribute("open");
         const form = document.getElementById("edit-post") as HTMLFormElement | null;
         if (form) { form.hidden = !form.hidden; if (!form.hidden) form.querySelector("input")?.focus(); }
         return;
@@ -268,6 +270,9 @@ const date = displayDate(post.created_at);
           const title = String(data.get("title") ?? "");
           const titleEl = document.querySelector(".cm-postmodal-content .title");
           if (titleEl) titleEl.textContent = title;
+          const sub = document.querySelector(".cm-postmodal-content .author-sub");
+          if (sub && !sub.textContent?.includes("(edited)"))
+            sub.querySelector("time")?.insertAdjacentText("afterend", " (edited)");
           document.querySelectorAll(`[data-delete-post="${form.dataset.postId}"]`)
             .forEach((el) => { const t = el.closest(".post")?.querySelector(".post__title"); if (t) t.textContent = title; });
           form.hidden = true;

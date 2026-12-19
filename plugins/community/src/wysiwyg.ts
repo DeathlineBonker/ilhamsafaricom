@@ -113,7 +113,7 @@ export interface SlashCommand {
 }
 
 export const SLASH_COMMANDS: SlashCommand[] = [
-  { id: "media", label: "Media", hint: "Image, audio, PDF", icon: "▣", group: "Insert", keywords: ["gambar", "foto", "picture", "upload", "photo", "image", "audio", "pdf", "file", "lampiran", "attach"] },
+  { id: "media", label: "Media", hint: "Image, audio, PDF", icon: "📎", group: "Insert", keywords: ["gambar", "foto", "picture", "upload", "photo", "image", "audio", "pdf", "file", "lampiran", "attach"] },
   { id: "video", label: "Video", hint: "YouTube, Vimeo, Loom", icon: "▶", group: "Insert", keywords: ["video", "yt", "youtube", "vimeo", "loom", "embed"] },
   { id: "link", label: "Link", hint: "", icon: "↗", group: "Insert", keywords: ["tautan", "url", "href"] },
   { id: "mention", label: "Mention member", hint: "", icon: "@", group: "Insert", keywords: ["member", "anggota", "sebut", "tag"] },

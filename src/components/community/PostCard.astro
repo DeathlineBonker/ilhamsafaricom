@@ -27,14 +27,15 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
 <article class:list={["post", { "post--pinned": post.pinned === 1 }]} data-post-href={href}>
   {viewerId && (
   <span class="post__menu">
-      <button type="button" class="post__menu-btn" aria-label="Post actions" aria-haspopup="menu">···</button>
+      <button type="button" class="post__menu-btn" aria-label="Post actions" data-tooltip="Post actions" aria-haspopup="menu">···</button>
       <span class="post__menu-pop" role="menu" hidden>
+        {isAuthor && <a role="menuitem" href={`${href}?edit=1`}>Edit post</a>}
         {canPin && <button type="button" role="menuitem" data-pin-post={post.id} data-pinned={post.pinned === 1 ? "1" : "0"}>
           {post.pinned === 1 ? "Unpin post" : "Pin post"}
         </button>}
-        {isAuthor && <a role="menuitem" href={`${href}?edit=1`}>Edit post</a>}
-        {canDelete && <button type="button" role="menuitem" class="post__menu-danger" data-delete-post={post.id}>Delete post</button>}
+        <button type="button" role="menuitem" data-copy-post-link={href}>Copy link</button>
         {!isAuthor && <button type="button" role="menuitem" data-report-post={post.id}>Report</button>}
+        {canDelete && <button type="button" role="menuitem" class="post__menu-danger" data-delete-post={post.id}>Delete post</button>}
       </span>
     </span>
   )}
@@ -45,8 +46,8 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
       : <span class="post__avatar"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={38} level={levelForPoints(post.author_points ?? 0, levelConfig)} /></span>}
     <span class="post__who">
       {viewerId
-        ? <button type="button" class="post__author" data-author={post.author_id}>{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</button>
-        : <span class="post__author">{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</span>}
+        ? <button type="button" class="post__author" data-author={post.author_id}>{post.author_name || "Member"}{post.author_is_owner === 1 && <span data-tooltip="Owner"> 👑</span>}</button>
+        : <span class="post__author">{post.author_name || "Member"}{post.author_is_owner === 1 && <span data-tooltip="Owner"> 👑</span>}</span>}
       <span class="post__meta"><a href={href}><time datetime={post.created_at} title={fullDateTime(post.created_at)}>{rel}</time></a>{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${base}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span>
     </span>
   </header>
@@ -63,7 +64,7 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
     )}
   </div>
   <footer class="post__foot">
-    <button type="button" class:list={["post__count", "post__like", { "is-liked": post.liked_by_me === 1 }]} data-like-post={post.id} aria-label={`${post.liked_by_me === 1 ? "Unlike" : "Like"} post, ${post.like_count} likes`} aria-pressed={post.liked_by_me === 1 ? "true" : "false"}>
+    <button type="button" class:list={["post__count", "post__like", { "is-liked": post.liked_by_me === 1 }]} data-like-post={post.id} data-tooltip={post.liked_by_me === 1 ? "Unlike" : "Like"} aria-label={`${post.liked_by_me === 1 ? "Unlike" : "Like"} post, ${post.like_count} likes`} aria-pressed={post.liked_by_me === 1 ? "true" : "false"}>
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg>
       <span data-like-count>{post.like_count}</span>
     </button>
@@ -108,7 +109,7 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
   .post--pinned .post__menu { right: 86px; }
   .post__menu-btn { background: none; border: 0; cursor: pointer; font-size: 18px; line-height: 1; padding: 6px 8px;  color:var(--color-muted); border-radius: 8px; }
   .post__menu-btn:hover { opacity: 1; background: color-mix(in srgb, currentColor 8%, transparent); }
-  .post__menu-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 150px; max-height: calc(100dvh - 24px); overflow-y: auto; padding: 6px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); background: var(--color-bg); box-shadow: 0 10px 30px rgba(0,0,0,0.14); }
+  .post__menu-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 184px; max-height: calc(100dvh - 24px); overflow-y: auto; padding: 6px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); background: var(--color-bg); box-shadow: 0 10px 30px rgba(0,0,0,0.14); }
   .post__menu-pop[hidden] { display: none; }
   .post__menu-pop button, .post__menu-pop a { display: block; text-decoration: none; box-sizing: border-box; width: 100%; text-align: left; background: none; border: 0; cursor: pointer; font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 7px; color: inherit; }
   .post__menu-pop button:hover, .post__menu-pop a:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
