@@ -1,6 +1,8 @@
 // @ts-ignore - bun:test types are not available under npm; this test runs with bun (bun test).
 import { describe, expect, it } from "bun:test";
-import { sendViaMailketing } from "../src/mailer";
+import { sendViaMailketing, takeLastDeliveryMessageId } from "../src/mailer";
+import { takeLastDeliveryMessageId as takeViaDoor } from "../src/door";
+import { readFileSync } from "node:fs";
 
 describe("Mailketing Email Sender - Unit Tests", () => {
   it("throws if API token is missing", async () => {
@@ -98,5 +100,51 @@ describe("Mailketing Email Sender - Unit Tests", () => {
         }
       )
     ).rejects.toThrow("Domain not verified");
+  });
+});
+
+describe("Batch 1: payload jujur + seam lewat door", () => {
+  const capture = () => {
+    let body: any = null;
+    const fetchFn = async (_url: string | URL | Request, init?: RequestInit) => {
+      body = JSON.parse(init?.body as string);
+      return new Response(JSON.stringify({
+        success: true, data: { message_id: "mk-door-1" },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    return { fetchFn, body: () => body };
+  };
+  it("html menang atas text; payload tepat 5 field, tanpa replyTo", async () => {
+    const cap = capture();
+    await sendViaMailketing(
+      { to: "user@example.com", subject: "S", html: "<p>html</p>", text: "plain" },
+      { apiToken: "t", defaultFromEmail: "noreply@ilhamsafari.com", fetchFn: cap.fetchFn },
+    );
+    expect(cap.body().content).toBe("<p>html</p>");
+    expect(Object.keys(cap.body()).sort()).toEqual(
+      ["content", "from_email", "from_name", "recipient", "subject"]);
+  });
+  it("text-only terkirim sebagai text (magic link/contact)", async () => {
+    const cap = capture();
+    await sendViaMailketing(
+      { to: "user@example.com", subject: "S2", text: "plain only" },
+      { apiToken: "t", defaultFromEmail: "noreply@ilhamsafari.com", fetchFn: cap.fetchFn },
+    );
+    expect(cap.body().content).toBe("plain only");
+  });
+  it("messageId seam tersedia lewat door runtime-safe, consume-once", async () => {
+    const cap = capture();
+    await sendViaMailketing(
+      { to: "door@example.com", subject: "Door", text: "x" },
+      { apiToken: "t", defaultFromEmail: "noreply@ilhamsafari.com", fetchFn: cap.fetchFn },
+    );
+    expect(takeViaDoor("door@example.com", "Door")).toBe("mk-door-1");
+    expect(takeLastDeliveryMessageId("door@example.com", "Door")).toBeUndefined();
+  });
+  it("replyTo tidak ada lagi di tipe mailer/door", () => {
+    for (const rel of ["../src/mailer.ts", "../src/door.ts"]) {
+      const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+      expect(src).not.toContain("replyTo?:");
+    }
   });
 });

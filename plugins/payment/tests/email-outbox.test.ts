@@ -8,8 +8,9 @@ import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
   cashierOutboxStatus, classifyCashierError, drainCashierEmails,
-  enqueueCashierEmail, extractCashierMessageId, requeueCashierOutbox,
-  CASHIER_DRAIN_BATCH,
+  cashierEmailPriority, enqueueCashierEmail, extractCashierMessageId,
+  requeueCashierOutbox, CASHIER_DRAIN_BATCH, CASHIER_DRAIN_BUDGET_MS,
+  CASHIER_SEND_TIMEOUT_MS,
 } from "../src/email";
 
 function d1Shim() {
@@ -52,7 +53,16 @@ describe("slice B cashier classify/extract", () => {
     expect(extractCashierMessageId({ messageId: "mk-1" })).toBe("mk-1");
     expect(extractCashierMessageId(undefined)).toBeNull();
   });
-  test("batch kecil", () => { expect(CASHIER_DRAIN_BATCH).toBeLessThanOrEqual(5); });
+  test("kapasitas: >=30/menit total, timeout di atas mailer, muat cron", () => {
+    expect(CASHIER_DRAIN_BATCH * 2).toBeGreaterThanOrEqual(30);
+    expect(CASHIER_SEND_TIMEOUT_MS).toBeGreaterThan(10_000);
+    expect(CASHIER_DRAIN_BUDGET_MS + CASHIER_SEND_TIMEOUT_MS).toBeLessThanOrEqual(50_000);
+  });
+  test("prioritas: alert staf sebelum receipt buyer", () => {
+    expect(cashierEmailPriority("proof-alert")).toBeLessThan(cashierEmailPriority("paid"));
+    expect(cashierEmailPriority("fulfillment-failed")).toBeLessThan(cashierEmailPriority("paid"));
+    expect(cashierEmailPriority("paid")).toBeLessThan(cashierEmailPriority("paid-alert"));
+  });
 });
 
 describe("slice B drainCashierEmails", () => {
@@ -147,5 +157,46 @@ describe("slice B drainCashierEmails", () => {
     raw.prepare("UPDATE payment_email_outbox SET sent_at = ?").run(old);
     status = await cashierOutboxStatus(db);
     expect(status.sentLast7Days).toEqual([]);
+  });
+});
+
+describe("Batch 1: mesin bersama di payment", () => {
+  test("proof-alert menyalip receipt yang antre lebih dulu", async () => {
+    const { db } = d1Shim();
+    await enqueueCashierEmail(db, { kind: "paid", order,
+      recipient: "buyer@example.com", payUrl: "https://x/pay/ord-1" });
+    await enqueueCashierEmail(db, { kind: "proof-alert", order,
+      recipient: "owner@example.com", payUrl: "https://x/pay/ord-1" });
+    const orderSent: string[] = [];
+    const out = await drainCashierEmails(db, async (m) => {
+      orderSent.push(m.to); return { messageId: "m" };
+    }, { limit: 1 });
+    expect(out.sent).toBe(1);
+    expect(orderSent).toEqual(["owner@example.com"]);
+  });
+  test("reclaim baris sending tanpa claimed_at (dulu tidak pernah)", async () => {
+    const { raw, db, all } = d1Shim();
+    await enqueue(db);
+    const old = new Date(Date.now() - 60 * 60000).toISOString();
+    raw.prepare("UPDATE payment_email_outbox SET status = 'sending', claimed_at = NULL, scheduled_at = ?")
+      .run(old);
+    const out = await drainCashierEmails(db, async () => ({ messageId: "m" }));
+    expect(out.sent).toBe(1);
+    expect(all()[0].status).toBe("sent");
+    expect(all()[0].attempts).toBe(1);
+  });
+  test("counts.stale jujur dari tabel; requeue menghidupkan + created_at segar", async () => {
+    const { raw, db, all } = d1Shim();
+    await enqueue(db);
+    const old = new Date(Date.now() - 72 * 3600 * 1000).toISOString();
+    raw.prepare("UPDATE payment_email_outbox SET status = 'stale', created_at = ?").run(old);
+    const status = await cashierOutboxStatus(db);
+    expect(status.counts.stale).toBe(1);
+    expect(status.held).toHaveLength(1);
+    expect(await requeueCashierOutbox(db)).toBe(1);
+    expect(all()[0].status).toBe("pending");
+    expect(all()[0].created_at > old).toBe(true);
+    const out = await drainCashierEmails(db, async () => ({ messageId: "m" }));
+    expect(out.sent).toBe(1);
   });
 });

@@ -38,6 +38,11 @@ export async function sweepRetention(now = new Date()): Promise<Record<string, n
   out.email_outbox = await prune(db, "community_email_outbox",
     "status = 'sent' AND sent_at IS NOT NULL AND sent_at < ?",
     retentionCutoff(now, RETENTION_DAYS.sentOutbox));
+  // Drain log: one row per cron minute (~1,440/day) — prune on the
+  // same 90-day window as sent mail so it cannot grow forever.
+  out.email_drain_log = await prune(db, "community_email_drain_log",
+    "started_at < ?", retentionCutoff(now, RETENTION_DAYS.sentOutbox))
+    .catch(() => 0);
   // Read notifications only: unread is still the member's inbox.
   out.notifications = await prune(db, "community_notifications",
     "read_at IS NOT NULL AND read_at < ?",

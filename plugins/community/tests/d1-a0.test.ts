@@ -30,10 +30,8 @@ describe("A0 seam: two getDb doors only", () => {
     // book, not app data — it must not go through the app getDb doors
     // (and payment's door is unexported). No other env.DB anywhere.
     expect(hits.sort()).toEqual([
-      "plugins/community/src/plugin.ts",
       "plugins/community/src/store.ts",
       "plugins/payment/src/orders.ts",
-      "plugins/payment/src/plugin.ts",
     ]);
   });
   test("no JOIN/FROM into EmDash core tables", () => {
@@ -97,7 +95,7 @@ describe("A0 retention", () => {
   });
   test("retention indexes in schema v36", () => {
     const schema = read("plugins/community/src/schema.ts");
-    expect(schema).toContain("SCHEMA_VERSION = 42");
+    expect(schema).toContain("SCHEMA_VERSION = 43");
     for (const idx of ["idx_community_outbox_sent", "idx_community_notifications_read",
       "idx_community_admin_log_created", "idx_community_identity_created"])
       expect(schema).toContain(idx);
