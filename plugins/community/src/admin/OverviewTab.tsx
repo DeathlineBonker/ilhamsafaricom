@@ -59,10 +59,15 @@ interface OutboxStatusView {
   relevantOld: { id: string; kind: string; email: string; created_at: string }[];
   sentLast7Days?: { kind: string; n: number }[];
 }
+interface CronStatusView {
+  registered: boolean; enabled: boolean;
+  lastRunAt: string | null; nextRunAt: string | null; error?: string;
+}
 interface EmailStatusView {
   community: OutboxStatusView;
   payment: OutboxStatusView | null;
-  cron: Record<string, boolean | null>;
+  paymentError?: string | null;
+  cron: Record<string, CronStatusView>;
 }
 function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
   const [status, setStatus] = useState<EmailStatusView | null>(null);
@@ -117,7 +122,7 @@ function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
       </p>
       {(s?.sentLast7Days?.length ?? 0) > 0 && (
         <p className="cm-muted">
-          Last 7 days sent ({s!.sentLast7Days!.reduce((a, r) => a + r.n, 0)}):{" "}
+          Last 7 days email credit estimate (≈{s!.sentLast7Days!.reduce((a, r) => a + r.n, 0)} credits):{" "}
           {s!.sentLast7Days!.map((r) => `${r.kind} ${r.n}`).join(" · ")}
         </p>
       )}
@@ -144,9 +149,19 @@ function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
       )}
     </div>
   );
-  const cronText = (name: string) => status.cron[name] === null
-    ? "unknown (cron table unreadable)"
-    : status.cron[name] ? "registered" : "NOT registered";
+  const cronText = (name: string) => {
+    const c = status.cron[name];
+    if (!c) return "unknown";
+    if (c.error) return `unknown (${c.error})`;
+    if (!c.registered || !c.enabled) return "NOT registered";
+    const last = c.lastRunAt ? Date.parse(c.lastRunAt) : NaN;
+    if (Number.isFinite(last) && Date.now() - last < 5 * 60_000)
+      return `alive · last run ${dateTime(c.lastRunAt!)}`;
+    return c.lastRunAt
+      ? `registered, last run ${dateTime(c.lastRunAt)}` : "registered";
+  };
+  const credit7 = (s: OutboxStatusView | null) =>
+    (s?.sentLast7Days ?? []).reduce((a, r) => a + r.n, 0);
   return (
     <div className="cm-card">
       <SectionHeader title="Email outbox health" />
@@ -156,8 +171,21 @@ function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
         mail older than 48h is held as stale, never sent blindly; payment
         and transactional mail stays relevant.
       </p>
+      <p className="cm-muted">
+        Email credit estimate, last 7 days: ≈{credit7(status.community) + credit7(status.payment)} credits
+        (1 sent email = 1 credit; bounces cost extra)
+      </p>
       {block("Community", "community", status.community)}
-      {block("Payment", "payment", status.payment)}
+      {status.payment
+        ? block("Payment", "payment", status.payment)
+        : (
+          <p className="cm-muted">
+            <strong>Payment</strong>: could not be read
+            {status.paymentError ? ` — ${status.paymentError}` : ""}{" "}
+            <button type="button" className="cm-secondary"
+              onClick={() => void load()}>Retry</button>
+          </p>
+        )}
     </div>
   );
 }
