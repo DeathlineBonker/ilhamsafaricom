@@ -22,7 +22,11 @@ describe("manual loop + notifications", () => {
   });
   test("announcement UI + two-toggle prefs", () => {
     expect(src("src/pages/community/[slug]/index.astro")).toContain("email_members");
-    expect(src("src/pages/community/[slug]/notifications.astro")).toContain("daily_summary");
+    // Prefs toggles live in Settings panel; notifications page is list only.
+    const layout = src("src/layouts/CommunityLayout.astro");
+    expect([...layout.matchAll(/data-cm-pref="([a-z_]+)"/g)].map((m) => m[1]))
+      .toEqual(["daily_summary", "announcements"]);
+    expect(src("src/pages/community/[slug]/notifications.astro")).not.toContain("data-pref");
     expect(src("plugins/community/src/schema.ts")).toContain("SCHEMA_VERSION = 45");
   });
 });

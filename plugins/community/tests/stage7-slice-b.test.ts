@@ -109,7 +109,15 @@ describe("batch2 prefs + mark-read guards", () => {
     // other key is ignored, and the dead get-email-prefs is gone.
     expect(feedApi).toContain('["daily_summary", "announcements"]');
     expect(feedApi).not.toContain("get-email-prefs");
-    expect(notifPage).toContain("Always on: payments, security, invites, bans, plan changes.");
+    // One prefs surface: Settings panel holds exactly the two optional
+    // toggles; the notifications page is the list only (no prefs door).
+    const toggles = [...layout.matchAll(/data-cm-pref="([^"]+)"/g)].map((m) => m[1]);
+    expect(toggles.sort()).toEqual(["announcements", "daily_summary"]);
+    expect(notifPage).not.toContain("data-pref");
+    expect(notifPage).not.toContain("getPrefs");
+    // Always-on line stays exact: member promise that payment/security
+    // email cannot be switched off (business contract, not copy pin).
+    expect(layout).toContain("Always on: payments, security, invites, bans, plan changes.");
     expect(layout).not.toContain("cannot be turned off");
   });
 

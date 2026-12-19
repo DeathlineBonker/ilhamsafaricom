@@ -83,6 +83,7 @@ const railBoardAllowed = rail
     || canReadInside(community, shellUser, viewerStatusProp ?? bundle?.status ?? null))
   && (railViewerIsOwner
     || actionLevelAllowed(effectiveRole, gateCtx.level, community.leaderboard_min_level ?? 0));
+const settingsIsTeam = canRoleNumber(effectiveRole, "moderation.queue", { isOwner: viewerIsOwner || bundle?.is_owner === 1 || (!!community.owner_user_id && community.owner_user_id === personId) });
 const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, railJoinPrice] = await Promise.all([
   // Rail + board are identical for every viewer: shared KV cache
   // TTL 300s instead of D1 statements per member render.
@@ -97,7 +98,7 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, ra
           joined_at: bundle.joined_at ?? undefined }
       : null),
   // Slice 4: staff see queue badges on the tabs where they act.
-  !focus && canRoleNumber(effectiveRole, "moderation.queue", { isOwner: viewerIsOwner || bundle?.is_owner === 1 || (!!community.owner_user_id && community.owner_user_id === personId) })
+  !focus && settingsIsTeam
     ? pendingCounts().catch(() => ({ moderation: 0, quests: 0 }))
     : Promise.resolve({ moderation: 0, quests: 0 }),
   Promise.resolve(!focus && bundle ? bundle.unread : 0),
@@ -301,8 +302,17 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
           <p class="cm__settings-note" data-invite-stats hidden></p>
         </section>
         <section data-settings-panel="notifications" hidden>
-          <h2>Notifications</h2>
-          <p><a href={`${base}/notifications`}>Notification settings</a></p>
+          <label class="cm__pref">
+            <input type="checkbox" data-cm-pref="daily_summary" disabled />
+            <span><strong>Daily summary</strong><small>Unread notifications, daily at 07:00. None unread, no email.</small></span>
+          </label>
+          <label class="cm__pref">
+            <input type="checkbox" data-cm-pref="announcements" disabled />
+            <span><strong>Announcements</strong><small>Occasional team announcements.</small></span>
+          </label>
+          <p class="cm__settings-note">Always on: payments, security, invites, bans, plan changes.</p>
+          {settingsIsTeam && <p class="cm__settings-note">Queue, reports, quests and proofs: bell + daily summary.</p>}
+          <p class="cm__settings-note" data-pref-error hidden>Could not load email settings. <button type="button" data-pref-retry>Try again</button></p>
         </section>
         <section data-settings-panel="membership" hidden>
           <h2>Membership</h2>
@@ -561,7 +571,23 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     if (settingsLoaded) return; settingsLoaded = true;
     const { data } = await memberJson<{
         referral?: { enabled: boolean; rewardDays: number; code: string; joined: number; paying: number; daysEarned: number } | null;
+        prefs?: { daily_summary: boolean; announcements: boolean } | null;
         }>("/api/community/shell?part=settings");
+    // Email prefs: toggles stay disabled until real values arrive —
+    // never guess a default. Load failure = note + retry, and the
+    // next open/retry refetches (settingsLoaded reset).
+    const prefInputs = [...document.querySelectorAll<HTMLInputElement>("[data-cm-pref]")];
+    const prefError = document.querySelector<HTMLElement>("[data-pref-error]");
+    if (data?.prefs) {
+      for (const input of prefInputs) {
+        input.checked = !!data.prefs[input.dataset.cmPref as "daily_summary" | "announcements"];
+        input.disabled = false;
+      }
+      if (prefError) prefError.hidden = true;
+    } else {
+      settingsLoaded = false;
+      if (prefError) prefError.hidden = false;
+    }
     const ref = data?.referral;
     if (ref?.enabled && ref.code) {
       const input = document.getElementById("cm-invite-link") as HTMLInputElement | null;
@@ -605,6 +631,18 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   settings?.querySelectorAll("[data-settings-tab]").forEach((b) =>
     b.addEventListener("click", () => showSettingsTab((b as HTMLElement).dataset.settingsTab || "invite")));
   settings?.querySelector("[data-settings-close]")?.addEventListener("click", () => closeDialog(settings));
+  settings?.querySelector("[data-pref-retry]")?.addEventListener("click", () => { void loadSettings(); });
+  settings?.querySelectorAll<HTMLInputElement>("[data-cm-pref]").forEach((input) =>
+    input.addEventListener("change", async () => {
+      const next = input.checked;
+      input.disabled = true;
+      const res = await api("/api/community/feed", {
+        method: "POST",
+        body: JSON.stringify({ action: "update-email-prefs", [input.dataset.cmPref as string]: next }),
+      }).catch(() => null);
+      if (!res?.ok) input.checked = !next; // rollback: UI must not lie
+      input.disabled = false;
+    }));
   document.getElementById("cm-invite-copy")?.addEventListener("click", async () => {
     const input = document.getElementById("cm-invite-link") as HTMLInputElement | null;
     if (!input) return;
@@ -1070,6 +1108,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__invite-row input{flex:1;min-width:0;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:transparent;color:inherit;font-size:13px}
   .cm__invite-row button{min-height:44px;padding:0 20px;border-radius:10px;border:0;background:var(--color-highlight);color:var(--color-on-highlight);font-weight:750;cursor:pointer}
   .cm__settings-note{font-size:13.5px;opacity:.75;line-height:1.5}
+  .cm__pref{display:flex;gap:10px;align-items:center;min-height:44px;font-size:15px;cursor:pointer;margin-top:10px}
+  .cm__pref input{width:20px;height:20px;flex:none}
+  .cm__pref small{display:block;font-size:13px;color:var(--color-muted)}
+  [data-pref-retry]{border:1px solid color-mix(in srgb,currentColor 25%,transparent);background:none;color:inherit;font:inherit;font-size:13px;font-weight:650;border-radius:8px;padding:6px 12px;cursor:pointer;min-height:44px}
   .cm__leave{border:0;background:none;color:var(--color-danger);font:inherit;font-weight:700;cursor:pointer;padding:8px 0}
   /* Post modal (Henry 2026-12-17): bigger + full height, Skool
      column — 1120px wide, viewport-tall, square corners, backdrop
