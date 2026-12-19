@@ -196,16 +196,16 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
       <div class="event-modal__foot">
       {unlocked[i] ? (
         <>
-          <details class="add-cal">
-            <summary>Add to calendar <span aria-hidden="true">⌄</span></summary>
-            <div class="add-cal__menu">
+          <div class="add-cal">
+            <button type="button" class="add-cal__btn" aria-haspopup="true" aria-expanded="false" aria-controls={`cm-add-cal-${e.id}`} popovertarget={`cm-add-cal-${e.id}`}>Add to calendar <span aria-hidden="true">⌄</span></button>
+            <div class="add-cal__menu" id={`cm-add-cal-${e.id}`} popover="auto" data-overlay="menu" data-overlay-align="start" hidden>
               <a href={links.google} target="_blank" rel="noreferrer">Google</a>
               <a href={links.ics} download={`${e.title}.ics`}>Apple</a>
               <a href={links.outlook} target="_blank" rel="noreferrer">Outlook</a>
               <a href={links.yahoo} target="_blank" rel="noreferrer">Yahoo</a>
               <a href={links.ics} download={`${e.title}.ics`}>Other</a>
             </div>
-          </details>
+          </div>
           <div class="event__actions" data-rsvp={e.id} data-capacity={e.capacity ?? ""} data-staff={isStaff ? "1" : ""}>
             <button type="button" data-status="going" aria-pressed={e.my_rsvp === "going"}
               disabled={rsvpBlocked(e)}
@@ -284,7 +284,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   import type { Wysiwyg } from "../../../../plugins/community/src/wysiwyg";
   import { memberJson } from "../../../../plugins/community/src/member-api";
   import { closeDialog, openDialog } from "../../../../plugins/community/src/dialog";
-  import { wireMenuLayer } from "../../../../plugins/community/src/menu-position";
+  import { installOverlay } from "../../../../plugins/community/src/overlay";
   import { onPageLoad } from "../../../../plugins/community/src/page-init";
   // LT-17: re-wire elemen halaman ini tiap astro:page-load
   // (script module tidak jalan ulang sesudah router swap).
@@ -304,18 +304,9 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
       if (dlg) openDialog(dlg, { returnFocus: el as HTMLElement });
     });
   });
-  // Add-to-calendar menus (inside event dialogs): one menu wiring.
-  const onAddCalToggle = (e: Event) => {
-    const menu = e.target as HTMLDetailsElement;
-    if (!menu.classList?.contains("add-cal")) return;
-    if (menu.open) {
-      const unwire = wireMenuLayer({ root: menu, isOpen: () => menu.open,
-        onClose: () => { menu.open = false; },
-        focusOnEscape: menu.querySelector<HTMLElement>("summary") });
-      menu.addEventListener("toggle", () => { if (!menu.open) unwire(); }, { once: true });
-    }
-  };
-  document.addEventListener("toggle", onAddCalToggle, true);
+  // Add-to-calendar menus (inside event dialogs): popovers owned
+  // by overlay.ts — top layer above the event dialog (O1).
+  installOverlay();
   document.querySelectorAll("[data-rsvp]").forEach((group) => {
     const eventId = (group as HTMLElement).dataset.rsvp!;
     const cap = Number((group as HTMLElement).dataset.capacity || 0);
@@ -591,7 +582,6 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
         }
       }));
   }
-  return () => document.removeEventListener("toggle", onAddCalToggle, true);
   });
 </script>
 
@@ -662,11 +652,11 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
   .event-modal .event__actions { margin-left: 24px; margin-right: 24px; }
   .event-modal__close { position: absolute; top: 12px; right: 12px; z-index: 1; width: 34px; height: 34px; border-radius: 50%; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; cursor: pointer; }
   .add-cal { margin: 18px 24px 0; position: relative; }
-  .add-cal summary { list-style: none; cursor: pointer; text-align: center; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; box-sizing: border-box; padding: 12px; border-radius: 9px; background: var(--color-brand); color: var(--color-on-brand); font-weight: 750; font-size: 13px; letter-spacing: 0.04em; }
-  .add-cal summary::-webkit-details-marker { display: none; }
-  .add-cal__menu { display: flex; flex-direction: column; margin-top: 6px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 9px; overflow: hidden; }
+  .add-cal__btn { cursor: pointer; text-align: center; display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 44px; box-sizing: border-box; padding: 12px; border: 0; border-radius: 9px; background: var(--color-brand); color: var(--color-on-brand); font: inherit; font-weight: 750; font-size: 13px; letter-spacing: 0.04em; }
+  .add-cal__menu { display: flex; flex-direction: column; min-width: min(260px, calc(100vw - 24px)); max-height: min(420px, calc(100dvh - 24px)); overflow-y: auto; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; background: var(--color-surface); color: var(--color-text); box-shadow: 0 12px 32px rgb(0 0 0/.16); padding: 6px; box-sizing: border-box; }
   .add-cal__menu a { padding: 10px 14px; min-height: 44px; display: flex; align-items: center; box-sizing: border-box; color: inherit; text-decoration: none; font-size: 14px; font-weight: 600; }
   .add-cal__menu a:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+  .add-cal__menu[hidden] { display: none; }
   .locked-modal__cta { display: flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; margin: 20px 24px 0; padding: 12px; border-radius: 8px; background: var(--color-highlight); color: var(--color-on-highlight); font-weight: 750; font-size: 13px; letter-spacing: 0.04em; text-align: center; text-decoration: none; }
 
   .cal-add { border: 0; cursor: pointer; font: inherit; }

@@ -109,9 +109,9 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
                       aria-label={`Reply to ${nameOf(c)}`}>Reply</button>
                   )}
                   {menu.length > 0 && (
-                    <details class="comment-menu">
-                      <summary aria-label={`More actions for ${nameOf(c)}'s comment`} aria-haspopup="menu" data-tooltip="More actions">⋯</summary>
-                      <div class="comment-menu__pop" role="menu">
+                    <span class="comment-menu">
+                      <button type="button" class="comment-menu__btn" aria-label={`More actions for ${nameOf(c)}'s comment`} aria-haspopup="menu" aria-expanded="false" aria-controls={`cm-comment-menu-${c.id}`} popovertarget={`cm-comment-menu-${c.id}`} data-tooltip="More actions">⋯</button>
+                      <div class="comment-menu__pop" id={`cm-comment-menu-${c.id}`} popover="auto" data-overlay="menu" data-overlay-align="end" role="menu" hidden>
                         {menu.map((item) => (
                           <button type="button" role="menuitem"
                             class:list={[{ "is-danger": item.danger }]}
@@ -120,7 +120,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
                           >{item.label}</button>
                         ))}
                       </div>
-                    </details>
+                    </span>
                   )}
                 </div>
               )}
@@ -160,9 +160,9 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
                                 aria-label={`Reply to ${nameOf(r)}`}>Reply</button>
                             )}
                             {rMenu.length > 0 && (
-                              <details class="comment-menu">
-                                <summary aria-label={`More actions for ${nameOf(r)}'s reply`} aria-haspopup="menu" data-tooltip="More actions">⋯</summary>
-                                <div class="comment-menu__pop" role="menu">
+                              <span class="comment-menu">
+                                <button type="button" class="comment-menu__btn" aria-label={`More actions for ${nameOf(r)}'s reply`} aria-haspopup="menu" aria-expanded="false" aria-controls={`cm-comment-menu-${r.id}`} popovertarget={`cm-comment-menu-${r.id}`} data-tooltip="More actions">⋯</button>
+                                <div class="comment-menu__pop" id={`cm-comment-menu-${r.id}`} popover="auto" data-overlay="menu" data-overlay-align="end" role="menu" hidden>
                                   {rMenu.map((item) => (
                                     <button type="button" role="menuitem"
                                       class:list={[{ "is-danger": item.danger }]}
@@ -170,7 +170,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
                                     >{item.label}</button>
                                   ))}
                                 </div>
-                              </details>
+                              </span>
                             )}
                           </div>
                         )}
@@ -234,7 +234,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
   import { actionFeedback, reportWithReason } from "../../../plugins/community/src/postcard-actions";
   import { renderBodyHtml } from "../../../plugins/community/src/portable";
   import { api as memberApi, feedApi, readEnvelope } from "../../../plugins/community/src/member-api";
-  import { clearMenuPosition, placeMenu, wireMenuLayer } from "../../../plugins/community/src/menu-position";
+  import { closeMenu, installOverlay } from "../../../plugins/community/src/overlay";
   import { pushEscape } from "../../../plugins/community/src/escape-stack";
 
   // Perf Stage A/B + C1–C8: delegated once, optimistic, zero reload.
@@ -341,16 +341,26 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       reply.dataset.replyLevel = opts.isReply ? "reply" : "top";
       reply.setAttribute("aria-label", `Reply to ${name}`);
       reply.textContent = "Reply";
-      const menu = document.createElement("details");
+      const menu = document.createElement("span");
       menu.className = "comment-menu";
-      const summary = document.createElement("summary");
-      summary.setAttribute("aria-label",
+      const trigger = document.createElement("button");
+      trigger.type = "button";
+      trigger.className = "comment-menu__btn";
+      trigger.setAttribute("aria-label",
         `More actions for ${name}'s ${opts.isReply ? "reply" : "comment"}`);
-      summary.setAttribute("aria-haspopup", "menu");
-      summary.dataset.tooltip = "More actions";
-      summary.textContent = "⋯";
+      trigger.setAttribute("aria-haspopup", "menu");
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.setAttribute("aria-controls", `cm-comment-menu-${opts.id}`);
+      trigger.setAttribute("popovertarget", `cm-comment-menu-${opts.id}`);
+      trigger.dataset.tooltip = "More actions";
+      trigger.textContent = "⋯";
       const pop = document.createElement("div");
       pop.className = "comment-menu__pop"; pop.setAttribute("role", "menu");
+      pop.id = `cm-comment-menu-${opts.id}`;
+      pop.setAttribute("popover", "auto");
+      pop.dataset.overlay = "menu";
+      pop.dataset.overlayAlign = "end";
+      pop.hidden = true;
       for (const [action, label] of [["edit", "Edit"], ["copy", "Copy link"], ["delete", "Delete"]] as const) {
         const item = document.createElement("button");
         item.type = "button"; item.setAttribute("role", "menuitem");
@@ -359,7 +369,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
         item.textContent = label;
         pop.appendChild(item);
       }
-      menu.appendChild(summary); menu.appendChild(pop);
+      menu.appendChild(trigger); menu.appendChild(pop);
       actions.appendChild(like); actions.appendChild(reply); actions.appendChild(menu);
       const bubble = document.createElement("div");
       bubble.className = "comment__bubble";
@@ -382,6 +392,13 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
         .forEach((el) => { el.dataset.likeComment = id; });
       li.querySelectorAll<HTMLElement>("[data-menu-action]")
         .forEach((el) => { el.dataset.commentId = id; });
+      const menuBtn = li.querySelector<HTMLElement>(".comment-menu__btn");
+      const menuPop = li.querySelector<HTMLElement>(".comment-menu__pop");
+      if (menuBtn && menuPop) {
+        menuPop.id = `cm-comment-menu-${id}`;
+        menuBtn.setAttribute("popovertarget", menuPop.id);
+        menuBtn.setAttribute("aria-controls", menuPop.id);
+      }
       const reply = li.querySelector<HTMLElement>("[data-reply]");
       if (reply) { reply.dataset.replyTo = id; if (reply.dataset.replyLevel === "top") reply.dataset.reply = id; else reply.dataset.reply = rootId; }
     };
@@ -423,38 +440,11 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       replyEscape?.(); replyEscape = null;
     };
 
-    // ⋯ menu: place fixed (escapes clipping); one menu wiring for
-    // outside click / Escape / scroll-resize, focus returns to the
-    // summary on Escape (C8).
-    let unwireMenu: (() => void) | null = null;
-    const closeMenus = (except?: HTMLDetailsElement) => {
-      document.querySelectorAll<HTMLDetailsElement>(".comment-menu[open]")
-        .forEach((m) => { if (m !== except) m.open = false; });
-    };
-    document.addEventListener("toggle", (e) => {
-      const menu = e.target as HTMLDetailsElement;
-      if (!menu.classList?.contains("comment-menu")) return;
-      const pop = menu.querySelector<HTMLElement>(".comment-menu__pop");
-      const summary = menu.querySelector<HTMLElement>("summary");
-      if (!pop || !summary) return;
-      if (menu.open) {
-        closeMenus(menu);
-        // Lift content-visibility containment or the fixed popover
-        // clips to the comment box (paint containment).
-        const host = menu.closest<HTMLElement>(".comment-list > li.comment");
-        if (host) host.style.contentVisibility = "visible";
-        placeMenu(summary, pop, "end");
-        unwireMenu?.();
-        unwireMenu = wireMenuLayer({ root: menu, isOpen: () => menu.open,
-          onClose: () => { menu.open = false; },
-          closeOnScrollResize: true, focusOnEscape: summary });
-      } else {
-        clearMenuPosition(pop);
-        const host = menu.closest<HTMLElement>(".comment-list > li.comment");
-        if (host) host.style.contentVisibility = "";
-        unwireMenu?.(); unwireMenu = null;
-      }
-    }, true);
+    // O1: comment ⋯ menus are popovers owned by overlay.ts (top
+    // layer above the post dialog, Floating UI position, native
+    // light-dismiss, Escape menu-before-dialog). Delegated, so
+    // fragment/paged-in comments need no per-menu wiring.
+    installOverlay();
 
     const loadMoreComments = async (section: HTMLElement): Promise<boolean> => {
       const btn = section.querySelector<HTMLButtonElement>("[data-more-comments]");
@@ -572,8 +562,6 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       const section = sectionOf(target);
       const form = section?.querySelector<HTMLFormElement>("#comment-form")
         ?? document.getElementById("comment-form") as HTMLFormElement | null;
-      if (!target.closest(".comment-menu")) closeMenus();
-
       const moreReplies = target.closest<HTMLButtonElement>("[data-more-replies]");
       if (moreReplies) {
         const li = moreReplies.closest<HTMLElement>("li.comment");
@@ -690,9 +678,10 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       const action = menuItem.dataset.menuAction;
       const commentId = menuItem.dataset.commentId ?? "";
       const li = menuItem.closest<HTMLElement>("li.comment");
-      const menu = menuItem.closest<HTMLDetailsElement>(".comment-menu");
-      const summary = menu?.querySelector<HTMLElement>("summary") ?? null;
-      if (menu) menu.open = false;
+      const menu = menuItem.closest<HTMLElement>(".comment-menu");
+      const trigger = menu?.querySelector<HTMLElement>(".comment-menu__btn") ?? null;
+      const menuPop = menu?.querySelector<HTMLElement>(".comment-menu__pop");
+      if (menuPop) closeMenu(menuPop);
 
       if (action === "copy" && section) {
         const url = new URL(
@@ -702,7 +691,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
           .then(() => true).catch(() => false);
         menuItem.textContent = ok ? "Copied" : "Copy failed";
         setTimeout(() => { menuItem.textContent = "Copy link"; }, 1600);
-        summary?.focus();
+        trigger?.focus();
         return;
       }
       if (action === "report") {
@@ -710,7 +699,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
         const ok = await reportWithReason("comment", commentId);
         menuItem.textContent = ok ? "Reported" : "Report";
         menuItem.disabled = ok;
-        summary?.focus();
+        trigger?.focus();
         return;
       }
       if (action === "pin" && li && section) {
@@ -747,7 +736,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
         if (res?.ok) { invalidate(); announce(section, wasPinned ? "Comment unpinned." : "Comment pinned to the top."); }
         else { applyPin(wasPinned); actionFeedback(res, "Pin failed."); }
         menuItem.disabled = false;
-        summary?.focus();
+        trigger?.focus();
         return;
       }
       if (action === "edit" && li) {
@@ -785,7 +774,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
           wrap.replaceWith(div);
           row.remove();
           if (host) host.style.contentVisibility = "";
-          summary?.focus();
+          trigger?.focus();
         };
         cancelBtn.addEventListener("click", () => restore(), { once: true });
         saveBtn.addEventListener("click", async () => {
@@ -810,7 +799,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
         if (action === "delete") {
           const { confirmDialog } = await import("../../../plugins/community/src/confirm-dialog");
           if (!(await confirmDialog({ title: "Delete this comment?", confirmLabel: "Delete comment", danger: true }))) {
-            summary?.focus();
+            trigger?.focus();
             return;
           }
         }
@@ -846,7 +835,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
             if (actionsEl) actionsEl.hidden = false;
           } else if (parent) parent.insertBefore(li, nextSibling);
           actionFeedback(res, action === "delete" ? "Delete failed." : "Hide failed.");
-          summary?.focus();
+          trigger?.focus();
         }
       }
     });

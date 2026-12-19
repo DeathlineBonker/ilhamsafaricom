@@ -112,7 +112,7 @@ const date = displayDate(post.created_at);
     {!postLocked && <span class="meta">· <a href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`} data-astro-reload>Sign in to join the discussion</a></span>}
   </>)}
   {user ? (
-  <details class="post-menu"><summary aria-label="Post actions" data-tooltip="Post actions">⋯</summary><div class="post-menu__pop" role="menu">
+  <span class="post-menu"><button type="button" class="post-menu__btn" aria-label="Post actions" data-tooltip="Post actions" aria-haspopup="menu" aria-expanded="false" aria-controls="cm-post-menu" popovertarget="cm-post-menu">⋯</button><div class="post-menu__pop" id="cm-post-menu" popover="auto" data-overlay="menu" data-overlay-align="end" role="menu" hidden>
   {user.id === post.author_id && (
     <button id="edit-post-btn" type="button" role="menuitem">Edit post</button>
   )}
@@ -128,7 +128,7 @@ const date = displayDate(post.created_at);
   {(user.id === post.author_id || staff) && (
     <button id="delete-post" data-post={post.id} type="button" role="menuitem">Delete post</button>
   )}
-  </div></details>) : null}
+  </div></span>) : null}
   </div>
   {commentReadOnlyNote && (
     <p class="meta" role="note">{commentReadOnlyNote.text}{commentReadOnlyNote.href && <> <a href={commentReadOnlyNote.href}>{commentReadOnlyNote.link}</a></>}</p>
@@ -137,7 +137,7 @@ const date = displayDate(post.created_at);
 </div>
 
 <script>
-  import { clearMenuPosition, placeMenu, wireMenuLayer } from "../../../plugins/community/src/menu-position";
+  import { closeMenu, installOverlay, registerOverlayLayer } from "../../../plugins/community/src/overlay";
   import { actionFeedback, reportWithReason, runOptimistic, syncPostLike, syncPostPin } from "../../../plugins/community/src/postcard-actions";
   import { closeDialog } from "../../../plugins/community/src/dialog";
   import { api as memberApi, feedApi, readEnvelope } from "../../../plugins/community/src/member-api";
@@ -149,23 +149,27 @@ const date = displayDate(post.created_at);
     w.__cmPostModalBound = true;
     const invalidate = () => document.dispatchEvent(new CustomEvent("cm:post-invalidate"));
     const api = feedApi;
-    let unwireMenu: (() => void) | null = null;
-    document.addEventListener("toggle", (e) => {
-      const menu = e.target as HTMLDetailsElement;
-      if (!menu.classList?.contains("post-menu")) return;
-      const pop = menu.querySelector(".post-menu__pop") as HTMLElement | null;
-      const summary = menu.querySelector("summary") as HTMLElement | null;
-      if (!pop || !summary) return;
-      if (menu.open) {
-        placeMenu(summary, pop, "end");
-        // One menu wiring: outside click / Escape (menu first, the
-        // post modal only on the next press) / scroll-resize.
-        unwireMenu?.();
-        unwireMenu = wireMenuLayer({ root: menu, isOpen: () => menu.open,
-          onClose: () => { menu.open = false; },
-          closeOnScrollResize: true, focusOnEscape: summary });
-      } else { clearMenuPosition(pop); unwireMenu?.(); unwireMenu = null; }
-    }, true);
+    // O1: post menu is a popover owned by overlay.ts (top layer,
+    // Floating UI position, Escape menu-before-dialog). Edit form
+    // registers as its own layer so Escape cancels the edit only —
+    // dialog, scroll position and focus stay put.
+    installOverlay();
+    let popEditEscape: (() => void) | null = null;
+    const setEditOpen = (open: boolean, focusTrigger = false) => {
+      const form = document.getElementById("edit-post") as HTMLFormElement | null;
+      if (!form) return;
+      form.hidden = !open;
+      popEditEscape?.(); popEditEscape = null;
+      if (open) {
+        popEditEscape = registerOverlayLayer(() => {
+          if (form.hidden || !form.isConnected) return false;
+          setEditOpen(false, true);
+        });
+        form.querySelector("input")?.focus();
+      } else if (focusTrigger) {
+        document.querySelector<HTMLElement>(".post-menu__btn")?.focus();
+      }
+    };
     document.addEventListener("click", async (e) => {
       const target = e.target as HTMLElement;
       const modBtn = target.closest<HTMLButtonElement>("[data-mod]");
@@ -183,16 +187,13 @@ const date = displayDate(post.created_at);
         return;
       }
       if (target.closest("#edit-post-btn")) {
-        target.closest<HTMLDetailsElement>(".post-menu")?.removeAttribute("open");
+        const pop = document.getElementById("cm-post-menu");
+        if (pop) closeMenu(pop);
         const form = document.getElementById("edit-post") as HTMLFormElement | null;
-        if (form) { form.hidden = !form.hidden; if (!form.hidden) form.querySelector("input")?.focus(); }
+        if (form) setEditOpen(form.hasAttribute("hidden"));
         return;
       }
-      if (target.closest("#edit-post-cancel")) {
-        const form = document.getElementById("edit-post") as HTMLFormElement | null;
-        if (form) form.hidden = true;
-        return;
-      }
+      if (target.closest("#edit-post-cancel")) { setEditOpen(false); return; }
       const pinBtn = target.closest<HTMLButtonElement>("#pin-post");
       if (pinBtn && !pinBtn.disabled) {
         const postId = pinBtn.dataset.post ?? "";
@@ -275,7 +276,7 @@ const date = displayDate(post.created_at);
             sub.querySelector("time")?.insertAdjacentText("afterend", " (edited)");
           document.querySelectorAll(`[data-delete-post="${form.dataset.postId}"]`)
             .forEach((el) => { const t = el.closest(".post")?.querySelector(".post__title"); if (t) t.textContent = title; });
-          form.hidden = true;
+          setEditOpen(false);
         }
         invalidate();
       } else {
@@ -290,6 +291,13 @@ const date = displayDate(post.created_at);
   if (editForm && new URLSearchParams(location.search).get("edit") === "1") {
     editForm.hidden = false;
     editForm.querySelector("input")?.focus();
+    // Same edit layer as the menu path: Escape cancels edit only.
+    const pop = registerOverlayLayer(() => {
+      if (editForm.hidden || !editForm.isConnected) return false;
+      editForm.hidden = true;
+      pop();
+      document.querySelector<HTMLElement>(".post-menu__btn")?.focus();
+    });
   }
 </script>
 

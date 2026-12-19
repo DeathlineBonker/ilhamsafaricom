@@ -177,22 +177,22 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       <div class="cm__head-right">
       <a class="cm__search-icon" href={`${base}/search`} aria-label="Search community" data-tooltip="Search"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></a>
       {isMember && (
-        <details class="cm__bell-wrap">
-          <summary class="cm__bell" aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"} data-tooltip="Notifications">
+        <span class="cm__bell-wrap">
+          <button type="button" class="cm__bell" aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"} data-tooltip="Notifications" aria-haspopup="menu" aria-expanded="false" aria-controls="cm-bell-pop" popovertarget="cm-bell-pop">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10.3 21a2 2 0 0 0 3.4 0"/></svg>
             {unread > 0 && <span class="cm__tab-badge" data-bell-badge>{unread > 99 ? "99+" : unread}</span>}
-          </summary>
-          <div class="cm__bell-pop" role="menu" aria-label="Notifications">
+          </button>
+          <div class="cm__bell-pop" id="cm-bell-pop" popover="auto" data-overlay="menu" data-overlay-align="end" role="menu" aria-label="Notifications" hidden>
             <NotificationList variant="compact" unread={unread} seeAllHref={`${base}/notifications`} fallbackHref={base} />
           </div>
-        </details>
+        </span>
       )}
       {shellUser && (
-        <details class="cm__me">
-          <summary aria-label="Your account" data-tooltip="Your account">
+        <span class="cm__me">
+          <button type="button" class="cm__me-btn" aria-label="Your account" data-tooltip="Your account" aria-haspopup="true" aria-expanded="false" aria-controls="cm-me-menu" popovertarget="cm-me-menu">
             <Avatar name={shellUser.name || shellUser.email || "Member"} avatarUrl={shellUser.avatarUrl} size={38} />
-          </summary>
-          <div class="cm__me-menu">
+          </button>
+          <div class="cm__me-menu" id="cm-me-menu" popover="auto" data-overlay="menu" data-overlay-align="end" hidden>
             <a href={`${base}/profile`}>Profile</a>
             {isMember && <button type="button" data-settings-open="notifications">Settings</button>}
             {isMember && <a href={`${base}/leaderboard`}>Your level & points</a>}
@@ -201,7 +201,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
             <a href="/" data-astro-reload>Back to ilhamsafari.com</a>
             <form id="cm-signout" data-member-session={Astro.locals.viewer?.member ? "1" : "0"}><button type="submit">Sign out</button><p class="cm__signout-note" role="alert" hidden></p></form>
           </div>
-        </details>
+        </span>
       )}
       {!shellUser && !hasLeft && !isBanned && (
         <a class="cm__persona" href={personaHref} data-astro-reload>
@@ -340,8 +340,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
   import { clearIntentCookiesClient } from "../../plugins/community/src/intent";
   import { api, memberJson, signOutMemberDoor } from "../../plugins/community/src/member-api";
-  import { placeMenu, clearMenuPosition, wireMenuLayer } from "../../plugins/community/src/menu-position";
-  import { installTooltips } from "../../plugins/community/src/tooltip";
+  import { closeMenu, installOverlay, isMenuOpen, refreshMenu } from "../../plugins/community/src/overlay";
   import { onPageLoad } from "../../plugins/community/src/page-init";
   import { installTabNav } from "../../plugins/community/src/tab-nav";
   import { buildNotificationGroups, NOTIFICATION_ICON_SVG } from "../../plugins/community/src/notification-row";
@@ -373,8 +372,9 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // warm/cache (tab-nav.ts). No-op on router={false} pages.
   installTabNav();
   installLazyEditors();
-  // One tooltip system for icon-only member controls (tooltip.ts).
-  installTooltips();
+  // O1: one overlay system for every menu + tooltip (overlay.ts):
+  // popover top layer, Floating UI position, Escape one layer.
+  installOverlay();
   // One Copy link door for post card + modal menus: the button
   // carries the post URL, feedback is the label swap + toast.
   if (once) document.addEventListener("click", async (e) => {
@@ -426,19 +426,8 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       if (note) { note.hidden = false; note.textContent = "Sign out failed — you may still be signed in. Try again."; }
     }
   });
-  // Account menu: one menu wiring (outside click / Escape). A
-  // dialog opened above it registers later on the Escape stack, so
-  // it claims the press first — no dialog[open] guard needed.
-  const me = document.querySelector<HTMLDetailsElement>(".cm__me");
-  let unwireMe: (() => void) | null = null;
-  me?.addEventListener("toggle", () => {
-    if (me.open) {
-      unwireMe?.();
-      unwireMe = wireMenuLayer({ root: me, isOpen: () => me.open,
-        onClose: () => { me.open = false; },
-        focusOnEscape: me.querySelector<HTMLElement>("summary") });
-    } else { unwireMe?.(); unwireMe = null; }
-  });
+  // Account menu: popover owned by overlay.ts; nothing to wire here.
+
   // Tabs: keep the active tab visible and fade the edge that can scroll.
   const tabs = document.querySelector<HTMLElement>(".cm__tabs");
   let tabsCleanup: (() => void) | null = null;
@@ -456,7 +445,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 
   // Tahap 2.5 shell (Skool pattern): bell dropdown, settings/invite
   // search/plans; /pay stays a page (payment plugin boundary).
-  const bell = document.querySelector<HTMLDetailsElement>(".cm__bell-wrap");
+  const bell = document.querySelector<HTMLElement>(".cm__bell-wrap");
   const communityBase = document.querySelector<HTMLElement>(".cm")?.dataset.communityBase ?? COMMUNITY_PATH;
   // LT-13 bell: prefetch (idle when unread, hover/focus/touch intent)
   // + in-memory cache per page, stale-while-revalidate. A failed
@@ -660,36 +649,20 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     try { renderBell(await fetchBell()); }
     catch { if (bellCache) renderBell(bellCache.items); else renderBellError(); }
   };
-  // Bell popover: absolute right:0 anchored to the bell (not the
-  // viewport edge — account avatar sits right of it) clipped off the
-  // left on phones. Place it fixed + viewport-clamped on open, the
-  // same menu-position door every other menu uses; close on
-  // scroll/resize so the fixed popover never detaches.
+  // Bell popover: owned by overlay.ts (top layer + Floating UI).
+  // Opening lazy-loads the inbox; content landing repositions via
+  // refreshMenu (autoUpdate also watches the popover resize).
   const bellPop = bell?.querySelector<HTMLElement>(".cm__bell-pop");
-  const bellBtn = bell?.querySelector<HTMLElement>("summary");
-  const placeBell = () => {
-    if (bell?.open && bellPop && bellBtn) placeMenu(bellBtn, bellPop, "end");
-  };
-  let unwireBell: (() => void) | null = null;
-  bell?.addEventListener("toggle", () => {
-    if (bell.open) {
-      placeBell(); void loadBell();
-      // One menu wiring: outside click / Escape / scroll-resize
-      // (fixed popover must not detach from the bell).
-      unwireBell?.();
-      unwireBell = wireMenuLayer({ root: bell, isOpen: () => bell.open,
-        onClose: () => { bell.open = false; },
-        closeOnScrollResize: true, focusOnEscape: bellBtn });
-    } else {
-      if (bellPop) clearMenuPosition(bellPop);
-      unwireBell?.(); unwireBell = null;
-    }
+  const bellBtn = bell?.querySelector<HTMLElement>(".cm__bell");
+  const placeBell = () => { if (bellPop) refreshMenu(bellPop); };
+  bellPop?.addEventListener("toggle", (e) => {
+    if ((e as Event & { newState?: string }).newState === "open") void loadBell();
   });
   // Prefetch intent: hover/focus/touch on the bell warms the cache
   // before the click; unread badge also prefetches at idle (never
   // on Save-Data/2G). No badge = no idle request.
   if (bell && bellBtn) {
-    const warmBell = () => { if (!bell.open) void loadBell(); };
+    const warmBell = () => { if (!bellPop || !isMenuOpen(bellPop)) void loadBell(); };
     bellBtn.addEventListener("pointerover", warmBell, { passive: true });
     bellBtn.addEventListener("focusin", warmBell);
     bellBtn.addEventListener("touchstart", warmBell, { passive: true });
@@ -761,9 +734,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   };
   document.querySelectorAll("[data-settings-open]").forEach((el) =>
     el.addEventListener("click", () => {
+      const meMenu = document.getElementById("cm-me-menu");
+      if (meMenu && el.closest(".cm__me")) closeMenu(meMenu);
       showSettingsTab((el as HTMLElement).dataset.settingsOpen || "invite");
       void loadSettings();
-      if (me) me.open = false;
       if (settings) openDialog(settings, { returnFocus: el as HTMLElement });
     }));
   settings?.querySelectorAll("[data-settings-tab]").forEach((b) =>
@@ -1105,8 +1079,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   return () => {
     tabsCleanup?.();
     postIo?.disconnect();
-    unwireMe?.(); unwireMe = null;
-    unwireBell?.(); unwireBell = null;
     if (postModal?.open) openSeq++;
     postPushed = false;
     directPost = false;
@@ -1140,11 +1112,11 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__me{position:relative;flex:none}
   /* LT-13: avatar door is a fixed 44px box at every width so it can
      never be overlapped by the bell/badge or squeezed by the header. */
-  .cm__me summary{list-style:none;cursor:pointer;display:grid;place-items:center;width:44px;height:44px;box-sizing:border-box}
-  .cm__me summary::-webkit-details-marker{display:none}
-  .cm__me-menu{position:absolute;right:0;top:48px;z-index:var(--cm-z-menu);min-width:min(230px,calc(100vw - 28px));max-width:calc(100vw - 28px);box-sizing:border-box;padding:8px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;background:var(--color-surface);box-shadow:0 16px 40px rgb(0 0 0/.16);display:flex;flex-direction:column}
+  .cm__me-btn{cursor:pointer;display:grid;place-items:center;width:44px;height:44px;box-sizing:border-box;border:0;background:none;padding:0;color:inherit;font:inherit;border-radius:999px}
+  .cm__me-menu{min-width:min(230px,calc(100vw - 28px));max-width:calc(100vw - 28px);box-sizing:border-box;padding:8px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;background:var(--color-surface);color:var(--color-text);box-shadow:0 16px 40px rgb(0 0 0/.16);display:flex;flex-direction:column}
   .cm__signout-note{margin:4px 10px;font-size:13px;color:var(--color-danger)} .cm__me-menu a,.cm__me-menu button{display:flex;align-items:center;min-height:40px;padding:0 10px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-size:14px;font-weight:550;text-align:left;text-decoration:none;cursor:pointer;width:100%;box-sizing:border-box}
   .cm__me-menu a:hover,.cm__me-menu button:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
+  .cm__me-menu[hidden],.cm__bell-pop[hidden]{display:none}
   .cm__stats-line{display:flex;gap:7px;align-items:baseline;margin:14px 0 0;font-size:13.5px;opacity:.85}
   .cm__stats-line strong{font-size:15px}
   
@@ -1162,7 +1134,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   /* LT-13: bell is a fixed 44x44 box at every width (desktop had no
      size, so the badge hung 12px past the bell and reached
      into the avatar). Badge now sits inside the bell box. */
-  .cm__bell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; box-sizing: border-box; color: inherit; text-decoration: none; }
+  .cm__bell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; box-sizing: border-box; color: inherit; text-decoration: none; border: 0; background: none; padding: 0; font: inherit; cursor: pointer; border-radius: 999px; }
   .cm__bell .cm__tab-badge { position: absolute; top: 2px; right: 2px; margin: 0; box-sizing: border-box; }
   .cm__tab-badge { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: var(--color-danger-solid); color: var(--color-on-danger); font-size: 11px; font-weight: 750; vertical-align: 2px; }
   .cm__rejoin { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 18px; padding: 14px 18px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 12px; }
@@ -1215,12 +1187,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__upgrade { display: block; margin-top: 12px; text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; letter-spacing: 0.04em; text-decoration: none; background: var(--color-highlight); color: var(--color-on-highlight); }
 
   .cm__bell-wrap{position:relative;flex:none}
-  .cm__bell-wrap summary{list-style:none;cursor:pointer}
-  .cm__bell-wrap summary::-webkit-details-marker{display:none}
-  .cm__bell-pop{position:absolute;right:0;top:48px;z-index:var(--cm-z-popover);width:min(380px,calc(100vw - 28px));max-height:min(calc(var(--vvh,100dvh)*.7),560px);overflow:auto;box-sizing:border-box;padding:10px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;background:var(--color-surface);box-shadow:0 16px 40px rgb(0 0 0/.16)}
+  .cm__bell-pop{width:min(380px,calc(100vw - 28px));max-height:min(calc(var(--vvh,100dvh)*.7),560px);overflow:auto;box-sizing:border-box;padding:10px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;background:var(--color-surface);color:var(--color-text);box-shadow:0 16px 40px rgb(0 0 0/.16)}
   .cm__settings-btn{display:block;width:100%;margin-top:8px;padding:10px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:8px;background:none;color:inherit;font:inherit;font-size:13px;font-weight:750;letter-spacing:.04em;cursor:pointer}
   button.cm__upgrade{width:100%;border:0;font:inherit;cursor:pointer}
-  .cm__settings{height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);width:min(680px,calc(100vw - 24px));padding:0;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:16px;background:var(--color-surface);color:inherit}
+  .cm__settings{height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);width:min(680px,calc(100vw - 24px));padding:0;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:16px;background:var(--color-surface);color:var(--color-text)}
   .cm__settings::backdrop,.cm__post-modal::backdrop{background:var(--scrim)}
   .cm__dialog-x{position:absolute;top:10px;right:12px;z-index:2;width:40px;height:40px;border:0;border-radius:50%;background:color-mix(in srgb,currentColor 8%,transparent);color:inherit;font-size:22px;line-height:1;cursor:pointer}
   .cm__settings-nav{display:flex;gap:6px;padding:18px 56px 0 18px;flex-wrap:wrap}
@@ -1241,7 +1211,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
      column — 1120px wide, viewport-tall, square corners, backdrop
      only on the sides. Phone/short-landscape fullscreen rule below
      still owns those viewports. */
-  .cm__post-modal{width:min(1120px,100vw);max-width:100vw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);padding:0;border:0;border-radius:0;background:var(--color-surface);overflow:hidden;box-sizing:border-box}
+  .cm__post-modal{width:min(1120px,100vw);max-width:100vw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);padding:0;border:0;border-radius:0;background:var(--color-surface);color:var(--color-text);overflow:hidden;box-sizing:border-box}
   #cm-post-content{height:100%;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable both-edges}
   /* Cold-click skeleton (contract A): fixed height, neutral bars,
      no hero/excerpt — the fragment swaps in exactly once. Warm
@@ -1303,14 +1273,14 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm__head-right{flex:none;min-width:0}
     .cm__search{display:none}
     .cm__search-icon{flex:none}
-    .cm__me summary{min-width:44px;min-height:44px;display:grid;place-items:center}
+    .cm__me-btn{min-width:44px;min-height:44px;display:grid;place-items:center}
     .cm__me-menu a,.cm__me-menu button{min-height:44px}
     :global(.cm button:not(.post__author):not(.event__title):not(.course__title--btn):not(.cal-chip):not(.help)),:global(.cm summary),:global(.cm [role="menuitem"]),:global(.cm a.cm-btn),:global(.cm a.cm-pill),:global(.cm a[class*="__btn"]),:global(.cm a[class*="-btn"]),:global(.cm a[class*="__cta"]),:global(.cm a[class*="-cta"]),:global(.cm a[class*="__row"]),:global(.cm a[class*="__item"]){min-height:var(--control-h-sm,44px);box-sizing:border-box}
     :global(.cm .body a),:global(.cm .post__body a),:global(.cm .review-body a),
     :global(.cm .event-modal__desc a),:global(.cm .quest__desc a),:global(.cm .review__body a),
     :global(.cm .pending__excerpt a),:global(.cm .prose a),:global(.cm .legal a),
     :global(.cm a.cal-chip),:global(.cm button.cal-chip){min-height:0}
-    :global(.cm .sort-menu summary),:global(.cm button[aria-label="Close"]),
+    :global(.cm .sort-menu__btn),:global(.cm button[aria-label="Close"]),
     :global(.cm .cm__search-icon),:global(.cm .cm__bell){min-width:44px;min-height:44px}
     :global(.cm input:not([type=checkbox]):not([type=radio])),:global(.cm select),:global(.cm textarea){font-size:16px;min-height:var(--control-h-sm,44px);box-sizing:border-box;max-width:100%}
   }
@@ -1420,7 +1390,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     :global(.cm a.cal-chip),:global(.cm button.cal-chip){min-height:0}
     :global(.cm input:not([type=checkbox]):not([type=radio])),:global(.cm select),:global(.cm textarea){font-size:16px;min-height:var(--control-h-sm,44px);box-sizing:border-box;max-width:100%}
     .cm__tab{padding-block:12px}
-    .cm__me summary{min-width:44px;display:grid;place-items:center}
+    .cm__me-btn{min-width:44px;display:grid;place-items:center}
     .cm__me-menu a,.cm__me-menu button{min-height:44px}
     .cm__dialog-x{width:44px;height:44px}
     :global(dialog .profile__close){width:44px;height:44px}

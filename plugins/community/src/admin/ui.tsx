@@ -1,9 +1,9 @@
 // Shared dashboard UI primitives (UI/UX refactor): one row pattern, one
 // badge pattern, destructive actions behind an overflow menu. Markup only;
 // all state and handlers stay in the tabs.
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { placeMenu, clearMenuPosition, wireMenuLayer } from "../menu-position";
+import { attachMenu, type MenuController } from "../overlay";
 import { closeDialog, openDialog } from "../dialog";
 import { confirmDialog } from "../confirm-dialog";
 
@@ -171,26 +171,25 @@ export function Disclosure({ title, hint, defaultOpen = false, children }: {
  */
 export function OverflowMenu({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const controllerRef = useRef<MenuController | null>(null);
 
-  // Fixed + viewport-clamped placement (menu-position.ts, same as the
-  // post/share menus) so the menu cannot clip at a screen or window
-  // edge; wireMenuLayer owns outside click / Escape / scroll-resize.
-  useEffect(() => {
-    if (!open || !triggerRef.current || !menuRef.current) return;
-    const menu = menuRef.current;
-    placeMenu(triggerRef.current, menu, "end");
-    const unwire = wireMenuLayer({
-      root: ref.current, onClose: () => setOpen(false),
-      closeOnScrollResize: true, focusOnEscape: triggerRef.current,
+  // O1: same overlay system as member menus — popover top layer
+  // (above Manage windows), Floating UI position, light-dismiss,
+  // Escape menu-before-window. React state only mirrors aria.
+  useLayoutEffect(() => {
+    if (!triggerRef.current || !menuRef.current) return;
+    const controller = attachMenu(triggerRef.current, menuRef.current, {
+      align: "end",
+      onToggle: setOpen,
     });
-    return () => { unwire(); clearMenuPosition(menu); };
-  }, [open]);
+    controllerRef.current = controller;
+    return () => { controller.destroy(); controllerRef.current = null; };
+  }, []);
 
   return (
-    <div className="cm-menu-wrap" ref={ref}>
+    <div className="cm-menu-wrap">
       <button
         type="button"
         ref={triggerRef}
@@ -198,15 +197,18 @@ export function OverflowMenu({ children }: { children: ReactNode }) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="More actions"
-        onClick={() => setOpen((v) => !v)}
       >
         ⋯
       </button>
-      {open && (
-        <div className="cm-menu" role="menu" ref={menuRef} onClick={() => setOpen(false)}>
-          {children}
-        </div>
-      )}
+      <div
+        className="cm-menu"
+        role="menu"
+        ref={menuRef}
+        hidden
+        onClick={() => controllerRef.current?.close()}
+      >
+        {children}
+      </div>
     </div>
   );
 }

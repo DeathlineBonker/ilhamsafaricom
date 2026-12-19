@@ -138,14 +138,14 @@ const groups = [
         <small data-course-progress data-progress-prefix={progressPrefix}>{showLocked ? gateLabel(courseGate.gate) : `${progressPrefix}${pct}% complete`}</small>
       </div>
       {canManageClassroom && (
-        <details class="staff-menu" data-staff-menu>
-          <summary aria-label="Course actions" title="Course actions">⋯</summary>
-          <div class="staff-menu__list">
+        <span class="staff-menu" data-staff-menu>
+          <button type="button" class="staff-menu__btn" aria-label="Course actions" data-tooltip="Course actions" aria-haspopup="true" aria-expanded="false" aria-controls="cm-staff-menu" popovertarget="cm-staff-menu">⋯</button>
+          <div class="staff-menu__list" id="cm-staff-menu" popover="auto" data-overlay="menu" data-overlay-align="end" hidden>
             <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}`} data-astro-reload>Edit course</a>
             <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}/new`} data-astro-reload>Add lesson</a>
             {current && <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}/${current.id}`} data-astro-reload>Edit lesson</a>}
           </div>
-        </details>
+        </span>
       )}
       {showLayout && (
         <button type="button" class="outline-toggle" data-outline-toggle aria-expanded="true" aria-controls="course-outline" aria-label="Toggle course outline">
@@ -271,7 +271,7 @@ const groups = [
 <script>
   import { api, readEnvelope } from "../../../../../plugins/community/src/member-api";
   import { pushEscape } from "../../../../../plugins/community/src/escape-stack";
-  import { wireMenuLayer } from "../../../../../plugins/community/src/menu-position";
+  import { installOverlay } from "../../../../../plugins/community/src/overlay";
   import { onPageLoad } from "../../../../../plugins/community/src/page-init";
   import { navigate } from "astro:transitions/client";
   // LT-17: re-wire elemen halaman ini tiap astro:page-load
@@ -287,7 +287,6 @@ const groups = [
   const outlinePanel = document.querySelector<HTMLElement>("[data-outline-panel]");
   const outlineBackdrop = document.querySelector<HTMLElement>("[data-outline-backdrop]");
   const outlineClose = document.querySelector<HTMLButtonElement>("[data-outline-close]");
-  const staffMenu = document.querySelector<HTMLDetailsElement>("[data-staff-menu]");
   const COLLAPSED_KEY = "sdq:course-outline-collapsed";
   const drawerMode = () => !!outlinePanel && getComputedStyle(outlinePanel).position === "fixed";
   const drawerOpen = () => !!courseRoot?.hasAttribute("data-outline-open");
@@ -359,16 +358,8 @@ const groups = [
     else if (!outlinePanel.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
   };
   document.addEventListener("keydown", onDrawerKeydown);
-  // Staff menu: one menu wiring (outside click / Escape).
-  let unwireStaff: (() => void) | null = null;
-  staffMenu?.addEventListener("toggle", () => {
-    if (staffMenu.open) {
-      unwireStaff?.();
-      unwireStaff = wireMenuLayer({ root: staffMenu, isOpen: () => staffMenu.open,
-        onClose: () => { staffMenu.open = false; },
-        focusOnEscape: staffMenu.querySelector<HTMLElement>("summary") });
-    } else { unwireStaff?.(); unwireStaff = null; }
-  });
+  // Staff menu: popover owned by overlay.ts (O1).
+  installOverlay();
   // Leaving drawer mode (rotate/resize past the breakpoint) while open:
   // drop backdrop/inert/scroll-lock; the desktop collapse choice is kept.
   const onCourseResize = () => {
@@ -443,7 +434,6 @@ const groups = [
     document.removeEventListener("keydown", onDrawerKeydown);
     document.removeEventListener("keydown", onLessonKeydown);
     window.removeEventListener("resize", onCourseResize);
-    unwireStaff?.(); unwireStaff = null;
     if (drawerOpen()) closeDrawer(false);
   };
   });
@@ -481,12 +471,12 @@ const groups = [
   .side__close { display: none; }
   .outline-backdrop { display: none; }
   .staff-menu { position: relative; flex: none; width: 44px; height: 44px; }
-  .staff-menu summary { width: 44px; height: 44px; display: grid; place-items: center; cursor: pointer; list-style: none; font-size: 22px; border-radius: 50%; }
-  .staff-menu summary::-webkit-details-marker { display: none; }
-  .staff-menu summary:hover, .staff-menu summary:focus-visible { background: color-mix(in srgb, currentColor 8%, transparent); }
-  .staff-menu__list { position: absolute; right: 0; top: calc(100% + 8px); z-index: var(--z-menu, 40); width: min(220px, calc(100vw - 32px)); min-width: min(180px, calc(100vw - 32px)); max-width: calc(100vw - 32px); box-sizing: border-box; padding: 6px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; background: var(--color-surface); box-shadow: 0 12px 32px rgb(0 0 0 / 0.14); display: flex; flex-direction: column; }
+  .staff-menu__btn { width: 44px; height: 44px; display: grid; place-items: center; cursor: pointer; font-size: 22px; border-radius: 50%; border: 0; background: none; color: inherit; font-family: inherit; padding: 0; }
+  .staff-menu__btn:hover, .staff-menu__btn:focus-visible { background: color-mix(in srgb, currentColor 8%, transparent); }
+  .staff-menu__list { width: min(220px, calc(100vw - 32px)); color: var(--color-text); min-width: min(180px, calc(100vw - 32px)); max-width: calc(100vw - 32px); box-sizing: border-box; padding: 6px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; background: var(--color-surface); box-shadow: 0 12px 32px rgb(0 0 0 / 0.14); display: flex; flex-direction: column; }
   .staff-menu__list a { min-height: 44px; display: flex; align-items: center; padding: 0 12px; border-radius: 8px; color: inherit; text-decoration: none; font-size: 14px; font-weight: 600; }
   .staff-menu__list a:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+  .staff-menu__list[hidden] { display: none; }
   /* <=1024px: the same aside becomes a left drawer, closed by default in
      pure CSS (visibility also removes it from tab order / a11y tree). */
   @media (max-width: 1024px) {

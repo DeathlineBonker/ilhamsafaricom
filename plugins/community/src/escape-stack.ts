@@ -8,7 +8,7 @@
 // above it should get the native cancel instead); any other return
 // claims the key — preventDefault stops the native dialog cancel, so
 // exactly one layer closes per press. Dialogs register through
-// dialog.ts, menus through wireMenuLayer (menu-position.ts).
+// dialog.ts, menus/tooltip/edit layers through overlay.ts.
 //
 // Registered NON-popup / capture-phase handlers (Kontrak F §3.5 —
 // the complete list; anything else handling Escape is a bug):
@@ -20,7 +20,7 @@
 export type EscapeHandler = () => boolean | void;
 
 const stack: EscapeHandler[] = [];
-let listening = false;
+const listeningDocs = new WeakSet<Document>();
 
 function onKeydown(e: KeyboardEvent): void {
   if (e.key !== "Escape" || stack.length === 0) return;
@@ -34,9 +34,12 @@ function onKeydown(e: KeyboardEvent): void {
  *  the layer closes by any other path (click, selection, unmount). */
 export function pushEscape(handler: EscapeHandler): () => void {
   stack.push(handler);
-  if (!listening && typeof document !== "undefined") {
+  // Bind per document identity: a swapped document (ClientRouter
+  // shell replacement in tests) must get its own listener, or
+  // Escape silently stops reaching the stack.
+  if (typeof document !== "undefined" && !listeningDocs.has(document)) {
     document.addEventListener("keydown", onKeydown);
-    listening = true;
+    listeningDocs.add(document);
   }
   let removed = false;
   return () => {
