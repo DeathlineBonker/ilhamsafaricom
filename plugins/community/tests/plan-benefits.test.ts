@@ -17,9 +17,12 @@ describe("plan benefit summary", () => {
       ...rows("course", "member", 100), ...rows("course", "premium", 50),
       ...rows("course", "vip", 20), ...rows("category", "free", 7),
     ]);
-    expect(planBenefitLines("standard", d)).toEqual([
-      "100 free courses", "7 categories", "Community feed access",
-    ]);
+    // Count lines are the buyer promise (exact); the feed line is an
+    // output invariant — present once, wording free.
+    const standard = planBenefitLines("standard", d);
+    expect(standard.slice(0, 2)).toEqual(["100 free courses", "7 categories"]);
+    expect(standard).toHaveLength(3);
+    expect(standard[2]).toMatch(/feed access/i);
     expect(planBenefitLines("premium", d)).toEqual([
       "Everything in Standard", "50 Premium courses",
     ]);
@@ -35,7 +38,11 @@ describe("plan benefit summary", () => {
     ]);
     expect(planBenefitLines("standard", d)[0]).toBe("1 free course");
     const premium = planBenefitLines("premium", d);
-    expect(premium).toContain("1 Premium course (some open at higher levels)");
+    // Level note invariant: exact count + a higher-levels marker,
+    // appearing once across the whole output.
+    expect(premium[1]).toContain("1 Premium course");
+    expect(premium[1]).toMatch(/higher levels/);
+    expect(premium.join(" ").match(/higher levels/g)).toHaveLength(1);
     expect(premium).toContain("2 Premium quests");
     expect(premium.join(" ")).not.toContain("+1");
   });
@@ -65,12 +72,16 @@ describe("plan benefit summary", () => {
       ...rows("course", "member", 1), ...rows("course", "premium", 1),
       ...rows("course", "vip", 1), ...rows("category", "free", 7),
     ]);
-    expect(planBenefitLines("standard", d, {
-      manual: "Community feed access\nWeekly public lesson",
-    })).toEqual([
-      "1 free course", "7 categories", "Community feed access",
-      "Weekly public lesson",
-    ]);
+    // Manual restating the feed line dedupes in either spelling
+    // (legacy owner copy included); real extras stay.
+    for (const spelling of ["Community feed access", "Feed access"]) {
+      const out = planBenefitLines("standard", d, {
+        manual: `${spelling}\nWeekly public lesson`,
+      });
+      expect(out.slice(0, 2)).toEqual(["1 free course", "7 categories"]);
+      expect(out.filter((l) => /feed access/i.test(l))).toHaveLength(1);
+      expect(out[out.length - 1]).toBe("Weekly public lesson");
+    }
     expect(planBenefitLines("premium", d, {
       manual: "All Premium courses\nCommunity feed access\nPrivate Premium chat",
     })).toEqual([

@@ -28,7 +28,7 @@ const unlocked = quests.map((q) => {
 const reviewQueue = canRoleNumber(user?.role, "moderation.queue", { isOwner })
   ? await listSubmissions("pending").catch(() => []) : [];
 const statusLabel: Record<string, string> = {
-  pending: "In review", approved: "Approved · points earned", rejected: "Needs work — resubmit",
+  pending: "In review", approved: "Approved", rejected: "Needs work",
 };
 ---
 
@@ -44,12 +44,12 @@ const statusLabel: Record<string, string> = {
       <h2>Waiting for review ({reviewQueue.length})</h2>
       {reviewQueue.map((sub) => (
         <article class="review__item" data-review-item={sub.id}>
-          <p class="review__meta">{sub.quest_title} · +{sub.quest_points} pts · {sub.display_name || "Member"}</p>
+          <p class="review__meta">{sub.quest_title} · +{sub.quest_points} points · {sub.display_name || "Member"}</p>
           <RichBody class="review__body" body={sub.body} pt={sub.body_pt} />
           {sub.link_url && <p class="review__link"><a href={sub.link_url} target="_blank" rel="noopener noreferrer">{sub.link_url}</a></p>}
           <form data-review-form={sub.id}>
             <input name="note" maxlength="1000" placeholder="Note to member (optional)" aria-label="Note to member" />
-            <button type="submit" name="decision" value="approved" class="review__approve">Approve · +{sub.quest_points} pts</button>
+            <button type="submit" name="decision" value="approved" class="review__approve">Approve · +{sub.quest_points} points</button>
             <button type="submit" name="decision" value="rejected">Send back</button>
             <span class="form-msg" role="status"></span>
           </form>
@@ -57,13 +57,13 @@ const statusLabel: Record<string, string> = {
       ))}
     </section>
   )}
-  {quests.length === 0 && <p class="cm-empty">No quests yet.{canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) ? <> <a href={`${COMMUNITY_PATH}/manage#quests`} data-astro-reload>Create the first quest</a></> : " Check back soon — new challenges land here."}</p>}
+  {quests.length === 0 && <p class="cm-empty">No quests yet.{canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) ? <> <a href={`${COMMUNITY_PATH}/manage#quests`} data-astro-reload>Create the first quest</a></> : ""}</p>}
   <div class="list">
     {quests.map((q, i) => (
       <article class="quest cm-card">
         <div class="quest__head">
           <h2>{q.title}</h2>
-          <span class="quest__points">+{q.points} pts</span>
+          <span class="quest__points">+{q.points} points</span>
         </div>
         <RichBody class="quest__desc" body={q.description} pt={q.description_pt} />
         <p class="quest__meta">
@@ -84,14 +84,14 @@ const statusLabel: Record<string, string> = {
             Unlock with {gateLabel(gateOf(q))}
           </a>
         ) : ctx.read_only ? (
-          <p class="quest__note">Your plan is in its 3-day grace period (read-only). <a href={`${COMMUNITY_PATH}/plans`}>Renew</a> to submit again.</p>
+          <p class="quest__note">Read-only grace — <a href={`${COMMUNITY_PATH}/plans`}>renew</a> to submit.</p>
         ) : q.my_status !== "approved" && (
           <details class="submit" open={q.my_status === "rejected"}>
-            <summary>{q.my_status === "pending" ? "Update submission" : "Submit your work"}</summary>
+            <summary>{q.my_status === "pending" ? "Update submission" : "Submit"}</summary>
             <form data-quest-form={q.id}>
-              <div data-wys data-name="body" data-surface="quests" data-pt={q.my_body_pt ?? undefined} data-hint data-label="Your submission" data-placeholder="What did you make? Paste your work or describe it…">{q.my_body ?? ""}</div>
-              <input name="link_url" type="url" maxlength="500" placeholder="Link to your work (https://…)" value={q.my_link_url ?? ""} />
-              <button type="submit">Submit for review</button>
+              <div data-wys data-name="body" data-surface="quests" data-pt={q.my_body_pt ?? undefined} data-hint data-label="Your submission" data-placeholder="What did you make?">{q.my_body ?? ""}</div>
+              <input name="link_url" type="url" maxlength="500" placeholder="Link (https://…)" value={q.my_link_url ?? ""} />
+              <button type="submit">Submit</button>
               <span class="form-msg" role="status"></span>
             </form>
           </details>
@@ -135,7 +135,7 @@ const statusLabel: Record<string, string> = {
       if (res?.ok) {
         item?.remove();
         if (section && !section.querySelector("[data-review-item]")) section.remove();
-        actionFeedback(res, decision === "approved" ? "Approved — points awarded." : "Sent back to the member.");
+        actionFeedback(res, decision === "approved" ? "Approved." : "Sent back to the member.");
       } else {
         const out = res ? await readEnvelope(res) : null;
         if (item) item.hidden = false;
@@ -166,7 +166,7 @@ const statusLabel: Record<string, string> = {
           strong.remove();
         }
         const summary = quest?.querySelector(".submit summary");
-        if (summary) summary.textContent = "Submit your work";
+        if (summary) summary.textContent = "Submit";
         actionFeedback(res, "Submission withdrawn.");
       } else {
         const out = res ? await readEnvelope(res) : null;
@@ -196,7 +196,7 @@ const statusLabel: Record<string, string> = {
         const parsed = await readEnvelope<{ id?: string }>(res);
         const out = parsed.data;
         if (!parsed.ok) throw new Error(parsed.error ?? "Submit failed");
-        msg.textContent = "Submitted — a mentor will review it.";
+        msg.textContent = "Submitted for review.";
         // Status updates in place immediately — no delayed reload.
         const quest = form.closest(".quest");
         const meta = quest?.querySelector(".quest__meta");
@@ -232,7 +232,7 @@ const statusLabel: Record<string, string> = {
         }
         form.closest("details")?.removeAttribute("open");
         btn.disabled = false;
-        actionFeedback(res, "Submitted — a mentor will review it.");
+        actionFeedback(res, "Submitted for review.");
       } catch (err) {
         msg.textContent = err instanceof Error ? err.message : "Submit failed";
         btn.disabled = false;

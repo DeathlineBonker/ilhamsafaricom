@@ -147,7 +147,7 @@ if (user && isActiveMember && plan) {
         {user && isActiveMember && current === tier.slot ? (
           <span class="plan__current" data-plan-status>Current plan{plan?.expires_at ? ` · until ${longDate(plan.expires_at)} · no auto-renew` : tier.slot!=="standard" ? " · Lifetime · no auto-renew" : ""}{plan?.read_only ? " · read-only grace" : ""}</span>
         ) : user && isActiveMember && plan?.pending_tier === tier.slot ? (
-          <span class="plan__current" data-plan-status>Scheduled · from {longDate(plan.pending_starts_at!)}</span>
+          <span class="plan__current" data-plan-status>Starts {longDate(plan.pending_starts_at!)}</span>
         ) : user && isActiveMember && tier.slot === "standard" && current !== "standard" ? (
           <button type="button" class="plan__join" id="downgrade-standard">Downgrade</button>
         ) : user && isActiveMember && tier.slot !== "standard" && (!soldSlots.includes(tier.slot) || !offers.some(o=>o.tier===tier.slot&&o.price_idr>0)) ? (

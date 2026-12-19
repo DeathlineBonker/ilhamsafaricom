@@ -3,7 +3,6 @@
 // period cards side by side (top 10, medals), points explainer modal.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
-import { fullDateTime } from "../../../../plugins/community/src/dates";
 import Avatar from "../../../components/community/Avatar.astro";
 import { avatarUrlFromIdentity } from "../../../../plugins/community/src/rules";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
@@ -49,7 +48,6 @@ const boards = [
   { key: "30d", label: "30 days", title: "Leaderboard (30-day)", rows: month, plus: true },
   { key: "all", label: "All time", title: "Leaderboard (all-time)", rows: all, plus: false },
 ];
-const updated = fullDateTime(new Date().toISOString());
 ---
 
 <CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Leaderboards" community={community} memberCount={memberCount}
@@ -64,7 +62,7 @@ const updated = fullDateTime(new Date().toISOString());
           <strong class="self__name">{user.name || "Member"}</strong>
           <p class="self__level">Level {myLevel} - {me.title} · {me.points} points</p>
           <p class="self__next">
-            {toNext === null ? "Top level reached" : `${toNext} points to Level ${myLevel + 1}`}
+            {toNext === null ? "Top level" : `${toNext} points to Level ${myLevel + 1}`}
             <button type="button" class="help" id="points-help" aria-label="How points work">?</button>
           </p>
           {toNext !== null && (
@@ -80,12 +78,11 @@ const updated = fullDateTime(new Date().toISOString());
         <button type="button" class="help" id="points-help" aria-label="How points work">?</button></p></div>
     )}
   </section>
-  <p class="updated">Live standings · {updated}</p>
   {!boardAllowed ? (
     <section class="card cm-card gate-cta">
       <h2>Reach Level {boardMin} to see the leaderboards</h2>
-      <p>You are Level {myLevel} with {me.points} points — {pointsToLevel(me.points, boardMin, levelConfig)} points to go.
-        Earn points from likes on your posts, finished lessons, and approved quests.</p>
+      <p>Level {myLevel} · {me.points} points · {pointsToLevel(me.points, boardMin, levelConfig)} to go.
+        Likes, lessons and quests earn points.</p>
       <span class="self__bar" role="progressbar" aria-valuenow={ringPct} aria-valuemin="0" aria-valuemax="100"
         aria-label={`Progress to Level ${boardMin}`}>
         <span style={`width:${Math.min(100, Math.round((me.points / Math.max(1, levelConfig.thresholds[boardMin - 1])) * 100))}%`}></span>
@@ -146,8 +143,8 @@ const updated = fullDateTime(new Date().toISOString());
   <dialog class="points cm-sheet" id="points-dialog" aria-label="How points work">
     <form method="dialog"><button class="points__close" aria-label="Close">✕</button></form>
     <h2>Points</h2>
-    <p>Points are earned when other members like your posts and comments (1 like = 1 point),
-      when you finish a lesson (+2), and when a mentor approves your quest submission.</p>
+    <p>Like on your post/comment = 1 point. Finished lesson = +2.
+      Approved quest = quest points.</p>
     <ul>
       {levelConfig.thresholds.slice(1).map((t, i) => (
         <li><span>Level {i + 2} - {levelConfig.titles[i + 1]}</span><strong>{t.toLocaleString("en-US")} points</strong></li>
@@ -207,7 +204,6 @@ const updated = fullDateTime(new Date().toISOString());
   .gate-cta .self__bar { max-width: 420px; margin-bottom: 16px; }
   .gate-cta__actions { display: flex; gap: 10px; flex-wrap: wrap; }
   .gate-cta__actions a { padding: 10px 18px; min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; border-radius: 8px; background: var(--color-brand); color: var(--color-on-brand); font-weight: 650; font-size: 14px; text-decoration: none; }
-  .updated { font-size: 12.5px; font-style: italic; color:var(--color-muted); margin: 12px 2px 16px; }
   .boards { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px; align-items: start; }
   @media (max-width: 1024px) { .boards { grid-template-columns: minmax(0,1fr) minmax(0,1fr); } .boards > .board:last-child { grid-column: 1 / -1; } .points__close { width: 44px; height: 44px; min-height: 44px; } }
   @media (max-width: 640px) { .boards { grid-template-columns: 1fr; } .boards > .board:last-child { grid-column: auto; } }

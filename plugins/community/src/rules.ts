@@ -1262,11 +1262,11 @@ export function planBenefitLines(
     const tierWord = slot === "standard" ? (kind === "course" ? "free " : "") : `${TIER_LABELS[slot]} `;
     let line = `${n} ${tierWord}${n === 1 ? one : many}`;
     if (!levelNoteUsed && derived[slot]?.levelGated?.[kind]) {
-      line += " (some open at higher levels)"; levelNoteUsed = true;
+      line += " (some at higher levels)"; levelNoteUsed = true;
     }
     lines.push(line);
   }
-  if (slot === "standard" && !hidden.has("feed")) lines.push("Community feed access");
+  if (slot === "standard" && !hidden.has("feed")) lines.push("Feed access");
   if (!hidden.has("quota_priority"))
     lines.push(...(derived?.[slot]?.experience ?? []));
   // Manual = additional, below the selected system lines — but never a

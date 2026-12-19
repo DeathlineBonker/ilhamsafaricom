@@ -132,7 +132,7 @@ const groups = [
       } catch { /* storage unavailable: sidebar simply starts open */ }
     </script>
     <div class="coursebar" data-coursebar>
-      <BackButton href={`${COMMUNITY_PATH}/classroom`} label="Back to Classroom" />
+      <BackButton href={`${COMMUNITY_PATH}/classroom`} label="Classroom" />
       <div class="coursebar__title">
         <strong>{course.title}</strong>
         <small data-course-progress data-progress-prefix={progressPrefix}>{showLocked ? gateLabel(courseGate.gate) : `${progressPrefix}${pct}% complete`}</small>
@@ -209,7 +209,7 @@ const groups = [
             <div class="lesson__head">
               <h3>{current.title}</h3>
               {currentGate.allowed && <button type="button" class:list={["done", { on: !!current.done }]} data-lesson={current.id}
-                title={current.done ? "Completed" : "Mark as done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true">✓</span><span data-done-label>{current.done ? "Completed" : "Mark as done"}</span></button>}
+                title={current.done ? "Completed" : "Done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true">✓</span><span data-done-label>{current.done ? "Completed" : "Done"}</span></button>}
             </div>
             {lessonVideoHtml && <div class="body rich-body" set:html={lessonVideoHtml} />}
             {currentGate.allowed ? (
@@ -236,7 +236,7 @@ const groups = [
             {currentGate.allowed && (
               <div class="done-row">
                 <button type="button" class:list={["done", { on: !!current.done }]} data-lesson={current.id}
-                  title={current.done ? "Completed" : "Mark as done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true">✓</span><span data-done-label>{current.done ? "Completed" : "Mark as done"}</span></button>
+                  title={current.done ? "Completed" : "Done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true">✓</span><span data-done-label>{current.done ? "Completed" : "Done"}</span></button>
               </div>
             )}
             <nav class="prevnext" aria-label="Lesson navigation">
@@ -404,7 +404,7 @@ const groups = [
       const paint = (done: boolean) => {
         for (const b of siblings) {
           b.classList.toggle("on", done);
-          b.title = done ? "Completed" : "Mark as done";
+          b.title = done ? "Completed" : "Done";
           const lbl = b.querySelector("[data-done-label]");
           if (lbl) lbl.textContent = b.title;
           b.setAttribute("aria-pressed", String(done));

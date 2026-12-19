@@ -132,8 +132,12 @@ describe("tier-known entries skip Plans; generic entries choose there", () => {
     expect(src("src/pages/community/[slug]/profile.astro")).toContain('checkoutPath("vip")');
     // Generic choice stays on Plans (rail UPGRADE, composer upgrade).
     expect(src("src/layouts/CommunityLayout.astro")).toContain("`${base}/plans`");
-    expect(src("src/pages/community/[slug]/index.astro"))
-      .toContain('secondaryLabel="Or upgrade to post now" secondaryHref={`${COMMUNITY_PATH}/plans`}');
+    // Generic gate CTA contract: destination is Plans, label means
+    // upgrade — the exact sentence is free to change.
+    const gateCta = src("src/pages/community/[slug]/index.astro")
+      .match(/secondaryLabel="([^"]+)" secondaryHref=\{`\$\{COMMUNITY_PATH\}\/plans`\}/);
+    expect(gateCta).not.toBeNull();
+    expect(gateCta![1]).toMatch(/upgrade/i);
   });
   test("Plans CTA direct-creates simple orders; checkout auto-creates only when direct", () => {
     const plans = src("src/pages/community/[slug]/plans.astro");
