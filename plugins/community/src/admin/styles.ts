@@ -31,7 +31,6 @@ export const css = `
 /* Manage workspace only (not the EmDash CMS panel sharing .cm-root):
    wider measure so the sidebar + content stop crowding each other. */
 .cm-root.cm-root--manage{max-width:1440px}
-}
 .cm-root h1{font-size:20px;font-weight:650;margin:0 0 4px;letter-spacing:-.01em}
 .cm-muted{color:var(--cm-graphite);font-size:13px;margin:0}
 .cm-skeleton{display:flex;flex-direction:column;gap:12px;padding:28px 0;width:100%;box-sizing:border-box}
