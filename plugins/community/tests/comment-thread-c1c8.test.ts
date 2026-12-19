@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { COMMENT_MAX_CHARS, createCommentSchema } from "../src/rules";
 import { COMMENTS_PAGE } from "../src/feed";
+import { SLASH_COMMANDS } from "../src/wysiwyg";
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 const thread = read("../../../src/components/community/CommentThread.astro")
@@ -131,8 +132,14 @@ describe("C4 composer roomy + aligned", () => {
     expect(thread).toContain("align-items: stretch");
     expect(thread).toContain("--control-h: 48px");
     expect(thread).toContain("height: var(--control-h); min-height: var(--control-h)");
-    expect(thread).toContain("min-height: var(--control-h); padding: 11px 14px; line-height: 1.5");
-    expect(thread).toContain("width: 44px; height: 44px");
+    // Editor reserves the attach column on the right; the bar's
+    // inline padding is one symmetric value, not two drifting ones.
+    const boxPad = declsFor(".wys__box").find((d) => d.prop === "padding");
+    expect(boxPad?.value).toMatch(/52px/);
+    const barPad = declsFor("#comment-form")
+      .filter((d) => d.prop === "padding-inline").map((d) => d.value);
+    expect(barPad.length).toBeGreaterThan(0);
+    expect(maxPx(".comment-form__send", "width")).toBeGreaterThanOrEqual(44);
     expect(thread).not.toContain(">Comment</button>");
     // No hint line inside the comment composer alignment row.
     expect(thread).not.toContain("data-hint");
@@ -360,5 +367,47 @@ describe("LT-16 reply line stops at the last visible tick", () => {
     // Collapsed threads end in hidden replies: :last-child would
     // stop the line at the wrong avatar.
     expect(modalCss).not.toMatch(/comment--reply[^{]*:last-child/);
+  });
+});
+
+describe("Batch A menu/tooltip/edit (behaviour + absence)", () => {
+  const postCard = read("../../../src/components/community/PostCard.astro");
+  test("author menu reachable: no gate hides the menu from the author", () => {
+    // The bug: menu rendered only for non-author or staff, so a
+    // non-staff author could never reach Edit post.
+    expect(postModalAstro).not.toContain("user.id !== post.author_id || staff");
+    expect(postModalAstro).not.toContain('placeMenu(summary, pop, "start")');
+  });
+  test("no one-action menu: Copy link joins every post/comment menu", () => {
+    for (const src of [postModalAstro, postCard])
+      expect(src.match(/data-copy-post-link/g)?.length).toBe(1);
+    // Comment menu: copy is pushed for every signed-in viewer, so
+    // member (Copy+Report) and author (Edit+Copy+Delete) both have
+    // a real multi-action menu; delete stays last/danger.
+    expect(threadAstro).not.toContain('action: "delete", label: "Delete", danger: true });\n  if (staff');
+    expect(threadAstro.match(/"Copy link"/g)?.length).toBeGreaterThanOrEqual(2);
+  });
+  test("one tooltip door: data-tooltip, no title= on icon controls", () => {
+    expect(threadAstro).not.toContain('title="Attach media"');
+    expect(layout).not.toContain('title="Notifications"');
+    expect(postCard).not.toContain('title="Owner"');
+    const tips = [threadAstro, postModalAstro, postCard, layout]
+      .join("").match(/data-tooltip/g)?.length ?? 0;
+    expect(tips).toBeGreaterThanOrEqual(12);
+    // Installed once from the layout, delegated in tooltip.ts.
+    expect(layout.match(/installTooltips\(\)/g)?.length).toBe(1);
+  });
+  test("attach icon is the recognisable paperclip everywhere", () => {
+    const media = SLASH_COMMANDS.find((c) => c.id === "media");
+    expect(media?.icon).toBe("📎");
+    expect(threadAstro).not.toContain(">▣</button>");
+    expect(wysiwyg).not.toContain('icon: "▣"');
+  });
+  test("comment bar symmetric: scrollbar gutter on both edges", () => {
+    expect(layout.match(/scrollbar-gutter:stable both-edges/g)?.length).toBe(1);
+    const form = declsFor("#comment-form");
+    expect(form.some((d) => d.prop === "padding-inline")).toBe(true);
+    expect(form.some((d) => d.prop === "padding-left"
+      || d.prop === "padding-right")).toBe(false);
   });
 });

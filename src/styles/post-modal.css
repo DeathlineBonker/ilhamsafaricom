@@ -50,7 +50,7 @@
     .cm-postmodal-content .post-image { border-radius: 12px; }
     .cm-postmodal-content .post-actions{gap:14px}
   }
-.cm-postmodal-content .post-menu{position:relative;display:inline-block}.cm-postmodal-content .post-menu summary{cursor:pointer;list-style:none;padding:4px 8px;min-height:44px;display:inline-flex;align-items:center}.cm-postmodal-content .post-menu summary::-webkit-details-marker{display:none}.cm-postmodal-content .post-menu__pop{position:absolute;left:0;box-shadow:0 10px 30px rgba(0,0,0,.14);top:100%;background:var(--color-surface);border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:8px;padding:6px;display:flex;flex-direction:column;z-index:20;min-width:140px}.cm-postmodal-content .post-menu__pop button{text-align:left;background:none;border:0;padding:8px;cursor:pointer;color:inherit}
+.cm-postmodal-content .post-menu{position:relative;display:inline-block;margin-left:auto}.cm-postmodal-content .post-menu summary{cursor:pointer;list-style:none;padding:4px 8px;min-height:44px;display:inline-flex;align-items:center}.cm-postmodal-content .post-menu summary::-webkit-details-marker{display:none}.cm-postmodal-content .post-menu__pop{position:absolute;right:0;box-shadow:0 12px 32px rgba(20,18,16,.18);top:calc(100% + 4px);background:var(--color-surface);color:var(--color-text);border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:12px;padding:6px;display:flex;flex-direction:column;z-index:30;min-width:184px}.cm-postmodal-content .post-menu__pop button{text-align:left;background:none;border:0;padding:8px 12px;border-radius:8px;cursor:pointer;color:inherit;font:inherit;font-size:14px;font-weight:550}.cm-postmodal-content .post-menu__pop button:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
 
 /* Responsive pass: 44px back/more/pending/edit/delete/menu targets and
    long-word/URL overflow safety (comment actions live in CommentThread). */
@@ -333,7 +333,8 @@
     /* margin-top:auto pins the bar to the modal bottom on short
        threads (no empty space below it) and keeps it in flow
        below the latest comment on long ones. */
-    margin: auto -36px -40px; padding: 12px 36px calc(12px + env(safe-area-inset-bottom, 0px));
+    margin: auto -36px -40px; padding-block: 12px calc(12px + env(safe-area-inset-bottom, 0px));
+    padding-inline: 36px;
     background: var(--color-surface);
     border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
     box-sizing: border-box; width: auto;
@@ -345,13 +346,13 @@
   .cm-postmodal-content #comment-form [data-wys] { grid-area: editor; position: relative; min-width: 0; width: 100%; box-sizing: border-box; }
   .cm-postmodal-content #comment-form [data-wys]:not(.wys) {
     display: block; height: var(--control-h); min-height: var(--control-h);
-    padding: 11px 14px; line-height: 1.5; font-size: 16px;
+    padding: 11px 52px 11px 14px; line-height: 1.5; font-size: 16px;
     border-radius: 12px; box-sizing: border-box; overflow: hidden;
     white-space: nowrap; text-overflow: ellipsis;
   }
   .cm-postmodal-content #comment-form .wys__mount { min-height: var(--control-h); }
   .cm-postmodal-content #comment-form .wys__box {
-    min-height: var(--control-h); padding: 11px 14px; line-height: 1.5;
+    min-height: var(--control-h); padding: 11px 52px 11px 14px; line-height: 1.5;
     box-sizing: border-box; max-height: min(calc(var(--vvh, 100dvh) * 0.3), 260px);
   }
   .cm-postmodal-content #comment-form .wys__bar { display: none; }
@@ -368,6 +369,8 @@
     background: var(--color-brand); color: var(--color-on-brand); cursor: pointer;
   }
   .cm-postmodal-content .comment-form__send:disabled { opacity: 0.55; cursor: default; }
+  .cm-postmodal-content .comment-form__attach:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+  .cm-postmodal-content .comment-form__attach:focus-visible { outline: 2px solid color-mix(in srgb, currentColor 55%, transparent); outline-offset: 1px; }
   .cm-postmodal-content .replying {
     grid-area: replying; justify-self: start;
     display: inline-flex; align-items: center; gap: 6px;

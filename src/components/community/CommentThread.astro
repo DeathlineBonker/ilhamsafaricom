@@ -44,9 +44,10 @@ const menuFor = (c: CommentRow, isReply: boolean) => {
   if (own) items.push({ action: "edit", label: "Edit" });
   if (!isReply && canPin)
     items.push({ action: "pin", label: c.pinned === 1 ? "Unpin" : "Pin" });
-  if (own || staff) items.push({ action: "delete", label: "Delete", danger: true });
+  if (viewerId) items.push({ action: "copy", label: "Copy link" });
   if (staff && !own) items.push({ action: "hide", label: "Hide (moderation)" });
   if (viewerId && !own) items.push({ action: "report", label: "Report" });
+  if (own || staff) items.push({ action: "delete", label: "Delete", danger: true });
   return items;
 };
 const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg>`;
@@ -96,7 +97,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
               {!c.deleted_at && (
                 <div class="comment__actions">
                   <button type="button" style="min-width:44px" class:list={["comment__action", "comment__like", { "is-liked": c.liked_by_me === 1 }]}
-                    data-like-comment={c.id} aria-pressed={c.liked_by_me === 1 ? "true" : "false"}
+                    data-like-comment={c.id} data-tooltip={c.liked_by_me === 1 ? "Unlike" : "Like"} aria-pressed={c.liked_by_me === 1 ? "true" : "false"}
                     aria-label={viewerId ? `${c.liked_by_me === 1 ? "Unlike" : "Like"} ${nameOf(c)}'s comment` : `Like ${nameOf(c)}'s comment — sign in first`}>
                     <Fragment set:html={likeSvg} />
                     <span data-like-count hidden={c.like_count === 0}>{c.like_count}</span>
@@ -109,7 +110,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
                   )}
                   {menu.length > 0 && (
                     <details class="comment-menu">
-                      <summary aria-label={`More actions for ${nameOf(c)}'s comment`} aria-haspopup="menu">⋯</summary>
+                      <summary aria-label={`More actions for ${nameOf(c)}'s comment`} aria-haspopup="menu" data-tooltip="More actions">⋯</summary>
                       <div class="comment-menu__pop" role="menu">
                         {menu.map((item) => (
                           <button type="button" role="menuitem"
@@ -147,7 +148,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
                         {!r.deleted_at && (
                           <div class="comment__actions">
                             <button type="button" style="min-width:44px" class:list={["comment__action", "comment__like", { "is-liked": r.liked_by_me === 1 }]}
-                              data-like-comment={r.id} aria-pressed={r.liked_by_me === 1 ? "true" : "false"}
+                              data-like-comment={r.id} data-tooltip={r.liked_by_me === 1 ? "Unlike" : "Like"} aria-pressed={r.liked_by_me === 1 ? "true" : "false"}
                               aria-label={viewerId ? `${r.liked_by_me === 1 ? "Unlike" : "Like"} ${nameOf(r)}'s reply` : `Like ${nameOf(r)}'s reply — sign in first`}>
                               <Fragment set:html={likeSvg} />
                               <span data-like-count hidden={r.like_count === 0}>{r.like_count}</span>
@@ -160,7 +161,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
                             )}
                             {rMenu.length > 0 && (
                               <details class="comment-menu">
-                                <summary aria-label={`More actions for ${nameOf(r)}'s reply`} aria-haspopup="menu">⋯</summary>
+                                <summary aria-label={`More actions for ${nameOf(r)}'s reply`} aria-haspopup="menu" data-tooltip="More actions">⋯</summary>
                                 <div class="comment-menu__pop" role="menu">
                                   {rMenu.map((item) => (
                                     <button type="button" role="menuitem"
@@ -216,9 +217,9 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       <div data-wys data-name="body" data-surface="comment" data-content-id={postId}
         data-enter-send data-label="Write a comment"
         data-placeholder="Write a comment…"></div>
-      <button type="button" class="comment-form__attach" data-comment-attach aria-label="Attach media" title="Attach media"
-        style="grid-area:editor;align-self:end;justify-self:end;z-index:2;margin:0 2px 2px 0;width:44px;height:44px;min-height:44px;padding:0;display:grid;place-items:center;border:0;border-radius:999px;background:none;color:inherit;cursor:pointer;font-size:19px">▣</button>
-      <button type="submit" class="comment-form__send" aria-label="Send comment">
+      <button type="button" class="comment-form__attach" data-comment-attach aria-label="Attach image, audio or PDF" data-tooltip="Attach image, audio or PDF"
+        style="grid-area:editor;align-self:end;justify-self:end;z-index:2;margin:0 2px 2px 0;width:44px;height:44px;min-height:44px;padding:0;display:grid;place-items:center;border:0;border-radius:999px;background:none;color:inherit;cursor:pointer"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.4 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
+      <button type="submit" class="comment-form__send" aria-label="Send comment" data-tooltip="Send comment">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
       </button>
       <span class="form-note" hidden role="status"></span>
@@ -328,6 +329,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       like.dataset.likeComment = opts.id;
       like.setAttribute("aria-pressed", "false");
       like.setAttribute("aria-label", `Like ${name}'s ${opts.isReply ? "reply" : "comment"}`);
+      like.dataset.tooltip = "Like";
       like.innerHTML = `${LIKE_SVG}<span data-like-count hidden>0</span>`;
       const reply = document.createElement("button");
       reply.type = "button"; reply.className = "comment__action";
@@ -345,10 +347,11 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       summary.setAttribute("aria-label",
         `More actions for ${name}'s ${opts.isReply ? "reply" : "comment"}`);
       summary.setAttribute("aria-haspopup", "menu");
+      summary.dataset.tooltip = "More actions";
       summary.textContent = "⋯";
       const pop = document.createElement("div");
       pop.className = "comment-menu__pop"; pop.setAttribute("role", "menu");
-      for (const [action, label] of [["edit", "Edit"], ["delete", "Delete"]] as const) {
+      for (const [action, label] of [["edit", "Edit"], ["copy", "Copy link"], ["delete", "Delete"]] as const) {
         const item = document.createElement("button");
         item.type = "button"; item.setAttribute("role", "menuitem");
         if (action === "delete") item.className = "is-danger";
@@ -691,6 +694,17 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       const summary = menu?.querySelector<HTMLElement>("summary") ?? null;
       if (menu) menu.open = false;
 
+      if (action === "copy" && section) {
+        const url = new URL(
+          `${section.dataset.communityPath}/feed/${section.dataset.postSlug}?comment=${commentId}`,
+          location.origin);
+        const ok = await navigator.clipboard.writeText(url.href)
+          .then(() => true).catch(() => false);
+        menuItem.textContent = ok ? "Copied" : "Copy failed";
+        setTimeout(() => { menuItem.textContent = "Copy link"; }, 1600);
+        summary?.focus();
+        return;
+      }
       if (action === "report") {
         menuItem.disabled = true;
         const ok = await reportWithReason("comment", commentId);
