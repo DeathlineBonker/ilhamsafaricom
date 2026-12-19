@@ -419,7 +419,10 @@ export async function ensureOutboxTables(
 ): Promise<void> {
   const table = ident(opts.table);
   await db.prepare(opts.createTableSql).run();
-  if (opts.indexSql) await db.prepare(opts.indexSql).run();
+  // Columns before index: on a pre-existing table without
+  // message_id/priority, creating the drain index first throws
+  // "no such column: priority" before the ALTERs can run — every
+  // ensure (status, drain, enqueue) then fails forever.
   const cols = await db.prepare(`PRAGMA table_info(${table})`).all()
     .catch(() => ({ results: [] as any[] }));
   const names = new Set((cols.results ?? []).map((c: any) => String(c.name)));
@@ -429,6 +432,7 @@ export async function ensureOutboxTables(
     await db.prepare(`ALTER TABLE ${table} ADD COLUMN priority INTEGER`).run();
     if (opts.priorityBackfillSql) await db.prepare(opts.priorityBackfillSql).run();
   }
+  if (opts.indexSql) await db.prepare(opts.indexSql).run();
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS ${ident(opts.drainLogTable)} (
        id TEXT PRIMARY KEY, started_at TEXT NOT NULL, finished_at TEXT NOT NULL,

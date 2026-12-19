@@ -26,42 +26,51 @@ async function sendEmailViaMailketing(locals: unknown, msg: ManageEmailMessage):
   await sendSiteEmail(locals, { to: msg.to, subject: msg.subject, text: msg.text, html: msg.html }, "community");
 }
 
-/** Slice B: status cron terdaftar untuk panel kesehatan email owner.
+/** Slice B: status cron untuk panel kesehatan email owner.
  *  Dibaca di site door (plugin dilarang membaca tabel core EmDash,
- *  guard A0). Tabel belum ada/kolom tak dikenal = null apa adanya. */
-async function cronStatus(): Promise<Record<string, boolean | null>> {
-  const unknown = { "email-outbox-drain": null, "payment-cashier": null };
+ *  guard A0) lewat Kysely getDb — pintu yang sama dengan
+ *  connected-apps. getDb bukan D1 mentah: db.prepare tidak ada di
+ *  sana, dan cast lama membuat panel selalu "unknown". */
+export interface CronStatusEntry {
+  registered: boolean;
+  enabled: boolean;
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  error?: string;
+}
+async function cronStatus(): Promise<Record<string, CronStatusEntry>> {
+  const names = ["email-outbox-drain", "payment-cashier"];
   try {
     const { getDb } = await import("emdash/runtime");
     const db = await getDb() as unknown as {
-      prepare: (sql: string) => {
-        bind: (...args: unknown[]) => { first: <T>() => Promise<T | null> };
+      selectFrom: (table: string) => {
+        select: (cols: string[]) => {
+          where: (col: string, op: string, val: string) => {
+            executeTakeFirst: () => Promise<{
+              enabled: number; last_run_at: string | null;
+              next_run_at: string | null;
+            } | undefined>;
+          };
+        };
       };
     };
-    // Honest status (Batch 3): exact task row, enabled, and alive —
-    // a dead cron (next run long past, no recent run) must not read
-    // "registered" from a substring match. Unknown columns = null.
-    const alive = async (taskName: string): Promise<boolean | null> => {
-      const row = await db.prepare(
-        "SELECT enabled, status, last_run_at, next_run_at FROM _emdash_cron_tasks WHERE task_name = ? LIMIT 1",
-      ).bind(taskName).first<{
-        enabled: number; status: string;
-        last_run_at: string | null; next_run_at: string | null;
-      }>();
-      if (!row) return false;
-      if (!row.enabled) return false;
-      const now = Date.now();
-      const last = row.last_run_at ? Date.parse(row.last_run_at) : NaN;
-      const next = row.next_run_at ? Date.parse(row.next_run_at) : NaN;
-      if (Number.isFinite(last) && now - last < 5 * 60_000) return true;
-      if (Number.isFinite(next) && next > now - 5 * 60_000) return true;
-      return false;
-    };
-    return {
-      "email-outbox-drain": await alive("email-outbox-drain"),
-      "payment-cashier": await alive("payment-cashier"),
-    };
-  } catch { return unknown; }
+    const out: Record<string, CronStatusEntry> = {};
+    for (const name of names) {
+      const row = await db.selectFrom("_emdash_cron_tasks")
+        .select(["enabled", "last_run_at", "next_run_at"])
+        .where("task_name", "=", name).executeTakeFirst();
+      out[name] = row
+        ? { registered: true, enabled: !!row.enabled,
+            lastRunAt: row.last_run_at, nextRunAt: row.next_run_at }
+        : { registered: false, enabled: false, lastRunAt: null, nextRunAt: null };
+    }
+    return out;
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    return Object.fromEntries(names.map((n) => [n, {
+      registered: false, enabled: false, lastRunAt: null, nextRunAt: null, error,
+    }]));
+  }
 }
 
 export const POST: APIRoute = async ({ locals, params, request }) => {

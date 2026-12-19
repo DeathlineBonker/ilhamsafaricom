@@ -342,3 +342,16 @@ describe("manage jujur (Stage 8 slice 1): missing fields / unknown action never 
     }
   });
 });
+
+describe("email health display guards", () => {
+  test("cron dibaca Kysely, paymentError eksplisit, label kredit ada", () => {
+    const all = [
+      src("src/pages/api/community/manage/[route].ts"),
+      src("plugins/community/src/manage-routes.ts"),
+      src("plugins/community/src/admin/OverviewTab.tsx"),
+    ].join("\n");
+    expect(all).toMatch(/selectFrom\("_emdash_cron_tasks"\)[\s\S]*paymentError[\s\S]*Last 7 days email credit estimate[\s\S]*alive · last run[\s\S]*Email credit estimate, last 7 days[\s\S]*could not be read/);
+    expect(all).not.toContain("unknown (cron table unreadable)");
+    expect(all).not.toContain("cashierEmailStatus().catch(() => null)");
+  });
+});

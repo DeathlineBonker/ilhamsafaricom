@@ -121,7 +121,10 @@ export interface ManageRouteDeps {
   /** Slice B: status cron terdaftar dibaca site door dari tabel host
    *  (guard A0: plugin tidak membaca tabel core EmDash). Absent =
    *  belum terbukti (null), bukan dikarang. */
-  cronStatus?: () => Promise<Record<string, boolean | null>>;
+  cronStatus?: () => Promise<Record<string, {
+    registered: boolean; enabled: boolean;
+    lastRunAt: string | null; nextRunAt: string | null; error?: string;
+  }>>;
 }
 
 export class ManageRouteError extends Error {
@@ -314,18 +317,29 @@ export async function handleManageRoute(
               : (() => { throw new ManageRouteError(400, "Scope must be community or payment."); })();
           return { ok: true, scope, requeued };
         }
-        const [community, payment] = await Promise.all([
+        // Payment failure is explicit, never a silently empty row:
+        // a swallowed error here hid a broken payment outbox.
+        let payment = null;
+        let paymentError: string | null = null;
+        const [community] = await Promise.all([
           email.communityOutboxStatus(),
-          adapter.cashierEmailStatus().catch(() => null),
+          adapter.cashierEmailStatus()
+            .then((s) => { payment = s; })
+            .catch((e: unknown) => {
+              paymentError = e instanceof Error ? e.message : String(e);
+            }),
         ]);
-        // Cron terdaftar apa adanya dari tabel host; tabel/kolom tak
-        // dikenal = null (belum terbukti), bukan dikarang "connected".
+        const cronError = (error: string) => ({
+          "email-outbox-drain": { registered: false, enabled: false,
+            lastRunAt: null, nextRunAt: null, error },
+          "payment-cashier": { registered: false, enabled: false,
+            lastRunAt: null, nextRunAt: null, error },
+        });
         const cron = deps.cronStatus
-          ? await deps.cronStatus().catch(() => ({
-              "email-outbox-drain": null, "payment-cashier": null,
-            }))
-          : { "email-outbox-drain": null, "payment-cashier": null };
-        return { community, payment, cron };
+          ? await deps.cronStatus().catch((e: unknown) =>
+              cronError(e instanceof Error ? e.message : String(e)))
+          : cronError("cron status not provided by site door");
+        return { community, payment, paymentError, cron };
       }
       if (body.action === "cleanup-orphans") {
         const out = await (await import("./uploads")).cleanupOrphanUploads(body.dry_run === true);

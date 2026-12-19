@@ -200,3 +200,40 @@ describe("Batch 1: mesin bersama di payment", () => {
     expect(out.sent).toBe(1);
   });
 });
+
+describe("regression: tabel payment lama tanpa priority/message_id", () => {
+  test("ensure menambah kolom dulu baru index; status/drain/enqueue jalan", async () => {
+    const { raw, db, all } = d1Shim();
+    // Pre-Batch-1 table shape: no message_id, no priority, no index.
+    raw.exec(`CREATE TABLE payment_email_outbox (
+       id TEXT PRIMARY KEY, order_id TEXT NOT NULL, kind TEXT NOT NULL,
+       recipient TEXT NOT NULL, subject TEXT NOT NULL,
+       html TEXT NOT NULL, text TEXT NOT NULL,
+       status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
+       dedupe_key TEXT NOT NULL UNIQUE, scheduled_at TEXT NOT NULL,
+       claimed_at TEXT, last_error TEXT,
+       created_at TEXT NOT NULL, sent_at TEXT)`);
+    const now = new Date().toISOString();
+    raw.prepare(`INSERT INTO payment_email_outbox
+      (id, order_id, kind, recipient, subject, html, text, dedupe_key,
+       scheduled_at, created_at) VALUES ('old-1','ord-0','proof-alert',
+       'owner@example.com','s','h','t','old-key',?,?)`).run(now, now);
+    // Status (ensure) must not throw "no such column: priority".
+    const status = await cashierOutboxStatus(db);
+    expect(status.counts.pending).toBe(1);
+    const cols = (raw.prepare("PRAGMA table_info(payment_email_outbox)").all() as any[])
+      .map((c) => c.name);
+    expect(cols).toContain("priority");
+    expect(cols).toContain("message_id");
+    const idx = raw.prepare(
+      "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_payment_email_outbox_drain'",
+    ).get() as any;
+    expect(idx?.name).toBe("idx_payment_email_outbox_drain");
+    // Backfill ran for the old pending row.
+    expect(all()[0].priority).toBe(0);
+    // Enqueue + drain work on the migrated old table.
+    expect(await enqueue(db)).toBe(true);
+    const out = await drainCashierEmails(db, async () => ({ messageId: "m" }));
+    expect(out.sent).toBe(2);
+  });
+});
