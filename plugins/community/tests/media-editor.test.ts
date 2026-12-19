@@ -103,11 +103,14 @@ describe("R4 deletions cannot return", () => {
     expect(wys).not.toContain('id: "youtube"');
     expect(wys).toContain('if (id === "media") file.click()');
   });
-  test("composer Attach+Video, comment Attach", () => {
+  test("composer has no Attach/Video duplicate buttons; slash door remains, comment Attach stays", () => {
     const feed = src("src/pages/community/[slug]/index.astro");
-    expect(feed).toContain("composer-attach"); expect(feed).toContain("composer-video");
-    expect(feed).not.toContain("composer-image");
-    expect(feed).toContain('command("media")'); expect(feed).toContain('command("video")');
+    // One insert door: "/" in the editor. The composer footer
+    // Attach/Video buttons (and their hidden file input) called
+    // the same slash commands and stay deleted.
+    expect(/composer-(attach|video|file|image)/.test(feed)).toBe(false);
+    const ids = filterSlashCommands("", false).map((c) => c.id);
+    expect(ids).toContain("media"); expect(ids).toContain("video");
     const thread = src("src/components/community/CommentThread.astro");
     expect(thread).toContain("data-comment-attach");
     expect(thread).toContain('command("media")');

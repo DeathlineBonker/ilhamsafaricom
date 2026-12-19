@@ -21,7 +21,6 @@ import { feedJsonLd } from "../../../../plugins/community/src/seo";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { sharedCached } from "../../../../plugins/community/src/shared-cache";
 import { mentionNamesRecord } from "../../../../plugins/community/src/member-mentions";
-import { uploadAccept } from "../../../../plugins/community/src/media/registry";
 
 // Cutover: Better Auth viewer is signed in on the feed too; personId
 // keys membership/composer/rail, effectiveRole is the staff truth.
@@ -247,10 +246,6 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
                 <input type="checkbox" name="email_members" /> Email members
               </label>
             )}
-            <input type="file" hidden multiple id="composer-file"
-              accept={uploadAccept(["image", "audio", "file"])} aria-hidden="true" tabindex="-1" />
-            <button type="button" id="composer-attach" class="composer__image" aria-label="Attach image, audio or PDF" data-tooltip="Attach image, audio or PDF">📎 Attach</button>
-            <button type="button" id="composer-video" class="composer__image" aria-label="Embed video">▶ Video</button>
             <span class="composer__actions">
               <button type="button" id="composer-cancel" class="composer__cancel">Cancel</button>
               <button type="submit">Post</button>
@@ -525,24 +520,9 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
     clearComposer();
   };
   document.getElementById("composer-cancel")?.addEventListener("click", collapseComposer);
-  // O2: attach opens the picker synchronously inside the click —
-  // awaiting the editor chunk first let user activation expire and
-  // the browser refused the picker. The editor initializes when the
-  // composer opens (openBtn above), so the ready path is normal;
-  // a click during that load uses the markup picker (ready before
-  // the click) and hands files to insertFiles — one upload path.
-  document.getElementById("composer-attach")?.addEventListener("click", () => {
-    if (editor) { editor.command("media"); return; }
-    document.getElementById("composer-file")?.click();
-    void ensureEditor();
-  });
-  document.getElementById("composer-file")?.addEventListener("change", (e) => {
-    const input = e.target as HTMLInputElement;
-    const files = [...(input.files ?? [])];
-    input.value = "";
-    if (files.length) void ensureEditor().then((ed) => ed?.insertFiles(files));
-  });
-  document.getElementById("composer-video")?.addEventListener("click", async () => { (await ensureEditor())?.command("video"); });
+  // One insert door: "/" in the editor (media/video/link). The
+  // footer Attach/Video buttons called the same slash commands
+  // and were deleted as a duplicate door.
   let sending = false;
   form?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -668,7 +648,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   .composer__row--end{justify-content:flex-end} .composer__row { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; position: sticky; bottom: 0; z-index: 5; background: var(--color-bg); padding: 12px 0 2px; }
   .composer__broadcast { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; font-weight: 600; min-height: 44px; cursor: pointer; }
   .composer__broadcast input { width: 20px; height: 20px; }
-  .composer__actions{display:inline-flex;gap:10px;align-items:center} .composer__cancel{background:none!important;color:var(--color-muted);} .composer__cancel:hover{opacity:1} .composer__row button { padding: 8px 20px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; background: var(--color-brand); color: var(--color-on-brand); } .composer__row button:disabled { opacity: 0.55; }
+  .composer__actions{display:inline-flex;gap:10px;align-items:center} .composer__row .composer__cancel{background:none;color:var(--color-muted);} .composer__cancel:hover{opacity:1} .composer__row button { padding: 8px 20px; border-radius: 8px; border: 0; font-weight: 650; cursor: pointer; background: var(--color-brand); color: var(--color-on-brand); } .composer__row button:disabled { opacity: 0.55; }
   .composer__head textarea { flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: 12px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: none; color: inherit; resize: vertical; }
   .composer__hint { font-size: 12.5px; color:var(--color-muted); }
   .composer__cat { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; flex-wrap: wrap; }

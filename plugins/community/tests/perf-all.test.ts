@@ -34,10 +34,18 @@ describe("perf contract A-D", () => {
   test("A: editor inside post modal stays lazy until intent", () => {
     expect(editorLoader).toContain('el.closest("#cm-post-modal")');
   });
-  test("A: history race guard + cache invalidation, no blanket clear", () => {
+  test("A: history race guard + cache invalidation, clear only on viewer change", () => {
     expect(layout).toContain("expectedPopstates");
     expect(layout).toContain("cm:post-invalidate");
-    expect(layout).not.toContain("postCache.clear()");
+    // Fragment HTML is viewer-specific, so an account change must
+    // clear it — but that is the ONLY clear: exactly one call,
+    // guarded by the viewer actually changing (no blanket clear
+    // on navigation/invalidation, which stays per-slug delete).
+    expect([...layout.matchAll(/postCache\.clear\(\)/g)]).toHaveLength(1);
+    expect(
+      /if \(viewerNow !== postCacheViewer\) \{ postCacheViewer = viewerNow; postCache\.clear\(\); \}/
+        .test(layout),
+    ).toBe(true);
   });
   test("B: zero location.reload in member surfaces", () => {
     const root = new URL("../../../", import.meta.url).pathname;

@@ -790,7 +790,12 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
         cancelBtn.textContent = "Cancel"; cancelBtn.type = "button";
         row.appendChild(cancelBtn); row.appendChild(saveBtn);
         wrap.insertAdjacentElement("afterend", row);
+        let editEscape: (() => void) | null = null;
+        let restored = false;
         const restore = (html?: string, raw?: string, rawPt?: string) => {
+          if (restored) return;
+          restored = true;
+          editEscape?.(); editEscape = null;
           const div = document.createElement("div");
           div.className = "rich-body comment__body";
           div.dataset.raw = raw ?? original.dataset.raw ?? "";
@@ -802,6 +807,12 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
           if (host) host.style.contentVisibility = "";
           trigger?.focus();
         };
+        // Escape cancels this edit layer only (one escape-stack):
+        // dialog + scroll stay, focus returns via restore().
+        editEscape = pushEscape(() => {
+          if (restored) return false;
+          restore();
+        });
         cancelBtn.addEventListener("click", () => restore(), { once: true });
         saveBtn.addEventListener("click", async () => {
           const next = editEditor.getText();
