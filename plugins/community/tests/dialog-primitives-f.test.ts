@@ -236,3 +236,101 @@ describe("side panel geometry (Manage focused)", () => {
     expect(ui).not.toContain("showModal");
   });
 });
+
+describe("O2 attach synchronous + theme one owner + edit escape", () => {
+  const readSrc = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+
+  test("attach handlers open the picker with no await before it", () => {
+    // User activation expires across an await: the picker call must
+    // be reachable synchronously in the click handler, in both the
+    // comment thread and the composer. Ordering, not wording.
+    const thread = readSrc("../../../src/components/community/CommentThread.astro");
+    const tStart = thread.indexOf('closest?.("[data-comment-attach]")');
+    const tSlice = thread.slice(tStart, thread.indexOf('addEventListener("change"', tStart));
+    expect(tStart).toBeGreaterThanOrEqual(0);
+    expect(tSlice.indexOf("await")).toBe(-1);
+    expect(tSlice.indexOf('.command("media")')).toBeGreaterThanOrEqual(0);
+    expect(tSlice.indexOf("[data-comment-file]")).toBeGreaterThanOrEqual(0);
+    expect(thread).not.toContain('(await ensureEditor(form))?.command("media")');
+
+    const feed = readSrc("../../../src/pages/community/[slug]/index.astro");
+    const fStart = feed.indexOf('"composer-attach")?.addEventListener("click"');
+    const fSlice = feed.slice(fStart, feed.indexOf('"composer-file")?.addEventListener("change"', fStart));
+    expect(fStart).toBeGreaterThanOrEqual(0);
+    expect(fSlice.indexOf("await")).toBe(-1);
+    expect(fSlice.indexOf('.command("media")')).toBeGreaterThanOrEqual(0);
+    expect(feed).not.toContain('(await ensureEditor())?.command("media")');
+  });
+
+  test("theme survives a ClientRouter swap; toggle uses the same owner", () => {
+    // Evaluate the shipped inline script itself in a fake DOM:
+    // cookie -> class before paint, swap drops the class,
+    // astro:after-swap restores it, delegated toggle flips both.
+    const base = readSrc("../../../src/layouts/Base.astro");
+    const script = base.match(/<script is:inline>([\s\S]*?__sdqTheme[\s\S]*?)<\/script>/)?.[1] ?? "";
+    expect(script.length).toBeGreaterThan(0);
+    // One owner: the old second toggle script is gone.
+    expect(base).not.toContain("THEME_REGEX");
+
+    const classes = new Set<string>();
+    const listeners = new Map<string, Handler[]>();
+    const toggle = new FakeEl() as any;
+    toggle.attrs = {} as Record<string, string>;
+    toggle.setAttribute = (k: string, v: string) => { toggle.attrs[k] = v; };
+    let cookie = "theme=dark";
+    const fakeDoc: any = {
+      get cookie() { return cookie; },
+      set cookie(v: string) { cookie = v.split(";")[0]; },
+      documentElement: {
+        classList: {
+          add: (c: string) => classes.add(c),
+          remove: (...cs: string[]) => cs.forEach((c) => classes.delete(c)),
+          contains: (c: string) => classes.has(c),
+        },
+      },
+      querySelectorAll: (sel: string) => (sel === ".theme-toggle" ? [toggle] : []),
+      addEventListener: (type: string, fn: Handler) =>
+        listeners.set(type, [...(listeners.get(type) ?? []), fn]),
+    };
+    const fakeWin: any = { matchMedia: () => ({ matches: false }) };
+    new Function("window", "document", "location", script)(
+      fakeWin, fakeDoc, { protocol: "https:" });
+    const fire = (type: string, e: any = {}) =>
+      (listeners.get(type) ?? []).forEach((fn) => fn(e));
+
+    expect(classes.has("dark")).toBe(true); // before paint
+    classes.delete("dark"); // ClientRouter swaps <html>, class lost
+    fire("astro:after-swap");
+    expect(classes.has("dark")).toBe(true); // restored from cookie
+    fire("click", { target: { closest: () => toggle } });
+    expect(classes.has("light")).toBe(true);
+    expect(classes.has("dark")).toBe(false);
+    expect(cookie).toBe("theme=light");
+    expect(toggle.attrs["aria-label"]).toBe("Switch to dark mode");
+    classes.delete("light");
+    fire("astro:page-load");
+    expect(classes.has("light")).toBe(true);
+  });
+
+  test("Escape cancels the edit layer only; dialog + scroll stay", () => {
+    const dlg = new FakeDialog() as any;
+    const scroll = { top: 420 };
+    let editing = true;
+    const editBtn = new FakeEl() as any;
+    openDialog(dlg, { returnFocus: false });
+    const unregister = pushEscape(() => {
+      if (!editing) return false;
+      editing = false;
+      editBtn.focus();
+      unregister(); // a closed layer leaves the stack (PostModal edit)
+    });
+    escape(); // first press: edit layer only
+    expect(editing).toBe(false);
+    expect(dlg.open).toBe(true);
+    expect(scroll.top).toBe(420);
+    expect(editBtn.focused).toBe(true);
+    escape(); // second press: the dialog itself
+    expect(dlg.open).toBe(false);
+    unregister();
+  });
+});

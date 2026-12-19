@@ -4,6 +4,7 @@ import { canRoleNumber } from "../../../plugins/community/src/capability";
 import { displayDate, fullDateTime } from "../../../plugins/community/src/dates";
 import type { CommentRow } from "../../../plugins/community/src/rules";
 import RichBody from "./RichBody.astro";
+import { uploadAccept } from "../../../plugins/community/src/media/registry";
 import Avatar from "./Avatar.astro";
 
 // Comment thread contract C1–C8 (sdq-mobile-refined-uncrowded-comment-
@@ -219,6 +220,8 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
         data-placeholder="Write a comment…"></div>
       <button type="button" class="comment-form__attach" data-comment-attach aria-label="Attach image, audio or PDF" data-tooltip="Attach image, audio or PDF"
         style="grid-area:editor;align-self:end;justify-self:end;z-index:2;margin:0 2px 2px 0;width:44px;height:44px;min-height:44px;padding:0;display:grid;place-items:center;border:0;border-radius:999px;background:none;color:inherit;cursor:pointer"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.4 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
+      <input type="file" hidden multiple data-comment-file
+        accept={uploadAccept(["image", "audio", "file"])} aria-hidden="true" tabindex="-1" />
       <button type="submit" class="comment-form__send" aria-label="Send comment" data-tooltip="Send comment">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
       </button>
@@ -423,11 +426,34 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       if (!editor) { editor = await initEditor(el).catch(() => null); if (editor) editors.set(el, editor); }
       return editor;
     };
-    document.addEventListener("click", async (e) => {
+    // O2: attach opens the picker synchronously inside the click —
+    // awaiting the editor chunk first let user activation expire and
+    // the browser refused the picker (dialog closed, nothing opened).
+    // Editor already ready: its own picker via command("media").
+    // Cold editor: the markup picker (ready before the click) opens
+    // now, the editor loads in parallel, and the chosen files enter
+    // through insertFiles — one upload path either way.
+    document.addEventListener("click", (e) => {
       const btn = (e.target as HTMLElement).closest?.("[data-comment-attach]");
       if (!btn) return;
       const form = btn.closest<HTMLFormElement>("#comment-form");
-      if (form) (await ensureEditor(form))?.command("media");
+      if (!form) return;
+      const el = form.querySelector<HTMLElement>("[data-wys]");
+      const ready = el
+        ? editors.get(el) ?? (el as unknown as { _wys?: Wysiwyg })._wys
+        : null;
+      if (ready) { ready.command("media"); return; }
+      form.querySelector<HTMLInputElement>("[data-comment-file]")?.click();
+      void ensureEditor(form);
+    });
+    document.addEventListener("change", (e) => {
+      const input = e.target as HTMLInputElement;
+      if (!input.matches?.("[data-comment-file]")) return;
+      const files = [...(input.files ?? [])];
+      input.value = "";
+      const form = input.closest<HTMLFormElement>("#comment-form");
+      if (!form || !files.length) return;
+      void ensureEditor(form).then((editor) => editor?.insertFiles(files));
     });
     let replyEscape: (() => void) | null = null;
     const clearReply = (form: HTMLFormElement) => {
