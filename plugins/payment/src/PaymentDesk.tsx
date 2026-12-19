@@ -4,7 +4,7 @@
 // Host injects transport (call), notify, confirm and dirty tracking;
 // authorization is enforced server-side in payment's desk door.
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
-import { MoreHorizontal } from "lucide-react";
+import { Eye, MoreHorizontal } from "lucide-react";
 import { formatIdr } from "./format";
 import { Badge } from "../../../src/components/ui/badge";
 import { Button } from "../../../src/components/ui/button";
@@ -27,6 +27,10 @@ import {
 const dateTime = (iso: string) => new Date(iso).toLocaleString("en-GB", {
   timeZone: "Asia/Makassar", day: "numeric", month: "short",
   hour: "2-digit", minute: "2-digit" }) + " WITA";
+// Dense-row time: short form, full times stay in title + Audit.
+const shortTime = (iso: string) => new Date(iso).toLocaleString("en-GB", {
+  timeZone: "Asia/Makassar", day: "numeric", month: "short",
+  hour: "2-digit", minute: "2-digit" });
 export interface PaymentDeskHost {
   call: <T>(route: string, body: Record<string, unknown>) => Promise<T>;
   notify: (msg: string) => void;
@@ -316,7 +320,15 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
         ? <p className="py-6 text-sm text-muted-foreground">No orders match.</p>
         : (
           <div className="rounded-lg border">
-            <Table className="block sm:table">
+            <Table className="block sm:min-w-[960px] sm:table sm:table-fixed">
+              <colgroup className="hidden sm:table-column-group">
+                <col style={{ width: "24%" }} />
+                <col style={{ width: "22%" }} />
+                <col style={{ width: "11%" }} />
+                <col style={{ width: "11%" }} />
+                <col style={{ width: "14%" }} />
+                <col style={{ width: "18%" }} />
+              </colgroup>
               <TableHeader className="hidden sm:table-header-group">
                 <TableRow>
                   <TableHead>Buyer</TableHead>
@@ -332,58 +344,72 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
                   <Fragment key={o.id}>
                     <TableRow className="block py-2 sm:table-row sm:py-0">
                       <TableCell className="block sm:table-cell">
-                        <div className="font-medium">
+                        <div className="truncate font-medium"
+                          title={o.buyer_name || o.email || o.id}>
                           {o.buyer_name || o.email || o.id.slice(0, 8)}
                         </div>
                         {o.email && o.buyer_name && (
-                          <div className="text-xs text-muted-foreground">{o.email}</div>
+                          <div className="truncate text-xs text-muted-foreground"
+                            title={o.email}>{o.email}</div>
                         )}
-                        <div className="text-xs text-muted-foreground">
-                          seller: {o.source_plugin}
-                        </div>
                       </TableCell>
                       <TableCell className="block sm:table-cell">
-                        <div>{o.product_title || o.product_ref || "Purchase"}</div>
-                        <div className="text-xs text-muted-foreground">
-                          {methodLabel(o)}
-                          {o.fulfillment_error ? ` · ${o.fulfillment_error}` : ""}
+                        <div className="truncate"
+                          title={o.product_title || o.product_ref || "Purchase"}>
+                          {o.product_title || o.product_ref || "Purchase"}
                         </div>
-                        {(o.status === "pending" || o.status === "expired")
-                          && o.method === "unselected" && (
-                          <div className="text-xs text-muted-foreground">
-                            Method not chosen — mark paid only if you verified
-                            the transfer in the bank account (late-transfer recovery).
-                          </div>)}
+                        <div className="truncate text-xs text-muted-foreground"
+                          title={(o.status === "pending" || o.status === "expired")
+                            && o.method === "unselected"
+                            ? "Method not chosen — mark paid only if you verified the transfer in the bank account (late-transfer recovery)."
+                            : `${methodLabel(o)} · ${o.source_plugin}${o.fulfillment_error ? ` · ${o.fulfillment_error}` : ""}`}>
+                          {(o.status === "pending" || o.status === "expired")
+                            && o.method === "unselected"
+                            ? "method not chosen — verify transfer first"
+                            : `${methodLabel(o)} · ${o.source_plugin}${o.fulfillment_error ? ` · ${o.fulfillment_error}` : ""}`}
+                        </div>
                       </TableCell>
-                      <TableCell className="block font-medium tabular-nums sm:table-cell sm:text-right">
+                      <TableCell className="block whitespace-nowrap font-medium tabular-nums sm:table-cell sm:text-right">
                         {money(o)}
                       </TableCell>
                       <TableCell className="block sm:table-cell">
                         <div className="flex flex-wrap gap-1">
-                          <Badge variant={badgeVariant(o)}>{o.status}</Badge>
+                          <Badge variant={badgeVariant(o)}
+                            className="whitespace-nowrap">{o.status}</Badge>
                           {o.fulfillment_status === "failed" && (
-                            <Badge variant="destructive">fulfillment failed</Badge>
+                            <Badge variant="destructive"
+                              className="whitespace-nowrap">fulfillment failed</Badge>
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="block whitespace-nowrap text-xs text-muted-foreground sm:table-cell">
-                        <div>order {dateTime(o.created_at)}</div>
-                        {o.claimed_at && (
-                          <div>proof submitted {dateTime(o.claimed_at)}</div>
-                        )}
-                        {o.paid_at && <div>paid {dateTime(o.paid_at)}</div>}
+                      <TableCell className="block text-xs text-muted-foreground sm:table-cell">
+                        <div className="truncate"
+                          title={[
+                            `order ${dateTime(o.created_at)}`,
+                            o.claimed_at ? `proof submitted ${dateTime(o.claimed_at)}` : "",
+                            o.paid_at ? `paid ${dateTime(o.paid_at)}` : "",
+                          ].filter(Boolean).join(" · ")}>
+                          {o.paid_at
+                            ? `paid ${shortTime(o.paid_at)}`
+                            : o.claimed_at
+                              ? `proof submitted ${shortTime(o.claimed_at)}`
+                              : `order ${shortTime(o.created_at)}`}
+                        </div>
                       </TableCell>
                       <TableCell className="block sm:table-cell">
-                        <div className="flex items-center gap-1 sm:justify-end">
+                        <div className="flex flex-wrap items-center gap-1 sm:justify-end">
                           {o.proof_url && (
-                            <Button type="button" variant="ghost" size="sm" asChild>
-                              <a href={o.proof_url} target="_blank" rel="noreferrer">
-                                View proof
+                            <Button type="button" variant="ghost" size="icon"
+                              className="h-8 w-8" asChild>
+                              <a href={o.proof_url} target="_blank" rel="noreferrer"
+                                aria-label="View proof" title="View proof">
+                                <Eye />
                               </a>
                             </Button>
                           )}
                           {(o.status === "pending" || o.status === "expired") && (
                             <Button type="button" size="sm" disabled={!!busy}
+                              className="h-8 whitespace-nowrap px-2 text-xs"
                               onClick={() => void act("mark-paid", o)}>
                               {o.status === "expired" || o.method === "unselected"
                                 ? "Mark paid (recovery)" : "Mark paid"}

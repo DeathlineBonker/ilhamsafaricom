@@ -53,6 +53,23 @@ describe("Manage design system pilot", () => {
       expect(desk).toContain(`src/components/ui/${ui}`);
   });
 
+  test("Payment table columns are fixed; Buyer cannot be squeezed", () => {
+    // Pilot acceptance failed live: table-auto let nowrap Time/Actions
+    // win width and crushed Buyer to a tall wrap (1 order/screen).
+    expect(desk).toContain("sm:table-fixed");
+    expect(desk).toContain("sm:min-w-[960px]");
+    for (const w of ["24%", "22%", "11%", "14%", "18%"])
+      expect(desk).toContain(`width: "${w}"`);
+    expect(desk.match(/<col /g)).toHaveLength(6);
+    expect(desk).toContain('className="truncate font-medium"');
+    expect(desk).toContain('className="truncate text-xs text-muted-foreground"');
+    expect(desk).not.toContain("seller: {o.source_plugin}");
+    // One relevant time line; no three stacked nowrap time divs.
+    expect(desk).not.toContain("<div>order {dateTime(o.created_at)}</div>");
+    expect(desk).not.toContain("proof submitted {dateTime(o.claimed_at)}");
+    expect(desk).toContain("shortTime(");
+  });
+
   test("pilot dependencies are the approved set", () => {
     for (const dep of ["tailwindcss", "@tailwindcss/vite", "radix-ui",
       "class-variance-authority", "clsx", "tailwind-merge", "lucide-react"])
