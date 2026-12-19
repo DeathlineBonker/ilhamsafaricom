@@ -26,7 +26,11 @@ export const css = `
   /* Canonical scale aliases (tokens.css); literal fallbacks for the
      EmDash-admin host, which does not load the site tokens. */
   --cm-radius-btn:var(--radius-btn,8px);--cm-radius-input:var(--radius-input,10px);--cm-radius-card:var(--radius-card,14px);
-  max-width:1120px;margin:0 auto;padding:4px 0 64px;font-size:15px;line-height:1.5;
+  width:100%;max-width:1120px;margin:0 auto;padding:4px 0 64px;font-size:15px;line-height:1.5;overflow-x:clip;
+}
+/* Manage workspace only (not the EmDash CMS panel sharing .cm-root):
+   wider measure so the sidebar + content stop crowding each other. */
+.cm-root.cm-root--manage{max-width:1440px}
 }
 .cm-root h1{font-size:20px;font-weight:650;margin:0 0 4px;letter-spacing:-.01em}
 .cm-muted{color:var(--cm-graphite);font-size:13px;margin:0}
@@ -39,7 +43,7 @@ export const css = `
 @media (prefers-reduced-motion:reduce){.cm-skeleton__bar,.cm-skeleton__card{animation:none}}
 .cm-root a{color:var(--cm-sage);text-decoration:none}
 .cm-root a:hover{text-decoration:underline}
-.cm-card{border:1px solid var(--cm-hairline);border-radius:var(--cm-radius-card);padding:28px;margin-top:28px;background:light-dark(rgba(244,240,232,.35),rgba(35,34,30,.35))}
+.cm-card{border:1px solid var(--cm-hairline);border-radius:var(--cm-radius-card);padding:20px;margin-top:20px;max-width:100%;box-sizing:border-box;background:light-dark(rgba(244,240,232,.35),rgba(35,34,30,.35))}
 .cm-card>strong,.cm-section-head h2{font-size:16px;font-weight:650;margin:0}
 .cm-section-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}
 .cm-section-head .cm-muted{font-weight:400}
@@ -47,9 +51,11 @@ export const css = `
 .cm-row{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:16px 10px;margin:0 -10px;border-radius:10px;border-bottom:1px solid var(--cm-hairline)}
 .cm-row:last-of-type{border-bottom:0}
 .cm-row-main{min-width:0;flex:1}
-.cm-row-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:15px;font-weight:600;overflow-wrap:anywhere}
+.cm-row-title{display:flex;align-items:flex-start;gap:10px;flex-wrap:wrap;font-size:15px;font-weight:600;overflow-wrap:anywhere}
+.cm-row-title-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;min-width:0}
+.cm-row-title .cm-badge{margin-top:1px;flex:none}
 .cm-row-meta{color:var(--cm-graphite);font-size:13px;margin-top:4px;padding-left:0;line-height:1.55;overflow-wrap:anywhere}
-.cm-row-actions{display:flex;align-items:center;gap:2px;flex-shrink:0}
+.cm-row-actions{display:flex;align-items:center;gap:2px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}
 .cm-row-actions>span{display:inline-flex;align-items:center;gap:2px;flex-wrap:nowrap}
 .cm-badge{display:inline-flex;align-items:center;font-size:12px;font-weight:600;line-height:1;padding:5px 9px;border-radius:999px;border:1px solid var(--cm-hairline);color:var(--cm-graphite);white-space:nowrap}
 .cm-badge--sage{border-color:transparent;background:light-dark(rgba(63,82,68,.14),rgba(124,146,130,.22));color:var(--cm-sage)}
@@ -81,6 +87,7 @@ export const css = `
 .cm-root input:not([type=checkbox]),.cm-root textarea,.cm-root select{width:100%;box-sizing:border-box;padding:10px 12px;min-height:40px;border-radius:8px;border:1px solid var(--cm-hairline);background:transparent;color:inherit;font:inherit;font-size:14px;line-height:1.45}
 .cm-root input[type=file]{padding:6px 0;border:0}
 .cm-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 28px}
+.cm-root--manage .cm-form-grid{max-width:880px}
 .cm-form-grid .cm-field--wide{grid-column:1/-1}
 .cm-check{display:flex;gap:10px;align-items:center;margin:14px 0 4px;font-size:14px;font-weight:500;cursor:pointer;width:fit-content}
 .cm-error{color:var(--cm-danger);font-size:13px;margin:12px 0 0}
@@ -88,9 +95,9 @@ export const css = `
 .cm-tier{padding:4px 0 8px;margin-top:8px}
 .cm-tier h3{margin:0 0 4px;font-size:16px;font-weight:650;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .cm-tier h3 .cm-muted{font-weight:400}
-.cm-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.cm-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
 .cm-stats strong{font-size:26px;font-weight:650;display:block;line-height:1.15;color:var(--cm-ink)}
-.cm-stats span{font-size:13px;color:var(--cm-graphite);display:block;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cm-stats span{font-size:13px;color:var(--cm-graphite);display:block;margin-top:4px;white-space:normal;overflow:visible;overflow-wrap:anywhere}
 .cm-root button.cm-stat,.cm-stats .cm-stat{display:block;width:100%;background:var(--cm-linen);border:1px solid var(--cm-hairline);border-radius:12px;padding:18px 20px;margin:0;min-height:0;text-align:left;cursor:pointer;color:var(--cm-ink);font:inherit}
 .cm-root button.cm-stat:hover:not(:disabled){border-color:var(--cm-sage);filter:none}
 .cm-root button.cm-stat:hover span{color:var(--cm-sage)}
@@ -102,7 +109,7 @@ export const css = `
 .cm-manage-title h1{margin:0}
 .cm-manage-title h1 span{color:var(--cm-graphite);font-weight:500}
 .cm-manage{display:grid;grid-template-columns:220px minmax(0,1fr);gap:36px;align-items:start}
-.cm-manage-nav{position:sticky;top:18px;display:flex;flex-direction:column;gap:22px}
+.cm-manage-nav{position:sticky;top:18px;display:flex;flex-direction:column;gap:22px;max-height:calc(100dvh - 36px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .cm-manage-group-label{margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--cm-graphite)}
 .cm-manage-items{display:flex;flex-direction:column;gap:2px}
 .cm-root button.cm-manage-item{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;margin:0;padding:9px 12px;min-height:44px;background:transparent;color:var(--cm-graphite);border:0;border-radius:9px;font-size:14.5px;font-weight:550;text-align:left}
@@ -112,10 +119,11 @@ export const css = `
 .cm-manage-main{min-width:0}
 @media(max-width:1024px){
 .cm-manage{grid-template-columns:180px minmax(0,1fr);gap:24px}
+.cm-stats{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
 }
 @media(max-width:640px){
 .cm-manage{grid-template-columns:minmax(0,1fr);gap:18px}
-.cm-manage-nav{position:static;flex-direction:row;gap:18px;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:4px;mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent);-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent)}
+.cm-manage-nav{position:static;flex-direction:row;gap:18px;max-height:none;overflow-y:visible;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:4px;mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent);-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent)}
 .cm-manage-nav::-webkit-scrollbar{display:none}
 .cm-manage-group{flex:none}
 .cm-manage-items{flex-direction:row;gap:6px}
@@ -441,7 +449,6 @@ tr.cm-row--selected td{background:var(--cm-linen)}
 }
 
 
-.cm-root{max-width:100%;overflow-x:hidden}.cm-card{max-width:100%;box-sizing:border-box;overflow:visible}.cm-row-actions{flex-wrap:wrap;justify-content:flex-end}
 
 /* Stage 7 tablet ceiling: Manage keeps desktop density above 1024;
    at/below it the phone 44px/16px contract applies (was <=640 only,

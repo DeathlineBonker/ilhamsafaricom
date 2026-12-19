@@ -152,7 +152,8 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   const [log, setLog] = useState<{ entries: AdminLogEntry[]; total: number; page: number; pages: number } | null>(null);
   const [logFilter, setLogFilter] = useState("");
   const [reviewing, setReviewing] = useState<QueueItem | null>(null);
-  const [hidden, setHidden] = useState<{ items: HiddenItem[]; total: number } | null>(null);
+  const [hidden, setHidden] = useState<{ items: HiddenItem[]; total: number; page: number; pages: number } | null>(null);
+  const [hiddenShowAll, setHiddenShowAll] = useState(false);
   const [reason, setReason] = useState("");
   const [reviews, setReviews] = useState<{ id: string; author_name: string; rating: number; body: string; body_pt?: string; status: string }[]>([]);
   const loadReviews = useCallback(async () => {
@@ -167,7 +168,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
       // not sequential awaits.
       const [q, , st] = await Promise.all([
         call<Queue>("moderation", { page }),
-        call<{ items: HiddenItem[]; total: number }>("moderation", { action: "hidden", page: 1 })
+        call<{ items: HiddenItem[]; total: number; page: number; pages: number }>("moderation", { action: "hidden", page: 1 })
           .then(setHidden).catch(() => setHidden(null)),
         withStats && !moderatorOnly
           ? call<OverviewStats>("overview", {})
@@ -187,6 +188,14 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
     } catch { /* log is admin-only; moderator view simply omits it */ }
   }, [logFilter]);
   useEffect(() => { if (!moderatorOnly) void loadLog(1, ""); }, [moderatorOnly]); // eslint-disable-line
+
+  const loadHidden = async (page: number) => {
+    try {
+      setHidden(await call("moderation", { action: "hidden", page }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load hidden content.");
+    }
+  };
 
   const moderate = async (action: string, targetType: string, targetId: string) => {
     setBusy(true);
@@ -386,7 +395,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
       <div className="cm-card">
         <SectionHeader title={<>Hidden content{hidden ? <span className="cm-muted"> ({hidden.total})</span> : ""}</>} />
         {hidden && hidden.total === 0 && <EmptyState>Nothing hidden.</EmptyState>}
-        {hidden?.items.map((item) => (
+        {(hiddenShowAll ? hidden?.items : hidden?.items.slice(0, 5))?.map((item) => (
           <Row key={`${item.kind}:${item.id}`} title={item.title || "(untitled)"}
             badges={<><Badge variant="muted">{item.kind}</Badge>
               {item.category_label && <Badge variant="neutral">{item.category_label}</Badge>}
@@ -395,6 +404,22 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
             actions={<button type="button" className="cm-ghost" disabled={busy}
               onClick={() => void moderate("restore", item.kind, item.id)}>Restore</button>} />
         ))}
+        {hidden && !hiddenShowAll && hidden.items.length > 5 && (
+          <p className="cm-pager">
+            <button type="button" className="cm-ghost" onClick={() => setHiddenShowAll(true)}>
+              Show all ({hidden.total})
+            </button>
+          </p>
+        )}
+        {hidden && hiddenShowAll && hidden.pages > 1 && (
+          <p className="cm-pager">
+            <button type="button" className="cm-ghost" disabled={hidden.page <= 1}
+              onClick={() => void loadHidden(hidden.page - 1)} aria-label="Previous page">‹</button>
+            <span> Page {hidden.page} of {hidden.pages} </span>
+            <button type="button" className="cm-ghost" disabled={hidden.page >= hidden.pages}
+              onClick={() => void loadHidden(hidden.page + 1)} aria-label="Next page">›</button>
+          </p>
+        )}
       </div>
 
       {reviewing && (

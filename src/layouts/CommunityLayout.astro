@@ -941,7 +941,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   :global([data-wys]:not(.wys)) { display:block; padding:12px 14px; border-radius:12px; border:1px solid color-mix(in srgb,currentColor 20%,transparent); font-size:16px; line-height:1.55; min-height:48px; box-sizing:border-box; cursor:text; overflow-wrap:anywhere; white-space:pre-wrap; }
   :global([data-wys]:not(.wys):empty::before) { content:attr(data-placeholder); opacity:.5; }
   :global([data-wys]:not(.wys):focus-visible) { outline:2px solid color-mix(in srgb,currentColor 45%,transparent); outline-offset:1px; }
-  .cm--focus { padding-top: 28px; } .cm--focus .cm__grid { margin-top: 0; }
+  .cm--focus { padding-top: 28px; max-width: 1480px; } .cm--focus .cm__grid { margin-top: 0; }
   .cm { max-width: 1280px; margin: 0 auto; padding: 18px var(--gutter,20px) 96px; box-sizing: border-box; overflow-x: clip; } .cm img, .cm video, .cm iframe { max-width: 100%; } .cm table { max-width: 100%; }
   
   .cm__head{display:flex;align-items:center;gap:16px}
