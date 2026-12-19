@@ -3,7 +3,7 @@
 // timezone / list-grid toggle right. LT-06 (Stage 7): the community
 // rail renders in both views and both login states, same as feed —
 // grid is not a rail-less exception. Modal: cover, time, tz,
-// ADD TO CALENDAR, RSVP (our extra). Tier-gated at content level.
+// Add to calendar, RSVP (our extra). Tier-gated at content level.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
@@ -132,8 +132,8 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
           every width + this agenda below it (also when empty);
           list view shows the event cards. */}
       <section class="cal-agenda" aria-label={`Events in ${monthLabel}`}>
-        <h3>{monthLabel}</h3>
-        {monthEvents.length === 0 ? <p class="cm-empty">No events this month.</p> : monthEvents.map(({ e, i }) => (
+        <h3>Agenda</h3>
+        {monthEvents.length === 0 ? <p class="cm-empty">No events.</p> : monthEvents.map(({ e, i }) => (
           <button type="button" class="cal-agenda__item" data-event={e.id}>
             <span class="cal-agenda__when">{fmtDay(e.starts_at, e.timezone)} · {fmtTime(e.starts_at, e.timezone)}</span>
             <span class="cal-agenda__title">{e.title}{!unlocked[i] && <> 🔒</>}</span>
@@ -197,13 +197,13 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
       {unlocked[i] ? (
         <>
           <details class="add-cal">
-            <summary>ADD TO CALENDAR <span aria-hidden="true">⌄</span></summary>
+            <summary>Add to calendar <span aria-hidden="true">⌄</span></summary>
             <div class="add-cal__menu">
               <a href={links.google} target="_blank" rel="noreferrer">Google</a>
               <a href={links.ics} download={`${e.title}.ics`}>Apple</a>
               <a href={links.outlook} target="_blank" rel="noreferrer">Outlook</a>
               <a href={links.yahoo} target="_blank" rel="noreferrer">Yahoo</a>
-              <a href={links.ics} download={`${e.title}.ics`}>Other (.ics)</a>
+              <a href={links.ics} download={`${e.title}.ics`}>Other</a>
             </div>
           </details>
           <div class="event__actions" data-rsvp={e.id} data-capacity={e.capacity ?? ""} data-staff={isStaff ? "1" : ""}>

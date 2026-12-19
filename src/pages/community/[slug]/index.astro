@@ -185,15 +185,15 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
       </button>
       {composerGate === "level" && viewerLevel && (
         <GateModal id="gate-level" title={`Posting unlocks at Level ${postMin}`}
-          body={`You need ${levelTarget} points to post in this community. Help people out in the comments. When they like your comment, you'll get a point. ${levelTarget} points unlocks posts.`}
+          body={`Earn ${levelTarget} points to post. Comment likes give points.`}
           progress={{ value: viewerLevel.points, max: levelTarget,
             text: `Level ${viewerLevel.level} · ${viewerLevel.points} of ${levelTarget} points — ${pointsToLevel(viewerLevel.points, postMin, levelConfig)} to go` }}
-          ctaLabel="Check level on leaderboards" ctaHref={`${COMMUNITY_PATH}/leaderboard`}
-          secondaryLabel="Or upgrade to post now" secondaryHref={`${COMMUNITY_PATH}/plans`} />
+          ctaLabel="Leaderboard" ctaHref={`${COMMUNITY_PATH}/leaderboard`}
+          secondaryLabel="Upgrade to post" secondaryHref={`${COMMUNITY_PATH}/plans`} />
       )}
       {composerGate === "grace" && (
         <GateModal id="gate-grace" title="Your plan ended"
-          body="You are in a read-only grace period: you can keep reading for 3 days. Renew your plan to post and comment again."
+          body="Read-only for 3 days. Renew to post and comment."
           ctaLabel="Renew plan" ctaHref={ctx.tier === "premium" || ctx.tier === "vip" ? checkoutPath(ctx.tier) : `${COMMUNITY_PATH}/plans`} />
       )}
       {composerGate === "join" && (
@@ -221,7 +221,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
             <input name="title" required maxlength="200" placeholder="Title" aria-label="Post title" autocomplete="off" />
             <span class="composer__title-count" id="composer-title-count" aria-hidden="true" hidden></span>
           </div>
-          <div class="composer__editor" data-wys data-name="content" data-surface="composer" data-content-id="new" data-hint data-label="Write a post" data-placeholder="Write something… type / to add media, video, link"></div>
+          <div class="composer__editor" data-wys data-name="content" data-surface="composer" data-content-id="new" data-hint data-label="Write a post" data-placeholder="Write something…"></div>
           <span class="form-note" role="alert" hidden></span>
           <div class="composer__row">
             <label class="composer__cat">Category
@@ -243,7 +243,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
             </label>
             {canRoleNumber(user.role, "broadcast", { isOwner: viewerIsOwner }) && (
               <label class="composer__broadcast">
-                <input type="checkbox" name="email_members" /> Email members (announcement)
+                <input type="checkbox" name="email_members" /> Email members
               </label>
             )}
             <button type="button" id="composer-attach" class="composer__image" aria-label="Attach media">▣ Attach</button>
@@ -277,16 +277,16 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
     <details class="sort-menu">
       <summary aria-label="Sort posts" title="Sort"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></summary>
       <nav class="sort" aria-label="Sort posts">
-      <a href={feedHref({ sort: "default" })} class:list={[{ "is-active": sort === "default" }]}>Default · pinned first</a>
+      <a href={feedHref({ sort: "default" })} class:list={[{ "is-active": sort === "default" }]}>Default</a>
       <a href={feedHref({ sort: "new" })} class:list={[{ "is-active": sort === "new" }]}>New</a>
-      <a href={feedHref({ sort: "top" })} class:list={[{ "is-active": sort === "top" }]}>Top · most liked</a>
+      <a href={feedHref({ sort: "top" })} class:list={[{ "is-active": sort === "top" }]}>Top</a>
       </nav>
     </details>
   </div>
   <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={staff} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={viewerIsOwner} mentionNames={feedMentionNames} levelConfig={levelConfig} />)}</div>
   {privateGate ? (
     <p class="cm-empty">This community is private. {user ? <a href={`${COMMUNITY_PATH}/join`} data-astro-reload>Join</a> : <a href={`${COMMUNITY_PATH}/sign-in`} data-astro-reload>Sign in</a>} to see inside.</p>
-  ) : feed.posts.length === 0 && <p class="cm-empty">{q ? `No posts match “${q}”.` : "No posts yet — write the first one above."}</p>}
+  ) : feed.posts.length === 0 && <p class="cm-empty">{q ? `No posts match “${q}”.` : "No posts yet."}</p>}
   {feed.total > 0 && (
     <nav class="pager" aria-label="Feed pages">
       {page > 1 ? <a class="pager__prev" href={pageHref(page - 1)}>Previous</a> : <span class="pager__off pager__prev">Previous</span>}
@@ -297,7 +297,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
         </>
       ))}
       {page < pages ? <a class="pager__next" href={pageHref(page + 1)}>Next</a> : <span class="pager__off pager__next">Next</span>}
-      <span class="pager__range">Showing {rangeFrom}–{rangeTo}{feed.hasMore ? " of more" : ""}</span>
+      <span class="pager__range">{rangeFrom}–{rangeTo}{feed.hasMore ? "+" : ""}</span>
     </nav>
   )}
   {user && authors.map((post) => {
@@ -568,12 +568,10 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
     const out = res.data ?? {};
     if (res.ok && out.broadcast === -1) {
       note.hidden = false;
-      note.textContent = "Posted. Announcement email skipped: broadcast frequency limit reached.";
+      note.textContent = "Posted. Announcement email skipped.";
     } else if (res.ok && (typeof out.broadcast === "number" || out.broadcast_queued)) {
       note.hidden = false;
-      note.textContent = typeof out.broadcast === "number"
-        ? `Posted. Announcement email queued for ${out.broadcast} members.`
-        : "Posted. Announcement email queued.";
+      note.textContent = "Posted. Announcement emailed.";
     }
     const filterCategory = new URLSearchParams(location.search).get("category");
     if (res.ok && out.status === "published" && out.id && filterCategory

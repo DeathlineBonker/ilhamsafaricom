@@ -113,22 +113,22 @@ export interface SlashCommand {
 }
 
 export const SLASH_COMMANDS: SlashCommand[] = [
-  { id: "media", label: "Media", hint: "Upload image, audio or PDF", icon: "▣", group: "Insert", keywords: ["gambar", "foto", "picture", "upload", "photo", "image", "audio", "pdf", "file", "lampiran", "attach"] },
-  { id: "video", label: "Video", hint: "Embed YouTube, Vimeo or Loom", icon: "▶", group: "Insert", keywords: ["video", "yt", "youtube", "vimeo", "loom", "embed"] },
-  { id: "link", label: "Link", hint: "Add a link", icon: "↗", group: "Insert", keywords: ["tautan", "url", "href"] },
-  { id: "mention", label: "Mention member", hint: "Mention a member with @", icon: "@", group: "Insert", keywords: ["member", "anggota", "sebut", "tag"] },
-  { id: "bold", label: "Bold", hint: "Make text bold", icon: "B", group: "Format", keywords: ["tebal", "strong"] },
-  { id: "italic", label: "Italic", hint: "Make text italic", icon: "I", group: "Format", keywords: ["miring", "em"] },
-  { id: "code", label: "Code", hint: "Inline code", icon: "</>", group: "Format", keywords: ["kode", "monospace", "inline"] },
-  { id: "bullet", label: "Bullet list", hint: "Start a bullet list", icon: "•", group: "Blocks", keywords: ["daftar", "list", "titik", "ul"] },
-  { id: "numbered", label: "Numbered list", hint: "Start a numbered list", icon: "1.", group: "Blocks", keywords: ["daftar", "angka", "ordered", "ol"] },
-  { id: "quote", label: "Quote", hint: "Quote text", icon: "❝", group: "Blocks", keywords: ["kutipan", "blockquote"] },
-  { id: "heading2", label: "Heading 2", hint: "Section heading", icon: "H2", group: "Blocks", keywords: ["judul", "h2", "heading"], rich: true },
-  { id: "heading3", label: "Heading 3", hint: "Sub-heading", icon: "H3", group: "Blocks", keywords: ["judul", "h3", "heading"], rich: true },
-  { id: "codeBlock", label: "Code block", hint: "Block of code", icon: "{ }", group: "Blocks", keywords: ["kode", "blok", "pre"], rich: true },
-  { id: "divider", label: "Divider", hint: "Horizontal line", icon: "—", group: "Blocks", keywords: ["garis", "pemisah", "hr", "line"], rich: true },
-  { id: "task", label: "Checklist", hint: "Task list with checkboxes", icon: "☑", group: "Blocks", keywords: ["checklist", "task", "todo", "centang", "tugas"], rich: true, lessonOnly: true },
-  { id: "table", label: "Table", hint: "3 × 3 table with header row", icon: "▦", group: "Blocks", keywords: ["tabel", "table", "grid", "kolom"], rich: true, lessonOnly: true },
+  { id: "media", label: "Media", hint: "Image, audio, PDF", icon: "▣", group: "Insert", keywords: ["gambar", "foto", "picture", "upload", "photo", "image", "audio", "pdf", "file", "lampiran", "attach"] },
+  { id: "video", label: "Video", hint: "YouTube, Vimeo, Loom", icon: "▶", group: "Insert", keywords: ["video", "yt", "youtube", "vimeo", "loom", "embed"] },
+  { id: "link", label: "Link", hint: "", icon: "↗", group: "Insert", keywords: ["tautan", "url", "href"] },
+  { id: "mention", label: "Mention member", hint: "", icon: "@", group: "Insert", keywords: ["member", "anggota", "sebut", "tag"] },
+  { id: "bold", label: "Bold", hint: "", icon: "B", group: "Format", keywords: ["tebal", "strong"] },
+  { id: "italic", label: "Italic", hint: "", icon: "I", group: "Format", keywords: ["miring", "em"] },
+  { id: "code", label: "Code", hint: "", icon: "</>", group: "Format", keywords: ["kode", "monospace", "inline"] },
+  { id: "bullet", label: "Bullet list", hint: "", icon: "•", group: "Blocks", keywords: ["daftar", "list", "titik", "ul"] },
+  { id: "numbered", label: "Numbered list", hint: "", icon: "1.", group: "Blocks", keywords: ["daftar", "angka", "ordered", "ol"] },
+  { id: "quote", label: "Quote", hint: "", icon: "❝", group: "Blocks", keywords: ["kutipan", "blockquote"] },
+  { id: "heading2", label: "Heading 2", hint: "", icon: "H2", group: "Blocks", keywords: ["judul", "h2", "heading"], rich: true },
+  { id: "heading3", label: "Heading 3", hint: "", icon: "H3", group: "Blocks", keywords: ["judul", "h3", "heading"], rich: true },
+  { id: "codeBlock", label: "Code block", hint: "", icon: "{ }", group: "Blocks", keywords: ["kode", "blok", "pre"], rich: true },
+  { id: "divider", label: "Divider", hint: "", icon: "—", group: "Blocks", keywords: ["garis", "pemisah", "hr", "line"], rich: true },
+  { id: "task", label: "Checklist", hint: "Checkboxes", icon: "☑", group: "Blocks", keywords: ["checklist", "task", "todo", "centang", "tugas"], rich: true, lessonOnly: true },
+  { id: "table", label: "Table", hint: "3 × 3", icon: "▦", group: "Blocks", keywords: ["tabel", "table", "grid", "kolom"], rich: true, lessonOnly: true },
 ];
 
 /** Pure: slash menu filtering. Prefix matches rank before substring
@@ -558,7 +558,7 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
   bar.className = "wys__bar";
   const hint = document.createElement("p");
   hint.className = "wys__hint";
-  hint.textContent = "Type / to add media, video or link · @ to mention a member";
+  hint.textContent = "/ media · @ mention";
   if (root.dataset.hint !== undefined) bar.appendChild(hint);
   else hint.remove();
   const live = document.createElement("span");

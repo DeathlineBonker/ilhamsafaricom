@@ -12,8 +12,12 @@ describe("tahap2 feed composer modal 1:1 Skool", () => {
     // Editor refine R2 (ED-02): the 4 media buttons are gone; "/" is
     // the insert door, with one "+" button inside the editor.
     expect(feed).not.toContain("data-media=");
-    expect(feed).toContain("type / to add media, video, link");
+    // Placeholder contract: present and non-empty; the "/" insert door
+    // and its hint live in the editor, not in the placeholder text.
+    const placeholder = feed.match(/data-placeholder="([^"]+)"/)?.[1] ?? "";
+    expect(placeholder.length).toBeGreaterThan(0);
     expect(feed).toContain("composer-attach");
+    expect(src("plugins/community/src/wysiwyg.ts")).toContain("/ media");
     expect(feed).toContain("Select a category");
     expect(feed).not.toContain("Audience");
     expect(feed).not.toContain("Welcome in!");
@@ -26,12 +30,17 @@ describe("tahap2 feed composer modal 1:1 Skool", () => {
     expect(ok.category_slug).toBe("wins");
     expect("gate_tier" in ok).toBe(false);
   });
-  test("pin max 3, sort labels clear, pager human", () => {
+  test("pin max 3, sort options ordered, pager range", () => {
     expect(src("plugins/community/src/feed.ts")).toContain("You can pin up to 3 posts");
     const feed = src("src/pages/community/[slug]/index.astro");
-    expect(feed).toContain("Default · pinned first");
-    expect(feed).toContain("Top · most liked");
-    expect(feed).toContain("Showing {rangeFrom}");
+    // Sort behaviour: three options in order, each marking itself
+    // active when chosen — labels are free to change.
+    const sorts = [...feed.matchAll(/feedHref\(\{ sort: "(\w+)" \}\)[^>]*"is-active": sort === "(\w+)"/g)]
+      .map((m) => [m[1], m[2]]);
+    expect(sorts).toEqual([["default", "default"], ["new", "new"], ["top", "top"]]);
+    // Pager shows the range variables and a hasMore marker, no prose.
+    expect(feed).toMatch(/\{rangeFrom\}–\{rangeTo\}\{feed\.hasMore/);
+    expect(feed).not.toContain("Showing {rangeFrom}");
   });
   test("visitor gets no post menu/report or author dialog", () => {
     expect(src("src/components/community/PostCard.astro")).toContain("{viewerId && (");
