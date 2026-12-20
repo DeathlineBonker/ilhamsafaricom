@@ -1,6 +1,9 @@
 import type { SiteSettings } from "emdash";
+import { siteConfig } from "../../site.config";
 
-const DEFAULT_SITE_TITLE = "My Site";
+// Defaults come from site.config.ts; EmDash site settings (runtime
+// DB) win whenever they carry a value.
+const DEFAULT_SITE_TITLE = siteConfig.siteName;
 const DEFAULT_TITLE_SEPARATOR = "—";
 
 /**
@@ -10,7 +13,7 @@ const DEFAULT_TITLE_SEPARATOR = "—";
 export function resolveSiteIdentity(settings: Partial<SiteSettings> | undefined) {
 	return {
 		siteTitle: settings?.title?.trim() || DEFAULT_SITE_TITLE,
-		siteTagline: settings?.tagline?.trim() ?? "",
+		siteTagline: settings?.tagline?.trim() ?? siteConfig.tagline.en,
 		siteLogo: settings?.logo?.url ? settings.logo : null,
 		titleSeparator: settings?.seo?.titleSeparator?.trim() || DEFAULT_TITLE_SEPARATOR,
 	};

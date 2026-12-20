@@ -1,4 +1,5 @@
 import { definePlugin } from "emdash";
+import { siteConfig } from "../../../site.config";
 import { ADMIN_PAGES, PLUGIN_ID, PLUGIN_VERSION, SETTINGS_KEYS, SETTINGS_SCHEMA } from "./constants";
 import { sendViaMailketing } from "./mailer";
 
@@ -36,7 +37,7 @@ export function createPlugin() {
             (await ctx.settings?.get?.(SETTINGS_KEYS.fromEmail)) || "";
           const defaultName =
             (await ctx.settings?.get?.(SETTINGS_KEYS.fromName)) ||
-            "Ilham Safari";
+            siteConfig.mailFromName;
 
           const fetchFn = ctx.http ? (url: string | URL | Request, init?: RequestInit) => ctx.http.fetch(url, init) : fetch;
 

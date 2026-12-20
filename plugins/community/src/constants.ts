@@ -1,3 +1,5 @@
+import { siteConfig } from "../../../site.config";
+
 // Plain shared values only; plugin.ts runs in the Worker and never imports index.ts.
 // Slice 1 (entry & identity): one community, slug locked at setup, English only.
 export const PLUGIN_ID = "community";
@@ -18,11 +20,14 @@ export const QUESTS_ROUTE = "quests";
 export const RESOURCES_ROUTE = "resources";
 // Setup once (Skool pattern): the slug is fixed here and seeded once. No rename UI,
 // no old-slug redirects. Name and description stay editable in the dashboard.
-export const COMMUNITY_ID = "sdq";
-export const COMMUNITY_SLUG = "sdq";
-export const COMMUNITY_NAME = "Self Dev Quest";
-export const COMMUNITY_DESCRIPTION =
-  "A community for people building a normal, capable life: clear mind, honest work, steady growth.";
+// Identity values live in site.config.ts (one owner); these are
+// re-exports so existing importers keep one door. The DB community
+// row (Manage name/description) wins at runtime where surfaces read
+// it; config is the default/seed.
+export const COMMUNITY_ID = siteConfig.community.id;
+export const COMMUNITY_SLUG = siteConfig.community.slug;
+export const COMMUNITY_NAME = siteConfig.community.name;
+export const COMMUNITY_DESCRIPTION = siteConfig.community.description;
 export const COMMUNITY_PATH = `/community/${COMMUNITY_SLUG}`;
 // Gate Stage 4: canonical classroom URLs (copy-link + prev/next + mentions
 // later all build from these, never hand-assembled strings).

@@ -5,6 +5,7 @@
 // authorization is enforced server-side in payment's desk door.
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Eye, MoreHorizontal } from "lucide-react";
+import { siteConfig } from "../../../site.config";
 import { formatIdr } from "../../../src/lib/format";
 import { Badge } from "../../../src/components/ui/badge";
 import { Button } from "../../../src/components/ui/button";
@@ -582,7 +583,7 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
             {field("Account number", "bankAccountNumber")}
             {field("Account holder name", "bankAccountName")}
             {field("Alert emails (comma separated)", "alertEmails", "owner@example.com, team@example.com")}
-            {field("Site origin (email links)", "siteOrigin", "https://ilhamsafari.com")}
+            {field("Site origin (email links)", "siteOrigin", `https://${siteConfig.domain}`)}
             {field("Moota API URL", "apiBase", "https://app.moota.co/api/v2")}
             {secretField("Moota access token", "apiToken")}
             {secretField("Moota webhook secret", "webhookSecret")}

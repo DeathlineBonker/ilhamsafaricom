@@ -1,5 +1,6 @@
 // @ts-ignore bun:test types are not in this project's tsconfig
 import { describe, expect, test } from "bun:test";
+import { siteConfig } from "../../../site.config";
 import { addToCalendarLinks, eventInputSchema, monthCells, validEventTimes } from "../src/rules";
 
 describe("monthCells", () => {
@@ -45,7 +46,8 @@ describe("addToCalendarLinks", () => {
   });
   test("ics escapes commas/semicolons and carries uid", () => {
     const ics = decodeURIComponent(links.ics.split(",").slice(1).join(","));
-    expect(ics).toContain("UID:ev1@ilhamsafari.com");
+    expect(ics).toContain(`UID:ev1@${siteConfig.domain}`);
+    expect(ics).toContain(`PRODID:-//${siteConfig.community.name}//Calendar//EN`);
     expect(ics).toContain("SUMMARY:Live\\, Q&A\\; weekly");
     expect(ics).toContain("DTSTART:20261220T100000Z");
   });

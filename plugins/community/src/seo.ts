@@ -1,3 +1,5 @@
+import { siteConfig } from "../../../site.config";
+
 // Slice 8: visibility-driven SEO decisions, pure + tested.
 // Visibility switch timing: origin checks visibility on every request
 // (immediate), but shared caches may serve the previous public copy
@@ -182,9 +184,9 @@ export function llmsTxt(
   posts: { title: string; url: string }[] = [],
 ): string {
   const lines = [
-    "# Ilham Safari",
+    `# ${siteConfig.siteName}`,
     "",
-    "> Websites and systems for human and AI collaboration.",
+    `> ${siteConfig.tagline.en}`,
     "",
     "## Site",
     "",

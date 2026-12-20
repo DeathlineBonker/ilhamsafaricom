@@ -1,3 +1,5 @@
+import { siteConfig } from "../../../site.config";
+
 export const PLUGIN_ID = "mailketing";
 export const PLUGIN_VERSION = "0.1.0";
 export const MAILKETING_API_URL = "https://api.mailketing.co.id/api/v2/send";
@@ -18,13 +20,13 @@ export const SETTINGS_SCHEMA = {
     type: "email" as const,
     label: "From email",
     description: "Default sender email. The domain must be verified in Mailketing.",
-    placeholder: "noreply@ilhamsafari.com",
+    placeholder: siteConfig.mailFromEmail,
   },
   fromName: {
     type: "string" as const,
     label: "From name",
     description: "Default sender display name.",
-    default: "Ilham Safari",
+    default: siteConfig.mailFromName,
   },
 };
 export const SETTINGS_KEYS = {

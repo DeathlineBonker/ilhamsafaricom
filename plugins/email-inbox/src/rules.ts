@@ -131,7 +131,7 @@ export const deleteInputSchema = z.object({
 
 /**
  * Extracts alias and domain from an email address or header.
- * E.g., "Ilham Safari <ham01@ilhamsafari.com>" -> alias "ham01", domain "ilhamsafari.com", clean "ham01@ilhamsafari.com".
+ * E.g., "Site Owner <ham01@example.com>" -> alias "ham01", domain "example.com", clean "ham01@example.com".
  */
 export function extractAliasAndDomain(address: string): {
   alias: string;

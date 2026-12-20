@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { sanitizeHtml } from "./rules";
 
-// Reader theme (Ilham Safari brand: Archival Warm Paper). Kept local so the
+// Reader theme (site brand: Archival Warm Paper). Kept local so the
 // plugin does not depend on a site brand module (orchestra imported it from
 // ../../../brand/branding-runtime, which this repo does not have).
 const EMAIL_THEMES = {

@@ -1,4 +1,4 @@
-// SSO bridge to the MCP platform (mcp.ilhamsafari.com).
+// SSO bridge to the MCP platform (siteConfig.mcpUrl).
 //
 // The MCP worker's /auth/login sends the browser here. If the visitor is
 // signed in to this site (EmDash, e.g. with Google), we mint a one-time
@@ -14,6 +14,7 @@
 // (DeathlineBonker/orchestra src/pages/sso/[app].ts), without the old
 // entitlements lookup: the MCP worker only reads userId, email and role.
 import type { APIRoute } from "astro";
+import { siteConfig } from "../../../site.config";
 import { COMMUNITY_PATH } from "../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../plugins/community/src/capability";
 
@@ -24,7 +25,10 @@ export const prerender = false;
 // pages and sends the browser back here. Keep the name in sync there.
 const MCP_SSO_RETURN_COOKIE = "mcp_sso_return";
 
-const MCP_CALLBACK_URL = "https://mcp.ilhamsafari.com/auth/callback";
+// Empty mcpUrl in site.config = SSO disabled, 404 clean (below).
+const MCP_CALLBACK_URL = siteConfig.mcpUrl
+  ? `${siteConfig.mcpUrl.replace(/\/$/, "")}/auth/callback`
+  : "";
 const TICKET_TTL_SECONDS = 60;
 const RETURN_COOKIE_MAX_AGE_SECONDS = 10 * 60;
 
@@ -57,7 +61,7 @@ function redirectWithReturnCookie(request: Request): Response {
 }
 
 export const GET: APIRoute = async ({ params, locals, request, redirect }) => {
-  if (params.app !== "mcp") {
+  if (params.app !== "mcp" || !MCP_CALLBACK_URL) {
     return new Response("Unknown SSO application", { status: 404 });
   }
 

@@ -14,6 +14,7 @@ import { createPublicPageContext } from "emdash/page";
 import { Font } from "astro:assets";
 import { ClientRouter } from "astro:transitions";
 import { localizePath } from "../utils/locale";
+import { siteConfig } from "../../site.config";
 import { resolveSiteIdentity } from "../utils/site";
 import LocaleSwitch from "../components/LocaleSwitch.astro";
 import NavMenuItem from "../components/NavMenuItem.astro";
@@ -122,7 +123,7 @@ const toolsLinks = (footerCompanyResult.data?.items ?? []).filter((item) =>
 );
 
 const isId=currentLocale==="id";
-const ui=isId?{site:"Situs",community:"Komunitas",door:"Self Dev Quest",account:"Akun",tools:"Alat",social:"Media sosial",search:"Cari...",searchBtn:"Cari",searchLabel:"Cari di situs",signout:"Keluar",signoutFail:"Keluar gagal — kamu mungkin masih masuk. Coba lagi.",terms:"Ketentuan",privacy:"Privasi",skip:"Lewati ke konten",menu:"Menu",theme:"Tema",toDark:"Mode gelap"}:{site:"Site",community:"Community",door:"Self Dev Quest",account:"Account",tools:"Tools",social:"Social media",search:"Search...",searchBtn:"Search",searchLabel:"Search the site",signout:"Sign out",signoutFail:"Sign out failed — you may still be signed in. Try again.",terms:"Terms",privacy:"Privacy",skip:"Skip to content",menu:"Menu",theme:"Theme",toDark:"Switch to dark mode"};
+const ui=isId?{site:"Situs",community:"Komunitas",door:siteConfig.community.name,account:"Akun",tools:"Alat",social:"Media sosial",search:"Cari...",searchBtn:"Cari",searchLabel:"Cari di situs",signout:"Keluar",signoutFail:"Keluar gagal — kamu mungkin masih masuk. Coba lagi.",terms:"Ketentuan",privacy:"Privasi",skip:"Lewati ke konten",menu:"Menu",theme:"Tema",toDark:"Mode gelap"}:{site:"Site",community:"Community",door:siteConfig.community.name,account:"Account",tools:"Tools",social:"Social media",search:"Search...",searchBtn:"Search",searchLabel:"Search the site",signout:"Sign out",signoutFail:"Sign out failed — you may still be signed in. Try again.",terms:"Terms",privacy:"Privacy",skip:"Skip to content",menu:"Menu",theme:"Theme",toDark:"Switch to dark mode"};
 // Footer order: Site first, then Services/Support, Community last (below).
 const footerColumns = [footerCompanyResult, footerProductResult, footerSupportResult]
 	.map((result) => ({
@@ -420,7 +421,7 @@ const wordmarkLength = [...siteTitle].length;
 								)
 							}
 						</a>
-						{siteTagline && <p class="footer__tagline">{isId ? "Website dan sistem untuk kolaborasi manusia dan AI" : siteTagline}</p>}
+						{siteTagline && <p class="footer__tagline">{isId ? siteConfig.tagline.id : siteTagline}</p>}
 					</div>
 					{
 						footerColumns.map((column) => (
@@ -449,7 +450,7 @@ const wordmarkLength = [...siteTitle].length;
 					</div>
 				</div>
 				<div class="footer__legal">
-					<p>&copy; {year} PT. ILHAM POLYMATH ORCHESTRA</p>
+					<p>&copy; {year} {siteConfig.legalName}</p>
 					<p class="footer__terms"><a href={localizePath("/terms", currentLocale)}>{ui.terms}</a> · <a href={localizePath("/privacy", currentLocale)}>{ui.privacy}</a> · <a href="/_emdash/admin" data-astro-reload>Admin</a></p>
 					<SocialLinks />
 				</div>

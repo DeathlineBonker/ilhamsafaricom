@@ -10,6 +10,7 @@ import BackButton from "./BackButton.astro";
 // EmDash door byte-identical (email asks BOTH EmDash endpoints).
 // A `notice` turns the card into a plain message (join confirmation,
 // suspended, paused) with no auth form.
+import { siteConfig } from "../../../site.config";
 import { COMMUNITY_PATH } from "../../../plugins/community/src/constants";
 interface Props {
   community: Community; heading?: string; notice?: string;
@@ -18,8 +19,8 @@ interface Props {
 const { community, heading = "Sign in", notice, memberAuth = false, turnstileSiteKey = null } = Astro.props;
 const callbackURL = `${COMMUNITY_PATH}/sign-in`;
 ---
-<Base title={`${heading} | ilhamsafari.com`} chrome={false}>
-  <p class="auth__back"><BackButton href="/" label="Back to ilhamsafari.com" /></p>
+<Base title={`${heading} | ${siteConfig.domain}`} chrome={false}>
+  <p class="auth__back"><BackButton href="/" label={`Back to ${siteConfig.domain}`} /></p>
   <section class="auth">
     <div class="auth__card">
       {community.cover_url && <img class="auth__cover" src={community.cover_url} alt="" width="800" height="450" />}

@@ -1,0 +1,86 @@
+// THE one identity config for a copy of this system (portable phase B).
+// A client copy changes identity HERE only. Runtime data still wins
+// where it exists: EmDash site settings (title/tagline/logo) and the
+// community name/description edited in Manage override these values;
+// this file is the default/seed those surfaces fall back to.
+// The community slug is a system identity (URLs, cookies, tokens,
+// database ids): changing it is a migration, not a rename.
+export interface SiteSocialLink {
+  platform: string;
+  label: string;
+  url: string;
+  icon: string;
+}
+
+export const siteConfig = {
+  siteName: "Ilham Safari",
+  legalName: "PT. ILHAM POLYMATH ORCHESTRA",
+  domain: "ilhamsafari.com",
+  tagline: {
+    en: "Websites and systems for human and AI collaboration.",
+    id: "Website dan sistem untuk kolaborasi manusia dan AI",
+  },
+  contactEmail: "hello@ilhamsafari.com",
+  mailFromName: "Ilham Safari",
+  mailFromEmail: "noreply@ilhamsafari.com",
+  community: {
+    id: "sdq",
+    slug: "sdq",
+    name: "Self Dev Quest",
+    description:
+      "A community for people building a normal, capable life: clear mind, honest work, steady growth.",
+  },
+  socialLinks: [
+    {
+      platform: "facebook",
+      label: "Facebook",
+      url: "https://www.facebook.com/ilhamsafaricom/",
+      icon: "ph:facebook-logo",
+    },
+    {
+      platform: "instagram",
+      label: "Instagram",
+      url: "https://www.instagram.com/sdq.is",
+      icon: "ph:instagram-logo",
+    },
+    {
+      platform: "threads",
+      label: "Threads",
+      url: "https://www.threads.net/@sdq.is",
+      icon: "ph:threads-logo",
+    },
+    {
+      platform: "linkedin",
+      label: "LinkedIn",
+      url: "https://www.linkedin.com/in/ilham-safari/",
+      icon: "ph:linkedin-logo",
+    },
+    {
+      platform: "pinterest",
+      label: "Pinterest",
+      url: "https://www.pinterest.com/ilhamsafaricom",
+      icon: "ph:pinterest-logo",
+    },
+    {
+      platform: "youtube",
+      label: "YouTube",
+      url: "https://www.youtube.com/@m.ilhamsafari",
+      icon: "ph:youtube-logo",
+    },
+    {
+      platform: "tiktok",
+      label: "TikTok",
+      url: "https://www.tiktok.com/@ilhamsafari.com",
+      icon: "ph:tiktok-logo",
+    },
+    {
+      platform: "telegram-channel",
+      label: "Telegram Channel",
+      url: "https://t.me/ilhamsafarichannel",
+      icon: "ph:telegram-logo",
+    },
+  ] as SiteSocialLink[],
+  // MCP platform origin for the SSO bridge; empty string disables
+  // SSO cleanly (the /sso route answers 404).
+  mcpUrl: "https://mcp.ilhamsafari.com",
+};

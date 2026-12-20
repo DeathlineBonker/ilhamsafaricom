@@ -8,7 +8,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { canModerateCategory, canSetGate, canViewGates, capabilitiesFor, isAdminActor, isModeratorActor, isStaffActor } from "../src/admin-team";
-import { adminRoleSql, staffRoleSql, tierRank } from "../src/constants";
+import { siteConfig } from "../../../site.config";
+import { COMMUNITY_NAME, COMMUNITY_SLUG, adminRoleSql, staffRoleSql, tierRank } from "../src/constants";
 import { formatIdr } from "../../../src/lib/format";
 import { eventInputSchema, isSafeUrl } from "../src/rules";
 
@@ -27,6 +28,14 @@ const files = walk(SRC).map((p) => ({
   text: readFileSync(p, "utf8"),
 }));
 const SITE = new URL("../../../src/", import.meta.url).pathname;
+const PLUGINS = new URL("../../", import.meta.url).pathname;
+const pluginSrcFiles = readdirSync(PLUGINS)
+  .flatMap((name) => {
+    try { return walk(join(PLUGINS, name, "src")).map((p) => ({
+      rel: `plugins/${name}/src/${relative(join(PLUGINS, name, "src"), p)}`,
+      text: readFileSync(p, "utf8"),
+    })); } catch { return []; }
+  });
 const siteFiles = walk(SITE).map((p) => ({
   rel: relative(SITE, p),
   text: readFileSync(p, "utf8"),
@@ -152,6 +161,25 @@ describe("inconsistency contract (C2/C3)", () => {
     expect([tierRank("standard"), tierRank("premium"), tierRank("vip"), tierRank("free")])
       .toEqual([0, 1, 2, 0]);
     expect(formatIdr(150123.6)).toBe("Rp150.124");
+  });
+
+  test("identity lives only in site.config.ts (portable phase B)", () => {
+    // One identity owner: site.config.ts (+ seed content and
+    // wrangler/workflow deployment values, outside src). No site or
+    // plugin source may hardcode the copy owner's name, domain,
+    // community name, legal name, or contact/social handles.
+    // Runtime DB values (site settings, Manage community name) win
+    // over config where surfaces read them; config is default/seed.
+    const pat = /ilhamsafari|ilham safari|self dev quest|ilham polymath|sdq\.is/i;
+    const offenders = [
+      ...pluginSrcFiles.filter((f) => pat.test(f.text)).map((f) => f.rel),
+      ...siteFiles.filter((f) => pat.test(f.text)).map((f) => `src/${f.rel}`),
+    ];
+    expect(offenders).toEqual([]);
+    // Constants re-export config; slug stays the system identity.
+    expect(COMMUNITY_NAME).toBe(siteConfig.community.name);
+    expect(COMMUNITY_SLUG).toBe(siteConfig.community.slug);
+    expect(COMMUNITY_SLUG).toBe("sdq");
   });
 
   test("capability truth: owner sets gates, staff only views", () => {

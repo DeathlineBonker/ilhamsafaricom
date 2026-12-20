@@ -1,4 +1,5 @@
 import type { APIRoute } from "astro";
+import { siteConfig } from "../../../site.config";
 import {
   sendSiteEmail,
   SiteEmailNotConfiguredError,
@@ -12,7 +13,7 @@ import { apiFail, apiOk, csrfGuard } from "../../lib/api";
 // when locals carry it, declared direct fallback for anonymous
 // visitors). Sender address goes in the body because Mailketing has
 // no reply-to field.
-const CONTACT_INBOX = "hello@ilhamsafari.com";
+const CONTACT_INBOX = siteConfig.contactEmail;
 export const prerender = false;
 
 const fail = (message: string, status: number) => apiFail(message, status);

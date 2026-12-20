@@ -503,11 +503,12 @@ export async function handleManageRoute(
         if (!existing?.email) throw new Error("Only email invites can be resent");
         if (existing.status !== "active") throw new Error("This invite is no longer active");
         const link = url(`${COMMUNITY_PATH}/join?invite=${existing.code}`);
+        const brand = await (await emailModule()).communityBrandName();
         const queued = await (await emailModule()).enqueueManageEmail({
           to: existing.email, userId: `invite:${existing.id}`, kind: "invite",
-          subject: "You're invited to Self Dev Quest",
-          heading: "You're invited to Self Dev Quest",
-          body: "You have been invited to join Self Dev Quest.",
+          subject: `You're invited to ${brand}`,
+          heading: `You're invited to ${brand}`,
+          body: `You have been invited to join ${brand}.`,
           ctaLabel: "Join now", ctaPath: emailPath(link),
           // Resend is intentional: a fresh dedupe key per resend.
           dedupeKey: `invite-resend:${existing.id}:${Date.now()}`,
@@ -530,11 +531,12 @@ export async function handleManageRoute(
         if (i.action === "email" && i.email) {
           try {
             const link = url(`${COMMUNITY_PATH}/join?invite=${created.code}`);
+            const brand = await (await emailModule()).communityBrandName();
             const queued = await (await emailModule()).enqueueManageEmail({
               to: i.email, userId: `invite:${created.id}`, kind: "invite",
-              subject: "You're invited to Self Dev Quest",
-              heading: "You're invited to Self Dev Quest",
-              body: "You have been invited to join Self Dev Quest.",
+              subject: `You're invited to ${brand}`,
+              heading: `You're invited to ${brand}`,
+              body: `You have been invited to join ${brand}.`,
               ctaLabel: "Join now", ctaPath: emailPath(link),
               dedupeKey: `invite:${created.id}`, origin: emailOrigin(link),
             });

@@ -18,9 +18,9 @@
  * Secrets come from env only, names only in repo:
  *   MEMBER_AUTH_ENABLED          "1" turns the route on; anything else = 404
  *   BETTER_AUTH_SECRET           >= 32 chars (Worker secret)
- *   BETTER_AUTH_URL              canonical origin per environment, e.g.
- *                                https://dev.ilhamsafari.com (staging) /
- *                                https://ilhamsafari.com (production)
+ *   BETTER_AUTH_URL              canonical origin per environment
+ *                                (staging / production hostnames are
+ *                                declared in wrangler.jsonc)
  *   EMDASH_OAUTH_GOOGLE_CLIENT_ID/SECRET
  *                                the one Google OAuth client per
  *                                environment, both doors (Henry
@@ -36,6 +36,7 @@
  */
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { captcha, magicLink } from "better-auth/plugins";
+import { siteConfig } from "../../site.config";
 import { hashedSessionDatabase } from "./member-auth-session-hash";
 
 export const MEMBER_AUTH_FLAG = "MEMBER_AUTH_ENABLED";
@@ -138,14 +139,18 @@ export async function sendMagicLinkViaMailketing(
 	const { sendSiteEmail, SiteEmailNotConfiguredError } = await import(
 		"../../plugins/mailketing/src/door"
 	);
+	// Brand: Manage-edited DB community name wins, config is default.
+	const brand = await import("../../plugins/community/src/email")
+		.then((m) => m.communityBrandName())
+		.catch(() => siteConfig.community.name);
 	try {
 		await sendSiteEmail(
 			locals,
 			{
 				to: data.email,
-				subject: "Your Self Dev Quest sign-in link / Tautan masuk Self Dev Quest",
+				subject: `Your ${brand} sign-in link / Tautan masuk ${brand}`,
 				text: [
-					"Sign in to Self Dev Quest with this link (valid 15 minutes, one use only):",
+					`Sign in to ${brand} with this link (valid 15 minutes, one use only):`,
 					"",
 					data.url,
 					"",
@@ -155,7 +160,7 @@ export async function sendMagicLinkViaMailketing(
 					"",
 					"—",
 					"",
-					"Masuk ke Self Dev Quest dengan tautan ini (berlaku 15 menit, hanya sekali pakai):",
+					`Masuk ke ${brand} dengan tautan ini (berlaku 15 menit, hanya sekali pakai):`,
 					"",
 					data.url,
 					"",
@@ -280,7 +285,7 @@ export function memberAuthOptions(
 			cookiePrefix: "better-auth",
 			useSecureCookies: origin.startsWith("https:"),
 			// Host-only cookie: the member session must not live on
-			// mcp.ilhamsafari.com (staff/SSO plane).
+			// the MCP subdomain (staff/SSO plane).
 			crossSubDomainCookies: { enabled: false },
 			// disableCSRFCheck / disableOriginCheck stay unset (contract §11.2).
 			...(deps.waitUntil

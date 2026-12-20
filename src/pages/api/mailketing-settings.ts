@@ -1,4 +1,5 @@
 import type { APIRoute } from "astro";
+import { siteConfig } from "../../../site.config";
 import { apiFail, apiOk, csrfGuard } from "../../lib/api";
 import {
   sendSiteEmail,
@@ -47,7 +48,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       locals,
       {
         to: parsed.value.to,
-        subject: "Test email from ILHAMSAFARI",
+        subject: `Test email from ${siteConfig.domain.split(".")[0]!.toUpperCase()}`,
         text: "This is a test email sent from the Mailketing dashboard through the EmDash email pipeline. If you can read this, the same door the community and payment outboxes use is working.",
       },
       "mailketing-test",
