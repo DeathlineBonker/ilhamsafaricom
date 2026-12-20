@@ -8,7 +8,7 @@ import { siteConfig } from "../../../site.config";
 import { COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_PATH } from "./constants";
 import { getDb, getLevelConfig } from "./store";
 import { effectiveTierSql } from "./schema";
-import { effectiveGateAllows, gateForResource, levelForPoints } from "./rules";
+import { effectiveGateAllows, gateForResource, levelForPoints, renderWelcomeMessage } from "./rules";
 import { parsePortableText, renderPortableEmailHtml, truncatePortable } from "./portable";
 import {
   NOTIFICATION_REGISTRY, audience, notify,
@@ -603,6 +603,11 @@ export async function broadcastAnnouncement(opts: BroadcastOpts): Promise<number
 export async function sendWelcome(user: { id: string; email?: string | null; name?: string | null }, origin?: string) {
   if (!user.email) return 0;
   const brand = await communityBrandName();
+  const db = await getDb();
+  const row = await db.prepare("SELECT welcome_message FROM community WHERE id = ?")
+    .bind(COMMUNITY_ID).first<{ welcome_message: string }>().catch(() => null);
+  const firstName = user.name ? user.name.split(" ")[0] : "";
+  const custom = renderWelcomeMessage(row?.welcome_message ?? "", firstName, brand);
   await notify(user.id, "system", "system",
     `Welcome to ${brand}`, COMMUNITY_PATH, { dedupeKey: "welcome" });
   return enqueueEmails({
@@ -611,7 +616,7 @@ export async function sendWelcome(user: { id: string; email?: string | null; nam
     content: {
       subject: `Welcome to ${brand}`,
       heading: `Welcome${user.name ? `, ${user.name.split(" ")[0]}` : ""}`,
-      body: "You are in. Start with the feed, pick a course in the Classroom, and take your first Quest when you are ready.\n\nYour progress, points and level grow as you create — not just consume.",
+      body: custom || "You are in. Start with the feed, pick a course in the Classroom, and take your first Quest when you are ready.\n\nYour progress, points and level grow as you create — not just consume.",
       ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH,
     },
     origin, dedupePrefix: "welcome", brand,

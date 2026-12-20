@@ -179,6 +179,11 @@ formParams.delete("join");
       : hasLeft
         ? "Welcome back."
         : planLabel && planParam !== "standard" ? `Then pick your ${planLabel} access.` : undefined}>
+    {community.rules_pt && community.rules_pt.trim() !== "[]" && (
+      <p style="margin:0 0 14px;text-align:center">
+        By joining you agree to the <a href={`${COMMUNITY_PATH}/about#rules`}>group rules</a>.
+      </p>
+    )}
     <form method="POST" action={`${COMMUNITY_PATH}/join?${formParams.toString()}`}>
       {community.raid_mode === 1 && turnstile && (
         <>

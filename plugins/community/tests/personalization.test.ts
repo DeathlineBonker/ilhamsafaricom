@@ -1,6 +1,6 @@
 // @ts-ignore bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
-import { accentContrastOk, addToCalendarLinks, updateInputSchema } from "../src/rules";
+import { accentContrastOk, addToCalendarLinks, parseCommunityLinks, renderWelcomeMessage, updateInputSchema } from "../src/rules";
 import { communityJsonLd } from "../src/seo";
 import { BUSINESS_SETTING_FIELDS, businessSettingChanges } from "../src/admin-team";
 import { renderEmailTemplate } from "../../../src/lib/email-outbox";
@@ -38,5 +38,37 @@ describe("personalization phase 1", () => {
     expect(html).toContain("https://x.test/l.png"); expect(html).toContain("#14532d"); expect(html).toContain("Renamed");
     const bad = renderEmailTemplate({ heading: "Hi", bodyHtml: "", ctaLabel: "Open", ctaUrl: "https://x.test", accentColor: "red;evil" });
     expect(bad).not.toContain("evil");
+  });
+});
+
+describe("personalization phase 2", () => {
+  test("links https-only, max 8, label required", () => {
+    expect(updateInputSchema.safeParse({ ...base, links: [{ label: "Site", url: "https://x.test" }] }).success).toBe(true);
+    expect(updateInputSchema.safeParse({ ...base, links: [{ label: "Site", url: "http://x.test" }] }).success).toBe(false);
+    expect(updateInputSchema.safeParse({ ...base, links: [{ label: "", url: "https://x.test" }] }).success).toBe(false);
+    expect(updateInputSchema.safeParse({ ...base, links: Array.from({ length: 9 }, (_, i) => ({ label: `L${i}`, url: "https://x.test" })) }).success).toBe(false);
+  });
+  test("stored links read leniently, unsafe dropped", () => {
+    expect(parseCommunityLinks("not json")).toEqual([]);
+    expect(parseCommunityLinks(JSON.stringify([
+      { label: "Good", url: "https://x.test" },
+      { label: "Bad", url: "javascript:alert(1)" },
+      { label: "", url: "https://y.test" },
+    ]))).toEqual([{ label: "Good", url: "https://x.test" }]);
+  });
+  test("welcome placeholders, both spellings", () => {
+    expect(renderWelcomeMessage("Hi {name}, welcome to {community}!", "Henry", "SDQ"))
+      .toBe("Hi Henry, welcome to SDQ!");
+    expect(renderWelcomeMessage("Hi #NAME# of #GROUPNAME#", "Henry", "SDQ"))
+      .toBe("Hi Henry of SDQ");
+    expect(renderWelcomeMessage("", "Henry", "SDQ")).toBe("");
+    expect(updateInputSchema.safeParse({ ...base, welcome_message: "x".repeat(2001) }).success).toBe(false);
+  });
+  test("links/rules/welcome are owner business settings", () => {
+    for (const f of ["links", "rules_pt", "welcome_message"]) expect(BUSINESS_SETTING_FIELDS).toContain(f as never);
+    const current = { links_json: JSON.stringify([{ label: "A", url: "https://x.test" }]), rules_pt: "", welcome_message: "" };
+    expect(businessSettingChanges(current, { links: [{ label: "A", url: "https://x.test" }] })).toEqual([]);
+    expect(businessSettingChanges(current, { links: [] })).toEqual(["links"]);
+    expect(businessSettingChanges(current, { welcome_message: "Hi" })).toEqual(["welcome_message"]);
   });
 });

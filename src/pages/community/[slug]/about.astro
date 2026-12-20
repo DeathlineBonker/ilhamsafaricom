@@ -10,7 +10,7 @@ import { communityOwner, countMembers } from "../../../../plugins/community/src/
 import { listOffers, listTiers } from "../../../../plugins/community/src/tiers";
 import { listReviewsCursor, type ReviewSort } from "../../../../plugins/community/src/reviews";
 import { communityJsonLd } from "../../../../plugins/community/src/seo";
-import { joinPricePromise } from "../../../../plugins/community/src/rules";
+import { joinPricePromise, parseCommunityLinks } from "../../../../plugins/community/src/rules";
 import RichBody from "../../../components/community/RichBody.astro";
 
 // Sign-in IS joining: landing on About first still auto-joins a
@@ -31,6 +31,8 @@ const starSvg = (filled: boolean) =>
 const stars = (n: number) =>
   Array.from({ length: 5 }, (_, i) => starSvg(i < n)).join("");
 const priceLine = joinPricePromise(tiers, offers);
+const communityLinks = parseCommunityLinks(community.links_json);
+const hasRules = !!community.rules_pt && community.rules_pt.trim() !== "[]";
 ---
 
 <CommunityLayout
@@ -62,6 +64,19 @@ const priceLine = joinPricePromise(tiers, offers);
       <p class="about-meta">Visibility is {community.visibility === "private" ? "Private" : "Public"} — <a href={`${COMMUNITY_PATH}/manage#settings`} data-astro-reload>Manage settings</a></p>
     )}
     {!privateGate && <RichBody class="about" body={community.description} pt={community.description_pt} />}
+    {!privateGate && communityLinks.length > 0 && (
+      <p class="about-links">
+        {communityLinks.map((link) => (
+          <a href={link.url} target="_blank" rel="noopener noreferrer">{link.label}</a>
+        ))}
+      </p>
+    )}
+    {!privateGate && hasRules && (
+      <section id="rules" class="about-rules">
+        <h2>Group rules</h2>
+        <RichBody class="about" body="" pt={community.rules_pt} />
+      </section>
+    )}
     {!privateGate && <ShareButton url={`${Astro.url.origin}${COMMUNITY_PATH}/about`} title={community.name} medium="community" label="Share community" />}
     {memberStatus === "banned" ? (
       <p class="about-meta">Your membership is suspended. Contact the admin if you think this is a mistake.</p>
@@ -264,6 +279,10 @@ const priceLine = joinPricePromise(tiers, offers);
   .about-meta { margin: 8px 0 0; font-size: 14px; opacity: 0.7; }
   .about-owner { margin: 10px 0 0; font-size: 14px; font-weight: 600; }
   .about { font-size: 16px; line-height: 1.65; max-width: 62ch; }
+  .about-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 16px 0 0; font-weight: 650; }
+  .about-links a { color: inherit; display: inline-flex; align-items: center; min-height: 44px; }
+  .about-rules { margin-top: 22px; }
+  .about-rules h2 { margin: 0 0 8px; font-size: 18px; }
   .join { display: flex; align-items: center; justify-content: center; min-height: 48px; box-sizing: border-box; margin-top: 18px; padding: 13px; border-radius: 8px; background: var(--color-highlight); color: var(--color-on-highlight); text-decoration: none; font-weight: 750; font-size: 14px; letter-spacing: 0.04em; text-align: center; }
   .reviews { margin-top: 18px; padding: 22px; } /* border/radius: .cm-card primitive */
   .reviews-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
