@@ -299,7 +299,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 51;
+export const SCHEMA_VERSION = 52;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -405,7 +405,8 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       .prepare("SELECT COUNT(*) AS n FROM community_categories WHERE community_id = ?")
       .bind(COMMUNITY_ID)
       .first<{ n: number }>();
-    if ((categoryCount?.n ?? 0) === 0) {
+    const categoriesWereEmpty = (categoryCount?.n ?? 0) === 0;
+    if (categoriesWereEmpty) {
       const starters: Array<[string, string]> = [
         ["announcements", "Announcements"],
         ["introductions", "Introductions"],
@@ -1702,6 +1703,45 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     await db.prepare(
       "UPDATE community_memberships SET role = 'moderator' WHERE role = 'staff'",
     ).run();
+    // v52 (phase B taxonomy/Bloom): ONE taxonomy table gains kind
+    // (feed default for every existing row); course/quest topics are
+    // assignments into that same table, never a second taxonomy.
+    // Bloom/outcome/prerequisite/related/sort are additive columns;
+    // Bloom is a framework label, never a gate. All guarded.
+    await addColumn("community_categories", "kind", "kind TEXT NOT NULL DEFAULT 'feed'");
+    await db.prepare(
+      `CREATE TABLE IF NOT EXISTS community_category_assignments (
+         community_id TEXT NOT NULL,
+         category_id TEXT NOT NULL,
+         target_kind TEXT NOT NULL,
+         target_id TEXT NOT NULL,
+         PRIMARY KEY (category_id, target_kind, target_id))`,
+    ).run();
+    await db.prepare(
+      "CREATE INDEX IF NOT EXISTS idx_community_category_assignments_target ON community_category_assignments (community_id, target_kind, target_id, category_id)",
+    ).run();
+    await db.prepare(
+      "CREATE INDEX IF NOT EXISTS idx_community_categories_kind ON community_categories (community_id, kind, sort_order, label, id)",
+    ).run();
+    await addColumn("community_courses", "outcome", "outcome TEXT NOT NULL DEFAULT ''");
+    await addColumn("community_courses", "prerequisite_course_id", "prerequisite_course_id TEXT");
+    await addColumn("community_courses", "bloom", "bloom TEXT");
+    await addColumn("community_lessons", "bloom", "bloom TEXT");
+    await addColumn("community_quests", "sort_order", "sort_order INTEGER NOT NULL DEFAULT 0");
+    await addColumn("community_quests", "related_course_id", "related_course_id TEXT");
+    await addColumn("community_quests", "bloom", "bloom TEXT");
+    // Generic course topics seed ONLY on a fresh copy whose category
+    // table was empty at boot; an upgrading database keeps a clean
+    // empty taxonomy and deleted topics never resurrect.
+    if (categoriesWereEmpty) {
+      const topics: Array<[string, string]> = [
+        ["fondasi", "Fondasi"], ["praktik", "Praktik"], ["studi-kasus", "Studi kasus"],
+      ];
+      await Promise.all(topics.map(([slug, label], i) =>
+        db.prepare(
+          "INSERT OR IGNORE INTO community_categories (id, community_id, slug, label, sort_order, kind) VALUES (?, ?, ?, ?, ?, 'course')",
+        ).bind(`${COMMUNITY_ID}-topic-${slug}`, COMMUNITY_ID, slug, label, i + 1).run()));
+    }
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

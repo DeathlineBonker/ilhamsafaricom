@@ -357,3 +357,49 @@ describe("reminders", () => {
     expect(email).not.toContain("fallback_tier");
   });
 });
+
+// Phase B: course/quest topics live in the categories table but are
+// labels, not gated resources — Access matrix and derived plan
+// benefits must count feed categories only. Real sqlite + the real
+// resources door (dbOverride), not a text pin.
+// @ts-ignore bun:sqlite is supplied by Bun.
+import { Database } from "bun:sqlite";
+import { ensureSchema, __resetSchemaReadyForTests, type D1DatabaseLike } from "../src/schema";
+import { listResources, planBenefits } from "../src/resources";
+describe("taxonomy topics never inflate Access/benefits (phase B)", () => {
+  test("planBenefits + listResources count feed categories only", async () => {
+    const raw = new Database(":memory:");
+    const db = {
+      prepare(query: string) {
+        let binds: unknown[] = [];
+        const stmt: any = {
+          bind: (...v: unknown[]) => { binds = v; return stmt; },
+          first: async () => raw.query(query).get(...binds) ?? null,
+          all: async () => ({ results: raw.query(query).all(...binds) }),
+          run: async () => ({ meta: { changes: raw.query(query).run(...binds).changes } }),
+          __exec: () => raw.query(query).run(...binds),
+        };
+        return stmt;
+      },
+      batch: async (statements: any[]) => raw.transaction(() =>
+        statements.map((st) => ({ meta: { changes: st.__exec().changes } })))(),
+    } as unknown as D1DatabaseLike;
+    __resetSchemaReadyForTests();
+    await ensureSchema(db);
+    // Fresh seed: 5 feed + 3 course topics. Add a quest topic too.
+    raw.query(
+      `INSERT INTO community_categories (id, community_id, slug, label, kind, sort_order, gate_tier)
+       SELECT 'topic-q1', id, 'quest-topic', 'Quest topic', 'quest', 1, 'vip' FROM community`,
+    ).run();
+    const benefits = await planBenefits(db);
+    // Standard sees the 5 free feed categories; the 4 topics
+    // (incl. a vip-gated one) add nothing at any tier.
+    expect(benefits.standard.counts.category).toBe(5);
+    expect(benefits.vip.counts.category).toBe(5);
+    const list = await listResources(db, { group: "category" });
+    expect(list.groups.category?.total).toBe(5);
+    expect(list.resources.map((r) => r.title)).not.toContain("Quest topic");
+    expect(list.resources.map((r) => r.title)).not.toContain("Fondasi");
+    __resetSchemaReadyForTests();
+  });
+});

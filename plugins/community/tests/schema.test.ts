@@ -137,7 +137,7 @@ describe("v42 identity migration (contract §4)", () => {
   test("prove-before-drop order, no silent catch, role thresholds via constants", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync(new URL("../src/schema.ts", import.meta.url), "utf8");
-    expect(SCHEMA_VERSION).toBe(51); // v51: four-role rename admin->editor, staff->moderator
+    expect(SCHEMA_VERSION).toBe(52); // v52: taxonomy kind + Bloom (phase B)
     const v42Start = src.indexOf("// v42 (identity cleanup");
     const v42 = src.slice(v42Start, src.indexOf("})().catch", v42Start));
     // No silent failure in the migration block: a failed copy,
@@ -211,10 +211,10 @@ describe("v46 trial drop (mega D1)", () => {
     const raw = new Database(":memory:");
     __resetSchemaReadyForTests();
     await ensureSchema(d1(raw));
-    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "51" });
+    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "52" });
     __resetSchemaReadyForTests();
     await ensureSchema(d1(raw));
-    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "51" });
+    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "52" });
     __resetSchemaReadyForTests();
   });
 
@@ -232,9 +232,83 @@ describe("v46 trial drop (mega D1)", () => {
     expect(trialState(raw).cols).toEqual(["trial_enabled", "trial_tier", "trial_days"]);
     __resetSchemaReadyForTests();
     await ensureSchema(d1(raw));
-    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "51" });
+    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "52" });
     // Community row survives the drop.
     expect(raw.query("SELECT COUNT(*) AS n FROM community").get().n).toBe(1);
+    __resetSchemaReadyForTests();
+  });
+});
+
+describe("v52 taxonomy/Bloom (phase B)", () => {
+  // Real sqlite through the same d1 shim as the v46 block above:
+  // fresh copy seeds feed starters + generic course topics; an
+  // upgrading database keeps its data, gets kind='feed' defaults,
+  // and never resurrects deleted topics.
+  function d1(raw: any): D1DatabaseLike {
+    return {
+      prepare(query: string) {
+        let binds: unknown[] = [];
+        const stmt: any = {
+          bind: (...v: unknown[]) => { binds = v; return stmt; },
+          first: async () => raw.query(query).get(...binds) ?? null,
+          all: async () => ({ results: raw.query(query).all(...binds) }),
+          run: async () => {
+            const r = raw.query(query).run(...binds);
+            return { meta: { changes: r.changes } };
+          },
+          __exec: () => raw.query(query).run(...binds),
+        };
+        return stmt;
+      },
+      batch: async (statements: any[]) => {
+        const runAll = raw.transaction(() =>
+          statements.map((st) => ({ meta: { changes: st.__exec().changes } })));
+        return runAll();
+      },
+    } as D1DatabaseLike;
+  }
+  const cols = (raw: any, table: string) =>
+    raw.query(`PRAGMA table_info(${table})`).all().map((c: any) => c.name);
+
+  test("fresh DB: kind/bloom columns, assignment table, topic seed only when empty", async () => {
+    const raw = new Database(":memory:");
+    __resetSchemaReadyForTests();
+    await ensureSchema(d1(raw));
+    expect(cols(raw, "community_categories")).toContain("kind");
+    expect(cols(raw, "community_courses")).toEqual(expect.arrayContaining(
+      ["outcome", "prerequisite_course_id", "bloom"]));
+    expect(cols(raw, "community_lessons")).toContain("bloom");
+    expect(cols(raw, "community_quests")).toEqual(expect.arrayContaining(
+      ["sort_order", "related_course_id", "bloom"]));
+    expect(raw.query(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='community_category_assignments'",
+    ).get()).not.toBeNull();
+    const byKind = raw.query(
+      "SELECT kind, COUNT(*) AS n FROM community_categories GROUP BY kind ORDER BY kind",
+    ).all();
+    expect(byKind).toEqual([{ kind: "course", n: 3 }, { kind: "feed", n: 5 }]);
+    __resetSchemaReadyForTests();
+  });
+
+  test("upgrade: data intact, deleted topics stay deleted, additive rerun", async () => {
+    const raw = new Database(":memory:");
+    __resetSchemaReadyForTests();
+    await ensureSchema(d1(raw));
+    // Owner data + owner deletes every seeded topic.
+    raw.exec("DELETE FROM community_categories WHERE kind='course'");
+    raw.query(
+      `INSERT INTO community_courses (id, community_id, title, outcome, bloom, created_at)
+       SELECT 'c1', id, 'Course One', 'Ship it', 'apply', '2026-12-20' FROM community`,
+    ).run();
+    raw.exec("UPDATE community_schema_meta SET value='51' WHERE key='schema_version'");
+    __resetSchemaReadyForTests();
+    await ensureSchema(d1(raw));
+    expect(raw.query("SELECT COUNT(*) AS n FROM community_categories WHERE kind='course'").get().n).toBe(0);
+    expect(raw.query("SELECT COUNT(*) AS n FROM community_categories WHERE kind='feed'").get().n).toBe(5);
+    expect(raw.query("SELECT outcome, bloom FROM community_courses WHERE id='c1'").get())
+      .toEqual({ outcome: "Ship it", bloom: "apply" });
+    expect(raw.query(
+      "SELECT value FROM community_schema_meta WHERE key='schema_version'").get().value).toBe("52");
     __resetSchemaReadyForTests();
   });
 });

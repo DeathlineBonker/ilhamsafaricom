@@ -31,7 +31,7 @@ import {
   normalizeSlowmode,
   paidBypassesPostingLevelGate,
   TRUST_APPROVALS,
-  type Category,
+  type Category, type CategoryKind,
   type CommentRow,
   type PostRow,
 } from "./rules";
@@ -66,38 +66,67 @@ async function sideEffect(opts: MutationOpts | undefined, p: Promise<unknown>): 
   if (opts?.defer) opts.defer(p); else await p;
 }
 
-export async function listCategories(): Promise<Category[]> {
+/** One taxonomy door (phase B): kind defaults to feed so every
+ *  existing caller (feed, composer, moderator scope, MCP) sees only
+ *  feed categories; course/quest topics list only when asked. */
+export async function listCategories(kind: CategoryKind = "feed"): Promise<Category[]> {
   const db = await getDb();
   const rows = await db
     .prepare(
-      `SELECT c.id, c.slug, c.label, c.sort_order, c.gate_tier, c.gate_level, c.gate_read_only, c.slowmode_seconds,
-         (SELECT COUNT(*) FROM community_posts p WHERE p.category_id = c.id AND p.deleted_at IS NULL) AS post_count
-       FROM community_categories c WHERE c.community_id = ? ORDER BY c.sort_order, c.label`,
+      `SELECT c.id, c.slug, c.label, c.kind, c.sort_order, c.gate_tier, c.gate_level, c.gate_read_only, c.slowmode_seconds,
+         (SELECT COUNT(*) FROM community_posts p WHERE p.category_id = c.id AND p.deleted_at IS NULL) AS post_count,
+         (SELECT COUNT(*) FROM community_category_assignments a WHERE a.category_id = c.id) AS assignment_count
+       FROM community_categories c WHERE c.community_id = ? AND c.kind = ? ORDER BY c.sort_order, c.label, c.id`,
     )
-    .bind(COMMUNITY_ID)
-    .all<Category>();
-  return rows.results ?? [];
+    .bind(COMMUNITY_ID, kind)
+    .all<Category & { assignment_count: number }>();
+  return (rows.results ?? []).map((r) => ({
+    ...r, post_count: kind === "feed" ? r.post_count : r.assignment_count,
+  }));
+}
+
+async function categoryKindOf(id: string): Promise<CategoryKind> {
+  const db = await getDb();
+  const row = await db.prepare(
+    "SELECT kind FROM community_categories WHERE id = ? AND community_id = ?",
+  ).bind(id, COMMUNITY_ID).first<{ kind: CategoryKind }>();
+  return row?.kind ?? "feed";
 }
 
 export async function createCategory(
   label: string,
-  gate: { gate_tier?: string; gate_level?: number; gate_read_only?: boolean } = {},
+  gate: { gate_tier?: string; gate_level?: number; gate_read_only?: boolean; kind?: CategoryKind } = {},
   actor = "admin", reason = "",
 ): Promise<Category[]> {
   const db = await getDb();
+  const kind = gate.kind ?? "feed";
   const slug = slugifyCategory(label);
   if (!slug) throw new Error("Category label needs letters or numbers");
-  await db
-    .prepare(
-      `INSERT OR IGNORE INTO community_categories
-         (id, community_id, slug, label, sort_order, gate_tier, gate_level, gate_read_only)
-       VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM community_categories WHERE community_id = ?), ?, ?, ?)`,
-    )
-    .bind(uid(), COMMUNITY_ID, slug, label, COMMUNITY_ID,
-      gate.gate_tier ?? "free", gate.gate_level ?? 0, gate.gate_read_only ? 1 : 0)
-    .run();
-  await logAdmin(actor, "category.create", slug, label, reason);
-  return listCategories();
+  // Slug is ONE namespace across kinds (no table rebuild): the same
+  // name in another kind is refused honestly; the same name in the
+  // same kind stays the old idempotent no-op.
+  const existing = await db.prepare(
+    "SELECT kind FROM community_categories WHERE community_id = ? AND slug = ?",
+  ).bind(COMMUNITY_ID, slug).first<{ kind: CategoryKind }>();
+  if (existing && existing.kind !== kind)
+    throw new Error("Another category already uses that name");
+  if (!existing) {
+    // Gate/read-only belong to feed only; topics are labels, the
+    // course/quest gate is the one access system.
+    const feed = kind === "feed";
+    await db
+      .prepare(
+        `INSERT INTO community_categories
+           (id, community_id, slug, label, kind, sort_order, gate_tier, gate_level, gate_read_only)
+         VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM community_categories WHERE community_id = ? AND kind = ?), ?, ?, ?)`,
+      )
+      .bind(uid(), COMMUNITY_ID, slug, label, kind, COMMUNITY_ID, kind,
+        feed ? gate.gate_tier ?? "free" : "free", feed ? gate.gate_level ?? 0 : 0,
+        feed && gate.gate_read_only ? 1 : 0)
+      .run();
+    await logAdmin(actor, "category.create", slug, `${kind}: ${label}`, reason);
+  }
+  return listCategories(kind);
 }
 
 export async function renameCategory(id: string, label: string, actor = "admin", reason = ""): Promise<Category[]> {
@@ -107,15 +136,17 @@ export async function renameCategory(id: string, label: string, actor = "admin",
   const clash = await db.prepare("SELECT id FROM community_categories WHERE community_id = ? AND slug = ? AND id != ?")
     .bind(COMMUNITY_ID, slug, id).first();
   if (clash) throw new Error("Another category already uses that name");
+  const kind = await categoryKindOf(id);
   await db.prepare("UPDATE community_categories SET label = ?, slug = ? WHERE id = ? AND community_id = ?")
     .bind(label, slug, id, COMMUNITY_ID).run();
   await logAdmin(actor, "category.rename", id, label, reason);
-  return listCategories();
+  return listCategories(kind);
 }
 
-// Swap sort_order with the neighbour: two row writes, any list size.
+// Swap sort_order with the neighbour within the same kind.
 export async function reorderCategory(id: string, direction: "up" | "down", actor = "admin", reason = ""): Promise<Category[]> {
-  const cats = await listCategories();
+  const kind = await categoryKindOf(id);
+  const cats = await listCategories(kind);
   const i = cats.findIndex((c) => c.id === id);
   const j = direction === "up" ? i - 1 : i + 1;
   if (i < 0 || j < 0 || j >= cats.length) return cats;
@@ -123,19 +154,21 @@ export async function reorderCategory(id: string, direction: "up" | "down", acto
   await db.prepare("UPDATE community_categories SET sort_order = ? WHERE id = ?").bind(cats[j].sort_order, id).run();
   await db.prepare("UPDATE community_categories SET sort_order = ? WHERE id = ?").bind(cats[i].sort_order, cats[j].id).run();
   await logAdmin(actor, "category.reorder", id, direction, reason);
-  return listCategories();
+  return listCategories(kind);
 }
 
 export async function deleteCategory(id: string, actor = "admin", reason = ""): Promise<Category[]> {
   const db = await getDb();
+  const kind = await categoryKindOf(id);
   await db
     .prepare("UPDATE community_posts SET category_id = NULL WHERE category_id = ?")
     .bind(id)
     .run();
+  await db.prepare("DELETE FROM community_category_assignments WHERE category_id = ?").bind(id).run();
   await db.prepare("DELETE FROM community_moderators WHERE community_id = ? AND category_id = ?").bind(COMMUNITY_ID, id).run().catch(() => {});
   await db.prepare("DELETE FROM community_categories WHERE id = ?").bind(id).run();
-  await logAdmin(actor, "category.delete", id, "", reason);
-  return listCategories();
+  await logAdmin(actor, "category.delete", id, kind, reason);
+  return listCategories(kind);
 }
 
 const POST_SELECT = `
@@ -675,7 +708,9 @@ async function assertSlowmode(
 
 export async function setCategorySlowmode(id: string, seconds: number, actor = "admin", reason = ""): Promise<Category[]> {
   const db = await getDb();
-  await db.prepare("UPDATE community_categories SET slowmode_seconds = ? WHERE id = ? AND community_id = ?")
+  if ((await categoryKindOf(id)) !== "feed")
+    throw new Error("Slowmode only applies to feed categories");
+  await db.prepare("UPDATE community_categories SET slowmode_seconds = ? WHERE id = ? AND community_id = ? AND kind = 'feed'")
     .bind(normalizeSlowmode(Math.floor(seconds)), id, COMMUNITY_ID).run();
   await logAdmin(actor, "category.slowmode", id, `${normalizeSlowmode(Math.floor(seconds))}s`, reason);
   return listCategories();
@@ -886,7 +921,7 @@ export async function createPost(
   const richP = resolveMemberMentions(
     normalizeRichBody(input.body, input.body_pt, "member"));
   const catP = db
-    .prepare("SELECT id, gate_tier, gate_level, gate_read_only, slowmode_seconds FROM community_categories WHERE community_id = ? AND slug = ?")
+    .prepare("SELECT id, gate_tier, gate_level, gate_read_only, slowmode_seconds FROM community_categories WHERE community_id = ? AND slug = ? AND kind = 'feed'")
     .bind(COMMUNITY_ID, input.category_slug)
     .first<{ id: string; gate_tier: string | null; gate_level: number;
       gate_read_only: number; slowmode_seconds: number | null }>();
