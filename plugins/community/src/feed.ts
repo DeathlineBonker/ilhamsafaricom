@@ -2,7 +2,7 @@
 // route, and plugin moderation routes call these functions only.
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import {
-  clampLimit, decodeCursor, encodeCursor, pageMeta,
+  clampLimit, cursorAfterDesc, decodeCursor, encodeCursor, pageMeta,
 } from "../../../src/lib/pagination";
 import { canRoleNumber } from "./capability";
 import { membershipStaffPersonIds } from "./identity";
@@ -191,10 +191,16 @@ const postSelectForViewer = (viewerId?: string | null): string =>
 export type FeedSort = "default" | "new" | "top";
 // Skool sort: Default = pinned first then recent activity order by post date;
 // New drops the pin; Top ranks by likes then comments.
+// Pagination phase 2: every sort ends in p.id DESC, the unique
+// tie-breaker, so equal timestamps/counts never swap between pages
+// and a cursor key always names one exact position.
 export const feedOrder = (sort: FeedSort) =>
   sort === "new" ? "p.created_at DESC"
   : sort === "top" ? "like_count DESC, comment_count DESC, p.created_at DESC"
   : "p.pinned DESC, p.created_at DESC";
+// Pagination phase 2: every feed order ends in the id tie-breaker
+// (appended at ORDER BY so feedOrder stays the sort definition).
+const feedOrderStable = (sort: FeedSort) => `${feedOrder(sort)}, p.id DESC`;
 
 // FTS5 MATCH expression from raw user input: quoted prefix terms, ANDed.
 // Returns null when nothing searchable remains (caller falls back to LIKE).
@@ -249,9 +255,10 @@ export async function listPosts(
   query: string | null = null,
   sort: FeedSort = "default",
   viewer: FeedViewer = {},
-  opts: { countOnly?: boolean; exactTotal?: boolean } = {},
-): Promise<{ posts: PostRow[]; total: number; hasMore: boolean }> {
+  opts: { countOnly?: boolean; exactTotal?: boolean; cursor?: string | null } = {},
+): Promise<{ posts: PostRow[]; total: number; hasMore: boolean; nextCursor: string | null }> {
   const db = await getDb();
+  const size = clampLimit(perPage, { default: 30, max: 500 });
   const q = (query ?? "").trim().slice(0, 100);
   const match = q ? ftsQuery(q) : null;
   const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
@@ -263,19 +270,27 @@ export async function listPosts(
   // FTS drives: CROSS JOIN pins planner order so MATCH scans the index
   // once and probes posts by PK; bm25 reads the joined row. (The old
   // correlated subquery re-ran MATCH per candidate on UNINDEXED post_id.)
+  const relevance = !!match && sort === "default";
+  const bm25 = "bm25(community_posts_fts, 0, 4.0, 1.0)";
   const viewerSelect = postSelectForViewer(viewer.userId);
   const postSelect = match
-    ? viewerSelect.replace("FROM community_posts p",
-        "FROM community_posts_fts CROSS JOIN community_posts p ON p.id = community_posts_fts.post_id")
+    ? viewerSelect
+        .replace("FROM community_posts p",
+          "FROM community_posts_fts CROSS JOIN community_posts p ON p.id = community_posts_fts.post_id")
+        // The relevance cursor key needs the rank of the last row;
+        // select it only in that mode so other shapes stay unchanged.
+        .replace("\n  FROM community_posts_fts",
+          relevance ? `,\n         ${bm25} AS search_rank\n  FROM community_posts_fts`
+            : "\n  FROM community_posts_fts")
     : viewerSelect;
   const likedBind = viewer.userId ? [viewer.userId] : [];
   const countFrom = match
     ? "community_posts_fts CROSS JOIN community_posts p ON p.id = community_posts_fts.post_id LEFT JOIN community_categories c ON c.id = p.category_id"
     : "community_posts p LEFT JOIN community_categories c ON c.id = p.category_id";
   const matchClause = match ? "community_posts_fts MATCH ? AND " : "";
-  const order = match && sort === "default"
-    ? "bm25(community_posts_fts, 0, 4.0, 1.0) ASC, p.created_at DESC"
-    : feedOrder(sort);
+  const order = relevance
+    ? `${bm25} ASC, p.created_at DESC, p.id DESC`
+    : feedOrderStable(sort);
   // Unified gate filter: locked posts never reach list/search/sitemap
   // (title+excerpt would leak). One clause, shared with hydration.
   const gate = postGateSqlClause(viewer);
@@ -291,31 +306,72 @@ export async function listPosts(
       `SELECT COUNT(*) AS n FROM (SELECT 1 FROM ${countFrom} WHERE ${matchClause}${where} LIMIT 100)`,
     ).bind(...(match ? [match] : []), ...binds).first<{ n: number }>();
     const total = count?.n ?? 0;
-    return { posts: [], total, hasMore: total >= 100 };
+    return { posts: [], total, hasMore: total >= 100, nextCursor: null };
   }
-  const offset = (Math.max(1, page) - 1) * perPage;
-  if (!opts.exactTotal) {
-    // hasMore: fetch one extra row instead of an exact COUNT scan.
-    // total is a lower bound (offset + rows seen); exactTotal callers
-    // (sitemap, MCP) opt in explicitly.
-    const rows = await db.prepare(
-      `${postSelect} WHERE ${matchClause}${where} ORDER BY ${order} LIMIT ? OFFSET ?`,
-    ).bind(...likedBind, ...(match ? [match] : []), ...binds, perPage + 1, offset).all<PostRow>();
-    const all = rows.results ?? [];
-    const hasMore = all.length > perPage;
-    const posts = hasMore ? all.slice(0, perPage) : all;
-    return { posts, total: offset + posts.length + (hasMore ? 1 : 0), hasMore };
+  // Cursor (pagination phase 2, pattern A): a valid cursor names the
+  // last row of the previous page in this sort's key; rows strictly
+  // after it are next, so posts inserted above never duplicate or
+  // skip. A broken/foreign cursor decodes to null = first page.
+  // When a cursor is present the page offset is ignored; offset
+  // callers (MCP, sitemap, llms) keep their exact old contract.
+  const key = opts.cursor ? decodeCursor(opts.cursor) : null;
+  const num = (v: string | number | undefined) => typeof v === "number" ? v : undefined;
+  const str = (v: string | number | undefined) => typeof v === "string" && v ? v : undefined;
+  let after = { sql: "", binds: [] as (string | number)[] };
+  if (key && relevance) {
+    // bm25 ASC, then created_at/id DESC: mixed directions, so the
+    // keyset fragment is spelled out (cursorAfterDesc is all-DESC).
+    const r = num(key.r), t = str(key.t), id = str(key.id);
+    if (r !== undefined && t && id) after = {
+      sql: `(${bm25} > ? OR (${bm25} = ? AND p.created_at < ?)`
+        + ` OR (${bm25} = ? AND p.created_at = ? AND p.id < ?))`,
+      binds: [r, r, t, r, t, id],
+    };
+  } else if (key && sort === "top") {
+    after = cursorAfterDesc(
+      ["p.like_count", "p.comment_count", "p.created_at", "p.id"],
+      [num(key.l), num(key.c), str(key.t), str(key.id)]);
+  } else if (key && sort === "new") {
+    after = cursorAfterDesc(["p.created_at", "p.id"], [str(key.t), str(key.id)]);
+  } else if (key) {
+    after = cursorAfterDesc(["p.pinned", "p.created_at", "p.id"],
+      [num(key.pin), str(key.t), str(key.id)]);
   }
+  const offset = after.sql ? 0 : (Math.max(1, Math.floor(page) || 1) - 1) * size;
+  const afterClause = after.sql ? ` AND ${after.sql}` : "";
+  // One extra row probes hasMore/nextCursor; exactTotal callers
+  // (sitemap, MCP, search count) also pay for the honest COUNT.
   const [count, rows] = await Promise.all([
+    opts.exactTotal
+      ? db.prepare(
+          `SELECT COUNT(*) AS n FROM ${countFrom} WHERE ${matchClause}${where}`,
+        ).bind(...(match ? [match] : []), ...binds).first<{ n: number }>()
+      : Promise.resolve(null),
     db.prepare(
-      `SELECT COUNT(*) AS n FROM ${countFrom} WHERE ${matchClause}${where}`,
-    ).bind(...(match ? [match] : []), ...binds).first<{ n: number }>(),
-    db.prepare(
-      `${postSelect} WHERE ${matchClause}${where} ORDER BY ${order} LIMIT ? OFFSET ?`,
-    ).bind(...likedBind, ...(match ? [match] : []), ...binds, perPage, offset).all<PostRow>(),
+      `${postSelect} WHERE ${matchClause}${where}${afterClause} ORDER BY ${order} LIMIT ? OFFSET ?`,
+    ).bind(...likedBind, ...(match ? [match] : []), ...binds, ...after.binds, size + 1, offset)
+      .all<PostRow & { search_rank?: number }>(),
   ]);
-  const total = count?.n ?? 0;
-  return { posts: rows.results ?? [], total, hasMore: offset + perPage < total };
+  const all = rows.results ?? [];
+  const hasMore = all.length > size;
+  const posts = hasMore ? all.slice(0, size) : all;
+  const last = posts[posts.length - 1];
+  const nextCursor = hasMore && last
+    ? relevance
+      ? typeof last.search_rank === "number"
+        ? encodeCursor({ r: last.search_rank, t: last.created_at, id: last.id }) : null
+      : sort === "top"
+        ? encodeCursor({ l: last.like_count, c: last.comment_count, t: last.created_at, id: last.id })
+        : sort === "new"
+          ? encodeCursor({ t: last.created_at, id: last.id })
+          : encodeCursor({ pin: last.pinned, t: last.created_at, id: last.id })
+    : null;
+  // total: exact when asked; otherwise the old lower bound
+  // (offset + rows seen). Cursor callers must not display it as a
+  // count — search passes exactTotal for its honest total.
+  const total = count ? count.n ?? 0
+    : offset + posts.length + (hasMore ? 1 : 0);
+  return { posts, total, hasMore, nextCursor };
 }
 
 /** Search-cache hydration: cached IDs re-checked against D1 with the

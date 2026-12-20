@@ -32,7 +32,7 @@ describe("tahap2 feed composer modal 1:1 Skool", () => {
     expect(ok.category_slug).toBe("wins");
     expect("gate_tier" in ok).toBe(false);
   });
-  test("pin max 3, sort options ordered, pager range", () => {
+  test("pin max 3, sort options ordered, Load more cursor (pagination phase 2)", () => {
     expect(src("plugins/community/src/feed.ts")).toContain("You can pin up to 3 posts");
     const feed = src("src/pages/community/[slug]/index.astro");
     // Sort behaviour: three options in order, each marking itself
@@ -40,9 +40,14 @@ describe("tahap2 feed composer modal 1:1 Skool", () => {
     const sorts = [...feed.matchAll(/feedHref\(\{ sort: "(\w+)" \}\)[^>]*"is-active": sort === "(\w+)"/g)]
       .map((m) => [m[1], m[2]]);
     expect(sorts).toEqual([["default", "default"], ["new", "new"], ["top", "top"]]);
-    // Pager shows the range variables and a hasMore marker, no prose.
-    expect(feed).toMatch(/\{rangeFrom\}–\{rangeTo\}\{feed\.hasMore/);
-    expect(feed).not.toContain("Showing {rangeFrom}");
+    // Numbered fake pager is dead; Load more cursor appends, end
+    // state is explicit, cursor rides feed_cursor (cursor is the
+    // comment cursor in PostModal).
+    expect(feed).not.toContain('class="pager"');
+    expect(feed).toMatch(/data-load-more/);
+    expect(feed).toMatch(/feed_cursor/);
+    expect(feed).toMatch(/No more posts\./);
+    expect(src("plugins/community/src/feed.ts")).toMatch(/nextCursor/);
   });
   test("visitor gets no post menu/report or author dialog", () => {
     expect(src("src/components/community/PostCard.astro")).toContain("{viewerId && (");

@@ -67,11 +67,35 @@ export async function listEvents(
   return rows.results ?? [];
 }
 
+/** Every published event overlapping [from, to], no silent cap
+ *  (pagination phase 2): the calendar grid window is bounded by
+ *  the displayed month, so the honest answer is all of them plus
+ *  the exact total — never "first 200, rest invisible". Stable
+ *  (starts_at, id) order. */
+export async function listEventsRange(
+  userId: string | null,
+  range: { from: string; to: string },
+): Promise<{ events: EventRow[]; total: number }> {
+  const db = await getDb();
+  const where = `e.community_id = ? AND e.status = 'published'
+    AND e.ends_at >= ? AND e.starts_at <= ?`;
+  const [rows, countRow] = await Promise.all([
+    db.prepare(
+      `${SELECT} WHERE ${where} ORDER BY e.starts_at ASC, e.id ASC`,
+    ).bind(userId ?? "", COMMUNITY_ID, range.from, range.to).all<EventRow>(),
+    db.prepare(
+      `SELECT COUNT(*) AS n FROM community_events e WHERE ${where}`,
+    ).bind(COMMUNITY_ID, range.from, range.to).first<{ n: number }>(),
+  ]);
+  const events = rows.results ?? [];
+  return { events, total: countRow?.n ?? events.length };
+}
+
 export async function nextEvent(userId: string | null): Promise<EventRow | null> {
   const db = await getDb();
   return db.prepare(
     `${SELECT} WHERE e.community_id = ? AND e.status = 'published' AND e.ends_at >= ?
-     ORDER BY e.starts_at ASC LIMIT 1`,
+     ORDER BY e.starts_at ASC, e.id ASC LIMIT 1`,
   ).bind(userId ?? "", COMMUNITY_ID, new Date().toISOString()).first<EventRow>();
 }
 

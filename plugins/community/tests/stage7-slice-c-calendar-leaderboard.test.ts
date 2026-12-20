@@ -79,8 +79,9 @@ describe("Stage 7 slice C: calendar month window", () => {
   });
 
   test("calendar page queries the displayed month, not a now-relative window", () => {
-    expect(calendar).toContain(
-      "listEvents(user?.id ?? null, { ...calendarGridWindow(y, m), limit: 200 })");
+    // Pagination phase 2: whole grid window, no silent 200 cap.
+    expect(calendar).toMatch(/listEventsRange\(user\?\.id \?\? null, calendarGridWindow\(y, m\)\),/);
+    expect(calendar).not.toContain("limit: 200");
     expect(calendar).toContain("parseCalendarMonth(");
     expect(calendar).not.toContain("getUTCMonth");
   });

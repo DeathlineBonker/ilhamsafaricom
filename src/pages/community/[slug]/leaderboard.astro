@@ -6,7 +6,7 @@ import { communityPageContext } from "../../../../plugins/community/src/page-con
 import Avatar from "../../../components/community/Avatar.astro";
 import { avatarUrlFromIdentity } from "../../../../plugins/community/src/rules";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
-import { leaderboard, levelDistribution, levelUnlocks } from "../../../../plugins/community/src/gamification";
+import { leaderboard, leaderboardRank, levelDistribution, levelUnlocks, type LeaderboardPeriod } from "../../../../plugins/community/src/gamification";
 import { actionLevelAllowed, levelProgress, parseLevelConfig, pointsToLevel } from "../../../../plugins/community/src/rules";
 import { countMembers } from "../../../../plugins/community/src/store";
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "inside", cache: "public", headers: Astro.response.headers });
@@ -17,13 +17,20 @@ const { community, user, memberStatus, isActiveMember, isOwner, bundle, gateCtx 
 // whether they render (below-gate viewers never see rankings).
 const levelConfig = parseLevelConfig(community.level_config);
 const me = levelProgress(bundle?.status === "active" ? bundle.points : 0, levelConfig);
-const [memberCount, dist, unlocks, week, month, all] = await Promise.all([
+// Own-rank period lives in the URL (?period=7d|30d|all, default 30d)
+// so refresh/share keep it; the phone segmented switch below still
+// defaults to the 30-day board.
+const periodParam = Astro.url.searchParams.get("period");
+const rankPeriod: LeaderboardPeriod =
+  periodParam === "7d" || periodParam === "all" ? periodParam : "30d";
+const [memberCount, dist, unlocks, week, month, all, ownRank] = await Promise.all([
   countMembers(community.id),
   levelDistribution(),
   levelUnlocks().catch(() => ({} as Record<number, string[]>)),
   leaderboard("7d", 10),
   leaderboard("30d", 10),
   leaderboard("all", 10),
+  user ? leaderboardRank(rankPeriod, user.id).catch(() => null) : Promise.resolve(null),
 ]);
 const boardMin = community.leaderboard_min_level ?? 0;
 // Owner bypass matches the rail gate (Stage 7 slice C): an owner
@@ -105,10 +112,11 @@ const boards = [
         </>
       ))}
     </div>
+    <p class="boards__top">Top 10 members</p>
   <div class="boards">
     {boards.map((b) => (
       <section class="card cm-card board" data-period={b.key}>
-        <h2>{b.title}</h2>
+        <h2>{b.title} <span class="board__top">Top 10</span></h2>
         {b.rows.length === 0 && <p class="cm-empty">No points yet. <a href={`${COMMUNITY_PATH}/quests`}>Do a quest</a> or <a href={`${COMMUNITY_PATH}/classroom`}>finish a lesson</a>.</p>}
         <ol>
           {b.rows.map((r, i) => (
@@ -124,6 +132,22 @@ const boards = [
       </section>
     ))}
   </div>
+  {user && ownRank && (
+    <div class="own-rank card cm-card">
+      <p class="own-rank__text">
+        Your rank ({boards.find((b) => b.key === rankPeriod)?.label}):
+        <strong>#{ownRank.rank}</strong> of {ownRank.total}
+        · {rankPeriod !== "all" && ownRank.points > 0 ? `+${ownRank.points}` : ownRank.points} points
+      </p>
+      <nav class="own-rank__periods" aria-label="Your rank period">
+        {boards.map((b) => (
+          <a href={`${COMMUNITY_PATH}/leaderboard?period=${b.key}`}
+            aria-current={b.key === rankPeriod ? "page" : undefined}
+            class:list={[{ "own-rank__on": b.key === rankPeriod }]}>{b.label}</a>
+        ))}
+      </nav>
+    </div>
+  )}
   </div>
   )}
   {/* M5: ladder after the boards -- standings first, levels second.
@@ -209,6 +233,12 @@ const boards = [
   @media (max-width: 1024px) { .boards { grid-template-columns: minmax(0,1fr) minmax(0,1fr); } .boards > .board:last-child { grid-column: 1 / -1; } .points__close { width: 44px; height: 44px; min-height: 44px; } }
   @media (max-width: 640px) { .boards { grid-template-columns: 1fr; } .boards > .board:last-child { grid-column: auto; } }
   .board h2 { margin: 0 0 14px; font-size: 16px; }
+  .board__top { color: var(--color-muted); font-size: 12.5px; font-weight: 600; margin-left: 4px; }
+  .own-rank { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
+  .own-rank__text { margin: 0; font-size: 14.5px; }
+  .own-rank__periods { display: flex; gap: 6px; flex-wrap: wrap; }
+  .own-rank__periods a { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 650; text-decoration: none; color: inherit; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+  .own-rank__periods a.own-rank__on { background: var(--color-brand); border-color: var(--color-brand); color: var(--color-on-brand); }
   .board ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   .board li { display: flex; align-items: center; gap: 10px; min-height: 44px; box-sizing: border-box; padding: 7px 8px; border-radius: 10px; }
   .row--me { background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface)); color: var(--color-text); }
@@ -231,6 +261,7 @@ const boards = [
 @media(max-width:640px){.boards{gap:var(--card-gap,12px)}.ladder{gap:8px}.points__close{width:44px;height:44px}.card{padding:var(--card-pad,16px)}.self{gap:12px}.ring{width:72px;height:72px}.ring :global(.cavatar){width:56px !important;height:56px !important;font-size:19px !important}}
   /* U3 segmented board (phone only) + ladder collapse affordance. */
   .board-seg { display: none; }
+  .boards__top { display: none; }
   @media (min-width: 641px) { .ladder-card__title { pointer-events: none; } }
   @media (max-width: 640px) {
     .board-seg { position: relative; display: flex; gap: 4px; padding: 4px; margin-bottom: var(--card-gap,12px); border-radius: 999px; background: color-mix(in srgb, currentColor 8%, transparent); }
@@ -243,6 +274,7 @@ const boards = [
     .boards-wrap:has(#bp-30d:checked) .board[data-period="30d"],
     .boards-wrap:has(#bp-all:checked) .board[data-period="all"] { display: block; }
     .board h2 { display: none; }
+    .boards__top { display: block; margin: 0 0 10px; color: var(--color-muted); font-size: 13px; font-weight: 600; }
     .ladder-card__title { display: flex; align-items: center; justify-content: space-between; min-height: var(--control-h-sm,44px); cursor: pointer; }
     .ladder-card__title::after { content: "▾"; opacity: 0.55; }
     .ladder-card[open] .ladder-card__title::after { content: "▴"; }

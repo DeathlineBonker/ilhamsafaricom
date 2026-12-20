@@ -5,6 +5,9 @@
 // is a red guard test. Reports/moderation live in reports.ts.
 import { COMMUNITY_ID } from "./constants";
 import { getDb, currentOwnerId } from "./store";
+import {
+  cursorAfterDesc, decodeCursor, encodeCursor,
+} from "../../../src/lib/pagination";
 import { membershipStaffPersonIds } from "./identity";
 
 const uid = () => crypto.randomUUID();
@@ -135,21 +138,25 @@ export interface NotificationRow {
 }
 
 export const NOTIFICATIONS_PER_PAGE = 30;
-/** Cumulative "Load older" ceiling: the page may ask for the first
- *  N rows (N grows by one page per click) but never past the
- *  retention cap of 1,000 rows kept per user. */
+/** Retention cap: only the newest 1,000 notifications are kept per
+ *  user, so cursor paging stops there too — explained in the page
+ *  ("Showing newest 1,000 kept notifications."), never silent. */
 export const NOTIFICATIONS_MAX_LIMIT = 1000;
 type Db = Awaited<ReturnType<typeof getDb>>;
-async function notificationRows(db: Db, userId: string, limit: number, offset: number, unreadOnly = false) {
+async function notificationRows(
+  db: Db, userId: string, limit: number, offset: number, unreadOnly = false,
+  cursor?: { sql: string; binds: (string | number)[] },
+) {
   const rows = await db.prepare(
     `SELECT n.id, n.kind, n.text, n.href, n.read_at, n.created_at, n.actor_count,
             COALESCE(p.display_name, '') AS actor_name,
             COALESCE(p.avatar_url, '') AS actor_avatar_url
      FROM community_notifications n
      LEFT JOIN community_profiles p ON p.user_id = n.actor_id
-     WHERE n.community_id = ? AND n.user_id = ?${unreadOnly ? " AND n.read_at IS NULL" : ""}
+     WHERE n.community_id = ? AND n.user_id = ?${unreadOnly ? " AND n.read_at IS NULL" : ""}${cursor?.sql ? ` AND ${cursor.sql}` : ""}
      ORDER BY n.created_at DESC, n.id DESC LIMIT ? OFFSET ?`,
-  ).bind(COMMUNITY_ID, userId, limit, offset).all<NotificationRow>();
+  ).bind(COMMUNITY_ID, userId, ...(cursor?.binds ?? []), limit, offset)
+    .all<NotificationRow>();
   return rows.results ?? [];
 }
 /** Bell dropdown door (LT-13): newest 12 only, NO COUNT. */
@@ -157,9 +164,30 @@ export async function bellNotifications(userId: string, limit = 12): Promise<Not
   const db = await getDb();
   return notificationRows(db, userId, Math.min(12, Math.max(1, limit)), 0);
 }
+export interface NotificationPage {
+  items: NotificationRow[]; total: number; page: number; pages: number;
+  limit: number; hasMore: boolean; nextCursor: string | null;
+  /** True when cursor paging stopped at the 1,000-row retention cap
+   *  while older rows still exist (total > cap). */
+  capReached: boolean;
+  /** Rows already shown before this slice (cursor door; 0 otherwise
+   *  offset of the page) so "Showing X of Y" stays exact. */
+  shownBefore: number;
+}
+
+/** Two doors, one order (created_at DESC, id DESC):
+ *  - cursor door (notifications page "Load older"): pass
+ *    `cursor: null` for the newest 30, then the returned
+ *    nextCursor for each older slice. Append-only — rows already
+ *    on screen are never re-fetched, and new arrivals at the top
+ *    cannot shift the slice (no duplicates/skips). Stops at the
+ *    1,000-row retention cap; capReached says so honestly.
+ *  - page door (MCP list_notifications): offset page of 30,
+ *    clamped, exact total/pages. Unchanged shape plus hasMore. */
 export async function listNotifications(
-  userId: string, page = 1, opts: { unreadOnly?: boolean; limit?: number } = {},
-): Promise<{ items: NotificationRow[]; total: number; page: number; pages: number; limit: number }> {
+  userId: string, page = 1,
+  opts: { unreadOnly?: boolean; cursor?: string | null } = {},
+): Promise<NotificationPage> {
   const db = await getDb();
   // Unread filter is server-side: total/pages follow the filter,
   // never the whole inbox, so "Showing X of Y" cannot lie.
@@ -169,19 +197,52 @@ export async function listNotifications(
   ).bind(COMMUNITY_ID, userId).first<{ n: number }>();
   const total = totalRow?.n ?? 0;
   const pages = Math.max(1, Math.ceil(total / NOTIFICATIONS_PER_PAGE));
-  if (opts.limit !== undefined) {
-    // Cumulative door (notifications page "Load older"): the first
-    // `limit` rows from the top, capped at NOTIFICATIONS_MAX_LIMIT.
-    // No offset window, so rows already on screen never jump.
-    const limit = Math.min(NOTIFICATIONS_MAX_LIMIT,
-      Math.max(1, Math.floor(opts.limit) || NOTIFICATIONS_PER_PAGE));
-    const items = await notificationRows(db, userId, limit, 0, !!opts.unreadOnly);
-    return { items, total, page: Math.ceil(limit / NOTIFICATIONS_PER_PAGE), pages, limit };
+  if (opts.cursor !== undefined) {
+    // Broken/foreign cursor = first page, never a 500 (helper rule).
+    const key = decodeCursor(opts.cursor);
+    const validKey = key && typeof key.t === "string"
+      && typeof key.id === "string" ? key : null;
+    const shownBefore = validKey && typeof validKey.n === "number"
+      ? Math.min(NOTIFICATIONS_MAX_LIMIT, Math.max(0, Math.floor(validKey.n)))
+      : 0;
+    const size = Math.min(NOTIFICATIONS_PER_PAGE,
+      NOTIFICATIONS_MAX_LIMIT - shownBefore);
+    if (size <= 0) {
+      return { items: [], total, page: pages, pages,
+        limit: NOTIFICATIONS_PER_PAGE, hasMore: false, nextCursor: null,
+        capReached: total > NOTIFICATIONS_MAX_LIMIT, shownBefore };
+    }
+    const after = cursorAfterDesc(["n.created_at", "n.id"],
+      [validKey?.t as string | undefined,
+       validKey?.id as string | undefined]);
+    // Fetch one extra row: hasMore is measured, never guessed.
+    const fetched = await notificationRows(
+      db, userId, size + 1, 0, !!opts.unreadOnly, after);
+    const items = fetched.slice(0, size);
+    const shown = shownBefore + items.length;
+    const hasMore = fetched.length > size && shown < NOTIFICATIONS_MAX_LIMIT;
+    const last = items[items.length - 1];
+    return { items, total,
+      page: Math.max(1, Math.ceil(shown / NOTIFICATIONS_PER_PAGE)), pages,
+      limit: NOTIFICATIONS_PER_PAGE, hasMore,
+      nextCursor: hasMore && last
+        ? encodeCursor({ t: last.created_at, id: last.id, n: shown })
+        : null,
+      capReached: total > NOTIFICATIONS_MAX_LIMIT
+        && shown >= NOTIFICATIONS_MAX_LIMIT,
+      shownBefore };
   }
   // Paged door (MCP list_notifications): one page of 30, unchanged.
   const p = Math.min(Math.max(1, page), pages);
   const items = await notificationRows(db, userId, NOTIFICATIONS_PER_PAGE, (p - 1) * NOTIFICATIONS_PER_PAGE, !!opts.unreadOnly);
-  return { items, total, page: p, pages, limit: NOTIFICATIONS_PER_PAGE };
+  const last = items[items.length - 1];
+  const hasMore = p < pages;
+  return { items, total, page: p, pages, limit: NOTIFICATIONS_PER_PAGE,
+    hasMore,
+    nextCursor: hasMore && last
+      ? encodeCursor({ t: last.created_at, id: last.id, n: p * NOTIFICATIONS_PER_PAGE })
+      : null,
+    capReached: false, shownBefore: (p - 1) * NOTIFICATIONS_PER_PAGE };
 }
 
 /** The one unread count. */

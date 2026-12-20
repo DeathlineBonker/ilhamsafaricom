@@ -273,15 +273,17 @@ describe("Batch B bell + notifications page geometry (parsed CSS)", () => {
     expect(decls(list480, ".nlist--compact .nlist__see-all").flex).toBe("none");
     // Chrome the geometry protects actually exists in the component.
   });
-  test("notifications page ~680px centered, Load older cumulative", () => {
+  test("notifications page ~680px centered, Load older cursor append (pagination phase 2)", () => {
     const page = decls(notifList, ".nlist--page");
     expect(page["max-width"]).toBe("680px");
     expect(page["margin-inline"]).toBe("auto");
     expect(/load older/i.test(notifPage)).toBe(true);
     expect(/Showing \{showing\} of \{total\}/.test(notifPage)).toBe(true);
     expect(notifPage).not.toContain("nt-" + "pager"); // pager dead (absence)
-    // Cumulative ask: first page*30 rows, server caps at 1,000;
+    // Cursor append: 30 per slice, retention cap 1,000 explained;
     // the paged MCP door keeps its 30-per-page default.
+    expect(notifPage).toMatch(/data-next-cursor/);
+    expect(notifPage).toMatch(/Showing newest 1,000 kept notifications\./);
     expect(NOTIFICATIONS_PER_PAGE).toBe(30);
     expect(NOTIFICATIONS_MAX_LIMIT).toBe(1000);
   });

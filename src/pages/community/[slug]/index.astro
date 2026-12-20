@@ -66,7 +66,10 @@ if (q) {
   const rl = await checkRateLimits(await getEnv(), "search", { userId: user?.id, ip: clientIp(Astro.request) });
   if (!rl.success) return tooManyRequests(rl.retryAfter);
 }
-const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
+// Pagination phase 2: feed is a cursor stream (Load more). The
+// param is feed_cursor, NOT cursor — ?cursor= is the comment-thread
+// cursor PostModal reads on this same URL.
+const feedCursor = Astro.url.searchParams.get("feed_cursor");
 const sortParam = Astro.url.searchParams.get("sort");
 const sort: FeedSort = sortParam === "new" || sortParam === "top" ? sortParam : "default";
 // Two parallel waves: independent lookups together, then the feed query
@@ -82,18 +85,20 @@ const [upcomingEvent, memberCount, categories] = await Promise.all([
         { waitUntil: makeDefer(Astro.locals) }),
 ]);
 const [feed, pending] = await Promise.all([
-  privateGate || postPartialEarly ? Promise.resolve({ posts: [], total: 0, hasMore: false })
-    : listPosts(category, page, 30, q || null, sort,
+  privateGate || postPartialEarly ? Promise.resolve({ posts: [], total: 0, hasMore: false, nextCursor: null })
+    : listPosts(category, 1, 30, q || null, sort,
       { userId: user?.id, tier: ctx.tier, level: ctx.level,
-        activeMember: ctx.activeMember, staff }),
+        activeMember: ctx.activeMember, staff },
+      { cursor: feedCursor }),
   canRoleNumber(user?.role, "moderation.queue", { isOwner: viewerIsOwner }) && !privateGate && !postPartialEarly ? moderationQueue(1).catch(() => null) : Promise.resolve(null),
 ]);
 // Contract A: one mention-label query for the whole feed page
 // (was one per card that mentions someone).
 const feedMentionNames = postPartialEarly ? {}
   : await mentionNamesRecord(feed.posts.map((p) => p.body_pt)).catch(() => ({}));
-const pages = page + (feed.hasMore ? 1 : 0); // hasMore pager, no exact COUNT
-const feedHref = (over: { page?: number; category?: string | null; sort?: FeedSort; q?: string | null }) => {
+// Category/sort/search hrefs never carry a cursor: changing the
+// filter restarts the stream at the top. Only Load more does.
+const feedHref = (over: { category?: string | null; sort?: FeedSort; q?: string | null; feedCursor?: string | null }) => {
   const params = new URLSearchParams();
   const cat = over.category === undefined ? category : over.category;
   const srt = over.sort ?? sort;
@@ -101,14 +106,10 @@ const feedHref = (over: { page?: number; category?: string | null; sort?: FeedSo
   const query = over.q === undefined ? q : over.q;
   if (query) params.set("q", query);
   if (srt !== "default") params.set("sort", srt);
-  if (over.page && over.page > 1) params.set("page", String(over.page));
+  if (over.feedCursor) params.set("feed_cursor", over.feedCursor);
   const qs = params.toString();
   return qs ? `${COMMUNITY_PATH}?${qs}` : COMMUNITY_PATH;
 };
-const pageHref = (p: number) => feedHref({ page: p });
-const pageWindow = [...new Set([1, 2, 3, 4, 5, page - 1, page, page + 1, pages].filter((n) => n >= 1 && n <= pages))].sort((a, b) => a - b);
-const rangeFrom = feed.total === 0 ? 0 : (page - 1) * 30 + 1;
-const rangeTo = (page - 1) * 30 + feed.posts.length;
 const authors = [...new Map(feed.posts.map((post) => [post.author_id, post])).values()];
 const initialsOf = (name: string) => (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 // Gate Stage 3: post minimum level (default off); server enforces in feed.ts.
@@ -287,22 +288,20 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   {privateGate ? (
     <p class="cm-empty">This community is private. {user ? <a href={`${COMMUNITY_PATH}/join`} data-astro-reload>Join</a> : <a href={`${COMMUNITY_PATH}/sign-in`} data-astro-reload>Sign in</a>} to see inside.</p>
   ) : feed.posts.length === 0 && (
-    <p class="cm-empty">{q
+    <p class="cm-empty">{feedCursor
+      ? <>No more posts. <a href={feedHref({})}>Back to the top</a></>
+      : q
       ? <>No posts match “{q}”. <a href={COMMUNITY_PATH}>Clear search</a></>
       : <>No posts yet. <a href={`${COMMUNITY_PATH}/classroom`}>See classroom</a></>}</p>
   )}
-  {feed.total > 0 && (
-    <nav class="pager" aria-label="Feed pages">
-      {page > 1 ? <a class="pager__prev" href={pageHref(page - 1)}>Previous</a> : <span class="pager__off pager__prev">Previous</span>}
-      {pageWindow.map((n, i) => (
-        <>
-          {i > 0 && n - pageWindow[i - 1] > 1 && <span class="pager__gap">…</span>}
-          {n === page ? <span class="pager__cur" aria-current="page">{n}</span> : <a class="pager__num" href={pageHref(n)}>{n}</a>}
-        </>
-      ))}
-      {page < pages ? <a class="pager__next" href={pageHref(page + 1)}>Next</a> : <span class="pager__off pager__next">Next</span>}
-      <span class="pager__range">{rangeFrom}–{rangeTo}{feed.hasMore ? "+" : ""}</span>
-    </nav>
+  {!privateGate && feed.posts.length > 0 && (
+    <div class="feed-more">
+      {feed.nextCursor
+        ? <a class="feed-more__btn" href={feedHref({ feedCursor: feed.nextCursor })}
+            data-load-more data-load-list="feed-list" data-next-cursor={feed.nextCursor}
+            data-load-end-text="No more posts.">Load more</a>
+        : <p class="feed-more__end">No more posts.</p>}
+    </div>
   )}
   {user && authors.map((post) => {
     const level = levelForPoints(post.author_points ?? 0, levelConfig);
@@ -328,7 +327,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   import { renderExcerptHtml } from "../../../../plugins/community/src/portable";
   import { actionFeedback, initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
   import { postPath } from "../../../../plugins/community/src/constants";
-  import { api, memberJson } from "../../../../plugins/community/src/member-api";
+  import { api, apiFetch, memberJson } from "../../../../plugins/community/src/member-api";
   import { closeDialog, openDialog } from "../../../../plugins/community/src/dialog";
   import { installOverlay } from "../../../../plugins/community/src/overlay";
   import { clearDraft, draftKey, loadTextDraft, pruneDrafts, saveTextDraft } from "../../../../plugins/community/src/editor-drafts";
@@ -337,6 +336,57 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   // (script module tidak jalan ulang sesudah router swap).
   onPageLoad(() => {
   initPostCardActions();
+  // Load more (pagination phase 2): fetch the same URL with the
+  // next feed_cursor and append its cards. Card actions are
+  // document-level delegation (postcard-actions), so appended cards
+  // work without re-binding; author-profile dialogs are the one
+  // exception (bound per author at load) and simply stay inert on
+  // appended cards. No-JS / fetch failure falls back to the link,
+  // which renders that cursor slice server-side.
+  document.querySelectorAll<HTMLAnchorElement>("[data-load-more]").forEach((btn) => {
+    if (btn.dataset.bound) return;
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", async (e) => {
+      e.preventDefault();
+      if (btn.getAttribute("aria-busy") === "true") return;
+      const list = document.getElementById(btn.dataset.loadList ?? "");
+      if (!list) { location.href = btn.href; return; }
+      const label = btn.textContent;
+      btn.setAttribute("aria-busy", "true");
+      btn.textContent = "Loading…";
+      try {
+        const res = await apiFetch(btn.href, { headers: { accept: "text/html" } });
+        if (!res.ok) throw new Error(String(res.status));
+        const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+        const incoming = doc.getElementById(btn.dataset.loadList ?? "");
+        if (!incoming) throw new Error("no list");
+        const seen = new Set([...list.querySelectorAll<HTMLElement>("[data-post-href]")]
+          .map((el) => el.dataset.postHref));
+        for (const card of [...incoming.children]) {
+          const href = (card as HTMLElement).dataset?.postHref;
+          if (href && seen.has(href)) continue;
+          if (href) seen.add(href);
+          list.appendChild(document.importNode(card, true));
+        }
+        history.replaceState(null, "", btn.href);
+        const next = doc.querySelector<HTMLAnchorElement>("[data-load-more]");
+        if (next) {
+          btn.href = next.href;
+          if (next.dataset.nextCursor) btn.dataset.nextCursor = next.dataset.nextCursor;
+          else delete btn.dataset.nextCursor;
+          btn.textContent = label;
+          btn.removeAttribute("aria-busy");
+        } else {
+          const end = document.createElement("p");
+          end.className = "feed-more__end";
+          end.textContent = btn.dataset.loadEndText ?? "No more posts.";
+          btn.replaceWith(end);
+        }
+      } catch {
+        location.href = btn.href;
+      }
+    });
+  });
   // Skool event strip: live countdown ("is happening in 14 minutes").
   const countdownTimers: ReturnType<typeof setInterval>[] = [];
   document.querySelectorAll("[data-event-countdown]").forEach((el) => {
@@ -679,9 +729,11 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   .feed-search input[type="search"] { flex: 1; min-width: 0; padding: 10px 14px; border-radius: 10px; font: inherit; color: inherit; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; }
   .feed-search button { padding: 9px 18px; border-radius: 8px; border: 0; font: inherit; font-weight: 650; cursor: pointer; background: var(--color-brand); color: var(--color-on-brand); }
   .feed-search a { color: inherit; font-size: 13.5px; font-weight: 600; }
-  .pager{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;align-items:center;margin-top:24px;font-size:14px} .pager a,.pager__cur,.pager__off{padding:6px 11px;border-radius:8px;text-decoration:none;color:inherit} .pager__cur{background:var(--color-toggle);color:var(--color-on-toggle);font-weight:700} .pager__off{opacity:.4} .pager__range{width:100%;text-align:center;color:var(--color-muted);font-size:13px;margin-top:4px} .pager__gap{padding:6px 2px;opacity:.5}
-  .pager a { color: inherit; font-weight: 600; }
-@media(max-width:640px){.pills-row{max-width:100%;min-width:0;gap:6px}.pills{flex:1 1 auto;min-width:0;padding-right:8px;scroll-padding-right:8px;mask-image:linear-gradient(to right,black calc(100% - 28px),transparent)}.sort-menu{flex:none;margin-left:0}.sort-menu__btn{width:44px;height:44px}.sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.composer__row{flex-wrap:wrap}.pager a{display:inline-flex;align-items:center;min-height:44px}}
+  .feed-more{display:flex;justify-content:center;margin-top:24px}
+  .feed-more__btn{display:inline-flex;align-items:center;justify-content:center;min-height:var(--control-h,48px);padding:10px 28px;border-radius:10px;background:var(--color-toggle);color:var(--color-on-toggle);font-weight:700;text-decoration:none;box-sizing:border-box}
+  .feed-more__btn[aria-busy="true"]{opacity:.6;pointer-events:none}
+  .feed-more__end{margin:0;color:var(--color-muted);font-size:14px;text-align:center}
+@media(max-width:640px){.pills-row{max-width:100%;min-width:0;gap:6px}.pills{flex:1 1 auto;min-width:0;padding-right:8px;scroll-padding-right:8px;mask-image:linear-gradient(to right,black calc(100% - 28px),transparent)}.sort-menu{flex:none;margin-left:0}.sort-menu__btn{width:44px;height:44px}.sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}.composer__row{flex-wrap:wrap}.feed-more__btn{width:100%}}
 
 /* Responsive pass: every feed control is a 44px target; menus/dialogs
    clamp to the viewport; pills keep slide + edge fade. */
@@ -695,7 +747,6 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
 .feed-search input[type="search"],.feed-search button{min-height:44px;box-sizing:border-box}
 .feed-search a{display:inline-flex;align-items:center;min-height:44px;padding-inline:4px}
 .event-line a{display:inline-flex;align-items:center;min-height:44px;padding-inline:2px;overflow-wrap:anywhere}
-.pager a,.pager__cur,.pager__off,.pager__gap{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:6px 10px;box-sizing:border-box}
 .sort-menu .sort{max-width:calc(100vw - 24px);min-width:min(150px,calc(100vw - 24px));box-sizing:border-box}
 .sort-menu__btn{width:44px;height:44px}
 .sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}
@@ -722,20 +773,12 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   .pills-row{gap:4px;margin-bottom:14px}
   .pills .cm-pill{padding-inline:12px}
   .event-line{gap:4px 6px}
-  .pager{gap:4px}
 }
-/* U1 density: slimmer chrome before the first post; phone pager is
-   one full-width Next (numbers are a desktop shape), Previous and
-   the honest range stay as quiet text below it. */
+/* U1 density: slimmer chrome before the first post; Load more is
+   one full-width button on phone. */
 @media(max-width:640px){
   .composer-gate{min-height:52px;margin-bottom:12px}
   .pills-row{margin-bottom:12px}
   .pills{padding-block:2px}
-  .pager{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:20px}
-  .pager__num,.pager__gap,.pager__cur{display:none}
-  .pager__next{order:1;width:100%;min-height:var(--control-h,48px);border-radius:10px;background:var(--color-toggle);color:var(--color-on-toggle);font-weight:700;box-sizing:border-box}
-  .pager__off.pager__next{background:color-mix(in srgb,currentColor 10%,transparent);color:inherit}
-  .pager__prev{order:2;justify-self:center;min-height:var(--control-h-sm,44px)}
-  .pager__range{order:3;margin-top:0}
 }
 </style>

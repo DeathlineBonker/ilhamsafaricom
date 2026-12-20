@@ -5,7 +5,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
-import { listQuests, listSubmissions } from "../../../../plugins/community/src/gamification";
+import { listQuestsPage, listSubmissionsPage } from "../../../../plugins/community/src/gamification";
 import { gateForResource, gateLabel, resolveEffectiveGate } from "../../../../plugins/community/src/rules";
 import RichBody from "../../../components/community/RichBody.astro";
 import { countMembers } from "../../../../plugins/community/src/store";
@@ -13,10 +13,15 @@ const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { ac
 if (pageCtx.response) return pageCtx.response;
 if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
 const { community, user, memberStatus, isActiveMember, isOwner, bundle, gateCtx: ctx } = pageCtx;
-const [memberCount, quests] = await Promise.all([
+// Cursor-paged (pagination phase 2): ?cursor= is the keyset position;
+// Load more fetches the same URL with the next cursor and appends.
+// A broken cursor renders the first page (helper contract).
+const cursor = Astro.url.searchParams.get("cursor");
+const [memberCount, questPage] = await Promise.all([
   countMembers(community.id),
-  listQuests(user?.id ?? null),
+  listQuestsPage(user?.id ?? null, cursor, 20),
 ]);
+const quests = questPage.quests;
 const gateOf = (q: (typeof quests)[number]) => gateForResource(q);
 const unlocked = quests.map((q) => {
   const gate = gateOf(q);
@@ -25,8 +30,12 @@ const unlocked = quests.map((q) => {
       staff: canRoleNumber(user?.role, "gate.view", { isOwner }), override: ctx.overrides.has(`quest:${q.id}`) }).allowed;
 });
 // Slice 4: mentor review queue right in the Quests tab (staff only).
-const reviewQueue = canRoleNumber(user?.role, "moderation.queue", { isOwner })
-  ? await listSubmissions("pending").catch(() => []) : [];
+// Honest total from listSubmissionsPage (phase 1): the heading count
+// is the real backlog, not the length of the capped first page.
+const queuePage = canRoleNumber(user?.role, "moderation.queue", { isOwner })
+  ? await listSubmissionsPage("pending", 1, 100).catch(() => null) : null;
+const reviewQueue = queuePage?.submissions ?? [];
+const reviewTotal = queuePage?.total ?? 0;
 const statusLabel: Record<string, string> = {
   pending: "In review", approved: "Approved", rejected: "Needs work",
 };
@@ -41,8 +50,12 @@ const statusLabel: Record<string, string> = {
     </div>
   )}
   {reviewQueue.length > 0 && (
-    <section class="review" aria-label="Quest submissions waiting for review">
-      <h2>Waiting for review ({reviewQueue.length})</h2>
+    <section class="review" aria-label="Quest submissions waiting for review" data-queue-total={reviewTotal}>
+      <h2>Waiting for review ({reviewTotal})</h2>
+      {reviewTotal > reviewQueue.length && (
+        <p class="review__more">Showing the oldest {reviewQueue.length} of {reviewTotal}.
+          <a href={`${COMMUNITY_PATH}/manage#quests`} data-astro-reload>Review the rest in Manage</a></p>
+      )}
       {reviewQueue.map((sub) => (
         <article class="review__item" data-review-item={sub.id}>
           <p class="review__meta">{sub.quest_title} · +{sub.quest_points} points · {sub.display_name || "Member"}</p>
@@ -59,9 +72,12 @@ const statusLabel: Record<string, string> = {
     </section>
   )}
   {quests.length === 0 && <p class="cm-empty">No quests yet.{canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) ? <> <a href={`${COMMUNITY_PATH}/manage#quests`} data-astro-reload>Create the first quest</a></> : <> <a href={`${COMMUNITY_PATH}/classroom`}>See classroom</a></>}</p>}
-  <div class="list">
+  {questPage.total > 0 && (
+    <p class="quest-count" role="status" data-quest-count>Showing {quests.length} of {questPage.total} {questPage.total === 1 ? "quest" : "quests"}</p>
+  )}
+  <div class="list" id="quest-list" data-quest-total={questPage.total}>
     {quests.map((q, i) => (
-      <article class="quest cm-card">
+      <article class="quest cm-card" data-quest-id={q.id}>
         <div class="quest__head">
           <h2>{q.title}</h2>
           <span class="quest__points">+{q.points} points</span>
@@ -100,11 +116,21 @@ const statusLabel: Record<string, string> = {
       </article>
     ))}
   </div>
+  {questPage.total > 0 && (
+    <div class="quest-more">
+      {questPage.hasMore && questPage.nextCursor && (
+        <a class="quest-more__btn" data-load-more data-next-cursor={questPage.nextCursor}
+          href={`${COMMUNITY_PATH}/quests?cursor=${encodeURIComponent(questPage.nextCursor)}`}>Load more quests</a>
+      )}
+      <p class="quest-more__end" data-quest-end hidden={questPage.hasMore}>No more quests.</p>
+      <span class="form-msg" role="status" data-load-more-msg></span>
+    </div>
+  )}
 </CommunityLayout>
 
 <script>
   import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
-  import { api, readEnvelope } from "../../../../plugins/community/src/member-api";
+  import { api, apiFetch, readEnvelope } from "../../../../plugins/community/src/member-api";
   import { onPageLoad } from "../../../../plugins/community/src/page-init";
   // LT-17: re-wire elemen halaman ini tiap astro:page-load
   // (script module tidak jalan ulang sesudah router swap).
@@ -119,12 +145,18 @@ const statusLabel: Record<string, string> = {
       const section = item?.closest<HTMLElement>(".review") ?? null;
       const heading = section?.querySelector("h2") ?? null;
       const prevHeading = heading?.textContent ?? "";
+      const prevTotal = section?.dataset.queueTotal ?? "";
       form.querySelectorAll("button").forEach((b) => ((b as HTMLButtonElement).disabled = true));
       // Optimistic: the card leaves the queue immediately; a failed
       // review puts it back — no page reload.
       if (item) item.hidden = true;
-      if (heading && section)
-        heading.textContent = `Waiting for review (${section.querySelectorAll("[data-review-item]:not([hidden])").length})`;
+      if (heading && section) {
+        // Heading shows the honest backlog total, decremented
+        // optimistically; restored below if the review fails.
+        const nextTotal = Math.max(0, (Number(section.dataset.queueTotal) || 0) - 1);
+        section.dataset.queueTotal = String(nextTotal);
+        heading.textContent = `Waiting for review (${nextTotal})`;
+      }
       const res = await api("/api/community/feed", {
         method: "POST",
                 body: JSON.stringify({
@@ -135,19 +167,26 @@ const statusLabel: Record<string, string> = {
       }).catch(() => null);
       if (res?.ok) {
         item?.remove();
-        if (section && !section.querySelector("[data-review-item]")) section.remove();
+        if (section && !section.querySelector("[data-review-item]")
+          && Number(section.dataset.queueTotal) <= 0) section.remove();
         actionFeedback(res, decision === "approved" ? "Approved." : "Sent back to the member.");
       } else {
         const out = res ? await readEnvelope(res) : null;
         if (item) item.hidden = false;
         if (heading) heading.textContent = prevHeading;
+        if (section) section.dataset.queueTotal = prevTotal;
         msg.textContent = out?.error ?? "Review failed";
         form.querySelectorAll("button").forEach((b) => ((b as HTMLButtonElement).disabled = false));
       }
     });
   });
-  const bindWithdraw = (btn: HTMLButtonElement) => {
-    btn.addEventListener("click", async () => {
+  // Delegated wiring (pagination phase 2): quests appended by Load
+  // more carry server-rendered submit forms / withdraw buttons, so
+  // document-level delegation covers them without rebinding. Their
+  // [data-wys] editors are armed + initialized by editor-loader's
+  // MutationObserver; the form has no action, so delegation is the
+  // submit path (no POST fallback to preserve).
+  const onWithdraw = async (btn: HTMLButtonElement) => {
       const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
       if (!(await confirmDialog({ title: "Withdraw this submission?", body: "You can submit again afterwards.", confirmLabel: "Withdraw", danger: true }))) return;
       btn.disabled = true;
@@ -175,11 +214,10 @@ const statusLabel: Record<string, string> = {
         if (msg) msg.textContent = out?.error ?? "Withdraw failed";
         btn.disabled = false;
       }
-    });
   };
-  document.querySelectorAll<HTMLButtonElement>("[data-withdraw]").forEach(bindWithdraw);
-  document.querySelectorAll<HTMLFormElement>("[data-quest-form]").forEach((form) => {
-    form.addEventListener("submit", async (e) => {
+  const onQuestSubmit = async (e: SubmitEvent) => {
+      const form = e.target as HTMLFormElement;
+      if (!form.matches?.("[data-quest-form]")) return;
       e.preventDefault();
       const btn = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
       const msg = form.querySelector<HTMLElement>(".form-msg")!;
@@ -229,7 +267,7 @@ const statusLabel: Record<string, string> = {
           m.setAttribute("role", "status");
           note.appendChild(w); note.appendChild(document.createTextNode(" ")); note.appendChild(m);
           const submitEl = quest.querySelector(".submit"); submitEl?.parentNode?.insertBefore(note, submitEl);
-          bindWithdraw(w);
+          // No bindWithdraw: the delegated click handler covers it.
         }
         form.closest("details")?.removeAttribute("open");
         btn.disabled = false;
@@ -238,8 +276,69 @@ const statusLabel: Record<string, string> = {
         msg.textContent = err instanceof Error ? err.message : "Submit failed";
         btn.disabled = false;
       }
-    });
+  };
+  const onDocClick = (e: Event) => {
+    const btn = (e.target as HTMLElement).closest?.("[data-withdraw]") as HTMLButtonElement | null;
+    if (btn && !btn.disabled) void onWithdraw(btn);
+  };
+  document.addEventListener("click", onDocClick);
+  document.addEventListener("submit", onQuestSubmit);
+  // Load more: fetch the same URL with the next cursor, append the
+  // server-rendered quest cards (deduped by id). The anchor href is
+  // the no-JS path to the same next page.
+  const loadBtn = document.querySelector<HTMLAnchorElement>("[data-load-more]");
+  loadBtn?.addEventListener("click", async (e) => {
+    e.preventDefault();
+    const list = document.getElementById("quest-list");
+    const msg = document.querySelector<HTMLElement>("[data-load-more-msg]");
+    const cursor = loadBtn.dataset.nextCursor;
+    if (!list || !cursor || loadBtn.dataset.loading) return;
+    loadBtn.dataset.loading = "1";
+    loadBtn.setAttribute("aria-disabled", "true");
+    if (msg) msg.textContent = "";
+    try {
+      const url = new URL(window.location.href);
+      url.search = "";
+      url.searchParams.set("cursor", cursor);
+      const res = await apiFetch(url.toString(), { headers: { accept: "text/html" } });
+      if (!res.ok) throw new Error(`Request failed (${res.status})`);
+      const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+      const seen = new Set([...list.querySelectorAll("[data-quest-id]")]
+        .map((n) => (n as HTMLElement).dataset.questId));
+      let added = 0;
+      doc.querySelectorAll("#quest-list > [data-quest-id]").forEach((node) => {
+        const id = (node as HTMLElement).dataset.questId;
+        if (!id || seen.has(id)) return;
+        seen.add(id);
+        list.appendChild(document.importNode(node, true));
+        added++;
+      });
+      const next = doc.querySelector<HTMLElement>("[data-load-more]");
+      const fetchedTotal = doc.getElementById("quest-list")?.dataset.questTotal;
+      if (fetchedTotal) list.dataset.questTotal = fetchedTotal;
+      const shown = list.querySelectorAll("[data-quest-id]").length;
+      const total = Number(list.dataset.questTotal) || shown;
+      const count = document.querySelector<HTMLElement>("[data-quest-count]");
+      if (count) count.textContent = `Showing ${shown} of ${total} ${total === 1 ? "quest" : "quests"}`;
+      if (next?.dataset.nextCursor && added > 0) {
+        loadBtn.dataset.nextCursor = next.dataset.nextCursor;
+        loadBtn.href = `${window.location.pathname}?cursor=${encodeURIComponent(next.dataset.nextCursor)}`;
+      } else {
+        loadBtn.remove();
+        const end = document.querySelector<HTMLElement>("[data-quest-end]");
+        if (end) end.hidden = false;
+      }
+    } catch {
+      if (msg) msg.textContent = "Could not load more quests. Try again.";
+    } finally {
+      delete loadBtn.dataset.loading;
+      loadBtn.removeAttribute("aria-disabled");
+    }
   });
+  return () => {
+    document.removeEventListener("click", onDocClick);
+    document.removeEventListener("submit", onQuestSubmit);
+  };
   });
 </script>
 
@@ -257,6 +356,12 @@ const statusLabel: Record<string, string> = {
   .review input { flex: 1; min-width: 180px; min-height: 44px; box-sizing: border-box; font: inherit; padding: 9px 13px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; }
   .review button { padding: 6px 14px; min-height: 44px; display: inline-flex; align-items: center; box-sizing: border-box; border: 0; border-radius: 999px; background: none; color: inherit; opacity:.75; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; }
   .review__approve { background: var(--color-brand) !important; border-color: var(--color-brand) !important; color: var(--color-on-brand) !important; }
+  .review__more { margin: 6px 0 0; font-size: 13.5px; opacity: 0.85; }
+  .quest-count { color: var(--color-muted); font-size: 13px; margin: 0 0 12px; }
+  .quest-more { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 18px; }
+  .quest-more__btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; padding: 10px 22px; border-radius: 999px; background: var(--color-brand); color: var(--color-on-brand); text-decoration: none; font-size: 14px; font-weight: 650; }
+  .quest-more__btn[aria-disabled="true"] { opacity: 0.55; pointer-events: none; }
+  .quest-more__end { color: var(--color-muted); font-size: 13px; margin: 0; }
   .list { display: flex; flex-direction: column; gap: 14px; }
   .quest { padding: 18px; } /* border/radius: .cm-card primitive */
   .quest__head { display: flex; justify-content: space-between; gap: 14px; align-items: start; }

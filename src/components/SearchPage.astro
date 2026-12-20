@@ -1,19 +1,35 @@
 ---
-import { search } from "emdash";
+import { InvalidCursorError, search } from "emdash";
 import Base from "../layouts/Base.astro";
 import { localizePath } from "../utils/locale";
 
 const currentLocale = Astro.currentLocale ?? "en";
 const query = Astro.url.searchParams.get("q")?.trim() ?? "";
-const results = query
-	? (
-			await search(query, {
-				collections: ["pages", "posts"],
-				locale: currentLocale,
-				limit: 20,
-			})
-		).items
-	: [];
+// EmDash search carries its own cursor (SearchOptions.cursor /
+// SearchResponse.nextCursor): page through ALL matches instead of
+// silently stopping at the first 20. A broken/foreign cursor falls
+// back to the first page, never a 500.
+const cursor = Astro.url.searchParams.get("cursor") || undefined;
+const runSearch = (c?: string) =>
+	search(query, {
+		collections: ["pages", "posts"],
+		locale: currentLocale,
+		limit: 20,
+		cursor: c,
+	});
+const searchPage = query
+	? await runSearch(cursor).catch((err) => {
+			if (cursor && err instanceof InvalidCursorError) return runSearch();
+			throw err;
+		})
+	: { items: [], nextCursor: undefined };
+const results = searchPage.items;
+const nextCursor = searchPage.nextCursor;
+const searchHref = (c?: string) => {
+	const params = new URLSearchParams({ q: query });
+	if (c) params.set("cursor", c);
+	return `${localizePath("/search", currentLocale)}?${params}`;
+};
 
 const resultHref = (result: (typeof results)[number]) =>
 	result.url ??
@@ -28,11 +44,13 @@ const t = id
 	? { title: "Cari", desc: "Cari halaman dan tulisan", ph: "Cari halaman dan tulisan...",
 		label: "Cari di situs", empty: "Mau cari apa?", emptySub: "Ketik kata di atas.",
 		none: "Tidak ada hasil untuk", retry: "Coba kata lain.", results: "hasil untuk",
-		post: "Tulisan", page: "Halaman" }
+		post: "Tulisan", page: "Halaman", next: "Hasil berikutnya",
+		first: "Halaman pertama", end: "Tidak ada hasil lagi untuk" }
 	: { title: "Search", desc: "Search pages and posts", ph: "Search pages and posts...",
 		label: "Search the site", empty: "What are you looking for?", emptySub: "Type a word above.",
 		none: "No results for", retry: "Try another word.", results: "results for",
-		post: "Post", page: "Page" };
+		post: "Post", page: "Page", next: "Next results",
+		first: "First page", end: "No more results for" };
 const collectionLabel = (collection: string) =>
 	collection === "posts" ? t.post : collection === "pages" ? t.page : collection;
 ---
@@ -74,13 +92,22 @@ const collectionLabel = (collection: string) =>
 					</div>
 				) : results.length === 0 ? (
 					<div class="empty-state">
-						<h2 class="empty-state__title">{t.none} &ldquo;{query}&rdquo;</h2>
-						<p>{t.retry}</p>
+						<h2 class="empty-state__title">
+							{cursor ? t.end : t.none} &ldquo;{query}&rdquo;
+						</h2>
+						{cursor ? (
+							<p><a class="text-link" href={searchHref()}>{t.first}</a></p>
+						) : (
+							<p>{t.retry}</p>
+						)}
 					</div>
 				) : (
 					<>
 						<p class="search-results__count">
-							{results.length} {t.results}
+							{/* Honest count: search gives no exact total, so a
+							    full page with more behind it reads "20+", never
+							    a fake exact total. */}
+							{results.length}{nextCursor ? "+" : ""} {t.results}
 							&ldquo;{query}&rdquo;
 						</p>
 						<ol class="search__list">
@@ -100,6 +127,21 @@ const collectionLabel = (collection: string) =>
 								</li>
 							))}
 						</ol>
+						{(cursor || nextCursor) && (
+							<nav class="search__pager" aria-label={t.title}>
+								{cursor && (
+									<a href={searchHref()} class="btn btn--ghost">{t.first}</a>
+								)}
+								{nextCursor && (
+									<a href={searchHref(nextCursor)} class="btn btn--ghost search__next">
+										{t.next}
+									</a>
+								)}
+							</nav>
+						)}
+						{cursor && !nextCursor && (
+							<p class="search__end">{t.end} &ldquo;{query}&rdquo;</p>
+						)}
 					</>
 				)
 			}
@@ -204,6 +246,22 @@ const collectionLabel = (collection: string) =>
 
 	.search__meta {
 		font-size: 13px;
+		color: var(--color-muted);
+	}
+
+	.search__pager {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 12px;
+		margin-top: 24px;
+	}
+
+	.search__next {
+		margin-inline-start: auto;
+	}
+
+	.search__end {
+		margin-top: 24px;
 		color: var(--color-muted);
 	}
 </style>

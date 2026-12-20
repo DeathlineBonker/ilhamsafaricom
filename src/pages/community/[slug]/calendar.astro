@@ -8,9 +8,11 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
-import { listEvents } from "../../../../plugins/community/src/events";
+import { listEventsRange } from "../../../../plugins/community/src/events";
 import { TIER_LABELS, addToCalendarLinks, gateForResource, gateLabel, monthCells, resolveEffectiveGate } from "../../../../plugins/community/src/rules";
 import RichBody from "../../../components/community/RichBody.astro";
+import { parsePortableText, renderBodyHtml } from "../../../../plugins/community/src/portable";
+import { collectMemberMentions, mentionNameMap } from "../../../../plugins/community/src/member-mentions";
 import { countMembers } from "../../../../plugins/community/src/store";
 import { eventFull, spotsLeft } from "../../../../plugins/community/src/tier-experience";
 import { calendarGridWindow, dateKeyInTimeZone, parseCalendarMonth, validTimeZone } from "../../../lib/format";
@@ -42,13 +44,17 @@ const viewHref = (v: string) =>
   `${COMMUNITY_PATH}/calendar?month=${monthKey}${v === "list" ? "&cv=list" : ""}`;
 const todayKey = dateKeyInTimeZone(now);
 
-const [memberCount, events] = await Promise.all([
+const [memberCount, eventRange] = await Promise.all([
   countMembers(community.id),
-  // Query the displayed month's grid window, not listEvents' default
-  // now-7d..now+180d: navigating to any other month used to render
-  // empty even when events existed there.
-  listEvents(user?.id ?? null, { ...calendarGridWindow(y, m), limit: 200 }),
+  // Query the displayed month's grid window with NO silent cap
+  // (pagination phase 2): every published event overlapping the
+  // grid comes back with its exact total, so event 201 in a busy
+  // month is shown, not dropped. Navigating to any other month
+  // queries that month's window, not a now-relative default.
+  listEventsRange(user?.id ?? null, calendarGridWindow(y, m)),
 ]);
+const events = eventRange.events;
+const totalEvents = eventRange.total;
 const gateOf = (e: (typeof events)[number]) => gateForResource(e);
 const unlocked = events.map((e) => {
   const gate = gateOf(e);
@@ -81,6 +87,28 @@ const spotsLabel = (e: (typeof events)[number]) => {
 };
 const rsvpBlocked = (e: (typeof events)[number]) =>
   !isStaff && e.my_rsvp !== "going" && eventFull(e.capacity, e.going_count);
+// One modal, filled for the selected event only (pagination phase
+// 2): descriptions render server-side once into this JSON (mention
+// names batched in one lookup), instead of one hidden dialog with
+// full markup per event in the grid window.
+const parsedBodies = events.map((e) => parsePortableText(e.description_pt));
+const mentionNames = parsedBodies.some(
+    (b) => b && collectMemberMentions(b).length)
+  ? await mentionNameMap(parsedBodies.flatMap((b) => b ?? []))
+      .catch(() => undefined)
+  : undefined;
+const modalData = events.map((e, i) => ({
+  id: e.id, title: e.title, cover: coverOf(e), locked: !unlocked[i],
+  gate: gateLabel(gateOf(e)),
+  when: `${fmtDay(e.starts_at, e.timezone)} @ ${fmtTime(e.starts_at, e.timezone)} - ${fmtTime(e.ends_at, e.timezone)}`,
+  tz: `${validTimeZone(e.timezone).replace("_", " ")} time`,
+  location: e.location,
+  descHtml: renderBodyHtml(e.description, e.description_pt, { mentionNames }),
+  going: e.going_count, spots: spotsLabel(e), capacity: e.capacity,
+  myRsvp: e.my_rsvp,
+  joinUrl: unlocked[i] ? e.join_url : "",
+  links: unlocked[i] ? addToCalendarLinks(e) : null,
+}));
 ---
 
 <CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Calendar" community={community} memberCount={memberCount}
@@ -111,6 +139,11 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
         </a>
       </span>
     </div>
+    {totalEvents > 0 && (
+      <p class="cal-total">{view === "grid"
+        ? `${totalEvents} event${totalEvents === 1 ? "" : "s"} in this calendar view`
+        : `${monthEvents.length} event${monthEvents.length === 1 ? "" : "s"} this month`}</p>
+    )}
 
     {view === "grid" ? (
       <>
@@ -175,62 +208,53 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
     )}
   </div>
 
-  {events.map((e, i) => {
-    const links = addToCalendarLinks(e);
-    return (
-    <dialog class="event-modal cm-work" id={`event-${e.id}`} aria-label={e.title}>
-      <form method="dialog"><button class="event-modal__close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></form>
-      {coverOf(e) && (
-        <div class="event-modal__cover-wrap">
-          <img class:list={["event-modal__cover", { "locked-cover": !unlocked[i] }]} src={coverOf(e)} alt="" loading="lazy" decoding="async" />
-          {!unlocked[i] && <span class="locked-chip locked-chip--corner"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(gateOf(e))}</span>}
+  {/* One modal for the selected event only: filled from
+      #event-modal-data on open (see fillModal in the script). */}
+  <dialog class="event-modal cm-work" id="event-modal" aria-label="Event">
+    <form method="dialog"><button class="event-modal__close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></form>
+    <div class="event-modal__cover-wrap" data-modal-cover-wrap hidden>
+      <img class="event-modal__cover" data-modal-cover src="" alt="" loading="lazy" decoding="async" />
+      <span class="locked-chip locked-chip--corner" data-modal-gate-chip hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> <span data-modal-gate></span></span>
+    </div>
+    <h2 data-modal-title></h2>
+    <p class="event-modal__when">
+      <span data-modal-when></span>
+      <small data-modal-tz></small>
+    </p>
+    <p class="event-modal__meta" data-modal-location hidden></p>
+    {/* Sentinel: pulls the shared .rich-body stylesheet for the
+        description filled client-side below. */}
+    <RichBody body="" />
+    <div class="rich-body event-modal__desc" data-modal-desc hidden></div>
+    <p class="event-modal__meta"><span data-going="">0</span> going<span data-modal-spots-wrap hidden> · <span data-spots=""></span></span></p>
+    <div class="event-modal__foot">
+      <div data-modal-unlocked>
+        <div class="add-cal">
+          <button type="button" class="add-cal__btn" aria-haspopup="true" aria-expanded="false" aria-controls="cm-add-cal" popovertarget="cm-add-cal">Add to calendar <span aria-hidden="true">⌄</span></button>
+          <div class="add-cal__menu" id="cm-add-cal" popover="auto" data-overlay="menu" data-overlay-align="start" hidden>
+            <a href="#" data-cal="google" target="_blank" rel="noreferrer">Google</a>
+            <a href="#" data-cal="ics" download>Apple</a>
+            <a href="#" data-cal="outlook" target="_blank" rel="noreferrer">Outlook</a>
+            <a href="#" data-cal="yahoo" target="_blank" rel="noreferrer">Yahoo</a>
+            <a href="#" data-cal="ics" download>Other</a>
+          </div>
         </div>
-      )}
-      <h2>{e.title}</h2>
-      <p class="event-modal__when">
-        {fmtDay(e.starts_at, e.timezone)} @ {fmtTime(e.starts_at, e.timezone)} - {fmtTime(e.ends_at, e.timezone)}
-        <small>{validTimeZone(e.timezone).replace("_"," ")} time</small>
-      </p>
-      {e.location && <p class="event-modal__meta">{e.location}</p>}
-      <RichBody class="event-modal__desc" body={e.description} pt={e.description_pt} />
-      <p class="event-modal__meta"><span data-going={e.id}>{e.going_count}</span> going{spotsLabel(e) && <> · <span data-spots={e.id}>{spotsLabel(e)}</span></>}</p>
-      <div class="event-modal__foot">
-      {unlocked[i] ? (
-        <>
-          <div class="add-cal">
-            <button type="button" class="add-cal__btn" aria-haspopup="true" aria-expanded="false" aria-controls={`cm-add-cal-${e.id}`} popovertarget={`cm-add-cal-${e.id}`}>Add to calendar <span aria-hidden="true">⌄</span></button>
-            <div class="add-cal__menu" id={`cm-add-cal-${e.id}`} popover="auto" data-overlay="menu" data-overlay-align="start" hidden>
-              <a href={links.google} target="_blank" rel="noreferrer">Google</a>
-              <a href={links.ics} download={`${e.title}.ics`}>Apple</a>
-              <a href={links.outlook} target="_blank" rel="noreferrer">Outlook</a>
-              <a href={links.yahoo} target="_blank" rel="noreferrer">Yahoo</a>
-              <a href={links.ics} download={`${e.title}.ics`}>Other</a>
-            </div>
-          </div>
-          <div class="event__actions" data-rsvp={e.id} data-capacity={e.capacity ?? ""} data-staff={isStaff ? "1" : ""}>
-            <button type="button" data-status="going" aria-pressed={e.my_rsvp === "going"}
-              disabled={rsvpBlocked(e)}
-              class:list={["rsvp", { "rsvp--on": e.my_rsvp === "going" }]}>{rsvpBlocked(e) ? "Full" : "Going"}</button>
-            <button type="button" data-status="not_going" aria-pressed={e.my_rsvp === "not_going"}
-              class:list={["rsvp", { "rsvp--on": e.my_rsvp === "not_going" }]}>Not going</button>
-            {e.join_url && <a class="join-link" href={e.join_url} target="_blank" rel="noreferrer">Join event ↗</a>}
-          </div>
-        </>
-      ) : (
-        <a class="locked-modal__cta" href={`${COMMUNITY_PATH}/plans`}>
-          UNLOCK WITH {gateLabel(gateOf(e)).toUpperCase()}
-        </a>
-      )}
+        <div class="event__actions" data-rsvp="" data-capacity="" data-staff={isStaff ? "1" : ""}>
+          <button type="button" data-status="going" aria-pressed="false" class="rsvp">Going</button>
+          <button type="button" data-status="not_going" aria-pressed="false" class="rsvp">Not going</button>
+          <a class="join-link" data-modal-join href="#" target="_blank" rel="noreferrer" hidden>Join event ↗</a>
+        </div>
+      </div>
+      <a class="locked-modal__cta" data-modal-locked href={`${COMMUNITY_PATH}/plans`} hidden></a>
       {isStaff && (
         <div class="event-admin">
-          <button type="button" class="event-admin__btn" data-edit-event={e.id}>Edit event</button>
-          <button type="button" class="event-admin__btn event-admin__btn--danger" data-delete-event={e.id} data-title={e.title}>Delete</button>
+          <button type="button" class="event-admin__btn" data-edit-event="">Edit event</button>
+          <button type="button" class="event-admin__btn event-admin__btn--danger" data-delete-event="" data-title="">Delete</button>
         </div>
       )}
-      </div>
-    </dialog>
-    );
-  })}
+    </div>
+  </dialog>
+  <script type="application/json" id="event-modal-data" set:html={JSON.stringify(modalData).replace(/</g, '\\u003c')} />
 
   {isStaff && (
     <dialog class="event-editor cm-work" id="event-editor" aria-label="Event editor">
@@ -299,29 +323,127 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
     const city = tz.split("/").pop()?.replace(/_/g, " ") ?? tz;
     tzEl.textContent = `${time} ${city} time`;
   }
+  // One modal for the selected event only (pagination phase 2):
+  // fill it from #event-modal-data, then open. No dialog per event.
+  interface ModalEvent {
+    id: string; title: string; cover: string; locked: boolean;
+    gate: string; when: string; tz: string; location: string;
+    descHtml: string; going: number; spots: string;
+    capacity: number | null; myRsvp: string | null; joinUrl: string;
+    links: { google: string; outlook: string; yahoo: string; ics: string } | null;
+  }
+  const modalData: ModalEvent[] = JSON.parse(
+    document.getElementById("event-modal-data")?.textContent ?? "[]");
+  const modalById = new Map(modalData.map((e) => [e.id, e]));
+  const modal = document.getElementById("event-modal") as HTMLDialogElement | null;
+  const mq = <T extends HTMLElement>(sel: string) =>
+    modal?.querySelector<T>(sel) ?? null;
+  const spotsText = (capacity: number | null, going: number) => {
+    if (!capacity || capacity <= 0) return "";
+    const left = Math.max(0, capacity - going);
+    return left === 0 ? "Full" : `${left} spot${left === 1 ? "" : "s"} left`;
+  };
+  const fillModal = (ev: ModalEvent) => {
+    if (!modal) return;
+    modal.dataset.current = ev.id;
+    modal.setAttribute("aria-label", ev.title);
+    const coverWrap = mq("[data-modal-cover-wrap]");
+    const cover = mq<HTMLImageElement>("[data-modal-cover]");
+    if (coverWrap) coverWrap.hidden = !ev.cover;
+    if (cover) {
+      if (ev.cover) cover.src = ev.cover; else cover.removeAttribute("src");
+      cover.classList.toggle("locked-cover", ev.locked);
+    }
+    const gateChip = mq("[data-modal-gate-chip]");
+    if (gateChip) gateChip.hidden = !ev.locked;
+    const gate = mq("[data-modal-gate]");
+    if (gate) gate.textContent = ev.gate;
+    const title = mq("[data-modal-title]");
+    if (title) title.textContent = ev.title;
+    const when = mq("[data-modal-when]");
+    if (when) when.textContent = ev.when;
+    const tz = mq("[data-modal-tz]");
+    if (tz) tz.textContent = ev.tz;
+    const loc = mq("[data-modal-location]");
+    if (loc) { loc.textContent = ev.location; loc.hidden = !ev.location; }
+    const desc = mq("[data-modal-desc]");
+    if (desc) { desc.innerHTML = ev.descHtml; desc.hidden = !ev.descHtml; }
+    const going = mq("[data-going]");
+    if (going) { going.dataset.going = ev.id; going.textContent = String(ev.going); }
+    const spotsWrap = mq("[data-modal-spots-wrap]");
+    const spots = mq("[data-spots]");
+    if (spotsWrap) spotsWrap.hidden = !ev.spots;
+    if (spots) { spots.dataset.spots = ev.id; spots.textContent = ev.spots; }
+    const unlockedEl = mq("[data-modal-unlocked]");
+    if (unlockedEl) unlockedEl.hidden = ev.locked;
+    const lockedCta = mq<HTMLAnchorElement>("[data-modal-locked]");
+    if (lockedCta) {
+      lockedCta.hidden = !ev.locked;
+      lockedCta.textContent = `UNLOCK WITH ${ev.gate.toUpperCase()}`;
+    }
+    modal.querySelectorAll<HTMLAnchorElement>("[data-cal]").forEach((a) => {
+      const key = a.dataset.cal as keyof NonNullable<ModalEvent["links"]>;
+      a.href = ev.links?.[key] ?? "#";
+      if (key === "ics") a.download = `${ev.title}.ics`;
+    });
+    const group = mq("[data-rsvp]");
+    if (group) {
+      group.dataset.rsvp = ev.id;
+      group.dataset.capacity = ev.capacity ? String(ev.capacity) : "";
+      const blocked = !group.dataset.staff && ev.myRsvp !== "going"
+        && !!ev.capacity && ev.going >= ev.capacity;
+      group.querySelectorAll<HTMLButtonElement>("button[data-status]").forEach((b) => {
+        const on = b.dataset.status === ev.myRsvp;
+        b.classList.toggle("rsvp--on", on);
+        b.setAttribute("aria-pressed", String(on));
+        if (b.dataset.status === "going") {
+          b.textContent = blocked ? "Full" : "Going";
+          b.disabled = blocked;
+          b.dataset.full = blocked ? "1" : "";
+        } else {
+          b.disabled = false;
+        }
+      });
+    }
+    const join = mq<HTMLAnchorElement>("[data-modal-join]");
+    if (join) { join.hidden = !ev.joinUrl; if (ev.joinUrl) join.href = ev.joinUrl; }
+    const edit = mq("[data-edit-event]");
+    if (edit) edit.dataset.editEvent = ev.id;
+    const del = mq("[data-delete-event]");
+    if (del) { del.dataset.deleteEvent = ev.id; del.dataset.title = ev.title; }
+  };
   document.querySelectorAll("[data-event]").forEach((el) => {
     el.addEventListener("click", () => {
-      const dlg = document.getElementById(`event-${(el as HTMLElement).dataset.event}`) as HTMLDialogElement | null;
-      if (dlg) openDialog(dlg, { returnFocus: el as HTMLElement });
+      const ev = modalById.get((el as HTMLElement).dataset.event ?? "");
+      if (ev && modal) {
+        fillModal(ev);
+        const dlg = modal; openDialog(dlg, { returnFocus: el as HTMLElement });
+      }
     });
   });
-  // Add-to-calendar menus (inside event dialogs): popovers owned
+  // Add-to-calendar menu (inside the event dialog): popover owned
   // by overlay.ts — top layer above the event dialog (O1).
   installOverlay();
-  document.querySelectorAll("[data-rsvp]").forEach((group) => {
-    const eventId = (group as HTMLElement).dataset.rsvp!;
-    const cap = Number((group as HTMLElement).dataset.capacity || 0);
-    const isStaffGroup = !!(group as HTMLElement).dataset.staff;
-    // Paint one RSVP state everywhere it shows (pressed, going count,
-    // spots left, Full) — used optimistically on click, then to
-    // reconcile with the server or roll back on failure.
-    const paintRsvp = (status: string | null, going: number | null) => {
+  // RSVP in the one modal: the group carries the selected event id,
+  // read at click time. Paint one RSVP state everywhere it shows
+  // (pressed, going count, spots left, Full) — optimistically on
+  // click, then reconcile with the server or roll back on failure.
+  const rsvpGroup = mq("[data-rsvp]");
+  if (rsvpGroup) {
+    const paintRsvp = (status: string | null, going: number | null,
+        eventId: string, cap: number, isStaffGroup: boolean) => {
       document.querySelectorAll(`[data-rsvp="${eventId}"] button[data-status]`).forEach((b) => {
         const on = (b as HTMLElement).dataset.status === status;
         b.classList.toggle("rsvp--on", on);
         b.setAttribute("aria-pressed", String(on));
       });
+      const entry = modalById.get(eventId);
+      if (entry) entry.myRsvp = status;
       if (typeof going !== "number") return;
+      if (entry) {
+        entry.going = going;
+        entry.spots = spotsText(entry.capacity, going);
+      }
       document.querySelectorAll(`[data-going="${eventId}"]`).forEach((el) => {
         el.textContent = String(going);
       });
@@ -330,24 +452,29 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
       document.querySelectorAll(`[data-spots="${eventId}"]`).forEach((el) => {
         el.textContent = left === 0 ? "Full" : `${left} spot${left === 1 ? "" : "s"} left`;
       });
-      const goingBtn = group.querySelector<HTMLButtonElement>('button[data-status="going"]');
+      const goingBtn = rsvpGroup.querySelector<HTMLButtonElement>('button[data-status="going"]');
       if (goingBtn && !isStaffGroup) {
         const blocked = left === 0 && status !== "going";
         goingBtn.textContent = blocked ? "Full" : "Going";
         goingBtn.dataset.full = blocked ? "1" : "";
       }
     };
-    group.querySelectorAll<HTMLButtonElement>("button[data-status]").forEach((btn) => {
+    rsvpGroup.querySelectorAll<HTMLButtonElement>("button[data-status]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         if (btn.disabled) return;
-        const prevStatus = group.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.dataset.status ?? null;
+        const eventId = rsvpGroup.dataset.rsvp ?? "";
+        if (!eventId) return;
+        const cap = Number(rsvpGroup.dataset.capacity || 0);
+        const isStaffGroup = !!rsvpGroup.dataset.staff;
+        const prevStatus = rsvpGroup.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.dataset.status ?? null;
         const prevGoing = Number(document.querySelector(`[data-going="${eventId}"]`)?.textContent ?? NaN);
         const nextStatus = btn.dataset.status!;
         const delta = prevStatus === nextStatus ? 0
           : nextStatus === "going" ? 1 : prevStatus === "going" ? -1 : 0;
         // Optimistic: pressed + count move now, server confirms behind.
-        paintRsvp(nextStatus, Number.isFinite(prevGoing) ? Math.max(0, prevGoing + delta) : null);
-        group.querySelectorAll("button").forEach((b) => (b.disabled = true));
+        paintRsvp(nextStatus, Number.isFinite(prevGoing) ? Math.max(0, prevGoing + delta) : null,
+          eventId, cap, isStaffGroup);
+        rsvpGroup.querySelectorAll("button").forEach((b) => (b.disabled = true));
         try {
           const out = await memberJson<{ status?: string; going_count?: number }>(
             "/api/community/feed", {
@@ -356,20 +483,22 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
             }, "RSVP failed");
           if (!out.ok) throw new Error(out.error ?? "RSVP failed");
           paintRsvp(out.data?.status ?? nextStatus,
-            typeof out.data?.going_count === "number" ? out.data.going_count : null);
+            typeof out.data?.going_count === "number" ? out.data.going_count : null,
+            eventId, cap, isStaffGroup);
         } catch (err) {
           // Roll the optimistic paint back and say so.
-          paintRsvp(prevStatus, Number.isFinite(prevGoing) ? prevGoing : null);
+          paintRsvp(prevStatus, Number.isFinite(prevGoing) ? prevGoing : null,
+            eventId, cap, isStaffGroup);
           actionFeedback(null, err instanceof Error ? err.message : "RSVP failed. Try again.");
         } finally {
-          group.querySelectorAll("button").forEach((b) => {
+          rsvpGroup.querySelectorAll("button").forEach((b) => {
             // Keep a Full going-button disabled (just filled or already was).
             b.disabled = b.dataset.status === "going" && b.dataset.full === "1";
           });
         }
       });
     });
-  });
+  }
 
   // Staff in-place editor (Admin-in-Community Slice 2): same plugin
   // events API as Manage/dashboard; no navigation away from Calendar.
@@ -463,9 +592,11 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
       (form.elements.namedItem("title") as HTMLInputElement).focus();
     };
     document.querySelector("[data-add-event]")?.addEventListener("click", () => openEditor());
-    document.querySelectorAll("[data-edit-event]").forEach((b) =>
-      b.addEventListener("click", () =>
-        openEditor(all.find((e: any) => e.id === (b as HTMLElement).dataset.editEvent))));
+    // Edit/Delete live in the one modal; the selected event id is
+    // read from the button at click time (fillModal sets it).
+    document.querySelector("[data-edit-event]")?.addEventListener("click", (e) =>
+      openEditor(all.find((ev: any) =>
+        ev.id === (e.currentTarget as HTMLElement).dataset.editEvent)));
     editor.querySelector("[data-editor-cancel]")?.addEventListener("click", () => closeDialog(editor));
     const callEvents = async (body: unknown) => {
       const out = await memberJson<any>("/api/community/manage/events", {
@@ -476,16 +607,18 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
       return out.data;
     };
     // Drop every surface node for one event (grid chip, agenda row,
-    // list card, modal) plus its editor-cache entry — used by delete
-    // and by saving an event back to draft. No page reload.
+    // list card) plus its editor/modal-cache entries — used by
+    // delete and by saving an event back to draft. The one modal
+    // itself stays; it just closes if it was showing this event.
     const removeEventNodes = (id: string) => {
       document.querySelectorAll(`[data-event="${id}"]`).forEach((el) => {
         const article = el.closest(".event");
         if (article) article.remove(); else el.remove();
       });
-      const modal = document.getElementById(`event-${id}`) as HTMLDialogElement | null;
-      closeDialog(modal);
-      modal?.remove();
+      if (modal?.dataset.current === id) closeDialog(modal);
+      modalById.delete(id);
+      const mi = modalData.findIndex((e) => e.id === id);
+      if (mi >= 0) modalData.splice(mi, 1);
       const i = all.findIndex((e: any) => e.id === id);
       if (i >= 0) all.splice(i, 1);
       const list = document.querySelector(".up-list");
@@ -554,12 +687,15 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
               el.setAttribute("aria-label", newTitle);
             }
           });
-          const modal = document.getElementById(`event-${eventId}`);
-          const h2 = modal?.querySelector("h2");
-          if (h2) h2.textContent = newTitle;
-          modal?.setAttribute("aria-label", newTitle);
-          const del = modal?.querySelector<HTMLElement>("[data-delete-event]");
-          if (del) del.dataset.title = newTitle;
+          const modalEntry = modalById.get(eventId);
+          if (modalEntry) modalEntry.title = newTitle;
+          if (modal?.dataset.current === eventId) {
+            const h2 = modal.querySelector("[data-modal-title]");
+            if (h2) h2.textContent = newTitle;
+            modal.setAttribute("aria-label", newTitle);
+            const del = modal.querySelector<HTMLElement>("[data-delete-event]");
+            if (del) del.dataset.title = newTitle;
+          }
           actionFeedback(null, "Event saved.");
         } else {
           actionFeedback(null, "Event created.");
@@ -570,12 +706,11 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
         saveBtn.disabled = false; saveBtn.textContent = "Save event";
       }
     });
-    document.querySelectorAll("[data-delete-event]").forEach((b) =>
-      b.addEventListener("click", async () => {
-        const el = b as HTMLElement;
+    document.querySelector("[data-delete-event]")?.addEventListener("click", async (e) => {
+        const el = e.currentTarget as HTMLElement;
         const { confirmDialog } = await import("../../../../plugins/community/src/confirm-dialog");
         if (!(await confirmDialog({ title: `Delete “${el.dataset.title}”?`, body: "The event and its RSVPs are deleted.", confirmLabel: "Delete event", danger: true }))) return;
-        const delBtn = b as HTMLButtonElement;
+        const delBtn = el as HTMLButtonElement;
         if (delBtn.disabled) return;
         delBtn.disabled = true;
         try {
@@ -586,12 +721,14 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
           delBtn.disabled = false;
           actionFeedback(null, err instanceof Error ? err.message : "Delete failed");
         }
-      }));
+    });
   }
   });
 </script>
 
 <style>
+  .cal-total { margin: 10px 2px 0; font-size: 13px; color: var(--color-muted); }
+  .event-modal [hidden] { display: none !important; }
   .cal-card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 16px; padding: 18px; background: color-mix(in srgb, currentColor 2%, transparent); }
   .cal-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; gap: 12px; }
   .cal-head__left { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

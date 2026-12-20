@@ -1,6 +1,7 @@
 // Member management (Admin Depth A): server-side search/filter/sort/pagination
 // so the dashboard stays usable at 10,000 members. One data door, like store.ts.
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
+import { clampLimit, pageMeta } from "../../../src/lib/pagination";
 import { assertActivatableEmail, currentOwnerId, getDb, logAdmin } from "./store";
 import { effectiveTierExpirySql, effectiveTierSql, ownerUserIdSql } from "./schema";
 import { requireExplicitDuration, type MemberDetail, type MemberListResult, type MemberRow, type TierSlot } from "./rules";
@@ -27,10 +28,12 @@ export interface MemberQuery {
   page_size?: number;
 }
 
+// Pagination phase 2: every sort ends in the unique m.user_id
+// tie-breaker, so equal join times/names never swap between pages.
 const SORTS: Record<string, string> = {
-  newest: "m.joined_at DESC",
-  oldest: "m.joined_at ASC",
-  name: "p.display_name ASC, m.joined_at ASC",
+  newest: "m.joined_at DESC, m.user_id DESC",
+  oldest: "m.joined_at ASC, m.user_id ASC",
+  name: "p.display_name ASC, m.joined_at ASC, m.user_id ASC",
 };
 
 // Pure: builds the WHERE clause + binds for a member query. Unit-tested.
@@ -72,24 +75,29 @@ async function annotateLiveRoles(db: Awaited<ReturnType<typeof getDb>>, rows: Me
   }
 }
 
+// The one member search/list door (directory search, Manage
+// Members, search Members tab all land here; there is no separate
+// searchMembers). Page is clamped by the shared helper: page 999
+// of 3 is page 3, never an empty list.
 export async function listMembers(q: MemberQuery & { countOnly?: boolean }): Promise<MemberListResult> {
   const db = await getDb();
   const { where, binds } = memberWhere(q);
-  const pageSize = Math.min(100, Math.max(1, q.page_size ?? 25));
-  const page = Math.max(1, q.page ?? 1);
+  const pageSize = clampLimit(q.page_size, { default: 25, max: 100 });
   const totalRow = await db
     .prepare(`SELECT COUNT(*) AS n FROM community_memberships m
       LEFT JOIN community_profiles p ON p.user_id = m.user_id WHERE ${where}`)
     .bind(...binds)
     .first<{ n: number }>();
-  if (q.countOnly) return { members: [], total: totalRow?.n ?? 0, page, page_size: pageSize };
+  const total = totalRow?.n ?? 0;
+  const meta = pageMeta(total, q.page ?? 1, pageSize);
+  if (q.countOnly) return { members: [], total, page: meta.page, page_size: pageSize };
   const rows = await db
     .prepare(`${SELECT} WHERE ${where} ORDER BY ${SORTS[q.sort ?? "newest"] ?? SORTS.newest} LIMIT ? OFFSET ?`)
-    .bind(...binds, pageSize, (page - 1) * pageSize)
+    .bind(...binds, pageSize, meta.offset)
     .all<MemberRow>();
   const members = rows.results ?? [];
   await annotateLiveRoles(db, members);
-  return { members, total: totalRow?.n ?? 0, page, page_size: pageSize };
+  return { members, total, page: meta.page, page_size: pageSize };
 }
 
 /** Search-cache hydration: active-only re-check in D1 (emails are read
@@ -393,7 +401,7 @@ export async function exportMembers(q: MemberQuery, actor = "admin", reason = ""
   const chunk = 5000;
   for (let offset = 0; ; offset += chunk) {
     const rows = await db
-      .prepare(`${SELECT} WHERE ${where} ORDER BY m.joined_at ASC LIMIT ? OFFSET ?`)
+      .prepare(`${SELECT} WHERE ${where} ORDER BY m.joined_at ASC, m.user_id ASC LIMIT ? OFFSET ?`)
       .bind(...binds, chunk, offset)
       .all<MemberRow>();
     const batch = rows.results ?? [];
