@@ -30,6 +30,7 @@ import { assertPlanCanWrite, gateContext } from "./tiers";
 import { emailForUser, notifyEvent } from "./email";
 import { sharedCached } from "./shared-cache";
 import { mentionNamesRecord } from "./member-mentions";
+import { clampLimit, pageMeta } from "../../../src/lib/pagination";
 
 const now = () => new Date().toISOString();
 
@@ -149,7 +150,7 @@ export async function listDirectory(
 ): Promise<{ members: DirectoryMember[]; total: number; page: number; pages: number; hasMore: boolean }> {
   const db = await getDb();
   const like = `%${search.replace(/[%_]/g, "")}%`;
-  const size = Math.min(100, Math.max(1, perPage));
+  const size = clampLimit(perPage, { default: DIRECTORY_PAGE, max: 100 });
   // Admins filter + label by LIVE role (Kontrak D), not the mirror.
   const roles = await liveAdminRoles(db);
   const adminIds = [...roles.keys()];
@@ -162,9 +163,16 @@ export async function listDirectory(
        ${adminClause}
        AND (? = '' OR COALESCE(pr.display_name, '') LIKE ?)`;
   const binds = [COMMUNITY_ID, ...(filter === "admins" ? adminIds : []), search, like];
-  // hasMore instead of exact COUNT: fetch size+1 below. total/pages are
-  // lower bounds; directoryCounts() carries the exact pill numbers.
-  const current = Math.max(1, page);
+  // Pagination phase 1: exact COUNT + clamped page. total/pages were
+  // lower bounds and MCP dropped hasMore, so agents could not tell
+  // whether another page existed.
+  const countRow = await db.prepare(
+    `SELECT COUNT(*) AS n FROM community_memberships m
+      LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
+      WHERE ${where}`,
+  ).bind(...binds).first<{ n: number }>();
+  const meta = pageMeta(countRow?.n ?? 0, page, size);
+  const current = meta.page;
   const rows = await db.prepare(
     `SELECT page.user_id, page.display_name, page.avatar_url, page.bio, page.tier, page.joined_at,
             page.points, page.is_owner,
@@ -180,15 +188,13 @@ export async function listDirectory(
        FROM community_memberships m
        LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
        WHERE ${where}
-       ORDER BY points DESC, m.joined_at ASC LIMIT ? OFFSET ?
+       ORDER BY points DESC, m.joined_at ASC, m.user_id ASC LIMIT ? OFFSET ?
      ) page`,
-  ).bind(...binds, size + 1, (current - 1) * size).all<DirectoryMember>();
-  const all = rows.results ?? [];
-  for (const m of all) m.live_role = roles.get(m.user_id) ?? 0;
-  const hasMore = all.length > size;
-  const members = hasMore ? all.slice(0, size) : all;
-  const total = (current - 1) * size + members.length + (hasMore ? 1 : 0);
-  return { members, total, page: current, pages: current + (hasMore ? 1 : 0), hasMore };
+  ).bind(...binds, meta.perPage, meta.offset).all<DirectoryMember>();
+  const members = rows.results ?? [];
+  for (const m of members) m.live_role = roles.get(m.user_id) ?? 0;
+  return { members, total: meta.total, page: current,
+    pages: meta.pages, hasMore: meta.hasNext };
 }
 
 export type LeaderboardPeriod = "7d" | "30d" | "all";
@@ -257,22 +263,49 @@ export async function listQuests(userId: string | null): Promise<QuestRow[]> {
   const db = await getDb();
   const rows = await db.prepare(
     `${QUEST_SELECT} WHERE q.community_id = ? AND q.status = 'published'
-     ORDER BY q.created_at DESC LIMIT 100`,
+     ORDER BY q.created_at DESC, q.id DESC LIMIT 100`,
   ).bind(userId ?? "", userId ?? "", userId ?? "", userId ?? "", userId ?? "", userId ?? "", COMMUNITY_ID).all<QuestRow>();
   return rows.results ?? [];
 }
 
-export async function listQuestsAdmin(): Promise<QuestRow[]> {
+/** Manage quests, honestly paged (pagination phase 1). */
+export async function listQuestsAdmin(page = 1, perPage = 25): Promise<{
+  quests: QuestRow[]; total: number; page: number; pages: number;
+}> {
   const db = await getDb();
+  const size = clampLimit(perPage, { default: 25, max: 100 });
+  const countRow = await db.prepare(
+    "SELECT COUNT(*) AS n FROM community_quests WHERE community_id = ?",
+  ).bind(COMMUNITY_ID).first<{ n: number }>();
+  const meta = pageMeta(countRow?.n ?? 0, page, size);
   const rows = await db.prepare(
-    `${QUEST_SELECT} WHERE q.community_id = ? ORDER BY q.created_at DESC LIMIT 200`,
-  ).bind("", "", "", "", "", "", COMMUNITY_ID).all<QuestRow>();
-  return rows.results ?? [];
+    `${QUEST_SELECT} WHERE q.community_id = ?
+      ORDER BY q.created_at DESC, q.id DESC LIMIT ? OFFSET ?`,
+  ).bind("", "", "", "", "", "", COMMUNITY_ID, meta.perPage, meta.offset).all<QuestRow>();
+  return { quests: rows.results ?? [], total: meta.total,
+    page: meta.page, pages: meta.pages };
 }
 
-export async function listSubmissions(status = "pending"):
-  Promise<(SubmissionRow & { mention_names: Record<string, string | null> })[]> {
+export async function getQuestAdmin(id: string): Promise<QuestRow | null> {
   const db = await getDb();
+  return db.prepare(`${QUEST_SELECT} WHERE q.community_id = ? AND q.id = ?`)
+    .bind("", "", "", "", "", "", COMMUNITY_ID, id).first<QuestRow>();
+}
+
+/** Quest review queue, honestly paged (pagination phase 1): exact
+ *  total, FIFO stable (created_at, id). Callers that only need the
+ *  first page keep the array shape via listSubmissions below. */
+export async function listSubmissionsPage(
+  status = "pending", page = 1, perPage = 25,
+): Promise<{ submissions: (SubmissionRow & { mention_names: Record<string, string | null> })[];
+  total: number; page: number; pages: number }> {
+  const db = await getDb();
+  const size = clampLimit(perPage, { default: 25, max: 100 });
+  const countRow = await db.prepare(
+    `SELECT COUNT(*) AS n FROM community_quest_submissions s
+      WHERE s.community_id = ? AND (? = 'all' OR s.status = ?)`,
+  ).bind(COMMUNITY_ID, status, status).first<{ n: number }>();
+  const meta = pageMeta(countRow?.n ?? 0, page, size);
   const rows = await db.prepare(
     `SELECT s.id, s.quest_id, q.title AS quest_title,
             COALESCE(s.points_snapshot, q.points) AS quest_points,
@@ -282,11 +315,17 @@ export async function listSubmissions(status = "pending"):
      JOIN community_quests q ON q.id = s.quest_id
      LEFT JOIN community_profiles pr ON pr.user_id = s.user_id
      WHERE s.community_id = ? AND (? = 'all' OR s.status = ?)
-     ORDER BY s.created_at ASC LIMIT 200`,
-  ).bind(COMMUNITY_ID, status, status).all<SubmissionRow>();
+     ORDER BY s.created_at ASC, s.id ASC LIMIT ? OFFSET ?`,
+  ).bind(COMMUNITY_ID, status, status, meta.perPage, meta.offset).all<SubmissionRow>();
   const subs = rows.results ?? [];
   const names = await mentionNamesRecord(subs.map((s) => s.body_pt)).catch(() => ({}));
-  return subs.map((s) => ({ ...s, mention_names: names }));
+  return { submissions: subs.map((s) => ({ ...s, mention_names: names })),
+    total: meta.total, page: meta.page, pages: meta.pages };
+}
+
+export async function listSubmissions(status = "pending"):
+  Promise<(SubmissionRow & { mention_names: Record<string, string | null> })[]> {
+  return (await listSubmissionsPage(status, 1, 100)).submissions;
 }
 
 function checkedQuest(input: QuestInput) {

@@ -287,12 +287,19 @@ const REVIEW_DDL = [
      updated_at TEXT NOT NULL,
      UNIQUE (community_id, user_id)
    )`,
+  // Pagination phase 1 (v47): reviews list index — both sort orders
+  // (top: rating, created_at, id; recent: created_at, id) served
+  // without scan+sort.
+  `CREATE INDEX IF NOT EXISTS idx_community_reviews_list
+     ON community_reviews (community_id, status, rating DESC, created_at DESC, id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_community_reviews_recent
+     ON community_reviews (community_id, status, created_at DESC, id DESC)`,
 ];
 
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 46;
+export const SCHEMA_VERSION = 47;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives

@@ -117,6 +117,7 @@ describe("inventory: fetch/CSRF/locals.user only in declared owners", () => {
       "src/layouts/CommunityLayout.astro": 1, // post fragment
       "plugins/community/src/tab-nav.ts": 1, // LT-17 tab HTML warm/loader
       "src/components/community/CommentThread.astro": 1, // comment partial
+      "src/pages/community/[slug]/about.astro": 1, // reviews load-more fragment (pagination phase 1)
       "plugins/email-inbox/src/admin.tsx": 1, // EmDash admin host door, outside G §4
       "src/worker.ts": 1, // www->apex 301 handler declaration, not a raw fetch call
     };

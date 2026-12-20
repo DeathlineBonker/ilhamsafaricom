@@ -41,11 +41,13 @@ export const memberReadSchemas: Record<MemberReadTool, z.ZodTypeAny> = {
   }).strict().refine((v) => !!(v.slug ?? v.id), "slug or id is required"),
   list_comments: z.object({
     post_id: id,
-    limit: z.number().int().min(1).max(500).optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    cursor: z.string().trim().min(1).max(512).optional(),
   }).strict(),
   search_community: z.object({
     q: z.string().trim().min(1).max(100),
     type: z.enum(["community", "classroom", "members"]).optional(),
+    page,
   }).strict(),
   list_reviews: z.object({
     sort: z.enum(["top", "recent"]).optional(),
@@ -54,7 +56,7 @@ export const memberReadSchemas: Record<MemberReadTool, z.ZodTypeAny> = {
   list_courses: empty,
   get_course: z.object({ course_id: id }).strict(),
   get_lesson: z.object({ lesson_id: id }).strict(),
-  list_events: empty,
+  list_events: z.object({ page }).strict(),
   get_event: z.object({ event_id: id }).strict(),
   get_event_calendar_links: z.object({ event_id: id }).strict(),
   list_quests: empty,
@@ -92,11 +94,11 @@ const DESCRIPTIONS: Record<MemberReadTool, string> = {
   get_post:
     "Read one published post by slug or id. Non-published posts are visible to staff only.",
   list_comments:
-    "List comments on a post, paginated by top-level thread: limit threads (default 50, max 500) plus all their replies. Increase limit to load more; has_more says whether more threads exist.",
+    "List comments on a post, paginated by top-level thread: limit threads per page (default 50, max 100), each with up to 50 replies and reply_total. Pass next_cursor as cursor for the next page; has_more says whether more threads exist.",
   search_community:
-    "Search the community. type community (default) searches posts, classroom searches courses, members searches member display names. Member email is never searched or returned.",
+    "Search the community, 20 results per page. type community (default) searches posts, classroom searches courses, members searches member display names. Use page + has_next/total for more results. Member email is never searched or returned.",
   list_reviews:
-    "List visible community reviews, 20 per page, sorted top (default) or recent, with average rating and total count.",
+    "List visible community reviews, 20 per page, sorted top (default) or recent, with average rating, total count, pages and has_next.",
   list_courses:
     "List published courses with tier/level gate, whether the signed-in user may open each course, lesson count, and the user's progress.",
   get_course:
@@ -104,7 +106,7 @@ const DESCRIPTIONS: Record<MemberReadTool, string> = {
   get_lesson:
     "Read one lesson. If the user's tier/level passes the gate, returns the full body and video_url. If denied, returns a short preview, deny_reason, and an upgrade/join call to action, without video_url.",
   list_events:
-    "List published events from the last 7 days onward (max 200), with RSVP state. join_url is included only when the user's tier passes the event gate.",
+    "List published events from the last 7 days onward, 100 per page (page + has_next), with RSVP state. join_url is included only when the user's tier passes the event gate.",
   get_event:
     "Read one published event by id. join_url is included only when the user's tier passes the event gate.",
   get_event_calendar_links:
@@ -114,7 +116,7 @@ const DESCRIPTIONS: Record<MemberReadTool, string> = {
   get_leaderboard:
     "Read the points leaderboard for period 7d, 30d (default), or all; limit default 10, max 50. Includes the level distribution.",
   list_members:
-    "List active members, 50 per page, ordered by points. Optional name search q and type members (default) or admin. Email is never returned.",
+    "List active members, 50 per page, ordered by points, with exact total/pages/has_next. Optional name search q and type members (default) or admin. Email is never returned.",
   get_member_profile:
     "Read one active member's public profile: name, bio, tier, level, points, joined date, counts, and Owner/Admin label. Email is never returned.",
   list_plans:

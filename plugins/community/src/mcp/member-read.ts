@@ -123,7 +123,8 @@ export const memberReadHandlers = {
   async list_comments(c: Caller, input: any) {
     const post = await visiblePost(c, input.post_id);
     const limit = input.limit ?? 50;
-    const { comments, total, hasMore } = await listComments(post.id, limit, null, post.comment_count);
+    const { comments, total, hasMore, nextCursor } =
+      await listComments(post.id, limit, null, post.comment_count, input.cursor ?? null);
     return {
       ok: true,
       post_id: post.id,
@@ -131,6 +132,7 @@ export const memberReadHandlers = {
       total_threads: total,
       limit,
       has_more: hasMore,
+      next_cursor: nextCursor,
     };
   },
 
@@ -141,32 +143,34 @@ export const memberReadHandlers = {
       fail("RATE_LIMITED", "Too many searches. Please wait a moment and try again.");
     const q = String(input.q).trim().slice(0, 100);
     const type = input.type ?? "community";
+    const page = Math.max(1, input.page ?? 1);
     if (type === "classroom") {
-      // Same FTS search as the web search page (one implementation):
-      // published only, bm25 order, gate fields for publicCourse.
-      const { courses, total } = await searchCourses(c.userId, q, 1, 20);
-      return { ok: true, type, q, courses: courses.map((course) => publicCourse(course, c)), total };
+      const { courses, total } = await searchCourses(c.userId, q, page, 20);
+      return { ok: true, type, q, page, per_page: 20, total,
+        pages: pages(total, 20), has_next: page * 20 < total,
+        courses: courses.map((course) => publicCourse(course, c)) };
     }
     if (type === "members") {
       assertActiveMemberCaller(c);
-      // Directory search matches display name only; member email is never
-      // searched or returned through MCP.
-      const { members, total } = await listDirectory(q, "members", 1, 20);
+      const result = await listDirectory(q, "members", page, 20);
       return {
-        ok: true, type, q, total,
-        members: members.map((m) => publicMember({ ...m })),
+        ok: true, type, q, total: result.total, page: result.page,
+        pages: result.pages, per_page: 20, has_next: result.hasMore,
+        members: result.members.map((m) => publicMember({ ...m })),
       };
     }
-    const { posts, total } = await listPosts(null, 1, 20, q, "default",
+    const { posts, total } = await listPosts(null, page, 20, q, "default",
       { userId: c.userId, tier: c.gate.tier, level: c.gate.level,
         activeMember: c.gate.activeMember, staff: c.staff }, { exactTotal: true });
-    return { ok: true, type, q, posts: posts.map(publicPost), total };
+    return { ok: true, type, q, page, per_page: 20, total,
+      pages: pages(total, 20), has_next: page * 20 < total,
+      posts: posts.map(publicPost) };
   },
 
   async list_reviews(c: Caller, input: any) {
     assertCanReadPublic(c);
     const result = await listReviews(false, input.sort ?? "top", input.page ?? 1);
-    return { ok: true, ...result, per_page: 20,
+    return { ok: true, ...result, per_page: 20, has_next: result.hasMore,
       reviews: result.reviews.map((r) => ({ ...r, body_pt: portableOrNull(r.body_pt) })) };
   },
 
@@ -273,10 +277,14 @@ export const memberReadHandlers = {
     };
   },
 
-  async list_events(c: Caller) {
+  async list_events(c: Caller, input: any) {
     assertCanReadInside(c);
-    const events = await listEvents(c.userId);
-    return { ok: true, events: await publicEvents(events, c) };
+    const page = Math.max(1, input?.page ?? 1);
+    const fetched = await listEvents(c.userId,
+      { limit: 101, offset: (page - 1) * 100 });
+    const events = fetched.slice(0, 100);
+    return { ok: true, page, per_page: 100, has_next: fetched.length > 100,
+      events: await publicEvents(events, c) };
   },
 
   async get_event(c: Caller, input: any) {
@@ -368,6 +376,7 @@ export const memberReadHandlers = {
       page: result.page,
       pages: result.pages,
       per_page: 50,
+      has_next: result.hasMore,
     };
   },
 

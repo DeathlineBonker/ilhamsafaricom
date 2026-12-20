@@ -348,7 +348,7 @@ export async function handleManageRoute(
         return out;
       }
       return body.action === "reviews"
-        ? (await reviews()).listReviews(true)
+        ? (await reviews()).listReviews(true, "top", Number(body.page ?? 1) || 1)
         : body.action === "review-status" && body.id
           ? (await reviews()).setReviewStatus(body.id, body.status === "hidden" ? "hidden" : "visible", actorId, reason)
           : body.action === "log"
@@ -681,15 +681,16 @@ export async function handleManageRoute(
       if (i.action === "create") requireManageFields(i, i.action, ["title"]);
       else if (i.action === "update") requireManageFields(i, i.action, ["id", "title"]);
       else if (i.action === "delete") requireManageFields(i, i.action, ["id"]);
-      else if (i.action !== "list") unknownManageAction("events", i.action);
-      if (i.action === "list") return e.listEventsAdmin();
+      else if (i.action !== "list" && i.action !== "get") unknownManageAction("events", i.action);
+      if (i.action === "list") return e.listEventsAdmin(Number(i.page ?? 1) || 1);
+      if (i.action === "get" && i.id) return e.getEventAdmin(i.id);
       const actorId = user.id;
       if (i.action === "create" || i.action === "update") {
         // Staff edit content; changing who can access is owner-only.
         const gateTier = i.gate_tier ?? "member";
         let gateChanged = gateTier !== "member" || (i.gate_level ?? 0) !== 0;
         if (i.action === "update" && i.id) {
-          const cur = (await e.listEventsAdmin()).find((x: any) => x.id === i.id) as any;
+          const cur = await e.getEventAdmin(i.id) as any;
           gateChanged = !!cur && (gateTier !== (cur.gate_tier ?? "member") || (i.gate_level ?? 0) !== (cur.gate_level ?? 0));
         }
         if (gateChanged && !canSetGate(actor))
@@ -720,13 +721,14 @@ export async function handleManageRoute(
       else if (i.action === "delete") requireManageFields(i, i.action, ["id"]);
       else if (i.action === "review")
         requireManageFields(i, i.action, ["submission_id", "decision"]);
-      else if (i.action !== "list") unknownManageAction("quests", i.action);
+      else if (i.action !== "list" && i.action !== "get") unknownManageAction("quests", i.action);
+      if (i.action === "get" && i.id) return g.getQuestAdmin(i.id);
       const actorId = user.id;
       if (i.action === "create" || i.action === "update") {
         const gateTier = i.gate_tier ?? "member";
         let gateChanged = gateTier !== "member" || (i.gate_level ?? 0) !== 0;
         if (i.action === "update" && i.id) {
-          const cur = (await g.listQuestsAdmin()).find((x: any) => x.id === i.id) as any;
+          const cur = await g.getQuestAdmin(i.id) as any;
           gateChanged = !!cur && (gateTier !== (cur.gate_tier ?? "member") || (i.gate_level ?? 0) !== (cur.gate_level ?? 0));
         }
         if (gateChanged && !canSetGate(actor))
@@ -753,10 +755,14 @@ export async function handleManageRoute(
         return out;
       }
       if (i.action === "list") {
-        const [quests, submissions] = await Promise.all([
-          g.listQuestsAdmin(), g.listSubmissions("pending"),
+        const [questPage, queuePage] = await Promise.all([
+          g.listQuestsAdmin(Number(i.page ?? 1) || 1),
+          g.listSubmissionsPage("pending", Number(i.queue_page ?? 1) || 1),
         ]);
-        return { quests, submissions };
+        return { quests: questPage.quests, total: questPage.total,
+          page: questPage.page, pages: questPage.pages,
+          submissions: queuePage.submissions, queueTotal: queuePage.total,
+          queuePage: queuePage.page, queuePages: queuePage.pages };
       }
       return unknownManageAction("quests", i.action);
     }

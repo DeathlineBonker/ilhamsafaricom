@@ -87,6 +87,13 @@ describe("mcp member read declarations", () => {
     expect(memberReadSchemas.get_post.safeParse({ slug: "hello" }).success).toBe(true);
     expect(memberReadSchemas.list_comments.safeParse({ post_id: "p1", limit: 501 }).success).toBe(false);
     expect(memberReadSchemas.search_community.safeParse({ q: "x".repeat(101) }).success).toBe(false);
+    // Pagination phase 1: cursor comments, paged search/events.
+    expect(memberReadSchemas.list_comments.safeParse(
+      { post_id: "p1", limit: 50, cursor: "abc" }).success).toBe(true);
+    expect(memberReadSchemas.search_community.safeParse(
+      { q: "x", page: 2 }).success).toBe(true);
+    expect(memberReadSchemas.list_events.safeParse({ page: 2 }).success).toBe(true);
+    expect(memberReadSchemas.list_events.safeParse({ page: 0 }).success).toBe(false);
   });
 });
 
@@ -171,5 +178,18 @@ describe("mcp membership gates", () => {
   test("error envelope is stable and hides internals", () => {
     expect(errorResult(new Error("SQLITE_CONSTRAINT: secret table")))
       .toEqual({ ok: false, error: "INTERNAL", message: "Something went wrong. Please try again." });
+  });
+});
+
+describe("mcp pagination honesty (phase 1)", () => {
+  test("descriptions match real page sizes, no lying caps", () => {
+    const tools = communityTools();
+    const desc = (name: string) =>
+      tools.find((t) => t.name === name)?.description ?? "";
+    expect(desc("list_events")).toContain("100 per page");
+    expect(desc("list_events")).not.toContain("max 200");
+    expect(desc("search_community")).toContain("20 results per page");
+    expect(desc("list_members")).toContain("has_next");
+    expect(desc("list_comments")).toContain("next_cursor");
   });
 });

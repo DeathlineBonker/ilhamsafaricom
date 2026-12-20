@@ -179,7 +179,7 @@ describe("queue count: one definition", () => {
 describe("MCP classroom search reuses web search", () => {
   test("member-read calls searchCourses, no in-memory substring filter", () => {
     const m = src("plugins/community/src/mcp/member-read.ts");
-    expect(m).toContain("searchCourses(c.userId, q, 1, 20)");
+    expect(m).toContain("searchCourses(c.userId, q, page, 20)"); // page from MCP input, not fixed page 1
     expect(m).not.toContain("const needle");
   });
 });

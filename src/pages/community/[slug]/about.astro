@@ -8,7 +8,7 @@ import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { communityOwner, countMembers } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers } from "../../../../plugins/community/src/tiers";
-import { listReviews, type ReviewSort } from "../../../../plugins/community/src/reviews";
+import { listReviewsCursor, type ReviewSort } from "../../../../plugins/community/src/reviews";
 import { communityJsonLd } from "../../../../plugins/community/src/seo";
 import { joinPricePromise } from "../../../../plugins/community/src/rules";
 import RichBody from "../../../components/community/RichBody.astro";
@@ -20,7 +20,11 @@ if (pageCtx.response) return pageCtx.response;
 if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
 const { community, user, memberStatus, isActiveMember, isOwner, bundle, gateCtx, privateGate } = pageCtx;
 const reviewSort: ReviewSort = Astro.url.searchParams.get("sort") === "recent" ? "recent" : "top";
-const [memberCount, tiers, reviewData, owner, offers] = await Promise.all([countMembers(community.id), listTiers(), privateGate ? Promise.resolve({ reviews: [], average: 0, count: 0 }) : listReviews(false, reviewSort).catch(() => ({ reviews: [], average: 0, count: 0 })), privateGate ? Promise.resolve(null) : communityOwner().catch(() => null), listOffers(true).catch(() => [])]);
+// Pagination phase 1: cursor Load more — every review reachable,
+// position in the URL (?cursor=) so back/refresh/share keeps place.
+const reviewCursor = Astro.url.searchParams.get("cursor");
+const emptyReviews = { reviews: [], average: 0, count: 0, hasMore: false, nextCursor: null };
+const [memberCount, tiers, reviewData, owner, offers] = await Promise.all([countMembers(community.id), listTiers(), privateGate ? Promise.resolve(emptyReviews) : listReviewsCursor(reviewSort, reviewCursor).catch(() => emptyReviews), privateGate ? Promise.resolve(null) : communityOwner().catch(() => null), listOffers(true).catch(() => [])]);
 // One icon pattern: inline SVG stars (filled = earned), never glyphs.
 const starSvg = (filled: boolean) =>
   `<svg width="14" height="14" viewBox="0 0 24 24" fill="${filled ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M12 2.5l2.9 6.2 6.8.8-5 4.6 1.3 6.7L12 17.5l-6 3.3 1.3-6.7-5-4.6 6.8-.8z"/></svg>`;
@@ -67,7 +71,7 @@ const priceLine = joinPricePromise(tiers, offers);
     </div>
   </div>
   {!privateGate && (
-    <section class="reviews cm-card">
+    <section class="reviews cm-card" data-next-cursor={reviewData.nextCursor ?? undefined} data-review-sort={reviewSort}>
       <div class="reviews-head">
         <h3>{reviewData.count} review{reviewData.count === 1 ? "" : "s"}</h3>
         {reviewData.count > 1 && (
@@ -96,6 +100,12 @@ const priceLine = joinPricePromise(tiers, offers);
         <p class="review-empty">No reviews yet.{!isActiveMember && <> <a href={`${COMMUNITY_PATH}/plans`}>See plans</a></>}</p>
       )}
       {reviewData.reviews.length > 5 && <button type="button" class="see-more" id="reviews-more">See more</button>}
+      {reviewData.hasMore && reviewData.nextCursor && (
+        <button type="button" class="see-more" id="reviews-load-more">Load more reviews</button>
+      )}
+      {reviewCursor && !reviewData.hasMore && reviewData.count > 0 && (
+        <p class="review-empty" role="status">No more reviews.</p>
+      )}
       {user && (
         <form id="review-form" hidden>
           <label>Your rating
@@ -128,6 +138,51 @@ const priceLine = joinPricePromise(tiers, offers);
     document.getElementById("reviews-more")?.addEventListener("click", (e) => {
       document.querySelectorAll("#review-list .review[hidden]").forEach((el) => ((el as HTMLElement).hidden = false));
       (e.currentTarget as HTMLElement).hidden = true;
+    });
+    // Cursor append: fetch the next cursor page of this same About
+    // surface and append its review cards; cursor rides the URL.
+    document.getElementById("reviews-load-more")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      const section = btn.closest<HTMLElement>(".reviews");
+      const cursor = section?.dataset.nextCursor;
+      if (!section || !cursor || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("cursor", cursor);
+        const res = await fetch(url.toString(), { headers: { "X-Partial": "reviews" } });
+        if (!res.ok) throw new Error("load failed");
+        const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+        const fresh = doc.querySelector<HTMLElement>(".reviews");
+        const list = document.getElementById("review-list");
+        if (!fresh || !list) throw new Error("load failed");
+        fresh.querySelectorAll("#review-list .review").forEach((el) => {
+          const node = document.importNode(el, true) as HTMLElement;
+          node.hidden = false;
+          list.appendChild(node);
+        });
+        document.querySelectorAll("#review-list .review[hidden]").forEach(
+          (el) => ((el as HTMLElement).hidden = false));
+        const seeMore = document.getElementById("reviews-more");
+        if (seeMore) seeMore.hidden = true;
+        const next = fresh.dataset.nextCursor;
+        if (next) {
+          section.dataset.nextCursor = next;
+          btn.disabled = false;
+        } else {
+          delete section.dataset.nextCursor;
+          btn.remove();
+          const end = document.createElement("p");
+          end.className = "review-empty";
+          end.setAttribute("role", "status");
+          end.textContent = "No more reviews.";
+          section.appendChild(end);
+        }
+        window.history.replaceState(null, "", url.toString());
+      } catch {
+        btn.disabled = false;
+        btn.textContent = "Could not load — try again";
+      }
     });
     document.getElementById("review-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();

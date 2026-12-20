@@ -8,6 +8,7 @@ import { normalizeRichBody } from "./portable";
 import { gateForResource, isSafeUrl, resolveEffectiveGate, validEventTimes, type EventInput, type EventRow } from "./rules";
 import { assertActiveMember, getDb } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
+import { clampLimit, pageMeta } from "../../../src/lib/pagination";
 import { eventFull } from "./tier-experience";
 
 const SELECT = `SELECT e.id, e.title, e.description, e.description_pt, e.starts_at, e.ends_at,
@@ -16,27 +17,53 @@ const SELECT = `SELECT e.id, e.title, e.description, e.description_pt, e.starts_
   (SELECT r.status FROM community_rsvps r WHERE r.event_id = e.id AND r.user_id = ?) AS my_rsvp
   FROM community_events e`;
 
-export async function listEventsAdmin(): Promise<EventRow[]> {
+/** Manage events, honestly paged (pagination phase 1): upcoming
+ *  first (future events can never fall off a cap), then past newest
+ *  first, stable (starts_at, id) within each side. */
+export async function listEventsAdmin(page = 1, perPage = 25): Promise<{
+  events: EventRow[]; total: number; page: number; pages: number;
+}> {
   const db = await getDb();
-  const rows = await db.prepare(`${SELECT} WHERE e.community_id = ? ORDER BY e.starts_at ASC LIMIT 200`)
-    .bind("", COMMUNITY_ID).all<EventRow>();
-  return rows.results ?? [];
+  const size = clampLimit(perPage, { default: 25, max: 100 });
+  const countRow = await db.prepare(
+    "SELECT COUNT(*) AS n FROM community_events WHERE community_id = ?",
+  ).bind(COMMUNITY_ID).first<{ n: number }>();
+  const meta = pageMeta(countRow?.n ?? 0, page, size);
+  const rows = await db.prepare(
+    `${SELECT} WHERE e.community_id = ?
+      ORDER BY (e.ends_at >= ?) DESC,
+               CASE WHEN e.ends_at >= ? THEN e.starts_at END ASC,
+               CASE WHEN e.ends_at < ? THEN e.starts_at END DESC,
+               e.id ASC
+      LIMIT ? OFFSET ?`,
+  ).bind("", COMMUNITY_ID,
+    new Date().toISOString(), new Date().toISOString(), new Date().toISOString(),
+    meta.perPage, meta.offset).all<EventRow>();
+  return { events: rows.results ?? [], total: meta.total,
+    page: meta.page, pages: meta.pages };
+}
+
+export async function getEventAdmin(id: string): Promise<EventRow | null> {
+  const db = await getDb();
+  return db.prepare(`${SELECT} WHERE e.community_id = ? AND e.id = ?`)
+    .bind("", COMMUNITY_ID, id).first<EventRow>();
 }
 
 /** Published events in a bounded window (default: last 7d .. +180d,
  *  max 100) so the calendar never loads/renders an unbounded set. */
 export async function listEvents(
   userId: string | null,
-  window?: { from?: string; to?: string; limit?: number },
+  window?: { from?: string; to?: string; limit?: number; offset?: number },
 ): Promise<EventRow[]> {
   const db = await getDb();
   const since = window?.from ?? new Date(Date.now() - 7 * 86400000).toISOString();
   const until = window?.to ?? new Date(Date.now() + 180 * 86400000).toISOString();
-  const limit = Math.min(200, Math.max(1, window?.limit ?? 100));
+  const limit = clampLimit(window?.limit ?? 100, { default: 100, max: 200 });
   const rows = await db.prepare(
     `${SELECT} WHERE e.community_id = ? AND e.status = 'published' AND e.ends_at >= ? AND e.starts_at <= ?
-     ORDER BY e.starts_at ASC LIMIT ?`,
-  ).bind(userId ?? "", COMMUNITY_ID, since, until, limit).all<EventRow>();
+     ORDER BY e.starts_at ASC, e.id ASC LIMIT ? OFFSET ?`,
+  ).bind(userId ?? "", COMMUNITY_ID, since, until, limit,
+      Math.max(0, Math.floor(window?.offset ?? 0))).all<EventRow>();
   return rows.results ?? [];
 }
 

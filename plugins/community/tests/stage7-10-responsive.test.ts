@@ -252,7 +252,7 @@ describe("Manage lega: sidebar stays, width has one owner", () => {
   test("hidden content shows five first, then show-all + pager", () => {
     const overview = read("../src/admin/OverviewTab.tsx");
     expect(overview).toContain("hidden?.items.slice(0, 5)");
-    expect(overview).toContain("Show all ({formatNumber(hidden.total)})");
+    expect(overview).toContain("Show {formatNumber(hidden.items.length)} of {formatNumber(hidden.total)}"); // honest shown-of-total, not show-all
     expect(overview).toContain("hidden.pages > 1");
     expect(overview).toContain("loadHidden(hidden.page + 1)");
   });

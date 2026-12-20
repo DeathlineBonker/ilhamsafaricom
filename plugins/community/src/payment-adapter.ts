@@ -533,6 +533,7 @@ export async function handlePaymentDesk(
         status: ["pending", "paid", "expired", "cancelled", "refunded"]
           .includes(body.status) ? body.status : undefined,
         search: typeof body.search === "string" ? body.search.slice(0, 120) : undefined,
+        page: Number(body.page ?? 1) || 1,
       });
     if (["mark-paid", "reject-proof", "cancel", "retry-fulfillment", "refund"]
         .includes(action))
@@ -547,7 +548,8 @@ export async function handlePaymentDesk(
           // handler is missing in this isolate.
           ensureSeller: () => registerCommunityPaymentHandler() });
     if (action === "audit")
-      return await desk.deskOrderAudit(deskActor, String(body.id ?? "").slice(0, 80));
+      return await desk.deskOrderAudit(
+        deskActor, String(body.id ?? "").slice(0, 80), Number(body.page ?? 1) || 1);
     if (action === "check") return await desk.deskCheckPayments(deskActor);
     if (action === "test-connection") return await desk.deskTestConnection(deskActor);
     if (action === "settings-get")

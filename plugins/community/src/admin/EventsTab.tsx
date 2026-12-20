@@ -73,13 +73,20 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
   isOwner?: boolean;
 }) {
   const [events, setEvents] = useState<EventRow[] | null>(null);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [total, setTotal] = useState(0);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const ask = confirmDialog;
 
-  const load = () => call<EventRow[]>("events", { action: "list" }).then(setEvents).catch((e) => setError(String(e.message ?? e)));
+  const load = (nextPage = page) =>
+    call<{ events: EventRow[]; total: number; page: number; pages: number }>(
+      "events", { action: "list", page: nextPage })
+      .then((d) => { setEvents(d.events); setTotal(d.total); setPage(d.page); setPages(d.pages); })
+      .catch((e) => setError(String(e.message ?? e)));
   useEffect(() => { void load(); }, []);
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
 
@@ -88,6 +95,14 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
     if (!events || !selection) return;
     if (selection === "new") { setDraft((d) => d ?? blank()); return; }
     const found = events.find((e) => e.id === selection);
+    if (!found) {
+      // Deep link to an event on another page: fetch it by id.
+      void call<EventRow | null>("events", { action: "get", id: selection })
+        .then((row) => { if (row) setEvents((prev) =>
+          prev?.some((e) => e.id === row.id) ? prev : [...(prev ?? []), row]); })
+        .catch(() => {});
+      return;
+    }
     if (found) setDraft((d) => d?.id === found.id ? d : {
       id: found.id, title: found.title, description: found.description, description_pt: found.description_pt ?? "",
       starts: toLocalInput(found.starts_at, found.timezone),

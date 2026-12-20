@@ -4,6 +4,7 @@
 // handler they registered in api.ts. Payment never grants anything itself.
 import { encryptPluginSetting, getPluginSetting, resolvePluginEncryptionKeys } from "emdash";
 import { sha256 } from "../../../src/lib/format";
+import { clampLimit, pageMeta } from "../../../src/lib/pagination";
 import { DORMANT_GATEWAY_SETTINGS_KEYS, EXPIRY_WARNING_HOURS, FULFILLMENT_CLAIM_STALE_MINUTES, FULFILLMENT_MAX_ATTEMPTS, LATE_PAYMENT_GRACE_HOURS, LIVE_SETTINGS_KEYS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS, SETTINGS_SCHEMA } from "./constants";
 import {
   cashierOutboxStatus, drainCashierEmails, enqueueCashierEmail, ensureCashierEmailTable, listCashierEmails, requeueCashierOutbox, sweepCashierEmailRetention,
@@ -163,6 +164,11 @@ const getDb = async () => {
   await db.prepare(
     "CREATE INDEX IF NOT EXISTS idx_payment_orders_seller ON payment_orders (source_plugin, created_at)",
   ).run();
+  // Pagination phase 1: desk list sorts (created_at, id) — index it so
+  // paging never scans+sorts the whole orders table.
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_payment_orders_created ON payment_orders (created_at, id)",
+  ).run();
   // One mutation pays exactly one order, forever (replay guard).
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS payment_mutations (
@@ -263,12 +269,22 @@ async function logPaymentAudit(
     order.method ?? null, new Date().toISOString()).run().catch(() => {});
 }
 
-export async function listPaymentAudit(orderId: string, limit = 100) {
+/** Audit trail, newest first, honestly paged (pagination phase 1):
+ *  the old ASC LIMIT 100 hid the newest entries — the worst direction
+ *  for a dispute. Returns one page plus the exact total. */
+export async function listPaymentAudit(orderId: string, page = 1, perPage = 50) {
   const db = await getDb();
+  const size = clampLimit(perPage, { default: 50, max: 200 });
+  const countRow = await db.prepare(
+    "SELECT COUNT(*) AS n FROM payment_audit_log WHERE order_id = ?",
+  ).bind(orderId).first() as { n: number } | null;
+  const meta = pageMeta(countRow?.n ?? 0, page, size);
   const rows = await db.prepare(
-    "SELECT * FROM payment_audit_log WHERE order_id = ? ORDER BY created_at ASC LIMIT ?",
-  ).bind(orderId, Math.min(500, Math.max(1, limit))).all();
-  return rows.results ?? [];
+    `SELECT * FROM payment_audit_log WHERE order_id = ?
+      ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+  ).bind(orderId, meta.perPage, meta.offset).all();
+  return { audit: rows.results ?? [], total: meta.total,
+    page: meta.page, pages: meta.pages, hasMore: meta.hasNext };
 }
 
 /** Live cashier settings ONLY (bank + Moota + prefs + alerts + origin).
@@ -837,25 +853,88 @@ export async function getOrder(id: string): Promise<Order | null> {
   return row ? rowToOrder(row) : null;
 }
 
-export async function listOrders(
-  limitOrOpts: number | { limit?: number; sourcePlugin?: string; status?: OrderStatus; search?: string } = 100,
-): Promise<Order[]> {
-  const opts = typeof limitOrOpts === "number" ? { limit: limitOrOpts } : limitOrOpts;
-  const limit = Math.min(200, Math.max(1, opts.limit ?? 100));
-  const db = await getDb();
-  await expireStale(db);
+export interface ListOrdersOpts {
+  limit?: number; page?: number; sourcePlugin?: string;
+  status?: OrderStatus; search?: string;
+}
+function orderWhere(opts: ListOrdersOpts) {
   const where: string[] = [], binds: unknown[] = [];
   if (opts.sourcePlugin) { where.push("source_plugin = ?"); binds.push(opts.sourcePlugin); }
   if (opts.status) { where.push("status = ?"); binds.push(opts.status); }
   if (opts.search?.trim()) {
-    where.push("(id LIKE ? OR email LIKE ? OR product_title LIKE ?)");
-    const q = `%${opts.search.trim()}%`; binds.push(q, q, q);
+    // buyer_name included: the desk placeholder promises buyer search.
+    where.push("(id LIKE ? OR email LIKE ? OR buyer_name LIKE ? OR product_title LIKE ?)");
+    const q = `%${opts.search.trim()}%`; binds.push(q, q, q, q);
   }
+  return { where, binds };
+}
+
+/** Desk order list, honestly paged (pagination phase 1): exact COUNT,
+ *  clamped page, stable (created_at, id) order. No silent 100 cap —
+ *  order 101+ stays reachable on its page. */
+export async function listOrdersPage(opts: ListOrdersOpts = {}): Promise<{
+  orders: Order[]; total: number; page: number; pages: number; perPage: number;
+}> {
+  const perPage = clampLimit(opts.limit ?? 25, { default: 25, max: 200 });
+  const db = await getDb();
+  await expireStale(db);
+  const { where, binds } = orderWhere(opts);
+  const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  const countRow = await db.prepare(
+    `SELECT COUNT(*) AS n FROM payment_orders ${whereSql}`,
+  ).bind(...binds).first() as { n: number } | null;
+  const meta = pageMeta(countRow?.n ?? 0, opts.page ?? 1, perPage);
   const rows = await db.prepare(
-    `SELECT * FROM payment_orders ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-      ORDER BY created_at DESC LIMIT ?`,
-  ).bind(...binds, limit).all();
-  return (rows.results ?? []).map(rowToOrder);
+    `SELECT * FROM payment_orders ${whereSql}
+      ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+  ).bind(...binds, meta.perPage, meta.offset).all();
+  return { orders: (rows.results ?? []).map(rowToOrder),
+    total: meta.total, page: meta.page, pages: meta.pages, perPage: meta.perPage };
+}
+
+export async function listOrders(
+  limitOrOpts: number | ListOrdersOpts = 100,
+): Promise<Order[]> {
+  const opts = typeof limitOrOpts === "number" ? { limit: limitOrOpts } : limitOrOpts;
+  return (await listOrdersPage({ ...opts, page: 1 })).orders;
+}
+
+/** Desk queue counts + seller list from exact COUNT/GROUP BY over ALL
+ *  orders (pagination phase 1) — never derived from a capped slice,
+ *  so "proof waiting" cannot undercount past any page size. */
+export async function paymentDeskQueues(): Promise<{
+  sellers: string[];
+  queues: { stalePending: number; fulfillmentFailed: number; proofWaiting: number };
+}> {
+  const db = await getDb();
+  await expireStale(db);
+  const dayAgo = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const [counts, sellerRows] = await Promise.all([
+    db.prepare(
+      `SELECT
+         SUM(CASE WHEN (status = 'pending' AND created_at < ?)
+                   OR (status = 'expired' AND proof_url IS NOT NULL)
+                  THEN 1 ELSE 0 END) AS stale_pending,
+         SUM(CASE WHEN status = 'paid' AND fulfillment_status = 'failed'
+                  THEN 1 ELSE 0 END) AS fulfillment_failed,
+         SUM(CASE WHEN proof_url IS NOT NULL
+                   AND status IN ('pending', 'expired')
+                  THEN 1 ELSE 0 END) AS proof_waiting
+       FROM payment_orders`,
+    ).bind(dayAgo).first() as Promise<{ stale_pending: number | null; fulfillment_failed: number | null; proof_waiting: number | null } | null>,
+    db.prepare(
+      `SELECT DISTINCT source_plugin FROM payment_orders
+        WHERE source_plugin <> '' ORDER BY source_plugin ASC`,
+    ).all() as Promise<{ results?: { source_plugin: string }[] }>,
+  ]);
+  return {
+    sellers: (sellerRows.results ?? []).map((r) => r.source_plugin),
+    queues: {
+      stalePending: counts?.stale_pending ?? 0,
+      fulfillmentFailed: counts?.fulfillment_failed ?? 0,
+      proofWaiting: counts?.proof_waiting ?? 0,
+    },
+  };
 }
 
 /** Seller-scoped read: a seller only ever sees its own orders. */
@@ -879,8 +958,8 @@ export async function listSellerOrderRows(
   if (opts.status) { where.push("status = ?"); binds.push(opts.status); }
   const rows = await db.prepare(
     `SELECT * FROM payment_orders WHERE ${where.join(" AND ")}
-      ORDER BY created_at DESC LIMIT ?`,
-  ).bind(...binds, Math.min(200, Math.max(1, opts.limit ?? 100))).all();
+      ORDER BY created_at DESC, id DESC LIMIT ?`,
+  ).bind(...binds, clampLimit(opts.limit ?? 100, { default: 100, max: 200 })).all();
   return (rows.results ?? []).map(rowToOrder);
 }
 
