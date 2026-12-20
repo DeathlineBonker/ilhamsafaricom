@@ -11,12 +11,28 @@ also lists every var, secret name, binding, and the external
 checklist. A parity test enforces it. There is no manual dashboard
 step in the system.
 
+The three essential documents, one job each, no duplicated content:
+
+- This README — what the system is, how to copy/run it, auth model.
+- [`docs/environment-manifest.md`](docs/environment-manifest.md) —
+  environments, secrets, bindings, external checklist, rollback.
+- [`AGENTS.md`](AGENTS.md) — rules for anyone (human or agent)
+  changing this repo.
+
+Identity for a copy lives in one file, `site.config.ts` (site/legal
+name, contact email, community name, social links, mail from-name).
+Runtime data still wins where it exists: EmDash site settings and
+the community name edited in Manage override the config defaults.
+Design tokens live in `src/styles/theme.css` (brand overrides) over
+`src/styles/tokens.css` (defaults) — that is the one token source.
+
 ## Copy this system
 
 Full checklist with exact values: [`docs/environment-manifest.md`](docs/environment-manifest.md) §5.
 Short version, in order:
 
-1. Clone the repo into the copy's own GitHub repo. In the copy's own
+1. Clone the repo into the copy's own GitHub repo. Edit
+   `site.config.ts` to the copy's identity. In the copy's own
    Cloudflare account (domain zone active, R2 activated), run
    `npm run setup:copy -- --name <slug> --domain <apex-domain>`.
    It creates or reuses the D1/R2/KV resources per environment and
@@ -52,7 +68,8 @@ Workflow green + parity test green + post-deploy machine
 verification green + login matrix visually verified (anonymous,
 owner, member, staff, subscriber, both session-mismatch directions,
 sign-out both doors, reload persistence — identical list on staging
-and production). A page rendering alone is never green.
+and production). A page rendering alone is never green. Full text:
+manifest §7.
 
 ## Auth model
 
@@ -68,15 +85,18 @@ and production). A page rendering alone is never green.
 
 ## Plugins
 
-- `plugins/community` — Self Dev Quest community (feed, classroom,
-  calendar, members, quests, leaderboards, plans, Manage, MCP).
-- `plugins/payment` — generic payment service for any seller plugin;
-  community is one seller. Buyer chooses a payment method, never a
-  gateway.
-- `plugins/mailketing` — transactional email transport; token is
-  plugin settings data in the EmDash admin, not an env secret.
-- `plugins/email-inbox`, `plugins/connected-apps` — supporting
-  plugins.
+- [`plugins/community`](plugins/community/README.md) — Self Dev
+  Quest community (feed, classroom, calendar, members, quests,
+  leaderboards, plans, Manage, MCP).
+- [`plugins/payment`](plugins/payment/README.md) — generic payment
+  service for any seller plugin; community is one seller. Buyer
+  chooses a payment method, never a gateway.
+- [`plugins/mailketing`](plugins/mailketing/README.md) —
+  transactional email transport; token is plugin settings data in
+  the EmDash admin, not an env secret.
+- [`plugins/email-inbox`](plugins/email-inbox/README.md),
+  [`plugins/connected-apps`](plugins/connected-apps/README.md) —
+  supporting plugins.
 
 Business configuration (prices, bank account, Moota, Mailketing
 token, content) lives in Manage/admin per environment — it is data,

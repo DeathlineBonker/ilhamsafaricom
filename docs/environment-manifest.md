@@ -155,3 +155,15 @@ owner's Chrome (anonymous, owner, member, staff, subscriber, both
 session-mismatch directions, sign-out both doors,
 reload persistence — identical list on staging and production).
 A page rendering is never, by itself, green.
+
+## 8. Rollback note (secret sync)
+
+`wrangler secret bulk` edits the latest Worker version. If an
+environment was rolled back, the latest version is not the deployed
+one and Cloudflare rejects the secret edit, so the deploy workflow
+fails before `wrangler deploy` runs and no new code ever lands.
+
+Recovery: deploy/promote the latest version first, then rerun the
+workflow so secret sync passes and the new code uploads. The
+environment may serve the rolled-back-away version briefly during
+recovery.
