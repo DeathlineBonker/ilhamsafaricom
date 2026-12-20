@@ -27,7 +27,7 @@ describe("payment tab + route registration", () => {
   });
 
   test("payment-desk route base gate is staff (moderator excluded)", () => {
-    expect(MANAGE_ROUTE_ACCESS["payment-desk"]).toBe("staff");
+    expect(MANAGE_ROUTE_ACCESS["payment-desk"]).toBe("team");
     expect(canAccessManageRoute("payment-desk", actor(20))).toBe(true);
     expect(canAccessManageRoute("payment-desk", actor(50))).toBe(true);
     expect(canAccessManageRoute("payment-desk", actor(0, true))).toBe(true);

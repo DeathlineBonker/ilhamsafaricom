@@ -109,7 +109,7 @@ export async function onLessonToggled(userId: string, lessonId: string, done: bo
 // Explicit owner (v14), earliest-active fallback only while unset.
 const OWNER = ownerUserIdSql("m.community_id");
 
-export type DirectoryFilter = "members" | "admins";
+export type DirectoryFilter = "members" | "team";
 
 /** Live admin roster (Kontrak D): personId -> live role, plus the
  *  explicit owner; returned rows carry the live role as label. */
@@ -120,7 +120,7 @@ async function liveAdminRoles(db: Awaited<ReturnType<typeof getDb>>) {
   return roles;
 }
 
-export async function directoryCounts(): Promise<{ members: number; admins: number }> {
+export async function directoryCounts(): Promise<{ members: number; team: number }> {
   const db = await getDb();
   const [row, roles] = await Promise.all([
     db.prepare(
@@ -140,7 +140,7 @@ export async function directoryCounts(): Promise<{ members: number; admins: numb
     ).bind(COMMUNITY_ID, ...part).first<{ n: number }>();
     admins += r?.n ?? 0;
   }
-  return { members: row?.members ?? 0, admins };
+  return { members: row?.members ?? 0, team: admins };
 }
 
 export const DIRECTORY_PAGE = 50;
@@ -156,7 +156,7 @@ export async function listDirectory(
   // Admins filter + label by LIVE role (Kontrak D), not the mirror.
   const roles = await liveAdminRoles(db);
   const adminIds = [...roles.keys()];
-  const adminClause = filter === "admins"
+  const adminClause = filter === "team"
     ? (adminIds.length
       ? `AND m.user_id IN (${adminIds.map(() => "?").join(",")})`
       : "AND 1 = 0")
@@ -164,7 +164,7 @@ export async function listDirectory(
   const where = `m.community_id = ? AND m.status = 'active'
        ${adminClause}
        AND (? = '' OR COALESCE(pr.display_name, '') LIKE ?)`;
-  const binds = [COMMUNITY_ID, ...(filter === "admins" ? adminIds : []), search, like];
+  const binds = [COMMUNITY_ID, ...(filter === "team" ? adminIds : []), search, like];
   // Pagination phase 1: exact COUNT + clamped page. total/pages were
   // lower bounds and MCP dropped hasMore, so agents could not tell
   // whether another page existed.

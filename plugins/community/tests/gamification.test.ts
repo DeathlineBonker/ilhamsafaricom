@@ -40,8 +40,8 @@ describe("directory admin label (Skool parity B)", () => {
     expect(directoryRoleLabel(1, 0)).toBe("(Owner)");
   });
   test("staff role >= 20 is Admin, member is unlabeled", () => {
-    expect(directoryRoleLabel(0, 20)).toBe("(Admin)");
-    expect(directoryRoleLabel(0, 50)).toBe("(Admin)");
+    expect(directoryRoleLabel(0, 20)).toBe("(Moderator)");
+    expect(directoryRoleLabel(0, 40)).toBe("(Editor)");
     expect(directoryRoleLabel(0, 10)).toBeNull();
     expect(directoryRoleLabel(0, 0)).toBeNull();
   });

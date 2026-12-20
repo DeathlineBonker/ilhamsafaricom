@@ -582,7 +582,7 @@ export async function railData(knownMemberCount?: number) {
   return {
     members: knownMemberCount ?? counts?.members ?? 0,
     courses: counts?.courses ?? 0,
-    admins,
+    team: admins,
     avatars: avatars.results ?? [],
   };
 }

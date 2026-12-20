@@ -1,8 +1,8 @@
-// Contract 3: granular admin team. Owner > admin (EmDash role 50) >
-// staff (role 20, legacy global moderator) > assigned moderator
-// (global or one category). Money/PII stays owner/admin; moderation
-// is scoped; a category moderator can only act inside their category
-// and can only issue a short, reasoned, reversible ban.
+// Four community roles (Henry 2026-12-20): Owner > Editor >
+// Moderator (global membership role) > Member, plus category-scoped
+// moderator assignments. PII export is Owner-only; Moderator may
+// mark paid; broadcast is Editor+Owner. A category moderator can
+// only act inside their category with a short, reasoned ban.
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import { can, canRoleNumber, capabilityActorFromLegacy, isOwnerPerson } from "./capability";
 import { membershipRoleNumber, membershipStaffPersonIds } from "./identity";
@@ -22,10 +22,17 @@ export interface ActorContext {
  *  (capability.ts); exported names/signatures stay for callers. */
 const capActor = (a: ActorContext) => capabilityActorFromLegacy(a);
 
-/** Owner/admin set — the same rows as member.exportPii in the table. */
+/** Owner only — the member.exportPii row. Name kept for callers;
+ *  there is no community Admin role anymore. */
 export const isAdminActor = (a: ActorContext) => can(capActor(a), "member.exportPii");
-/** Owner/admin/staff set — the same rows as gate.view in the table. */
-export const isStaffActor = (a: ActorContext) => can(capActor(a), "gate.view");
+/** Global team floor: Owner/Editor/global Moderator. A category-
+ *  scoped moderator is NOT global team (no gate view, no payment
+ *  desk, no permanent ban). */
+export const isStaffActor = (a: ActorContext) => {
+  const actor = capActor(a);
+  if (actor.role === "owner" || actor.role === "editor") return true;
+  return actor.role === "moderator" && actor.globalTeam === true;
+};
 
 /** Capability truth (C2): ONE table read by server handlers and sent
  *  to Manage UI via summary.capabilities, so a button can never promise
@@ -34,17 +41,21 @@ export const isStaffActor = (a: ActorContext) => can(capActor(a), "gate.view");
  *  with the explicit gate.set routes); staff may only view/search. */
 export const canSetGate = (a: ActorContext) =>
   can(capActor(a), "business.decide") && can(capActor(a), "gate.free");
-export const canViewGates = (a: ActorContext) => can(capActor(a), "gate.view");
-/** Classroom manager: owner/admin/Editor-40 (capability table). */
+export const canViewGates = (a: ActorContext) => isStaffActor(a);
+/** Classroom manager: Owner/Editor (capability table). */
 export const canManageClassroom = (a: ActorContext) =>
   can(capActor(a), "classroom.manage");
-/** Export contains member emails (PII): owner/admin only. */
+/** Export contains member emails (PII): Owner only. */
 export const canExportPii = (a: ActorContext) => can(capActor(a), "member.exportPii");
-/** Payment desk (Tahap 4 §3.3): desk work = payment.markPaid row
- *  (owner/admin/editor/staff); refund + cashier-settings edit are
- *  owner identity only (payment.refund / business.decide rows). */
+/** Payment desk: Moderator may mark paid (Henry 2026-12-20);
+ *  scoped category moderators excluded via global-team floor.
+ *  Refund + cashier settings stay Owner-only. */
 export const canPaymentDesk = (a: ActorContext) =>
-  can(capActor(a), "payment.markPaid");
+  isStaffActor(a) && can(capActor(a), "payment.markPaid");
+export const canManageQuests = (a: ActorContext) =>
+  can(capActor(a), "quest.manage");
+export const canReviewQuests = (a: ActorContext) =>
+  can(capActor(a), "quest.review");
 export const canPaymentRefund = (a: ActorContext) =>
   can(capActor(a), "payment.refund");
 export const canCashierSettings = (a: ActorContext) =>
@@ -55,13 +66,15 @@ export function capabilitiesFor(a: ActorContext) {
     canViewGates: canViewGates(a),
     canExportPii: canExportPii(a),
     canManageClassroom: canManageClassroom(a),
+    canManageQuests: canManageQuests(a),
+    canReviewQuests: canReviewQuests(a),
     canPaymentDesk: canPaymentDesk(a),
     canPaymentRefund: canPaymentRefund(a),
     canCashierSettings: canCashierSettings(a),
-    // Kontrak D §9: staff+ broadcast + permanent member ban;
-    // moderators get neither (7-day category ban only).
+    // Broadcast Editor+Owner; permanent ban = global team floor
+    // (scoped moderators capped at 7 days in their category).
     canBroadcast: can(capActor(a), "broadcast"),
-    canBanPermanent: can(capActor(a), "gate.view"),
+    canBanPermanent: isStaffActor(a),
   };
 }
 
@@ -123,9 +136,9 @@ export const isModeratorActor = (a: ActorContext) =>
 export function canModerateCategory(a: ActorContext, categoryId: string | null | undefined): boolean {
   const actor = capActor(a);
   if (!can(actor, "moderation.queue")) return false;
-  if (actor.role !== "moderator") return true; // staff+ are global
+  if (actor.role !== "moderator") return true; // owner/editor global
   const scopes = actor.categoryScopes ?? [];
-  if (scopes.includes("")) return true;
+  if (scopes.includes("")) return true; // global moderator
   return !!categoryId && scopes.includes(categoryId);
 }
 
@@ -139,7 +152,7 @@ export function banLimitDays(a: ActorContext, requested?: number | null): number
   if (!can(capActor(a), "member.ban")) throw new Error("Only moderators can ban members.");
   const days = requested ?? MODERATOR_BAN_MAX_DAYS;
   if (!Number.isFinite(days) || days <= 0 || days > MODERATOR_BAN_MAX_DAYS)
-    throw new Error(`Moderators can ban for at most ${MODERATOR_BAN_MAX_DAYS} days; ask an admin for longer.`);
+    throw new Error(`Moderators can ban for at most ${MODERATOR_BAN_MAX_DAYS} days; ask an editor or the owner for longer.`);
   return days;
 }
 
@@ -182,13 +195,13 @@ export async function assertMemberActionAllowed(
   }
   // Moderator: never staff, never another moderator.
   if (targetIsTeam)
-    throw new Error(`Moderators cannot ${verb} staff; ask an admin.`);
+    throw new Error(`Moderators cannot ${verb} team members; ask an editor or the owner.`);
   const db = await getDb();
   const mod = await db.prepare(
     "SELECT 1 AS x FROM community_moderators WHERE community_id = ? AND user_id = ? LIMIT 1",
   ).bind(COMMUNITY_ID, userId).first<{ x: number }>().catch(() => null);
   if (mod)
-    throw new Error(`Moderators cannot ${verb} other moderators; ask an admin.`);
+    throw new Error(`Moderators cannot ${verb} other moderators; ask an editor or the owner.`);
 }
 
 export async function actorContext(
@@ -235,7 +248,7 @@ export async function listAdmins(): Promise<AdminCandidate[]> {
      FROM community_memberships m
      LEFT JOIN community_profiles p ON p.user_id = m.user_id
      WHERE m.community_id = ? AND m.status = 'active'
-       AND (m.role = 'admin' OR m.user_id = (SELECT owner_user_id FROM community WHERE id = m.community_id))
+       AND (m.role = 'editor' OR m.user_id = (SELECT owner_user_id FROM community WHERE id = m.community_id))
      ORDER BY display_name ASC, m.email ASC, m.user_id ASC`,
   ).bind(COMMUNITY_ID).all<AdminCandidate>();
   return rows.results ?? [];
@@ -264,7 +277,7 @@ export async function listModerators() {
 export async function setModerator(
   actor: ActorContext, userId: string, categoryId: string, assign: boolean, reason = "",
 ) {
-  if (!isAdminActor(actor)) throw new Error("Only an admin or the owner can assign moderators.");
+  if (!canManageClassroom(actor)) throw new Error("Only an editor or the owner can assign moderators.");
   if (userId === actor.userId && !assign && !actor.isOwner)
     throw new Error("You cannot remove your own moderator assignment.");
   const db = await getDb();

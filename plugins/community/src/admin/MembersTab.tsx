@@ -27,12 +27,12 @@ import {
  *  decision. Staff/editor are not "(Admin)".
  *  Show/hide decisions come from summary.capabilities via props. */
 const TEAM_ROLE_LABEL: Record<string, string> = {
-  staff: "Staff", editor: "Editor", admin: "Admin",
+  moderator: "Moderator", editor: "Editor",
 };
 const teamRoleLabel = (role: string | undefined): string | null =>
   role ? TEAM_ROLE_LABEL[role] ?? null : null;
 const TEAM_RANK: Record<string, number> = {
-  member: 0, staff: 1, editor: 2, admin: 3,
+  member: 0, moderator: 1, editor: 2,
 };
 
 export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner = false, isAdmin = false, canExport = false, canBanPermanent = false }: {
@@ -203,15 +203,13 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
     if (!detail) return;
     const current = detail.role ?? "member";
     if (role === current) return;
-    if ((role === "editor" || role === "admin")
+    if (role === "editor"
       && (TEAM_RANK[role] ?? 0) > (TEAM_RANK[current] ?? 0)) {
       el.value = current;
       const label = TEAM_ROLE_LABEL[role];
       const ok = await ask({
         title: `Make ${detail.display_name || detail.email || "this member"} ${label}?`,
-        body: role === "editor"
-          ? "Editors manage classroom content. Lower any time."
-          : "Admins manage members, moderation, settings. Lower any time.",
+        body: "Editors manage classroom, quests, calendar and content. Lower any time.",
         confirmLabel: `Make ${label}`,
       });
       if (!ok) return;
@@ -554,9 +552,8 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                 }}>
                 {detail.is_owner && <option value="owner">Owner</option>}
                 <option value="member">Member</option>
-                <option value="staff">Staff</option>
-                <option value="editor">Editor (classroom)</option>
-                <option value="admin">Admin</option>
+                <option value="moderator">Moderator</option>
+                <option value="editor">Editor</option>
               </NativeSelect>
             </div>
 

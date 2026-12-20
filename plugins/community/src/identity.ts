@@ -5,7 +5,7 @@
 // community.owner_user_id), and the Better Auth account that owns a
 // membership is stamped on it (ba_user_id). Domain rows keep keying
 // on membership.user_id (the person id), so nothing moves.
-import { ADMIN_ROLE, COMMUNITY_ID, EDITOR_ROLE, STAFF_ROLE, SUBSCRIBER_ROLE } from "./constants";
+import { ADMIN_ROLE, COMMUNITY_ID, EDITOR_ROLE, MODERATOR_ROLE, SUBSCRIBER_ROLE } from "./constants";
 import { canRoleNumber } from "./capability";
 import type { D1DatabaseLike } from "./schema";
 import { getDb } from "./store";
@@ -31,17 +31,16 @@ export interface BetterAuthIdentity {
   emailVerified?: boolean | number | null;
 }
 
-export type MembershipRole = "member" | "staff" | "editor" | "admin";
+export type MembershipRole = "member" | "moderator" | "editor";
 
 export const ROLE_NUMBER: Record<MembershipRole, number> = {
   member: SUBSCRIBER_ROLE,
-  staff: STAFF_ROLE,
+  moderator: MODERATOR_ROLE,
   editor: EDITOR_ROLE,
-  admin: ADMIN_ROLE,
 };
 
 export const membershipRoleOf = (value: unknown): MembershipRole =>
-  value === "admin" || value === "editor" || value === "staff" ? value : "member";
+  value === "editor" || value === "moderator" ? value : "member";
 
 /** The one viewer shape (mirrors src/env.d.ts). */
 export interface ResolvedPerson {
@@ -118,7 +117,7 @@ export async function resolveBetterAuthPerson(
         WHERE m.community_id = ?
           AND (m.ba_user_id = ? OR (? = 1 AND ? <> '' AND lower(m.email) = ? AND m.status = 'active'))
         ORDER BY (m.user_id = c.owner_user_id) DESC,
-                 CASE m.role WHEN 'admin' THEN 3 WHEN 'editor' THEN 2 WHEN 'staff' THEN 1 ELSE 0 END DESC,
+                 CASE m.role WHEN 'editor' THEN 2 WHEN 'moderator' THEN 1 ELSE 0 END DESC,
                  (m.ba_user_id = ?) DESC, m.joined_at ASC
         LIMIT 1`,
     ).bind(COMMUNITY_ID, baUser.id, verified ? 1 : 0, email, email, baUser.id)
@@ -184,7 +183,7 @@ export async function membershipRoleNumber(
 
 /** Staff roster from memberships: personId -> role number. */
 export async function membershipStaffRoles(
-  db?: D1DatabaseLike, minRole: number = STAFF_ROLE,
+  db?: D1DatabaseLike, minRole: number = MODERATOR_ROLE,
 ): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   try {
@@ -194,7 +193,7 @@ export async function membershipStaffRoles(
          FROM community_memberships m
          JOIN community c ON c.id = m.community_id
         WHERE m.community_id = ? AND m.status = 'active'
-          AND (m.role IN ('staff','editor','admin') OR m.user_id = c.owner_user_id)`,
+          AND (m.role IN ('moderator','editor') OR m.user_id = c.owner_user_id)`,
     ).bind(COMMUNITY_ID)
       .all<{ user_id: string; role: string; owner_user_id: string | null }>();
     for (const r of rows.results ?? []) {
@@ -207,7 +206,7 @@ export async function membershipStaffRoles(
 }
 
 export async function membershipStaffPersonIds(
-  db?: D1DatabaseLike, minRole: number = STAFF_ROLE,
+  db?: D1DatabaseLike, minRole: number = MODERATOR_ROLE,
 ): Promise<string[]> {
   return [...(await membershipStaffRoles(db, minRole)).keys()];
 }

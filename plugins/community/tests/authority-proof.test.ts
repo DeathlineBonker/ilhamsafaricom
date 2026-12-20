@@ -36,8 +36,8 @@ describe("stage1 authority + private proof", () => {
       ["classroom", { action: "create-course", title: "X", gate_tier: "premium" }, 40],
       ["classroom", { action: "gate.set", target: "course", target_id: "c1", gate_tier: "premium" }, 40],
       ["events", { action: "create", title: "X", gate_tier: "premium",
-        starts_at: "2027-01-01T00:00:00Z", ends_at: "2027-01-01T01:00:00Z" }, 20],
-      ["quests", { action: "create", title: "X", gate_tier: "premium" }, 20],
+        starts_at: "2027-01-01T00:00:00Z", ends_at: "2027-01-01T01:00:00Z" }, 40],
+      ["quests", { action: "create", title: "X", gate_tier: "premium" }, 40],
       ["resources", { action: "set" }, 20],
       ["categories", { action: "create", label: "X", gate_tier: "free" }, 20],
     ];

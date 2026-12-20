@@ -578,7 +578,7 @@ describe("Stage 2 payment slice (§3.1 proof route, §3.3 order jujur)", () => {
     const admin = paymentUserFor(
       { id: "admin-person", role: 50, name: "A", email: "a@example.com" },
       "owner-person");
-    expect(admin.isAdmin).toBe(true);
+    expect(admin.isAdmin).toBe(false); // editor: no PII export, not owner
     expect(admin.canRefund).toBe(false);
     const member = paymentUserFor(
       { id: "member-person", role: 10, name: "M", email: "m@example.com" },

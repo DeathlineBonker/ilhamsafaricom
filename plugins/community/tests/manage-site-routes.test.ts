@@ -27,16 +27,17 @@ const member = actor();
 const assignedModerator = actor({ moderatorCategories: ["cat1"] });
 const globalModerator = actor({ moderatorCategories: [""] });
 const staff = actor({ role: 20 });
+const editor = actor({ role: 40 });
 const admin = actor({ role: 50 });
 const owner = actor({ role: 10, isOwner: true });
 
-const MODERATOR_ROUTES = ["summary", "moderation", "moderate", "members"];
+const MODERATOR_ROUTES = ["summary", "moderation", "moderate", "members", "quests"];
 const STAFF_ROUTES = [
   "overview", "update", "categories", "tiers", "invites",
-  "events", "quests", "resources", "payment-desk",
+  "resources", "payment-desk",
 ];
 // Classroom manager = Editor (40)+ (Henry 2026-12-17), not generic staff.
-const CLASSROOM_ROUTES = ["classroom"];
+const CLASSROOM_ROUTES = ["classroom", "events"];
 
 describe("manage site routes: access table", () => {
   test("all 14 registry routes have a base gate; approvals + identity dead", () => {
@@ -45,7 +46,7 @@ describe("manage site routes: access table", () => {
     for (const r of MODERATOR_ROUTES)
       expect(MANAGE_ROUTE_ACCESS[r as keyof typeof MANAGE_ROUTE_ACCESS]).toBe("moderator");
     for (const r of STAFF_ROUTES)
-      expect(MANAGE_ROUTE_ACCESS[r as keyof typeof MANAGE_ROUTE_ACCESS]).toBe("staff");
+      expect(MANAGE_ROUTE_ACCESS[r as keyof typeof MANAGE_ROUTE_ACCESS]).toBe("team");
     expect(MANAGE_ROUTE_ACCESS.classroom).toBe("classroom");
     expect(MANAGE_ROUTES).toHaveLength(14);
     expect(MANAGE_ROUTES).not.toContain("approvals" as never);
@@ -80,9 +81,9 @@ describe("manage site routes: access table", () => {
       expect(canAccessManageRoute(r, admin)).toBe(true);
       expect(canAccessManageRoute(r, owner)).toBe(true);
       expect(canAccessManageRoute(r, editor)).toBe(true);
-      // Generic staff (20) and Author (30) keep staff routes only.
-      expect(canAccessManageRoute(r, staff)).toBe(r !== "classroom");
-      expect(canAccessManageRoute(r, author)).toBe(r !== "classroom");
+      // Moderator (20) reaches team+review, not Editor surfaces.
+      expect(canAccessManageRoute(r, staff)).toBe(r !== "classroom" && r !== "events");
+      expect(canAccessManageRoute(r, author)).toBe(r !== "classroom" && r !== "events");
     }
     expect(canAccessManageRoute("nope", owner)).toBe(false);
   });
@@ -265,12 +266,12 @@ describe("manage jujur (Stage 8 slice 1): missing fields / unknown action never 
     ["classroom", { action: "gate.set", target: "course" }, owner, "target_id"],
     ["classroom", { action: "create-lesson", course_id: "c1" }, editor, "title"],
     ["classroom", { action: "reorder", target: "lesson", target_id: "l1" }, editor, "direction"],
-    ["events", { action: "create" }, staff, "title"],
-    ["events", { action: "update", title: "X" }, staff, "id"],
-    ["events", { action: "delete" }, staff, "id"],
-    ["quests", { action: "create" }, staff, "title"],
-    ["quests", { action: "update", title: "X" }, staff, "id"],
-    ["quests", { action: "delete" }, staff, "id"],
+    ["events", { action: "create" }, editor, "title"],
+    ["events", { action: "update", title: "X" }, editor, "id"],
+    ["events", { action: "delete" }, editor, "id"],
+    ["quests", { action: "create" }, editor, "title"],
+    ["quests", { action: "update", title: "X" }, editor, "id"],
+    ["quests", { action: "delete" }, editor, "id"],
     ["quests", { action: "review", submission_id: "s1" }, staff, "decision"],
     ["members", { action: "detail" }, staff, "user_id"],
     ["members", { action: "moderator", user_id: "u2" }, staff, "assign"],

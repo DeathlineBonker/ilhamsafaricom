@@ -100,12 +100,12 @@ describe("identity cleanup: two doors separate", () => {
   test("staff roster + role number from memberships only", async () => {
     const { db, member, setOwner } = await freshDb();
     member("p-owner", "o@example.com", "member", "ba-o");
-    member("p-admin", "a@example.com", "admin", "ba-a");
+    member("p-admin", "a@example.com", "editor", "ba-a");
     member("p-member", "m@example.com", "member", "ba-m");
     setOwner("p-owner");
     const roles = await membershipStaffRoles(db);
     expect(roles.get("p-owner")).toBe(50);
-    expect(roles.get("p-admin")).toBe(50);
+    expect(roles.get("p-admin")).toBe(40);
     expect(roles.has("p-member")).toBe(false);
     expect(await membershipRoleNumber("p-member", db)).toBe(10);
   });
@@ -278,11 +278,11 @@ describe("v42 migration: three starting points, prove before drop", () => {
     await f.rerun();
     expect(f.stamp()).toBe(String(SCHEMA_VERSION));
     expect(f.hasLinksTable()).toBe(false);
-    expect(f.membership("p-owner").role).toBe("admin");
+    expect(f.membership("p-owner").role).toBe("editor"); // v51 rename
     expect(f.membership("p-owner").ba_user_id).toBe("ba-owner");
     expect(f.membership("p-editor").role).toBe("editor");
     expect(f.membership("p-editor").ba_user_id).toBe("ba-editor");
-    expect(f.membership("p-staff").role).toBe("staff");
+    expect(f.membership("p-staff").role).toBe("moderator"); // v51 rename
     expect(f.membership("p-staff").ba_user_id).toBe("ba-staff");
     expect(f.membership("p-member").role).toBe("member");
     expect(f.membership("p-member").ba_user_id).toBe("ba-member");

@@ -68,7 +68,7 @@ import {
   canSetGate,
   canViewGates,
   capabilitiesFor,
-  canPaymentDesk, canPaymentRefund, isAdminActor,
+  canManageQuests, canPaymentDesk, canPaymentRefund, isAdminActor,
   isModeratorActor,
   isStaffActor,
   type ActorContext,
@@ -156,12 +156,13 @@ function unknownManageAction(route: string, action: unknown): never {
     `Unknown ${route} action: ${String(action ?? "(none)")}. Nothing was saved.`);
 }
 
-export type ManageAccess = "moderator" | "staff" | "classroom";
+export type ManageAccess = "moderator" | "team" | "classroom";
 
 export interface ManageRouteDef {
-  /** Base gate: "moderator" = staff/admin/owner or assigned
-   *  moderator; "staff" = owner/admin/staff-20 only; "classroom" =
-   *  classroom.manage capability (owner/admin/Editor-40). */
+  /** Base gate: "moderator" = Moderator+ (incl. scoped) for
+   *  review/moderation; "team" = global team floor (Owner/Editor/
+   *  global Moderator); "classroom" = Editor+Owner (classroom,
+   *  calendar). Quest mutations re-check quest.manage inside. */
   access: ManageAccess;
   /** Input schema parsed ONCE in dispatch; absent = raw body
    *  (identity/payment-desk validate their own action payloads). */
@@ -177,28 +178,28 @@ export const MANAGE_ROUTE_REGISTRY = {
   // Assigned (category) moderators are ordinary members in EmDash;
   // the base gate enforces moderator/staff so they can reach Manage.
   [SUMMARY_ROUTE]: { access: "moderator", input: summaryInputSchema },
-  [OVERVIEW_ROUTE]: { access: "staff", input: summaryInputSchema },
+  [OVERVIEW_ROUTE]: { access: "team", input: summaryInputSchema },
   // Operational settings are team work (staff 20); business settings
   // are owner-only inside the handler. Host permission is the member
   // floor; the base gate enforces staff.
-  [UPDATE_ROUTE]: { access: "staff", input: updateInputSchema },
+  [UPDATE_ROUTE]: { access: "team", input: updateInputSchema },
   [MODERATION_ROUTE]: { access: "moderator", input: summaryInputSchema },
   [MODERATE_ROUTE]: { access: "moderator", input: moderationInputSchema },
-  [CATEGORIES_ROUTE]: { access: "staff", input: categoryInputSchema },
-  [TIERS_ROUTE]: { access: "staff", input: tierInputSchema },
-  [INVITES_ROUTE]: { access: "staff", input: inviteInputSchema },
+  [CATEGORIES_ROUTE]: { access: "team", input: categoryInputSchema },
+  [TIERS_ROUTE]: { access: "team", input: tierInputSchema },
+  [INVITES_ROUTE]: { access: "team", input: inviteInputSchema },
   // Classroom manager = EmDash Editor (40): content:edit_any is the
   // host permission at exactly that threshold; the base gate
   // re-checks classroom.manage so the owner passes on identity.
   [CLASSROOM_ROUTE]: { access: "classroom", input: classroomInputSchema },
   [MEMBERS_ROUTE]: { access: "moderator", input: membersInputSchema },
-  [EVENTS_ROUTE]: { access: "staff", input: eventInputSchema },
-  [QUESTS_ROUTE]: { access: "staff", input: questInputSchema },
-  [RESOURCES_ROUTE]: { access: "staff", input: resourceInputSchema },
+  [EVENTS_ROUTE]: { access: "classroom", input: eventInputSchema },
+  [QUESTS_ROUTE]: { access: "moderator", input: questInputSchema },
+  [RESOURCES_ROUTE]: { access: "team", input: resourceInputSchema },
   // Payment desk (Tahap 4 §3.3): team vs owner-identity (refund,
   // cashier settings) enforced inside payment's public desk door.
   "payment-desk": {
-    access: "staff",
+    access: "team",
     websiteOnly: "Cashier desk is team work in Manage (incl. BA-only staff); the EmDash admin host is the internal CMS surface, not a second cashier desk.",
   },
 } as const satisfies Record<string, ManageRouteDef>;
@@ -212,12 +213,14 @@ export const MANAGE_ROUTE_ACCESS = Object.fromEntries(
 ) as Record<ManageRoute, ManageAccess>;
 
 const DENIED_MESSAGE: Record<string, string> = {
-  [SUMMARY_ROUTE]: "Staff and moderators only.",
-  [MEMBERS_ROUTE]: "Staff and moderators only.",
+  [SUMMARY_ROUTE]: "Team and moderators only.",
+  [MEMBERS_ROUTE]: "Team and moderators only.",
   [MODERATION_ROUTE]: "Moderators only.",
   [MODERATE_ROUTE]: "Moderators only.",
-  [RESOURCES_ROUTE]: "Only staff can view access gates.",
-  [CLASSROOM_ROUTE]: "Classroom managers only (Editor role or above).",
+  [RESOURCES_ROUTE]: "Only the team can view access gates.",
+  [CLASSROOM_ROUTE]: "Editors and the owner only.",
+  [EVENTS_ROUTE]: "Editors and the owner only.",
+  [QUESTS_ROUTE]: "Moderators, editors and the owner only.",
 };
 
 export function canAccessManageRoute(route: string, actor: ActorContext): boolean {
@@ -247,7 +250,7 @@ export async function handleManageRoute(
     ? await deps.resolveActor(user)
     : await actorContext(user.id, user.role);
   if (!canAccessManageRoute(route, actor))
-    throw new ManageRouteError(403, DENIED_MESSAGE[route] ?? "Staff only.");
+    throw new ManageRouteError(403, DENIED_MESSAGE[route] ?? "Team only.");
   // Validated once, here (registry input schema).
   const body = (def.input ? def.input.parse(input ?? {}) : (input ?? {})) as any;
   const url = deps.url ?? ((path: string) => path);
@@ -734,6 +737,10 @@ export async function handleManageRoute(
       else if (i.action === "review")
         requireManageFields(i, i.action, ["submission_id", "decision"]);
       else if (i.action !== "list" && i.action !== "get") unknownManageAction("quests", i.action);
+      // Moderator reviews; only Editor/Owner create/edit/delete.
+      if ((i.action === "create" || i.action === "update" || i.action === "delete")
+        && !canManageQuests(actor))
+        throw new Error("Only editors and the owner can create or edit quests.");
       if (i.action === "get" && i.id) return g.getQuestAdmin(i.id);
       const actorId = user.id;
       if (i.action === "create" || i.action === "update") {
@@ -783,7 +790,7 @@ export async function handleManageRoute(
       const m = await members();
       const at = await adminTeam();
       const actorId = user.id;
-      if (!isModeratorActor(actor)) throw new Error("Staff and moderators only.");
+      if (!isModeratorActor(actor)) throw new Error("Team and moderators only.");
       // Authorization before field validation (bulk tier = owner).
       if (i.action === "bulk" && i.bulk_action === "tier" && !actor.isOwner)
         throw new Error("Only the community owner can grant or revoke tiers");
@@ -847,7 +854,7 @@ export async function handleManageRoute(
       }
       if (i.action === "export") {
         if (!canExportPii(actor))
-          throw new Error("Member export contains emails and is owner/admin only.");
+          throw new Error("Member export contains emails and is owner only.");
         return m.exportMembers(i, actorId, i.reason ?? "");
       }
       if (i.action === "bulk" && i.bulk_action)

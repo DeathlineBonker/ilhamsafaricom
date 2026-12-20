@@ -23,7 +23,7 @@ describe("phase1 shell 1:1 Skool frame", () => {
 
   test("rail: Members|Admins honest stats, no Courses, no fake Online, CTA every role", () => {
     expect(layout).toContain("Members</a>");
-    expect(layout).toContain("Admins</a>");
+    expect(layout).toContain("Team</a>");
     expect(layout).not.toContain("Courses</a>");
     expect(layout).not.toContain("Online</a>");
     expect(layout).toContain("Join · ${joinPrice}");

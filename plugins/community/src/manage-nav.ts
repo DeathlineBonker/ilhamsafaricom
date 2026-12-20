@@ -64,11 +64,8 @@ export function manageRoleLabel(opts: {
   categoryLabels?: string[];
 }): string {
   if (opts.isOwner) return "Owner";
-  // Hat label from the capability rows that define each tier:
-  // exportPii = admin+, classroom.manage = editor+, gate.view = staff+.
-  if (canRoleNumber(opts.role, "member.exportPii")) return "Admin";
   if (canRoleNumber(opts.role, "classroom.manage")) return "Editor";
-  if (canRoleNumber(opts.role, "gate.view")) return "Staff";
+  if (canRoleNumber(opts.role, "gate.view")) return "Moderator — all categories";
   const labels = (opts.categoryLabels ?? []).filter(Boolean);
   if (labels.length > 0) return `Moderator — ${labels.join(", ")}`;
   if (opts.moderatorCategories.includes("")) return "Moderator — all categories";
