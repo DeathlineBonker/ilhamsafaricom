@@ -2,7 +2,7 @@
 // Astro pages and plugin routes both go through here; no SQL anywhere else.
 import { COMMUNITY_ID, COMMUNITY_PATH, COMMUNITY_SLUG } from "./constants";
 import { canRoleNumber } from "./capability";
-import { autoJoinAllowed, avatarUrlFromIdentity, levelConfigJson, parseLevelConfig, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate, type LevelConfig } from "./rules";
+import { autoJoinAllowed, avatarUrlFromIdentity, communityLinksJson, levelConfigJson, parseLevelConfig, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate, type LevelConfig } from "./rules";
 import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
 import { normalizeRichBody } from "./portable";
 import { purgeShared, sharedCached } from "./shared-cache";
@@ -73,7 +73,7 @@ export function communityCachePart(slug: string = COMMUNITY_SLUG): string {
 export async function getCommunityBySlug(slug: string): Promise<Community | null> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, logo_url, tagline, accent_color, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, level_config, owner_user_id FROM community WHERE slug = ?")
+    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, logo_url, tagline, accent_color, links_json, rules_pt, welcome_message, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, level_config, owner_user_id FROM community WHERE slug = ?")
     .bind(slug)
     .first<Community>();
   return community ? withDerivedGate(community) : null;
@@ -464,7 +464,7 @@ export async function countMembers(communityId: string): Promise<number> {
 export async function getSummary(): Promise<CommunitySummary> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, logo_url, tagline, accent_color, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, level_config, owner_user_id FROM community WHERE id = ?")
+    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, logo_url, tagline, accent_color, links_json, rules_pt, welcome_message, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, level_config, owner_user_id FROM community WHERE id = ?")
     .bind(COMMUNITY_ID)
     .first<Community>();
   if (!community) throw new Error("Community is not set up yet");
@@ -484,10 +484,13 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
   const rich = update.description_pt === undefined && update.description === before.description
     ? { body: update.description, body_pt: String(before.description_pt ?? "") }
     : normalizeRichBody(update.description, update.description_pt, "admin");
+  const rulesPt = update.rules_pt === undefined ? null
+    : update.rules_pt.trim() ? normalizeRichBody("", update.rules_pt, "admin").body_pt : "";
   await db
     .prepare(
       `UPDATE community SET name = ?, description = ?, description_pt = ?,
          visibility = COALESCE(?, visibility), cover_url = COALESCE(?, cover_url), logo_url = COALESCE(?, logo_url), tagline = COALESCE(?, tagline), accent_color = COALESCE(?, accent_color),
+         links_json = COALESCE(?, links_json), rules_pt = COALESCE(?, rules_pt), welcome_message = COALESCE(?, welcome_message),
          join_mode = COALESCE(?, join_mode),
          quota_standard = COALESCE(?, quota_standard), quota_premium = COALESCE(?, quota_premium),
          quota_vip = COALESCE(?, quota_vip), referral_enabled = COALESCE(?, referral_enabled),
@@ -506,6 +509,7 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
     )
     .bind(
       update.name, rich.body, rich.body_pt, update.visibility ?? null, update.cover_url ?? null, update.logo_url ?? null, update.tagline ?? null, update.accent_color ?? null,
+      update.links === undefined ? null : communityLinksJson(update.links), rulesPt, update.welcome_message ?? null,
       update.join_mode ?? null,
       update.quota_standard ?? null, update.quota_premium ?? null, update.quota_vip ?? null,
       update.referral_enabled === undefined ? null : update.referral_enabled ? 1 : 0,
@@ -527,9 +531,10 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
   // Owner changed community settings: derived shared parts (quota
   // benefit lines, rail, join price) purge now, TTL is backstop.
   await purgeShared(["plan-benefits", "rail", "join-price", "level-config", "level-distribution", communityCachePart()]).catch(() => {});
-  const shown = (k: string, v: unknown) => k === "level_config" ? levelConfigJson(v) : String(v ?? "");
+  const shown = (k: string, v: unknown) => k === "level_config" ? levelConfigJson(v)
+    : k === "links" ? communityLinksJson(v) : String(v ?? "");
   const changed = Object.entries(update)
-    .filter(([k, v]) => k !== "reason" && k !== "description_pt" && v !== undefined && shown(k, before[k]) !== shown(k, v))
+    .filter(([k, v]) => k !== "reason" && k !== "description_pt" && k !== "rules_pt" && v !== undefined && shown(k, k === "links" ? before.links_json : before[k]) !== shown(k, v))
     .map(([k, v]) => `${k}: ${shown(k, before[k])} -> ${shown(k, v)}`);
   if (changed.length) await logAdmin(actor, "settings.update", COMMUNITY_ID, changed.join("; ").slice(0, 1000), reason);
   return after;

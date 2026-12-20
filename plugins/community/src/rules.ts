@@ -89,6 +89,9 @@ export interface Community {
   logo_url?: string;
   tagline?: string;
   accent_color?: string;
+  links_json?: string;
+  rules_pt?: string;
+  welcome_message?: string;
   join_mode: string;
   moderation_default: string;
   // Gate Stage 3: minimum XP level for actions/leaderboard (0 = off).
@@ -203,6 +206,37 @@ export function accentContrastOk(hex: string): boolean {
   const lum = 0.2126*rgb[0]+0.7152*rgb[1]+0.0722*rgb[2];
   return (1.05/(lum+0.05)) >= 3 && ((lum+0.05)/0.05) >= 3;
 }
+export interface CommunityLink { label: string; url: string }
+export const COMMUNITY_LINKS_MAX = 8;
+/** Lenient read of stored links JSON: corrupt/unsafe entries drop,
+ *  never crash a render. Save-time validation is strict (schema). */
+export function parseCommunityLinks(raw: unknown): CommunityLink[] {
+  let value: unknown = raw;
+  if (typeof raw === "string") {
+    if (!raw.trim()) return [];
+    try { value = JSON.parse(raw); } catch { return []; }
+  }
+  if (!Array.isArray(value)) return [];
+  const out: CommunityLink[] = [];
+  for (const item of value) {
+    const label = String((item as { label?: unknown })?.label ?? "").trim().slice(0, 40);
+    const url = String((item as { url?: unknown })?.url ?? "").trim();
+    if (label && url.length <= 500 && isSafeUrl(url, { httpsOnly: true })) out.push({ label, url });
+    if (out.length >= COMMUNITY_LINKS_MAX) break;
+  }
+  return out;
+}
+export function communityLinksJson(raw: unknown): string {
+  return JSON.stringify(parseCommunityLinks(raw));
+}
+/** Owner welcome template: {name}/{community} plus Skool-style
+ *  #NAME#/#GROUPNAME#. Empty template = caller default copy. */
+export function renderWelcomeMessage(template: string, name: string, community: string): string {
+  return (template ?? "")
+    .replaceAll("{name}", name).replaceAll("#NAME#", name)
+    .replaceAll("{community}", community).replaceAll("#GROUPNAME#", community)
+    .trim();
+}
 export const updateInputSchema = z.object({
   reason: z.string().trim().max(500).optional(),
   name: z.string().trim().min(1).max(80),
@@ -213,6 +247,12 @@ export const updateInputSchema = z.object({
   logo_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Logo must be an http(s) or site-relative URL").optional(),
   tagline: z.string().trim().max(150).optional(),
   accent_color: z.string().trim().refine((v) => v === "" || accentContrastOk(v), "Accent color needs at least 3:1 contrast against white and black").optional(),
+  links: z.array(z.object({
+    label: z.string().trim().min(1).max(40),
+    url: z.string().trim().max(500).refine((v) => isSafeUrl(v, { httpsOnly: true }), "Link must start with https://"),
+  })).max(COMMUNITY_LINKS_MAX).optional(),
+  rules_pt: z.string().max(120000).optional(),
+  welcome_message: z.string().trim().max(2000).optional(),
   join_mode: z.enum(["open", "invite"]).optional(),
   comment_min_level: z.number().int().min(0).max(9).optional(),
   leaderboard_min_level: z.number().int().min(0).max(9).optional(),

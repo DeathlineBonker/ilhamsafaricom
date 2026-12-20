@@ -7,7 +7,7 @@ import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import { can, canRoleNumber, capabilityActorFromLegacy, isOwnerPerson } from "./capability";
 import { membershipRoleNumber, membershipStaffPersonIds } from "./identity";
 import { currentOwnerId, getDb, logAdmin } from "./store";
-import { levelConfigJson } from "./rules";
+import { communityLinksJson, levelConfigJson } from "./rules";
 import { emailForUser, notifyEvent } from "./email";
 
 export interface ActorContext {
@@ -72,6 +72,7 @@ export function capabilitiesFor(a: ActorContext) {
  *  (raid mode, watched words, AutoMod). */
 export const BUSINESS_SETTING_FIELDS = [
   "name", "description", "description_pt", "cover_url", "logo_url", "tagline", "accent_color",
+  "links", "rules_pt", "welcome_message",
   "visibility", "join_mode", "posting_gate",
   "comment_min_level", "leaderboard_min_level",
   "quota_standard", "quota_premium", "quota_vip",
@@ -91,6 +92,7 @@ export function businessSettingChanges(
   // Stored-null defaults the settings form resends as concrete values.
   const defaults: Record<string, unknown> = {
     cover_url: "", logo_url: "", tagline: "", accent_color: "", description_pt: "", posting_gate: "first-post",
+    rules_pt: "", welcome_message: "",
     comment_min_level: 0, leaderboard_min_level: 0,
     quota_standard: 0, quota_premium: 0, quota_vip: 0,
     referral_reward_days: 30, broadcast_min_interval_hours: 72,
@@ -103,6 +105,9 @@ export function businessSettingChanges(
     // from the settings form is not a change staff must be blocked for.
     if (field === "level_config")
       return levelConfigJson(current[field]) !== levelConfigJson(next);
+    // Links submit as an array; stored form is links_json text.
+    if (field === "links")
+      return communityLinksJson(current.links_json) !== communityLinksJson(next);
     const cur = boolFields.has(field)
       ? current[field] !== 0
       : current[field] ?? defaults[field] ?? "";

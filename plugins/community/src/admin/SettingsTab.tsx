@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { call } from "./api";
 import { MediaPicker } from "./MediaPicker";
 import { WysiwygField } from "./WysiwygField";
-import { POSTING_GATES, parseLevelConfig, validateLevelConfig, type Category, type CommunitySummary, type LevelConfig, type PostingGate } from "../rules";
+import { COMMUNITY_LINKS_MAX, POSTING_GATES, parseCommunityLinks, parseLevelConfig, validateLevelConfig, type Category, type CommunityLink, type CommunitySummary, type LevelConfig, type PostingGate } from "../rules";
 import { dryRunPreview, parseDomainList } from "../automod";
 import { Button } from "../../../../src/components/ui/button";
 import { Card } from "../../../../src/components/ui/card";
@@ -37,6 +37,10 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [logoUrl, setLogoUrl] = useState("");
   const [tagline, setTagline] = useState("");
   const [accentColor, setAccentColor] = useState("");
+  const [links, setLinks] = useState<CommunityLink[]>([]);
+  const [rulesText, setRulesText] = useState("");
+  const [rulesPt, setRulesPt] = useState("");
+  const [welcomeMessage, setWelcomeMessage] = useState("");
   const [joinMode, setJoinMode] = useState("open");
   const [quotas, setQuotas] = useState({ standard: 0, premium: 0, vip: 0 });
   const [referralEnabled, setReferralEnabled] = useState(true);
@@ -106,6 +110,9 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     logoUrl !== (summary.community.logo_url ?? ""),
     tagline !== (summary.community.tagline ?? ""),
     accentColor !== (summary.community.accent_color ?? ""),
+    JSON.stringify(links) !== JSON.stringify(parseCommunityLinks(summary.community.links_json)),
+    rulesPt !== (summary.community.rules_pt ?? ""),
+    welcomeMessage !== (summary.community.welcome_message ?? ""),
     joinMode !== summary.community.join_mode,
     quotas.standard !== (summary.community.quota_standard ?? 0),
     quotas.premium !== (summary.community.quota_premium ?? 0),
@@ -137,6 +144,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       setDescriptionPt(data.community.description_pt ?? "");
       setVisibility(data.community.visibility);
       setCoverUrl(data.community.cover_url); setLogoUrl(data.community.logo_url ?? ""); setTagline(data.community.tagline ?? ""); setAccentColor(data.community.accent_color ?? "");
+      setLinks(parseCommunityLinks(data.community.links_json)); setRulesPt(data.community.rules_pt ?? ""); setWelcomeMessage(data.community.welcome_message ?? "");
       setJoinMode(data.community.join_mode);
       setQuotas({ standard: data.community.quota_standard ?? 0, premium: data.community.quota_premium ?? 0, vip: data.community.quota_vip ?? 0 });
       setReferralEnabled(data.community.referral_enabled !== 0);
@@ -201,6 +209,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     try {
       const data = await call<CommunitySummary>("update", {
         name, description, description_pt: descriptionPt, visibility, cover_url: coverUrl, logo_url: logoUrl, tagline, accent_color: accentColor,
+        links: links.filter((l) => l.label.trim() && l.url.trim()), rules_pt: rulesPt, welcome_message: welcomeMessage,
         join_mode: joinMode, quota_standard: quotas.standard, quota_premium: quotas.premium, quota_vip: quotas.vip, referral_enabled: referralEnabled, referral_reward_days: referralDays, watched_words: watchedWords, automod_enabled: automodEnabled, automod_blocked_domains: blockedDomains, automod_hold_shorteners: holdShorteners, automod_mention_limit: mentionLimit, broadcast_min_interval_hours: broadcastHours,
         posting_gate: postingGate, raid_mode: raidMode,
         ...(levelsDirty && levelsCheck.ok ? { level_config: levelsCheck.config } : {}),
@@ -224,6 +233,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     const c = summary.community;
     setName(c.name); setDescription(c.description); setDescriptionPt(c.description_pt ?? "");
     setVisibility(c.visibility); setCoverUrl(c.cover_url); setLogoUrl(c.logo_url ?? ""); setTagline(c.tagline ?? ""); setAccentColor(c.accent_color ?? ""); setJoinMode(c.join_mode);
+    setLinks(parseCommunityLinks(c.links_json)); setRulesPt(c.rules_pt ?? ""); setWelcomeMessage(c.welcome_message ?? "");
     setQuotas({ standard: c.quota_standard ?? 0, premium: c.quota_premium ?? 0, vip: c.quota_vip ?? 0 });
     setReferralEnabled(c.referral_enabled !== 0); setReferralDays(c.referral_reward_days ?? 30);
     setWatchedWords(c.watched_words ?? ""); setAutomodEnabled(c.automod_enabled !== 0);
@@ -271,6 +281,36 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
               onChange={(e) => setAccentColor(e.target.value)} aria-label="Accent color hex" />
             {accentColor && <span aria-hidden="true" className="rounded px-3 py-1 text-sm text-white" style={{ background: accentColor }}>Preview</span>}
           </div>
+        </Field>
+        <Field label={`Community links (max ${COMMUNITY_LINKS_MAX}, shown in rail and About)`}>
+          {links.map((link, i) => (
+            <div className="flex items-center gap-2" key={i}>
+              <Input disabled={!isOwner} value={link.label} maxLength={40} placeholder="Label"
+                aria-label={`Link ${i + 1} label`}
+                onChange={(e) => setLinks((cur) => cur.map((l, j) => j === i ? { ...l, label: e.target.value } : l))} />
+              <Input disabled={!isOwner} value={link.url} maxLength={500} placeholder="https://…"
+                aria-label={`Link ${i + 1} URL`}
+                onChange={(e) => setLinks((cur) => cur.map((l, j) => j === i ? { ...l, url: e.target.value } : l))} />
+              <Button type="button" variant="ghost" size="sm" disabled={!isOwner}
+                aria-label={`Remove link ${i + 1}`}
+                onClick={() => setLinks((cur) => cur.filter((_, j) => j !== i))}>Remove</Button>
+            </div>
+          ))}
+          {isOwner && links.length < COMMUNITY_LINKS_MAX && (
+            <Button type="button" variant="outline" size="sm"
+              onClick={() => setLinks((cur) => [...cur, { label: "", url: "" }])}>Add link</Button>
+          )}
+        </Field>
+        {summary && (
+          <WysiwygField surface="community-rules" label="Group rules" disabled={!isOwner}
+            placeholder="Rules members agree to. Shown on About, linked before joining."
+            value={rulesText} valuePt={rulesPt}
+            onChange={(text, pt) => { setRulesText(text); setRulesPt(pt); }} />
+        )}
+        <Field label="Welcome message" htmlFor="settings-welcome">
+          <Textarea id="settings-welcome" disabled={!isOwner} value={welcomeMessage} maxLength={2000} rows={4}
+            onChange={(e) => setWelcomeMessage(e.target.value)}
+            placeholder={"Welcome email body. {name} = member first name, {community} = community name. Empty = default."} />
         </Field>
         <div className={formGridClass}>
           <Field label="Visibility" htmlFor="settings-visibility">
