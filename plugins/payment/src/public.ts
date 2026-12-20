@@ -24,7 +24,7 @@ import {
   DORMANT_GATEWAYS,
   cashierEmailOutboxStatus, drainCashierEmailQueue, getOrder, getOrderForBuyer, getSellerOrderRow,
   requeueCashierEmailOutbox,
-  listOrders, listSellerOrderRows, paymentSettings, paymentSiteOrigin,
+  listOrdersPage, listSellerOrderRows, paymentDeskQueues, paymentSettings, paymentSiteOrigin,
   selectOrderMethod,
   setCashierEmailTransport, submitPaymentProof, testConnection,
   uploadProofForOrder, verifyGuestToken, writeCashierSettings,
@@ -279,34 +279,35 @@ export interface PaymentDeskQueues {
 }
 export async function deskListOrders(
   actor: PaymentDeskActor,
-  opts: { sourcePlugin?: string; status?: OrderStatus; search?: string; limit?: number } = {},
+  opts: { sourcePlugin?: string; status?: OrderStatus; search?: string;
+    limit?: number; page?: number } = {},
 ): Promise<{ orders: PaymentDeskOrderView[]; permissions: PaymentDeskPermissions;
-  sellers: string[]; queues: PaymentDeskQueues }> {
+  sellers: string[]; queues: PaymentDeskQueues;
+  total: number; page: number; pages: number; perPage: number }> {
   assertDeskTeam(actor);
-  const [orders, all] = await Promise.all([
-    listOrders(opts), listOrders({ limit: 200 })]);
-  const dayAgo = Date.now() - 24 * 3600_000;
+  // Pagination phase 1: one honest page (25 default) + exact queue
+  // counts over all orders. The old 100-order cap and counts derived
+  // from the newest 200 are gone.
+  const [paged, desk] = await Promise.all([
+    listOrdersPage({ ...opts, limit: opts.limit ?? 25 }),
+    paymentDeskQueues(),
+  ]);
   return {
-    orders: orders.map(paymentDeskOrderView),
+    orders: paged.orders.map(paymentDeskOrderView),
     permissions: paymentDeskPermissions(actor),
-    sellers: [...new Set(all.map((o) => o.source_plugin).filter(Boolean))].sort(),
-    queues: {
-      stalePending: all.filter((o) =>
-        (o.status === "pending" && Date.parse(o.created_at) < dayAgo)
-        || (o.status === "expired" && o.proof_url)).length,
-      fulfillmentFailed: all.filter((o) =>
-        o.status === "paid" && o.fulfillment_status === "failed").length,
-      proofWaiting: all.filter((o) =>
-        o.proof_url && (o.status === "pending" || o.status === "expired")).length,
-    },
+    sellers: desk.sellers,
+    queues: desk.queues,
+    total: paged.total, page: paged.page, pages: paged.pages, perPage: paged.perPage,
   };
 }
 /** Audit trail per order, desk team only (restored in payment's home). */
-export async function deskOrderAudit(actor: PaymentDeskActor, orderId: string) {
+export async function deskOrderAudit(
+  actor: PaymentDeskActor, orderId: string, page = 1,
+) {
   assertDeskTeam(actor);
   if (!orderId) throw new Error("An order id is required.");
   const { listPaymentAudit } = await import("./orders");
-  return { audit: await listPaymentAudit(orderId) };
+  return listPaymentAudit(orderId, page);
 }
 
 export type PaymentDeskAction =

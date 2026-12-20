@@ -1,6 +1,9 @@
 // Feed data door (Slice 2). All feed SQL lives here; pages, the member API
 // route, and plugin moderation routes call these functions only.
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
+import {
+  clampLimit, decodeCursor, encodeCursor, pageMeta,
+} from "../../../src/lib/pagination";
 import { canRoleNumber } from "./capability";
 import { membershipStaffPersonIds } from "./identity";
 import { bodyExcerpt, normalizeRichBody } from "./portable";
@@ -370,36 +373,59 @@ export async function getPostForModal(
 }
 
 export const COMMENTS_PAGE = 20;
-// Paginated by top-level thread: first `limit` parents (chronological)
-// plus all their replies, so a viral post never renders 5,000 comments.
-// "Show more" grows the limit in-modal (append, C6); total = top-level
-// thread count, totalComments = every visible comment (header count).
+export const REPLIES_PER_THREAD = 50;
+// Paginated by top-level thread with a cursor (pagination phase 1):
+// pinned thread first, then chronological (created_at, id). The old
+// cumulative limit + hard cap 500 is gone — thread 501+ is reachable
+// and the button stops at the real end. `limit` is the page size
+// (a larger first-load limit from a deep link still works, uncapped
+// by 500); `cursor` continues after the last parent of the prior
+// page. Replies are bounded per thread (REPLIES_PER_THREAD) with an
+// honest reply_total; listRepliesPage continues a single thread.
+export type CommentPageRow = CommentRow & { reply_total?: number };
 export async function listComments(
   postId: string, limit: number, viewerId: string | null,
-  knownTotalComments: number,
-): Promise<{ comments: CommentRow[]; total: number; totalComments: number; hasMore: boolean }> {
+  knownTotalComments: number, cursor?: string | null,
+): Promise<{ comments: CommentPageRow[]; total: number; totalComments: number;
+  hasMore: boolean; nextCursor: string | null }> {
   const db = await getDb();
-  const capped = Math.min(500, Math.max(1, limit));
+  const pageSize = clampLimit(limit, { default: COMMENTS_PAGE, max: 1000 });
+  const key = decodeCursor(cursor);
   const visible = `cm.post_id = ? AND cm.status = 'published'
     AND (cm.deleted_at IS NULL OR EXISTS (SELECT 1 FROM community_comments r
       WHERE r.parent_id = cm.id AND r.deleted_at IS NULL AND r.status = 'published'))`;
-  // totalComments is posts.comment_count (trigger-maintained, same
-  // definition); callers pass it from the post row they already
-  // loaded — recounting it here was a wasted statement per open.
+  const pinnedExpr = `(cm.id = (SELECT pinned_comment_id FROM community_posts WHERE id = ?))`;
+  // Cursor key: { pin: 0|1, t: created_at, id } in sort order
+  // pin DESC, created_at ASC, id ASC.
+  const afterSql = key
+    ? `AND (${pinnedExpr} < ? OR (${pinnedExpr} = ? AND cm.created_at > ?)
+        OR (${pinnedExpr} = ? AND cm.created_at = ? AND cm.id > ?))`
+    : "";
+  const afterBinds = key
+    ? [postId, key.pin, postId, key.pin, key.t, postId, key.pin, key.t, key.id]
+    : [];
   const [totalRow, parents] = await Promise.all([
     db.prepare(`SELECT COUNT(*) AS n FROM community_comments cm WHERE ${visible} AND cm.parent_id IS NULL`)
       .bind(postId).first<{ n: number }>(),
-    db.prepare(`SELECT cm.id FROM community_comments cm WHERE ${visible} AND cm.parent_id IS NULL
-                ORDER BY (cm.id = (SELECT pinned_comment_id FROM community_posts WHERE id = ?)) DESC,
-                         cm.created_at ASC, cm.id ASC LIMIT ?`)
-      .bind(postId, postId, capped).all<{ id: string }>(),
+    db.prepare(`SELECT cm.id, cm.created_at, ${pinnedExpr} AS pin
+                FROM community_comments cm
+                WHERE ${visible} AND cm.parent_id IS NULL ${afterSql}
+                ORDER BY pin DESC, cm.created_at ASC, cm.id ASC LIMIT ?`)
+      .bind(postId, postId, ...afterBinds, pageSize + 1)
+      .all<{ id: string; created_at: string; pin: number }>(),
   ]);
-  const parentIds = (parents.results ?? []).map((r) => r.id);
+  const parentRows = parents.results ?? [];
+  const hasMore = parentRows.length > pageSize;
+  const pageParents = parentRows.slice(0, pageSize);
+  const parentIds = pageParents.map((r) => r.id);
   const total = totalRow?.n ?? 0;
   const totalComments = knownTotalComments;
-  if (!parentIds.length) return { comments: [], total, totalComments, hasMore: false };
-  // 40 parents/chunk: ids bind twice (id + parent_id) + postId <= 90.
-  const all: CommentRow[] = [];
+  const last = pageParents[pageParents.length - 1];
+  const nextCursor = hasMore && last
+    ? encodeCursor({ pin: last.pin, t: last.created_at, id: last.id }) : null;
+  if (!parentIds.length)
+    return { comments: [], total, totalComments, hasMore: false, nextCursor: null };
+  const all: CommentPageRow[] = [];
   for (const part of chunkBinds(parentIds, 40)) {
   const ph = part.map(() => "?").join(",");
   const rows = await db.prepare(
@@ -410,18 +436,71 @@ export async function listComments(
             EXISTS (SELECT 1 FROM community_likes lk
                     WHERE lk.target_type = 'comment' AND lk.target_id = cm.id
                       AND lk.user_id = ?) AS liked_by_me,
-            (cm.id = (SELECT pinned_comment_id FROM community_posts WHERE id = cm.post_id)) AS pinned
+            (cm.id = (SELECT pinned_comment_id FROM community_posts WHERE id = cm.post_id)) AS pinned,
+            (SELECT COUNT(*) FROM community_comments rc
+              WHERE rc.parent_id = cm.id AND rc.status = 'published'
+                AND rc.deleted_at IS NULL) AS reply_total
      FROM community_comments cm
      LEFT JOIN community_profiles pr ON pr.user_id = cm.author_id
      WHERE cm.post_id = ? AND cm.status = 'published'
-       AND (cm.id IN (${ph}) OR cm.parent_id IN (${ph}))
+       AND (cm.id IN (${ph})
+         OR (cm.parent_id IN (${ph}) AND cm.id IN (
+           SELECT id FROM (
+             SELECT id, ROW_NUMBER() OVER (
+               PARTITION BY parent_id ORDER BY created_at ASC, id ASC) AS rn
+             FROM community_comments
+             WHERE parent_id IN (${ph}) AND status = 'published'
+               AND deleted_at IS NULL
+           ) WHERE rn <= ${REPLIES_PER_THREAD})))
        AND (cm.deleted_at IS NULL OR cm.parent_id IS NULL)
      ORDER BY cm.created_at ASC, cm.id ASC`,
-  ).bind(viewerId ?? "", postId, ...part, ...part).all<CommentRow>();
+  ).bind(viewerId ?? "", postId, ...part, ...part, ...part).all<CommentPageRow>();
   all.push(...(rows.results ?? []));
   }
   all.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
-  return { comments: all, total, totalComments, hasMore: total > parentIds.length };
+  return { comments: all, total, totalComments, hasMore, nextCursor };
+}
+
+/** Continue one thread's replies by cursor (pagination phase 1). */
+export async function listRepliesPage(
+  postId: string, parentId: string, viewerId: string | null,
+  cursor?: string | null, limit = REPLIES_PER_THREAD,
+): Promise<{ replies: CommentRow[]; total: number; hasMore: boolean;
+  nextCursor: string | null }> {
+  const db = await getDb();
+  const size = clampLimit(limit, { default: REPLIES_PER_THREAD, max: 200 });
+  const key = decodeCursor(cursor);
+  const [totalRow, rows] = await Promise.all([
+    db.prepare(
+      `SELECT COUNT(*) AS n FROM community_comments
+        WHERE post_id = ? AND parent_id = ? AND status = 'published'
+          AND deleted_at IS NULL`,
+    ).bind(postId, parentId).first<{ n: number }>(),
+    db.prepare(
+      `SELECT cm.id, cm.parent_id, cm.author_id, COALESCE(pr.display_name, '') AS author_name,
+              COALESCE(pr.avatar_url, '') AS author_avatar_url,
+              cm.body, cm.body_pt, cm.status, cm.created_at, cm.deleted_at,
+              cm.like_count AS like_count,
+              EXISTS (SELECT 1 FROM community_likes lk
+                      WHERE lk.target_type = 'comment' AND lk.target_id = cm.id
+                        AND lk.user_id = ?) AS liked_by_me,
+              0 AS pinned
+       FROM community_comments cm
+       LEFT JOIN community_profiles pr ON pr.user_id = cm.author_id
+       WHERE cm.post_id = ? AND cm.parent_id = ? AND cm.status = 'published'
+         AND cm.deleted_at IS NULL
+         ${key ? "AND (cm.created_at > ? OR (cm.created_at = ? AND cm.id > ?))" : ""}
+       ORDER BY cm.created_at ASC, cm.id ASC LIMIT ?`,
+    ).bind(viewerId ?? "", postId, parentId,
+      ...(key ? [key.t, key.t, key.id] : []), size + 1).all<CommentRow>(),
+  ]);
+  const all = rows.results ?? [];
+  const replies = all.slice(0, size);
+  const last = replies[replies.length - 1];
+  const hasMore = all.length > size;
+  return { replies, total: totalRow?.n ?? 0, hasMore,
+    nextCursor: hasMore && last
+      ? encodeCursor({ t: last.created_at, id: last.id }) : null };
 }
 
 // P0: active membership required for every write (staff bypass inside).
@@ -1138,13 +1217,7 @@ export interface ModerationQueue {
   signals?: import("./evasion").ReviewSignal[];
 }
 
-// Pure pagination math for the unified moderation queue. Unit-tested.
-export function queuePage(total: number, page: number, limit = 20) {
-  const pages = Math.max(1, Math.ceil(total / limit));
-  const current = Math.min(Math.max(1, page), pages);
-  return { pages, current, offset: (current - 1) * limit, hasNext: current < pages, hasPrev: current > 1 };
-}
-
+// Pagination math lives in src/lib/pagination (one owner, phase 1).
 /** The ONE queue-target definition (audit §3.12): pending posts +
  *  pending comments + open-reported targets that still exist (not
  *  deleted). Badge count, queue total, and queue page all read this
@@ -1218,7 +1291,7 @@ export async function moderationQueue(page = 1, actor?: ActorContext): Promise<M
      )`,
   ).bind(COMMUNITY_ID, ...scopeBinds, COMMUNITY_ID, ...scopeBinds, COMMUNITY_ID, ...scopeBinds, ...scopeBinds).first<{ n: number }>();
   const total = countRow?.n ?? 0;
-  const { pages, current, offset } = queuePage(total, page, limit);
+  const { pages, page: current, offset } = pageMeta(total, page, limit);
   // Stage 4 priority: VIP authors' held/reported items review first,
   // then Premium, then Standard; oldest waiting first within a tier.
   // Author comes from the target row itself (report rows join back to
@@ -1600,7 +1673,7 @@ export async function hiddenContent(page = 1, actor?: ActorContext) {
              WHERE cm.community_id = ? AND cm.status = 'hidden'${commentScope}) AS n`,
   ).bind(COMMUNITY_ID, ...binds, COMMUNITY_ID, ...binds).first<{ n: number }>();
   const total = countRow?.n ?? 0;
-  const { pages, current, offset } = queuePage(total, page, limit);
+  const { pages, page: current, offset } = pageMeta(total, page, limit);
   const rows = await db.prepare(
     `SELECT kind, id, author_id, author_name, title, excerpt, excerpt_pt, category_id, category_label,
             hold_reason, created_at FROM (
@@ -1620,7 +1693,7 @@ export async function hiddenContent(page = 1, actor?: ActorContext) {
        LEFT JOIN community_profiles pr ON pr.user_id = cm.author_id
        LEFT JOIN community_categories c ON c.id = p.category_id
        WHERE cm.community_id = ? AND cm.status = 'hidden'${commentScope}
-     ) ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+     ) ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
   ).bind(COMMUNITY_ID, ...binds, COMMUNITY_ID, ...binds, limit, offset)
     .all<{ excerpt_pt?: string; mention_names?: Record<string, string | null> }>();
   const items = rows.results ?? [];

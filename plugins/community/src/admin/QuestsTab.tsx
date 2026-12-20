@@ -37,6 +37,12 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
 }) {
   const [quests, setQuests] = useState<QuestRow[] | null>(null);
   const [queue, setQueue] = useState<SubmissionRow[]>([]);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [queuePage, setQueuePage] = useState(1);
+  const [queuePages, setQueuePages] = useState(1);
+  const [queueTotal, setQueueTotal] = useState(0);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [reviewingId, setReviewingId] = useState("");
@@ -45,9 +51,17 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
   const [error, setError] = useState("");
   const ask = confirmDialog;
 
-  const load = () => call<{ quests: QuestRow[]; submissions: SubmissionRow[] }>("quests", { action: "list" })
-    .then((d) => { setQuests(d.quests); setQueue(d.submissions); })
-    .catch((e) => setError(String(e.message ?? e)));
+  const load = (nextPage = page, nextQueuePage = queuePage) =>
+    call<{ quests: QuestRow[]; submissions: SubmissionRow[];
+      total: number; page: number; pages: number;
+      queueTotal: number; queuePage: number; queuePages: number }>(
+      "quests", { action: "list", page: nextPage, queue_page: nextQueuePage })
+      .then((d) => {
+        setQuests(d.quests); setQueue(d.submissions);
+        setTotal(d.total); setPage(d.page); setPages(d.pages);
+        setQueueTotal(d.queueTotal); setQueuePage(d.queuePage); setQueuePages(d.queuePages);
+      })
+      .catch((e) => setError(String(e.message ?? e)));
   useEffect(() => { void load(); }, []);
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
 
@@ -55,6 +69,13 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
     if (!quests || !selection) return;
     if (selection === "new") { setDraft((d) => d ?? blank()); return; }
     const found = quests.find((q) => q.id === selection);
+    if (!found) {
+      void call<QuestRow | null>("quests", { action: "get", id: selection })
+        .then((row) => { if (row) setQuests((prev) =>
+          prev?.some((q) => q.id === row.id) ? prev : [...(prev ?? []), row]); })
+        .catch(() => {});
+      return;
+    }
     if (found) setDraft((d) => d?.id === found.id ? d : {
       id: found.id, title: found.title, description: found.description, description_pt: found.description_pt ?? "",
       points: found.points,
@@ -147,7 +168,21 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
           } />
       ))}
 
-      <SectionHeader title={`Review queue (${formatNumber(queue.length)})`} />
+      {quests !== null && total > 0 && (
+        <nav aria-label="Quests pages" className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p className={mutedClass} role="status">
+            Page {page} of {pages} · {formatNumber(total)} {total === 1 ? "quest" : "quests"}
+          </p>
+          <span className={actionsClass}>
+            <Button type="button" variant="outline" size="sm" disabled={page <= 1}
+              onClick={() => void load(page - 1, queuePage)}>Previous</Button>
+            <Button type="button" variant="outline" size="sm" disabled={page >= pages}
+              onClick={() => void load(page + 1, queuePage)}>Next</Button>
+          </span>
+        </nav>
+      )}
+
+      <SectionHeader title={`Review queue (${formatNumber(queueTotal)})`} />
       {queue.length === 0 && <EmptyState>Nothing waiting for review.</EmptyState>}
       {queue.map((sub) => (
         <Row key={sub.id} onClick={() => setReviewingId(sub.id)}
@@ -164,6 +199,20 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
             </Button>
           } />
       ))}
+
+      {queueTotal > 0 && (
+        <nav aria-label="Review queue pages" className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p className={mutedClass} role="status">
+            Page {queuePage} of {queuePages} · {formatNumber(queueTotal)} waiting
+          </p>
+          <span className={actionsClass}>
+            <Button type="button" variant="outline" size="sm" disabled={queuePage <= 1}
+              onClick={() => void load(page, queuePage - 1)}>Previous</Button>
+            <Button type="button" variant="outline" size="sm" disabled={queuePage >= queuePages}
+              onClick={() => void load(page, queuePage + 1)}>Next</Button>
+          </span>
+        </nav>
+      )}
 
       {(() => {
         const sub = queue.find((q) => q.id === reviewingId);

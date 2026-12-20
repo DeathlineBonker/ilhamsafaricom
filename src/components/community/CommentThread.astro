@@ -16,7 +16,7 @@ import Avatar from "./Avatar.astro";
 interface Props {
   comments: CommentRow[]; canComment: boolean; postId: string;
   postSlug?: string; totalComments?: number; totalThreads?: number;
-  shownThreads?: number; hasMore?: boolean; commentLimit?: number;
+  shownThreads?: number; hasMore?: boolean; nextCursor?: string | null; commentLimit?: number;
   commentsPage?: number; highlightCommentId?: string | null;
   viewerName?: string; viewerAvatarUrl?: string | null; viewerId?: string;
   viewerRole?: number; viewerIsOwner?: boolean; postAuthorId?: string;
@@ -26,7 +26,7 @@ interface Props {
 const {
   comments, canComment, postId, postSlug = postId,
   totalComments = comments.length, totalThreads = 0, shownThreads = 0,
-  hasMore = false, commentLimit = 20, commentsPage = 20,
+  hasMore = false, nextCursor = null, commentLimit = 20, commentsPage = 20,
   highlightCommentId = null, viewerName = "", viewerAvatarUrl = null,
   viewerId = "", viewerRole = 0, viewerIsOwner = false, commentLock = null, postAuthorId = "", mentionNames,
 } = Astro.props;
@@ -59,6 +59,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
   data-community-path={COMMUNITY_PATH}
   data-total-comments={totalComments} data-total-threads={totalThreads}
   data-shown-threads={shownThreads} data-has-more={hasMore ? "1" : "0"}
+  data-next-cursor={nextCursor ?? undefined}
   data-comment-limit={commentLimit} data-comments-page={commentsPage}
   data-highlight-comment={highlightCommentId ?? undefined}
   data-viewer-id={viewerId} data-viewer-name={viewerName}
@@ -185,8 +186,14 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
           {collapsed && (
             <button type="button" class="comment__more-replies" data-more-replies={c.id}
               aria-expanded="false">
-              Show {replies.length - COLLAPSE_SHOW} more replies
+              Show {replies.length - COLLAPSE_SHOW} more replies{(c as { reply_total?: number }).reply_total && (c as { reply_total?: number }).reply_total! > replies.length
+                ? ` (showing ${replies.length} of ${(c as { reply_total?: number }).reply_total})` : ""}
             </button>
+          )}
+          {!collapsed && (c as { reply_total?: number }).reply_total && (c as { reply_total?: number }).reply_total! > replies.length && (
+            <p class="comment__more-replies" role="status">
+              Showing {replies.length} of {(c as { reply_total?: number }).reply_total} replies
+            </p>
           )}
         </li>
       );
@@ -478,12 +485,13 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       section.dataset.loadingMore = "1";
       if (btn) btn.disabled = true;
       try {
-        const limit = Number(section.dataset.commentLimit ?? 20)
-          + Number(section.dataset.commentsPage ?? 20);
+        const shown = section.querySelectorAll(".comment-list > li.comment").length;
+        const limit = shown + Number(section.dataset.commentsPage ?? 20);
         const base = section.dataset.communityPath ?? "";
         const slug = section.dataset.postSlug ?? "";
+        const cursor = section.dataset.nextCursor;
         const res = await fetch(
-          `${base}?post=${encodeURIComponent(slug)}&partial=1&comments=${limit}`,
+          `${base}?post=${encodeURIComponent(slug)}&partial=1&comments=${cursor ? Number(section.dataset.commentsPage ?? 20) : limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
           { headers: { "X-Partial": "post" } });
         if (!res.ok) throw new Error("partial failed");
         const doc = new DOMParser().parseFromString(await res.text(), "text/html");
@@ -499,9 +507,12 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
             firstNew ??= node;
           }
         });
-        section.dataset.commentLimit = fresh.dataset.commentLimit ?? String(limit);
+        section.dataset.commentLimit = String(limit);
+        if (fresh.dataset.nextCursor) section.dataset.nextCursor = fresh.dataset.nextCursor;
+        else delete section.dataset.nextCursor;
         section.dataset.hasMore = fresh.dataset.hasMore ?? "0";
-        section.dataset.shownThreads = fresh.dataset.shownThreads ?? "";
+        section.dataset.shownThreads = String(
+          section.querySelectorAll(".comment-list > li.comment").length);
         section.dataset.totalThreads = fresh.dataset.totalThreads ?? "";
         if (btn) {
           if (section.dataset.hasMore === "1") {

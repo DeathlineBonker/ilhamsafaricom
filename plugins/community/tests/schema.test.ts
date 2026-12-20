@@ -137,7 +137,7 @@ describe("v42 identity migration (contract §4)", () => {
   test("prove-before-drop order, no silent catch, role thresholds via constants", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync(new URL("../src/schema.ts", import.meta.url), "utf8");
-    expect(SCHEMA_VERSION).toBe(46);
+    expect(SCHEMA_VERSION).toBe(47); // v47: pagination phase 1 reviews index
     const v42Start = src.indexOf("// v42 (identity cleanup");
     const v42 = src.slice(v42Start, src.indexOf("})().catch", v42Start));
     // No silent failure in the migration block: a failed copy,
@@ -207,14 +207,14 @@ describe("v46 trial drop (mega D1)", () => {
     ).get()?.value,
   });
 
-  test("fresh DB: trial absent, version 46, idempotent", async () => {
+  test("fresh DB: trial absent, current version, idempotent", async () => {
     const raw = new Database(":memory:");
     __resetSchemaReadyForTests();
     await ensureSchema(d1(raw));
-    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "46" });
+    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "47" });
     __resetSchemaReadyForTests();
     await ensureSchema(d1(raw));
-    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "46" });
+    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "47" });
     __resetSchemaReadyForTests();
   });
 
@@ -232,7 +232,7 @@ describe("v46 trial drop (mega D1)", () => {
     expect(trialState(raw).cols).toEqual(["trial_enabled", "trial_tier", "trial_days"]);
     __resetSchemaReadyForTests();
     await ensureSchema(d1(raw));
-    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "46" });
+    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "47" });
     // Community row survives the drop.
     expect(raw.query("SELECT COUNT(*) AS n FROM community").get().n).toBe(1);
     __resetSchemaReadyForTests();

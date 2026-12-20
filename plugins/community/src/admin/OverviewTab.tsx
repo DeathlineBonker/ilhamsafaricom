@@ -210,8 +210,16 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   const [hiddenShowAll, setHiddenShowAll] = useState(false);
   const [reason, setReason] = useState("");
   const [reviews, setReviews] = useState<{ id: string; author_name: string; rating: number; body: string; body_pt?: string; status: string }[]>([]);
-  const loadReviews = useCallback(async () => {
-    try { const r = await call<{ reviews: typeof reviews }>("overview", { action: "reviews" }); setReviews(r.reviews); } catch { /* admin only */ }
+  const [reviewsPage, setReviewsPage] = useState(1);
+  const [reviewsPages, setReviewsPages] = useState(1);
+  const [reviewsTotal, setReviewsTotal] = useState(0);
+  const loadReviews = useCallback(async (page = 1) => {
+    try {
+      const r = await call<{ reviews: typeof reviews; total: number; page: number; pages: number }>(
+        "overview", { action: "reviews", page });
+      setReviews(r.reviews); setReviewsTotal(r.total);
+      setReviewsPage(r.page); setReviewsPages(r.pages);
+    } catch { /* admin only */ }
   }, []);
   useEffect(() => { if (!moderatorOnly) void loadReviews(); }, [moderatorOnly, loadReviews]);
   const queueRef = useRef<HTMLDivElement>(null);
@@ -417,7 +425,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
 
       {(queue?.signals?.length ?? 0) > 0 && (
         <Card className="mt-5 p-5">
-          <SectionHeader title={<>Identity review<span className={mutedClass}> ({formatNumber(queue!.signals!.length)})</span></>} />
+          <SectionHeader title={<>Identity review<span className={mutedClass}> (showing {formatNumber(queue!.signals!.length)}{queue!.signals!.length >= 50 ? " — first 50, dismiss to reveal more" : ""})</span></>} />
           <p className={mutedClass}>Not banned — content holds until dismissed. Ban from Members.</p>
           {queue!.signals!.map((sig) => (
             <Row key={sig.id}
@@ -458,7 +466,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
         {hidden && !hiddenShowAll && hidden.items.length > 5 && (
           <p className={pagerClass}>
             <Button type="button" variant="ghost" size="sm" onClick={() => setHiddenShowAll(true)}>
-              Show all ({formatNumber(hidden.total)})
+              Show {formatNumber(hidden.items.length)} of {formatNumber(hidden.total)}
             </Button>
           </p>
         )}
@@ -466,7 +474,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
           <p className={pagerClass}>
             <Button type="button" variant="ghost" size="sm" disabled={hidden.page <= 1}
               onClick={() => void loadHidden(hidden.page - 1)} aria-label="Previous page">‹</Button>
-            <span> Page {hidden.page} of {hidden.pages} </span>
+            <span> Page {hidden.page} of {hidden.pages} · {formatNumber(hidden.total)} hidden </span>
             <Button type="button" variant="ghost" size="sm" disabled={hidden.page >= hidden.pages}
               onClick={() => void loadHidden(hidden.page + 1)} aria-label="Next page">›</Button>
           </p>
@@ -546,7 +554,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
           <EmailHealthPanel notify={notify} />
       {!moderatorOnly && (
         <Card className="mt-5 p-5">
-          <SectionHeader title={<>Member reviews{reviews.length > 0 && <span className={mutedClass}> ({formatNumber(reviews.length)})</span>}</>} />
+          <SectionHeader title={<>Member reviews{reviewsTotal > 0 && <span className={mutedClass}> ({formatNumber(reviewsTotal)})</span>}</>} />
           {reviews.length === 0 && <EmptyState compact>No reviews yet.</EmptyState>}
           {reviews.map((r) => (
             <Row key={r.id}
@@ -554,10 +562,19 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
               badges={r.status === "hidden" ? <Badge variant="muted">hidden</Badge> : undefined}
               meta={r.body ? <span className="rich-body" dangerouslySetInnerHTML={{ __html: renderBodyHtml(r.body, r.body_pt, { mentionNames: (r as { mention_names?: Record<string, string | null> }).mention_names }) }} /> : "—"}
               actions={<Button type="button" variant="ghost" size="sm" disabled={busy}
-                onClick={async () => { setBusy(true); try { await call("overview", { action: "review-status", id: r.id, status: r.status === "hidden" ? "visible" : "hidden" }); await loadReviews(); notify("Review updated."); } catch (e) { setError(e instanceof Error ? e.message : "Could not update review."); } finally { setBusy(false); } }}>
+                onClick={async () => { setBusy(true); try { await call("overview", { action: "review-status", id: r.id, status: r.status === "hidden" ? "visible" : "hidden" }); await loadReviews(reviewsPage); notify("Review updated."); } catch (e) { setError(e instanceof Error ? e.message : "Could not update review."); } finally { setBusy(false); } }}>
                 {r.status === "hidden" ? "Show" : "Hide"}</Button>}
             />
           ))}
+          {reviewsTotal > 0 && (
+            <p className={pagerClass}>
+              <Button type="button" variant="ghost" size="sm" disabled={reviewsPage <= 1}
+                onClick={() => void loadReviews(reviewsPage - 1)}>Previous</Button>
+              <span> Page {reviewsPage} of {reviewsPages} · {formatNumber(reviewsTotal)} reviews </span>
+              <Button type="button" variant="ghost" size="sm" disabled={reviewsPage >= reviewsPages}
+                onClick={() => void loadReviews(reviewsPage + 1)}>Next</Button>
+            </p>
+          )}
         </Card>
       )}
 

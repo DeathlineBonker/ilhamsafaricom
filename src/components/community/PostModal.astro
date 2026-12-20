@@ -14,12 +14,12 @@ import { actionLevelAllowed, gateLabel, parseLevelConfig, pointsToLevel, postDis
 import { gateContext } from "../../../plugins/community/src/tiers";
 import { checkoutPath } from "../../../plugins/community/src/intent";
 
-interface Props { postId: string; community: any; user: any; memberStatus: string | null; origin: string; edit?: boolean; commentLimit?: number; commentId?: string | null }
-const { postId, community, user, memberStatus, origin, edit, commentLimit: commentLimitProp, commentId = null } = Astro.props;
+interface Props { postId: string; community: any; user: any; memberStatus: string | null; origin: string; edit?: boolean; commentLimit?: number; commentCursor?: string | null; commentId?: string | null }
+const { postId, community, user, memberStatus, origin, edit, commentLimit: commentLimitProp, commentCursor = null, commentId = null } = Astro.props;
 // Staff set = gate.view row; owner flag so a Better-Auth-only owner counts.
 const viewerIsOwner = !!user && community.owner_user_id === user.id;
 const staff = canRoleNumber(user?.role, "gate.view", { isOwner: viewerIsOwner });
-const commentLimitEarly = Math.min(500, Math.max(COMMENTS_PAGE, commentLimitProp ?? COMMENTS_PAGE));
+const commentLimitEarly = Math.max(COMMENTS_PAGE, commentLimitProp ?? COMMENTS_PAGE);
 // Parallel: post + gate together; comments need the post id, so they
 // follow. Viewer level/points come from gateContext — a separate
 // memberLevel query here was a duplicate round-trip per modal open.
@@ -38,8 +38,8 @@ const postLocked = !gateResult.allowed && user?.id !== post.author_id;
 // Gate before comments (contract A): a locked post never renders the
 // thread, so fetching it first was pure waste on every locked open.
 const commentPage = postLocked
-  ? { comments: [], total: 0, totalComments: post.comment_count, hasMore: false }
-  : await listComments(post.id, commentLimitEarly, user?.id ?? null, post.comment_count);
+  ? { comments: [], total: 0, totalComments: post.comment_count, hasMore: false, nextCursor: null }
+  : await listComments(post.id, commentLimitEarly, user?.id ?? null, post.comment_count, commentCursor);
 // One mention-label query for post + every comment (was one per
 // RichBody that mentions someone).
 const mentionNames = postLocked ? {} : await mentionNamesRecord(
@@ -133,7 +133,7 @@ const date = displayDate(post.created_at);
   {commentReadOnlyNote && (
     <p class="meta" role="note">{commentReadOnlyNote.text}{commentReadOnlyNote.href && <> <a href={commentReadOnlyNote.href}>{commentReadOnlyNote.link}</a></>}</p>
   )}
-  {!postLocked && <CommentThread comments={comments} canComment={canComment} commentLock={commentLock} postId={post.id} postSlug={post.slug ?? post.id} totalComments={commentPage.totalComments} totalThreads={commentPage.total} shownThreads={comments.filter((c) => !c.parent_id).length} hasMore={commentPage.hasMore} commentLimit={commentLimit} commentsPage={COMMENTS_PAGE} highlightCommentId={commentId} viewerName={user?.name ?? ""} viewerAvatarUrl={(user as { avatarUrl?: string | null } | null)?.avatarUrl ?? null} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={viewerIsOwner} postAuthorId={post.author_id} mentionNames={mentionNames} />}
+  {!postLocked && <CommentThread comments={comments} canComment={canComment} commentLock={commentLock} postId={post.id} postSlug={post.slug ?? post.id} totalComments={commentPage.totalComments} totalThreads={commentPage.total} shownThreads={comments.filter((c) => !c.parent_id).length} hasMore={commentPage.hasMore} nextCursor={commentPage.nextCursor} commentLimit={commentLimit} commentsPage={COMMENTS_PAGE} highlightCommentId={commentId} viewerName={user?.name ?? ""} viewerAvatarUrl={(user as { avatarUrl?: string | null } | null)?.avatarUrl ?? null} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={viewerIsOwner} postAuthorId={post.author_id} mentionNames={mentionNames} />}
 </div>
 
 <script>

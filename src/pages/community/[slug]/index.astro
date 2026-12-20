@@ -129,8 +129,9 @@ const postPartial = Astro.url.searchParams.get("partial") === "1" && !!openPostS
 // C6/C8 plumbing: ?comments=<n> (show-more page size) and
 // ?comment=<id> (notification deep link) must reach PostModal —
 // before this they were dropped here and thread 51+ was unreachable.
-const commentLimitParam = Math.min(500, Math.max(0,
-  Number(Astro.url.searchParams.get("comments") ?? 0) || 0)) || undefined;
+const commentLimitParam = Math.max(0,
+  Number(Astro.url.searchParams.get("comments") ?? 0) || 0) || undefined;
+const commentCursorParam = Astro.url.searchParams.get("cursor");
 const highlightCommentId = Astro.url.searchParams.get("comment");
 // Anon lands on the one Sign in door (sign-in auto-joins); a signed-in
 // non-member here is private/invite/raid/left/banned, so /join is the
@@ -139,7 +140,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
 ---
 
 {postPartial ? (
-  <PostModal postId={openPostSlug!} community={community} user={user} memberStatus={memberStatus} origin={Astro.url.origin} commentLimit={commentLimitParam} commentId={highlightCommentId} />
+  <PostModal postId={openPostSlug!} community={community} user={user} memberStatus={memberStatus} origin={Astro.url.origin} commentLimit={commentLimitParam} commentCursor={commentCursorParam} commentId={highlightCommentId} />
 ) : (
 <CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id}
   title={community.name}
@@ -151,7 +152,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   indexable={true}
   jsonLd={privateGate ? null : feedJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}`, posts: feed.posts.map((p) => ({ title: postDisplay(p.title, p.body).title, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${p.slug ?? p.id}` })) })}
 >
-  {openPostSlug && !privateGate && <PostModal slot="postmodal" postId={openPostSlug} community={community} user={user} memberStatus={memberStatus} origin={Astro.url.origin} commentLimit={commentLimitParam} commentId={highlightCommentId} />}
+  {openPostSlug && !privateGate && <PostModal slot="postmodal" postId={openPostSlug} community={community} user={user} memberStatus={memberStatus} origin={Astro.url.origin} commentLimit={commentLimitParam} commentCursor={commentCursorParam} commentId={highlightCommentId} />}
   <h1 class="sr-only">{community.name}</h1>
   <RichBody body="" />
   {pending && pending.total > 0 && (

@@ -3,7 +3,7 @@
 // another plugin tomorrow — the desk does not live in community.
 // Host injects transport (call), notify, confirm and dirty tracking;
 // authorization is enforced server-side in payment's desk door.
-import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Eye, MoreHorizontal } from "lucide-react";
 import { formatIdr } from "../../../src/lib/format";
 import { Badge } from "../../../src/components/ui/badge";
@@ -66,12 +66,19 @@ const money = (o: DeskOrder) => (!o.currency || o.currency === "IDR")
 
 export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: PaymentDeskHost) {
   const [orders, setOrders] = useState<DeskOrder[] | null>(null);
+  // Pagination phase 1: honest page/total, state in the Manage hash
+  // (#payment?page=2) so refresh/share keeps the place.
+  const initialPage = useRef(Math.max(1,
+    Number(new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("page")) || 1)).current;
+  const [page, setPage] = useState(initialPage);
+  const [total, setTotal] = useState(0);
+  const [pages, setPages] = useState(1);
   const [permissions, setPermissions] = useState<DeskPermissions | null>(null);
   const [status, setStatus] = useState("");
   const [seller, setSeller] = useState("");
   const [sellers, setSellers] = useState<string[]>([]);
   const [queues, setQueues] = useState<{ stalePending: number; fulfillmentFailed: number; proofWaiting: number } | null>(null);
-  const [audit, setAudit] = useState<Record<string, any[]>>({});
+  const [audit, setAudit] = useState<Record<string, { rows: any[]; total: number; page: number; pages: number }>>({});
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -84,24 +91,36 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
   const [secrets, setSecrets] = useState({ apiToken: "", webhookSecret: "" });
   const [settingsDirty, setSettingsDirty] = useState(false);
   useEffect(() => { onDirtyChange(settingsDirty); }, [settingsDirty, onDirtyChange]);
+  useEffect(() => {
+    const base = window.location.hash.split("?")[0] || "#payment";
+    window.history.replaceState(null, "",
+      page > 1 ? `${base}?page=${page}` : base);
+  }, [page]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
-  const load = useCallback(async (nextStatus = status, nextSearch = search, nextSeller = seller) => {
+  const load = useCallback(async (
+    nextStatus = status, nextSearch = search, nextSeller = seller, nextPage = page,
+  ) => {
     const data = await call<{ orders: DeskOrder[]; permissions: DeskPermissions;
-      sellers?: string[]; queues?: typeof queues }>(
+      sellers?: string[]; queues?: typeof queues;
+      total?: number; page?: number; pages?: number }>(
       "payment-desk", {
         action: "list",
+        page: nextPage,
         ...(nextStatus ? { status: nextStatus } : {}),
         ...(nextSeller ? { seller: nextSeller } : {}),
         ...(nextSearch.trim() ? { search: nextSearch.trim() } : {}),
       });
     setError("");
     setOrders(data.orders);
+    setTotal(data.total ?? data.orders.length);
+    setPages(data.pages ?? 1);
+    setPage(data.page ?? nextPage);
     setPermissions(data.permissions);
     if (data.sellers) setSellers(data.sellers);
     if (data.queues) setQueues(data.queues);
     return data.permissions;
-  }, [status, search, seller]);
+  }, [status, search, seller, page]);
   // Stage 8 slice 1: a failed search/filter must say so — the list
   // below is stale, not a successful empty result.
   const reload = (...args: Parameters<typeof load>) => {
@@ -112,15 +131,28 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
   const toggleAudit = async (order: DeskOrder) => {
     if (audit[order.id]) { setAudit({ ...audit, [order.id]: undefined as never }); return; }
     try {
-      const data = await call<{ audit: any[] }>("payment-desk", { action: "audit", id: order.id });
-      setAudit({ ...audit, [order.id]: data.audit ?? [] });
+      const data = await call<{ audit: any[]; total: number; page: number; pages: number }>(
+        "payment-desk", { action: "audit", id: order.id, page: 1 });
+      setAudit({ ...audit, [order.id]: { rows: data.audit ?? [],
+        total: data.total ?? (data.audit ?? []).length,
+        page: data.page ?? 1, pages: data.pages ?? 1 } });
+    } catch (e) { setError(e instanceof Error ? e.message : "Audit failed."); }
+  };
+  const moreAudit = async (order: DeskOrder) => {
+    const cur = audit[order.id];
+    if (!cur || cur.page >= cur.pages) return;
+    try {
+      const data = await call<{ audit: any[]; total: number; page: number; pages: number }>(
+        "payment-desk", { action: "audit", id: order.id, page: cur.page + 1 });
+      setAudit({ ...audit, [order.id]: { rows: [...cur.rows, ...(data.audit ?? [])],
+        total: data.total, page: data.page, pages: data.pages } });
     } catch (e) { setError(e instanceof Error ? e.message : "Audit failed."); }
   };
 
   useEffect(() => {
     void (async () => {
       try {
-        const perm = await load("", "");
+        const perm = await load("", "", "", initialPage);
         if (perm.canEditSettings) {
           const data = await call<{ settings: CashierSettings }>(
             "payment-desk", { action: "settings-get" });
@@ -281,7 +313,7 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
         <Select value={status || "all"}
           onValueChange={(v) => {
             const next = v === "all" ? "" : v;
-            setStatus(next); reload(next, search);
+            setStatus(next); setPage(1); reload(next, search, seller, 1);
           }}>
           <SelectTrigger aria-label="Filter by status" className="w-40">
             <SelectValue />
@@ -297,7 +329,7 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
         <Select value={seller || "all"}
           onValueChange={(v) => {
             const next = v === "all" ? "" : v;
-            setSeller(next); reload(status, search, next);
+            setSeller(next); setPage(1); reload(status, search, next, 1);
           }}>
           <SelectTrigger aria-label="Filter by seller" className="w-40">
             <SelectValue />
@@ -311,9 +343,9 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
           placeholder="Search buyer, email, product, order id…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") reload(status, search); }} />
+          onKeyDown={(e) => { if (e.key === "Enter") { setPage(1); reload(status, search, seller, 1); } }} />
         <Button type="button" variant="secondary" disabled={!!busy}
-          onClick={() => reload()}>Search</Button>
+          onClick={() => { setPage(1); reload(status, search, seller, 1); }}>Search</Button>
       </div>
 
       {orders.length === 0
@@ -472,17 +504,27 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
                     {audit[o.id] && (
                       <TableRow key={`${o.id}-audit`} className="block xl:table-row">
                         <TableCell colSpan={6} className="block xl:table-cell">
-                          {audit[o.id].length === 0
+                          {audit[o.id].rows.length === 0
                             ? <span className="text-muted-foreground">No audit entries.</span>
                             : (
+                              <>
                               <ul className="space-y-1 text-xs text-muted-foreground">
-                                {audit[o.id].map((a: any, i: number) => (
+                                {audit[o.id].rows.map((a: any, i: number) => (
                                   <li key={i}>
                                     {dateTime(a.created_at)} · {a.actor} · {a.action}
                                     {a.detail ? ` — ${a.detail}` : ""}
                                   </li>
                                 ))}
                               </ul>
+                              <p className="mt-1 text-xs text-muted-foreground">
+                                Showing {audit[o.id].rows.length} of {audit[o.id].total} audit entries, newest first.
+                                {audit[o.id].page < audit[o.id].pages && (
+                                  <Button type="button" variant="ghost" size="sm"
+                                    className="ml-2 h-7 px-2 text-xs"
+                                    onClick={() => void moreAudit(o)}>Load older</Button>
+                                )}
+                              </p>
+                              </>
                             )}
                         </TableCell>
                       </TableRow>
@@ -493,6 +535,25 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
             </Table>
           </div>
         )}
+
+      <nav aria-label="Orders pages"
+        className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground" role="status">
+          Page {page} of {pages} · {total} {total === 1 ? "order" : "orders"}
+        </p>
+        <div className="flex gap-2">
+          <Button type="button" variant="outline" size="sm"
+            disabled={!!busy || page <= 1}
+            onClick={() => reload(status, search, seller, page - 1)}>
+            Previous
+          </Button>
+          <Button type="button" variant="outline" size="sm"
+            disabled={!!busy || page >= pages}
+            onClick={() => reload(status, search, seller, page + 1)}>
+            Next
+          </Button>
+        </div>
+      </nav>
 
       {settings && (
         <div className="space-y-4 rounded-lg border p-4">

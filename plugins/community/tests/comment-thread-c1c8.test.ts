@@ -219,7 +219,13 @@ describe("C6 pagination plumbing + honest total", () => {
   test("show more appends in-modal, dedupes, keeps scroll", () => {
     expect(/data-more-comments/.test(threadAstro)).toBe(true);
     expect(/loadMoreComments\(/.test(threadAstro)).toBe(true);
-    expect(/partial=1&comments=\$\{limit\}/.test(threadAstro)).toBe(true);
+    expect(/partial=1&comments=/.test(threadAstro)).toBe(true);
+    // Pagination phase 1: cursor continuation + honest reply totals,
+    // no hard 500-thread cap in the server list.
+    expect(/cursor=/.test(threadAstro)).toBe(true);
+    expect(/reply_total/.test(threadAstro)).toBe(true);
+    expect(feed).not.toContain("Math.min(500, Math.max(1, limit))");
+    expect(/nextCursor/.test(feed)).toBe(true);
     expect(thread).not.toContain("Show more comments</a>");
   });
 });

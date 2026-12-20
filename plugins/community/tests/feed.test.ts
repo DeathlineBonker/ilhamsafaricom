@@ -81,7 +81,7 @@ describe("feed sort (Skool parity D)", () => {
   });
   test("review sort top vs recent", () => {
     expect(reviewOrder("top")).toContain("r.rating DESC");
-    expect(reviewOrder("recent")).toBe("r.created_at DESC");
+    expect(reviewOrder("recent")).toBe("r.created_at DESC, r.id DESC"); // id tie-breaker: stable paging
   });
 });
 
